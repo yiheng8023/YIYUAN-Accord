@@ -476,7 +476,7 @@ Google 说明独立 App 和 CLI 运行同一 Agent，Skills、规则与 MCP 可�
 
 本地保留 `r147-20261121-antigravity-paused.zip`，SHA-256 为 `47d05d363f1b823c6f3971876a6a7705d8217f04f238e95b816cee349f4f03f7`。内含独立实例共享项目的观察及专属测试窗口退出记录。
 
-**原生 CLI 的后续观察。** 1.5.14 的 ACP 在创建会话时返回需要认证，同一 Windows 用户的无终端 CLI 在独立的测试主目录中成功收到模型回答。文件与命令负控得到宿主拒绝回执，外部合成文件保持原样。随后两组通过标准输入接收相同的七份材料。业务父会话中，无 Skill 的一侧没有工具动作，显式调用的一侧有一次命令被拒。两组都写出了审阅稿，只有一组得到正常的进程终态。[两份稿件、耗时与用量](../evaluations/accord-toggle-v1.md#r147-antigravity-install) · [官方无终端模式](https://antigravity.google/docs/cli/headless/)
+**原生 CLI 的后续观察。** 1.5.14 的 ACP 在创建会话时返回需要认证，同一 Windows 用户的无终端 CLI 在独立的测试主目录中成功收到模型回答。文件与命令负控得到宿主拒绝回执，外部合成文件保持原样。随后两组通过标准输入接收相同的七份材料。业务父会话中，无 Skill 的一侧没有工具动作，显式调用的一侧有一次命令被拒。两组进程退出码均为 0。无 Skill 组交付了完整审阅稿，显式调用组的结束原因为 `print_timeout`，原稿截在最后一项中途。[两份稿件、耗时与用量](../evaluations/accord-toggle-v1.md#r147-antigravity-install) · [官方无终端模式](https://antigravity.google/docs/cli/headless/)
 
 两组业务流均使用 `read_file(*)` 拒绝规则，按需用文件工具读取 Skill 正文也会受这个设置限制。显式命令还有宿主自身的展开路径。原生留存的业务用户输入中，显式调用组保留了第 135–160 行的 1,671 个连续字符。将第 134 行中段也计入，两名复核者分别核得 1,726 个连续字符，与该 Skill 原文逐字相同，留存字段中随即出现 `</SKILL>`。无 Skill 组留存的输入片段、共同原题和七份材料均没有这一段。该 Skill 与公开 3.3.19、r147 候选中的文件逐字节相同。两组输入字段都标记了截断。补充原件 `r147-20261122-antigravity-skill-receipt.zip` 的 SHA-256 为 `c9ace83b546b8f48e97f0ceb220418371ad7f56880f31f29ff6c764410a4eea7`，可运行其中的 `verify.py` 独立核对原题、七份材料、两个原生输入和 Skill 原文。
 
