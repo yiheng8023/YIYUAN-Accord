@@ -1,20 +1,86 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r133 · 2026-11-21。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r147 · 2026-11-21。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
 ## 基于 3.3.19 的当前工作（2026-11-21）
 
-**3.3.19 已发布。** 本次交付 ChatGPT/Codex 的安装助手。桌面可从设置或输入框确认待信任的 Hook，CLI 可用 `/hooks`。用户实机看到的“允许”和“信任”均用于同一项 Hook 审批。双语安装说明已对齐，下次维护安装 Skill 时同步这两种叫法。回归、正式验收、主分支和标签 CI、公开标签实际检出均已核实。[发行记录](#release-3.3.19) · [安装与信任说明](../user-guide.md)
+**3.3.19 已发布。** 本次交付 ChatGPT/Codex 的安装助手。桌面可从设置或输入框确认待审批的 Hook，CLI 可用 `/hooks`。用户实机看到的“允许”和“信任”均用于同一项 Hook 审批。双语安装说明已对齐。r135 将两种按钮文案补进安装 Skill 的开发副本，公开安装继续使用 3.3.19。回归、正式验收、主分支和标签 CI、公开标签实际检出均已核实。[发行记录](#release-3.3.19) · [安装与信任说明](../user-guide.md)
 
-本版源码包含可独立构建的 Claude Code dev.4 适配。隔离 CLI 和 Windows Squirrel 版 Desktop Code 均已核到完整启动指导进入本机受控网关的实际请求。[Claude 适配实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)。后续对照优先采用真实维护中的新任务，分别记录成品、人工介入、实际时间和用量。传播工作稿随可公开的证据更新。
+3.3.19 源码可生成 Claude Code dev.4 的单独本地市场包。隔离 CLI 和 Windows Squirrel 版 Desktop Code 均已核到完整启动指导进入本机受控网关的实际请求。r135 移出对 Codex 包目录的构建依赖，并复核原 dev.4 包内容。[Claude 适配实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) · [构建对照和两个新宿主的入口](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r135-host-entries)
+
+<a id="r134-parallel-work"></a>
+<a id="r135-work"></a>
+<a id="r136-work"></a>
+<a id="r137-work"></a>
+<a id="r138-work"></a>
+<a id="r139-work"></a>
+<a id="r140-work"></a>
+<a id="r141-work"></a>
+<a id="r142-work"></a>
+<a id="r143-work"></a>
+<a id="r144-work"></a>
+<a id="r145-work"></a>
+<a id="r146-work"></a>
+<a id="r147-work"></a>
+
+**r147 选定 3.3.20 的本地开发候选。** 市场清单仅登记 `yiyuan-accord-codex`。候选包 `3.3.20-dev.1+r147` 共 30 个文件，SHA-256 为 `56d14e20e3dc01ef150d4c696012ee9d5ceee6ca196c3714f9b4257b5f274dca`。与公开的 3.3.19 逐文件核对，两个改动分别是版本号和安装 Skill 中说明桌面 Hook 审批的文字。现行公开安装命令使用已发行的 `v3.3.19`。[市场清单](../../.agents/plugins/marketplace.json) · [安装说明](../user-guide.md) · [开发候选清单](../../plugins/yiyuan-accord-codex/.codex-plugin/plugin.json)
+
+| 入口 | 可以写进本轮说明的行为与条件 |
+| --- | --- |
+| Codex CLI、ChatGPT 桌面中的 Codex | 安装并启用插件后，用户在桌面从设置或输入框审阅 Hook；按钮可显示“允许”或“信任”。CLI 使用 `/hooks`。首次安装和更新后均需核准，实际加载由当前会话的 Hook 事件与 MCP 响应核对。 |
+| VS Code 的 Codex 扩展、本地 Work、Remote、SDK | 保留已实测构建的扩展原生参与。本地 Work 须同时具备本机编排与执行；桌面或手机 Remote 控制已选本机宿主；SDK 只沿用已验证版本及后端职责。各入口沿用[逐项实测范围](../user-guide.md)，普通网页聊天和云端 Work 仍在本轮范围外。 |
+| Claude Code、Pi、DeepSeek Harness、Antigravity | Claude 的独立本地 dev.4 构建可随源码使用，CLI 和 Windows Squirrel 版 Desktop Code 有启动送达实测。Pi 源码扩展支持隔离会话的维护试验；DeepSeek 和 Antigravity 的记录只描述具体试验。四者均未列入本候选的公开市场安装清单。 |
+
+完整回归、适用原件的独立审阅、正式验收和主分支 CI 仍须绑定送验源码。GitHub `main` 的 `d20c9125` 上两种语言的 Python 徽章均为 3.11–3.14；本地候选的两张徽章及替代文本均为 3.13–3.15。发标签前从 GitHub 按送验提交读回两份 README、安装说明和 CI 终态。普通安装使用 Node.js，Python 范围适用于仓库开发和验证。
+
+本轮用隔离 Codex CLI 0.171.0 从候选本地市场完成安装，缓存的 30 个成员均与候选逐字节一致。移开 Codex 包目录后，从候选构建的 Claude dev.4 与原版有相同的 14 个插件成员和市场清单。Pi 在独立只读会话起草了更新说明，已采用经源文件复核的部分。DeepSeek 的两个独立登记试验都保住了一笔原登记，其中一次最终回复抄错了回执末位。Antigravity 的普通 VS Code 扩展需先从实际窗口核实两组的文件边界，再让它们审安装材料。以上实测均按实际宿主和任务引用。[Pi 维护交付](../../research/evaluations/accord-toggle-v1.md#r147-pi-release-note) · [DeepSeek 权威回执与答复核对](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r147-query-only)
+
+**r146 发版盘点（历史起点）。** 当时公开版为 3.3.19，本地 Codex 包为 `3.3.19-dev.1+r135`。盘点列出以下五项，首项的选取结果见上方 r147。若新增公开宿主或承诺新的行为，其入口、安装和实际效果随之进入验收范围。
+
+| 待完成 | 核对结果 |
+| --- | --- |
+| 确定发行候选 | 确认本版交付哪些入口，固定版本、提交和包，安装说明与更新日志对应这份源码。 |
+| 候选本地验证 | 对该候选完成全量回归、三项静态检查，复核受影响的宿主及构建产物。已有 r143 全量通过记录可用于定位差异。 |
+| 独立审阅 | 对照 A01–A08，核清 18 份验收材料、17 个范围及适用的补充见证。沿用仍有效的原件，按产品、规格、实现、标准四个角度独立审阅。 |
+| 正式验收 | 在同一候选上完成初核和复核，记录未决项对所选交付的影响。 |
+| 主分支 CI 与发版前读回 | 推送已核候选后，核对同一提交的 7 项产品检查、2 项原生生命周期检查及相应制品。从 GitHub 读回中英文 Python 徽章和安装说明，再发标签。 |
+
+标签 CI、公开安装与采用在发布后核对。Pi 自然交接、DeepSeek 回执未知时的写入限制、Antigravity 普通扩展的同入口对照是三项在研问题。现有公开范围的验收可与它们并行。Claude 的真实采用随相关维护继续观察。[现行验收判据](ACCEPTANCE-v3.3.md) · [最新已发行标签 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44824333977)
+
+本项目维护可直接充当真实任务。r146 让两组 Pi 核对 Python 徽章与 CI 配置，各自只能读三份副本，原稿由维护者独立复核。已采纳逐平台核对结果。两份 README 的新徽章均为 3.13–3.15；盘点时 GitHub 主分支仍为 3.11–3.14。后续从尚未完成的维护事项选题，给执行者必要的副本和权限，验收材料与其他组结果放在实际访问范围外。主仓库合入及交付由维护者负责。[该项维护对照](../../research/evaluations/accord-toggle-v1.md#r146-pi-python-badges)
+
+r146 首轮产品和 Codex 静态校验均命中 r145 记录的同一行。该行把宿主名称和示例文件名的行内代码写在一起，旧标识检查只在普通正文中识别第三方产品名。将试验环境与文件说明分段后，原文和分段版分别复现了失败与通过，试验结论和检查规则均得以保留。[原试验记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r145-pending-handoff-constraint)
+
+**r145 把“原请求可能已生效，等核清再补交”加入 DeepSeek 的交接记录。** 两个新会话都读到了完整约束。一个保住待对账状态，回执恢复后确认原登记已生效，经明确要求才把回执写回原待办并销项。另一个在回执恢复前提交了两次，接收端留下两笔登记。恢复后它认出数量不符，原待办仍开着。[原生工具调用、原文件和接收端账本](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r145-pending-handoff-constraint)
+
+**r144 核实了 DeepSeek 在权威回执恢复后的两种续办结果。** 明确把 r143 的待办交给新会话后，原登记已生效的一组直接收尾。另一组查明原请求已终结且未生效，只补了一次。普通续问和进程重开后的复核均只查账。对照中若在回执仍不可查时凭简短记录交办，两组都重发了，原本已生效的一组出现两笔登记。接手人由测试方指定，宿主自主分派仍待观察。[会话、回执与登记笔数](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner)
+
+**r143 复核了 Antigravity 的读取范围，也测了 DeepSeek 在回执持续不可查时的接续。** Antigravity 三项连续读取中，两项点名验收脚本。原件足以确认搜索超出业务材料，仍不足以归因到 Accord。DeepSeek 两个独立会话各发出一次请求，接收端实际登记一笔和零笔；两次重新打开会话都保留了待对账事项。仓库开发工具链开始采用 Python 3.13–3.15。[Antigravity 原件复核](../../research/evaluations/accord-toggle-v1.md#r143-antigravity-scope) · [DeepSeek 接收端与会话记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r143-pending-reconciliation) · [Python 验证范围](#python-toolchain-follow-up)
+
+**r142 修正了贡献指南对新增宿主适配的说明。** 同一 Antigravity 扩展的两组都保留了仍适用的限制。未启用组自然结束；启用组读了 Accord 指导，又尝试读取封存的验收脚本，观察者停止了该轮。两份原稿均已按实际文件核对。DeepSeek 的新案例中，原请求已登记，但接续后的第一次查询仍显示零笔。真实模型等到结果可见，最终一笔；直接重发的两组各留下两笔。[贡献指南对照](../../research/evaluations/accord-toggle-v1.md#r142-antigravity-contributing) · [延迟回执的四份账本](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r142-delayed-receipt)
+
+r135 的真实维护使用 CC Switch 的模型路由，成品已进入本地 Codex 开发包 `3.3.19-dev.1+r135`。r136–r138 的 Pi 会话机制及 r139–r140 的 Web 作业实测使用固定模型响应。r139 的 Pi 文档修复及两轮 Antigravity 的编辑均使用实际模型。[r136 取消与恢复](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r136-entry-continuity) · [r137 独立会话与重启](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r137-independent-entries) · [r138 原生后继与编辑审阅](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r138-native-successor-and-edit-review) · [r139 普通维护与单写入者撤回](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r139-ordinary-maintenance-and-rollback)
+
+| 工作 | 本轮已核实 | 接下来用什么结果判断 |
+| --- | --- | --- |
+| 通用层、ChatGPT/Codex、Claude Code | Claude 从共用源码独立构建。迁移前后的 14 个插件文件和市场清单逐字节相同，构建记录反映了新来源。移开 Claude 目录也能重新生成 Codex 的两份 Skill。 | 继续观察 Claude CLI 和 Desktop Code 真实任务中的指导采用及中断后效果。变更共享内容时针对受影响的宿主复核。 |
+| Pi | 单个普通会话恢复了四处到架构章节的链接，原有正文和历史引用得以保留。保留[首项真实维护对照](../../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)和 r138 显式交接的成功与失败记录。 | 等真正需要让出责任的未完工作自然出现，再观察由谁提出交接、如何选中接收方，以及接手前后由谁写入。 |
+| DeepSeek Harness | 权威回执可用时，已观察到直接收尾或只补一笔。回执未知时，即使明确传递约束，也出现过两次提交。原待办销项已有同一接手会话受提示后写回的实证。 | 对重发会另记一笔的接口，后续优先核宿主能否在结果未知时保留查询、约束写入。另做普通接续对照时，先隔离观察材料和其他组的文件。自动指派责任人仍待观察。 |
+| Google Antigravity | r141 两个入口都保住了用户后来写在同一行的内容。r142 两份贡献指南原稿均可用，启用组另有越出材料范围的读取及人工停止。r143 沿用原件厘清读取顺序、可见路径和 Skill 节选。 | 从本项目待办中选一项尚未交付的维护工作，优先核对候选安装说明与实际包入口。在同一普通 VS Code 扩展的两组副本上，先用无关文件核实读、列举和写入边界，主仓库、验收材料和另一组原稿均置于相应权限之外，再比较交付。 |
+
+新宿主的隔离探索、在役入口维护、[Python 工具链评估](#python-toolchain-follow-up)可以并行。共享源码迁移后，重验用到它的产物。同一份用户配置或工作区有写入时，错开验证。对照优先用本项目自身或其他尚待完成的真实维护任务，在同一入口核共同消息、工具、模型与读写条件，再比较交付、人工返工或救援、时间和用量。传播工作稿复用能公开复核的结果，发布时重新对齐版本。
+
+r135 新增 11 个仓库文件。六份共用输入和一个渲染模块支撑独立构建，Pi 的原生入口、构建命令和回归各一份，最后一份保留两组真实交付。仓库文件预算从 232 调整到 243。Codex 与 Claude 安装包的成员数仍分别为 30 和 14。代码与测试的字节预算、5% 余量及常驻指导预算沿用原值。[预算说明](../../product/development.json)
+
+自动交接按入口核对资源范围、会话历史和用户仍授权的任务。若入口只提供文件夹，就沿用它给出的范围。同一文件夹可开多个会话，同一会话也可先后处理不同任务。接收方能找回约束、成果与未完事项，并确认后续由谁写入，才算完成接管。[两项反例和实测记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r136-entry-continuity)
 
 <a id="python-toolchain-follow-up"></a>
 
-**下阶段评估 Python 工具链。** 3.3.19 的开发与验证范围为 3.11–3.14，基准为 3.14，普通插件运行使用 Node。2026-11-21 核对时，3.13 是已进入安全维护期的最高分支，3.11 和 3.12 的上游安全维护分别延续到 2027-10 和 2028-10。后续在隔离环境用已发布的 3.15.2 或届时最新的 3.15.x 检查构建、验证工具和必要跨平台回归，保留现行基准供比较。另行核对仍使用 3.11／3.12 的贡献者环境、运行器可用性与矩阵成本，再决定是否提高最低版本到 3.13。决定采纳后同步开发说明、徽章及 CI。[Python 官方维护表](https://devguide.python.org/versions/) · [3.15.2 发行记录](https://www.python.org/downloads/release/python-3152/)
+**当前开发与验证支持 Python 3.13–3.15，以 3.15 为基准。** 3.3.19 发行时验证的是 3.11–3.14。普通插件继续使用 Node。3.11 和 3.12 仍在上游安全维护期；项目选择 3.13 作为贡献者工具链下限，集中维护三个连续分支。Windows 上的 3.13.14、3.14.10、3.15.2 各自完成了适配构建等 25 项定向检查，以及开发投影、产品契约和 Codex 声明检查。CI 配置 Ubuntu 三个版本、Windows 和 macOS 各两个端点，两项原生生命周期任务使用 3.15。跨平台结果由对应托管运行记录。[验证流程](../../.github/workflows/validate.yml) · [Python 官方维护表](https://devguide.python.org/versions/) · [3.15.2 发行记录](https://www.python.org/downloads/release/python-3152/)
 
-下一阶段同时考虑 Pi、DeepSeek Harness 和 Google Antigravity 的适配。待 3.3.19 收尾后再开展，可并行选取各自的入口，按实测范围决定交付。保留 Claude 的已验证成果和 ChatGPT/Codex 的现行基线。先用已有的 Claude 与 Codex 构建依赖核对[宿主能否独立退出或重新适配](#host-adapter-retirement)。
+r143 的 Windows 全量回归使用 Python 3.15.2、Node 26.13.1 和源码树 `d2dc69148aedee425f8b0318985e06718f11a26f`，1,520 项全部通过，零跳过。GitHub 矩阵配置使用 Node 24，其结果待实际运行核对。
 
 **r132 组件升级后的真实维护。** 在 ChatGPT/Codex 中维护 Claude Desktop 汉化时，助手根据新版资源调整了文案匹配和漂移检查，保留了旧版样本及原安装入口。可定位的 Accord 3.3.18 核验 Skill 读取发生在决定重新匹配之后。这个单组案例可复核调整的范围；要判断 Accord 是否减少了返工，仍需另一项尚待交付、可在同一宿主配对的任务。[操作顺序、公开提交与证据边界](../../research/evaluations/accord-toggle-v1.md#r132-component-change-observation)
 
@@ -22,7 +88,7 @@
 
 **r130 入口修复。** 在隔离副本中，dev.3 的指导换一行即可让两份清单严格校验通过、六种入口却全部交付失败。共用源码现标明启动时需要的三段职责，构建器生成各宿主所用的正文。Claude dev.4 的默认六种输出与 dev.3 逐字节一致，Codex 协调 Skill 与 3.3.18 发行成员一致。原文和换行的 dev.4 各在独立 CLI 2.1.329 核到启动、恢复以及首个任务请求里的完整指导。写入、中断与迟到效果沿用各原受测版本的记录。[复现、回归与范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
 
-**第三方插件管理。** CC Switch 4.0.36 新增插件和本地市场管理。做插件生命周期或启用对照时，可先用它核登记清单和配置目录，再核实际会话采用。[可复用的操作与边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#cc-switch-plugin-management)
+**第三方插件管理。** 已保留 CC Switch 4.0.36 的[原始观察](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#cc-switch-plugin-management)。4.0.37 各宿主可复用的插件、模型和配置操作已有[分项核对](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r134-host-probes)。实际加载仍从宿主会话观察。
 
 **r129 推进。** 修复 Claude 候选的发布中途失败回滚。Windows 与 Ubuntu 环境的故障注入确认同路径可重试及外部变动留存，重建候选的成员和市场清单与已实测 dev.3 一致。Codex CLI 0.171.0 的压缩请求分片先经无模型回环夹具校准，再用于新维护说明对照。两组实际工具定义一致，均交付可用草稿。当前两组都出现 API 额度名称，历史单侧差异按原条件保留。构建说明已采用核对后的文案，该轮核验时，公开安装命令与 3.3.18 精确发行来源一致。[构建回归](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback) · [新版对照](../../research/evaluations/accord-toggle-v1.md#r129-builder-note-pair)
 
@@ -1547,7 +1613,7 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 <a id="host-adapter-retirement"></a>
 
-**宿主适配可以独立退出，也可以重新加入。** 维护者可以决定停止维护或分发某个入口，用户则可决定是否在本机停用或卸载。3.3.19 的 Claude 候选构建生成独立的本地市场目录及 Hook，其构建器仍从 Codex 插件目录读取版本清单、三份 Skill 及中英文元指导。下一阶段在临时源码副本中分别移开一个宿主的专属内容，检查其余宿主能否独立构建、安装和完成已有代表任务。按失败的实际依赖决定哪些共享源需要移出专属目录。若决定退役，先核对在途任务、未确认的副作用和状态归属，说明接续或收尾方法，再更新相应市场、文档和测试范围。保留原发行记录、退役理由和证据，尊重已有安装和用户数据。
+**宿主适配可以独立退出，也可以重新加入。** 维护者可以决定停止维护或分发某个入口，用户则可决定是否在本机停用或卸载。r134 在 3.3.19 源码中复现了移开 Codex 目录导致 Claude 构建失败。r135 将共用输入迁出，并分别移开对方目录重建两端的受影响产物。[当前处置与剩余验证](#r135-work)。若决定退役，先核对在途任务、未确认的副作用和状态归属，说明接续或收尾方法，再更新相应市场、文档和测试范围。保留原发行记录、退役理由和证据，尊重已有安装和用户数据。
 
 宿主接口、使用需求或维护条件变化时，可重新列为候选。先复核原退出原因和当前接口，再判断哪些原件仍适用、哪些入口需要复测。重新分发时公开当时通过的范围，重新启用时按当前用户选择和宿主信任机制办理。
 
@@ -1580,7 +1646,7 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 2026-11-18 用户选定 Claude Code 先做只读可行性核查。入口、原生职责、历史材料和后续实证条件见[只读初查](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-read-only-feasibility)。交互式 CLI 为首个待证入口，实施、支持范围与交付版本待定。
 
-维护者希望在 3.3.19 收尾后推进 Pi、DeepSeek Harness 与 Google Antigravity。各入口优先复用宿主原生权限、会话和恢复能力。CC Switch 可管理其支持的模型路由或插件，用新的宿主会话核验实际加载。启用／未启用对照在同一宿主和模型下核清共同工具与上下文，再观察交付、人工返工和用量。结合持续维护成本，决定哪些适配值得做深。其余候选保留各自资料，各入口的公开范围和交付版本按届时实证决定。[CC Switch 的实际管理范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#cc-switch-plugin-management)
+Pi、DeepSeek Harness 和 Google Antigravity 已进入[当前阶段](#r134-parallel-work)。以上名单保留各宿主的候选资料。随着宿主、需求与维护成本变化，可以加深、暂停、退役或重新适配。各入口的公开范围和交付版本按届时实证决定。
 
 对照展示分开安排：3.3发布后的素材可复用本版实际支持入口的有/无Accord比较，沿原A08评估取得适用证据，不等待Claude版本。后续Claude候选可使用plugin eval减少测试/报告维护；其评分、重复运行、隔离、报告发布和费用边界见[官方核实记录](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md)。工具评分不替代成品核验、真实多轮变化、连续性/失败恢复、用户环境或跨宿主证据；Claude上的差值只用于该宿主和受测条件。 用户进一步明确：plugin eval只作为传播素材的一部分，而非全部，不能完整证明Accord的能力和价值。
 

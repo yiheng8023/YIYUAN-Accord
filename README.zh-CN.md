@@ -5,7 +5,7 @@
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/releases/latest"><img src="https://img.shields.io/github/v/release/yiheng8023/YIYUAN-Accord?color=blue&amp;label=Release" alt="最新发布版本"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/stargazers"><img src="https://img.shields.io/github/stars/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=ffaa00" alt="GitHub Stars"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/network/members"><img src="https://img.shields.io/github/forks/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=grey" alt="GitHub Forks"></a>
-  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.11%E2%80%933.14-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11–3.14 CI 测试版本"></a>
+  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.13%E2%80%933.15-3776AB?logo=python&amp;logoColor=white" alt="Python 3.13–3.15 CI 测试版本"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/CI-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="Linux、Windows、macOS CI 平台"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yiheng8023/YIYUAN-Accord?color=green" alt="Apache-2.0 许可证"></a>
 </p>
@@ -49,7 +49,7 @@ flowchart TD
 
 ## 开始使用
 
-正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装，再从支持相应运行条件的 Codex 或本地 Work 入口使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。仓库开发与验证支持 Python 3.11–3.14，以 3.14 为验证基准；3.15 暂列观察，适时验证后再评估。参见[贡献指南](CONTRIBUTING.md)。
+正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装，再从支持相应运行条件的 Codex 或本地 Work 入口使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。仓库开发与验证支持 Python 3.13–3.15，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
 1. **安装。** 用下方命令登记 3.3.19 的插件来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
 

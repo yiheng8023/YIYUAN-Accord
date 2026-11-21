@@ -12,3 +12,4 @@ NOTICE text eol=lf
 *.ps1 text eol=lf
 # Preserve the user-approved original, including its CRLF bytes.
 plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md -text whitespace=cr-at-eol
+product/skill-sources/meta-guidance.md -text whitespace=cr-at-eol

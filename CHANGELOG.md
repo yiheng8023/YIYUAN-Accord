@@ -1,5 +1,12 @@
 # 更新日志
 
+## 开发中（3.3.20 本地候选）
+
+- ChatGPT/Codex 安装助手补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
+- 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。CI 在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。[贡献指南](CONTRIBUTING.md)
+- Pi 开发扩展可按会话加载普通任务指导。一组启用、一组未启用的隔离会话都交付了可用的 Hook 文案改动。[实际对照](research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
+- Claude 开发包从共用源码构建，可移开整个 Codex 目录再生成。已有 dev.4 的插件成员和市场清单保持逐字节一致。[构建与入口](docs/architecture.md#local-claude-code-candidate)
+
 ## 3.3.19（2026-11-21）
 
 [3.3.19 正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19)于北京时间 2026-11-21 05:54:18 发布，发行提交为 `f9eae894ca87f188cf39dff250a0e2b100070f62`，30 个成员的包 SHA-256 为 `ea177d0f62941f916ff776816590290d9986eb22eb1ae3ecb2e5756cdc4bed5d`。1,516 项本地回归、三项静态检查、四轴独立审阅和两阶段正式验收均已通过。主分支 [CI #1077](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44811710583) 和标签 [CI #1078](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44824333977) 各 10 项通过，每次均核对两平台 18 份制品及 22 份来源清单。从公开标签在隔离 CLI 登记市场源，实际检出提交和 30 个插件成员均与发行源码一致。

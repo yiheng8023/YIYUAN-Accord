@@ -22,13 +22,17 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.market = Path(temporary.name) / "local market"
         self.package = builder.build(self.market)
-        self.current = builder.ROOT / builder.CURRENT
+        self.current = builder.ROOT / "plugins/yiyuan-accord-codex"
 
     def test_build_preserves_portable_guidance_and_records_versions_and_hashes(self):
-        source_manifest = json.loads((self.current / ".codex-plugin/plugin.json").read_bytes())
+        source_metadata = (builder.ROOT / builder.METADATA_SOURCE).read_bytes()
+        source_manifest = json.loads(source_metadata)
         manifest = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())
         record = json.loads((self.market / "build.json").read_bytes())
         self.assertEqual(source_manifest["version"], record["accordSourceVersion"])
+        self.assertEqual(sha256(source_metadata).hexdigest(), record["sources"][builder.METADATA_SOURCE])
+        for field in ("description", "author", "homepage", "repository", "license", "keywords"):
+            self.assertEqual(source_manifest[field], manifest[field])
         self.assertEqual(manifest["version"], record["candidateVersion"])
         self.assertTrue(manifest["version"].startswith(record["accordSourceVersion"] + "-"))
         self.assertEqual(record["sources"]["scripts/build_claude_plugin.py"],
@@ -36,7 +40,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         common = (builder.ROOT / builder.LIFECYCLE_SOURCE).read_bytes()
         self.assertEqual(record["sources"][builder.LIFECYCLE_SOURCE], sha256(common).hexdigest())
         self.assertNotIn(builder.CODEX_LIFECYCLE_SOURCE, record["sources"])
-        self.assertNotIn(f"{builder.CURRENT}/{builder.LIFECYCLE_SKILL}", record["sources"])
+        self.assertFalse(any(path.startswith("plugins/yiyuan-accord-codex/") for path in record["sources"]))
         self.assertEqual(record["marketplaceSha256"],
                          sha256((self.market / ".claude-plugin/marketplace.json").read_bytes()).hexdigest())
         self.assertEqual(
@@ -49,7 +53,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 ("coordinate-capabilities", "verify-and-close-outcome")):
             with self.subTest(name=name):
                 self.assertEqual((self.current / name).read_bytes(), (self.package / name).read_bytes())
-                source = f"{builder.CURRENT}/{name}"
+                source = builder.SHARED_MEMBERS[name]
                 self.assertEqual(sha256((self.current / name).read_bytes()).hexdigest(), record["sources"][source])
         translation, original = (self.package / name for name in builder.FOUNDATION)
         self.assertIn(f"[Chinese source]({original.name})", translation.read_text(encoding="utf-8"))
@@ -178,7 +182,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
     def test_codex_lifecycle_edit_leaves_claude_package_unchanged(self):
         source_root = self.copy_build_sources()
         record = (self.market / "build.json").read_bytes()
-        codex_skill = f"{builder.CURRENT}/{builder.LIFECYCLE_SKILL}"
+        codex_skill = f"plugins/yiyuan-accord-codex/{builder.LIFECYCLE_SKILL}"
         codex_paths = (builder.CODEX_LIFECYCLE_SOURCE, codex_skill)
         for name in codex_paths:
             data = (builder.ROOT / name).read_bytes() + b"\nTemporary Codex lifecycle note.\n"
@@ -192,6 +196,37 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(record, (rebuilt.parents[1] / "build.json").read_bytes())
         for name in json.loads(record)["packageFiles"]:
             self.assertEqual((self.package / name).read_bytes(), (rebuilt / name).read_bytes(), name)
+
+    def test_each_host_builds_from_source_without_the_peer_directory(self):
+        root = self.copy_build_sources()
+        self.assertFalse((root / "plugins/yiyuan-accord-codex").exists())
+        script = root / "scripts/build_claude_plugin.py"
+        output = self.market.parent / "without codex"
+        subprocess.run([sys.executable, "-B", str(script), "--output", str(output)], check=True,
+                       capture_output=True)
+        expected = {p.relative_to(self.market): p.read_bytes() for p in self.market.rglob("*") if p.is_file()}
+        actual = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
+        self.assertEqual(expected, actual)
+
+        (root / "plugins/yiyuan-accord-claude-code").rename(root / "withheld")
+        source = root / builder.CODEX_LIFECYCLE_SOURCE
+        shutil.copyfile(builder.ROOT / builder.CODEX_LIFECYCLE_SOURCE, source)
+        for flag, member in (("entry", f"skills/{builder.ENTRY}/SKILL.md"),
+                             ("lifecycle", builder.LIFECYCLE_SKILL)):
+            dest = root / f"{flag}.md"
+            subprocess.run([sys.executable, "-B", str(script), f"--codex-{flag}-output", str(dest)],
+                           check=True, capture_output=True)
+            self.assertEqual((self.current / member).read_bytes(), dest.read_bytes())
+
+    def test_shared_continuity_paragraphs_match_the_codex_projection(self):
+        member = "skills/maintain-task-continuity/SKILL.md"
+        codex = (self.current / member).read_bytes()
+        intro, _ = builder.split_guidance(codex, "## Modes and saved task state")
+        _, tail = builder.split_guidance(codex, "## Interruptions and changed surroundings")
+        interruptions, _ = builder.split_guidance(tail.encode(), "## Context capacity and handoff")
+        portable = intro + "\n## Interruptions and changed surroundings" + interruptions.rstrip() + "\n"
+        shared = builder.ROOT / builder.SHARED_MEMBERS[member]
+        self.assertEqual(shared.read_text(encoding="utf-8"), portable)
 
     def test_build_rejects_existing_market_without_editing_it(self):
         record = (self.market / "build.json").read_bytes()

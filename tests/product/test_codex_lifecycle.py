@@ -406,6 +406,17 @@ class CodexLifecycleTests(unittest.TestCase):
                 self.assertEqual(rows[0][field], 'PermissionError' if phase == 'config-read' else 'KeyboardInterrupt')
                 self.assertFalse((evidence / 'empty-config').exists())
 
+    def test_ci_covers_supported_python_versions(self):
+        workflow = (lifecycle.ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
+        validation, native = workflow.split('\n  native-lifecycle:\n')
+        matrix = re.findall(r'^          - os: ([\w-]+)\n            python-version: "([^"]+)"$',
+                            validation, re.MULTILINE)
+        endpoints = [(os_name, version) for os_name in ('ubuntu-latest', 'windows-latest', 'macos-latest')
+                     for version in ('3.13', '3.15')]
+        self.assertCountEqual(matrix, [*endpoints, ('ubuntu-latest', '3.14')])
+        self.assertIn('python-version: ${{ matrix.python-version }}', validation)
+        self.assertEqual(re.findall(r'^          python-version: "([^"]+)"$', native, re.MULTILINE), ['3.15'])
+
     def test_ci_cancellation_stops_new_scenarios_but_retains_diagnostics(self):
         workflow = (lifecycle.ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
         steps = dict(re.findall(r'^      - name: ([^\n]+)\n(.*?)(?=^      - name: |\Z)',

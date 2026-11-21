@@ -5,7 +5,7 @@
 [The v3.3 consensus and plan](operations/PLAN-v3.3.md) owns current decisions,
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
-is the machine validation projection. The 3.3.18 release distributes the applicable
+is the machine validation projection. The 3.3.19 release distributes the applicable
 ChatGPT/Codex adaptation. Earlier releases and host observations keep their historical
 identities. The separate Claude Code candidate is built locally for verification.
 
@@ -56,6 +56,8 @@ Their repository location does not make those interfaces universal requirements.
 Keep host formats, observations and controls within the applicable adaptation;
 replace them by evidenced equivalents when adapting another host.
 
+<a id="future-host-adaptation-isolation-and-reuse"></a>
+
 ### Host adapter isolation and reuse
 
 The published ChatGPT/Codex package retains the identity `yiyuan-accord-codex`.
@@ -100,9 +102,11 @@ selected lifecycle guidance.
 
 ### Local Claude Code candidate
 
-The builder reads the current Accord manifest, coordination guidance, applicable
-Skills, license and notices. It supplies Claude-specific capability, continuity
-and lifecycle guidance, then records the source and package hashes in `build.json`.
+The builder reads [shared package metadata](../product/plugin-metadata.json),
+the [portable Skill sources](../product/skill-sources), license and notices.
+It can build a complete marketplace with the Codex directory removed. It supplies
+Claude-specific capability, continuity and lifecycle guidance, then records the
+source and package hashes in `build.json`.
 Claude's native `SessionStart` and `SubagentStart` Hooks deliver three duties
 selected when the plugin is built. The Claude Skill directs the agent to
 reuse the meta-guidance present in the session or read the bundled translation
@@ -110,7 +114,7 @@ when needed. The translation links to the packaged Chinese text when the bundle
 moves to a different machine or directory. Claude handles execution,
 interruption and restoration through its native task history.
 
-Use the repository's Python 3.11–3.14 development environment, Node.js and Claude
+Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
 Code. Build into a new directory and validate before loading for one CLI session.
 The builder stages the files and places the build record and complete package
 before the marketplace manifest. If a move fails, the builder returns entries
@@ -129,12 +133,19 @@ claude --plugin-dir ../accord-claude-dev/plugins/yiyuan-accord
 
 Edit the [shared coordination Skill](../product/skill-sources/deliver-demand-driven-outcome.md)
 to change an entry duty. Its source markers identify the host introduction and the
-three duties used by the Claude Hook. Both hosts receive ordinary Markdown. Use
+three duties used by the Claude Hook and the Pi extension. Use
 `python -B scripts/build_claude_plugin.py --codex-entry-output ../accord-codex-entry.md`
 to render the Codex copy for review. A Claude build checks each event’s 1,800-byte
 budget and binds its Hook to the rendered Skill. If installed members become
 mismatched, the Hook exits with an error. Rebuild from source after editing.
 [Entry tests and CLI observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
+
+For the shared capability and verification Skills and the two meta-guidance texts,
+edit the portable sources and keep the corresponding Codex package files in sync.
+The shared continuity text contains the introduction and interruption guidance.
+Keep the Codex mode and handoff sections in its packaged Skill. The
+[adapter tests](../tests/product/test_claude_code_adapter.py) compare these
+shared portions and rebuild each host's affected outputs with its peer absent.
 
 For lifecycle authoring, edit the [shared Skill source](../product/skill-sources/manage-plugin-lifecycle.md)
 and the applicable host's guidance. Render the Codex Skill to a fresh file with
@@ -142,6 +153,23 @@ and the applicable host's guidance. Render the Codex Skill to a fresh file with
 Review it against the tracked Codex Skill. The Claude build reads the shared
 source and supplies its own lifecycle guidance. The adapter tests compare both
 projections and the effect of a Codex-specific edit.
+
+### Local Pi extension
+
+Build a self-contained extension from the same English foundation and the scope,
+action and verification sections of the ordinary-task guidance. Choose a new
+output file. Load it for a single Pi session with the native extension flag.
+
+```sh
+python -B scripts/build_pi_extension.py --output ../accord-pi.mjs
+pi -e ../accord-pi.mjs
+```
+
+The extension appends missing guidance to Pi's existing system prompt at
+`before_agent_start`. Pi owns its tools, permissions, session and cancellation.
+It loads only this generated file. No reference to the source checkout or
+another host's package is required. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
+records which instructions reached the model and what each arm delivered.
 
 The [candidate observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-current-candidate)
 covers isolated read-only CLI and local Desktop Code tasks with the configured
@@ -177,6 +205,52 @@ allowlist or a separate folder alone cannot prove arbitrary tool isolation.
 Keep cross-host handoff explicit: select authorized data, reconcile identity,
 pauses and uncertain effects, verify the target's acceptance and one writer, and
 retain a usable recovery actor outside anything being replaced or removed.
+
+For automatic handoff, identify the files or other resources in scope, the
+native conversation that holds the history, and the user's unfinished task
+separately. Record the host's own identifiers where it exposes them. A host can
+work in a folder without a project or Git repository. Several sessions may use
+that folder, and one session may contain a succession of tasks. Match a proposed
+receiver to the authorized resources, remaining work and last verified effects.
+Keep the source available when that match or the receiver's takeover is uncertain.
+An idle source can still accept a write. Check the old writer's actual scope
+and the receiver's acceptance before treating a handoff as complete. Scope
+also matters after a restart. Reopening stored history in a new process can
+resume the same conversation, while a different conversation in the same
+folder may have received none of the work.
+Where a host replaces the active session, keep the source session locator and
+check which session is active after a failed transfer. A veto can leave the
+source active. A later failure can leave the successor active even after it
+has written the result. Reopen the source when needed and read the actual
+result before retrying. Revoking an old session API establishes only what that
+API controls. For editor integrations, check file contents independently of
+the review UI. A change can already be on disk while it still awaits review.
+When a shell job continues in the background, cancelling the turn can leave
+its writer active. Check the job's terminal state and read the destination
+before another session takes over or repeats the write.
+If the user wants to stop a particular background job, use the host control
+for that job when available. On recovery, match its outcome to the destination
+and resume from the last verified write. A remote destination may have its own
+receipt even after the local process exits. When a reply is missing, query
+the destination using the original operation identifier if it supports lookup.
+If it already committed the write, keep that result. A zero count supports a
+fresh submission when the lookup is authoritative and the earlier request can
+no longer take effect. Otherwise use a documented idempotent retry if available
+or keep the effect unresolved. An operation identifier can support lookup even
+when repeated submissions create additional effects.
+
+<a id="withdrawing-a-shared-file-edit"></a>
+
+Before undoing an edit in a shared file, compare the proposal with the file
+as it stands. A whole-file restore can overwrite a user's later save even on
+a different line. Reverse only the changes attributable to the proposal when
+the differences are clear. Keep the current contents if the edits overlap and
+the intended result is uncertain. An editor can close a pending review on
+save and display “Accepted” without anyone having clicked accept.
+[Resource and session examples](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r136-entry-continuity) · [Two-session handoff and process restart](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r137-independent-entries) · [Native replacement, interruption and edit review](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r138-native-successor-and-edit-review) · [Ordinary maintenance, job cancellation and undo](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r139-ordinary-maintenance-and-rollback) · [Stopping an individual job and preserving a user's edits](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r140-job-stop-and-user-edits)
+
+For the effect of retrying with or without checking a destination receipt, see
+the [five receiver observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r141-receiver-and-shared-edits).
 
 Before admitting a second adapter, check at least same-looking task IDs in both
 hosts, overlapping workspaces, unsupported/unknown capabilities, failed updates,
@@ -315,6 +389,8 @@ and explicit retention decisions. Native operations can combine effects: the
 observed Desktop settings deletion handler archives supplied tasks before
 deleting a worktree. Those effects need their respective authority. The source
 records this code observation and its limits; no deletion experiment was run.
+
+<a id="current-candidate-and-scoped-connections"></a>
 
 ### Current release and scoped connections
 

@@ -2,10 +2,10 @@
   "schema": "yiyuan-accord-development/v5",
   "productId": "yiyuan-accord",
   "phase": "whole-system-optimization-and-functional-closure",
-  "status": "candidate-frozen",
+  "status": "in-development",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "On 2026-11-21 the maintainer directed the current stage toward release after thorough verification. PLAN r133 selects the next patch after released 3.3.18 for the existing ChatGPT/Codex distribution.",
+    "basis": "The maintainer accepted PLAN r146 and requested a local candidate after reviewing the public entry points and behavior. The r133 publication decision applied to the published 3.3.19 source.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -28,8 +28,8 @@
       "blind-process-termination-or-global-environment-reset"
     ],
     "conditionalRelease": {
-      "target": "3.3.19",
-      "decision": "user-authorized-after-acceptance",
+      "target": "3.3.20",
+      "decision": "not-authorized",
       "ready": false,
       "conditions": [
         "all-in-scope-changes-committed-and-exact-candidate-pushed",
@@ -40,21 +40,21 @@
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
-      "rule": "The authorized 3.3.19 source f9eae894ca87f188cf39dff250a0e2b100070f62 passed local, independent and formal qualification and branch CI #1077 before publication. PLAN records the release and tag CI #1078."
+      "rule": "The maintainer selected development candidate preparation for 3.3.20. Formal qualification, publication authority and the published tag are tracked separately. PLAN retains the release and tag CI for 3.3.19."
     },
-    "rule": "Follow PLAN current-work. Claude Code remains a separately evaluated development candidate. Publishing it or installing or trusting it persistently requires its own decision and evidence."
+    "rule": "Follow PLAN current-work. Current maintenance and isolated host development have their own evidence. Select and authorize any new distribution or persistent host installation separately."
   },
   "baselineRole": "Released 3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62 is the public baseline. PLAN records the exact branch and tag CI, local qualification and public marketplace checkout. Earlier entry and comparison observations retain their original versions.",
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
-    "targetVersion": "3.3.19",
-    "versionState": "final-candidate-not-publication-proof",
+    "targetVersion": "3.3.20",
+    "versionState": "development-target-not-published",
     "existingHosts": [
       "codex"
     ],
     "additionalHostAdaptation": "deferred",
-    "scopeRule": "The 3.3.19 distribution covers the six selected local OpenAI execution/control paths and their selected modes: CLI, Desktop, VS Code, local-only Work/Remote, mobile Remote of selected local hosts and bounded SDK duties. Per the final r38 decision retained in r39, independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations were deferred for that release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. The maintainer wants to pursue Pi, DeepSeek Harness and Google Antigravity after 3.3.19 closes. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
-    "sourceDecision": "PLAN r133 records the release of 3.3.19 from f9eae894ca87f188cf39dff250a0e2b100070f62. Claude Code remains a separately evaluated development candidate.",
+    "scopeRule": "The 3.3.20 maintenance candidate retains the six selected local OpenAI execution/control paths and their selected modes: CLI, Desktop, VS Code, local-only Work/Remote, mobile Remote of selected local hosts and bounded SDK duties. Per the final r38 decision retained in r39, independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations were deferred for that release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
+    "sourceDecision": "The public installation source is tag v3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62. The r147 local candidate covers the existing ChatGPT/Codex package and its Hook approval wording. The candidate Git ref and exact package digest are recorded in PLAN. The Claude build, Pi extension and bounded DeepSeek and Antigravity observations have separate scopes.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -131,14 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.19",
-    "rule": "The 30-member 3.3.19 ChatGPT/Codex package was published from f9eae894ca87f188cf39dff250a0e2b100070f62. The manifest version and the host-designated onboarding Skill changed relative to 3.3.18. The public marketplace checkout matched all 30 members.",
+    "version": "3.3.20-dev.1+r147",
+    "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
+    "rule": "The selected local package delivers ChatGPT/Codex onboarding guidance for the Allow or Trust control. The public marketplace installation examples keep the published tag until a qualified release. Source builders and host observations have separate evidence.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.19",
-        "packageSha256": "ea177d0f62941f916ff776816590290d9986eb22eb1ae3ecb2e5756cdc4bed5d",
+        "packageVersion": "3.3.20-dev.1+r147",
+        "packageSha256": "56d14e20e3dc01ef150d4c696012ee9d5ceee6ca196c3714f9b4257b5f274dca",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -368,14 +369,25 @@
       "research/reviews/2026-11-19-multi-host-adapter-boundaries.md",
       "product/skill-sources/deliver-demand-driven-outcome.md",
       "product/skill-sources/manage-plugin-lifecycle.md",
-      "product/skill-sources/manage-plugin-lifecycle.codex.md"
+      "product/skill-sources/manage-plugin-lifecycle.codex.md",
+      "product/plugin-metadata.json",
+      "product/skill-sources/coordinate-capabilities.md",
+      "product/skill-sources/maintain-task-continuity.md",
+      "product/skill-sources/meta-guidance.md",
+      "product/skill-sources/meta-guidance.zh-CN.md",
+      "product/skill-sources/verify-and-close-outcome.md",
+      "plugins/yiyuan-accord-pi/extension.mjs",
+      "scripts/accord_skill_sources.py",
+      "scripts/build_pi_extension.py",
+      "tests/product/test_pi_extension.py",
+      "evals/comparisons/2026-11-21-pi-hook-wording.json"
     ],
-    "rule": "Reconcile only authorized changed and pending files. Preserve immutable predecessor definitions, public release identities, original failures and prior quality floors. Earlier maintenance, comparison calibration, host inventory and compatibility work retain their original scope in PLAN. The current Claude Code slice adds one separate native entry implementation, a local builder and one focused test module. It reuses current Accord guidance, preserves the published ChatGPT/Codex package and keeps the Claude artifact outside the published catalog. Each bounded CLI or Desktop observation retains its tested artifact and conditions. Unselected hosts remain candidates. Functional and publication claims each need their own evidence.",
+    "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
       "maxProductCodeAndTestBytes": 5110000,
-      "maxTrackedFiles": 232,
+      "maxTrackedFiles": 243,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "R117 allocates the native entry, builder and focused tests for the local Claude candidate. R120 adds one multi-host research note. R121 adds exactly two lifecycle authoring inputs outside the installed packages. Their observed staged total was 231 files. R130 allocates one shared, build-only coordination Skill source for the two verified consumers. It carries the named entry duties without adding a file or markup to either host package. The exact tracked-file allocation is 232. The code and test ceiling is 5110000 bytes with a 255500-byte reserve, and the primary instruction ceiling is 36000 bytes. Prior budget evidence remains at b01b142e8d33071869b16966cbc932fa0731f59a:product/development.json#/changeBoundary/complexityBudget."
+      "rationale": "R135 builds on the 232-file allocation recorded at d20c9125a263a9872e01968669a6dc2c0957b289:product/development.json#/changeBoundary/complexityBudget. Six portable source files replace Claude's dependency on the Codex delivery directory, with one shared renderer used by Claude and Pi. Pi has one native entry, one build command and one regression module. One comparison record preserves both real deliveries and their request conditions. These eleven files add no members to the installed Codex or Claude packages. The byte ceilings and five percent code-and-test reserve continue to apply."
     }
   },
   "source": {
@@ -6471,7 +6483,7 @@
     "sourceRevisionRule": "A legitimate change to source semantics or acceptance invalidates dependent claims. Keep the predecessor and failed trials immutable; never rewrite an old result to make a new definition pass."
   },
   "nextBoundary": {
-    "currentMaintenance": "PLAN r133 records the qualified 3.3.19 release, both hosted terminals, public checkout and the original limits of historical evidence.",
+    "currentMaintenance": "Pi maintenance finished in one session. Both r142 Antigravity drafts corrected the contributor guide. The enabled run attempted to read the grader and the cause of the first choice remains unknown. r144 established that assigned DeepSeek Web conversations can reconcile a final receipt. In r145 native tool results delivered the complete wait-before-resubmission constraint to both new conversations. One queried without submitting, later updated a separate status note and edited the original pending item only after an explicit closeout request. The other posted twice before authoritative lookup recovered, read observer and peer material after both posts and reached the observation timeout. On read-only recovery the same conversation recognized two effects against a requested one. Its original file remained pending. These are native host observations without Accord guidance. In r146 two isolated Pi sessions reviewed the actual candidate and public Python badges. Both returned the correct platform matrix, and both drafts needed factual correction. The maintainer verified the accepted release-check text against source and GitHub. In r147, an isolated Codex CLI installed all 30 candidate package members. A read-only Pi session drafted release notes. The maintainer selected two source-verified distinctions for the changelog. Two DeepSeek Web sessions each made two actual receipt queries while the controlled ledger retained one prepared registration. One final answer miscopied the receipt returned by the native tool. The ordinary Antigravity VS Code isolation check still needs an unlocked interactive window.",
     "decisionCapabilityPolicy": {
       "responsibility": "Keep portable judgment, selection, feedback and correction; no default dedicated decision model, service, account, key or per-step extra call.",
       "selection": "Use code/native facts for deterministic checks or sufficient existing models for semantic judgment. Optional specialized capabilities require actual need, availability, authority and supported whole-task benefit; this is not a fixed call sequence.",
@@ -6480,7 +6492,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Use the published 3.3.19 tag for installation. Continue independent Claude Code entry qualification, genuine maintenance comparisons and evidence-based communication work. PLAN distinguishes a maintenance pause from retirement, with independent removal and possible re-adaptation when needs or available capacity change. Start with Claude's build-time inputs from the Codex package, retain the reasons and original evidence, and revalidate the affected entries before a new distribution. It also tracks an isolated Python 3.15.x tooling check and a separate proposal for a 3.13 minimum. The 3.3.19 development range is 3.11–3.14. Local user trust and live session adoption require their own observations.",
+    "work": "Verify the exact candidate, affected package builds, full regression and statics, applicable independent material review and formal qualification. At the pre-release GitHub revision, check both Python badges, installation examples, the seven product and two native lifecycle jobs and their artifacts. Use isolated copies for new maintenance tasks. Observe Pi handoff when a real task needs it. Confirm actual ordinary Antigravity extension access before comparing sessions. DeepSeek receipt lookups require an authoritative source and a real write boundary. Common, ChatGPT/Codex and Claude maintenance continue in parallel.",
     "requires": "Reuse the completed r101 asset dispositions as the baseline; scope new checks to consequential changes and demonstrated gaps under PLAN current-work. Preserve necessary duties when implementations are replaced or retired; close confirmed in-scope defects with appropriate regression and actual consequence evidence. Unresolved necessary outcomes block dependent completion; other unknowns retain scope, effect and revisit triggers without becoming universal blockers. Reconcile current plans, baseline, acceptance, machine projection and affected user/release text; retain immutable history. Use existing sufficient host/third-party controls and same-host Accord enabled/disabled comparisons for incremental value; single-arm development and human rescue do not prove autonomous improvement. No new complex score, manufactured user task or business replay. The current F/A and quality, capacity and reserve declarations remain the starting requirements; changes need sourced justification, authority and impact review, not relaxed limits to recognize an old result. Before an authorized release require exact candidate/source identity, necessary full regression and statics, applicable independent review/qualification, required pre-release hosted terminals, matched notes and closed preparatory resources. After publication verify release identity, any triggered tag CI, installation, actual adoption and final owned-resource/protocol closure. Keep these subsequent outputs in their actual order rather than making them circular publication prerequisites. Declarations establish neither readiness nor authority."
   },
   "claimCeiling": {
@@ -6489,7 +6501,7 @@
     "currentHostBehavior": "unverified",
     "incrementalValue": "unverified",
     "candidateEligible": false,
-    "releaseIntent": "conditional-v3.3-release-after-acceptance"
+    "releaseIntent": "not-authorized"
   },
   "navigation": {
     "BASELINE": "docs/operations/BASELINE-v3.3.md",
@@ -6509,7 +6521,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r133",
+    "revision": "r147",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

@@ -32,6 +32,7 @@ R105_TARGET = "3.3.16"
 R108_TARGET = "3.3.17"
 R115_TARGET = "3.3.18"
 R133_TARGET = "3.3.19"
+R147_TARGET = "3.3.20"
 
 
 def historical_development():
@@ -417,7 +418,8 @@ class NativeOnboardingContractTests(unittest.TestCase):
 
     def setUp(self):
         definition = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
-        self.projection = definition["delivery"]["hostProjections"][0]
+        self.delivery = definition["delivery"]
+        self.projection = self.delivery["hostProjections"][0]
         self.manifest = json.loads((ROOT / self.projection["manifest"]).read_text(encoding="utf-8"))
         self.identity = json.loads((ROOT / "product/constitution.json").read_text(
             encoding="utf-8"))["identity"]
@@ -427,9 +429,15 @@ class NativeOnboardingContractTests(unittest.TestCase):
         return manifest_shape_errors("codex", manifest, self.identity, "yiyuan-accord",
             self.projection["interfaceDefaultPrompt"], unified_name=True, **options)
 
-    def test_installation_commands_select_the_packaged_version_in_both_languages(self):
+    def test_installation_commands_select_the_public_package_in_both_languages(self):
         command = "codex plugin marketplace add yiheng8023/YIYUAN-Accord"
-        expected = [*command.split(), "--ref", f"refs/tags/v{self.manifest['version']}"]
+        source = self.delivery["publicInstallationSource"]
+        self.assertRegex(source, r"^[0-9a-f]{40}$")
+        released = json.loads(subprocess.check_output(
+            ["git", "show", f"{source}:{self.projection['manifest']}"], cwd=ROOT,
+            env=owned_git_environment(), timeout=30))
+        self.assertRegex(released["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        expected = [*command.split(), "--ref", f"refs/tags/v{released['version']}"]
         for document, count in (("README.md", 1), ("README.zh-CN.md", 1), ("docs/user-guide.md", 2)):
             with self.subTest(document=document):
                 lines = (ROOT / document).read_text(encoding="utf-8").splitlines()
@@ -1222,7 +1230,7 @@ class SuccessorDevelopmentTests(unittest.TestCase):
         # Derive rejection beyond the baseline and explicit selected successors.
         parts = max(tuple(map(int, version.split('.'))) for version in
                     (self.contract['cycle']['targetVersion'], R101_TARGET, R103_TARGET,
-                     R105_TARGET, R108_TARGET, R115_TARGET, R133_TARGET))
+                     R105_TARGET, R108_TARGET, R115_TARGET, R133_TARGET, R147_TARGET))
         return '.'.join(map(str, (*parts[:-1], parts[-1] + 1)))
 
     def test_selected_targets_retain_unversioned_future_and_unqualified_claims(self):
@@ -1231,7 +1239,8 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                                (R105_TARGET, False), (R105_TARGET, True),
                                (R108_TARGET, False), (R108_TARGET, True),
                                (R115_TARGET, False), (R115_TARGET, True),
-                               (R133_TARGET, False), (R133_TARGET, True)):
+                               (R133_TARGET, False), (R133_TARGET, True),
+                               (R147_TARGET, False), (R147_TARGET, True)):
             with self.subTest(target=target, frozen=frozen):
                 candidate = copy.deepcopy(self.contract)
                 candidate['status'] = 'candidate-frozen' if frozen else 'in-development'

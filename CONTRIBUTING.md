@@ -31,14 +31,11 @@ or claiming improvement. Existing acceptance may be questioned with evidence and
 impact review, never retroactively changed to pass a result. Future adaptations
 remain candidates without preset versions or dates.
 
-The repository now supports Python 3.11–3.14, with 3.14 as the validation baseline.
-Python 3.15 remains under observation and outside current CI. Reassess actual
-dependency/tooling readiness and relevant validation before later adoption; no
-date is preset. Ordinary plugin use needs no Python.
-Python 3.10 upstream support ended on 2026-10-01; retain its compatibility repairs,
-original failures and historical version identities when updating current CI and
-copy. The [baseline](docs/operations/BASELINE-v3.3.md) links the current support
-and maintenance records.
+Use Python 3.13–3.15 for repository development, with 3.15 as the validation
+baseline. CI runs the product suite on 3.13 and 3.15 on Windows and macOS, and
+on all three versions on Ubuntu. The native lifecycle jobs use 3.15. Ordinary
+plugin use needs Node.js and does not require Python. The [current plan](docs/operations/PLAN-v3.3.md#python-toolchain-follow-up)
+tracks verification of the development toolchain.
 Use the existing result and acceptance views; do not add parallel governance.
 
 These project documents govern Accord development and evidence review. Ordinary
@@ -117,7 +114,10 @@ Preserve unrelated verified work and superseded evidence; recheck affected claim
 Repeated same-purpose repair calls for premise and replacement review.
 Keep one writer per mutable target. Bind necessary user-authorized configuration
 changes to a specific scope, verified backup, affected sessions and recovery;
-do not change settings to manufacture a pass. Additional host adaptation remains deferred.
+do not change settings to manufacture a pass. Work on a new host adapter can
+proceed in isolation alongside maintenance of existing adapters. See the
+[current plan](docs/operations/PLAN-v3.3.md#current-work) for work in progress
+and the [README](README.md) for released support.
 
 ## Verification and publication
 

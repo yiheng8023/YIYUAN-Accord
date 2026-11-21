@@ -5,7 +5,7 @@
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/releases/latest"><img src="https://img.shields.io/github/v/release/yiheng8023/YIYUAN-Accord?color=blue&amp;label=Release" alt="Latest release"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/stargazers"><img src="https://img.shields.io/github/stars/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=ffaa00" alt="GitHub stars"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/network/members"><img src="https://img.shields.io/github/forks/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=grey" alt="GitHub forks"></a>
-  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.11%E2%80%933.14-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11 through 3.14 CI"></a>
+  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.13%E2%80%933.15-3776AB?logo=python&amp;logoColor=white" alt="Python 3.13 through 3.15 CI"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/CI-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="CI on Linux, Windows, and macOS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yiheng8023/YIYUAN-Accord?color=green" alt="Apache-2.0 license"></a>
 </p>
@@ -49,7 +49,7 @@ In one comparison, both runs produced a usable quick-start card. The enabled run
 
 ## Get started
 
-Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app, then use a supported Codex or local Work entry. The host needs a compatible Node executable; Node 24 is the current tested recommendation. Ordinary use does not require Python. Repository development and verification support Python 3.11–3.14, with 3.14 as the validation baseline; Python 3.15 remains under observation. See [Contributing](CONTRIBUTING.md).
+Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app, then use a supported Codex or local Work entry. The host needs a compatible Node executable; Node 24 is the current tested recommendation. Ordinary use does not require Python. Repository development and verification support Python 3.13–3.15, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
 1. **Install.** Register the 3.3.19 marketplace source with the command below. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
 

@@ -1,7 +1,6 @@
 """Build the local Claude Code package or render a shared Skill for Codex."""
 
 import argparse
-import errno
 from hashlib import sha256
 import json
 import os
@@ -12,13 +11,17 @@ import stat
 from tempfile import TemporaryDirectory
 
 
+if __package__:
+    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_projection
+else:
+    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_projection
+
+
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT = "plugins/yiyuan-accord-codex"
-ENTRY = "deliver-demand-driven-outcome"
+METADATA_SOURCE = "product/plugin-metadata.json"
 PACKAGE = "yiyuan-accord"
 MARKETPLACE = "yiyuan-accord-development"
 HOOK_SOURCE = "plugins/yiyuan-accord-claude-code/runtime/accord-hook.cjs"
-ENTRY_SOURCE = "product/skill-sources/deliver-demand-driven-outcome.md"
 LIFECYCLE_SKILL = "skills/manage-plugin-lifecycle/SKILL.md"
 LIFECYCLE_SOURCE = "product/skill-sources/manage-plugin-lifecycle.md"
 CODEX_LIFECYCLE_SOURCE = "product/skill-sources/manage-plugin-lifecycle.codex.md"
@@ -26,6 +29,10 @@ SKILLS = ("coordinate-capabilities", "maintain-task-continuity",
           "verify-and-close-outcome")
 FOUNDATION = (f"skills/{ENTRY}/references/meta-guidance.md",
               f"skills/{ENTRY}/references/meta-guidance.zh-CN.md")
+SHARED_MEMBERS = {
+    **{f"skills/{name}/SKILL.md": f"product/skill-sources/{name}.md" for name in SKILLS},
+    **{name: f"product/skill-sources/{Path(name).name}" for name in FOUNDATION},
+}
 
 CLAUDE_ENTRY = """Claude Code's native Hook supplies brief coordination guidance. Reuse the
 meta-guidance already present in this task. When it is missing, read the bundled
@@ -99,37 +106,6 @@ def split_guidance(data, heading):
     return text.split("\n" + heading, 1)
 
 
-def compose_entry(source, host_intro=None):
-    """Render the Skill, collecting the named duties without exposing source markers."""
-    text = source.decode("utf-8").replace("\r\n", "\n")
-    header = re.match(r"\A---\n(.+?)\n---\n", text, re.DOTALL)
-    fields = header[1].splitlines() if header else []
-    metadata = dict(line.split(": ", 1) for line in fields if ": " in line)
-    if (len(fields) != 2 or metadata.get("name") != ENTRY or
-            not metadata.get("description", "").strip()):
-        raise ValueError("Invalid coordination Skill metadata")
-    # The released Codex entry parser consumes these two fields in this order.
-    text = f"---\nname: {ENTRY}\ndescription: {metadata['description']}\n---\n" + text[header.end():]
-    roles = {"host-entry", "scope", "action", "verification"}
-    sections = {}
-
-    def render(match):
-        role, body = match.groups()
-        if role not in roles or role in sections or not body.strip() or "<!-- accord:" in body:
-            raise ValueError(f"Invalid coordination Skill section: {role}")
-        sections[role] = body
-        return host_intro if role == "host-entry" and host_intro is not None else body
-
-    rendered = re.sub(r"^<!-- accord:([\w-]+) -->\n(.*?)\n^<!-- /accord -->$",
-                      render, text, flags=re.MULTILINE | re.DOTALL)
-    if sections.keys() != roles or "<!-- accord:" in rendered or "<!-- /accord" in rendered:
-        raise ValueError("Incomplete or unmatched coordination Skill sections")
-    skill = rendered.encode("utf-8")
-    if len(skill) > 10000:
-        raise ValueError("Coordination Skill exceeds the 10000-byte input limit")
-    return skill, sections
-
-
 def compile_entry_hook(template, skill, sections):
     """Bind the short Claude context to the full Skill before exposing the package."""
     context = "\n\n".join((
@@ -161,24 +137,6 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
     shared = common.replace(b"\r\n", b"\n").replace(placeholder, setup_mechanism)
     appendix = host_guidance.replace(b"\r\n", b"\n")
     return shared.rstrip() + b"\n\n" + appendix.lstrip()
-
-
-def write_new_projection(output, content):
-    """Publish a fully written Skill without overwriting an existing destination."""
-    with TemporaryDirectory(prefix=".accord-skill-", dir=output.parent) as temporary:
-        staged = Path(temporary) / "SKILL.md"
-        if staged.write_bytes(content) != len(content):
-            raise OSError("Incomplete Skill projection")
-        if os.name == "nt":
-            staged.rename(output)  # Windows rename refuses an existing destination.
-            return
-        try:
-            os.link(staged, output)
-            return
-        except OSError as error:
-            if error.errno not in (errno.EPERM, errno.ENOSYS, errno.EOPNOTSUPP):
-                raise
-            raise OSError(error.errno, "Select a destination filesystem that permits hard links", output) from error
 
 
 def build_codex_lifecycle(output):
@@ -219,13 +177,12 @@ def restore_staged_entry(output, staging, entry, written):
 def build(output):
     """Write a new local marketplace and package. Return the package path."""
     output = Path(output).absolute()
-    source_paths = ["scripts/build_claude_plugin.py", f"{CURRENT}/.codex-plugin/plugin.json",
-                    HOOK_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE, "LICENSE", "NOTICE"]
-    source_paths.extend(f"{CURRENT}/skills/{skill}/SKILL.md" for skill in SKILLS)
-    source_paths.extend(f"{CURRENT}/{name}" for name in FOUNDATION)
+    source_paths = ["scripts/build_claude_plugin.py", "scripts/accord_skill_sources.py",
+                    METADATA_SOURCE, HOOK_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
+                    "LICENSE", "NOTICE", *SHARED_MEMBERS.values()]
     sources = {name: (ROOT / name).read_bytes() for name in source_paths}
 
-    metadata = json.loads(sources[f"{CURRENT}/.codex-plugin/plugin.json"])
+    metadata = json.loads(sources[METADATA_SOURCE])
     version = metadata["version"]
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
         raise ValueError("Expected a current Accord version")
@@ -252,20 +209,15 @@ def build(output):
             "Validate the actual local Desktop Code entry before treating it as supported.\n"
         ).encode("utf-8"),
     }
-    for skill in SKILLS:
-        name = f"skills/{skill}/SKILL.md"
-        files[name] = sources[f"{CURRENT}/{name}"]
+    for name, source in SHARED_MEMBERS.items():
+        files[name] = sources[source]
     entry = f"skills/{ENTRY}/SKILL.md"
     files[entry], sections = compose_entry(sources[ENTRY_SOURCE], CLAUDE_ENTRY)
     files["runtime/accord-hook.cjs"] = compile_entry_hook(sources[HOOK_SOURCE], files[entry], sections)
-    for name in FOUNDATION:
-        files[name] = sources[f"{CURRENT}/{name}"]
     files["skills/coordinate-capabilities/references/native-capabilities.md"] = NATIVE_CAPABILITIES.encode("utf-8")
 
     continuity = "skills/maintain-task-continuity/SKILL.md"
-    head, _ = split_guidance(files[continuity], "## Modes and saved task state")
-    _, tail = split_guidance(files[continuity], "## Interruptions and changed surroundings")
-    interruptions, _ = split_guidance(tail.encode("utf-8"), "## Context capacity and handoff")
+    head, interruptions = split_guidance(files[continuity], "## Interruptions and changed surroundings")
     files[continuity] = (
         head + "\n\n" + CONTINUITY + "## Interruptions and changed surroundings" + interruptions.rstrip() + "\n"
     ).encode("utf-8")

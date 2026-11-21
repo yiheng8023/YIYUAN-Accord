@@ -27,6 +27,9 @@ If a screenshot, link, safe log, revision, or command is already available, you
 may include it. Do not learn a tool or reconstruct repository mechanics solely
 to open an issue.
 
+For an editing issue, it helps to mention whether the change was already saved.
+See [Troubleshooting, updates and exit](docs/user-guide.md#troubleshooting-updates-and-exit).
+
 Maintainers and their Agents should recover safely discoverable repository
 state, artifacts, commands, evidence classification, and reproduction steps.
 They may ask for an inaccessible fact from your device, account, or environment
@@ -69,6 +72,9 @@ Sponsorship does not change these boundaries.
 寻求帮助前，不需要先查 Git revision、受影响产物、能力名称、命令、证据类别或任务拓扑。
 请说明目标、实际与期望结果、已知事实，以及内容是否可能敏感。已有的截图、链接、可公开
 日志、revision 或命令可以一并提供；不要仅为提交 Issue 学习工具或还原仓库操作。
+
+如果遇到编辑问题，也可以告诉我们修改是否已经保存。
+排障入口见[排查、更新与退出](docs/user-guide.md#排查更新与退出)。
 
 维护者及其 Agent 应负责恢复可安全发现的状态与复现步骤。只有设备、账号或环境事实无法
 安全检查且会实质改变下一步时，才应追问；不得假设能访问私有配置、记忆、对话、账号或

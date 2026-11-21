@@ -1,0 +1,44 @@
+"""Check that the isolated Pi candidate supplies the portable ordinary-task duties."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from scripts import build_pi_extension as builder
+
+
+class PiExtensionTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required to load a Pi extension")
+    def test_native_event_preserves_existing_guidance_and_does_not_duplicate_it(self):
+        _, duties = builder.compose_entry((builder.ROOT / builder.ENTRY_SOURCE).read_bytes())
+        foundation = (builder.ROOT / builder.FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
+        wanted = "\n\n".join([foundation, *(duties[k] for k in ("scope", "action", "verification"))])
+        with tempfile.TemporaryDirectory(prefix="accord-pi-test-") as tmp:
+            output = Path(tmp) / "entry.mjs"
+            builder.build(output)
+            script = """
+                const register = (await import(process.argv[1])).default;
+                let before;
+                register({on(name, fn) {
+                  if (name !== "before_agent_start") throw Error(name);
+                  before = fn;
+                }});
+                const base = "Host instructions.";
+                const full = before({systemPrompt: base}).systemPrompt;
+                const {readFileSync} = await import("node:fs");
+                const start = base + "\\n\\n" + JSON.parse(readFileSync(0, "utf8"));
+                console.log(JSON.stringify([full, before({systemPrompt: full}) ?? null,
+                                            before({systemPrompt: start}).systemPrompt]));
+            """
+            run = subprocess.run(["node", "--input-type=module", "-e", script, output.as_uri()],
+                                 input=json.dumps(foundation), text=True, encoding="utf-8",
+                                 capture_output=True, check=True, timeout=10)
+            full, repeat, partial = json.loads(run.stdout)
+            self.assertEqual(full, "Host instructions.\n\n" + wanted)
+            self.assertIsNone(repeat)
+            self.assertEqual(partial, full)
+            with self.assertRaises(FileExistsError):
+                builder.build(output)
