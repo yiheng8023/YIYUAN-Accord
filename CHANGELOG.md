@@ -3,7 +3,7 @@
 ## 开发中（3.3.20 本地候选）
 
 - ChatGPT/Codex 安装助手补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
-- 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。CI 在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。[贡献指南](CONTRIBUTING.md)
+- 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。主验证工作流在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。双语安装示例的检查现会核对公开标签实际指向的提交。[贡献指南](CONTRIBUTING.md)
 - Pi 开发扩展可按会话加载普通任务指导。一组启用、一组未启用的隔离会话都交付了可用的 Hook 文案改动。[实际对照](research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 - Claude 开发包从共用源码构建，可移开整个 Codex 目录再生成。已有 dev.4 的插件成员和市场清单保持逐字节一致。[构建与入口](docs/architecture.md#local-claude-code-candidate)
 

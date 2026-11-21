@@ -154,6 +154,23 @@ Review it against the tracked Codex Skill. The Claude build reads the shared
 source and supplies its own lifecycle guidance. The adapter tests compare both
 projections and the effect of a Codex-specific edit.
 
+The [candidate observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-current-candidate)
+covers isolated read-only CLI and local Desktop Code tasks with the configured
+third-party model. The [CLI write observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-cli-interrupted-write)
+checks the host's interruption, the writer's actual exit, and the result on disk
+for one controlled write. The [desktop follow-up](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-desktop-guidance)
+checks complete guidance delivery to the first request and native `AGENTS.md`
+loading. The [desktop write observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-desktop-write)
+checks native `Write` permission decisions, the files on disk and a new task in
+the same session. Validate each entry's actual engine, scope and permissions.
+[Claude Code Desktop documentation](https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab)
+
+The [same-release Windows comparison](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-windows-packaging)
+supports reuse of the checked renderer evidence across Squirrel and MSIX. Use
+Squirrel as the Windows local Code reference for the current adapter. If a user
+report or host change points to a packaging difference, check the affected MSIX
+session's engine, effective configuration, Hook behavior and observed result.
+
 ### Local Pi extension
 
 Build a self-contained extension from the same English foundation and the scope,
@@ -171,22 +188,7 @@ It loads only this generated file. No reference to the source checkout or
 another host's package is required. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 records which instructions reached the model and what each arm delivered.
 
-The [candidate observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-current-candidate)
-covers isolated read-only CLI and local Desktop Code tasks with the configured
-third-party model. The [CLI write observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-cli-interrupted-write)
-checks the host's interruption, the writer's actual exit, and the result on disk
-for one controlled write. The [desktop follow-up](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-desktop-guidance)
-checks complete guidance delivery to the first request and native `AGENTS.md`
-loading. The [desktop write observation](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-desktop-write)
-checks native `Write` permission decisions, the files on disk and a new task in
-the same session. Validate each entry's actual engine, scope and permissions.
-[Claude Code Desktop documentation](https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab)
-
-The [same-release Windows comparison](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-windows-packaging)
-supports reuse of the checked renderer evidence across Squirrel and MSIX. Use
-Squirrel as the Windows local Code reference for the current adapter. If a user
-report or host change points to a packaging difference, check the affected MSIX
-session's engine, effective configuration, Hook behavior and observed result.
+### Shared coordination across hosts
 
 The existing [verification Skill](../plugins/yiyuan-accord-codex/skills/verify-and-close-outcome/SKILL.md)
 distinguishes an event and its retellings from later use and verified results.

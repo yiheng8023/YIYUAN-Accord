@@ -419,6 +419,7 @@ class NativeOnboardingContractTests(unittest.TestCase):
     def setUp(self):
         definition = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
         self.delivery = definition["delivery"]
+        self.frozen = definition["status"] == "candidate-frozen"
         self.projection = self.delivery["hostProjections"][0]
         self.manifest = json.loads((ROOT / self.projection["manifest"]).read_text(encoding="utf-8"))
         self.identity = json.loads((ROOT / "product/constitution.json").read_text(
@@ -437,7 +438,15 @@ class NativeOnboardingContractTests(unittest.TestCase):
             ["git", "show", f"{source}:{self.projection['manifest']}"], cwd=ROOT,
             env=owned_git_environment(), timeout=30))
         self.assertRegex(released["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
-        expected = [*command.split(), "--ref", f"refs/tags/v{released['version']}"]
+        public_tag = f"refs/tags/v{released['version']}"
+        tagged = subprocess.run(["git", "rev-parse", "--verify", public_tag + "^{commit}"],
+                                cwd=ROOT, env=owned_git_environment(), timeout=30,
+                                capture_output=True, text=True)
+        self.assertEqual(tagged.returncode, 0, f"The validation checkout needs {public_tag}")
+        self.assertEqual(tagged.stdout.strip(), source, f"{public_tag} must point to the declared public source")
+        # A frozen candidate prepares its own tag before publication can create it.
+        install_tag = f"refs/tags/v{self.manifest['version']}" if self.frozen else public_tag
+        expected = [*command.split(), "--ref", install_tag]
         for document, count in (("README.md", 1), ("README.zh-CN.md", 1), ("docs/user-guide.md", 2)):
             with self.subTest(document=document):
                 lines = (ROOT / document).read_text(encoding="utf-8").splitlines()
@@ -1224,6 +1233,20 @@ class SuccessorDevelopmentTests(unittest.TestCase):
 
     def errors(self, contract):
         return development_contract_errors(contract, self.tasks)
+
+    def test_public_installation_source_retains_legacy_contracts_and_rejects_invalid_references(self):
+        message = 'public installation source must identify a full, nonzero Git commit'
+        for bad in (None, 'invalid', '0' * 40):
+            with self.subTest(source=bad):
+                candidate = copy.deepcopy(self.contract)
+                if bad is None:
+                    candidate['delivery'].pop('publicInstallationSource')
+                else:
+                    candidate['delivery']['publicInstallationSource'] = bad
+                self.assertIn(message, self.errors(candidate))
+        legacy = historical_development()
+        self.assertNotIn('publicInstallationSource', legacy['delivery'])
+        self.assertNotIn(message, self.errors(legacy))
 
     def unselected_patch_target(self):
         # The frozen baseline's next patch can already be user-selected.

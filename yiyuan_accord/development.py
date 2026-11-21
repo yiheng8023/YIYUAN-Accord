@@ -482,6 +482,13 @@ def development_contract_errors(contract, golden_task_ids):
     delivery = section("delivery", ("rule",))
     version = delivery.get("version")
     target = cycle.get("targetVersion")
+    # Older projections predate the separate reference for public installations.
+    if ("publicInstallationSource" in delivery
+            or target in _V33_REVIEWED_TARGETS and int(target.rsplit(".", 1)[1]) >= 20):
+        public_source = delivery.get("publicInstallationSource")
+        require(isinstance(public_source, str) and re.fullmatch(r"[0-9a-f]{40}", public_source)
+                and public_source != "0" * 40,
+                "public installation source must identify a full, nonzero Git commit")
     development_version = (isinstance(version, str) and isinstance(target, str)
                            and re.fullmatch(re.escape(target) + r"-dev\.[1-9][0-9]*(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", version) is not None)
     final_version = (isinstance(target, str) and isinstance(release, dict)

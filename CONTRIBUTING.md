@@ -129,6 +129,12 @@ trusted origin before validation. The history readers fail with an unmet-source
 prerequisite rather than substituting current helpers. The product-suite CI
 matrix uses `fetch-depth: 0`.
 
+The installation check resolves the last published tag to the commit in
+`delivery.publicInstallationSource`. A checkout made with `--no-tags` needs that
+tag from its trusted origin. Development examples use the published tag. An
+approved frozen candidate prepares examples for its own tag, whose public
+checkout is verified after publication.
+
 On Windows, use a short full-history checkout and a separately owned short
 `TEMP`/`TMP`/`TMPDIR` for the checker process. Keep those environment changes
 within the owned process scope and verify its cleanup. Short temporary files
