@@ -560,6 +560,17 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
 
+    def test_compact_entry_reassesses_unfinished_work_without_waiting_for_user_input(self):
+        label = 'Accord compaction review:'
+        compact = self.startup_guidance('compact')
+        self.assertIn(label, compact)
+        self.assertIn('last verified progress', compact)
+        self.assertIn('fresh carrier', compact)
+        self.assertIn('keep source recovery', compact)
+        for source in ('startup', 'clear', 'resume', 'fork'):
+            with self.subTest(source=source):
+                self.assertNotIn(label, self.startup_guidance(source))
+
     def test_fork_entry_guidance_preserves_paused_state_and_marks_inheritance(self):
         self.bind()
         self.pause()

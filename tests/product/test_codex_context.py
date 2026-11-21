@@ -198,6 +198,67 @@ class CodexContextTests(unittest.TestCase):
                 self.assertEqual(before["conditions"]["contextGeneration"],
                                  foreign["conditions"]["contextGeneration"])
 
+    def test_desktop_compaction_completion_keeps_only_a_proven_rebuilt_sample(self):
+        # Desktop publishes the rebuilt window and its usage before closing the
+        # original ContextCompaction item. The two notifications share a turn.
+        def at(second):
+            return f"2026-09-14T11:59:{second:02}Z"
+
+        receipt = {"response_id": "compact-response", "thread_id": SESSION, "turn_id": TURN}
+        snapshot = {"compaction_response_id": "compact-response", "latest_token_usage_record": receipt,
+                    "resume_metadata": {"last_started_turn_id": TURN}}
+        context = {"turn_id": TURN, "cwd": str(self.workspace), "model": self.binding["model"]}
+        end = {"type": "item_completed", "thread_id": SESSION, "turn_id": TURN,
+               "started_at_ms": NOW - 20000, "completed_at_ms": NOW - 5000,
+               "item": {"type": "ContextCompaction", "id": "item-a"}}
+        usage = self.usage(last=4200, cumulative=61000, timestamp=at(54))
+
+        def replay(marker=snapshot, completion=end, intervening=(), post_usage=usage):
+            self.write(self.meta(), self.context(), self.usage(last=9400, timestamp=at(40)),
+                       self.line({"type": "compacted", "payload": marker}, at(52)),
+                       self.line({"type": "world_state", "payload": {}}, at(53)),
+                       self.line({"type": "turn_context", "payload": context}, at(53)),
+                       self.line({"type": "event_msg", "payload": {"type": "thread_settings_applied"}}, at(53)),
+                       post_usage, *intervening, self.line({"type": "event_msg", "payload": completion}, at(55)))
+            return self.observe()
+
+        for size in (0, 2 * 1024 * 1024):
+            with self.subTest(snapshot_bytes=size):
+                result = replay({**snapshot, "message": "x" * size})
+                self.assertEqual(result["state"], "observed", result)
+                self.assertEqual(result["lastResponseTokens"], 4200)
+                self.assertEqual(result["compaction"]["scope"], "current-turn-bounded-transcript")
+                self.assertEqual(result["compaction"]["completedAtMs"], end["completed_at_ms"])
+                self.assertEqual(result["compaction"]["durationMs"], 15000)
+                self.assertFalse(result["compaction"]["earlierDistinctCompletionObserved"])
+        for changes in ({"resume_metadata": {"last_started_turn_id": "other"}},
+                        {"compaction_response_id": "unrelated"},
+                        {"latest_token_usage_record": {**receipt, "thread_id": "other"}}):
+            with self.subTest(changes=changes):
+                self.assertEqual(replay({**snapshot, **changes})["state"], "unknown")
+        for start in (NOW - 6000, NOW + 1, None):
+            with self.subTest(start=start):
+                self.assertEqual(replay(completion={**end, "started_at_ms": start})["state"], "unknown")
+        another = self.line({"type": "event_msg", "payload": {"type": "context_compacted"}}, at(54))
+        self.assertEqual(replay(intervening=[another])["state"], "unknown")
+        self.assertEqual(replay(post_usage=self.usage(timestamp=at(49)))["state"], "unknown")
+        # A partial snapshot outside the bounded reader is never accepted.
+        self.assertEqual(replay({**snapshot, "message": "x" * (17 * 1024 * 1024)})["reason"], "compaction")
+
+    def test_compaction_history_is_bounded_to_the_observed_turn_model_and_workspace(self):
+        def done(item_id):
+            return self.line({"type": "event_msg", "payload": {"type": "item_completed",
+                "thread_id": SESSION, "turn_id": TURN, "item": {"type": "ContextCompaction", "id": item_id}}})
+
+        for boundary, latest_id, earlier in ((self.context(), "a", False), (self.context(), "b", True),
+                (self.context(turn="another"), "b", False), (self.context(model="another"), "b", False),
+                (self.context(cwd=self.root), "b", False)):
+            with self.subTest(boundary=boundary, latest_id=latest_id):
+                self.write(self.meta(), self.context(), done("a"), boundary, self.context(), done(latest_id), self.usage())
+                observed = self.observe()["compaction"]
+                self.assertEqual(observed["earlierDistinctCompletionObserved"], earlier)
+                self.assertIsNone(observed["durationMs"])
+
     def test_rejects_expired_future_contradictory_or_unterminated_token_evidence(self):
         self.write(self.meta(), self.context(), self.usage(timestamp="2026-09-14T11:00:00Z"))
         self.assertEqual(self.observe()["reason"], "token-count-expired")

@@ -5511,6 +5511,37 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)['value']['context']['reason'], 'input-changed-between-state-and-context')
 
+    def test_first_rebuilt_desktop_sample_can_choose_a_bounded_step_or_prepare_handoff(self):
+        self.native_context()
+        transcript = next(Path(self.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
+        records = [json.loads(line) for line in transcript.read_text(encoding='utf-8').splitlines()]
+        thread = records[0]['payload']['id']
+        turn = records[1]['payload']['turn_id']
+        stamp = records[-1]['timestamp']
+        end = int(datetime.fromisoformat(stamp).timestamp() * 1000)
+        snapshot = {'compaction_response_id': 'rebuild', 'latest_token_usage_record': {
+            'thread_id': thread, 'turn_id': turn, 'response_id': 'rebuild'},
+            'resume_metadata': {'last_started_turn_id': turn}}
+        completed = {'type': 'item_completed', 'thread_id': thread, 'turn_id': turn,
+                     'started_at_ms': end - 1000, 'completed_at_ms': end,
+                     'item': {'type': 'ContextCompaction', 'id': 'done'}}
+        with transcript.open('a', encoding='utf-8') as stream:
+            for row in ({'type': 'compacted', 'payload': snapshot}, records[1], records[-1],
+                        {'type': 'event_msg', 'payload': completed}):
+                stream.write(json.dumps({'timestamp': stamp, **row}) + '\n')
+        self.params['arguments']['includeContext'] = True
+        observed = self.inspect()['value']
+        self.assertEqual(observed['context']['state'], 'observed')
+        self.assertEqual(observed['context']['compaction']['completedAtMs'], end)
+        assessment = self.context_assessment(observed)
+        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
+        for cost, expected in ((1000, 'continue-bounded'), (7000, 'prepare-handoff')):
+            with self.subTest(cost=cost):
+                assessment['estimates']['nextWorkTokens'] = cost
+                result = self.inspect()['value']['contextAssessment']
+                self.assertEqual(result['decision'], expected)
+                self.assertFalse(result['sourceReleaseAllowed'])
+
     def test_context_assessment_uses_prior_basis_and_consumes_same_generation_growth(self):
         self.native_context()
         self.params['arguments']['includeContext'] = True

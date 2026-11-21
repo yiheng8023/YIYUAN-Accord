@@ -54,7 +54,7 @@
     ],
     "additionalHostAdaptation": "deferred",
     "scopeRule": "The 3.3.20 maintenance candidate retains the six selected local OpenAI execution/control paths and their selected modes: CLI, Desktop, VS Code, local-only Work/Remote, mobile Remote of selected local hosts and bounded SDK duties. Per the final r38 decision retained in r39, independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations were deferred for that release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
-    "sourceDecision": "The public installation source is tag v3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62. The r147 local candidate covers the existing ChatGPT/Codex package and its Hook approval wording. The selected Git revision is bound in the review receipt. PLAN records the package digest and links the candidate source after selection. The Claude build, Pi extension and bounded DeepSeek and Antigravity observations have separate scopes.",
+    "sourceDecision": "The public installation source remains tag v3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62. The r148 local development package adds a Codex desktop compaction fix to the r147 installation wording. Package qualification must use the revised bytes. The Claude build, Pi extension and bounded DeepSeek and Antigravity observations have separate scopes.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -131,15 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.20-dev.1+r147",
+    "version": "3.3.20-dev.2+r148",
     "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
-    "rule": "The selected local package delivers ChatGPT/Codex onboarding guidance for the Allow or Trust control. The public marketplace installation examples keep the published tag until a qualified release. Source builders and host observations have separate evidence.",
+    "rule": "The local package covers ChatGPT/Codex Hook approval wording and the revised context observation and handoff assessment guidance after desktop compaction. Public installation examples keep the published tag until a qualified release. Source builders and host observations have separate evidence.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.20-dev.1+r147",
-        "packageSha256": "56d14e20e3dc01ef150d4c696012ee9d5ceee6ca196c3714f9b4257b5f274dca",
+        "packageVersion": "3.3.20-dev.2+r148",
+        "packageSha256": "86b5f8e8fdc3908131d7e76fe3af87cbf6a1a8b945605c7d9dfe0f9831ba7c5f",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -6492,7 +6492,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "The corrected source ea70be2a passed all 1,521 Windows tests and three static checks. The temporary runner then exited during its Git post-check. Independent readback matched every test ID, its order and its result. At release freeze, check any intervening source and package changes and complete the independent review of applicable material and both formal qualification passes. At the pre-release GitHub revision, check both Python badges, installation examples, the seven product and two native lifecycle jobs and their artifacts. Use isolated copies for new maintenance tasks. Observe Pi handoff when a real task needs it. For a new Antigravity observation, verify that its normal Skill path can read the body within the selected workspace and that delegated tasks have an observable terminal state. Reuse the r147 business outputs. Reserve extension checks for editor-specific behavior. DeepSeek receipt lookups require an authoritative source and a real write boundary. Common, ChatGPT/Codex and Claude maintenance continue in parallel.",
+    "work": "Prioritize the r148 compaction correction. Compare verified progress and the remaining work at a natural recovery. A handoff outcome requires an authorized fresh target, demonstrated takeover and one writer. Qualify the revised package against its own digest. The corrected source ea70be2a passed all 1,521 Windows tests and three static checks. The temporary runner then exited during its Git post-check. Independent readback matched every test ID, its order and its result. At release freeze, check any intervening source and package changes and complete the independent review of applicable material and both formal qualification passes. At the pre-release GitHub revision, check both Python badges, installation examples, the seven product and two native lifecycle jobs and their artifacts. Use isolated copies for new maintenance tasks. Observe Pi handoff when a real task needs it. For a new Antigravity observation, verify that its normal Skill path can read the body within the selected workspace and that delegated tasks have an observable terminal state. Reuse the r147 business outputs. Reserve extension checks for editor-specific behavior. DeepSeek receipt lookups require an authoritative source and a real write boundary. Common, ChatGPT/Codex and Claude maintenance continue in parallel.",
     "requires": "Reuse the completed r101 asset dispositions as the baseline; scope new checks to consequential changes and demonstrated gaps under PLAN current-work. Preserve necessary duties when implementations are replaced or retired; close confirmed in-scope defects with appropriate regression and actual consequence evidence. Unresolved necessary outcomes block dependent completion; other unknowns retain scope, effect and revisit triggers without becoming universal blockers. Reconcile current plans, baseline, acceptance, machine projection and affected user/release text; retain immutable history. Use existing sufficient host/third-party controls and same-host Accord enabled/disabled comparisons for incremental value; single-arm development and human rescue do not prove autonomous improvement. No new complex score, manufactured user task or business replay. The current F/A and quality, capacity and reserve declarations remain the starting requirements; changes need sourced justification, authority and impact review, not relaxed limits to recognize an old result. Before an authorized release require exact candidate/source identity, necessary full regression and statics, applicable independent review/qualification, required pre-release hosted terminals, matched notes and closed preparatory resources. After publication verify release identity, any triggered tag CI, installation, actual adoption and final owned-resource/protocol closure. Keep these subsequent outputs in their actual order rather than making them circular publication prerequisites. Declarations establish neither readiness nor authority."
   },
   "claimCeiling": {
@@ -6521,7 +6521,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r147",
+    "revision": "r148",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

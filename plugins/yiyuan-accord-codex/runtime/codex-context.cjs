@@ -413,6 +413,49 @@ function completedCompaction(line, sessionId, turnId) {
     boundedText(payload.item.id, 200);
 }
 
+// Desktop can publish the rebuilt token sample before closing its compaction
+// item. Only this ordered, same-turn native sequence can retain that sample.
+function rebuiltSample(rows, endIndex, binding, completion) {
+  let i = endIndex;
+  const previous = () => i > 0 ? parseRow(rows[--i]) : null;
+  const usage = previous();
+  if (usage?.type !== 'event_msg' || usage.payload?.type !== 'token_count') return null;
+  let context = previous();
+  if (context?.type === 'event_msg' && context.payload?.type === 'thread_settings_applied') context = previous();
+  if (context?.type !== 'turn_context' || context.payload?.turn_id !== binding.turnId ||
+      context.payload.model !== binding.model || !text(context.payload.cwd) ||
+      !samePath(context.payload.cwd, binding.cwd)) return null;
+  if (i === 0) return 'prefix-missing';
+  let marker = previous();
+  if (marker?.type === 'world_state') {
+    if (i === 0) return 'prefix-missing';
+    marker = previous();
+  }
+  if (marker?.type !== 'compacted') return null;
+  const data = marker.payload;
+  const receipt = data?.latest_token_usage_record;
+  if (receipt?.thread_id !== binding.sessionId || receipt.turn_id !== binding.turnId ||
+      data.resume_metadata?.last_started_turn_id !== binding.turnId ||
+      !boundedText(data.compaction_response_id, 256) || receipt.response_id !== data.compaction_response_id) return null;
+  const times = [completion.payload.started_at_ms, Date.parse(marker.timestamp), Date.parse(context.timestamp),
+    Date.parse(usage.timestamp), completion.payload.completed_at_ms, Date.parse(completion.timestamp)];
+  return times.every((time, index) => integer(time) && (!index || time >= times[index - 1])) ? 'verified' : null;
+}
+
+function contextTailReady(rows, binding) {
+  if (!rows.some(row => parseRow(row)?.type === 'turn_context')) return false;
+  // Only seek farther for a still-current sample with an otherwise plausible
+  // rebuild sequence cut off by the initial tail. The normal byte cap applies.
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const line = parseRow(rows[i]);
+    if (completedCompaction(line, binding.sessionId, binding.turnId)) {
+      return rebuiltSample(rows, i, binding, line) !== 'prefix-missing';
+    }
+    if (line?.type === 'turn_context' || line?.type === 'event_msg' && line.payload?.type === 'token_count') break;
+  }
+  return true;
+}
+
 // Typed directory merge patches are source evidence, never permission or invocation.
 function directoryDelta(line) {
   const p = line?.payload, state = p?.state;
@@ -1528,7 +1571,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         // Context after reconciliation also verifies the original input prefix.
         return requiredScan ? retryOrigin(rows, binding, requiredScan.anchorHash) >= 0
           : retry ? retryOrigin(rows, binding, options.retryInputSha256) >= 0
-          : rows.some((row) => parseRow(row)?.type === 'turn_context');
+          : contextTailReady(rows, execution);
       };
       while (tailOffset > 0 && tailBytes < MAX_TAIL_BYTES && !hasBoundary()) {
         tailBytes *= 2;
@@ -1622,9 +1665,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let targetContext = null;
   let latestToken = null;
   let pendingGeneration = null;
+  let compaction = null;
+  let lastCompactionId = null;
+  let sawEarlierCompaction = false;
   const generationEvents = [];
 
-  for (const row of tailRows) {
+  for (const [index, row] of tailRows.entries()) {
     const line = parseRow(row);
     if (!line) return empty('invalid-complete-tail-record');
     if (line.type === 'turn_context') {
@@ -1632,11 +1678,20 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (!payload || !text(payload.turn_id) || !text(payload.cwd) || !text(payload.model)) {
         return empty('invalid-turn-context');
       }
+      if (currentTurn !== payload.turn_id || currentModel !== payload.model ||
+          !currentCwd || !samePath(currentCwd, payload.cwd)) {
+        lastCompactionId = null;
+        sawEarlierCompaction = false;
+      }
       currentTurn = payload.turn_id;
       currentModel = payload.model;
       currentCwd = payload.cwd;
       latestToken = null;
       pendingGeneration = null;
+      compaction = null;
+      // This offset already identifies a new context. Older events may fall
+      // outside a later bounded read and cannot describe this generation.
+      generationEvents.length = 0;
       if (currentTurn === binding.turnId) targetContext = {offset: row.offset, model: currentModel, cwd: currentCwd};
       continue;
     }
@@ -1644,15 +1699,34 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
 
     const payloadType = line.type === 'event_msg' ? line.payload?.type : null;
     const responseType = line.type === 'response_item' ? line.payload?.type : null;
+    const completed = completedCompaction(line, binding.sessionId, currentTurn);
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
-        line.type === 'compacted' || completedCompaction(line, binding.sessionId, currentTurn)) {
-      latestToken = null;
-      pendingGeneration = 'compaction';
+        line.type === 'compacted' || completed) {
+      if (!completed || !latestToken || Date.parse(line.timestamp) > now ||
+          rebuiltSample(tailRows, index, binding, line) !== 'verified') {
+        latestToken = null;
+        pendingGeneration = 'compaction';
+      }
+      compaction = null;
+      if (completed) {
+        const {id} = line.payload.item;
+        if (lastCompactionId !== null && lastCompactionId !== id) sawEarlierCompaction = true;
+        lastCompactionId = id;
+        const {started_at_ms: start, completed_at_ms: end} = line.payload;
+        const completedAtMs = integer(end) && end <= Date.parse(line.timestamp) && end <= now ? end : null;
+        compaction = {scope: 'current-turn-bounded-transcript', completedAtMs,
+          durationMs: completedAtMs !== null && integer(start) && start <= end ? end - start : null,
+          earlierDistinctCompletionObserved: sawEarlierCompaction,
+          sourceRef: `codex-rollout:${relative.split(path.sep).join('/')}#byte=${row.offset}`};
+      }
       generationEvents.push({kind: 'compaction', offset: row.offset});
       continue;
     }
     if (payloadType === 'model_rerouted') {
       latestToken = null;
+      compaction = null;
+      lastCompactionId = null;
+      sawEarlierCompaction = false;
       pendingGeneration = 'reroute';
       generationEvents.push({kind: 'reroute', offset: row.offset, toModel: line.payload?.to_model ?? null});
       if (text(line.payload?.to_model)) currentModel = line.payload.to_model;
@@ -1686,7 +1760,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     return empty('turn-cwd-mismatch');
   }
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
-  if (!latestToken) return empty(pendingGeneration || 'current-turn-token-count-unavailable');
+  if (!latestToken) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),
+    ...(compaction ? {compaction} : {})};
   if (latestToken.observedAtMs > now) return empty('token-count-from-future');
   const validUntilMs = latestToken.observedAtMs + maxAgeMs;
   if (!Number.isSafeInteger(validUntilMs) || validUntilMs <= now) {
@@ -1718,6 +1793,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     windowTokens: latestToken.window, observedAtMs: latestToken.observedAtMs, validUntilMs,
     sampleAgeMs: now - latestToken.observedAtMs,
     observationId, sourceRef, recordedHostVersion: meta.cli_version,
+    ...(compaction ? {compaction} : {}),
     hostSourceRef: liveHost.host?.sourceRef ?? null,
     ...(association ? {turnAssociation: association} : {}),
   });
