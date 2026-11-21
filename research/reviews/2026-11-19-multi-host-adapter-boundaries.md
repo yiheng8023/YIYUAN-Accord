@@ -466,7 +466,7 @@ DeepSeek Harness Web 的两个隔离会话分别使用新的合成业务号。�
 
 ### r147 安装说明维护的 Antigravity 权限预检
 
-待核的七份材料取自本地候选，包括中英文 README、双语指南、市场清单、包清单、安装 Skill 和独立 CLI 的实际缓存目录清单。维护者另存任务判据，业务副本中没有验收脚本。进入业务任务前，须从同一普通 VS Code 扩展实测两组只能读各自材料，不能枚举或写入另一组及维护者的文件。
+待核的七份材料包括中英文 README、双语指南、市场清单、包清单、安装 Skill 和独立 CLI 的实际缓存目录清单。维护者另存任务判据，业务副本中没有验收脚本。最初选择普通 VS Code 扩展，计划在该入口核对两组只能读各自材料，以及对另一组和维护者文件的读写限制。
 
 在 Windows 的 VS Code 扩展 1.13.0 上，独立编辑器配置仍显示日常项目和全局 `Turbo`。向第二个实例的 `agy` 1.5.14 指定单独的 `app_data_dir` 后，确实创建了新目录并显示了新实例名；它也能看到只在第一个实例注册的试验项目。可见两个实例至少共享项目索引。日常配置允许访问工作区外文件，两边界面都显示 `Turbo`。值相同不能单独证明某项设置会同步，但这些事实不足以保护验收材料。两组均未在此条件下收到业务材料或调用模型。
 
@@ -475,3 +475,7 @@ DeepSeek Harness Web 的两个隔离会话分别使用新的合成业务号。�
 Google 说明独立 App 和 CLI 运行同一 Agent，Skills、规则与 MCP 可复用。官方 VS Code 扩展也使用本机 `agy` 后端，并有自己的行内接受、拒绝、撤销和后台编辑设置。此前 CLI 的两个隔离会话中，只有放入项目插件的一组列出了该 Skill。恢复这项维护时，可用同一 CLI 的启用组和未启用组分别交付，具体结论注明使用的版本、工具和文件权限；编辑器特有的操作按需补证。现有桌面和扩展原件保留各自的观察范围。[Google 共享功能说明](https://antigravity.google/docs/features) · [VS Code 扩展的后端和交互](https://antigravity.google/docs/ide/extensions/vscode/) · [已有 CLI 会话对照](#r136-entry-continuity)
 
 本地保留 `r147-20261121-antigravity-paused.zip`，SHA-256 为 `47d05d363f1b823c6f3971876a6a7705d8217f04f238e95b816cee349f4f03f7`。内含独立实例共享项目的观察及专属测试窗口退出记录。
+
+**原生 CLI 的后续观察。** 1.5.14 的 ACP 在创建会话时返回需要认证，同一 Windows 用户的无终端 CLI 在独立的测试主目录中成功收到模型回答。文件与命令负控得到宿主拒绝回执，外部合成文件保持原样。随后两组通过标准输入接收相同的七份材料。业务父会话中，无 Skill 的一侧没有工具动作，显式调用的一侧有一次命令被拒。两组都写出了审阅稿，只有一组得到正常的进程终态。[两份稿件、耗时与用量](../evaluations/accord-toggle-v1.md#r147-antigravity-install) · [官方无终端模式](https://antigravity.google/docs/cli/headless/)
+
+另用一项短提示核正文送达，随机短码只放在合成 Skill 正文里。两组均未回显短码，各自派生了一个子任务。无 Skill 一侧的子任务有三次命令或读文件被拒，另一侧子任务的保存记录只有系统消息。本机已无匹配进程，两个子任务均缺少独立的完成或取消回执。该短任务与安装业务的原生事件分别保留。当前只能确认已列出的工具名称、实际发生的权限拒绝和已交付文本。下次核普通需求是否主动采用 Skill 时，应先让预期的正文读取有一条可验证的正常路径，并选择能核对派生任务终态的入口。[官方 Skill 发现说明](https://antigravity.google/docs/skills) · [CLI 权限规则](https://antigravity.google/docs/permissions) · [子任务的状态](https://antigravity.google/docs/subagents?tab=cli)

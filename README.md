@@ -49,15 +49,15 @@ In one comparison, both runs produced a usable quick-start card. The enabled run
 
 ## Get started
 
-Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app, then use a supported Codex or local Work entry. The host needs a compatible Node executable; Node 24 is the current tested recommendation. Ordinary use does not require Python. Repository development and verification support Python 3.13–3.15, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. Use a supported Codex entry or a local Work session that coordinates and executes the task on your computer. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. Repository development and verification support Python 3.13–3.15, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
-1. **Install.** Register the 3.3.19 marketplace source with the command below. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
+1. **Register the marketplace source.** The CLI command below adds the published 3.3.19 source. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
    ```
 
-2. **Enable plugins and Accord.** Allow plugin use in the host and enable Accord in the scope you actually use. In CLI `/plugins`, select the marketplace, install, and press `Space` on the installed plugin to turn it on or off.
+2. **Install and enable Accord.** With plugins allowed in your host, open `/plugins` in the CLI, select the marketplace, install **YIYUAN Accord**, and press `Space` on the installed entry to enable it. On desktop, install it from the plugin catalog and enable it in the scope you use.
 3. **Manually allow Hooks after installation and updates.** Hooks are plugin scripts that run at task events. On the tested desktop, review each pending hook after the first installation and after each update. The approval action reads **Allow** or, in some localized interfaces, **Trust**. Open **Settings → Hooks → YIYUAN Accord** or use the hook indicator beside the chat input. In the CLI, review the current definitions with `/hooks`. [Installation and verification](docs/user-guide.md)
 4. **Start a new task and describe the goal.** For example: “Help me complete this task. If conditions change, correct the affected work and check the result before delivery.”
 

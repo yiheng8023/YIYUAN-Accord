@@ -49,15 +49,15 @@ flowchart TD
 
 ## 开始使用
 
-正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装，再从支持相应运行条件的 Codex 或本地 Work 入口使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。仓库开发与验证支持 Python 3.13–3.15，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。可在支持的 Codex 入口使用，也可在由本机编排并执行任务的本地 Work 会话中使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。仓库开发与验证支持 Python 3.13–3.15，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **安装。** 用下方命令登记 3.3.19 的插件来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
+1. **登记插件来源。** 下方 CLI 命令添加已发布的 3.3.19 来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
    ```
 
-2. **启用插件。** 确认宿主允许使用插件，并在实际使用范围内启用 Accord。CLI 在 `/plugins` 中选择来源、安装，并对已安装项按 `Space` 启停。
+2. **安装并启用 Accord。** 确认宿主允许使用插件后，在 CLI 的 `/plugins` 中选择来源，安装 **YIYUAN Accord**，然后对已安装项按 `Space` 启用。桌面端可在插件目录中安装，再在实际使用的范围内启用。
 3. **首次安装及更新后，手动允许 Hook。** Hook 是在任务事件发生时运行的插件脚本。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[安装与核验说明](docs/user-guide.md)
 4. **新建任务，直接描述目标。** 例如：“帮我完成这件事；中途有变化时，继续修正受影响的工作，并在交付前检查结果。”
 

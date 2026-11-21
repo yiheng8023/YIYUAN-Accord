@@ -262,12 +262,12 @@ does not prebuild empty candidate interfaces or schedule another adaptation.
 
 The current 3.3 foundation is the [English translation](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)
 of the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md).
-The Chinese text is the semantic basis; its translation and source are pinned
-separately. Entry hooks load English, while Chinese remains available on demand.
-The package loads one English foundation and one task coordination body. The existing
-entry reader supplies both at supported SessionStart and SubagentStart events;
-the guidance-only SubagentStart handler leaves parent state untouched.
-UserPromptSubmit captures the current input and supplies a bounded reconciliation
+The Chinese text is the semantic basis. Its translation and source are pinned
+separately. In the ChatGPT/Codex adapter, the entry reader supplies the English
+foundation and task coordination guidance at supported `SessionStart` and
+`SubagentStart` events. The Chinese source is available on demand. The
+`SubagentStart` handler leaves parent state untouched.
+The Codex `UserPromptSubmit` hook captures the current input and supplies a bounded reconciliation
 notice with an authorized guidance locator; it does not repeat the full bodies
 or establish their adoption. Exact source
 identity and primary exposure are included in package validation. Positive
