@@ -20,6 +20,24 @@ BRIDGE = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
 CHECKPOINT = BRIDGE.with_name('task-checkpoint.cjs')
 
 
+def task_started(turn_id, root_turn_id, trigger, *, parent=None):
+    return {
+        'type': 'event_msg',
+        'payload': {
+            'type': 'task_started',
+            'turn_id': turn_id,
+            'root_turn_id': root_turn_id,
+            'turn_attribution': {
+                'turn_id': turn_id,
+                'root_turn_id': root_turn_id,
+                'turn_trigger': trigger,
+                'parent_turn_id': parent,
+                'initiating_agent_path': None,
+            },
+        },
+    }
+
+
 def native_tool_result(call):
     reply = call.get('result') or {}
     value = reply.get('structuredContent')
@@ -554,10 +572,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         token = self.stored_status(session)['epoch']
         rows = [
             {'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': old, 'reason': 'interrupted'}},
-            {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': turn,
-                'root_turn_id': turn, 'turn_attribution': {'turn_id': turn,
-                'root_turn_id': turn, 'turn_trigger': 'resume_interrupted_task',
-                'parent_turn_id': None, 'initiating_agent_path': None}}},
+            task_started(turn, turn, 'resume_interrupted_task'),
             {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}},
         ]
         if alter:
@@ -641,11 +656,12 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         rows = [
             {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': original,
                 'root_turn_id': previous_root, 'error': error}},
-            {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': turn,
-                'root_turn_id': root, 'turn_attribution': {'turn_id': turn, 'root_turn_id': root,
-                    'turn_trigger': 'capacity_retry_automatic' if capacity else 'app_tool_send_message',
-                    'parent_turn_id': None if capacity else 'sender-turn-' + turn,
-                    'initiating_agent_path': None}}},
+            task_started(
+                turn,
+                root,
+                'capacity_retry_automatic' if capacity else 'app_tool_send_message',
+                parent=None if capacity else 'sender-turn-' + turn,
+            ),
             {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}},
         ]
         if not capacity:
@@ -685,11 +701,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
                 'turn_id': original, 'root_turn_id': original, 'error': {
                     'codex_error_info': 'server_overloaded',
                     'message': 'Selected model is at capacity. Please try a different model.'}}},
-            {'type': 'event_msg', 'payload': {'type': 'task_started',
-                'turn_id': turn, 'root_turn_id': turn, 'turn_attribution': {
-                    'turn_id': turn, 'root_turn_id': turn,
-                    'turn_trigger': trigger,
-                    'parent_turn_id': None, 'initiating_agent_path': None}}},
+            task_started(turn, turn, trigger),
             {'type': 'turn_context', 'payload': {'turn_id': turn,
                 'model': meta['model'], 'cwd': str(self.work)}},
         ]
@@ -873,10 +885,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         if v2:
             records[0]['payload'].update(session_id=session, source='vscode', multi_agent_version='v2',
                 history_mode='paginated', thread_source='agent_created_thread')
-            records.insert(1, {'type': 'event_msg', 'payload': {'type': 'task_started',
-                'turn_id': meta['turn_id'], 'root_turn_id': meta['turn_id'], 'turn_attribution': {
-                    'turn_id': meta['turn_id'], 'root_turn_id': meta['turn_id'], 'turn_trigger': 'composer',
-                    'parent_turn_id': None, 'initiating_agent_path': None}}})
+            records.insert(1, task_started(meta['turn_id'], meta['turn_id'], 'composer'))
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row})+'\n' for row in records), encoding='utf-8')
         self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Continue this work.',
             'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
@@ -1897,21 +1906,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             'type': 'event_msg',
             'payload': {'type': 'task_complete', 'turn_id': old, 'root_turn_id': old, 'error': None},
         }
-        start = {
-            'type': 'event_msg',
-            'payload': {
-                'type': 'task_started',
-                'turn_id': new,
-                'root_turn_id': old,
-                'turn_attribution': {
-                    'turn_id': new,
-                    'root_turn_id': old,
-                    'turn_trigger': 'goal',
-                    'parent_turn_id': old,
-                    'initiating_agent_path': None,
-                },
-            },
-        }
+        start = task_started(new, old, 'goal', parent=old)
         context = {
             'type': 'turn_context',
             'payload': {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'},
@@ -1934,21 +1929,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 'type': 'event_msg',
                 'payload': {'type': 'task_complete', 'turn_id': goal, 'root_turn_id': old, 'error': None},
             },
-            {
-                'type': 'event_msg',
-                'payload': {
-                    'type': 'task_started',
-                    'turn_id': human,
-                    'root_turn_id': human,
-                    'turn_attribution': {
-                        'turn_id': human,
-                        'root_turn_id': human,
-                        'turn_trigger': 'composer',
-                        'parent_turn_id': None,
-                        'initiating_agent_path': None,
-                    },
-                },
-            },
+            task_started(human, human, 'composer'),
             {
                 'type': 'turn_context',
                 'payload': {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'},
@@ -1983,21 +1964,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 'type': 'event_msg',
                 'payload': {'type': 'task_complete', 'turn_id': human, 'root_turn_id': human, 'error': None},
             },
-            {
-                'type': 'event_msg',
-                'payload': {
-                    'type': 'task_started',
-                    'turn_id': goal,
-                    'root_turn_id': human,
-                    'turn_attribution': {
-                        'turn_id': goal,
-                        'root_turn_id': human,
-                        'turn_trigger': 'goal',
-                        'parent_turn_id': human,
-                        'initiating_agent_path': None,
-                    },
-                },
-            },
+            task_started(goal, human, 'goal', parent=human),
             {
                 'type': 'turn_context',
                 'payload': {'turn_id': goal, 'cwd': str(self.work), 'model': 'observed-model'},
@@ -2072,9 +2039,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     'content': [{'type': 'input_text', 'text': 'Synthetic native human reply'}],
                     'internal_chat_message_metadata_passthrough': {'turn_id': new, 'content_item_kinds': ['user.text'],
                     'content_item_metadata': [{'provenance': {'type': 'user'}}]}}}
-                start = {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': new, 'root_turn_id': new,
-                    'turn_attribution': {'turn_id': new, 'root_turn_id': new, 'turn_trigger': 'composer',
-                    'parent_turn_id': None, 'initiating_agent_path': None}}}
+                start = task_started(new, new, 'composer')
                 done = lambda turn, error=None: {'type': 'event_msg', 'payload': {'type': 'task_complete',
                     'turn_id': turn, 'root_turn_id': turn, 'error': error}}
                 rows = {'completed-before': [context(new), done(new), human],
@@ -2175,9 +2140,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                         'internal_chat_message_metadata_passthrough': {'turn_id': 'second',
                             'content_item_kinds': ['additional_content.codex_apps_open_page']}}})
                 if mode in ('async-start', 'unknown-start', 'async-parent'):
-                    start = {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 'first',
-                        'root_turn_id': 'first', 'turn_attribution': {'turn_id': 'first', 'root_turn_id': 'first',
-                            'turn_trigger': 'send_user_message_async_question', 'parent_turn_id': None, 'initiating_agent_path': None}}}
+                    start = task_started('first', 'first', 'send_user_message_async_question')
                     if mode == 'unknown-start': start['payload']['turn_attribution']['turn_trigger'] = 'unknown'
                     if mode == 'async-parent': start['payload']['turn_attribution']['parent_turn_id'] = 'foreign'
                     rows[:0] = [done(meta['turn_id']), start]
@@ -7549,9 +7512,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                         edge[2]['payload']['root_turn_id'] = one
                     nextroot = root if first == 'root' else two
                     edge.extend([{'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': one, 'root_turn_id': root, 'error': None}},
-                        {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': two, 'root_turn_id': nextroot,
-                         'turn_attribution': {'turn_id': two, 'root_turn_id': nextroot, 'turn_trigger': 'goal',
-                                              'parent_turn_id': one if first == 'root' else None, 'initiating_agent_path': None}}},
+                        task_started(two, nextroot, 'goal', parent=one if first == 'root' else None),
                         {'type': 'turn_context', 'payload': {'turn_id': two, 'root_turn_id': nextroot, 'cwd': str(self.work), 'model': 'observed-model'}},
                         self.goal_context_record(turn=two)])
                     if corrupt: edge[-3]['payload']['turn_attribution']['parent_turn_id'] = 'foreign'
@@ -8069,21 +8030,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 'type': 'event_msg',
                 'payload': {'type': 'task_complete', 'turn_id': old, 'root_turn_id': root, 'error': None},
             },
-            {
-                'type': 'event_msg',
-                'payload': {
-                    'type': 'task_started',
-                    'turn_id': new,
-                    'root_turn_id': root,
-                    'turn_attribution': {
-                        'turn_id': new,
-                        'root_turn_id': root,
-                        'turn_trigger': 'goal',
-                        'parent_turn_id': old,
-                        'initiating_agent_path': None,
-                    },
-                },
-            },
+            task_started(new, root, 'goal', parent=old),
             {
                 'type': 'turn_context',
                 'payload': {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'},
@@ -8402,21 +8349,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                                 'error': None,
                             },
                         },
-                        {
-                            'type': 'event_msg',
-                            'payload': {
-                                'type': 'task_started',
-                                'turn_id': human,
-                                'root_turn_id': human,
-                                'turn_attribution': {
-                                    'turn_id': human,
-                                    'root_turn_id': human,
-                                    'turn_trigger': 'composer',
-                                    'parent_turn_id': None,
-                                    'initiating_agent_path': None,
-                                },
-                            },
-                        },
+                        task_started(human, human, 'composer'),
                         {
                             'type': 'turn_context',
                             'payload': {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'},
@@ -8444,21 +8377,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                                 'error': None,
                             },
                         },
-                        {
-                            'type': 'event_msg',
-                            'payload': {
-                                'type': 'task_started',
-                                'turn_id': goal,
-                                'root_turn_id': human,
-                                'turn_attribution': {
-                                    'turn_id': goal,
-                                    'root_turn_id': human,
-                                    'turn_trigger': 'goal',
-                                    'parent_turn_id': human,
-                                    'initiating_agent_path': None,
-                                },
-                            },
-                        },
+                        task_started(goal, human, 'goal', parent=human),
                         {
                             'type': 'turn_context',
                             'payload': {'turn_id': goal, 'cwd': str(self.work), 'model': 'observed-model'},

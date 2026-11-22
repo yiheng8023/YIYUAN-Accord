@@ -1473,18 +1473,23 @@ function observeNativeTranscript(binding, options = {}) {
 const TOOL_TAIL_BYTES = 16 * 1024;
 const TOOL_RECOVERY_NOTICE = 'Accord tool recovery: a recent tool failed. Check its result and any possible effect. Retry a safe transient failure when another attempt can help. Honor denials and reconcile unknown effects before repeating a write. If this route adds no evidence, use an authorized alternative or produce the requested work from verified material now. Identify only the missing input that limits the rest.';
 
+// null requests one bounded lookback when only this turn's model progress is visible.
 function recentToolFailure(rows, binding) {
-  let failed = false;
+  let failed = false, progress = false;
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
     if (!p) return false;
     if (p.role === 'user' || line.type === 'compacted' || line.type === 'session_meta' ||
         line.type === 'turn_context' || line.type === 'event_msg' &&
-        ['context_compacted', 'model_rerouted', 'task_started', 'task_complete', 'turn_aborted', 'task_interrupted', 'task_cancelled'].includes(p.type)) break;
+        ['context_compacted', 'model_rerouted', 'task_started', 'task_complete', 'turn_aborted', 'task_interrupted', 'task_cancelled'].includes(p.type)) return failed;
     if (line.type === 'event_msg' && p.type === 'item_completed') {
       const item = p.item;
-      if (p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId ||
-          !['McpToolCall', 'CommandExecution'].includes(item?.type) || item.status !== 'failed') break;
+      if (p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId) return failed;
+      if (item?.type === 'Reasoning' || item?.type === 'AgentMessage' && item.phase === 'commentary') {
+        progress = true;
+        continue;
+      }
+      if (!['McpToolCall', 'CommandExecution'].includes(item?.type) || item.status !== 'failed') return failed;
       failed = true;
     }
     if (line.type === 'response_item' && p.role === 'developer' &&
@@ -1493,7 +1498,7 @@ function recentToolFailure(rows, binding) {
         p.internal_chat_message_metadata_passthrough.content_item_kinds.includes('hooks.additional_context') &&
         Array.isArray(p.content) && p.content.some(part => part?.text === TOOL_RECOVERY_NOTICE)) return false;
   }
-  return failed;
+  return failed || (progress ? null : false);
 }
 
 function toolRecoveryNotice(event) {
@@ -1579,11 +1584,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (canonical(statIdentity(before)) !== canonical(suppliedIdentity)) return empty('transcript-changed-before-read');
       tailOffset = Math.max(0, size - TOOL_TAIL_BYTES);
       tail = readSlice(fd, tailOffset, size - tailOffset);
-      if (hasUnterminatedRecord(tail) || !recentToolFailure(completeLines(tail, tailOffset, tailOffset > 0), binding)) {
-        return {recentToolFailure: false};
+      if (hasUnterminatedRecord(tail)) return {recentToolFailure: false};
+      const inspectTail = () => recentToolFailure(completeLines(tail, tailOffset, tailOffset > 0), binding);
+      let failure = inspectTail();
+      if (failure === null && tailOffset > 0) {
+        const expandedOffset = Math.max(0, size - 64 * 1024);
+        tail = Buffer.concat([readSlice(fd, expandedOffset, tailOffset - expandedOffset), tail]);
+        tailOffset = expandedOffset;
+        failure = inspectTail();
+        if (tailOffset === 0) head = tail;
       }
+      if (failure !== true) return {recentToolFailure: false};
     }
-    head = readSlice(fd, 0, Math.min(size, HEAD_BYTES));
+    head ??= readSlice(fd, 0, Math.min(size, HEAD_BYTES));
     if (retained) {
       const first = completeLines(head, 0, false)[0];
       if (typeof retained !== 'object' || Array.isArray(retained) ||

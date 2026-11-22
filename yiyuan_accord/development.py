@@ -268,7 +268,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 "Node and current Hook trust remain prerequisites."
             )
         if tool_failure_feedback and native_state_mcp:
-            contract["ordinaryInputParticipation"]["toolFailureFeedback"] = "An enabled, trusted PreToolUse calls the existing accord-state MCP for Bash and MCP actions. Read up to 16 KiB of the current native rollout tail, plus up to 64 KiB of its header only for an observed current-turn failure. Return a fixed advisory to the model on a matching snapshot. Missing or ambiguous evidence produces no context. No tool authorization, replay, blocking, state write or model call."
+            contract["ordinaryInputParticipation"]["toolFailureFeedback"] = "An enabled, trusted PreToolUse calls the existing accord-state MCP for Bash and MCP actions. Read the last 16 KiB of the current native rollout. Extend the tail once to 64 KiB only when bound reasoning or commentary is visible without a deciding event. An observed current-turn failure also requires up to 64 KiB of header. Return a fixed advisory to the model on a matching snapshot. Missing or ambiguous evidence produces no context. No tool authorization, replay, blocking, state write or model call."
         if input_state_notice:
             contract["ordinaryInputParticipation"]["effect"] = "capture-input-and-inject-bounded-state-reconciliation-notice"
             contract["ordinaryInputParticipation"]["limits"] = (

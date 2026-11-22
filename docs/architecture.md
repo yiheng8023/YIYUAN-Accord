@@ -568,9 +568,11 @@ original cwd, then leaves the plugin cache directory before serving. This avoids
 pinning a Windows cache directory during native replacement without rebinding
 relative state paths. It does not itself reload code already held by an old process.
 
-In the r154 developer package, a trusted `PreToolUse` for Bash and MCP calls
+In the r155 developer package, a trusted `PreToolUse` for Bash and MCP calls
 asks the existing local MCP process about a recent failed operation. It reads
-up to 16 KiB from the current native transcript tail. A matching failed item
+the last 16 KiB of the current native transcript. If this window contains
+current-turn reasoning or commentary but no deciding event, the reader extends
+it once to 64 KiB. A matching failed item
 requires the same thread and turn, then a header check binds the workspace.
 An available later model request can receive recovery guidance. An ephemeral
 session or a task ending immediately after the failed tool can miss this signal.

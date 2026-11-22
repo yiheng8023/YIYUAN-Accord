@@ -80,10 +80,12 @@ class HookEventScopeTests(unittest.TestCase):
             transcript = base / f'rollout-2026-11-22T10-00-00-{session}.jsonl'
             adjacent = workspace / transcript.name
             meta = {'type': 'session_meta', 'payload': {'id': session, 'cwd': folder, 'cli_version': 'test'}}
-            def receipt(status, owner=session, bound_turn=turn):
-                return {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': owner,
-                    'turn_id': bound_turn, 'item': {'type': 'McpToolCall', 'status': status,
-                    'result': {'content': [{'type': 'text', 'text': 'private text about a failed tool'}]}}}}
+            def completion(item, owner=session, bound_turn=turn):
+                return {'type': 'event_msg', 'payload': {'type': 'item_completed',
+                    'thread_id': owner, 'turn_id': bound_turn, 'item': item}}
+            def receipt(status, **scope):
+                return completion({'type': 'McpToolCall', 'status': status, 'result': {'content': [
+                    {'type': 'text', 'text': 'private text about a failed tool'}]}}, **scope)
             event = {'session_id': session, 'turn_id': turn, 'cwd': folder, 'transcript_path': str(transcript)}
             script = r"""
 const fs = require('node:fs'), handle = require(process.argv[1]).createHandler('fixture');
@@ -116,6 +118,25 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             advice = {'type':'response_item','payload':{'role':'developer','content':[{'text':notice}],
                 'internal_chat_message_metadata_passthrough':{'turn_id':turn,'content_item_kinds':['hooks.additional_context']}}}
             self.assertNotIn('private text', json.dumps(positive['output']))
+            reasoning = completion({'type': 'Reasoning'})
+            commentary = completion({'type': 'AgentMessage', 'phase': 'commentary'})
+            failed = receipt('failed')
+            # A native output can put the receipt outside 16 KiB. Expand only
+            # for bound model progress without a visible deciding item.
+            def output(size):
+                return {'type': 'response_item', 'payload': {'type': 'function_call_output', 'output': 'x' * size}}
+            expanded = [failed, output(36000), reasoning, commentary]
+            self.assertEqual(observe(expanded)['output'], positive['output'])
+            for decisive in (receipt('completed'), receipt('unknown'), completion({'type': 'UnknownItem'}),
+                             completion({'type': 'AgentMessage', 'phase': 'final_answer'}),
+                             completion({'type': 'AgentMessage'}), completion({'type': 'Reasoning'}, bound_turn='other'),
+                             {'type': 'compacted', 'payload': {}}, {'type': 'turn_context', 'payload': {}}, advice):
+                observed = observe([*expanded, decisive, commentary])
+                self.assertEqual((observed['output'], observed['sizes']), ({}, [16384]))
+                self.assertEqual(observe([failed, decisive, output(36000), reasoning])['output'], {})
+            self.assertEqual(observe([failed, reasoning, commentary])['output'], positive['output'])
+            exhausted = observe([failed, output(75000), commentary])
+            self.assertEqual((exhausted['output'], exhausted['sizes']), ({}, [16384, 49152]))
             for rows in ([], [receipt('completed')], [receipt('failed'), receipt('completed')],
                          [receipt('failed'), {'type':'compacted','payload':{}}], [receipt('failed'), advice, receipt('failed')],
                          [receipt('failed'), {'type':'event_msg','payload':{'type':'context_compacted'}}],
