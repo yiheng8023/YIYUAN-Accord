@@ -13,6 +13,7 @@ const MAX_INPUT = 65536;
 const MAX_SOURCE = 262144;
 const MAX_POLICY = 65536;
 const HASH = /^[a-f0-9]{64}$/i;
+const selectionOrigins = ['coordinator', 'user-named', 'user-reminder', 'controller-preselected', 'host', 'unknown'];
 function fail(code, message) { const error = new Error(message); error.code = code; throw error; }
 function object(value) { return value && typeof value === 'object' && !Array.isArray(value); }
 function text(value, limit = 16384) { return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0'); }
@@ -194,6 +195,11 @@ function requestInput(raw) {
   if (Object.hasOwn(raw.selection, 'expectedPolicySha256') &&
       (!Object.hasOwn(raw.selection, 'expectedSha256') || raw.selection.expectedPolicySha256 !== null &&
        (typeof raw.selection.expectedPolicySha256 !== 'string' || !HASH.test(raw.selection.expectedPolicySha256)))) fail('INVALID_INPUT', 'reviewed policy requires the reviewed skill hash and a SHA-256 or absent-policy null');
+  if (Object.hasOwn(raw.selection, 'firstSelection')) {
+    const first = raw.selection.firstSelection;
+    if (!object(first) || Object.keys(first).length !== 2 || !selectionOrigins.includes(first.origin) ||
+        !text(first.sourceRef, 4096)) fail('INVALID_INPUT', 'identify the observed first selection and its source');
+  }
   if (Object.hasOwn(raw.selection, 'invocationReview')) {
     const review = raw.selection.invocationReview;
     if (!object(review) || !['delegated-explicit', 'personal-action-required'].includes(review.disposition) ||
@@ -289,6 +295,11 @@ function invocationPolicy(skill, yaml) {
     disableModelInvocation: sourceInvocationRestriction(skill),
     interpretation: 'Observed metadata only; false implicit matching is not a delegation prohibition. Review source-body restrictions separately.'};
 }
+function requestMentionsSkill(request, name) {
+  // A native $skill reference is observable. Plain-language choices and reminders require review of the original.
+  return Array.from(request.matchAll(/\$([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9][a-zA-Z0-9_-]*)?)/g),
+    match => match[1]).includes(name);
+}
 async function prepare(raw, options) {
   const request = requestInput(raw); // Reject invalid origin before any process.
   if (options && Object.hasOwn(options, 'skillQuery')) fail('INVALID_INPUT', 'skill query applies only to inventory');
@@ -313,13 +324,17 @@ async function prepare(raw, options) {
     if (policy.disableModelInvocation === true && !review) {
       fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the selected source and existing delegation for an explicit native invocation; bind both hashes and the effect, without asking the user to name the Skill');
     }
-    const origin = {selection: 'coordinator-selected', originalRequest: request.originalRequest,
+    const mentioned = requestMentionsSkill(request.originalRequest, chosen.name);
+    const first = expected.firstSelection ?? {origin: 'unknown', sourceRef: null};
+    const origin = {selection: 'coordinator-dispatched', originalRequest: request.originalRequest,
+      firstSelection: mentioned && first.origin === 'coordinator' ? {...first, origin: 'unknown'} : first,
+      originalMentionsSkill: mentioned,
       sourceRef: request.delegation.sourceRef, scope: request.delegation.scope,
       ...(review ? {invocationReview: {disposition: review.disposition, sourceRef: review.sourceRef, basis: review.basis}} : {})};
     const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
       policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
       policy};
-    const instruction = `$${chosen.name}\nThis is a coordinator-selected bounded subtask, not a claim that the human named this Skill.\n` +
+    const instruction = `$${chosen.name}\nThe coordinator dispatched this bounded subtask. The recorded first selection identifies its trigger.\n` +
       'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
       JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
     const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
@@ -348,6 +363,7 @@ async function main(args) {
   if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--skill-query "task words"] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
     prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'},
       selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null',
+        firstSelection: {origin: selectionOrigins.join(' | '), sourceRef: 'observed first decision or reminder'},
         invocationReview: {disposition: 'delegated-explicit or personal-action-required', sourceRef: 'reviewed source and delegation', basis: 'effect covered by delegation or reserved for the person'}}},
     effects: 'One shell-free metadata process; no model turns, configuration changes, credential copying or existing-thread control.',
     timing: 'Prepare allows one input deadline before the query deadline, plus at most three cleanup windows. The caller must retain process ownership through this bound; forcible termination of this helper itself is outside its recovery guarantee.'};
@@ -366,4 +382,4 @@ if (require.main === module) main(process.argv.slice(2)).then(result => process.
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, launcher, invocationPolicy};
+module.exports = {inventory, prepare, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill};

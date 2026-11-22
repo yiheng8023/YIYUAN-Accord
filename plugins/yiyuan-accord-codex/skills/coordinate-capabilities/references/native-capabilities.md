@@ -26,6 +26,9 @@ When available, call `coordinate_task_execution` with the actual receipt `cwd`:
   the hashes bind the reviewed Skill and policy (`null` denotes absent policy).
   Preserve the actual request and delegation, rather than inventing a human
   request naming the Skill. A reference identifies evidence, not permission.
+  When known, provide `selection.firstSelection` with its `origin` and
+  `sourceRef` for the first choice or reminder. The receipt records who
+  dispatched the native input. A missing first decision stays `unknown`.
 
 The source policy can suppress native implicit matching while leaving an
 explicit path usable. Under the user's delegated selection authority, Accord
@@ -46,6 +49,11 @@ name or type a command for delegated work.
 The installed [helper](../../../runtime/codex-capabilities.cjs) provides the same
 bounded preparation when the MCP action is unavailable. Run its `--help`, then
 `inventory --cwd ABSOLUTE` or pipe the structured request to `prepare --cwd ABSOLUTE`.
+For a shared-session subtask, an `inventoryRead` response supplies the installed
+helper path and argument list. Run that inventory once through the subtask's own
+permitted Node executor in its authorized workspace. If the host disallows it,
+retain the discovery gap and continue with the available evidence. Parent
+receipt reads, execution preparation and task control stay with their owner.
 An explicit `--codex` selects an absolute executable or installed JavaScript launcher;
 it neither installs a CLI nor changes shared configuration. Retain the returned
 owned-process state. Failed or unverified closure holds that route for recovery.

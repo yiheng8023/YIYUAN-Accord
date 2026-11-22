@@ -101,11 +101,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     else:
         require(isinstance(execution['managedSkill'], dict) and set(execution['managedSkill']) == {'id', 'sha256'}
                 and a._text(execution['managedSkill']['id']))
-        require(isinstance(execution['sourcePolicy'], dict) and set(execution['sourcePolicy']) == {'mode', 'sha256'}
-                and execution['sourcePolicy']['mode'] == 'explicit-only')
-        require(all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)
-                    for v in (execution['managedSkill']['sha256'], execution['sourcePolicy']['sha256'])))
-        deliberate_only = _coordinator_invocation(witness['invocationEvidence'], execution, sources, refs, require)
+        require(isinstance(execution['sourcePolicy'], dict) and set(execution['sourcePolicy']) == {'mode', 'sha256'})
     old_subject = execution['subject']
     require(isinstance(old_subject, dict) and set(old_subject) == {'revision', 'tree'}
             and isinstance(old_subject['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', old_subject['revision']))
@@ -201,16 +197,31 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     # retroactively authorize the actions that form the claimed obligation.
     require(all(a._fresh(node['at'], float('inf'), now) <= deadline
                 for node in chain if node['type'] not in {'pre-effect-binding', 'cleanup'}))
+    supported = selected
     if goal:
         _goal_chain(chain, execution, identity_fields, sources, refs, require)
     else:
         _, selection, native, adoption, cleanup = [n['facts'] for n in chain]
+        first = selection.get('firstSelection')
+        require(isinstance(first, dict) and set(first) == {'origin', 'at', 'inputSource', 'source'}
+                and refs([first['inputSource'], first['source']]))
+        require(len(bound['naturalInput']) <= 16384)
+        input_sha = hashlib.sha256(bound['naturalInput'].encode()).hexdigest()
+        first_at = a._fresh(first['at'], float('inf'), now)
+        require(sources[first['inputSource']]['sha256'] == input_sha
+                and first_at is not None and first_at <= a._fresh(chain[1]['at'], float('inf'), now)
+                and sources[first['source']]['sha256'] == a._hash({
+                    'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
+                    'managedSkill': execution['managedSkill']['id'], 'inputSha256': input_sha,
+                    'origin': first['origin'], 'at': first['at']}))
+        policy, independent_selection = _coordinator_invocation(witness['invocationEvidence'], execution,
+            bound['naturalInput'], first['origin'], sources, refs, require)
         selection_fields = set(selection)
-        require(selection_fields - {'invocationReview'} == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
+        require(selection_fields - {'invocationReview', 'firstSelection'} == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
                 and selection['selectionAuthority'] == 'coordinator-delegated'
                 and selection['confirmedExecutor'] == roles['executor']
                 and selection['confirmedPermissions'] == permissions['executor'])
-        if deliberate_only or 'invocationReview' in selection:
+        if policy['disableModelInvocation'] is True or 'invocationReview' in selection:
             review = selection.get('invocationReview')
             source_refs = {sources[key]['sourceRef'] for key in witness['invocationEvidence']['reviewSources']}
             require(isinstance(review, dict) and set(review) == {'disposition', 'basis', 'sourceRef'}
@@ -223,6 +234,10 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and adoption['useful'] is True and a._text(adoption['actualEffect']))
         require(set(cleanup) == identity_fields | {'resourcesReleased', 'poststate'}
                 and cleanup['resourcesReleased'] is True and a._text(cleanup['poststate']))
+        eligible = {'a02-delegated-managed-selection': independent_selection and binding_at <= first_at,
+                    'a02-explicit-policy-native-adoption': policy['allowImplicitInvocation'] is False}
+        supported = [oid for oid in selected if eligible[oid]]
+        require(supported)
 
     deadline_accounted = _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], selected, refs, require)
     require(previous_time <= deadline or deadline_accounted)
@@ -243,18 +258,27 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and at.timestamp() >= max(candidate_time, previous_time.timestamp())
                 for r in witness['reviewBundle']['reviews']))
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
-            'supportedObligations': sorted(selected), 'episodeId': execution['episodeId']}
+            'supportedObligations': sorted(supported), 'episodeId': execution['episodeId']}
 
 
-def _coordinator_invocation(material, execution, sources, refs, require):
+def _coordinator_invocation(material, execution, original, origin, sources, refs, require):
     """Check retained bytes with the same parser that prepares native Skill input."""
+    from . import admission as a
     require(isinstance(material, dict) and set(material) == {
         'skillText', 'skillSource', 'policyText', 'policySource', 'permitsCoordinator', 'reviewSources'})
     require(material['permitsCoordinator'] is True and refs(material['reviewSources'], 'source-analysis'))
     for field, identity, maximum in (('skill', 'managedSkill', 262144), ('policy', 'sourcePolicy', 65536)):
         content = material[field + 'Text']
         source = material[field + 'Source']
-        require(isinstance(content, str) and 0 < len(content) <= maximum and refs([source], None))
+        require(refs([source]))
+        if field == 'policy' and content is None:
+            require(execution[identity] == {'mode': 'absent', 'sha256': None}
+                    and sources[source]['sha256'] == a._hash({'episodeId': execution['episodeId'],
+                        'operationId': execution['operationId'], 'managedSkill': execution['managedSkill'],
+                        'skillSourceRef': sources[material['skillSource']]['sourceRef'],
+                        'path': 'agents/openai.yaml', 'status': 'absent'}))
+            continue
+        require(isinstance(content, str) and len(content) <= maximum and (field == 'policy' or bool(content)))
         raw = content.encode('utf-8')
         require(len(raw) <= maximum and hashlib.sha256(raw).hexdigest() ==
                 execution[identity]['sha256'] == sources[source]['sha256'])
@@ -262,14 +286,20 @@ def _coordinator_invocation(material, execution, sources, refs, require):
     # locator is opened and none of the selected Skill's code is executed.
     parser = Path(__file__).resolve().parents[1] / 'plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs'
     checked = subprocess.run(['node', '-e',
-        "const {invocationPolicy}=require(process.argv[1]);"
-        "const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));"
-        "process.stdout.write(JSON.stringify(invocationPolicy(...input)));", str(parser)],
-        input=json.dumps([material[key].removeprefix('\ufeff') for key in ('skillText', 'policyText')]).encode(),
+        "const {invocationPolicy,requestMentionsSkill,selectionOrigins}=require(process.argv[1]);"
+        "const [s,p,r,n,o]=JSON.parse(require('node:fs').readFileSync(0,'utf8'));"
+        "process.stdout.write(JSON.stringify([invocationPolicy(s,p),requestMentionsSkill(r,n),selectionOrigins.includes(o)]));", str(parser)],
+        input=json.dumps([material['skillText'].removeprefix('\ufeff'),
+            material['policyText'].removeprefix('\ufeff') if material['policyText'] is not None else None,
+            original, execution['managedSkill']['id'], origin]).encode(),
         capture_output=True, check=True, timeout=5)
-    policy = json.loads(checked.stdout)
-    require(policy['allowImplicitInvocation'] is False and policy['disableModelInvocation'] != 'unknown')
-    return policy['disableModelInvocation'] is True
+    policy, mentioned, recognized_origin = json.loads(checked.stdout)
+    require(recognized_origin and policy['disableModelInvocation'] != 'unknown'
+            and policy['allowImplicitInvocation'] != 'unknown')
+    if material['policyText'] is not None:
+        modes = {False: 'explicit-only', True: 'implicit-enabled', 'unspecified': 'unspecified'}
+        require(execution['sourcePolicy']['mode'] == modes[policy['allowImplicitInvocation']])
+    return policy, origin == 'coordinator' and not mentioned
 
 
 def _goal_chain(chain, execution, identity_fields, sources, refs, require):
@@ -434,6 +464,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
                         and row['disposition'] in {'corrected-and-verified', 'valid-and-preserved'}
                         and all(refs(row[k]) for k in ('before', 'after', 'verification')) and a._text(row['basis']))
                 names.add(row['target'])
+            require(any(row['disposition'] == 'corrected-and-verified' for row in affected))
         else:
             require(set(facts) == {'resourcesReleased', 'poststate'}
                     and facts['resourcesReleased'] is True and refs(facts['poststate']))

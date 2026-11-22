@@ -2563,6 +2563,42 @@ def _native_activity_barrier(row):
     return False
 
 
+def _turn_context_rows(rows, thread_id):
+    """Isolate a native thread's own rows while preserving physical line numbers."""
+    if not rows or rows[0][1].get("type") != "session_meta":
+        raise ValueError("native thread header unavailable")
+    header = rows[0][1]["payload"]
+    if header.get("id") != thread_id:
+        raise ValueError("native thread identity differs")
+    headers = [i for i, (_, row) in enumerate(rows) if row.get("type") == "session_meta"]
+    parent = header.get("forked_from_id")
+    if headers == [0] and parent is None:
+        return header, rows
+    # A fork may omit the copied headers or retain several ancestors. Header
+    # count alone does not identify which task_started belongs to this fork.
+    lineage = [rows[index][1]["payload"] for index in headers]
+    ids = [item.get("id") for item in lineage]
+    if (not isinstance(parent, str) or not parent or parent == thread_id
+            or not all(isinstance(value, str) and value for value in ids) or len(set(ids)) != len(ids)
+            or any(previous.get("forked_from_id") != following
+                   for previous, following in zip(lineage, ids[1:]))):
+        raise ValueError("native child history boundary unavailable")
+    settings = [(index, row["payload"].get("thread_id")) for index, (_, row) in enumerate(rows)
+                if row.get("type") == "event_msg" and row["payload"].get("type") == "thread_settings_applied"]
+    first = next((index for index, owner in settings if owner == thread_id), None)
+    if (first is None or first <= headers[-1]
+            or any(owner != thread_id for index, owner in settings if index > first)):
+        raise ValueError("native child settings boundary differs")
+    ordinal = header.get("subagent_history_start_ordinal")
+    if ordinal is not None:
+        if (type(ordinal) is not int or ordinal != first or header.get("parent_thread_id") != parent
+                or header.get("source", {}).get("subagent", {}).get("thread_spawn", {}).get("parent_thread_id") != parent
+                or any(type(row.get("ordinal")) is not int or row["ordinal"] != index
+                       for index, (_, row) in enumerate(rows[:first + 1]))):
+            raise ValueError("native subagent history ordinal differs")
+    return header, rows[first:]
+
+
 def native_turn_context_observation(stream, *, thread_id, turn_id, workspace):
     """Project native reported turn conditions, never infer Goal or provider execution."""
     result = {"state": "unknown", "threadId": thread_id, "turnId": turn_id,
@@ -2576,10 +2612,10 @@ def native_turn_context_observation(stream, *, thread_id, turn_id, workspace):
         result["sourceSha256"] = hashlib.sha256(raw).hexdigest()
         result["sourceBytes"] = len(raw)
         rows = [(i, json.loads(line)) for i, line in enumerate(raw.splitlines(), 1) if line.strip()]
-        headers = [row["payload"] for _, row in rows if row.get("type") == "session_meta"]
+        header, rows = _turn_context_rows(rows, thread_id)
         same_workspace = lambda value: (isinstance(value, str) and os.path.isabs(value)
             and os.path.normcase(os.path.abspath(value)) == os.path.normcase(os.path.abspath(workspace)))
-        if len(headers) != 1 or headers[0].get("id") != thread_id or not same_workspace(headers[0].get("cwd")):
+        if not same_workspace(header.get("cwd")):
             return result
         starts = [i for i, (_, row) in enumerate(rows) if row.get("type") == "event_msg"
                   and row.get("payload", {}).get("type") == "task_started"
@@ -2606,7 +2642,7 @@ def native_turn_context_observation(stream, *, thread_id, turn_id, workspace):
         if (not same_workspace(payload.get("cwd"))
                 or not all(isinstance(v, str) and v.strip() for v in (payload.get("model"), payload.get("effort"), mode))):
             return result
-        version = headers[0].get("cli_version")
+        version = header.get("cli_version")
         result.update(state="observed", line=line,
             recordedHostVersion=version if isinstance(version, str) and version.strip() else None,
             conditions={"model": payload["model"], "effort": payload["effort"],

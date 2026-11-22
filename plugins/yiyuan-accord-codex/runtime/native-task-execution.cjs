@@ -158,6 +158,9 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
       originalRequest: {...string, maxLength: 16384},
       delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
       selection: {type: 'object', additionalProperties: false, properties: {name: string, path: string,
+        firstSelection: {type: 'object', additionalProperties: false, properties: {
+          origin: {enum: capabilities.selectionOrigins}, sourceRef: {...string, maxLength: 4096}},
+          required: ['origin', 'sourceRef']},
         expectedSha256: {type: 'string', pattern: '^[a-fA-F0-9]{64}$'},
         expectedPolicySha256: {type: ['string', 'null']},
         invocationReview: {type: 'object', additionalProperties: false,
@@ -182,8 +185,7 @@ function createNativeTaskExecution(options) {
   const slots = new Map(), capabilitiesPending = new Set(), requestOperations = new Map();
   const pendingRecorderClosures = new Map();
   let closing = false;
-  function rootSource(params) {
-    const source = sourceOf(params);
+  function rootSource(source) {
     if (!source) fail('native-call-metadata-unavailable');
     if (source.threadId !== source.sessionTreeId) fail('shared-session-scope-requires-reconciliation');
     if (!text(source.model) || !text(source.hostVersion)) fail('native-host-metadata-unavailable');
@@ -610,7 +612,6 @@ function createNativeTaskExecution(options) {
     if (!args || !ACTIONS.includes(args.action) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
         Object.keys(args).some(key => !common.includes(key) && !fields[args.action].includes(key)) ||
         Buffer.byteLength(JSON.stringify(args)) > 128 * 1024) fail('invalid-task-execution-request');
-    safeDirectory(args.cwd);
   }
   function launch(slot, action) {
     if (slot.saved) fail('controller-not-owned');
@@ -703,7 +704,7 @@ function createNativeTaskExecution(options) {
     }
   }
   function observe(params) {
-    let source; try { source = rootSource(params); } catch (_) { return; }
+    let source; try { source = rootSource(sourceOf(params)); } catch (_) { return; }
     const cwd = params.arguments?.cwd;
     if (!text(cwd) || !path.isAbsolute(cwd)) return;
     for (const slot of slots.values()) {
@@ -726,7 +727,18 @@ function createNativeTaskExecution(options) {
     try {
       if (closing) fail('execution-transport-closing');
       const args = params.arguments; validate(args);
-      const source = rootSource(params);
+      const source = sourceOf(params);
+      if (source && source.threadId !== source.sessionTreeId && args.action === 'inventory') {
+        // The native call does not attest the descendant's permitted cwd. Its host executor owns that boundary.
+        if (Object.hasOwn(args, 'skillQuery') && !text(args.skillQuery, 160)) fail('invalid-task-execution-request');
+        return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable',
+          reason: 'shared-session-scope-requires-reconciliation',
+          inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
+            args: ['inventory', '--cwd', args.cwd, ...(args.skillQuery ? ['--skill-query', args.skillQuery] : [])]},
+          claimLimit: 'Run this metadata query with Node through the current task executor in its authorized workspace and within its permissions. If unavailable, keep inventory unknown.'}};
+      }
+      rootSource(source);
+      safeDirectory(args.cwd);
       observe(params);
       if (args.action === 'inventory' || args.action === 'prepare-skill') {
         if (capabilitiesPending.size >= 2) fail('capability-query-busy');

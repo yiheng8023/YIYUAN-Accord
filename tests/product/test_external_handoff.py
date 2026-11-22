@@ -47,7 +47,8 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   if(beforeSend && mode!=='missing-request-ref')beforeSend(requestRef);
   calls.push({method,params});
   if(method==='thread/start')return {thread:{id:'fresh-target',ephemeral:false,status:{type:'idle'}},
-   cwd:process.cwd(),approvalPolicy:'never',sandbox:{type:'readOnly'}};
+   cwd:mode==='different-checkout'?require('node:path').join(process.cwd(),'other-checkout'):process.cwd(),
+   approvalPolicy:'never',sandbox:{type:'readOnly'}};
   if(method==='thread/read')return {thread:{id:'fresh-target',ephemeral:false,status:{type:mode==='target-busy'?'active':'idle'}}};
   if(method==='turn/start'){
    turn++;if(mode==='ack-loss' && turn===2)throw Object.assign(Error('lost'),{code:'ACK_LOST'});
@@ -167,6 +168,14 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertEqual(result["state"]["release"]["kind"], "cooperative-duty-release")
         self.assertEqual(result["state"]["postReleaseTurn"]["turnId"], "turn-3")
         self.assertTrue(all(x["params"].get("threadId") != "external-root" for x in result["calls"]))
+
+    def test_readonly_intake_rejects_a_different_reported_checkout(self):
+        result = self.run_scenario('different-checkout')
+        self.assertEqual(result['error']['code'], 'NATIVE_INITIAL_POLICY_UNVERIFIED')
+        self.assertEqual(result['state']['writer'], 'source')
+        self.assertEqual(result['state']['sourceRecovery'], 'retained')
+        self.assertTrue(result['closed'])
+        self.assertFalse(any(call['method'] == 'turn/start' for call in result['calls']))
 
     def test_source_changes_and_review_denial_hold_before_writer_transfer(self):
         for mode, code in [("changed-input", "SOURCE_BASIS_CHANGED"),

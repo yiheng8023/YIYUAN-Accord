@@ -219,13 +219,30 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         code, result = self.call('prepare', req)
         self.assertEqual(code, 0, result)
         self.assertNotIn('sample', req['originalRequest'])
-        self.assertEqual(result['origin']['selection'], 'coordinator-selected')
+        self.assertEqual(result['origin']['selection'], 'coordinator-dispatched')
         self.assertEqual(result['origin']['originalRequest'], req['originalRequest'])
         self.assertEqual(result['origin']['invocationReview'], review)
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
         review['disposition'] = 'personal-action-required'
         code, result = self.call('prepare', req)
         self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_RESTRICTED'))
+
+    def test_explicit_dispatch_preserves_the_observed_first_selection(self):
+        for origin, prompt, expected in (
+                ('coordinator', 'Review the candidate.', 'coordinator'),
+                ('user-named', 'Use $sample to review the candidate.', 'user-named'),
+                ('user-reminder', 'Remember the available review methods.', 'user-reminder'),
+                ('controller-preselected', 'Review the candidate.', 'controller-preselected'),
+                ('coordinator', 'Use $sample to review the candidate.', 'unknown')):
+            with self.subTest(origin=origin, prompt=prompt):
+                req = self.request()
+                req['originalRequest'] = prompt
+                req['selection']['firstSelection'] = {'origin': origin, 'sourceRef': 'fixture:first-choice'}
+                code, result = self.call('prepare', req)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result['origin']['firstSelection'], {'origin': expected, 'sourceRef': 'fixture:first-choice'})
+                self.assertEqual(result['origin']['originalRequest'], prompt)
+                self.assertIn('skill', [part['type'] for part in result['nativeInput']])
 
     def test_policy_reads_the_direct_native_setting_and_inline_comments(self):
         for yaml, expected in (
@@ -317,13 +334,14 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         request = self.request()
         code, result = self.call('prepare', request)
         self.assertEqual(code, 0)
-        self.assertEqual(result['origin'], {'selection': 'coordinator-selected', **request['delegation'],
+        self.assertEqual(result['origin'], {'selection': 'coordinator-dispatched', **request['delegation'],
+                                           'firstSelection': {'origin': 'unknown', 'sourceRef': None}, 'originalMentionsSkill': False,
                                            'originalRequest': request['originalRequest']})
         self.assertEqual(result['source']['sha256'], hashlib.sha256(self.skill.read_bytes()).hexdigest())
         self.assertFalse(result['source']['policy']['allowImplicitInvocation'])
         self.assertEqual(result['source']['policy']['disableModelInvocation'], 'unspecified')
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
-        self.assertIn('coordinator-selected', result['cli']['stdin'])
+        self.assertIn('coordinator-dispatched', result['cli']['stdin'])
         self.assertTrue(result['cli']['requiresNativeLoadVerification'])
         self.assertEqual(len(self.log.read_text().splitlines()), 3)
 

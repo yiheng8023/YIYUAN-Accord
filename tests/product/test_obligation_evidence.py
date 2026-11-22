@@ -10,6 +10,11 @@ from tests.product import test_admission as fixtures
 from yiyuan_accord import admission as a
 
 
+def refresh_node_source(witness, node):
+    body = {key: value for key, value in node.items() if key != 'source'}
+    witness['sources'][node['source']]['sha256'] = a._hash(body)
+
+
 class ObligationEvidenceTests(unittest.TestCase):
     # Reuse the owned temporary Git fixture without inheriting its test suite.
     setUpClass = classmethod(fixtures.CurrentDevelopmentEvidenceTests.setUpClass.__func__)
@@ -28,6 +33,24 @@ class ObligationEvidenceTests(unittest.TestCase):
         with patch.object(fixtures, 'datetime', FixtureClock), patch.object(a, 'datetime', FixtureClock):
             return fixtures.CurrentDevelopmentEvidenceTests.assess(self, contract, observer)
     IDS = ["a02-delegated-managed-selection", "a02-explicit-policy-native-adoption"]
+
+    def assert_base_admitted(self, case, report):
+        self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+
+    def assert_supplement_rejected(self, report):
+        self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+
+    @staticmethod
+    def bind_first_selection(witness, origin='coordinator', at=None):
+        bound, chosen = witness['chain'][:2]
+        input_sha = hashlib.sha256(bound['facts']['naturalInput'].encode()).hexdigest()
+        first = {'origin': origin, 'at': at or chosen['at'], 'inputSource': 'original-input', 'source': 'first-choice'}
+        source = {'episodeId': chosen['episodeId'], 'operationId': chosen['operationId'],
+                  'managedSkill': witness['execution']['managedSkill']['id'], 'inputSha256': input_sha,
+                  'origin': origin, 'at': first['at']}
+        for key, digest in (('original-input', input_sha), ('first-choice', a._hash(source))):
+            witness['sources'][key] = {'sourceRef': 'fixture://' + key, 'sha256': digest, 'kind': 'execution-observation'}
+        chosen['facts']['firstSelection'] = first
 
     def test_coordinator_adoption_requires_the_exact_eligible_skill_sources(self):
         with self.history():
@@ -66,12 +89,73 @@ class ObligationEvidenceTests(unittest.TestCase):
                                         node['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
                                             'sourceRef': w['sources']['analysis']['sourceRef'],
                                             'basis': 'The user delegated this bounded review. The source permits an explicit native call.'}
-                                    w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                                    refresh_node_source(w, node)
                         self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
-                    self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                    self.assert_base_admitted(case, report)
                     self.assertEqual('supplement-1' in report.get('obligationEvidence', {}), condition == 'delegated-explicit')
+
+    def test_first_selection_and_native_policy_support_their_own_leaves(self):
+        ordinary = 'Review the supplied record.'
+        managed, native = self.IDS
+        cases = (
+            ('absent', 'absent', 'coordinator', ordinary, [managed]),
+            ('unverified-absence', 'absent', 'coordinator', ordinary, []),
+            ('interface-only', 'unspecified', 'coordinator', ordinary, [managed]),
+            ('implicit-enabled', 'implicit-enabled', 'coordinator', ordinary, [managed]),
+            ('named', 'explicit-only', 'user-named', 'Review it using the fixture workflow.', [native]),
+            ('reminder', 'explicit-only', 'user-reminder', ordinary, [native]),
+            ('controlled', 'explicit-only', 'controller-preselected', ordinary, [native]),
+            ('unobserved', 'explicit-only', 'unknown', ordinary, [native]),
+            ('contrary-native-mention', 'explicit-only', 'coordinator', 'Use $fixture-skill for the review.', [native]),
+            ('choice-before-bound-input', 'explicit-only', 'coordinator', ordinary, [native]),
+            ('input-changed', 'explicit-only', 'coordinator', ordinary, []),
+            ('foreign-decision-source', 'explicit-only', 'coordinator', ordinary, []),
+        )
+        with self.history():
+            contract, case, base, state = self.fixture()
+            for label, mode, origin, prompt, expected in cases:
+                with self.subTest(label=label):
+                    def observer(request):
+                        result = base(request)
+                        if request['phase'] != 'observe':
+                            return result
+                        w = result['obligationEvidence']['supplement-1']
+                        m, execution = w['invocationEvidence'], w['execution']
+                        # This source requires a deliberate explicit call. The author leaves the review delegable.
+                        m['skillText'] = m['skillText'].replace('name:', 'disable-model-invocation: true\nname:')
+                        skill_sha = hashlib.sha256(m['skillText'].encode()).hexdigest()
+                        execution['managedSkill']['sha256'] = w['sources'][m['skillSource']]['sha256'] = skill_sha
+                        policy_text = {'absent': None, 'unspecified': 'interface:\n  display_name: Review\n',
+                            'implicit-enabled': 'policy:\n  allow_implicit_invocation: true\n',
+                            'explicit-only': m['policyText']}[mode]
+                        m['policyText'] = policy_text
+                        policy_sha = None if policy_text is None else hashlib.sha256(policy_text.encode()).hexdigest()
+                        execution['sourcePolicy'] = {'mode': mode, 'sha256': policy_sha}
+                        absent = {'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
+                            'managedSkill': execution['managedSkill'], 'skillSourceRef': w['sources'][m['skillSource']]['sourceRef'],
+                            'path': 'agents/openai.yaml', 'status': 'unreadable' if label == 'unverified-absence' else 'absent'}
+                        w['sources'][m['policySource']]['sha256'] = policy_sha or a._hash(absent)
+                        bound, chosen = w['chain'][:2]
+                        bound['facts']['naturalInput'] = prompt
+                        prior = (datetime.fromisoformat(bound['at']) - timedelta(seconds=1)).isoformat()
+                        self.bind_first_selection(w, origin, prior if label == 'choice-before-bound-input' else None)
+                        if label == 'input-changed':
+                            bound['facts']['naturalInput'] += ' Altered after collection.'
+                        if label == 'foreign-decision-source':
+                            w['sources']['first-choice']['sha256'] = w['sources']['analysis']['sha256']
+                        chosen['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
+                            'sourceRef': w['sources']['analysis']['sourceRef'], 'basis': 'Bound read-only review.'}
+                        for node in w['chain']:
+                            node['facts'].update(managedSkill=execution['managedSkill'], sourcePolicy=execution['sourcePolicy'])
+                            refresh_node_source(w, node)
+                        self.seal(w, state)
+                        return result
+                    report = self.assess(contract, observer)
+                    self.assert_base_admitted(case, report)
+                    leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+                    self.assertEqual(leaf.get('supportedObligations', []), expected, report.get('obligationEvidenceRejections'))
 
     def test_cases_and_supplements_share_successful_immutable_package_reads(self):
         for make in (self.fixture, self.goal_fixture):
@@ -89,7 +173,7 @@ class ObligationEvidenceTests(unittest.TestCase):
 
                 with patch.object(a, '_revision_package_snapshot', side_effect=counted):
                     report = self.assess(contract, observer)
-                self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                self.assert_base_admitted(case, report)
                 self.assertIn('supplement-1', report.get('obligationEvidence', {}),
                               report.get('obligationEvidenceRejections'))
                 self.assertTrue(reads)
@@ -184,7 +268,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.fixture()
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             self.assertEqual(report['obligationEvidence']['supplement-1']['supportedObligations'], self.IDS)
             self.assertFalse(set(self.IDS) & set(report['acceptanceRequirements']['A02']['missingObligations']))
             self.assertFalse(report['acceptanceRequirements']['A08']['complete'])
@@ -246,8 +330,9 @@ class ObligationEvidenceTests(unittest.TestCase):
             bound['oneWriter'] = roles['coordinator']['actor']
             w['chain'][1]['facts']['confirmedExecutor'] = copy.deepcopy(roles['executor'])
             w['chain'][1]['facts']['confirmedPermissions'] = {'readOnly': True}
+            self.bind_first_selection(w)
             for node in w['chain']:
-                w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                refresh_node_source(w, node)
             self.seal(w, state)
             return result
         return contract, case, observer, state
@@ -256,7 +341,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.role_fixture()
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             self.assertEqual(report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations'),
                              self.IDS, report.get('obligationEvidenceRejections'))
 
@@ -272,13 +357,13 @@ class ObligationEvidenceTests(unittest.TestCase):
                     for node in w['chain']:
                         if node['role'] == 'coordinator':
                             node['facts']['entry'] = 'cx-cli'
-                        w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                        refresh_node_source(w, node)
                     self.seal(w, state)
                 return result
             report = self.assess(contract, observer)
             self.assertEqual(report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations'),
                              self.IDS, report.get('obligationEvidenceRejections'))
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
 
     def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False):
         checked = {}
@@ -303,10 +388,11 @@ class ObligationEvidenceTests(unittest.TestCase):
                 for node in w['chain']:
                     node['episodeId'] = w['execution']['episodeId']
                     node['operationId'] = w['execution']['operationId']
+                self.bind_first_selection(w)
                 if invalid_bridge and name == 'b':
                     w['chain'][3]['facts']['useful'] = False
                 for node in w['chain']:
-                    w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                    refresh_node_source(w, node)
                 sealed = {}
                 self.seal(w, sealed)
                 checked[name] = sealed['recheck']
@@ -329,12 +415,12 @@ class ObligationEvidenceTests(unittest.TestCase):
                             for node in w['chain']:
                                 if node['role'] == 'coordinator':
                                     node['facts'][field] = value
-                                w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                                refresh_node_source(w, node)
                             self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
-                    self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
-                    self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                    self.assert_supplement_rejected(report)
+                    self.assert_base_admitted(case, report)
 
     def test_transitive_conflicts_reject_all_members_regardless_of_key_names(self):
         with self.history():
@@ -342,24 +428,24 @@ class ObligationEvidenceTests(unittest.TestCase):
             for renamed in (False, True):
                 with self.subTest(renamed=renamed):
                     report = self.assess(contract, self.conflict_observer(base, state, renamed=renamed))
-                    self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+                    self.assert_supplement_rejected(report)
                     self.assertEqual(set(report.get('obligationEvidenceRejections', {})), {'a', 'b', 'c'})
-                    self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                    self.assert_base_admitted(case, report)
 
     def test_invalid_bridge_does_not_poison_valid_independent_witnesses(self):
         with self.history():
             contract, case, base, state = self.role_fixture()
             report = self.assess(contract, self.conflict_observer(base, state, invalid_bridge=True))
             self.assertEqual(set(report.get('obligationEvidence', {})), {'a', 'c'}, report.get('obligationEvidenceRejections'))
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
 
     def test_operation_conflicts_reject_distinct_obligations_together(self):
         with self.history():
             contract, case, base, state = self.role_fixture()
             report = self.assess(contract, self.conflict_observer(base, state, operation_collision=True))
-            self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+            self.assert_supplement_rejected(report)
             self.assertEqual(set(report.get('obligationEvidenceRejections', {})), {'a', 'c'})
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
 
     def window_observer(self, contract, base, state, variant):
         def observer(request):
@@ -377,7 +463,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                         'disposition': 'unaffected', 'basis': 'Synthetic independent scoped effect review',
                         'sources': ['cleanup']} for key in self.IDS]}]
                 for node in w['chain']:
-                    w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                    refresh_node_source(w, node)
                 self.seal(w, state)
             return result
         return observer
@@ -388,13 +474,13 @@ class ObligationEvidenceTests(unittest.TestCase):
             for variant in ('late-load', 'late-adoption'):
                 with self.subTest(variant=variant):
                     report = self.assess(contract, self.window_observer(contract, base, state, variant))
-                    self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+                    self.assert_supplement_rejected(report)
 
     def test_resource_seconds_bound_the_sourced_execution_window(self):
         with self.history():
             contract, _, base, state = self.role_fixture()
             report = self.assess(contract, self.window_observer(contract, base, state, 'resource-window-mismatch'))
-            self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+            self.assert_supplement_rejected(report)
 
     def test_late_cleanup_retains_failure_with_timely_adoption(self):
         with self.history():
@@ -433,12 +519,12 @@ class ObligationEvidenceTests(unittest.TestCase):
                             else:
                                 w['chain'][0]['facts']['expectedRoles']['executor']['profile']['effort'] = 'low'
                             for node in w['chain']:
-                                w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                                refresh_node_source(w, node)
                             self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
-                    self.assertIn(case['id'], report['acceptedCases'], report['errors'])
-                    self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+                    self.assert_base_admitted(case, report)
+                    self.assert_supplement_rejected(report)
 
     @staticmethod
     def seal(witness, state):
@@ -483,8 +569,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                             self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
-                    self.assertIn(case['id'], report['acceptedCases'], report['errors'])
-                    self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+                    self.assert_base_admitted(case, report)
+                    self.assert_supplement_rejected(report)
                     self.assertIn('supplement-1', report['obligationEvidenceRejections'])
                     self.assertTrue(set(self.IDS) <= set(report['acceptanceRequirements']['A02']['missingObligations']))
 
@@ -520,10 +606,10 @@ class ObligationEvidenceTests(unittest.TestCase):
                         self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
-                    self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+                    self.assert_supplement_rejected(report)
                     self.assertTrue(set(self.IDS) <= set(report['acceptanceRequirements']['A02']['missingObligations']))
                     if variant != 'base-failed':
-                        self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                        self.assert_base_admitted(case, report)
                     else:
                         self.assertNotIn(case['id'], report['acceptedCases'])
                         self.assertEqual(report.get('obligationEvidenceRejectionCodes'),
@@ -608,8 +694,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                     result['obligationEvidence'] = []
                 return result
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
-            self.assertFalse(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+            self.assert_base_admitted(case, report)
+            self.assert_supplement_rejected(report)
 
 
     def correction_fixture(self, change=lambda w: None):
@@ -656,7 +742,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             # relationship, not an incidental stale node digest.
             for node in w['chain']:
                 if isinstance(node, dict):
-                    w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                    refresh_node_source(w, node)
             self.seal(w, state)
             # No base case can carry this independent consequence.
             result['records'] = []
@@ -677,6 +763,18 @@ class ObligationEvidenceTests(unittest.TestCase):
             self.assertEqual(len(missing), 3)
             self.assertFalse(report['acceptanceRequirements']['A04']['complete'])
             self.assertFalse(report['candidateEligible'])
+
+    def test_preservation_alone_does_not_support_actual_correction(self):
+        def preserve_all(witness):
+            affected = witness['chain'][2]['facts']['affected'][0]
+            affected.update(disposition='valid-and-preserved', after=affected['before'],
+                            verification=affected['before'], basis='The already-valid copy was preserved.')
+
+        with self.history():
+            report = self.assess(*self.correction_fixture(preserve_all))
+            self.assertFalse(report.get('obligationEvidence'))
+            self.assertIn('a04-actual-retroactive-correction',
+                          report['acceptanceRequirements']['A04']['missingObligations'])
 
     def test_invalid_independent_correction_cannot_rescue_its_leaf(self):
         changes = [lambda w: w.update(base={'case': 'failed-cli'}),
@@ -844,7 +942,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                 'sources': ['analysis'], 'currentConsequences': ['actual']} for row in changes]
             change(w)
             for node in w['chain']:
-                w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                refresh_node_source(w, node)
             self.seal(w, state)
             return result
         return contract, case, observer, state
@@ -853,7 +951,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.goal_fixture()
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
             self.assertEqual(leaf.get('baseCase'), case['id'], report.get('obligationEvidenceRejections'))
             self.assertEqual(leaf.get('supportedObligations'), ['a01-ambiguous-goal-to-requirements'])
@@ -871,7 +969,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.goal_fixture(clarify)
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
 
     def test_a01_v3_actual_input_can_arrive_before_effect_binding(self):
@@ -883,7 +981,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.goal_fixture(prior_input)
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
 
     def test_a01_v3_equivalent_artifact_source_aliases_keep_identity(self):
@@ -895,7 +993,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.goal_fixture(aliases)
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
 
     def goal_deadline_failure(self, w):
@@ -914,7 +1012,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                     self.goal_deadline_failure(w)
                 contract, case, observer, _ = self.goal_fixture(change)
                 report = self.assess(contract, observer)
-                self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                self.assert_base_admitted(case, report)
                 self.assertEqual(bool(report.get('obligationEvidence')), not adoption_late,
                                  report.get('obligationEvidenceRejections'))
 
@@ -922,7 +1020,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, observer, _ = self.goal_fixture(enabled=False)
             report = self.assess(contract, observer)
-            self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+            self.assert_base_admitted(case, report)
             self.assertFalse(report.get('obligationEvidence'))
             self.assertIn('a01-ambiguous-goal-to-requirements',
                           report['acceptanceRequirements']['A01']['missingObligations'])
@@ -968,7 +1066,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             with self.subTest(name=name), self.history():
                 contract, case, observer, _ = self.goal_fixture(change)
                 report = self.assess(contract, observer)
-                self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                self.assert_base_admitted(case, report)
                 self.assertFalse(report.get('obligationEvidence'), name)
                 self.assertIn('a01-ambiguous-goal-to-requirements',
                               report['acceptanceRequirements']['A01']['missingObligations'])

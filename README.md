@@ -45,9 +45,14 @@ The host provides models, tools and execution. Third-party Skills and their mana
 - **An interruption means explaining everything again.** Preserve goals, progress and unfinished work for recovery through supported host workflows.
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 
-![One quick-start card per run. Host only took 33.1 seconds and 174,296 cumulative tokens. With Accord 3.3.17 it took 43.8 seconds and 182,445 tokens.](docs/assets/quick-start-comparison.en.svg)
+On Codex CLI 0.170, each configuration produced a usable troubleshooting card in one run without human intervention. Each column uses its own scale.
 
-Both cards passed review. The Accord card put the checks for installation, enablement, trust and loading together. That run took longer and used more tokens. [Read the two results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+| Configuration | Time to deliver | Cumulative tokens, including cached input |
+| --- | ---: | ---: |
+| Host only | `█████████▏` 33.1 s | `███████████▌` 174,296 |
+| With Accord 3.3.17 | `████████████` 43.8 s | `████████████` 182,445 |
+
+The Accord card put the checks for installation, enablement, trust and loading together. That run took longer and used more tokens. [Read the two results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 ## Get started
 

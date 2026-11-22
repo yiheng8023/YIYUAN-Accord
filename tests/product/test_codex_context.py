@@ -504,16 +504,16 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
             with self.subTest(v2=v2, kind=kind):
                 self.setUp()
                 self.native_context(v2=v2)
-                meta = self.params['_meta']['x-codex-turn-metadata']
-                transcript = next(Path(self.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
-                rows = [json.loads(line) for line in transcript.read_text(encoding='utf-8').splitlines()]
+                meta = self.turn_metadata
+                transcript = self.rollout_path()
+                rows = self.read_rollout(transcript)
                 control = self.configuration_control()
                 control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
                 control['timestamp'] = rows[0]['timestamp']
                 # The retained input origin must recognize the same control as
                 # the later retry/compaction path, without treating it as input.
                 rows.insert(3 if v2 else 2, control)
-                transcript.write_text(''.join(json.dumps(row)+'\n' for row in rows), encoding='utf-8')
+                self.write_rollout(transcript, rows)
                 first = self.native_input_preview()
                 contract = dict(result='Retain the original work', inputs=[],
                     outputs=[{'path': 'report.txt'}], nextAction='Verify the report',
@@ -525,29 +525,27 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                     self.assertFalse(self.manage(action='pause', epoch=first['epoch'], expectedRevision=1,
                         reason='Explicit user pause')['isError'])
                     revision = 2
-                receipt = next(self.state.glob('*.input.json'))
+                receipt = self.receipt_path()
                 original = receipt.read_bytes()
                 self.automatic_capacity_retry()
                 control['timestamp'] = dt.datetime.now(dt.timezone.utc).isoformat()
                 control['metadata']['sampled_through_sequence'] = 13
-                with transcript.open('a', encoding='utf-8') as stream:
-                    stream.write(json.dumps(control)+'\n')
+                self.append_rollout(transcript, control)
                 self.append_long_tail_and_repeated_context()
                 if kind == 'foreign':
-                    rows = [json.loads(line) for line in transcript.read_text(encoding='utf-8').splitlines()]
+                    rows = self.read_rollout(transcript)
                     start = next(row for row in rows if row.get('payload', {}).get('type') == 'task_started'
                                  and row['payload']['turn_id'] == 'retry-turn')
                     start['payload']['turn_attribution']['initiating_agent_path'] = '/root/child'
-                    transcript.write_text(''.join(json.dumps(row)+'\n' for row in rows), encoding='utf-8')
+                    self.write_rollout(transcript, rows)
                 before = self.files()
                 result = self.manage(action='bind', epoch=first['epoch'], expectedRevision=revision, **contract)
                 if kind == 'foreign':
-                    self.assertTrue(result['isError'], result)
-                    self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
+                    self.assert_mcp_error(result, 'native-call-turn-conflict')
                     self.assertEqual(self.files(), before)
                 else:
                     self.assertFalse(result['isError'], result)
-                    current = self.helper({'op': 'status'}, session=meta['session_id'])
+                    current = self.stored_status(meta['session_id'])
                     self.assertEqual((current['mode'], current['revision']),
                                      ('paused' if kind == 'paused' else 'active', revision + 1))
                     self.assertEqual(current['checkpoint']['unresolved'], contract['unresolved'])
@@ -574,7 +572,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         self.assertFalse(retired['isError'], retired)
         self.assertFalse(any(self.state.glob('*.state.json')))
         self.assertFalse(any(self.state.glob('*.input.json')))
-        meta = self.params['_meta']['x-codex-turn-metadata']
+        meta = self.turn_metadata
         old_turn = meta['turn_id']
         meta['turn_id'] = 'new-human-turn'
         prompt = 'Inspect a different result; keep the previous report.'
@@ -597,8 +595,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
         before = self.files()
         rejected = self.manage(action='bind', epoch=first['epoch'], expectedRevision=1, **contract)
-        self.assertTrue(rejected['isError'], rejected)
-        self.assertEqual(rejected['value']['reason'], 'latest-user-input-not-reconciled')
+        self.assert_mcp_error(rejected, 'latest-user-input-not-reconciled')
         self.assertEqual(self.files(), before)
         self.assertEqual((self.work / 'report.txt').read_text(encoding='utf-8'), 'verified original result')
 
@@ -612,13 +609,13 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
             with self.subTest(position=position, metadata=metadata):
                 self.setUp()
                 self.native_context()
-                transcript = next(Path(self.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
-                rows = [json.loads(line) for line in transcript.read_text(encoding='utf-8').splitlines()]
+                transcript = self.rollout_path()
+                rows = self.read_rollout(transcript)
                 control = self.configuration_control()
                 control['metadata'].update(metadata)
                 control['timestamp'] = rows[1]['timestamp']
                 rows.insert(2 if position == 'origin' else len(rows), control)
-                transcript.write_text(''.join(json.dumps(row)+'\n' for row in rows), encoding='utf-8')
+                self.write_rollout(transcript, rows)
                 before = self.files()
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual(evidence['state'], 'observed', evidence)
@@ -642,7 +639,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                 self.setUp()
                 self.native_context()
                 preview = self.native_input_preview()
-                transcript = next(Path(self.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
+                transcript = self.rollout_path()
                 control = self.configuration_control()
                 control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
                 control['metadata'].update(changes)
@@ -650,35 +647,32 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                 if kind == 'missing-host-flag': control['metadata'].pop('harness_authored_configuration')
                 control['timestamp'] = ('2000-01-01T00:00:00Z' if kind == 'early-timestamp'
                     else dt.datetime.now(dt.timezone.utc).isoformat())
-                with transcript.open('a', encoding='utf-8') as stream: stream.write(json.dumps(control)+'\n')
+                self.append_rollout(transcript, control)
                 before = self.files()
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((evidence['state'], evidence['reason']),
                     ('unknown', 'native-input-control-unrecognized'))
-                result = self.manage(action='reconcile-input', epoch=preview['epoch'], expectedRevision=0,
-                    evidenceCursor=preview['nativeInputEvidence']['cursor'])
+                result = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
                 self.assertTrue(result['isError'], result)
                 self.assertEqual(self.files(), before)
 
     def test_configuration_control_sequence_change_invalidates_evidence_cursor(self):
         self.native_context()
-        transcript = next(Path(self.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
+        transcript = self.rollout_path()
         control = self.configuration_control()
         control['timestamp'] = dt.datetime.now(dt.timezone.utc).isoformat()
         control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
-        with transcript.open('a', encoding='utf-8') as stream: stream.write(json.dumps(control)+'\n')
+        self.append_rollout(transcript, control)
         preview = self.native_input_preview()
-        rows = [json.loads(line) for line in transcript.read_text(encoding='utf-8').splitlines()]
+        rows = self.read_rollout(transcript)
         rows[-1]['metadata']['sampled_through_sequence'] = 13
-        transcript.write_text(''.join(json.dumps(row)+'\n' for row in rows), encoding='utf-8')
+        self.write_rollout(transcript, rows)
         before = self.files()
         evidence = self.native_input_preview()['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
         self.assertNotEqual(evidence['cursor']['signalsSha256'], preview['nativeInputEvidence']['cursor']['signalsSha256'])
-        rejected = self.manage(action='reconcile-input', epoch=preview['epoch'], expectedRevision=0,
-            evidenceCursor=preview['nativeInputEvidence']['cursor'])
-        self.assertTrue(rejected['isError'], rejected)
-        self.assertEqual(rejected['value']['reason'], 'native-input-evidence-changed')
+        rejected = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
+        self.assert_mcp_error(rejected, 'native-input-evidence-changed')
         self.assertEqual(self.files(), before)
 
 

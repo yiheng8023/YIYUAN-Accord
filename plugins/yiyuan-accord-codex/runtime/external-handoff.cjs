@@ -299,8 +299,8 @@ function createExternalHandoff(options) {
         record({pendingEffect: {...state.lastNativeReceipt.request, identityUnknown: true, receipt: started}}); reject('TARGET_IDENTITY_UNKNOWN');
       }
       record({target: {threadId: started.thread.id}, phase: 'target-created'});
-      if (plan.sandbox === 'workspace-write' && (started.sandbox?.type !== 'readOnly' ||
-          started.approvalPolicy !== 'never' || !samePath(started.cwd, plan.cwd))) reject('NATIVE_INITIAL_POLICY_UNVERIFIED');
+      if (!path.isAbsolute(started.cwd || '') || !samePath(started.cwd, plan.cwd) ||
+          started.sandbox?.type !== 'readOnly' || started.approvalPolicy !== 'never') reject('NATIVE_INITIAL_POLICY_UNVERIFIED');
       const targetEvidence = await review('target-created', started);
       record({verification: {...state.verification, targetCreated: targetEvidence}});
       await turn(plan.intake, 'intake');

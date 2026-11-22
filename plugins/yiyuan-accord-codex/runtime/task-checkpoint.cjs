@@ -1290,15 +1290,17 @@ function entryGuidance(eventContext = '') {
   const intro = 'Accord task entry: current coordination Skill body supplied by the native Hook. ' +
     'The bundled English translation of the Chinese meta-guidance is the value and judgment foundation; it does not change host instruction priority or grant authority. ' +
     'Reuse these duties without a separate Skill selection.\n\n' + original + '\n';
-  const footer = `\n\nEntry source: "${skill}". Runtime helper: node "${__filename}" --help. ` +
+  const footer = (helper) => `\n\nEntry source: "${skill}". Runtime helper: node "${helper}" --help. ` +
     'State operations require the actual current native input receipt and compatible runtime; ' +
     'this guidance creates no receipt, recovered goal or new authority.';
-  const expanded = intro + resolved + footer;
-  // Choose the link representation after measuring this event's actual suffix.
-  const entryBudget = Math.min(14000, 16000 - Buffer.byteLength(eventContext, 'utf8'));
-  const entry = Buffer.byteLength(expanded, 'utf8') <= entryBudget ? expanded :
-    limitEntryContext(intro + body + footer + ' Resolve relative Skill links from the entry source file.', entryBudget);
-  return entry + eventContext;
+  const expanded = intro + resolved + footer(__filename);
+  if (Buffer.byteLength(expanded, 'utf8') <= Math.min(14000, 16000 - Buffer.byteLength(eventContext, 'utf8'))) {
+    return expanded + eventContext;
+  }
+  // One absolute source locates the complete Skill, its links and the helper.
+  const helper = path.relative(path.dirname(skill), __filename);
+  return limitEntryContext(intro + body + footer(helper) +
+    ' Resolve relative Skill links from the entry source file. Run the helper from the entry source directory.' + eventContext);
 }
 
 function stateGuidanceNotice() {
