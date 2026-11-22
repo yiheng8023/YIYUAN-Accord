@@ -30,8 +30,18 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   If there are no matches but `enabledSkillCount` is positive, use one bounded
   lookup with other relevant words when the result could change the work.
   A zero enabled count with no load errors means this native list has no enabled
-  entries. A positive `loadErrorCount` leaves coverage incomplete. Continue by
-  an available route if discovery adds no evidence.
+  entries in the returned snapshot. A positive `loadErrorCount` leaves coverage
+  incomplete. A fresh host can report its local list before installed plugin
+  Skills appear. The helper rechecks the same workspace within its query deadline
+  when an exact `plugin:skill` or a previously observed plugin family is missing.
+  The first task-word lookup without an exact name match can also recheck an
+  empty or partial list. Use `catalogCoverage.reads`,
+  `requestedExactUnconfirmed`, `priorNamespacesMissing` and `recheckFailed` to
+  interpret either an empty or a successful partial query. If a recheck fails
+  after a valid list and the process closes normally, the earlier snapshot
+  remains available with that failure. A snapshot alone leaves startup
+  completeness unknown. Preparation verifies the exact source against the full
+  native snapshot. Continue by an available route if discovery adds no evidence.
   Matching MCP and CLI queries return `skillUse` for the current task. If the
   source cannot be read under existing permissions, use a permitted alternative
   or deliver what the available sources establish and state what remains to be

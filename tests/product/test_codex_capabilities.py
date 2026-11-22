@@ -113,7 +113,7 @@ class CodexCapabilitiesTests(unittest.TestCase):
         self.policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
         self.log = self.root / 'methods.jsonl'
 
-    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True):
+    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True, late_skills=()):
         rows = [{'name': 'sample', 'path': str(self.skill), 'enabled': enabled, 'scope': 'user',
                  'description': 'sensitive-unused-description'}]
         if duplicate:
@@ -127,6 +127,8 @@ class CodexCapabilitiesTests(unittest.TestCase):
 const fs=require('node:fs');
 const rl=require('node:readline').createInterface({input:process.stdin});
 const rows=RESULT; const mode=MODE; const log=LOG;
+const lateSkills=LATE; let reads=0;
+const coldPeer = mode==='cold-peer' && fs.existsSync(log);
 if(mode==='hang'||mode==='tree'||mode==='quiet-hang')setInterval(()=>{},1000);
 if(mode==='tree'||mode==='owner-exited'){
  const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{
@@ -138,6 +140,9 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
  if(mode==='quiet-hang')return; // Resident cleanup-negative peer, never writes a response.
  if(m.method==='initialize')process.stdout.write(JSON.stringify({id:m.id,result:{userAgent:'fixture'}})+'\\n');
  if(m.method==='skills/list'){
+  reads++;
+  if(mode==='recheck-timeout'&& reads>1)return;
+  if (reads === (mode==='cold-list' || coldPeer ? 2 : 1)) rows.data[0].skills.push(...lateSkills);
   if(mode==='hang'||mode==='tree')return;
   if(mode==='rpc-error'){process.stdout.write(JSON.stringify({id:m.id,error:{code:-32001,message:'secret-rpc-error'}})+'\\n');return;}
   if(mode==='invalid'){process.stdout.write('{invalid}\\n');return;}
@@ -146,7 +151,8 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
   process.stdout.write(JSON.stringify({id:m.id,result:rows})+'\\n');
  }
 });
-'''.replace('RESULT', json.dumps(result)).replace('MODE', json.dumps(mode)).replace('LOG', json.dumps(str(self.log))), encoding='utf-8')
+'''.replace('RESULT', json.dumps(result)).replace('MODE', json.dumps(mode)).replace('LOG', json.dumps(str(self.log)))
+            .replace('LATE', json.dumps(late_skills)), encoding='utf-8')
         return fixture
 
     def call(self, op, request=None, *, fixture=None, timeout_ms=1800, query=None):
@@ -275,6 +281,91 @@ catch (error) { console.log(error.code); }"""
                 self.assertEqual((result['enabledSkillCount'], result['loadErrorCount']),
                                  (int(enabled), int(load_error)))
                 self.assertIn(advice, result['nextStep'])
+
+    def test_exact_plugin_skill_is_rechecked_in_the_same_native_connection(self):
+        remote = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
+                  'description': 'Review installed workflow evidence'}
+        fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[remote])
+        code, value = self.call('inventory', fixture=fixture, query=['unused description', 'catalog:installed'])
+        self.assertEqual(code, 0, value)
+        self.assertEqual([row['name'] for row in value['skills']], ['catalog:installed', 'sample'])
+        self.assertEqual(value['catalogCoverage'], {'state': 'native-snapshot', 'reads': 2,
+            'requestedExactUnconfirmed': [], 'priorNamespacesMissing': 0, 'firstGeneralLookup': False})
+        self.assertEqual([json.loads(row) for row in self.log.read_text().splitlines()],
+                         ['initialize', 'initialized', 'skills/list', 'skills/list'])
+
+    def test_broad_query_rechecks_a_plugin_family_previously_seen_in_the_same_workspace(self):
+        remote = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
+                  'description': 'Review installed workflow evidence'}
+        fixture = self.fixture(mode='cold-peer', load_error=False, late_skills=[remote])
+        script = """
+const {inventory}=require(process.argv[1]); const [cwd,codexPath]=process.argv.slice(2);
+const options={cwd,codexPath,skillQuery:'workflow evidence'};
+(async()=>console.log(JSON.stringify([await inventory({...options,deadlineMs:900}),await inventory(options),
+  await inventory({...options,cwd:require('node:path').dirname(cwd),skillQuery:'sample'})])))()
+  .catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result = owned_run([shutil.which('node'), '-e', script, str(MODULE), str(self.root), str(fixture)],
+                           text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second, other = json.loads(result.stdout)
+        self.assertTrue(first['catalogCoverage']['firstGeneralLookup'])
+        self.assertFalse(second['catalogCoverage']['firstGeneralLookup'])
+        self.assertEqual([value['catalogCoverage']['reads'] for value in (second, other)], [2, 1])
+        self.assertEqual(first['skills'], second['skills'])
+        self.assertEqual([m['name'] for m in other['skills']], ['sample'])
+
+    def test_first_task_word_query_rechecks_empty_and_partial_cold_snapshots(self):
+        late = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
+                'description': 'Review installed workflow evidence'}
+        for start in ([], [{**late, 'name': 'local-review'}]):
+            with self.subTest(initial_candidates=len(start)):
+                fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=start, late_skills=[late])
+                code, result = self.call('inventory', fixture=fixture, query='workflow evidence')
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result['totalMatches'], len(start) + 1)
+                self.assertIn('catalog:installed', [row['name'] for row in result['skills']])
+                self.assertTrue(result['catalogCoverage']['firstGeneralLookup'])
+                self.assertEqual(result['catalogCoverage']['reads'], 3)
+
+    def test_prepare_rechecks_the_exact_source_and_retains_same_name_ambiguity(self):
+        target = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill)}
+        alternate = {**target, 'path': str(self.root/'another'/'SKILL.md')}
+        request = self.request()
+        request['selection']['name'] = target['name']
+        fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=[alternate], late_skills=[target])
+        code, result = self.call('prepare', request, fixture=fixture)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': target['name'], 'path': target['path']})
+        self.assertEqual((result['cli']['available'], result['cli']['reason']), (False, 'ambiguous-enabled-name'))
+        self.assertEqual(result['catalogCoverage']['reads'], 2)
+        self.assertFalse(result['catalogCoverage']['requestedSourceUnconfirmed'])
+
+    def test_recheck_timeout_preserves_the_prior_valid_native_snapshot_with_a_gap(self):
+        fixture = self.fixture(mode='recheck-timeout', load_error=False)
+        code, result = self.call('inventory', fixture=fixture, query=['unused description', 'catalog:late'], timeout_ms=900)
+        self.assertEqual(code, 0, result)
+        self.assertEqual([row['name'] for row in result['skills']], ['sample'])
+        self.assertTrue(result['catalogCoverage']['recheckFailed'])
+        self.assertEqual(result['catalogCoverage']['requestedExactUnconfirmed'], ['catalog:late'])
+        self.assertEqual(result['process']['queryPhase'], 'skills-list-recheck')
+        self.assertTrue(result['process']['closeObserved'])
+
+    def test_plugin_catalog_preserves_disabled_load_error_and_unconfirmed_distinctions(self):
+        disabled = {'name': 'catalog:installed', 'scope': 'user', 'enabled': False, 'path': str(self.skill)}
+        for rows, load_error, missing in [([disabled], False, []), ([], True, ['catalog:installed']),
+                                          ([], False, ['catalog:installed'])]:
+            with self.subTest(disabled=bool(rows), load_error=load_error):
+                code, value = self.call('inventory', fixture=self.fixture(load_error=load_error, extra_skills=rows),
+                                        query='catalog:installed', timeout_ms=500)
+                self.assertEqual(code, 0, value)
+                self.assertEqual(value['totalMatches'], 0)
+                self.assertEqual(value['catalogCoverage']['requestedExactUnconfirmed'], missing)
+                self.assertEqual(value['loadErrorCount'], int(load_error))
+                if rows or load_error:
+                    self.assertEqual(value['catalogCoverage']['reads'], 1)
+                if missing:
+                    self.assertIn('incomplete', value['nextStep'])
 
     def test_filtered_inventory_holds_an_oversize_result_after_closing_its_peer(self):
         rows = [{'name': f'sample-{index}', 'enabled': True, 'scope': 'user',

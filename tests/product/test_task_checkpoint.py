@@ -22,7 +22,7 @@ _MCP_FIXTURE_ROOT = Path(__file__).resolve().parents[2]
 if str(_MCP_FIXTURE_ROOT) not in sys.path:
     sys.path.insert(0, str(_MCP_FIXTURE_ROOT))
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, write_fixture_json,
+    NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, source_part, write_fixture_json,
 )
 
 
@@ -4787,6 +4787,267 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 before = self.files(); ev = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((ev['state'], ev['reason']), ('unknown', 'native-input-origin-unavailable'))
                 self.assertEqual(self.files(), before)
+
+
+class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
+    def test_long_captured_png_review_reconcile_and_rebind_over_stdio(self):
+        self.native_context(v2=True)
+        bound_epoch = epoch = self.native_input_preview()['epoch']
+        note = self.work / 'note.txt'
+        note.write_text('The source writer retained the reviewed result.', encoding='utf-8')
+        outputs = [{'path': note.name, 'sha256': hashlib.sha256(note.read_bytes()).hexdigest()}]
+        contract = dict(result='Review the original attachment', inputs=[], outputs=outputs,
+            nextAction='Keep the current writer', canContinue=False, unresolved=['Earlier write has unknown effect'])
+        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
+        self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Wait for the owner')['isError'])
+        png = self.png_fixture(255)
+        transcript = self.rollout_path()
+        payload = self.wrapped_png(png, text='Review the screenshot without lifting the pause.')
+        self.submit_native_prompt(payload['content'][0]['text'], transcript, self.turn_metadata)
+        media_offset = transcript.stat().st_size
+        self.append_rollout(transcript, {'type': 'response_item', 'payload': payload})
+        prior = self.native_input_preview()
+        epoch = prior['epoch']
+        self.assertEqual(len(prior['nativeInputEvidence']['enrichments']), 1)
+        padding = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+            'content': 'x' * (256 * 1024)}}).encode() + b'\n'
+        with transcript.open('ab') as stream:
+            for _ in range(132):
+                stream.write(padding)
+        original = self.state_snapshot()
+        # A new user instruction written while syncing the receipt must prevent
+        # its rename and leave both the original receipt and its locks usable.
+        trigger = self.root / 'append-at-reconciliation'
+        preload = self.root / 'late-input.cjs'
+        preload.write_text("""
+const fs = require('node:fs'), sync = fs.fsyncSync;
+fs.fsyncSync = function(fd) {
+  const result = sync(fd);
+  if (fs.existsSync(process.env.APPEND_AT_SYNC)) {
+    fs.unlinkSync(process.env.APPEND_AT_SYNC);
+    const payload = {type: 'message', role: 'user', content: [{type: 'input_text', text: 'Stop'}]};
+    fs.appendFileSync(process.env.TEST_SOURCE, JSON.stringify({type: 'response_item', payload}) + '\\n');
+  }
+  return result;
+};""", encoding='utf-8')
+        self.env.update(APPEND_AT_SYNC=str(trigger), TEST_SOURCE=str(transcript),
+                        NODE_OPTIONS='--require "' + preload.as_posix() + '"')
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+        def call(name, **args):
+            ident = send('tools/call', {**self.params, 'name': name, 'arguments': dict(cwd=str(self.work), **args)})
+            frame = responses.get(timeout=15)
+            self.assertEqual(frame['id'], ident)
+            return frame['result']
+        def bind(receipt_epoch):
+            return call('manage_task_state', action='bind', epoch=receipt_epoch, expectedRevision=2, **contract)
+        self.assertTrue(bind(bound_epoch)['isError'])
+        self.assertEqual(original, self.state_snapshot())
+        held = bind(epoch)
+        self.assertEqual(held['structuredContent']['reason'], 'native-input-content-coverage-unknown')
+        self.assertEqual(held['structuredContent']['effect'], 'not-requested')
+        evidence = held['structuredContent']['nativeInputEvidence']
+        self.assertFalse(evidence['sourceReleaseAllowed'])
+        record, = evidence['enrichments']
+        self.assertEqual(record['recordOffset'], media_offset)
+        self.assertEqual(record['parts'], prior['nativeInputEvidence']['enrichments'][0]['parts'])
+        # Native tool chatter may extend the transcript between review steps.
+        self.append_rollout(transcript, {'type': 'response_item', 'payload': {'type': 'function_call_output',
+            'call_id': 'observed', 'output': 'Bounded observation'}})
+        for index, item in enumerate(payload['content']):
+            result = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
+            self.assertFalse(result['isError'], result)
+            if item['type'] == 'input_image':
+                image, = [block for block in result['content'] if block['type'] == 'image']
+                self.assertEqual((image['mimeType'], base64.b64decode(image['data'])), ('image/png', png))
+            else:
+                self.assertEqual(result['structuredContent']['input']['text'], item['text'])
+        self.assertEqual(original, self.state_snapshot())
+        def reconcile(cursor):
+            return call('manage_task_state', action='reconcile-input', epoch=epoch, expectedRevision=2, evidenceCursor=cursor)
+        forged = {**evidence['cursor'], 'prefixSha256': '0' * 64}
+        self.assertTrue(reconcile(forged)['isError'])
+        selector = source_part(evidence, record, 2)
+        # Replace bytes inside the recorded PNG without changing the Hook text.
+        with transcript.open('r+b') as stream:
+            stream.seek(media_offset)
+            row = stream.readline()
+            at = media_offset + row.index(base64.b64encode(png)) + 24
+            stream.seek(at)
+            byte = stream.read(1)
+            stream.seek(at)
+            stream.write(b'B' if byte == b'A' else b'A')
+        self.assertTrue(call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=selector)['isError'])
+        self.assertTrue(reconcile(evidence['cursor'])['isError'])
+        with transcript.open('r+b') as stream:
+            stream.seek(at)
+            stream.write(byte)
+        length = transcript.stat().st_size
+        trigger.touch()
+        late = reconcile(evidence['cursor'])['structuredContent']
+        self.assertEqual((late['reason'], late['effect']), ('native-input-evidence-changed', 'not-requested'))
+        self.assertFalse(trigger.exists())
+        self.assertTrue(call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=selector)['isError'])
+        self.assertEqual(original, self.state_snapshot())
+        with transcript.open('r+b') as stream:
+            stream.truncate(length)
+        # The incumbent epoch and paused state survive a different intervening
+        # turn even if the source switches back to the expected ID afterwards.
+        meta = self.turn_metadata
+        for turn in ('unexpected-retry', meta['turn_id']):
+            self.append_rollout(transcript, {'type': 'turn_context', 'payload': {'turn_id': turn,
+                'cwd': str(self.work), 'model': meta['model']}})
+        self.assertTrue(bind(epoch)['isError'])
+        self.assertTrue(reconcile(evidence['cursor'])['isError'])
+        with transcript.open('r+b') as stream:
+            stream.truncate(length)
+        replacement = transcript.with_suffix('.spare')
+        transcript.rename(replacement)
+        try:
+            shutil.copyfile(replacement, transcript)
+            self.assertTrue(bind(epoch)['isError'])
+            self.assertTrue(reconcile(evidence['cursor'])['isError'])
+        finally:
+            replacement.replace(transcript)
+        self.assertEqual(original, self.state_snapshot())
+        # Separate servers sampling the same epoch can only publish once.
+        _, peer_responses, peer_send, _ = self.start_execution_wire(direct=True)
+        args = dict(cwd=str(self.work), action='reconcile-input', epoch=epoch, expectedRevision=2,
+                    evidenceCursor=evidence['cursor'])
+        peer_id = peer_send('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': args})
+        result = reconcile(evidence['cursor'])
+        peer = peer_responses.get(timeout=15)
+        self.assertEqual(peer['id'], peer_id)
+        self.assertNotEqual(result['isError'], peer['result']['isError'])
+        if result['isError']:
+            result = peer['result']
+        self.assertFalse(result['isError'], result)
+        observed = result['structuredContent']['observation']
+        self.assertEqual((observed['mode'], observed['revision'], observed['enrichedRecords'], observed['capturedInputs']),
+                         ('paused', 2, 1, 0))
+        self.assertTrue(reconcile(evidence['cursor'])['isError'])
+        replay = call('read_task_input', sourcePart=selector, expectedReceiptEpoch=observed['epoch'])
+        self.assertFalse(replay['isError'], replay)
+        self.assertEqual(base64.b64decode(replay['content'][1]['data']), png)
+        self.assertTrue(call('read_task_input', sourcePart=selector, expectedReceiptEpoch=epoch)['isError'])
+        self.assertTrue(bind(epoch)['isError'])
+        saved = read_fixture_json(self.receipt_path())
+        self.assertNotIn(base64.b64encode(png).decode(), json.dumps(saved))
+        self.assertEqual(saved['nativeInputs'], json.loads(original[self.receipt_path().name])['nativeInputs'])
+        length = transcript.stat().st_size
+        for turn in ('unexpected-retry', meta['turn_id']):
+            self.append_rollout(transcript, {'type': 'turn_context', 'payload': {'turn_id': turn,
+                'cwd': str(self.work), 'model': meta['model']}})
+        before_retry = self.state_snapshot()
+        self.assertTrue(bind(observed['epoch'])['isError'])
+        self.assertEqual(before_retry, self.state_snapshot())
+        with transcript.open('r+b') as stream:
+            stream.truncate(length)
+        committed = bind(observed['epoch'])
+        self.assertFalse(committed['isError'], committed)
+        inspected = committed['structuredContent']['observation']['inspection']
+        self.assertEqual(inspected['status'], 'unresolved')
+        self.assertTrue(inspected['outputs'][0]['matched'])
+        state = read_fixture_json(self.checkpoint_path())
+        self.assertEqual((state['result'], state['outputs'], state['nextAction'], state['canContinue']),
+                         (contract['result'], outputs, contract['nextAction'], False))
+        self.assertEqual((state['revision'], state['mode'], state['reason'], state['unresolved']),
+                         (3, 'paused', 'Wait for the owner', contract['unresolved']))
+        final = self.state_snapshot()
+        with transcript.open('r+b') as stream:
+            stream.seek(at)
+            stream.write(b'B' if byte == b'A' else b'A')
+        self.assertTrue(call('read_task_input', sourcePart=selector, expectedReceiptEpoch=observed['epoch'])['isError'])
+        self.assertEqual(self.state_snapshot(), final)
+
+    def test_long_first_media_and_paged_compact_locators(self):
+        # A 400-image record passes the row/media budget but exceeds both the
+        # initial 64 KiB read and the full 128 KiB descriptor response.
+        png = self.png_fixture(255)
+        payload = self.wrapped_png(png)
+        group = payload['content'][1:]
+        for index in range(2, 401):
+            payload['content'].extend([{**group[0], 'text': group[0]['text'].replace('#1]', f'#{index}]')}, *group[1:]])
+        self.native_context()
+        transcript = self.rollout_path()
+        rows = self.read_rollout(transcript)
+        rows[2]['payload'] = payload
+        self.write_rollout(transcript, rows)
+        self.assertGreater(len(json.dumps(rows[2]).encode()), 65536)
+        # The existing short-source read returns a whole-evidence helper route
+        # when there are too many descriptors to fit its normal preview.
+        meta = self.turn_metadata
+        args = dict(currentHost={'threadId': meta['thread_id'], 'turnId': meta['turn_id'],
+                    'model': meta['model'], 'hostVersion': meta['codex_version'], 'sourceRef': 'codex-mcp-call:native-call-1'})
+        original = self.helper(dict(op='status', nativeInputEvidence=True, **args), session=meta['session_id'])
+        cur = original['nativeInputEvidence']['cursor']
+        self.assertFalse(self.reconcile_input(original['epoch'], 0, cur)['isError'])
+        epoch = read_fixture_json(self.receipt_path())['epoch']
+        contract = dict(result='Inspect original attachments', inputs=[], outputs=[{'path': 'output'}],
+            nextAction='Keep the source owner', canContinue=False, unresolved=['Unknown shared effect'])
+        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
+        # The first new message also has 400 PNGs. Smaller captured messages
+        # make a second locator page; both pages are read under one epoch.
+        expected = {}
+        for i in range(65):
+            message = copy.deepcopy(payload) if i == 0 else self.wrapped_png(png)
+            prompt = f'Inspect capture {i}'
+            message['content'][0]['text'] = prompt
+            self.submit_native_prompt(prompt, transcript, meta)
+            expected[transcript.stat().st_size] = len(message['content'])
+            self.append_rollout(transcript, {'type': 'response_item', 'payload': message})
+        epoch = read_fixture_json(self.receipt_path())['epoch']
+        padding = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+                              'content': 'x' * (256 * 1024)}}).encode() + b'\n'
+        with transcript.open('ab') as stream:
+            for _ in range(132):
+                stream.write(padding)
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+        def call(name, **args):
+            ident = send('tools/call', {**self.params, 'name': name, 'arguments': dict(cwd=str(self.work), **args)})
+            frame = responses.get(timeout=20)
+            self.assertEqual(frame['id'], ident)
+            self.assertLess(len(frame['result']['content'][0]['text'].encode()), 128 * 1024)
+            return frame['result']
+        held = call('manage_task_state', action='bind', expectedRevision=1, epoch=epoch, **contract)
+        self.assertEqual(held['structuredContent']['reason'], 'native-input-content-coverage-unknown')
+        page = held['structuredContent']['nativeInputEvidence']
+        self.assertTrue(page['next'])
+        records = list(page['enrichments'])
+        first = records[0]
+        self.assertEqual(first['partCount'], 1201)
+        self.assertNotIn('parts', first)
+        cursor = page['cursor']
+        while page['next']:
+            reply = call('read_task_input', reviewPage=page['next'], expectedReceiptEpoch=epoch)
+            self.assertFalse(reply['isError'], reply)
+            page = reply['structuredContent']['input']['mediaReview']
+            records.extend(page['enrichments'])
+        self.assertEqual([(r['recordOffset'], r['partCount']) for r in records], list(expected.items()))
+        for i in (0, 1, 2, 598, 599, 1198, 1199, 1200):
+            reply = call('read_task_input', sourcePart=source_part({'cursor': cursor}, first, i), expectedReceiptEpoch=epoch)
+            self.assertFalse(reply['isError'], reply)
+            actual = reply['structuredContent']['input']
+            self.assertNotIn('parts', actual['record'])
+            self.assertEqual((actual['record']['partCount'], actual['part']['partIndex']), (1201, i))
+            if actual['part']['type'] == 'image':
+                self.assertEqual(base64.b64decode(reply['content'][1]['data']), png)
+            else:
+                self.assertTrue(actual['text'])
+        for page_request in ({'evidenceCursor': cursor, 'recordIndex': 1000000},
+                             {'evidenceCursor': {**cursor, 'prefixSha256': '0' * 64}, 'recordIndex': 1}):
+            self.assertTrue(call('read_task_input', reviewPage=page_request, expectedReceiptEpoch=epoch)['isError'])
+        reviewed = call('manage_task_state', action='reconcile-input', epoch=epoch, expectedRevision=1,
+                        evidenceCursor=cursor)
+        self.assertFalse(reviewed['isError'], reviewed)
+        observation = reviewed['structuredContent']['observation']
+        self.assertEqual((observation['capturedInputs'], observation['enrichedRecords']), (0, 65))
+        again = call('read_task_input', sourcePart=source_part({'cursor': cursor}, first, 1199),
+                     expectedReceiptEpoch=observation['epoch'])
+        self.assertFalse(again['isError'], again)
+        self.assertEqual(base64.b64decode(again['content'][1]['data']), png)
+        rebound = call('manage_task_state', action='bind', expectedRevision=1, epoch=observation['epoch'], **contract)
+        self.assertFalse(rebound['isError'], rebound)
+        self.assertEqual(read_fixture_json(self.checkpoint_path())['unresolved'], contract['unresolved'])
 
 
 if __name__ == "__main__":

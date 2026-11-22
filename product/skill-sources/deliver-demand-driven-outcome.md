@@ -46,14 +46,14 @@ authorization or personal action; keep standalone answers lightweight.
 <!-- /accord -->
 
 <!-- accord:action -->
-Check feasibility, correct affected work on feedback and verify results and
-resource state. Do simple work directly. For delegation, choose the child's role,
-history, model and reasoning effort. Send supported settings and verify the
-child's effective settings. Check each tool result in a batch. Retry a safe
-transient failure or test a change. Reconcile unknown effects before replaying
-a write. If a route stalls, use available evidence to deliver the requested
-work or its verified part now. Identify what missing input limits. Respect user
-choices on trust, data, cost and effects.
+Check feasibility, correct work on feedback and verify results and resources.
+Do simple work directly. For delegation, choose the child's role, history, model
+and effort. Send supported settings and verify the actual settings. Check each
+tool result in a batch. Retry safe transient failures. If the executor cannot
+start, retry it after conditions change. Reconcile unknown effects before
+replaying a write. Use a working authorized route or deliver what the available
+material supports. State what is missing. Respect user choices on trust, data,
+cost and effects.
 <!-- /accord -->
 
 Read source fields or spans needed for the next decision, expanding to cover

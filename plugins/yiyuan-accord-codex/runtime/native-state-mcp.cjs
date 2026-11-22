@@ -7,7 +7,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
-const {operate, recoverLongBind, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
+const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
 const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
@@ -75,7 +75,7 @@ const TOOL = Object.freeze({
 });
 const INPUT_TOOL = Object.freeze({
   name: 'read_task_input',
-  description: 'Read saved input text pages, or a sourcePart selected from inspect_task_state(includeNativeInputs) by cursor/record offset/hash/part index. Source selection is mutually exclusive with index and requires expectedReceiptEpoch. It can read an original anchor or pending text/one inline PNG before reconciliation; wrapper paths and remote URLs are never fetched. Image content is transient, bounded to the existing 8 MiB native-input byte budget. Reading, byte coverage and Agent understanding are separate; no replay, receipt write, read-count gate or permission. ' + OBSERVATION_EFFECT,
+  description: 'Read saved input text pages, or a sourcePart selected from inspect_task_state(includeNativeInputs) or the long-bind media review by cursor/record offset/hash/part index. Source selection is mutually exclusive with index and requires expectedReceiptEpoch. It can read an original anchor or pending text/one inline PNG before reconciliation; wrapper paths and remote URLs are never fetched. Image content is transient, bounded to the existing 8 MiB native-input byte budget. Reading, byte coverage and Agent understanding are separate; no replay, receipt write, read-count gate or permission. ' + OBSERVATION_EFFECT,
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     index: {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Captured input index; defaults to zero. Nonzero pagination requires expectedReceiptEpoch.'},
@@ -84,6 +84,9 @@ const INPUT_TOOL = Object.freeze({
     sourcePart: {type: 'object', properties: {evidenceCursor: CURSOR_SCHEMA,
       recordOffset: TOKEN_BOUND, recordSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'}, partIndex: TOKEN_BOUND},
       required: ['evidenceCursor', 'recordOffset', 'recordSha256', 'partIndex'], additionalProperties: false},
+    reviewPage: {type: 'object', properties: {evidenceCursor: CURSOR_SCHEMA, recordIndex: TOKEN_BOUND},
+      required: ['evidenceCursor', 'recordIndex'], additionalProperties: false,
+      description: 'Next page of long-bind attachment locators. Use nativeInputEvidence.next unchanged with expectedReceiptEpoch. For compact locators select partIndex from zero through partCount minus one.'},
     expectedReceiptEpoch: {type: 'string', minLength: 1, maxLength: 256,
       description: 'Use the returned next cursor or prior inspection epoch to reject a changed input basis. This is a read condition, not a recovery token or authorization.'},
   }, required: ['cwd'], additionalProperties: false},
@@ -100,7 +103,7 @@ const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
 }, required: ['present'], additionalProperties: false});
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: 'Bind, pause, retire or explicitly reconcile this root task\'s saved native inputs using the exact observed epoch and revision. Identity comes only from native call metadata. For native-input-reconciliation-required, inspect_task_state with includeNativeInputs, review actual pending input and coverage, then reconcile-input with its evidenceCursor; rebind a complete reviewed contract under the returned new epoch. This does not resume a pause or clear recovery flags. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue every time; none of these five fields is inherited. Use inputs: [] when appropriate and at least one output predicate. When inspection exceeds its native input range, an explicit same-turn bind can recheck the existing contract within a larger cancellable read. Preserve its result, inputs, outputs, feasibility, pause and unresolved effects. These operations write no business files or user messages. Retire retains its existing task-state predicates. Metadata, reasons and source matches establish neither permission nor completion; verify the actual user decision.',
+  description: 'Bind, pause, retire or explicitly reconcile this root task\'s saved native inputs using the exact observed epoch and revision. Identity comes only from native call metadata. For native-input-reconciliation-required, inspect_task_state with includeNativeInputs, review actual pending input and coverage, then reconcile-input with its evidenceCursor; rebind a complete reviewed contract under the returned new epoch. This does not resume a pause or clear recovery flags. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue every time; none of these five fields is inherited. Use inputs: [] when appropriate and at least one output predicate. When inspection exceeds its native input range, an explicit same-turn bind can recheck the existing contract within a larger cancellable read. Preserve its result, inputs, outputs, feasibility, pause and unresolved effects. If it returns nativeInputEvidence.enrichments, review their source parts via read_task_input with the returned cursor, explicitly reconcile-input and retry the original bind with the new epoch. These operations write no business files or user messages. Retire retains its existing task-state predicates. Metadata, reasons and source matches establish neither permission nor completion; verify the actual user decision.',
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input']},
@@ -320,7 +323,7 @@ function inspectNativeState(params, serverVersion = null) {
   return {isError: false, value};
 }
 
-function readTaskInput(params) {
+function readTaskInput(params, recover = null) {
   const rejected = reason => ({isError: true, value: {
     schema: 'yiyuan-accord-native-input/v1', state: 'unavailable', reason, claimLimit: INPUT_CLAIM_LIMIT}});
   if (!record(params) || params.name !== INPUT_TOOL.name || !record(params.arguments)
@@ -331,6 +334,14 @@ function readTaskInput(params) {
   if (['index', 'offset'].some(key => own(args, key) && (!Number.isSafeInteger(args[key]) || args[key] < 0))
       || own(args, 'maxChars') && (!Number.isSafeInteger(args.maxChars) || args.maxChars < 1 || args.maxChars > 16000)
       || own(args, 'expectedReceiptEpoch') && !text(args.expectedReceiptEpoch, 256)) return rejected('invalid-input-page');
+  if (own(args, 'reviewPage')) {
+    const page = args.reviewPage;
+    if (!record(page) || Object.keys(page).sort().join(',') !== 'evidenceCursor,recordIndex' ||
+        !validCursor(page.evidenceCursor) || !Number.isSafeInteger(page.recordIndex) || page.recordIndex < 0 ||
+        !own(args, 'expectedReceiptEpoch') || ['index', 'offset', 'maxChars', 'sourcePart'].some(key => own(args, key))) {
+      return rejected('invalid-native-media-page');
+    }
+  }
   if (own(args, 'sourcePart')) {
     const selected = args.sourcePart;
     if (own(args, 'index') || !own(args, 'expectedReceiptEpoch') || !record(selected) ||
@@ -344,26 +355,35 @@ function readTaskInput(params) {
   const source = nativeCallSource(params);
   if (!source) return rejected('native-call-metadata-unavailable');
   if (source.threadId !== source.sessionTreeId) return rejected('shared-session-scope-requires-reconciliation');
-  let input;
-  try {
-    input = operate({op: 'read-native-input', session_id: source.sessionTreeId, cwd: args.cwd,
-      ...(!own(args, 'sourcePart') ? {index: own(args, 'index') ? args.index : undefined} :
-        {sourcePart: args.sourcePart, expectedReceiptEpoch: args.expectedReceiptEpoch,
-          ...(source.model && source.hostVersion ? {currentHost: {threadId: source.threadId, turnId: source.turnId,
-            model: source.model, hostVersion: source.hostVersion, sourceRef: `codex-mcp-call:${source.callId}`}} : {})}),
-      offset: own(args, 'offset') ? args.offset : undefined,
-      maxChars: own(args, 'maxChars') ? args.maxChars : undefined});
-  } catch (error) { return rejected(inspectionReason(error)); }
-  if (own(args, 'expectedReceiptEpoch') && args.expectedReceiptEpoch !== input.receiptEpoch) {
-    return rejected('captured-input-basis-changed');
+  const request = {op: args.reviewPage ? 'review-long-media-page' : 'read-native-input', session_id: source.sessionTreeId, cwd: args.cwd,
+    ...(!args.sourcePart && !args.reviewPage ? {index: args.index} :
+      {...(args.sourcePart ? {sourcePart: args.sourcePart} : {reviewPage: args.reviewPage}), expectedReceiptEpoch: args.expectedReceiptEpoch,
+        ...(source.model && source.hostVersion ? {currentHost: {threadId: source.threadId, turnId: source.turnId,
+          model: source.model, hostVersion: source.hostVersion, sourceRef: `codex-mcp-call:${source.callId}`}} : {})}),
+    offset: args.offset, maxChars: args.maxChars};
+  const success = input => {
+    if (own(args, 'expectedReceiptEpoch') && args.expectedReceiptEpoch !== input.receiptEpoch) {
+      return rejected('captured-input-basis-changed');
+    }
+    // Pin subsequent pages to this observed basis; never rewrite or replay it.
+    if (input.next) input = {...input, next: {...input.next, expectedReceiptEpoch: input.receiptEpoch}};
+    const {imageContent, ...description} = input;
+    const value = {schema: 'yiyuan-accord-native-input/v1', state: 'observed-input-page',
+      source, workspace: {cwd: args.cwd, binding: 'caller-selected'}, input: description, claimLimit: INPUT_CLAIM_LIMIT};
+    if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) return rejected('bounded-input-result-exceeded');
+    return {isError: false, value, ...(imageContent ? {imageContent} : {})};
+  };
+  if (args.reviewPage) {
+    if (!recover) return rejected('native-input-recovery-basis-required');
+    return recover({...request, nativeTurnId: source.turnId}).then(success, error => rejected(inspectionReason(error)));
   }
-  // Pin subsequent pages to this observed basis; never rewrite or replay it.
-  if (input.next) input = {...input, next: {...input.next, expectedReceiptEpoch: input.receiptEpoch}};
-  const {imageContent, ...description} = input;
-  const value = {schema: 'yiyuan-accord-native-input/v1', state: 'observed-input-page',
-    source, workspace: {cwd: args.cwd, binding: 'caller-selected'}, input: description, claimLimit: INPUT_CLAIM_LIMIT};
-  if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) return rejected('bounded-input-result-exceeded');
-  return {isError: false, value, ...(imageContent ? {imageContent} : {})};
+  try { return success(operate(request)); }
+  catch (error) {
+    if (recover && request.sourcePart && error.message === 'native-input-recovery-range-exceeded') {
+      return recover({...request, nativeTurnId: source.turnId}).then(success, error => rejected(inspectionReason(error)));
+    }
+    return rejected(inspectionReason(error));
+  }
 }
 
 function manageTaskState(params, recover = null) {
@@ -467,6 +487,13 @@ function manageTaskState(params, recover = null) {
     return response;
   };
   const success = observation => {
+    if (observation.mediaReview) {
+      const response = rejected('native-input-content-coverage-unknown');
+      const value = {...response.value, nativeInputEvidence: observation.mediaReview, recoveryHint:
+        'Review the source parts with read_task_input at the current receipt epoch, using indices 0 through partCount minus one. Follow next with read_task_input(reviewPage) for remaining records. Reconcile-input with the cursor and bind the original contract under the returned epoch.'};
+      if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) response.value = value;
+      return response;
+    }
     let value = {schema: 'yiyuan-accord-native-state-mutation/v1', state: 'observed-operation',
       action: args.action, source, workspace: {cwd: args.cwd, binding: 'caller-selected'},
       observation, claimLimit: MANAGE_CLAIM_LIMIT};
@@ -483,7 +510,7 @@ function manageTaskState(params, recover = null) {
   try { return success(operate(request)); }
   catch (error) {
     const diagnostic = nativeInputDiagnostic(error);
-    if (recover && request.op === 'bind' && diagnostic?.stage === 'initial-validation' &&
+    if (recover && ['bind', 'reconcile-native-input'].includes(request.op) && diagnostic?.stage === 'initial-validation' &&
         diagnostic.readerReason === 'native-input-recovery-range-exceeded') {
       let publishing = false;
       return recover(request, () => { publishing = true; }).then(success,
@@ -516,7 +543,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
       if (slot.cancelled) throw new Error('native-input-recovery-cancelled');
       if (performance.now() >= deadline) throw new Error('native-input-recovery-expired');
     };
-    try { return await recoverLongBind(request, check, publishing); }
+    try { return await recoverLongInput(request, check, publishing); }
     finally { recovery = null; }
   };
   const track = (id, promise) => {
@@ -604,8 +631,9 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
       if (request.params.name === EXECUTION_TOOL.name) return track(id, execution.call(request.params, id).then(inspected =>
         result(id, {isError: inspected.isError, structuredContent: inspected.value,
           content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
+      const recover = (request, publishing) => ownRecovery(id, request, publishing);
       const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version)
-        : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params) : manageTaskState(request.params, (request, publishing) => ownRecovery(id, request, publishing));
+        : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params, recover) : manageTaskState(request.params, recover);
       const respond = inspected => {
         execution.observe(request.params);
         return result(id, {isError: inspected.isError, structuredContent: inspected.value,

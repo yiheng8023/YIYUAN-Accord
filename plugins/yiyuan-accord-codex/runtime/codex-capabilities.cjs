@@ -13,6 +13,9 @@ const MAX_INPUT = 65536;
 const MAX_SOURCE = 262144;
 const MAX_POLICY = 65536;
 const HASH = /^[a-f0-9]{64}$/i;
+const QUALIFIED_SKILL = /^[a-z0-9_-]+:[a-z0-9_-]+$/i;
+const CATALOG_RECHECK_DELAYS = [150, 700, 2000];
+const recentNamespaces = new Map();
 const selectionOrigins = ['coordinator', 'user-named', 'user-reminder', 'controller-preselected', 'host', 'unknown'];
 function fail(code, message) { const error = new Error(message); error.code = code; throw error; }
 function boundResult(value) {
@@ -94,10 +97,15 @@ function safeProjection(raw, cwd, phrases) {
   const exact = phrases?.map(phrase => phrase.trim().toLowerCase());
   const terms = exact?.map(phrase => phrase.split(/\s+/u));
   const skills = [];
+  const nativeNames = new Set();
+  const namespaces = new Set();
   const groups = terms?.map(() => []);
   let enabledSkillCount = 0;
   for (const row of rows[0].skills) {
     if (!text(row?.name, 256) || !text(row.path, 32768) || !path.isAbsolute(row.path) || typeof row.enabled !== 'boolean' || !text(row.scope, 64)) fail('NATIVE_QUERY_FAILED', 'native skill identity is incomplete');
+    const name = row.name.toLowerCase();
+    nativeNames.add(name);
+    if (QUALIFIED_SKILL.test(name)) namespaces.add(name.split(':')[0]);
     const identity = {name: row.name, path: row.path, enabled: row.enabled, scope: row.scope};
     if (row.enabled) enabledSkillCount++;
     if (!terms) {
@@ -125,20 +133,27 @@ function safeProjection(raw, cwd, phrases) {
         if (index < group.length && preview.size < 8) preview.add(group[index]);
       }
     }
-    return {skills: [...preview], totalMatches: skills.length, enabledSkillCount, loadErrorCount: rows[0].errors.length};
+    return {projection: {skills: [...preview], totalMatches: skills.length, enabledSkillCount,
+      loadErrorCount: rows[0].errors.length}, nativeNames, namespaces, loadErrorCount: rows[0].errors.length};
   }
   // Error text and descriptions may contain unrelated configuration or data.
   const errors = rows[0].errors.map(row => ({kind: 'native-skill-load-error',
     path: text(row?.path, 32768) && path.isAbsolute(row.path) ? row.path : null, detailsOmitted: true}));
-  return {skills, errors};
+  return {projection: {skills, errors}, nativeNames, namespaces, loadErrorCount: errors.length};
 }
-async function inventory(options) {
+async function inventory(options, selection = null) {
   if (!object(options)) fail('INVALID_INPUT', 'inventory options are required');
   const phrases = Object.hasOwn(options, 'skillQuery') ? queryPhrases(options.skillQuery) : null;
+  const terms = (selection ? [selection.name] : phrases || []).map(value => value.trim().toLowerCase());
+  const exactNames = [...new Set(terms.filter(value => QUALIFIED_SKILL.test(value)))];
   const cwd = existingCwd(options.cwd);
   const deadlineMs = milliseconds(options.deadlineMs, 10000, 60000);
   const cleanupMs = milliseconds(options.cleanupMs, 5000, 10000);
   const launch = launcher(options.codexPath);
+  const catalogKey = JSON.stringify([launch.executable, launch.prefix, process.env.CODEX_HOME,
+    process.platform === 'win32' ? cwd.toLowerCase() : cwd]);
+  const prior = recentNamespaces.get(catalogKey);
+  const knownNamespaces = prior?.namespaces || new Set();
   const child = spawn(launch.executable, [...launch.prefix, 'app-server', '--stdio'], {
     cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', shell: false,
   });
@@ -160,7 +175,7 @@ async function inventory(options) {
     const timer = setTimeout(() => resolve(false), ms);
     closed.then(() => { clearTimeout(timer); resolve(true); });
   });
-  let projection;
+  let snapshot, catalogCoverage, snapshotObservedAt;
   const started = performance.now();
   try {
     connection = createOwnedAppServerConnection({stdin: child.stdin, stdout: child.stdout,
@@ -171,9 +186,52 @@ async function inventory(options) {
     queryPhase = 'initialized';
     await connection.transport.notify('initialized', {}, deadline);
     queryPhase = 'skills-list';
-    const result = await connection.transport.request('skills/list', {cwds: [cwd], forceReload: true}, deadline);
-    projection = safeProjection(result, cwd, phrases);
-    queryPhase = 'complete';
+    const read = async forceReload => safeProjection(await connection.transport.request('skills/list',
+      {cwds: [cwd], forceReload}, deadline), cwd, phrases);
+    const firstReadStarted = performance.now();
+    snapshot = await read(true);
+    snapshotObservedAt = performance.now();
+    const reloadBudget = snapshotObservedAt - firstReadStarted + 100;
+    // A fresh process can report the local catalog before installed plugin
+    // families appear. There is no completion notification. Give the first
+    // unqualified lookup a bounded observation even if local candidates exist.
+    const firstGeneralLookup = !!phrases && !prior?.generalChecked && !exactNames.length &&
+      !terms.some(term => snapshot.nativeNames.has(term));
+    const initialNamespaces = snapshot.namespaces.size;
+    let initialStartupCheck = firstGeneralLookup;
+    const selectionMissing = () => !!selection && QUALIFIED_SKILL.test(selection.name) &&
+      !snapshot.projection.skills.some(row => row.name === selection.name && sameSourcePath(row.path, selection.path));
+    const gap = () => ({requestedExactUnconfirmed: exactNames.filter(name => !snapshot.nativeNames.has(name)),
+      priorNamespacesMissing: [...knownNamespaces].filter(name => !snapshot.namespaces.has(name)).length,
+      ...(selection ? {requestedSourceUnconfirmed: selectionMissing()} : {})});
+    const needsRecheck = () => {
+      const missing = gap();
+      return !snapshot.loadErrorCount && (initialStartupCheck || missing.requestedSourceUnconfirmed ||
+        missing.requestedExactUnconfirmed.length > 0 || missing.priorNamespacesMissing > 0);
+    };
+    let reads = 1, recheckFailed = false;
+    for (const [attempt, waitMs] of CATALOG_RECHECK_DELAYS.entries()) {
+      if (!needsRecheck() || performance.now() + waitMs + 100 >= deadline) break;
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      queryPhase = 'skills-list-recheck';
+      const previous = snapshot;
+      // The host invalidates discovery caches when installed plugins change.
+      // Let these reads reuse its caches; if the gap persists, allow one final
+      // fresh scan when the preserved query budget can accommodate it.
+      const reload = attempt === CATALOG_RECHECK_DELAYS.length - 1 && performance.now() + reloadBudget < deadline;
+      try { snapshot = await read(reload); }
+      catch (_) { recheckFailed = true; break; }
+      snapshotObservedAt = performance.now();
+      reads++;
+      if (initialStartupCheck && snapshot.namespaces.size > initialNamespaces &&
+          snapshot.nativeNames.size === previous.nativeNames.size &&
+          [...snapshot.nativeNames].every(name => previous.nativeNames.has(name))) {
+        initialStartupCheck = false;
+      }
+    }
+    catalogCoverage = {state: 'native-snapshot', reads, ...gap(), firstGeneralLookup,
+      ...(recheckFailed ? {recheckFailed} : {})};
+    if (!recheckFailed) queryPhase = 'complete';
   } catch (_) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'native metadata query failed; no model turn was requested'};
   } finally {
@@ -223,8 +281,19 @@ async function inventory(options) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'metadata process did not close normally; inventory is not admitted'};
   }
   if (pendingFailure) { const error = new Error(pendingFailure.message); error.code = pendingFailure.code; error.processState = processState; throw error; }
+  if (!snapshot.loadErrorCount && !catalogCoverage.recheckFailed) {
+    const latest = recentNamespaces.get(catalogKey);
+    const observation = latest && latest.observedAt > snapshotObservedAt ? latest :
+      {namespaces: snapshot.namespaces, observedAt: snapshotObservedAt};
+    recentNamespaces.delete(catalogKey);
+    if (recentNamespaces.size >= 16) recentNamespaces.delete(recentNamespaces.keys().next().value);
+    recentNamespaces.set(catalogKey, {...observation, generalChecked:
+      latest?.generalChecked || prior?.generalChecked || catalogCoverage.firstGeneralLookup && catalogCoverage.reads > 1});
+  }
+  const projection = snapshot.projection;
   const result = {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
-    ...projection, process: processState, claimLimit: 'Native cwd inventory only; no task control, model execution or authority is established.'};
+    ...projection, catalogCoverage, process: processState,
+    claimLimit: 'Native snapshot for this cwd. Complete startup, installation, task control, model execution and authority are unverified.'};
   if (!phrases) return result;
   if (projection.skills.length) {
     result.skillUse = {
@@ -235,6 +304,8 @@ async function inventory(options) {
   } else {
     let coverage = 'No enabled Skills in this native list.';
     if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
+    else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. A native recheck failed, so this is the previous observed snapshot.';
+    else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
     else if (projection.enabledSkillCount) coverage = 'If it could change the work, try one lookup with related catalog terms or another language.';
     result.nextStep = coverage + ' Deliver with host tools when sufficient. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
   }
@@ -359,10 +430,13 @@ function requestMentionsSkill(request, name) {
 async function prepare(raw, options) {
   const request = requestInput(raw); // Reject invalid origin before any process.
   if (options && Object.hasOwn(options, 'skillQuery')) fail('INVALID_INPUT', 'skill query applies only to inventory');
-  const current = await inventory(options);
+  const current = await inventory(options, request.selection);
   try {
     const exact = current.skills.filter(row => row.name === request.selection.name && samePath(row.path, request.selection.path));
     const matches = exact.length ? exact : current.skills.filter(row => row.name === request.selection.name && sameSourcePath(row.path, request.selection.path));
+    if (!matches.length && current.catalogCoverage.requestedSourceUnconfirmed) {
+      fail('SKILL_CATALOG_UNCONFIRMED', 'exact selected plugin Skill was not observed in this native snapshot');
+    }
     if (!matches.length || matches.some(row => row.enabled !== matches[0].enabled || !sameSourcePath(row.path, matches[0].path))) fail('SKILL_NOT_FOUND', 'exact selected skill is not unique in this native cwd inventory');
     const chosen = matches[0];
     if (!chosen.enabled) fail('SKILL_DISABLED', 'selected skill is disabled; no input was prepared');
@@ -394,10 +468,13 @@ async function prepare(raw, options) {
       'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
       JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
     const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
+    const cliAvailable = uniqueName && !current.catalogCoverage.priorNamespacesMissing && !current.catalogCoverage.recheckFailed;
     return {schema: 'yiyuan-accord-prepared-skill-input/v1', status: 'prepared-not-authorized-or-executed',
       cwd: current.cwd, origin, source, nativeInput: [{type: 'text', text: instruction}, {type: 'skill', name: chosen.name, path: chosen.path}],
-      cli: {available: uniqueName, reason: uniqueName ? 'unique-enabled-name' : 'ambiguous-enabled-name',
-        stdin: uniqueName ? instruction : null, requiresNativeLoadVerification: true}, process: current.process,
+      cli: {available: cliAvailable, reason: !uniqueName ? 'ambiguous-enabled-name' :
+        cliAvailable ? 'unique-enabled-name' : 'native-catalog-coverage-unconfirmed',
+        stdin: cliAvailable ? instruction : null, requiresNativeLoadVerification: true},
+      catalogCoverage: current.catalogCoverage, process: current.process,
       claimLimit: 'Preparation is neither source-body approval nor execution. Reconcile current authority and source restrictions, then verify actual native source loading, effects and exit. No sandbox/model or parent-thread change is requested.'};
   } catch (error) { error.processState = current.process; throw error; }
 }
@@ -436,7 +513,7 @@ async function main(args) {
 }
 if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
   process.stdout.write(JSON.stringify({status: 'failed', error: {code: typeof error.code === 'string' ? error.code : 'CAPABILITY_ERROR',
-    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
+    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
 module.exports = {inventory, prepare, boundResult, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill, queryPhrases};

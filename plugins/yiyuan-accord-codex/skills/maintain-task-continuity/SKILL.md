@@ -9,68 +9,61 @@ Use current goal/authority and [entry duties](../deliver-demand-driven-outcome/S
 
 ## Modes and saved task state
 
-Honor the user's mode choice and host limits; reconcile goals, pauses, budgets
-and unfinished work after changes. Permission and collaboration modes differ.
-Ordinary continuation enables no Plan/Goal or new goal, resets no budget and
-lifts no pause. Complete achieved Goals through their lifecycle; plans are revisable.
-For bound windows, use [closeout](../verify-and-close-outcome/SKILL.md).
+Honor the user's mode, goals, pauses, budgets and unfinished work. Collaboration
+and permission modes are separate. Ordinary continuation preserves the chosen
+mode, budget and pauses. Start Plan or Goal only on explicit user selection.
+Complete achieved Goals through their lifecycle. Plans may
+change. For bound windows use [closeout](../verify-and-close-outcome/SKILL.md).
+To inspect Goal state, use `get_goal` or `thread/goal/get` on an owned connection.
+Bind the read to its task and time. Null means absent then. Failed reads leave
+status unknown. Observation requires no mode change.
 
-When mode state matters, use the host's read-only Goal query (`get_goal` or
-`thread/goal/get` on an existing owned connection), independently of collaboration
-mode. Bind task and time: null is absence at that read only; unavailable or failed
-reads stay unknown. Preserve status, budget and unfinished work; do not enable a
-mode to observe it.
+Use native state where sufficient. Bind a checkpoint when input freshness,
+recovery or completion needs more protection. Honor existing bindings and
+pauses. Call `inspect_task_state` at the workspace. Native call metadata
+identifies the caller. A shared session gives descendants no parent write right.
+For long work request `includeContext: true`. `recordedHostVersion` is historical.
+For `contextAssessment` (`assess-context`), supply the observed `epoch`,
+`expectedRevision` and `contextGeneration`, original observation and expiry, integrity evidence and
+sourced tail, work, handoff, recovery and safety estimates. The helper rereads
+counters. Reassess on input, revision or generation changes. Set `contextMaxAgeMs`
+for the work and account for the unobserved tail. A fit grants no authority.
 
-Use sufficient native state. Bind a file checkpoint when input freshness,
-unfinished-work recovery or completion needs protection the host does not supply;
-file creation alone is not a trigger. Honor existing bindings and pauses, and
-reconcile current input, effects and authority before revising or resuming them.
-Use available `inspect_task_state` at an explicit workspace; identity comes from
-native call metadata, not workspace selection. Missing state or a descendant's
-shared session cannot establish ownership of the parent's checkpoint.
-For long work or continuity, request `includeContext: true`. The old header's
-`recordedHostVersion` is separate from current host conditions.
-Its optional `contextAssessment` reuses `assess-context`: supply the prior epoch,
-expectedRevision and contextGeneration, original observation/expiry times,
-integrity evidence and sourced tail/work/handoff/recovery/safety estimates.
-The helper consumes fresh counters; changed input, revision or generation requires
-reassessment. A fit grants neither permission nor takeover. Choose `contextMaxAgeMs`
-for the work without restamping evidence or ignoring the unobserved tail.
-For checkpoint changes, use `manage_task_state` with current authority and the
-inspected epoch/revision. Retain input baselines, output predicates, pauses and
-unmet work; supply required revision reasons and dispositions.
-At rebind or recovery, align `result` with the authorized outcome and scope;
-put progress in `nextAction`, unmet conditions and sourced results.
-Retire only resolved or explicitly cancelled responsibilities; reasons and file
-matches prove neither authority nor whole-task completion.
-Honor access, disabled components and denials; inspect effects before retry.
-For reads without MCP execution observation, trusted compatible helper
-`status`/`read-native-input` (`--help`) proves no MCP identity/version.
-Replay and lock recovery stay separate.
+Use `manage_task_state` with current authority and the inspected epoch/revision.
+Preserve baselines, output predicates, pauses and unmet duties. Supply revision
+reasons and dispositions. Bind `result` to the authorized outcome and scope.
+Record progress in `nextAction`, with the remaining conditions and evidence.
+Retire only resolved or explicitly cancelled
+duties. File matches alone cannot establish completion. Honor access decisions
+and reconcile effects before retry. Trusted helper `status` and
+`read-native-input` give file observations without proving MCP identity or version.
+Keep replay and lock recovery separate.
 
-`canContinue` records whether concrete safe authorized work remains; it never
-requests a new turn or dispatches work.
-For necessary user/external input, use `false` and retain unmet conditions.
-Active or unfinished is insufficient; `false` neither ends, cancels nor pauses
-the task, and preserves later user input.
+`canContinue` records concrete, safe, authorized work. It dispatches nothing.
+Set it to false for necessary user or external input. Preserve the task, its
+unmet conditions and later inputs. A false value alone changes no task lifecycle.
 
-Recover damaged tool or file replies from the original. Check missing spans before
-dependent actions and continue independently verified work.
+Recover missing reply spans from the original before dependent action. Read
+captured Hook inputs with `read_task_input` or `read-native-input`. Follow
+`next` at its `expectedReceiptEpoch`. Reconcile receipt changes before joining
+pages. Reads preserve loss, resume and interruption flags. Replay requires the
+recovery token and the actual retained input.
 
-Read captured Hook inputs with `read_task_input` or `read-native-input`. Follow
-`next` with its `expectedReceiptEpoch`. Reconcile a changed receipt before joining
-pages. Reading preserves loss, resume and interruption flags. Replay only an
-actual host-retained input with the recovery token.
+Full reconciliation needs an observed read and complete evidence cursor. Beyond
+32 MiB, `includeNativeInputs` may return `recentCapturedInput`. Read `inputIndex`
+at `receiptEpoch` and verify its digest. Check all other inputs, pauses, authority,
+effects and writer against their sources. An unknown read leaves coverage unknown.
+Keep unmet duties and continue work with independent evidence.
 
-Full reconciliation requires an observed read and a complete evidence cursor.
-Beyond 32 MiB, request `includeNativeInputs`. If it returns `recentCapturedInput`,
-read `inputIndex` at `receiptEpoch` and verify its digest. This verifies one input.
-Check remaining inputs, earlier pauses, authority, effects and writer ownership
-against their originals. An empty pending list on an unknown read settles nothing.
-Retain unresolved duties and advance work with independent evidence.
+A same-turn rebind can return attachment locators in `nativeInputEvidence.enrichments`.
+Page with `read_task_input(reviewPage)` at the same epoch. Read the required
+text and images via `sourcePart` (indices 0 through `partCount - 1`). Use
+`reconcile-input` with the cursor. With the new epoch, reread a covered part or
+rebind the reviewed contract. Preserve pauses and unknown effects. Inspect
+changed sources before continuing.
 
-Prove the owner is dead before lock recovery. Preserve other sessions and failure
-watermarks. Recover sufficient evidence through an authorized host before dependent work.
+Verify the owner is dead before lock recovery. Preserve other sessions and
+failure watermarks. Recover sufficient evidence through an authorized host.
 
 ## Interruptions and changed surroundings
 

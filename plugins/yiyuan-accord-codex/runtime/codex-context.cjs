@@ -572,54 +572,61 @@ function configurationUpdate(line) {
       !Object.hasOwn(m, key) || integer(m[key]));
 }
 
+function originMatcher(line, prior, binding, promptHash) {
+  const root = prior?.payload.root_turn_id || line.payload.root_turn_id;
+  const contextAt = Date.parse(line.timestamp);
+  const activeContextAt = rolloutUtcTime(line.timestamp);
+  return (row, candidate) => {
+    if (goalSourceControl(candidate, binding, binding.turnId, contextAt)) return null;
+    if (candidate?.type === 'response_item') {
+      const payload = candidate.payload;
+      if (payload?.type === 'message' && payload.role === 'user' &&
+          (typedAmbient(candidate, binding.turnId, activeContextAt) || goalRuntimeContext(payload, binding.turnId))) return null;
+      if (claimedPageSelection(payload)) return false;
+      if (payload?.type === 'message' && payload.role === 'developer') return null;
+    }
+    if (candidate?.type === 'event_msg' && candidate.payload?.type === 'token_count' &&
+        (!Object.hasOwn(candidate.payload, 'turn_id') || candidate.payload.turn_id === binding.turnId) ||
+        candidate?.type === 'token_usage_record' && candidate.payload?.turn_id === binding.turnId) return null;
+    if (completedCompaction(candidate, binding.sessionId, binding.turnId)) return null;
+    if (configurationUpdate(candidate) && integer(contextAt) &&
+        integer(Date.parse(candidate.timestamp)) && Date.parse(candidate.timestamp) >= contextAt) return null;
+    // Initial settings may precede the first input. Locate only within this
+    // bound thread/context; the input scan still retains the full control digest.
+    const settings = candidate?.payload?.thread_settings;
+    if (candidate?.type === 'event_msg' && candidate.payload?.type === 'thread_settings_applied' &&
+        candidate.payload.thread_id === binding.sessionId &&
+        (!Object.hasOwn(candidate.payload, 'turn_id') || candidate.payload.turn_id === binding.turnId) &&
+        text(settings?.model) && settings.model === line.payload.model &&
+        text(settings.cwd) && path.isAbsolute(settings.cwd) && samePath(settings.cwd, binding.cwd)) return null;
+    if (inputHash(candidate, binding, promptHash) === promptHash) return true;
+    // Same-turn history before the first Hook input is still source-bound.
+    // No human match is supplied: this cannot skip an uncovered UI input.
+    const at = Date.parse(candidate?.timestamp);
+    if (boundedText(root, 200) && (!Object.hasOwn(line.payload, 'root_turn_id') || line.payload.root_turn_id === root) &&
+        integer(contextAt) && integer(at) && at >= contextAt &&
+        nativeExecutionRecord(candidate, binding, binding.turnId, root, line.payload.model,
+          prior?.payload.turn_attribution, null, !prior && line.payload.root_turn_id === root)) return null;
+    if ((!directoryDelta(candidate) || integer(contextAt) && integer(at) && at >= contextAt) &&
+        lateOriginOutput(row, binding)) return null;
+    if (candidate?.type === 'turn_context' && candidate.payload?.turn_id === binding.turnId &&
+        candidate.payload.model === line.payload.model && text(candidate.payload.cwd) && text(line.payload.cwd) &&
+        samePath(candidate.payload.cwd, line.payload.cwd)) return null;
+    // Do not jump over a rejected input/control to a later repeated context.
+    return false;
+  };
+}
+
 function retryOrigin(rows, binding, promptHash) {
   for (let index = 0; index + 1 < rows.length; index++) {
     const line = parseRow(rows[index]);
     if (line?.type !== 'turn_context' || line.payload?.turn_id !== binding.turnId) continue;
     const prior = rows.slice(0, index).map(parseRow).findLast(item =>
       item?.type === 'event_msg' && item.payload?.type === 'task_started' && item.payload.turn_id === binding.turnId);
-    const root = prior?.payload.root_turn_id || line.payload.root_turn_id;
-    const contextAt = Date.parse(line.timestamp);
-    const activeContextAt = rolloutUtcTime(line.timestamp);
+    const match = originMatcher(line, prior, binding, promptHash);
     for (let next = index + 1; next < rows.length; next++) {
-      const candidate = parseRow(rows[next]);
-      if (goalSourceControl(candidate, binding, binding.turnId, contextAt)) continue;
-      if (candidate?.type === 'response_item') {
-        const payload = candidate.payload;
-        if (payload?.type === 'message' && payload.role === 'user' &&
-            (typedAmbient(candidate, binding.turnId, activeContextAt) || goalRuntimeContext(payload, binding.turnId))) continue;
-        if (claimedPageSelection(payload)) return -1;
-        if (payload?.type === 'message' && payload.role === 'developer') continue;
-      }
-      if (candidate?.type === 'event_msg' && candidate.payload?.type === 'token_count' &&
-          (!Object.hasOwn(candidate.payload, 'turn_id') || candidate.payload.turn_id === binding.turnId) ||
-          candidate?.type === 'token_usage_record' && candidate.payload?.turn_id === binding.turnId) continue;
-      if (completedCompaction(candidate, binding.sessionId, binding.turnId)) continue;
-      if (configurationUpdate(candidate) && integer(contextAt) &&
-          integer(Date.parse(candidate.timestamp)) && Date.parse(candidate.timestamp) >= contextAt) continue;
-      // Initial settings may precede the first input. Locate only within this
-      // bound thread/context; the input scan still retains the full control digest.
-      const settings = candidate?.payload?.thread_settings;
-      if (candidate?.type === 'event_msg' && candidate.payload?.type === 'thread_settings_applied' &&
-          candidate.payload.thread_id === binding.sessionId &&
-          (!Object.hasOwn(candidate.payload, 'turn_id') || candidate.payload.turn_id === binding.turnId) &&
-          text(settings?.model) && settings.model === line.payload.model &&
-          text(settings.cwd) && path.isAbsolute(settings.cwd) && samePath(settings.cwd, binding.cwd)) continue;
-      if (inputHash(candidate, binding, promptHash) === promptHash) return index;
-      // Same-turn history before the first Hook input is still source-bound.
-      // No human match is supplied: this cannot skip an uncovered UI input.
-      const at = Date.parse(candidate?.timestamp);
-      if (boundedText(root, 200) && (!Object.hasOwn(line.payload, 'root_turn_id') || line.payload.root_turn_id === root) &&
-          integer(contextAt) && integer(at) && at >= contextAt &&
-          nativeExecutionRecord(candidate, binding, binding.turnId, root, line.payload.model,
-            prior?.payload.turn_attribution, null, !prior && line.payload.root_turn_id === root)) continue;
-      if ((!directoryDelta(candidate) || integer(contextAt) && integer(at) && at >= contextAt) &&
-          lateOriginOutput(rows[next], binding)) continue;
-      if (candidate?.type === 'turn_context' && candidate.payload?.turn_id === binding.turnId &&
-          candidate.payload.model === line.payload.model && text(candidate.payload.cwd) && text(line.payload.cwd) &&
-          samePath(candidate.payload.cwd, line.payload.cwd)) continue;
-      // Do not jump over a rejected input/control to a later repeated context.
-      return -1;
+      const result = match(rows[next], parseRow(rows[next]));
+      if (result !== null) return result ? index : -1;
     }
   }
   return -1;
@@ -1153,9 +1160,9 @@ function scanNativeInputs(...args) {
 }
 
 function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHash, sourceRef, stream) {
-  const start = retryOrigin(rows, binding, scan.anchorHash);
+  const start = stream ? 0 : retryOrigin(rows, binding, scan.anchorHash);
   if (start < 0) return empty('native-input-origin-unavailable');
-  const anchorOffset = rows[start].offset;
+  const anchorOffset = stream ? tailOffset : rows[start].offset;
   let turn = binding.turnId, model = null, originModel = null, inputIndex = 0;
   const signals = [], fullOffsets = new Set(), pendingInputs = [], records = [], enrichments = [], controls = [];
   let contextAt = null, activeContextAt = null, hookAt = null, lastPrefixAt = null;
@@ -1172,7 +1179,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       new Set(resumes.map(item => item.turnId)).size !== resumes.length) return empty('native-input-evidence-changed');
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
-  let selectedPart = null;
+  const extension = scan.checkpointExtension;
+  const sameTurnFrom = stream || extension ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
+    recovered?.cursor.endOffset ?? 0) : null;
+  let selectedPart = null, matchOrigin = null;
   let index = stream ? start - 1 : -1;
   for (const row of stream ? stream.rows() : rows) {
     if (row === null) { yield; continue; } // Yield to native cancellation between bounded reads.
@@ -1182,8 +1192,22 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
+    if (stream && index === start) {
+      if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
+      matchOrigin = originMatcher(line, null, binding, scan.anchorHash);
+    } else if (matchOrigin) {
+      const matched = matchOrigin(row, line);
+      if (matched === false) return empty('native-input-origin-unavailable');
+      if (matched) matchOrigin = null;
+    }
     const event = line.type === 'event_msg' ? payload?.type : null;
     const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
+    if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
+        (line.type === 'turn_context' && (payload?.turn_id !== binding.turnId || payload?.model !== binding.model) ||
+         event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== binding.turnId ||
+         extension && (event === 'task_started' || event === 'task_complete'))) {
+      return empty('native-input-current-turn-conflict');
+    }
     if (pendingResume && line.type !== 'turn_context' &&
         !(line.type === 'event_msg' && payload?.type === 'task_started')) {
       return empty('native-input-control-needs-reconciliation');
@@ -1286,6 +1310,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const promptHash = stateGoal ? digest : inputHash(line, {...binding, turnId: turn}, capturedHash);
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
+      if (extension && hookMatch &&
+          (inputIndex < extension.prefixInputs) !== (row.offset < scan.retainedCursor.endOffset)) {
+        return empty('native-captured-input-prefix-mismatch');
+      }
       if (sourceMatch) matchedSources.add(sourceIndex);
       else if (hookMatch) inputIndex++;
       else if (expected && !hostContext) return empty('native-captured-input-prefix-mismatch');
@@ -1325,8 +1353,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         pendingInputs.push({...record,
           ...(record.supported ? {prompt: content.prompt, promptSha256: promptHash} : {})});
       }
-      // A mutation only needs to know that a real input still requires review.
-      if (stream && (pendingInputs.length || enrichments.length)) {
+      // Long recovery can enrich already captured, supported media. Other gaps stay closed.
+      if (stream && (pendingInputs.length || !record.supported ||
+          enrichments.at(-1) === record && !record.parts.some(part => part.type === 'image'))) {
         return {state: 'observed', latestInputReconciled: !pendingInputs.length, latestNativeInputsComplete: false};
       }
       if (scan.readPart?.recordOffset === row.offset && scan.readPart.recordSha256 === digest) {
@@ -1373,6 +1402,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
     }
   }
+  if (matchOrigin) return empty('native-input-origin-unavailable');
   if (pendingResume || resumeIndex !== resumes.length || scan.resumeControl &&
       (turn !== scan.resumeControl.turnId || model !== scan.resumeControl.model)) {
     return empty('native-input-control-needs-reconciliation');
@@ -1412,12 +1442,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       ? 'structured-text-png-records' : 'text-records'};
 }
 
-// Explicit same-turn bind recovery only. Keep one checked descriptor through publication.
+// Explicit same-turn recovery of an existing binding. Keep one checked descriptor through publication.
 async function verifyLongInput(source, publish) {
-  const {rows, size, tailOffset, binding, scan, identity, headHash, sourceRef, transcriptPath, sourceUnchanged} = source;
+  const {size, tailOffset, binding, scan, identity, headHash, sourceRef, transcriptPath, sourceUnchanged} = source;
   const fd = fs.openSync(transcriptPath, 'r');
   const stable = () => canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) === canonical(identity) && sourceUnchanged();
-  const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
+  const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset, scan.expectedCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
     .filter(Number.isSafeInteger).sort((a, b) => a - b);
   function* readRows() {
     const digest = crypto.createHash('sha256');
@@ -1450,7 +1480,7 @@ async function verifyLongInput(source, publish) {
     scan.recover();
     if (!stable()) throw new Error('native-input-evidence-changed');
     const stream = {rows: readRows, hashAt: end => hashes.get(end)};
-    const scanRows = scanInputRows(rows, {length: size - tailOffset}, tailOffset, binding, scan, identity, headHash, sourceRef, stream);
+    const scanRows = scanInputRows(null, {length: size - tailOffset}, tailOffset, binding, scan, identity, headHash, sourceRef, stream);
     let step;
     while (!(step = scanRows.next()).done) {
       await nextFrame();
@@ -1459,7 +1489,7 @@ async function verifyLongInput(source, publish) {
     const evidence = step.value;
     if (evidence.state !== 'observed') throw new Error(evidence.reason);
     if (!evidence.latestInputReconciled) throw new Error('native-input-reconciliation-required');
-    if (!evidence.latestNativeInputsComplete) throw new Error('native-input-content-coverage-unknown');
+    if (!evidence.latestNativeInputsComplete && !evidence.enrichments?.length) throw new Error('native-input-content-coverage-unknown');
     // Rehash the entire reviewed prefix. Only the last bounded block, the current head
     // and descriptor/path identity need checking inside the checkpoint transaction.
     const digest = crypto.createHash('sha256');
@@ -1471,7 +1501,7 @@ async function verifyLongInput(source, publish) {
       await nextFrame();
       scan.recover();
     }
-    return await publish(evidence.cursor, () => {
+    return await publish(evidence, () => {
       scan.recover();
       if (!stable()) throw new Error('native-input-evidence-changed');
       const first = completeLines(readSlice(fd, 0, HEAD_BYTES), 0, false)[0];
@@ -1795,7 +1825,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (longRecovery) {
       tailOffset = retained.anchorOffset;
-      tail = readSlice(fd, tailOffset, HEAD_BYTES);
+      tail = Buffer.alloc(0);
     } else if (receiptMarker) {
       recentInput = locateRecentReceipt(fd, size, binding, inputScan, receiptMarker, rolloutRef);
       // A noncontiguous witness does not establish an EOF suffix for append retry.
@@ -1876,9 +1906,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
 
   if (longRecovery) {
-    const rows = completeLines(tail, tailOffset, false);
-    if (retryOrigin(rows, binding, inputScan.anchorHash) !== 0) return empty('native-input-origin-unavailable');
-    return {verify: publish => verifyLongInput({rows, size: Number(before.size), tailOffset, binding, scan: inputScan,
+    return {verify: publish => verifyLongInput({size: Number(before.size), tailOffset, binding, scan: inputScan,
       identity, headHash: crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'), sourceRef: rolloutRef,
       transcriptPath, sourceUnchanged: () => sourceUnchanged() && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};
   }
