@@ -137,6 +137,7 @@ const skillQuery = {anyOf: [{...string, maxLength: 160},
   {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
   description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
 function skillRequestSchema(...requiredHashes) {
+  const pattern = '^[a-fA-F0-9]{64}$';
   return {type: 'object', additionalProperties: false, properties: {
     originalRequest: {...string, maxLength: 16384},
     delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
@@ -144,8 +145,9 @@ function skillRequestSchema(...requiredHashes) {
       firstSelection: {type: 'object', additionalProperties: false, properties: {
         origin: {enum: capabilities.selectionOrigins}, sourceRef: {...string, maxLength: 4096}},
         required: ['origin', 'sourceRef']},
-      expectedSha256: {type: 'string', pattern: '^[a-fA-F0-9]{64}$'},
-      expectedPolicySha256: {type: ['string', 'null']},
+      expectedSha256: {type: 'string', pattern},
+      expectedPolicySha256: {type: ['string', 'null'], pattern,
+        description: 'Use null only after verifying that the selected Skill has no agents/openai.yaml.'},
       invocationReview: {type: 'object', additionalProperties: false,
         description: 'Coordinator review of a deliberate native invocation under the existing user delegation. Verify the selected source permits this effect and personal actions remain with their owner. Pin both reviewed hashes.',
         properties: {disposition: {enum: ['delegated-explicit', 'personal-action-required']},

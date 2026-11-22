@@ -7339,8 +7339,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         package_version = read_fixture_json(ROOT/'plugins/yiyuan-accord-codex/.codex-plugin/plugin.json')['version']
         self.assertEqual(rows[1]['result']['serverInfo']['version'], package_version)
         tools = rows[2]['result']['tools']
-        self.assertFalse(tools[0]['annotations']['readOnlyHint'])
-        self.assertTrue(tools[0]['annotations']['destructiveHint'])
+        for tool in tools[:3]:
+            self.assertFalse(tool['annotations']['readOnlyHint'], tool['name'])
+            self.assertTrue(tool['annotations']['destructiveHint'], tool['name'])
         self.assertIn('contextAssessment', tools[0]['inputSchema']['properties'])
         self.assertEqual([tool['name'] for tool in tools[:3]],
                          ['inspect_task_state', 'read_task_input', 'manage_task_state'])
@@ -7356,23 +7357,18 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             'type': 'object', 'required': ['cwd'], 'additionalProperties': False, 'minProperties': 2, 'maxProperties': 2,
             'properties': props,
         })
-        self.assertFalse(tools[1]['annotations']['readOnlyHint'])
-        self.assertTrue(tools[1]['annotations']['destructiveHint'])
-        self.assertFalse(tools[2]['annotations']['readOnlyHint'])
-        self.assertTrue(tools[2]['annotations']['destructiveHint'])
-        self.assertEqual(tools[2]['inputSchema']['properties']['action']['enum'],
-                         ['bind', 'pause', 'retire', 'reconcile-input'])
         manage_tool = tools[2]
+        fields = manage_tool['inputSchema']['properties']
+        self.assertEqual(fields['action']['enum'], ['bind', 'pause', 'retire', 'reconcile-input'])
         self.assertIn('For bind, explicitly provide result, inputs, outputs, nextAction and canContinue',
                       manage_tool['description'])
         for field in ('result', 'inputs', 'outputs', 'nextAction', 'canContinue'):
-            self.assertIn('Required for bind',
-                          manage_tool['inputSchema']['properties'][field]['description'])
-        feasibility = manage_tool['inputSchema']['properties']['canContinue']['description']
+            self.assertIn('Required for bind', fields[field]['description'])
+        feasibility = fields['canContinue']['description']
         self.assertIn('never requests a turn or drives automatic execution', feasibility)
         self.assertNotIn('additional automatic continuation', feasibility)
-        self.assertIn('no protected inputs', manage_tool['inputSchema']['properties']['inputs']['description'])
-        self.assertIn('not inherited', manage_tool['inputSchema']['properties']['outputs']['description'])
+        self.assertIn('no protected inputs', fields['inputs']['description'])
+        self.assertIn('not inherited', fields['outputs']['description'])
         self.assertEqual(rows[3]['result']['structuredContent']['source']['threadId'], 'current-thread')
         self.assertEqual(rows[4]['error']['code'], -32601)
         self.assertTrue(rows[5]['result']['isError'])

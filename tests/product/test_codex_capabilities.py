@@ -936,6 +936,7 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         self.catalog_workspace(send, responses, turn_id='previous-turn')
         missing = search({**args, 'cwd': str(self.root/'unverified')})['structuredContent']
         self.assertEqual(missing['reason'], 'native-workspace-unavailable')
+        self.assertEqual(missing['workspaceObservation'], 'not-observed')
         recipe = missing['inventoryRead']
         self.assertEqual(recipe['args'][:3], ['inventory', '--cwd', '.'])
         run = owned_run([self.node, recipe['helperPath'], *recipe['args'], '--codex', str(fixture)], cwd=self.work)
@@ -964,15 +965,18 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
             with self.subTest(invalid=invalid):
                 unavailable = search(invalid)
                 self.assertTrue(unavailable['isError'], unavailable)
-                self.assertEqual(unavailable['structuredContent']['reason'], reason)
-                self.assertNotIn('skills', unavailable['structuredContent'])
-                self.assertNotIn('inventoryRead', unavailable['structuredContent'])
+                detail = unavailable['structuredContent']
+                self.assertEqual(detail['reason'], reason)
+                self.assertNotIn('skills', detail)
+                self.assertNotIn('inventoryRead', detail)
         if os.name == 'nt':
             network = search({**args, 'cwd': r'\\not-a-local-root\lookup'})
             self.assertEqual(network['structuredContent']['reason'], 'local-workspace-required')
         source = self.params['_meta']['x-codex-turn-metadata']
         self.catalog_workspace(send, responses, cwd=self.root)
-        self.assertEqual(search(args)['structuredContent']['reason'], 'native-workspace-unavailable')
+        conflict = search(args)['structuredContent']
+        self.assertEqual(conflict['reason'], 'native-workspace-unavailable')
+        self.assertEqual(conflict['workspaceObservation'], 'conflicting')
         source['turn_id'] = 'missing-workspace-turn'
         missing = self.root/'missing'
         self.catalog_workspace(send, responses, cwd=missing)

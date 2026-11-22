@@ -616,9 +616,12 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         // Execution observation can cancel and persist an owned operation.
         const source = nativeCallSource(request.params);
         const workspace = source && catalogWorkspaces.get(workspaceKey(source.sessionTreeId, source.turnId));
-        return track(id, execution.searchCatalog(request.params, workspace).then(inspected =>
-          result(id, {isError: inspected.isError, structuredContent: inspected.value,
-            content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
+        return track(id, execution.searchCatalog(request.params, workspace).then(({isError, value}) => {
+          if (value.reason === 'native-workspace-unavailable') {
+            value.workspaceObservation = workspace === null ? 'conflicting' : 'not-observed';
+          }
+          return result(id, {isError, structuredContent: value, content: [{type: 'text', text: JSON.stringify(value)}]});
+        }));
       }
       if (!record(request.params) || ![TOOL.name, INPUT_TOOL.name, MANAGE_TOOL.name, EXECUTION_TOOL.name].includes(request.params.name)) {
         return error(id, -32602, 'Unknown tool');
