@@ -1937,15 +1937,14 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (!sourceUnchanged()) return empty('transcript-path-changed-after-read');
   let beforeOrigin = [];
   if (retainedOrigin && !inputScan && !proofOnly) {
-    // Keep every byte in the retry snapshot. Only the original anchored suffix
-    // enters the input proof; the two preceding records classify the window.
+    // The input proof starts at the anchor. Keep the contiguous prefix for
+    // same-turn compaction events and the records immediately before a window.
     tailOffset += lookbehind;
     const prior = tailOffset <= head.length ? head.subarray(0, tailOffset) : tail.subarray(0, lookbehind);
     tail = tail.subarray(lookbehind);
     if (prior.at(-1) === 10) {
       const start = tailOffset - prior.length;
-      const rows = completeLines(prior, start, start > 0).slice(-2);
-      if (rows.every(row => text(parseRow(row)?.type))) beforeOrigin = rows;
+      beforeOrigin = completeLines(prior, start, start > 0);
     }
   }
   // Parsing, media decoding and proof derivation can outlast the file read.
@@ -2033,11 +2032,27 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let sawEarlierCompaction = false;
   const generationEvents = [];
   const openCompactions = new Set();
-  const rebuildRows = beforeOrigin.length ? beforeOrigin.concat(tailRows) : tailRows;
+  const contextRows = beforeOrigin.length ? beforeOrigin.concat(tailRows) : tailRows;
 
-  for (const [index, row] of tailRows.entries()) {
+  for (const [index, row] of contextRows.entries()) {
+    const beforeAnchor = index < beforeOrigin.length;
     const line = parseRow(row);
-    if (!line) return empty('invalid-complete-tail-record');
+    if (!line || (beforeAnchor && !text(line.type))) return empty('invalid-complete-tail-record');
+    const event = line.type === 'event_msg' ? line.payload : null;
+    const payloadType = event?.type;
+    const completed = completedCompaction(line, binding.sessionId, binding.turnId);
+    if (event?.turn_id === binding.turnId) {
+      if (!beforeAnchor && capacitySourceCursor && (payloadType === 'task_complete' || payloadType === 'turn_aborted')) {
+        return empty('current-turn-not-observed-active');
+      }
+      if (event.thread_id === binding.sessionId && payloadType === 'item_started' &&
+          event.item?.type === 'ContextCompaction') {
+        if (!boundedText(event.item.id, 200)) return empty('invalid-compaction-start');
+        openCompactions.add(event.item.id);
+      }
+      if (completed) openCompactions.delete(event.item.id);
+    }
+    if (beforeAnchor) continue;
     if (line.type === 'turn_context') {
       const payload = line.payload;
       if (!payload || !text(payload.turn_id) || !text(payload.cwd) || !text(payload.model)) {
@@ -2064,20 +2079,6 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         cwd: currentCwd, at: Date.parse(line.timestamp)};
       continue;
     }
-    const event = line.type === 'event_msg' ? line.payload : null;
-    const payloadType = event?.type;
-    const completed = completedCompaction(line, binding.sessionId, binding.turnId);
-    if (event?.turn_id === binding.turnId) {
-      if (capacitySourceCursor && (payloadType === 'task_complete' || payloadType === 'turn_aborted')) {
-        return empty('current-turn-not-observed-active');
-      }
-      if (event.thread_id === binding.sessionId && payloadType === 'item_started' &&
-          event.item?.type === 'ContextCompaction') {
-        if (!boundedText(event.item.id, 200)) return empty('invalid-compaction-start');
-        openCompactions.add(event.item.id);
-      }
-      if (completed) openCompactions.delete(event.item.id);
-    }
     if (currentTurn !== binding.turnId) {
       // Earlier writes in this root rollout can establish that its usage
       // records are typed, even when the current turn has not reported one.
@@ -2089,7 +2090,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
       const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
-        ? rebuiltSampleOffset(rebuildRows, beforeOrigin.length + index, binding, line) : null;
+        ? rebuiltSampleOffset(contextRows, index, binding, line) : null;
       if (!integer(rebuiltAt)) {
         latestToken = null;
         pendingGeneration = 'compaction';
@@ -2105,7 +2106,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         const completedAtMs = integer(end) && end <= Date.parse(line.timestamp) && end <= now ? end : null;
         compaction = {scope: 'current-turn-bounded-transcript', completedAtMs,
           durationMs: completedAtMs !== null && integer(start) && start <= end ? end - start : null,
-          ...(integer(rebuiltAt) ? {sourceBytes: (tailRows[index + 1]?.offset ?? tailOffset + tail.length) - rebuiltAt} : {}),
+          ...(integer(rebuiltAt) ? {sourceBytes: (contextRows[index + 1]?.offset ?? tailOffset + tail.length) - rebuiltAt} : {}),
           earlierDistinctCompletionObserved: sawEarlierCompaction,
           sourceRef: `${rolloutRef}#byte=${row.offset}`};
       }
@@ -2162,7 +2163,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     // Desktop reports a rebuilt window before proving completion.
     const beforeCompletion = !responseUsage && !capacitySourceCursor &&
-      rebuiltSampleOffset(rebuildRows, beforeOrigin.length + index + 1, binding, null, tailOffset) !== null;
+      rebuiltSampleOffset(contextRows, index + 1, binding, null, tailOffset) !== null;
     if (!beforeCompletion && requiresPairedUsage && (!responseUsage || responseUsage.at > sampleAtMs ||
         canonical(responseUsage.usage) !== canonical(info.last_token_usage))) {
       latestToken = null;

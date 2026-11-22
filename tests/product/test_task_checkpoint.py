@@ -42,6 +42,10 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         (self.work / "keep.txt").write_bytes(b"user-owned input\n")
         self.event("UserPromptSubmit", prompt="Deliver both files from the source and preserve the input.")
 
+    def workspace_failure_marker(self):
+        key = str(self.work).lower() if os.name == 'nt' else str(self.work)
+        return self.state / (hashlib.sha256(key.encode()).hexdigest() + '.workspace-input-failure.json')
+
     def invoke(self, request, *, hook=False, success=True):
         request = {"session_id": getattr(self, 'session', 'test-session'), "cwd": str(self.work), **request}
         preload = ['--require', str(self.preload)] if hasattr(self, 'preload') else []
@@ -114,9 +118,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
     def test_status_distinguishes_missing_stored_receipt_from_failure_watermarks(self):
         receipt = self.receipt_path()
         session_marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        workspace_key = str(self.work).lower() if os.name == 'nt' else str(self.work)
-        workspace_marker = self.state / (hashlib.sha256(workspace_key.encode()).hexdigest()
-                                        + '.workspace-input-failure.json')
+        workspace_marker = self.workspace_failure_marker()
         receipt.unlink()  # No native input was captured for this task.
         for scopes in (('session',), ('workspace',), ('session', 'workspace')):
             with self.subTest(scopes=scopes):
@@ -165,8 +167,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.bind()
         self.pause()
         prior_files = self.state_snapshot()
-        workspace_key = str(self.work).lower() if os.name == 'nt' else str(self.work)
-        marker = self.state / (hashlib.sha256(workspace_key.encode()).hexdigest() + '.workspace-input-failure.json')
+        marker = self.workspace_failure_marker()
         write_fixture_json(marker, {'schema': 1, 'generation': 'earlier-unidentified-loss'})
         marker_bytes = marker.read_bytes()
         existing = self.status()
@@ -326,8 +327,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 
     def test_quarantine_hint_supplies_helper_fallback_identity_without_mcp(self):
         # No MCP metadata or guessed session/file name is available to this caller.
-        workspace_key = str(self.work).lower() if os.name == 'nt' else str(self.work)
-        marker = self.state / (hashlib.sha256(workspace_key.encode()).hexdigest() + '.workspace-input-failure.json')
+        marker = self.workspace_failure_marker()
         write_fixture_json(marker, {'schema': 1, 'generation': 'prior-workspace-loss'})
         before = self.state_snapshot()
         prompt = 'Inspect the supplied material; do not resume earlier work.'
@@ -836,8 +836,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.pause('Keep the user pause.')
         state_file = self.checkpoint_path()
         checkpoint = state_file.read_bytes()
-        workspace_key = str(self.work).lower() if os.name == 'nt' else str(self.work)
-        marker = self.state / (hashlib.sha256(workspace_key.encode()).hexdigest() + '.workspace-input-failure.json')
+        marker = self.workspace_failure_marker()
         write_fixture_json(marker, {'schema': 1, 'generation': 'prior-loss'})
         notice = self.event('UserPromptSubmit', prompt='Inspect only; do not resume.')['hookSpecificOutput']['additionalContext']
         self.assertNotIn('# Idea-Driven Long-Term Evolution Meta-Guidance Framework', notice)
@@ -2100,12 +2099,21 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         turn = 'native-turn'
         marker = dict(compaction_response_id='c1', resume_metadata=dict(last_started_turn_id=turn),
             latest_token_usage_record=dict(thread_id='11111111-2222-4333-8444-555555555555', turn_id=turn, response_id='c1'))
-        for previous, expected in [(('event_msg', {'type': 'task_started'}), 'observed'),
-                                   (('compacted', marker), 'unknown'), (('compacted', {}), 'unknown')]:
-            with self.subTest(previous=previous[0]):
+        item = dict(thread_id=marker['latest_token_usage_record']['thread_id'], turn_id=turn,
+                    item={'type': 'ContextCompaction', 'id': 'in-flight'})
+        start = ('event_msg', dict(item, type='item_started'))
+        done = ('event_msg', dict(item, type='item_completed'))
+        world = ('world_state', {})
+        for history, expected in [
+            ([('event_msg', {'type': 'task_started'}), world], 'observed'),
+            ([('compacted', marker), world], 'unknown'), ([('compacted', {}), world], 'unknown'),
+            ([start, ('response_item', {'type': 'message'}), world], 'unknown'),
+            ([start, done, world], 'observed'),
+            ([('event_msg', dict(start[1], turn_id='other')), world], 'observed'),
+        ]:
+            with self.subTest(history=history):
                 self.setUp()
-                self.origin_bound_task([('response_item', {'type': 'message', 'content': 'x' * 70000}),
-                                        previous, ('world_state', {})])
+                self.origin_bound_task([('response_item', {'type': 'message', 'content': 'x' * 70000}), *history])
                 self.append_origin_padding(17*1024*1024)
                 self.append_usage(4200)
                 result = self.invoke(dict(op='observe-context', currentHost=self.native_host))
@@ -4200,8 +4208,7 @@ fs.renameSync = function(from, to) {
         return receipt, marker, self.status()
 
     def test_retired_ack_is_private_per_session_and_invalidated_by_new_failure(self):
-        key = str(self.work).lower() if os.name == 'nt' else str(self.work)
-        marker = self.state / (hashlib.sha256(key.encode()).hexdigest() + '.workspace-input-failure.json')
+        marker = self.workspace_failure_marker()
         write_fixture_json(marker, {'schema': 1, 'generation': 'old-loss'})
         old = self.status()
         self.event('UserPromptSubmit', prompt='Private old content', recovery_epoch=old['epoch'])

@@ -506,8 +506,10 @@ epoch, session and workspace; inspection never writes this proof or accepts it
 from caller parameters. It only locates source evidence for revalidation. The
 ordinary origin search remains 16 MiB and the retained origin-to-EOF validation
 window remains 32 MiB. To classify a window at that origin, the context reader
-can use the preceding two complete records from the header or from spare read
-capacity. A coherent retry also compares the bytes used for that lookback.
+uses adjacent records from the header or from spare read capacity. A compaction
+start in that prefix stays open until a completion matches its thread, turn and
+item ID. Input verification starts at the original anchor. A coherent retry
+compares all prefix bytes used by the observation.
 An older or changed basis, pause or unverifiable prefix
 still holds dependent actions; saving a cursor neither rolls its origin forward
 nor establishes unlimited continuity or takeover.
