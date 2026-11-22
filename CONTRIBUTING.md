@@ -157,6 +157,16 @@ whole class with its historical objects and assertions unchanged. A successful
 class recheck does not turn a timed-out full suite into a pass; keep the complete
 required checks and exact hosted CI bound to their actual subjects.
 
+If a standalone Windows Codex session reports
+`Failed to create unified exec process: app runtime provisioning service is unavailable; refusing helper fallback`,
+record the affected shell checks as unrun. Four attempts across three
+read-only test sessions stopped before process creation. The same failure
+recurred with Accord disabled. To verify a shell-dependent check, have the
+intended session read a known file and confirm exit code 0 and an exact byte
+match. A separate check on the same kernel verified workflow delivery and a
+local browser measurement. The shell in the running desktop app requires its
+own observation.
+
 Run these commands from the repository root:
 
 ~~~powershell
