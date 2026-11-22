@@ -440,6 +440,7 @@ function rebuiltSampleOffset(rows, endIndex, binding, completion) {
   if (receipt?.thread_id !== binding.sessionId || receipt.turn_id !== binding.turnId ||
       data.resume_metadata?.last_started_turn_id !== binding.turnId ||
       !boundedText(data.compaction_response_id, 256) || receipt.response_id !== data.compaction_response_id) return null;
+  if (!completion) return rows[i].offset;
   const times = [completion.payload.started_at_ms, Date.parse(marker.timestamp), Date.parse(context.timestamp),
     Date.parse(usage.timestamp), completion.payload.completed_at_ms, Date.parse(completion.timestamp)];
   return times.every((time, index) => integer(time) && (!index || time >= times[index - 1])) ? rows[i].offset : null;
@@ -454,7 +455,10 @@ function contextTailReady(rows, binding) {
     if (completedCompaction(line, binding.sessionId, binding.turnId)) {
       return rebuiltSampleOffset(rows, i, binding, line) !== 'prefix-missing';
     }
-    if (line?.type === 'turn_context' || line?.type === 'event_msg' && line.payload?.type === 'token_count') break;
+    if (line?.type === 'event_msg' && line.payload?.type === 'token_count') {
+      return rebuiltSampleOffset(rows, i + 1, binding) !== 'prefix-missing';
+    }
+    if (line?.type === 'turn_context') break;
   }
   return true;
 }
@@ -1967,26 +1971,26 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (tailRows.length === 0) return empty('bounded-tail-unavailable');
   if (inputScan) return finish(scanNativeInputs(tailRows, tail, tailOffset, binding, inputScan, identity,
     crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'),
-    `codex-rollout:${relative.split(path.sep).join('/')}`));
+    rolloutRef));
   let recoveredInterruptOffsets = [], inputProof = null;
   if (options.retryInputScan) {
     const evidence = scanNativeInputs(tailRows, tail, tailOffset, binding, options.retryInputScan, identity,
       crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'),
-      `codex-rollout:${relative.split(path.sep).join('/')}`);
+      rolloutRef);
     if (evidence.state !== 'observed' || !evidence.latestInputReconciled) return finish(empty('native-input-evidence-changed'));
     recoveredInterruptOffsets = evidence.recoveredInterruptOffsets || [];
     inputProof = evidence;
   }
   let association = retry ? continuationAssociation(tailRows, binding, liveHost.host, options.retryInputSha256,
-    `codex-rollout:${relative.split(path.sep).join('/')}`, options.capturedInputHashes, accepted, recoveredInterruptOffsets) : null;
+    rolloutRef, options.capturedInputHashes, accepted, recoveredInterruptOffsets) : null;
   if (retry && inputProof && association.state !== 'observed') {
     const goal = goalContinuation(tailRows, binding, liveHost.host, options.retryInputSha256,
-      `codex-rollout:${relative.split(path.sep).join('/')}`, inputProof, accepted, recoveredInterruptOffsets);
+      rolloutRef, inputProof, accepted, recoveredInterruptOffsets);
     if (goal.state === 'observed') association = goal;
   }
   if (retry && inputProof && association.state !== 'observed') {
     const human = nativeHumanContinuation(tailRows, binding, liveHost.host, options.retryInputSha256,
-      `codex-rollout:${relative.split(path.sep).join('/')}`, inputProof, accepted, recoveredInterruptOffsets);
+      rolloutRef, inputProof, accepted, recoveredInterruptOffsets);
     if (human.state === 'observed') association = human;
   }
   if (proofOnly) return finish(association);
@@ -1995,16 +1999,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let currentTurn = null;
   let currentModel = null;
   let currentCwd = null;
+  let currentRoot = null;
   let targetContext = null;
   let latestToken = null;
-  let typedCapacityUsage = null;
+  let typedUsage = null;
+  let requiresPairedUsage = Boolean(capacitySourceCursor);
+  let rebuildPending = false;
   let responseSpanBytes = 0;
   let pendingGeneration = null;
   let compaction = null;
   let lastCompactionId = null;
   let sawEarlierCompaction = false;
   const generationEvents = [];
-  const openCapacityCompactions = capacitySourceCursor ? new Set() : null;
+  const openCompactions = new Set();
 
   for (const [index, row] of tailRows.entries()) {
     const line = parseRow(row);
@@ -2022,41 +2029,51 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       currentTurn = payload.turn_id;
       currentModel = payload.model;
       currentCwd = payload.cwd;
+      currentRoot = Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn;
       latestToken = null;
-      typedCapacityUsage = null;
+      typedUsage = null;
+      rebuildPending = false;
       pendingGeneration = null;
       compaction = null;
       // This offset already identifies a new context. Older events may fall
       // outside a later bounded read and cannot describe this generation.
       generationEvents.length = 0;
       if (currentTurn === binding.turnId) targetContext = {offset: row.offset, model: currentModel,
-        cwd: currentCwd, root: Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn,
-        at: Date.parse(line.timestamp)};
+        cwd: currentCwd, at: Date.parse(line.timestamp)};
       continue;
     }
     const event = line.type === 'event_msg' ? line.payload : null;
     const payloadType = event?.type;
     const completed = completedCompaction(line, binding.sessionId, binding.turnId);
-    if (openCapacityCompactions && event?.turn_id === binding.turnId) {
-      if (payloadType === 'task_complete' || payloadType === 'turn_aborted') return empty('current-turn-not-observed-active');
+    if (event?.turn_id === binding.turnId) {
+      if (capacitySourceCursor && (payloadType === 'task_complete' || payloadType === 'turn_aborted')) {
+        return empty('current-turn-not-observed-active');
+      }
       if (event.thread_id === binding.sessionId && payloadType === 'item_started' &&
           event.item?.type === 'ContextCompaction') {
         if (!boundedText(event.item.id, 200)) return empty('invalid-compaction-start');
-        openCapacityCompactions.add(event.item.id);
+        openCompactions.add(event.item.id);
       }
-      if (completed) openCapacityCompactions.delete(event.item.id);
+      if (completed) openCompactions.delete(event.item.id);
     }
-    if (currentTurn !== binding.turnId) continue;
+    if (currentTurn !== binding.turnId) {
+      // Earlier writes in this root rollout can establish that its usage
+      // records are typed, even when the current turn has not reported one.
+      if (line.type === 'token_usage_record' && boundedText(currentRoot, 200) &&
+          nativeExecutionRecord(line, binding, currentTurn, currentRoot)) requiresPairedUsage = true;
+      continue;
+    }
     const responseType = line.type === 'response_item' ? line.payload?.type : null;
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
-      const rebuiltAt = completed && latestToken && Date.parse(line.timestamp) <= now
+      const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
         ? rebuiltSampleOffset(tailRows, index, binding, line) : null;
       if (!integer(rebuiltAt)) {
         latestToken = null;
         pendingGeneration = 'compaction';
       }
-      typedCapacityUsage = null;
+      rebuildPending = false;
+      typedUsage = null;
       compaction = null;
       if (completed) {
         const {id} = line.payload.item;
@@ -2068,14 +2085,16 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
           durationMs: completedAtMs !== null && integer(start) && start <= end ? end - start : null,
           ...(integer(rebuiltAt) ? {sourceBytes: (tailRows[index + 1]?.offset ?? tailOffset + tail.length) - rebuiltAt} : {}),
           earlierDistinctCompletionObserved: sawEarlierCompaction,
-          sourceRef: `codex-rollout:${relative.split(path.sep).join('/')}#byte=${row.offset}`};
+          sourceRef: `${rolloutRef}#byte=${row.offset}`};
       }
       generationEvents.push({kind: 'compaction', offset: row.offset});
       continue;
     }
     if (payloadType === 'model_rerouted') {
+      if (!executionIdsMatch(event, binding.sessionId, currentTurn, currentRoot)) continue;
       latestToken = null;
-      typedCapacityUsage = null;
+      typedUsage = null;
+      rebuildPending = false;
       compaction = null;
       lastCompactionId = null;
       sawEarlierCompaction = false;
@@ -2084,21 +2103,21 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (text(line.payload?.to_model)) currentModel = line.payload.to_model;
       continue;
     }
-    if (capacitySourceCursor && line.type === 'token_usage_record') {
-      const root = targetContext?.root;
+    if (line.type === 'token_usage_record') {
       const at = Date.parse(line.timestamp);
-      typedCapacityUsage = boundedText(root, 200) && integer(at) && at >= targetContext.at && at <= now &&
+      requiresPairedUsage = true;
+      typedUsage = boundedText(currentRoot, 200) && integer(at) && at >= targetContext.at && at <= now &&
         (!latestToken || at >= latestToken.sampleAtMs) &&
-        nativeExecutionRecord(line, binding, binding.turnId, root)
+        nativeExecutionRecord(line, binding, binding.turnId, currentRoot)
         ? {at, offset: row.offset, usage: line.payload.usage} : null;
-      if (!typedCapacityUsage) latestToken = null;
+      if (!typedUsage) latestToken = null;
       pendingGeneration = 'native-response-usage-unmatched';
       continue;
     }
     if (payloadType !== 'token_count') continue;
-    const responseUsage = typedCapacityUsage;
-    typedCapacityUsage = null;
-    if (!executionIdsMatch(event, binding.sessionId, currentTurn, targetContext?.root)) {
+    const responseUsage = typedUsage;
+    typedUsage = null;
+    if (!executionIdsMatch(event, binding.sessionId, currentTurn, currentRoot)) {
       latestToken = null;
       pendingGeneration = 'token-count-execution-mismatch';
       continue;
@@ -2119,17 +2138,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       pendingGeneration = 'invalid-token-count';
       continue;
     }
-    // A compacted Desktop sample can precede its completion marker. In the
-    // capacity-only path require a typed response after the context boundary.
-    if (capacitySourceCursor && (!responseUsage || responseUsage.at > sampleAtMs ||
+    // Desktop reports a rebuilt window before proving completion.
+    const beforeCompletion = !responseUsage && !capacitySourceCursor &&
+      rebuiltSampleOffset(tailRows, index + 1, binding) !== null;
+    if (!beforeCompletion && requiresPairedUsage && (!responseUsage || responseUsage.at > sampleAtMs ||
         canonical(responseUsage.usage) !== canonical(info.last_token_usage))) {
       latestToken = null;
       pendingGeneration = 'native-response-usage-unmatched';
       continue;
     }
+    rebuildPending ||= beforeCompletion;
     responseSpanBytes = latestToken ? row.offset - latestToken.offset : 0;
     latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
-      ...(responseUsage ? {typedUsageOffset: responseUsage.offset, sampleAtMs} : {}),
+      sampleAtMs, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
     pendingGeneration = null;
   }
@@ -2140,11 +2161,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     return empty('turn-cwd-mismatch');
   }
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
-  if (openCapacityCompactions?.size) return empty('compaction-in-progress');
-  const pendingUsage = typedCapacityUsage && now - typedCapacityUsage.at < maxAgeMs
-    ? {totalTokens: typedCapacityUsage.usage.total_tokens, observedAtMs: typedCapacityUsage.at,
-      sourceRef: `${rolloutRef}#byte=${typedCapacityUsage.offset}`} : null;
-  if (pendingUsage && (!latestToken || now - latestToken.observedAtMs >= maxAgeMs)) {
+  if (rebuildPending || openCompactions.size) return empty('compaction-in-progress');
+  const pendingUsage = typedUsage && now - typedUsage.at < maxAgeMs
+    ? {totalTokens: typedUsage.usage.total_tokens, observedAtMs: typedUsage.at,
+      sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`} : null;
+  if (pendingUsage && (latestToken?.typedUsageOffset === undefined || now - latestToken.observedAtMs >= maxAgeMs)) {
     return finish({...empty('native-window-report-pending'), pendingUsage});
   }
   if (!latestToken) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),
@@ -2173,7 +2194,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       model: binding.model, sourceIdentity: {dev: identity.dev, ino: identity.ino},
       windowTokens: latestToken.window, turnContextOffset: targetContext.offset, generationEvents}),
   };
-  const sourceRef = `codex-rollout:${relative.split(path.sep).join('/')}#byte=${latestToken.offset}`;
+  const sourceRef = `${rolloutRef}#byte=${latestToken.offset}`;
   const observationId = sha({conditions, identity, latestToken, sourceRef,
     recordedHostVersion: meta.cli_version, hostSourceRef: liveHost.host?.sourceRef ?? null});
   return finish({
@@ -2185,7 +2206,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     windowTokens: latestToken.window, observedAtMs: latestToken.observedAtMs, validUntilMs,
     sampleAgeMs: now - latestToken.observedAtMs,
     observationId, sourceRef, recordedHostVersion: meta.cli_version,
-    ...(capacitySourceCursor ? {typedUsageSourceRef: `${rolloutRef}#byte=${latestToken.typedUsageOffset}`} : {}),
+    ...(latestToken.typedUsageOffset !== undefined ? {typedUsageSourceRef: `${rolloutRef}#byte=${latestToken.typedUsageOffset}`} : {}),
     ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length,
       responseSpanSourceBytes: Math.max(responseSpanBytes, tailOffset + tail.length - latestToken.offset)} : {}),
     ...(compaction ? {compaction} : {}),

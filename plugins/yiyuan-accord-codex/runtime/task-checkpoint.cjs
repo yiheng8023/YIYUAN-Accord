@@ -916,6 +916,10 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
     if (!Object.hasOwn(request, 'signals') && transcript?.reason === 'native-input-recovery-range-exceeded') {
       return stop('preserve-recovery', transcript.reason);
     }
+    if (!Object.hasOwn(request, 'signals') &&
+        (transcript?.pendingUsage || transcript?.reason === 'native-window-report-pending')) {
+      return stop('reassess', 'native-window-report-pending');
+    }
     if (Object.hasOwn(request, 'signals') || transcript?.state !== 'observed' ||
         canonical(transcript.conditions) !== canonical(scope) || transcript.validUntilMs <= now) {
       return stop('reassess', 'native-transcript-observation-changed-or-unavailable');
@@ -1877,7 +1881,7 @@ const HELP = {
   nativeContext: {
     read: {op: 'observe-context', session_id: 'native-session-id', cwd: 'absolute-workspace', maxAgeMs: 30000},
     source: 'Reads only the bound root UserPromptSubmit transcript. Missing, stale or changing evidence stays unknown. Use MCP includeContext or pass currentHost {threadId, turnId, model, hostVersion, sourceRef} from a native observation. Caller data cannot authenticate the host. recordedHostVersion describes the session. Without currentHost, conditions.hostVersion stays null. Cross-turn reads require proved capacity recovery, host App messages or source-reconciled human/Goal lineage from the original input basis in this snapshot. Goal context requires caller review. Reads preserve receipts and authority.',
-    assessment: 'Use assess-context with nativeContext=true, the verified currentHost, maxAgeMs, epoch/revision and observation.conditions. Supply time-bounded integrity evidence and estimates.contextTailUpperBoundTokens, nextWorkTokens, handoffTokens, recoveryTokens and safetyMarginTokens with sourceRef. The last response plus the tail estimate bounds context. Reassess when the turn, model or generation changes. observationId and nativeSourceRef identify the evidence used.',
+    assessment: 'Use assess-context with nativeContext=true, the verified currentHost, maxAgeMs, epoch/revision and observation.conditions. Supply time-bounded integrity evidence and estimates.contextTailUpperBoundTokens, nextWorkTokens, handoffTokens, recoveryTokens and safetyMarginTokens with sourceRef. The last response plus the tail estimate bounds context. Reassess when the current window report is pending or the turn, model or generation changes. observationId and nativeSourceRef identify the evidence used.',
     limit: 'Last usage describes a response boundary. Cumulative usage is not occupancy. At the input read limit, use capacityObservation for recovery planning. pendingUsage awaits its window report. An earlier pair keeps its time and window. The outer result stays unknown and assess-context preserves recovery, pauses and ownership.'
   },
   status: {op: 'status', session_id: 'native-session-id', cwd: 'absolute-workspace'},

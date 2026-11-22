@@ -1155,16 +1155,19 @@ or retirement is justified by this small sample alone.
 
 ### Context timing
 
+A typed usage record and its window report identify a response in the current
+context generation. While that window is pending, `pendingUsage` retains the
+newer count and its source. A fresh earlier pair is labeled
+`previous-paired-response` and keeps its original time and window. The normal
+assessment requires a fresh window before it can advise continuing. A legacy
+host that publishes only window reports keeps its existing behavior.
+A Desktop rebuild can supply a window once the rollout proves completion.
+
 At the retained input read limit, `includeContext` can return a nested
-`capacityObservation` for the bound current execution. It comes from a bounded
-read of the same rollout identity. A typed usage record and its window report
-identify a response in the current context generation. When the window report
-has yet to arrive, `pendingUsage` retains the newer count and its source. A
-still-fresh earlier pair is labeled `previous-paired-response` and keeps its
-original observation time. The outer observation stays unknown. Use these
-observations to plan recovery. Input
-completeness, pause handling and the assessment's recovery decision still
-follow their existing evidence checks.
+`capacityObservation` for the bound execution from a bounded read of the same
+rollout. Those samples can inform recovery planning. The outer observation
+stays unknown and the assessment preserves recovery. Existing input, pause and
+ownership checks continue to apply.
 
 Unknown capacity/efficiency signals require short work spans and early checkpoints;
 that fallback rule is not proof of historical prediction or an optimal margin.

@@ -12,6 +12,7 @@ import threading
 import queue
 from datetime import datetime, timedelta, timezone
 import unittest
+from contextlib import contextmanager
 from unittest import mock
 import time
 
@@ -944,11 +945,11 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         assessment.update(changes)
         return assessment
 
-    def append_context_usage(self, total_tokens):
+    def append_context_usage(self, total_tokens, usage=None):
         transcript = self.rollout_path()
         record = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'event_msg',
                   'payload': {'type': 'token_count', 'info': {
-                      'last_token_usage': {'total_tokens': total_tokens},
+                      'last_token_usage': usage or {'total_tokens': total_tokens},
                       'total_token_usage': {'total_tokens': 600000},
                       'model_context_window': 12000}}}
         self.append_rollout(transcript, record)
@@ -2881,9 +2882,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         for edges in (('tool', 'tool'), ('capacity', 'tool'), ('tool', 'capacity'),
                       ('tool', 'capacity', 'tool')):
             with self.subTest(edges=edges):
-                case = NativeStateMcpTests('test_context_is_opt_in_and_current_version_comes_from_native_call')
-                case.setUp()
-                try:
+                with self.app_message_fixture() as case:
                     session, status, contract = case.app_message_contract()
                     receipt = next(case.state.glob('*.input.json')); original = receipt.read_bytes()
                     for index, kind in enumerate(edges):
@@ -2896,8 +2895,6 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     self.assertFalse(result['isError'], result)
                     self.assertEqual(receipt.read_bytes(), original)
                     self.assertEqual(case.stored_status(session)['revision'], 2)
-                finally:
-                    case.doCleanups()
 
     def test_app_message_continuation_rejects_forged_or_incomplete_transport(self):
         def quoted(rows):
@@ -2930,17 +2927,22 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         }
         for name, alter in variants.items():
             with self.subTest(variant=name):
-                case = NativeStateMcpTests('test_context_is_opt_in_and_current_version_comes_from_native_call')
-                case.setUp()
-                try:
+                with self.app_message_fixture() as case:
                     _, status, contract = case.app_message_contract()
                     case.append_app_message_edge('message-turn', alter=alter)
                     before = case.files()
                     rejected = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
                     self.assert_mcp_error(rejected, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before)
-                finally:
-                    case.doCleanups()
+
+    @contextmanager
+    def app_message_fixture(self):
+        case = NativeStateMcpTests()
+        case.setUp()
+        try:
+            yield case
+        finally:
+            case.doCleanups()
 
     def test_app_message_continuation_does_not_weaken_capacity_failure_proof(self):
         _, status, contract = self.app_message_contract()
@@ -2991,9 +2993,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         }
         for name, alter in variants.items():
             with self.subTest(variant=name):
-                case = NativeStateMcpTests('test_context_is_opt_in_and_current_version_comes_from_native_call')
-                case.setUp()
-                try:
+                with self.app_message_fixture() as case:
                     _, status, contract = case.app_message_contract()
                     case.append_app_message_edge('message-turn')
                     case.append_app_message_edge('message-turn' if name == 'duplicate-turn' else 'retry-turn',
@@ -3009,15 +3009,11 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                         self.assertEqual(rejected['value']['nativeInputDiagnostic']['readerReason'],
                             'native-tool-continuation-unproven')
                     self.assertEqual(case.files(), before)
-                finally:
-                    case.doCleanups()
 
     def test_app_message_continuation_keeps_the_existing_finite_chain_limit(self):
         for count in (64, 65):
             with self.subTest(count=count):
-                case = NativeStateMcpTests('test_context_is_opt_in_and_current_version_comes_from_native_call')
-                case.setUp()
-                try:
+                with self.app_message_fixture() as case:
                     _, status, contract = case.app_message_contract()
                     for index in range(count):
                         case.append_app_message_edge('message-' + str(index))
@@ -3028,8 +3024,6 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                         self.assertEqual(response['value']['nativeInputDiagnostic']['readerReason'],
                             'native-tool-continuation-unproven')
                         self.assertEqual(case.files(), before)
-                finally:
-                    case.doCleanups()
 
     def test_app_message_ack_is_ordinary_output_and_cannot_supply_the_inbound_edge(self):
         def ack(payload, keep_envelope=False):
@@ -3038,9 +3032,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 payload['output'] = json.dumps({'threadId': 'other-thread'})
         for ack_only, keep_envelope in ((False, False), (True, False), (True, True)):
             with self.subTest(ack_only=ack_only, keep_envelope=keep_envelope):
-                case = NativeStateMcpTests('test_context_is_opt_in_and_current_version_comes_from_native_call')
-                case.setUp()
-                try:
+                with self.app_message_fixture() as case:
                     _, status, contract = case.app_message_contract()
                     def alter(rows):
                         if ack_only:
@@ -3055,8 +3047,6 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     if ack_only:
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
                         self.assertEqual(case.files(), before)
-                finally:
-                    case.doCleanups()
 
     def test_app_message_records_fence_late_control_without_becoming_user_inputs(self):
         _, status, _ = self.app_message_contract()
@@ -5798,7 +5788,13 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.native_context()
         records = self.read_rollout(self.rollout_path())
         end, rebuild_bytes = self.append_desktop_rebuild(records[1], records[-1])
+        transcript = self.rollout_path()
+        unclosed, completion, _ = transcript.read_bytes().rsplit(b'\n', 2)
+        transcript.write_bytes(unclosed + b'\n')
         self.params['arguments']['includeContext'] = True
+        self.assertEqual(self.inspect()['value']['context']['reason'], 'compaction-in-progress')
+        with transcript.open('ab') as stream:
+            stream.write(completion + b'\n')
         observed = self.inspect()['value']
         self.assertEqual(observed['context']['state'], 'observed')
         self.assertEqual(observed['context']['compaction']['completedAtMs'], end)
@@ -5832,7 +5828,12 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
 
         # A later response boundary in the same generation is consumed by the
         # assessment itself; the caller does not need an observe/assess retry loop.
-        self.append_context_usage(9000)
+        usage = self.response_usage_record(self.turn_metadata['turn_id'], 9000)
+        self.append_rollout(self.rollout_path(), {'timestamp': datetime.now(timezone.utc).isoformat(), **usage})
+        pending = self.inspect()['value']['contextAssessment']
+        self.assertEqual(pending['reasons'], ['native-window-report-pending'])
+        self.assertEqual(pending['decision'], 'reassess')
+        self.append_context_usage(9000, usage['payload']['usage'])
         grown = self.inspect()['value']['contextAssessment']
         self.assertEqual(grown['decision'], 'prepare-handoff')
         self.assertEqual(grown['capacityFit'], 'does-not-fit')
@@ -7244,6 +7245,13 @@ const cancel=async id=>{h({jsonrpc:'2.0',method:'notifications/cancelled',params
         self.assertTrue(result['noNativeOrModel'])
         self.assertTrue(result['noRealFsWrites'])
 
+    def run_native_execution_script(self, script):
+        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
+                              str(BRIDGE.with_name('native-task-execution.cjs'))],
+                             capture_output=True, env=self.env, cwd=self.work, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
     def test_transport_limit_keeps_cancel_ping_and_invalid_input_responsive(self):
         script = """
 const {Readable,Writable}=require('node:stream');
@@ -7267,11 +7275,7 @@ bridge.serve(Readable.from([Buffer.from(frames.map(x=>JSON.stringify(x)).join('\
   .then(()=>console.log(JSON.stringify({cancelled,closed,rows})))
   .catch(error=>{console.error(error);process.exitCode=1;});
 """
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
-                              str(BRIDGE.with_name('native-task-execution.cjs'))],
-                             capture_output=True, env=self.env, cwd=self.work, timeout=10)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        result = json.loads(run.stdout)
+        result = self.run_native_execution_script(script)
         self.assertEqual((result['cancelled'], result['closed']), (1, 1))
         rows = {row['id']: row for row in result['rows']}
         self.assertEqual(len(rows), 68)
@@ -7311,11 +7315,7 @@ const bridge=require(process.argv[1]);
   console.log(JSON.stringify(reports));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
-                              str(BRIDGE.with_name('native-task-execution.cjs'))],
-                             capture_output=True, env=self.env, cwd=self.work, timeout=10)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        result = json.loads(run.stdout)
+        result = self.run_native_execution_script(script)
         self.assertEqual([row['closed'] for row in result], [1, 2, 3])
         self.assertTrue(all(row['failed'] for row in result))
         self.assertTrue(all(row['writes'] <= 2 for row in result))
@@ -7347,11 +7347,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
   console.log(JSON.stringify({closeStarted,failed,unhandled}));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
-                              str(BRIDGE.with_name('native-task-execution.cjs'))],
-                             capture_output=True, env=self.env, cwd=self.work, timeout=10)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(run.stdout), {'closeStarted': 1, 'failed': True, 'unhandled': []})
+        result = self.run_native_execution_script(script)
+        self.assertEqual(result, {'closeStarted': 1, 'failed': True, 'unhandled': []})
 
     def test_real_stdio_negotiation_zero_id_unknown_method_and_eof(self):
         messages = [
@@ -8354,13 +8351,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             with self.subTest(name=name):
                 self.setUp()
                 self.goal_auto_source(change)
-                s = self.goal_preview()
-                before = self.files()
-                if s['nativeInputEvidence']['state'] == 'observed':
-                    self.assertTrue(self.goal_reconcile(s)['isError'], name)
-                else:
-                    self.assertEqual(s['nativeInputEvidence']['state'], 'unknown')
-                self.assertEqual(self.files(), before)
+                self.assert_goal_edge_rejected(name)
 
     def test_goal_auto_second_edge_and_same_turn_human(self):
         self.goal_auto_source()
@@ -8587,6 +8578,16 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
         self.assertEqual(s['nativeInputEvidence']['pendingInputs'], [])
 
+    def assert_goal_edge_rejected(self, name):
+        preview = self.goal_preview()
+        before = self.files()
+        state = preview['nativeInputEvidence']['state']
+        if state == 'observed':
+            self.assertTrue(self.goal_reconcile(preview)['isError'], name)
+        else:
+            self.assertEqual(state, 'unknown')
+        self.assertEqual(self.files(), before)
+
     def test_goal_then_human_rejects_incomplete_boundary(self):
         variants = {
             'missing-goal-complete': lambda e: e.pop(0),
@@ -8601,13 +8602,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             with self.subTest(name=name):
                 self.setUp()
                 self.goal_then_human_source(change)
-                s = self.goal_preview()
-                before = self.files()
-                if s['nativeInputEvidence']['state'] == 'observed':
-                    self.assertTrue(self.goal_reconcile(s)['isError'], name)
-                else:
-                    self.assertEqual(s['nativeInputEvidence']['state'], 'unknown')
-                self.assertEqual(self.files(), before)
+                self.assert_goal_edge_rejected(name)
         for index in (-4, -3, -2):
             with self.subTest(backdated_index=index):
                 self.setUp()
@@ -8666,13 +8661,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             with self.subTest(name=name):
                 self.setUp()
                 self.goal_human_goal_source(change)
-                s = self.goal_preview()
-                before = self.files()
-                if s['nativeInputEvidence']['state'] == 'observed':
-                    self.assertTrue(self.goal_reconcile(s)['isError'], name)
-                else:
-                    self.assertEqual(s['nativeInputEvidence']['state'], 'unknown')
-                self.assertEqual(self.files(), before)
+                self.assert_goal_edge_rejected(name)
 
     def test_goal_human_shared_recursion_limit_and_shorter_prefix(self):
         for count in (2, 35):
