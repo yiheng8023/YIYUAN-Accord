@@ -1,6 +1,6 @@
 ---
 name: deliver-demand-driven-outcome
-description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation; reuse these duties when already supplied by Accord's entry Hook.
+description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation; reuse these duties when already supplied by Accord's entry Hook. 把交付目标落实到授权范围内的执行、纠偏与验收。
 ---
 
 # Coordinate the current task
@@ -17,10 +17,12 @@ Repeated delivery of the same guidance is one foundation, not extra authority.
 Start with the host's tools. Third-party Skills and managers are optional.
 Choose Skills for the user's goal. For an explicit-only workflow, check its
 source and effects, use the delegated native invocation and verify use. Retain
-who chose it. For an abbreviated catalog, search full descriptions with
-`coordinate_task_execution`, action `inventory`, and task words in `skillQuery`.
-If it returns `inventoryRead`, run the supplied metadata helper through your own
-permitted executor in the authorized workspace. Keep an unavailable inventory unknown.
+who chose it. For a short description or stale path, find the current enabled
+entry with `coordinate_task_execution`, action `inventory`. In `skillQuery`,
+use task and catalog terms, including another language when useful. On
+`inventoryRead`, run the helper within your task permissions. If that route
+is unavailable, use the host's current catalog when accessible. Verify the
+selected path and keep incomplete coverage unknown.
 
 For a capability gap or a credible improvement, independently look for a tool
 in the host marketplace or on the public web using public task terms. For a

@@ -22,6 +22,13 @@ function boundResult(value) {
 }
 function object(value) { return value && typeof value === 'object' && !Array.isArray(value); }
 function text(value, limit = 16384) { return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0'); }
+function queryPhrases(value) {
+  const phrases = Array.isArray(value) ? value : [value];
+  if (!phrases.length || phrases.length > 3 || !phrases.every(phrase => text(phrase, 160))) {
+    fail('INVALID_INPUT', 'supply one to three skill queries of 1 to 160 characters');
+  }
+  return phrases;
+}
 function digest(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function existingCwd(value) {
   if (!text(value, 32768) || !path.isAbsolute(value)) fail('INVALID_INPUT', 'cwd must be an absolute existing directory');
@@ -67,28 +74,32 @@ function milliseconds(value, fallback, maximum) {
   if (!Number.isSafeInteger(n) || n < 50 || n > maximum) fail('INVALID_INPUT', 'deadline is outside the supported bounds');
   return n;
 }
-function safeProjection(raw, cwd, query) {
+function safeProjection(raw, cwd, phrases) {
   if (!Array.isArray(raw?.data)) fail('NATIVE_QUERY_FAILED', 'native skills result has no data array');
   const rows = raw.data.filter(row => samePath(row?.cwd, cwd));
   if (rows.length !== 1 || !Array.isArray(rows[0].skills) || !Array.isArray(rows[0].errors)) fail('NATIVE_QUERY_FAILED', 'native skills result does not identify one complete cwd inventory');
   if (rows[0].skills.length > 4096 || rows[0].errors.length > 4096) fail('NATIVE_QUERY_FAILED', 'native inventory exceeds the supported limit');
-  const terms = query?.trim().toLowerCase().split(/\s+/u);
+  const exact = phrases?.map(phrase => phrase.trim().toLowerCase());
+  const terms = exact?.map(phrase => phrase.split(/\s+/u));
   const skills = [];
+  let enabledSkillCount = 0;
   for (const row of rows[0].skills) {
     if (!text(row?.name, 256) || !text(row.path, 32768) || !path.isAbsolute(row.path) || typeof row.enabled !== 'boolean' || !text(row.scope, 64)) fail('NATIVE_QUERY_FAILED', 'native skill identity is incomplete');
     const identity = {name: row.name, path: row.path, enabled: row.enabled, scope: row.scope};
+    if (row.enabled) enabledSkillCount++;
     if (!terms) {
       skills.push(identity);
       continue;
     }
     const description = text(row.description, 4096) ? row.description : null;
-    const searchable = (row.name + ' ' + (description || '')).toLowerCase();
-    if (row.enabled && terms.every(term => searchable.includes(term))) skills.push({...identity, description});
+    const searchable = [row.name, description, row.shortDescription, row.interface?.displayName,
+      row.interface?.shortDescription].filter(value => text(value, 4096)).join(' ').toLowerCase();
+    if (row.enabled && terms.some(phrase => phrase.every(term => searchable.includes(term)))) skills.push({...identity, description});
   }
   if (terms) {
-    const exact = query.trim().toLowerCase();
-    skills.sort((a, b) => Number(b.name.toLowerCase() === exact) - Number(a.name.toLowerCase() === exact));
-    return {skills: skills.slice(0, 8), totalMatches: skills.length, loadErrorCount: rows[0].errors.length};
+    const named = skill => Number(exact.includes(skill.name.toLowerCase()));
+    skills.sort((a, b) => named(b) - named(a));
+    return {skills: skills.slice(0, 8), totalMatches: skills.length, enabledSkillCount, loadErrorCount: rows[0].errors.length};
   }
   // Error text and descriptions may contain unrelated configuration or data.
   const errors = rows[0].errors.map(row => ({kind: 'native-skill-load-error',
@@ -97,7 +108,7 @@ function safeProjection(raw, cwd, query) {
 }
 async function inventory(options) {
   if (!object(options)) fail('INVALID_INPUT', 'inventory options are required');
-  if (Object.hasOwn(options, 'skillQuery') && !text(options.skillQuery, 160)) fail('INVALID_INPUT', 'skill query must contain 1 to 160 characters');
+  const phrases = Object.hasOwn(options, 'skillQuery') ? queryPhrases(options.skillQuery) : null;
   const cwd = existingCwd(options.cwd);
   const deadlineMs = milliseconds(options.deadlineMs, 10000, 60000);
   const cleanupMs = milliseconds(options.cleanupMs, 5000, 10000);
@@ -135,7 +146,7 @@ async function inventory(options) {
     await connection.transport.notify('initialized', {}, deadline);
     queryPhase = 'skills-list';
     const result = await connection.transport.request('skills/list', {cwds: [cwd], forceReload: true}, deadline);
-    projection = safeProjection(result, cwd, options.skillQuery);
+    projection = safeProjection(result, cwd, phrases);
     queryPhase = 'complete';
   } catch (_) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'native metadata query failed; no model turn was requested'};
@@ -188,11 +199,19 @@ async function inventory(options) {
   if (pendingFailure) { const error = new Error(pendingFailure.message); error.code = pendingFailure.code; error.processState = processState; throw error; }
   const result = {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
     ...projection, process: processState, claimLimit: 'Native cwd inventory only; no task control, model execution or authority is established.'};
-  if (!options.skillQuery) return result;
-  if (projection.skills.length) result.skillUse = {
-    currentTask: 'Check fit. Review the exact selected Skill and policy with your permitted tools, then apply suitable guidance in this task.',
-    unavailable: 'If a source read or needed execution route is unavailable, use a permitted alternative or deliver independently verifiable work from existing materials. Report the remaining verification gap.',
-  };
+  if (!phrases) return result;
+  if (projection.skills.length) {
+    result.skillUse = {
+      currentTask: 'Review the selected Skill and policy with your permitted tools, then apply suitable guidance.',
+      unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
+    };
+  } else if (projection.loadErrorCount) {
+    result.nextStep = 'Coverage is incomplete. Check relevant load errors or continue with available tools.';
+  } else if (projection.enabledSkillCount) {
+    result.nextStep = 'If it could change the work, try one lookup with related catalog terms or another language.';
+  } else {
+    result.nextStep = 'Use host tools. Look for an alternative if a needed capability is missing.';
+  }
   return boundResult(result);
 }
 function requestInput(raw) {
@@ -371,7 +390,7 @@ async function readStdin(deadlineMs) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (_) { fail('INVALID_INPUT', 'stdin must contain one JSON request'); }
 }
 async function main(args) {
-  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--skill-query "task words"] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
+  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--skill-query "task words" (up to 3)] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
     prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'},
       selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null',
         firstSelection: {origin: selectionOrigins.join(' | '), sourceRef: 'observed first decision or reminder'},
@@ -383,8 +402,9 @@ async function main(args) {
   if (op === 'inventory') keys['--skill-query'] = 'skillQuery';
   while (args.length) {
     const key = keys[args.shift()], value = args.shift();
-    if (!key || value === undefined || Object.hasOwn(options, key)) fail('INVALID_INPUT', 'unsupported, duplicate or incomplete option');
-    options[key] = value;
+    if (!key || value === undefined || key !== 'skillQuery' && Object.hasOwn(options, key)) fail('INVALID_INPUT', 'unsupported, duplicate or incomplete option');
+    if (key === 'skillQuery') (options.skillQuery ??= []).push(value);
+    else options[key] = value;
   }
   return op === 'inventory' ? inventory(options) : prepare(await readStdin(milliseconds(options.deadlineMs, 10000, 60000)), options);
 }
@@ -393,4 +413,4 @@ if (require.main === module) main(process.argv.slice(2)).then(result => process.
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, boundResult, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill};
+module.exports = {inventory, prepare, boundResult, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill, queryPhrases};

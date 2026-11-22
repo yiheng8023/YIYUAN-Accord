@@ -134,11 +134,13 @@ async function launcherVersion(launch, cwd, signal) {
 }
 const string = {type: 'string', minLength: 1, maxLength: 4096};
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'Discover native skills or coordinate one bounded fresh target for this root task. Targets default to the read-only filesystem sandbox; this tool can start owned execution and write its operation evidence. Optional workspace-write requires declared checkpoint outputs, protected write-authority evidence, exact original hashes and independent write-prepare review; after natural closure of the read-only peer, cold resume must report the restricted actual native policy before commit review or writing. Unsupported policy stays held; no setup or permission fallback. Selected-file snapshots total at most 1 MiB and are not an OS file allowlist or proof of outside-scope effects. Optional skillRequest reuses prepare-skill selection and fresh native inventory for exact typed input in the first continuation; for an explicit-only workflow, the coordinator can bind its review of the source and delegated effects. The user supplies the goal. Respect real personal-action requirements. Root checks the selected source and actual authority. Supply explicit cwd. Capability queries retain the helper defaults: 10 seconds for querying plus at most three 5-second cleanup windows, within the separately configured host tool timeout. prepare requires a current active checkpoint and complete reconciled native input; authoritySourceRef identifies the actual delegation and quiescenceSourceRef must name a protected checkpoint input containing the inspected drain/writer evidence. Those references do not prove authorization or absence of writers. Root must inspect each exact awaiting-review observation and submit its own independent judgment using reviewId and observationSha256. prepare/commit/release run asynchronously; inspect/read-evidence/cancel remain available. reconcile only settles an exact known-stopped source-retained lease after independent review of current authority, original pauses, old actor quiescence and effects; it starts no target and preserves the original failure/deadline. reconcile-target is separate and also covers one completed read-only intake with the source lease retained; that branch only permits source-current and never grants an untransferred target writer. It requires an active current source, exact stopped-target record/lease and a workspace-relative effectSourceRef JSON of kind external-target-effects/v1 with operationId, recordSha256, actorSourceRef, authoritySourceRef, effects[{disposition:no-effect-verified|applied-verified|partial-effects-reviewed,sourceRef}], and unresolved:[]. Its exact bytes are hash-bound in this recovery operation evidence store and re-read before settlement; it need not consume a business checkpoint input. Existing protected-input sources remain supported. These are review inputs, not proofs. Root reviews original invariants, actual local/external effects, actor quiescence and explicit source-current or target-retained ownership. The bounded reader only reads persistent target facts; its fresh connection and actual version are recorded in review and settlement. Root judges sufficient complete facts and current reader compatibility; a changed version label alone grants no equivalence or authority. notLoaded does not prove absence of another controller. After hash-bound review and rechecks, settlement rotates the fence and may return the exact original public scope to the current source. It neither resumes a target nor replays a turn, alters a pause, erases original failures/ACK loss, or declares business completion. The target result is never self-approved. Source identity comes only from native metadata. No default GUI control, permission escalation, replay, permanent daemon or shutdown-survival claim.',
+  description: 'Discover Skills or coordinate a bounded native target. Inventory allows 10s plus three 5s cleanup windows. Review the Skill and its policy before dispatch. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. Read-only intake can return only source-current. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
-    skillQuery: {type: 'string', minLength: 1, maxLength: 160, description: 'For inventory: task words in a Skill name or full native description. Returns up to eight enabled matches for review.'},
+    skillQuery: {anyOf: [{...string, maxLength: 160},
+      {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
+      description: 'Inventory: use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'},
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
@@ -728,13 +730,17 @@ function createNativeTaskExecution(options) {
       if (closing) fail('execution-transport-closing');
       const args = params.arguments; validate(args);
       const source = sourceOf(params);
+      let phrases = [];
+      if (Object.hasOwn(args, 'skillQuery')) {
+        try { phrases = capabilities.queryPhrases(args.skillQuery); }
+        catch (_) { fail('invalid-task-execution-request'); }
+      }
       if (source && source.threadId !== source.sessionTreeId && args.action === 'inventory') {
         // The native call does not attest the descendant's permitted cwd. Its host executor owns that boundary.
-        if (Object.hasOwn(args, 'skillQuery') && !text(args.skillQuery, 160)) fail('invalid-task-execution-request');
         return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable',
           reason: 'shared-session-scope-requires-reconciliation',
           inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
-            args: ['inventory', '--cwd', args.cwd, ...(args.skillQuery ? ['--skill-query', args.skillQuery] : [])]},
+            args: ['inventory', '--cwd', args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase])]},
           claimLimit: 'Run this metadata query with Node through the current task executor in its authorized workspace and within its permissions. If unavailable, keep inventory unknown.'}};
       }
       rootSource(source);
@@ -751,7 +757,7 @@ function createNativeTaskExecution(options) {
         let value; try { value = await pending; } finally { capabilitiesPending.delete(pending); }
         if (args.action === 'inventory' && value?.skillUse) value.skillUse.nativePreparation = {
           action: 'prepare-skill', requestField: 'skillRequest',
-          when: 'Use after authorized source review for a necessary, already authorized native dispatch. Pass the original request, delegation and exact reviewed selection. Root prepare accepts the same skillRequest with a current checkpoint and complete reconciled native input.',
+          when: 'For an authorized native dispatch, pass the original request, delegation and exact reviewed selection. Root prepare also accepts skillRequest with an active checkpoint and complete reconciled input.',
         };
         return {isError: false, value: capabilities.boundResult(value)};
       }

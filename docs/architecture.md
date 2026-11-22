@@ -333,8 +333,9 @@ observed adoption is not a counterfactual measure of Accord's contribution.
 
 In the Codex development adapter the ordinary entry matches enabled Skills to
 the next substantive operation. When the host shortens a useful description,
-the existing inventory can search the native descriptions with `skillQuery`.
-Only matching entries are returned, up to eight, with the total match count.
+the existing inventory can search the native names and descriptive text with
+`skillQuery`. A single native inventory supports up to three alternative
+phrases and returns up to eight enabled matches for source review.
 The coordinator checks the selected managed source before preparing native Skill
 input. A source that reserves invocation for the user also binds delegated
 selection. A material capability gap, recurring workaround or likely reduction

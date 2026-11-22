@@ -6343,11 +6343,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         reply = call('inventory', skillQuery='unused description')
         self.assertFalse(reply['isError'], reply)
         self.assertEqual(reply['structuredContent']['totalMatches'], 2)
+        alternative = call('inventory', skillQuery=['接续', 'unused description'])
+        self.assertFalse(alternative['isError'], alternative)
+        self.assertEqual(alternative['structuredContent']['skills'], reply['structuredContent']['skills'])
         self.assertTrue(all(row['description'] == 'sensitive-unused-description'
                             for row in reply['structuredContent']['skills']))
         use = json.loads(reply['content'][0]['text'])['skillUse']
         self.assertIn('deliver independently verifiable work', use['unavailable'])
-        self.assertNotIn('skillUse', call('inventory', skillQuery='no-such-native-match')['structuredContent'])
+        empty = call('inventory', skillQuery='no-such-native-match')['structuredContent']
+        self.assertNotIn('skillUse', empty)
+        self.assertIn('nextStep', empty)
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
     def test_shared_session_inventory_reuses_the_callers_own_metadata_executor(self):
@@ -6397,7 +6402,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         outside = str(self.root/'unmounted-child-directory')
         route = call('inventory', cwd=outside)['structuredContent']
         self.assertEqual(route['inventoryRead']['args'], ['inventory', '--cwd', outside])
-        for arguments in ({'thread_id': 'parent'}, {'operationId': 'parent-operation'}, {'skillQuery': 17}):
+        route = call('inventory', cwd=outside, skillQuery=['接续', 'handoff'])['structuredContent']
+        self.assertEqual(route['inventoryRead']['args'],
+                         ['inventory', '--cwd', outside, '--skill-query', '接续', '--skill-query', 'handoff'])
+        for arguments in ({'thread_id': 'parent'}, {'operationId': 'parent-operation'},
+                          {'skillQuery': 17}, {'skillQuery': []}, {'skillQuery': ['x'] * 4}):
             invalid = call('inventory', **arguments)['structuredContent']
             self.assertEqual(invalid['reason'], 'invalid-task-execution-request')
             self.assertNotIn('inventoryRead', invalid)

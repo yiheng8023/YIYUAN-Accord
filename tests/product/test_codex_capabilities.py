@@ -109,7 +109,7 @@ class CodexCapabilitiesTests(unittest.TestCase):
         self.policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
         self.log = self.root / 'methods.jsonl'
 
-    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=()):
+    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True):
         rows = [{'name': 'sample', 'path': str(self.skill), 'enabled': enabled, 'scope': 'user',
                  'description': 'sensitive-unused-description'}]
         if duplicate:
@@ -117,7 +117,7 @@ class CodexCapabilitiesTests(unittest.TestCase):
         rows.extend(extra_skills)
         result = {'data': [{'cwd': str(self.root), 'skills': rows,
                            'errors': [{'path': str(self.root / 'broken' / 'SKILL.md'),
-                                       'message': 'secret-native-error-must-not-escape'}]}]}
+                                       'message': 'secret-native-error-must-not-escape'}] if load_error else []}]}
         fixture = self.root / 'native.cjs'
         fixture.write_text('''
 const fs=require('node:fs');
@@ -137,7 +137,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
   if(mode==='hang'||mode==='tree')return;
   if(mode==='rpc-error'){process.stdout.write(JSON.stringify({id:m.id,error:{code:-32001,message:'secret-rpc-error'}})+'\\n');return;}
   if(mode==='invalid'){process.stdout.write('{invalid}\\n');return;}
-  rows.data[0].cwd=m.params.cwds[0];
+  rows.data[0].cwd=mode==='foreign-cwd'?require('node:path').join(m.params.cwds[0],'foreign'):m.params.cwds[0];
   if(mode==='missing-skills')delete rows.data[0].skills;
   process.stdout.write(JSON.stringify({id:m.id,result:rows})+'\\n');
  }
@@ -149,7 +149,8 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         command = [shutil.which('node'), str(MODULE), op, '--cwd', str(self.root),
                    '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', '5000']
         if query is not None:
-            command.extend(['--skill-query', query])
+            for phrase in query if isinstance(query, list) else [query]:
+                command.extend(['--skill-query', phrase])
         result = owned_run(command, input='' if request is None else json.dumps(request),
                                 text=True, encoding='utf-8', timeout=25)
         self.assertNotIn('secret-', result.stdout)
@@ -179,6 +180,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
     def test_task_words_recover_a_matching_native_description_without_loading_a_skill(self):
         description = 'Write documents for agents. Use when editing a Skill or AGENTS.md.'
         fixture = self.fixture(extra_skills=[{'name': 'opaque', 'description': description, 'enabled': True,
+                                              'interface': {'displayName': '交付核验'},
                                               'path': str(self.root / 'missing' / 'SKILL.md'), 'scope': 'user'}])
         code, result = self.call('inventory', fixture=fixture, query='  EDITING   agents ')
         self.assertEqual(code, 0, result)
@@ -186,8 +188,8 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(result['totalMatches'], 1)
         self.assertNotIn('sensitive-unused-description', json.dumps(result))
         self.assertTrue(result['process']['exitObserved'])
-        code, empty = self.call('inventory', fixture=self.fixture(enabled=False), query='sample')
-        self.assertEqual((code, empty['skills'], empty['totalMatches']), (0, [], 0))
+        code, localized = self.call('inventory', fixture=fixture, query='交付核验')
+        self.assertEqual((code, localized['skills']), (0, result['skills']))
 
     def test_broad_query_reports_omitted_matches_and_prefers_an_exact_name(self):
         rows = [{'name': f'other-{index}', 'scope': 'user', 'enabled': True, 'description': 'review files',
@@ -197,6 +199,30 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(code, 0, result)
         self.assertEqual((result['skills'][0]['name'], len(result['skills']), result['totalMatches']),
                          ('review', 8, 10))
+
+    def test_alternate_task_phrases_use_one_native_inventory(self):
+        row = {'name': 'continuity', 'enabled': True, 'scope': 'user',
+               'description': 'Preserve work for interruption, recovery and handoff.',
+               'path': str(self.skill)}
+        fixture = self.fixture(extra_skills=[row, {**row, 'name': 'disabled', 'enabled': False}])
+        code, result = self.call('inventory', fixture=fixture, query=['接续', 'handoff', 'preserve work'])
+        self.assertEqual(code, 0, result)
+        self.assertEqual((result['totalMatches'], [skill['name'] for skill in result['skills']]), (1, ['continuity']))
+        for query in [['one', 'two', 'three', 'four'], ['valid', 'x' * 161]]:
+            code, result = self.call('inventory', query=query)
+            self.assertEqual((code, result['error']['code']), (1, 'INVALID_INPUT'))
+        self.assertEqual(self.log.read_text().count('"skills/list"'), 1)
+
+    def test_zero_match_distinguishes_enabled_inventory_and_load_errors(self):
+        for enabled, load_error, advice in [(True, False, 'one lookup'), (False, False, 'host tools'),
+                                            (False, True, 'incomplete'), (True, True, 'incomplete')]:
+            with self.subTest(enabled=enabled, load_error=load_error):
+                code, result = self.call('inventory', query='接续' if enabled else 'sample',
+                                         fixture=self.fixture(enabled=enabled, load_error=load_error))
+                self.assertEqual((code, result['skills'], result['totalMatches']), (0, [], 0))
+                self.assertEqual((result['enabledSkillCount'], result['loadErrorCount']),
+                                 (int(enabled), int(load_error)))
+                self.assertIn(advice, result['nextStep'])
 
     def test_filtered_inventory_holds_an_oversize_result_after_closing_its_peer(self):
         rows = [{'name': f'sample-{index}', 'enabled': True, 'scope': 'user',
@@ -326,15 +352,8 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(result['process']['queryPhase'], 'complete')
 
     def test_native_inventory_rejects_a_foreign_cwd(self):
-        foreign = self.root / 'foreign'
-        foreign.mkdir()
-        peer = self.fixture()
-        script = peer.read_text(encoding='utf-8')
-        needle = '  process.stdout.write(JSON.stringify({id:m.id,result:rows})'
-        self.assertEqual(script.count(needle), 1)
-        peer.write_text(script.replace(needle,
-            '  rows.data[0].cwd=' + json.dumps(str(foreign)) + ';\n' + needle), encoding='utf-8')
-        code, result = self.call('inventory', fixture=peer)
+        (self.root / 'foreign').mkdir()
+        code, result = self.call('inventory', fixture=self.fixture(mode='foreign-cwd'))
         self.assertEqual((code, result['error']['code']), (1, 'NATIVE_QUERY_FAILED'))
         self.assertTrue(result['process']['exitObserved'])
 

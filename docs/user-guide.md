@@ -86,7 +86,8 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | 看不到 Accord 标记或 MCP 调用 | 核对指导是否进入、适用 Skill 或原生操作是否实际发生、必要结果是否成立。Skill 读取可能显示为普通命令；MCP 按需调用，次数不代表参与程度。展示或读取本身也不证明全部职责落实或收益。 |
 | 安装后看不到或不参与 | 入口是否支持插件、组织与全局开关、目标作用域内的启用状态、新会话是否加载。 |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
-| 显示旧版本或更新后无变化 | 安装来源与精确包、当前加载进程/会话；新进程成功不证明已有会话已恢复。 |
+| 显示旧版本或更新后无变化 | 助手核对安装来源、安装包和原聊天当前应答的进程版本。 |
+| 升级后旧聊天还能回复，协作者却打不开原来的工作流 | 可以继续在原聊天交代任务。助手会在宿主当前的 Skill 目录里找到新路径，打开工作流，再核对这个聊天实际用的是哪一版。只有宿主提示需要个人信任时，才需要你操作。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
@@ -238,7 +239,8 @@ When changing a fixed source revision, if the host reports an existing different
 | No Accord label or MCP call is visible | Check delivered guidance, actual relevant Skill reads or native actions, and required outcomes. A Skill read may appear as an ordinary command; MCP calls are demand-driven and their count does not measure participation. Visibility or reading alone does not prove full compliance or benefit. |
 | Installed but invisible or inactive | Entry support, organization/global gates, enablement in the intended scope, and a newly loaded session. |
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
-| Old version shown or update has no effect | Exact source/package and actually loaded process/session; fresh-process success does not prove an existing session recovered. |
+| Old version shown or update has no effect | The assistant checks the installation source, package and version of the process answering in the original chat. |
+| The chat still replies after an update, but a collaborator cannot open a workflow at its old path | Continue in the same chat. The assistant looks up the workflow in the host’s current Skill catalog, opens it at the new path and checks which version the chat actually uses. You only need to act if the host asks you to trust a Hook. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).

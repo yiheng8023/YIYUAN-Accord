@@ -1,6 +1,6 @@
 ---
 name: coordinate-capabilities
-description: Choose and coordinate capabilities for the task. Use for native subagent delegation and its model, effort and context choices, or a material gap, domain uncertainty or plausible benefit from host or external capabilities. Adequate simple work stays local.
+description: Choose and coordinate capabilities for the task. Use for native subagent delegation and its model, effort and context choices, or a material gap, domain uncertainty or plausible benefit from host or external capabilities. Adequate simple work stays local. 按任务做能力发现，选择技能、子代理与模型，必要时查宿主市场或联网比较。
 ---
 
 # Select and coordinate capabilities

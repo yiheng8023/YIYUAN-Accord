@@ -14,11 +14,18 @@ When available, call `coordinate_task_execution` with the actual receipt `cwd`:
 - `action: "inventory"` obtains that workspace's native Skill metadata without
   starting a model turn. Treat load errors as incomplete discovery. Inspect the
   selected managed source, including its `SKILL.md` and policy, before dispatch.
-  When a trigger is abridged or the name is unfamiliar, supply `skillQuery`
-  (CLI `--skill-query`). Choose words from the work and the catalog's language.
-  All words must occur in the native name or description. Up to eight enabled
-  matches include their descriptions and paths. Use the match count to refine
-  broad queries. An empty result covers those terms in that inventory only.
+  When a trigger is abridged or the name is unfamiliar, supply `skillQuery`.
+  Choose one phrase or up to three alternatives from the task and likely catalog
+  vocabulary, including another language if useful. The CLI accepts alternatives
+  by repeating `--skill-query`. A single native list supplies up to eight enabled
+  matches. All words in a phrase must appear in an entry's native name or
+  descriptive text, including its display name and short descriptions.
+  Use `totalMatches` to refine broad queries.
+  If there are no matches but `enabledSkillCount` is positive, use one bounded
+  lookup with other relevant words when the result could change the work.
+  A zero enabled count with no load errors means this native list has no enabled
+  entries. A positive `loadErrorCount` leaves coverage incomplete. Continue by
+  an available route if discovery adds no evidence.
   Matching MCP and CLI queries return `skillUse` for the current task. If the
   source cannot be read under existing permissions, use a permitted alternative
   or deliver what the available sources establish and state what remains to be
