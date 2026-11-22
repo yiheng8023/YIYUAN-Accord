@@ -249,6 +249,18 @@ catch (error) { console.log(error.code); }"""
             self.assertEqual((code, result['error']['code']), (1, 'INVALID_INPUT'))
         self.assertEqual(self.log.read_text().count('"skills/list"'), 1)
 
+    def test_broad_matches_leave_room_for_specific_task_vocabulary(self):
+        rows = [{'name': f'generic-{index}', 'scope': 'user', 'enabled': True,
+                 'description': 'Review current work.', 'path': str(self.root / str(index) / 'SKILL.md')}
+                for index in range(12)]
+        rows.append({**rows[0], 'name': 'opaque', 'description': 'Review invoice reconciliation.',
+                     'path': str(self.root / 'unread' / 'SKILL.md')})
+        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows),
+                                 query=['review', 'invoice reconciliation'])
+        self.assertEqual((code, result['totalMatches'], len(result['skills'])), (0, 13, 8))
+        self.assertIn('opaque', [entry['name'] for entry in result['skills']])
+        self.assertEqual(self.log.read_text().count('"skills/list"'), 1)
+
     def test_zero_match_distinguishes_enabled_inventory_and_load_errors(self):
         for enabled, load_error, advice in [(True, False, 'one lookup'), (False, False, 'host tools'),
                                             (False, True, 'incomplete'), (True, True, 'incomplete')]:

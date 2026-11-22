@@ -94,6 +94,7 @@ function safeProjection(raw, cwd, phrases) {
   const exact = phrases?.map(phrase => phrase.trim().toLowerCase());
   const terms = exact?.map(phrase => phrase.split(/\s+/u));
   const skills = [];
+  const groups = terms?.map(() => []);
   let enabledSkillCount = 0;
   for (const row of rows[0].skills) {
     if (!text(row?.name, 256) || !text(row.path, 32768) || !path.isAbsolute(row.path) || typeof row.enabled !== 'boolean' || !text(row.scope, 64)) fail('NATIVE_QUERY_FAILED', 'native skill identity is incomplete');
@@ -106,12 +107,25 @@ function safeProjection(raw, cwd, phrases) {
     const description = text(row.description, 4096) ? row.description : null;
     const searchable = [row.name, description, row.shortDescription, row.interface?.displayName,
       row.interface?.shortDescription].filter(value => text(value, 4096)).join(' ').toLowerCase();
-    if (row.enabled && terms.some(phrase => phrase.every(term => searchable.includes(term)))) skills.push({...identity, description});
+    if (!row.enabled) continue;
+    const candidate = {...identity, description};
+    const matches = terms.map(phrase => phrase.every(term => searchable.includes(term)));
+    if (matches.some(Boolean)) {
+      skills.push(candidate);
+      matches.forEach((matched, index) => { if (matched) groups[index].push(candidate); });
+    }
   }
   if (terms) {
-    const named = skill => Number(exact.includes(skill.name.toLowerCase()));
-    skills.sort((a, b) => named(b) - named(a));
-    return {skills: skills.slice(0, 8), totalMatches: skills.length, enabledSkillCount, loadErrorCount: rows[0].errors.length};
+    // Preserve exact-name precedence. Share the remaining preview across
+    // alternatives so an early broad match cannot crowd out a narrower query.
+    const preview = new Set(skills.filter(skill => exact.includes(skill.name.toLowerCase())).slice(0, 8));
+    const longest = Math.max(...groups.map(group => group.length));
+    for (let index = 0; index < longest && preview.size < 8; index++) {
+      for (const group of groups) {
+        if (index < group.length && preview.size < 8) preview.add(group[index]);
+      }
+    }
+    return {skills: [...preview], totalMatches: skills.length, enabledSkillCount, loadErrorCount: rows[0].errors.length};
   }
   // Error text and descriptions may contain unrelated configuration or data.
   const errors = rows[0].errors.map(row => ({kind: 'native-skill-load-error',
@@ -214,16 +228,15 @@ async function inventory(options) {
   if (!phrases) return result;
   if (projection.skills.length) {
     result.skillUse = {
-      currentTask: 'Review the selected Skill and policy with your permitted tools, then apply suitable guidance.',
+      currentTask: 'These are candidate descriptions. Review the selected source, policy and effects with your permitted tools. Use a permitted explicit route for an explicit-only workflow within delegated authority; leave personal actions to the user.',
       authorizedDelegation: 'For an authorized delegation, include a native skill item (reviewed name and path) with the task in spawn_agent.items when offered, or send_input.items for a new turn after the recipient finishes. Verify source delivery; an accepted message to a running agent can lose the Skill item.',
       unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
     };
-  } else if (projection.loadErrorCount) {
-    result.nextStep = 'Coverage is incomplete. Check relevant load errors or continue with available tools.';
-  } else if (projection.enabledSkillCount) {
-    result.nextStep = 'If it could change the work, try one lookup with related catalog terms or another language.';
   } else {
-    result.nextStep = 'Use host tools. Look for an alternative if a needed capability is missing.';
+    let coverage = 'No enabled Skills in this native list.';
+    if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
+    else if (projection.enabledSkillCount) coverage = 'If it could change the work, try one lookup with related catalog terms or another language.';
+    result.nextStep = coverage + ' Deliver with host tools when sufficient. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
   }
   return boundResult(result);
 }

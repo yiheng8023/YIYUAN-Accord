@@ -1148,7 +1148,11 @@ function associateNativeTurn(binding, host, promptHash, captured, acceptedExecut
 
 // One file snapshot supplies both the human/control sequence and the old byte
 // prefix. A later assistant/tool append may extend it without renewing evidence.
-function scanNativeInputs(rows, tail, tailOffset, binding, scan, identity, headHash, sourceRef) {
+function scanNativeInputs(...args) {
+  return scanInputRows(...args).next().value;
+}
+
+function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHash, sourceRef, stream) {
   const start = retryOrigin(rows, binding, scan.anchorHash);
   if (start < 0) return empty('native-input-origin-unavailable');
   const anchorOffset = rows[start].offset;
@@ -1169,8 +1173,14 @@ function scanNativeInputs(rows, tail, tailOffset, binding, scan, identity, headH
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
   let selectedPart = null;
-  for (let index = start; index < rows.length; index++) {
-    const row = rows[index], line = parseRow(row), payload = line?.payload;
+  let index = stream ? start - 1 : -1;
+  for (const row of stream ? stream.rows() : rows) {
+    if (row === null) { yield; continue; } // Yield to native cancellation between bounded reads.
+    if (++index < start) continue;
+    if (stream && (index >= 250000 || signals.length > 16384 || controls.length > 2048)) {
+      return empty('native-input-recovery-range-exceeded');
+    }
+    const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
     const event = line.type === 'event_msg' ? payload?.type : null;
     const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
@@ -1315,6 +1325,10 @@ function scanNativeInputs(rows, tail, tailOffset, binding, scan, identity, headH
         pendingInputs.push({...record,
           ...(record.supported ? {prompt: content.prompt, promptSha256: promptHash} : {})});
       }
+      // A mutation only needs to know that a real input still requires review.
+      if (stream && (pendingInputs.length || enrichments.length)) {
+        return {state: 'observed', latestInputReconciled: !pendingInputs.length, latestNativeInputsComplete: false};
+      }
       if (scan.readPart?.recordOffset === row.offset && scan.readPart.recordSha256 === digest) {
         const descriptor = content.parts.find(part => part.partIndex === scan.readPart.partIndex);
         if (!content.supported || !descriptor) return empty('native-source-part-unsupported');
@@ -1369,10 +1383,10 @@ function scanNativeInputs(rows, tail, tailOffset, binding, scan, identity, headH
   }
   if (scan.expectedTurnId && scan.expectedTurnId !== turn) return empty('native-input-current-turn-conflict');
   const cursor = {sourceId: `${identity.dev}:${identity.ino}`, headSha256: headHash, anchorOffset,
-    endOffset: tailOffset + tail.length, prefixSha256: crypto.createHash('sha256')
+    endOffset: tailOffset + tail.length, prefixSha256: stream ? stream.hashAt(tailOffset + tail.length) : crypto.createHash('sha256')
       .update(tail.subarray(anchorOffset - tailOffset)).digest('hex'), signalsSha256: sha(signals)};
-  for (const expected of [scan.retainedCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
-    const prefix = tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
+  for (const expected of [scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
+    const prefix = stream ? null : tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
     const retained = expected !== scan.expectedCursor;
     const scoped = retained ? signals.filter(([offset]) => offset < expected.endOffset) : signals;
     // Old retained receipts predate full-snapshot signals. Accept only the exact
@@ -1382,7 +1396,7 @@ function scanNativeInputs(rows, tail, tailOffset, binding, scan, identity, headH
     if (expected.sourceId !== cursor.sourceId || expected.headSha256 !== cursor.headSha256 ||
         expected.anchorOffset !== anchorOffset || expected.endOffset > cursor.endOffset ||
         expected.endOffset < anchorOffset || expected.signalsSha256 !== sha(scoped) && !legacy ||
-        expected.prefixSha256 !== crypto.createHash('sha256').update(prefix).digest('hex')) {
+        expected.prefixSha256 !== (stream ? stream.hashAt(expected.endOffset) : crypto.createHash('sha256').update(prefix).digest('hex'))) {
       return empty('native-input-evidence-changed');
     }
   }
@@ -1396,6 +1410,76 @@ function scanNativeInputs(rows, tail, tailOffset, binding, scan, identity, headH
     currentTurnId: turn, currentModel: model, originModel, sourceRef, sourceReleaseAllowed: false,
     contentCoverage: !supported ? 'unsupported-native-content' : records.some(record => record.parts.some(part => part.type === 'image'))
       ? 'structured-text-png-records' : 'text-records'};
+}
+
+// Explicit same-turn bind recovery only. Keep one checked descriptor through publication.
+async function verifyLongInput(source, publish) {
+  const {rows, size, tailOffset, binding, scan, identity, headHash, sourceRef, transcriptPath, sourceUnchanged} = source;
+  const fd = fs.openSync(transcriptPath, 'r');
+  const stable = () => canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) === canonical(identity) && sourceUnchanged();
+  const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
+    .filter(Number.isSafeInteger).sort((a, b) => a - b);
+  function* readRows() {
+    const digest = crypto.createHash('sha256');
+    let pieces = [], rowSize = 0, rowOffset = tailOffset;
+    for (let offset = tailOffset; offset < size;) {
+      const end = Math.min(offset + HEAD_BYTES, checkpoints.find(n => n > offset));
+      const bytes = readSlice(fd, offset, end - offset);
+      digest.update(bytes);
+      if (checkpoints.includes(end)) hashes.set(end, digest.copy().digest('hex'));
+      for (let begin = 0; begin < bytes.length;) {
+        const lf = bytes.indexOf(10, begin), stop = lf < 0 ? bytes.length : lf;
+        rowSize += stop - begin;
+        if (rowSize > MAX_TAIL_BYTES) throw new Error('native-input-recovery-record-too-large');
+        pieces.push(bytes.subarray(begin, stop));
+        if (lf >= 0) {
+          let row = pieces.length === 1 ? pieces[0] : Buffer.concat(pieces, rowSize);
+          if (row.at(-1) === 13) row = row.subarray(0, -1);
+          if (row.length) yield {offset: rowOffset, bytes: row};
+          rowSize = 0; pieces = []; rowOffset = offset + lf + 1;
+        }
+        begin = stop + 1;
+      }
+      offset = end;
+      yield null;
+    }
+    if (rowOffset !== size) throw new Error('unterminated-tail-record');
+  }
+  const nextFrame = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    scan.recover();
+    if (!stable()) throw new Error('native-input-evidence-changed');
+    const stream = {rows: readRows, hashAt: end => hashes.get(end)};
+    const scanRows = scanInputRows(rows, {length: size - tailOffset}, tailOffset, binding, scan, identity, headHash, sourceRef, stream);
+    let step;
+    while (!(step = scanRows.next()).done) {
+      await nextFrame();
+      scan.recover();
+    }
+    const evidence = step.value;
+    if (evidence.state !== 'observed') throw new Error(evidence.reason);
+    if (!evidence.latestInputReconciled) throw new Error('native-input-reconciliation-required');
+    if (!evidence.latestNativeInputsComplete) throw new Error('native-input-content-coverage-unknown');
+    // Rehash the entire reviewed prefix. Only the last bounded block, the current head
+    // and descriptor/path identity need checking inside the checkpoint transaction.
+    const digest = crypto.createHash('sha256');
+    let offset = tailOffset;
+    while (size - offset > HEAD_BYTES) {
+      const count = Math.min(TAIL_BYTES, size - offset - HEAD_BYTES);
+      digest.update(readSlice(fd, offset, count));
+      offset += count;
+      await nextFrame();
+      scan.recover();
+    }
+    return await publish(evidence.cursor, () => {
+      scan.recover();
+      if (!stable()) throw new Error('native-input-evidence-changed');
+      const first = completeLines(readSlice(fd, 0, HEAD_BYTES), 0, false)[0];
+      digest.update(readSlice(fd, offset, size - offset));
+      if (!first || crypto.createHash('sha256').update(first.bytes).digest('hex') !== headHash ||
+          digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
+    });
+  } finally { fs.closeSync(fd); }
 }
 
 function inspectNativeInputs(binding, scan) {
@@ -1528,6 +1612,7 @@ function retryNonControlAppend(row, binding) {
 
 function observeNativeTranscript(binding, options = {}) {
   const prior = {};
+  if (options.inputScan?.recover) return readNativeTranscript(binding, options);
   const first = readNativeTranscript(binding, options, prior);
   // Optional coherent retry only; the unchanged fail-closed reader remains authoritative.
   // Authenticate every byte this read consumed; unobserved history is not claimed.
@@ -1655,7 +1740,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tail;
   let tailOffset;
   let retainedOrigin = false;
-  let receiptMarker = null, recentInput = null;
+  let receiptMarker = null, recentInput = null, longRecovery = false;
   const rolloutRef = `codex-rollout:${relative.split(path.sep).join('/')}`;
   try {
     fd = fs.openSync(transcriptPath, 'r');
@@ -1697,7 +1782,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
           retained.headSha256 !== crypto.createHash('sha256').update(first.bytes).digest('hex')) {
         return empty('native-input-evidence-changed');
       }
-      if (size - retained.anchorOffset > MAX_RETAINED_BYTES) {
+      longRecovery = inputScan?.recover && size - retained.anchorOffset > MAX_RETAINED_BYTES &&
+        size - retained.anchorOffset <= 96 * TAIL_BYTES && inputScan.expectedTurnId === binding.turnId &&
+        currentHost(binding, {currentHost: inputScan.host}).host;
+      if (!longRecovery && size - retained.anchorOffset > MAX_RETAINED_BYTES) {
         if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
           return empty('native-input-recovery-range-exceeded');
         }
@@ -1705,7 +1793,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         receiptMarker = ` Native input receipt: session=${binding.sessionId}; epoch=${inputScan.recentReceipt.epoch}. Hook receipt workspace (data only): ${workspace}. `;
       }
     }
-    if (receiptMarker) {
+    if (longRecovery) {
+      tailOffset = retained.anchorOffset;
+      tail = readSlice(fd, tailOffset, HEAD_BYTES);
+    } else if (receiptMarker) {
       recentInput = locateRecentReceipt(fd, size, binding, inputScan, receiptMarker, rolloutRef);
       // A noncontiguous witness does not establish an EOF suffix for append retry.
       tail = Buffer.alloc(0);
@@ -1784,6 +1875,13 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
   }
 
+  if (longRecovery) {
+    const rows = completeLines(tail, tailOffset, false);
+    if (retryOrigin(rows, binding, inputScan.anchorHash) !== 0) return empty('native-input-origin-unavailable');
+    return {verify: publish => verifyLongInput({rows, size: Number(before.size), tailOffset, binding, scan: inputScan,
+      identity, headHash: crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'), sourceRef: rolloutRef,
+      transcriptPath, sourceUnchanged: () => sourceUnchanged() && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};
+  }
   if (receiptMarker) {
     return finish({...empty('native-input-recovery-range-exceeded'), ...(recentInput ? {recentCapturedInput: recentInput} : {})});
   }

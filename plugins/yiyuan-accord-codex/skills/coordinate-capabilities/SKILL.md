@@ -10,11 +10,13 @@ already available, first read the [brief entry](../deliver-demand-driven-outcome
 Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
-Start with the capabilities the host supplies to this task. If read-only policy
-blocks the combined inventory and execution tool, use an available host catalog
-or a relevant enabled workflow already visible here. Check its source before use.
-Keep missing entries unknown. Distinguish reuse, enablement, reconnection, update,
-repair and installation. Refresh the affected facts when their source changes.
+Start with the capabilities the host supplies to this task. When a method could
+improve the work, search installed workflow metadata through a permitted read-only
+catalog. Translate task terms if the catalog uses another language. When lookup
+is unavailable, consider relevant enabled workflows already visible here and
+keep missing entries unknown. Check the chosen source before use. Distinguish
+reuse, enablement, reconnection, update, repair and installation. Refresh affected
+facts when their source changes.
 
 Own Skill selection within the user's delegation; users need not name Skills or
 time invocation. Reuse the manager and host inventory; distinguish installed,

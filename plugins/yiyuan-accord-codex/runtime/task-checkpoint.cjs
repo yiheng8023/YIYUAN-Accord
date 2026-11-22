@@ -86,7 +86,7 @@ function jsonObject(bytes) {
 }
 const readJson = (file, limit = 128 * 1024) => jsonObject(regular(file, limit));
 
-function atomic(file, value, limit = 128 * 1024) {
+function atomic(file, value, limit = 128 * 1024, beforeRename = null) {
   const encoded = Buffer.isBuffer(value) ? value : JSON.stringify(value);
   if (Buffer.byteLength(encoded) > limit) fail('oversize-state-object');
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
@@ -98,6 +98,7 @@ function atomic(file, value, limit = 128 * 1024) {
     fs.closeSync(descriptor);
     descriptor = null;
     if (fs.existsSync(file)) regular(file, limit);
+    if (beforeRename) beforeRename();
     fs.renameSync(temporary, file);
   } finally {
     if (descriptor !== null) fs.closeSync(descriptor);
@@ -503,8 +504,8 @@ function locked(where, callback, wait = false, retainOnFailure = false) {
 // Only short receipt/state publication sections hold this lock. Expensive file
 // inspection never delays input invalidation. Lock order is state then input;
 // native input handling never takes the state lock.
-const inputLocked = (where, callback, retainOnFailure = false) =>
-  locked({...where, lock: where.input + '.lock'}, callback, true, retainOnFailure);
+const inputLocked = (where, callback, retainOnFailure = false, wait = true) =>
+  locked({...where, lock: where.input + '.lock'}, callback, wait, retainOnFailure);
 function publishInput(where, input) {
   try {
     atomic(where.input, input, INPUT_RECEIPT_LIMIT);
@@ -567,7 +568,7 @@ function originProofForCommit(input, request, cursor, prior, cwd) {
     epoch: input.epoch, session: request.session_id, cwd, nativeInputOriginProof: proof});
   return {nativeInputOriginProof: proof};
 }
-function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null) {
+function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null, recover = null) {
   const basis = inputBasis(input);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
@@ -592,7 +593,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
         ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})})),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: retainedOriginCursor(input, request, state),
-    recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt,
+    ...(recover ? {checkpointCursor: checkpointOriginProof(input, request, state)?.cursor} : {}),
+    recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
     coverage: input.nativeInputReconciliation?.recordCoverage, readPart});
 }
 function projectInputEvidence(evidence) {
@@ -1056,6 +1058,61 @@ function binding(request, where, prior, currentInput) {
     ...(text(prior?.continuation) ? {continuation: prior.continuation} : {})};
 }
 
+function prepareBinding(request, where, prior, currentInput) {
+  const state = binding(request, where, prior, currentInput);
+  const inspection = inspect(where, state);
+  // Removed inputs are absent from inspect(state); recheck every current
+  // disposition after output reads, without holding the native-input lock.
+  for (const item of request.inputRevisions || []) {
+    if (canonical(fingerprint(where.root, item.path)) !== canonical(item.observed)) fail('input-revision-unstable');
+  }
+  return {state, inspection};
+}
+
+async function recoverLongBind(request, check, publishing) {
+  const where = location(request.session_id, request.cwd);
+  if (!where || request.op !== 'bind') fail('native-input-recovery-basis-required');
+  const {input, state: prior, inputHash, stateHash} = recoveryBasis(where);
+  validateRecoveryIdentity(request, where, input, prior);
+  if (!prior || !input || needsInput(input) || input.interrupted || request.epoch !== input.epoch ||
+      request.expectedRevision !== prior.revision || !request.currentHost ||
+      request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
+    fail('native-input-recovery-basis-required');
+  }
+  // Reverify an existing contract. Only a separately reviewed disposition may
+  // replace a result, remove an unknown effect, or lift a pause.
+  if (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
+      canonical(request.outputs) !== canonical(prior.outputs) ||
+      canonical(request.inputs) !== canonical(prior.inputs.map(item => item.path)) ||
+      request.unresolved && savedUnresolved(prior).some(item => !request.unresolved.includes(item))) {
+    fail('long-recovery-disposition-required');
+  }
+  const proof = inputEvidence(input, request, null, null, prior, null, check);
+  if (!proof.verify) failNativeInput('initial-validation', proof.reason);
+  return proof.verify(async (cursor, verifyPrefix) => {
+    check();
+    // Reference inspection can involve substantial I/O. Native Interrupt remains free
+    // to invalidate the receipt throughout inspection and the optimistic read phase.
+    const {state, inspection} = prepareBinding(request, where, prior, input);
+    const origin = originProofForCommit(input, request, cursor, prior, where.root);
+    // Deliver cancellation/EOF queued during synchronous reference inspection.
+    await new Promise(resolve => setImmediate(resolve));
+    check();
+    return locked(where, () => inputLocked(where, () => {
+      // The host may append or mark a lost input while the temporary file is
+      // being synced. Complete the comparison immediately before the atomic rename.
+      atomic(where.state, {...state, ...origin}, undefined, () => {
+        if (sha(regular(where.state, 128 * 1024)) !== stateHash) fail('task-revision-conflict');
+        if (sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash) fail('latest-user-input-not-reconciled');
+        verifyPrefix();
+        if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
+        publishing();
+      });
+      return {revision: state.revision, mode: state.mode, inspection};
+    }, false, false));
+  });
+}
+
 function operate(request) {
   if (Object.hasOwn(request, 'nativeInputOriginProof')) fail('caller-native-origin-proof-not-accepted');
   const where = location(request.session_id, request.cwd);
@@ -1200,13 +1257,7 @@ function operate(request) {
         : {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
     }
     if (request.op === 'bind') {
-      const state = binding(request, where, prior, currentInput);
-      const inspection = inspect(where, state);
-      // Removed inputs are absent from inspect(state); recheck every current
-      // disposition after output reads, without holding the native-input lock.
-      for (const item of request.inputRevisions || []) {
-        if (canonical(fingerprint(where.root, item.path)) !== canonical(item.observed)) fail('input-revision-unstable');
-      }
+      const {state, inspection} = prepareBinding(request, where, prior, currentInput);
       return inputLocked(where, () => {
         currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior);
         atomic(where.state, {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root)});
@@ -1831,4 +1882,4 @@ const loadedFunctionSha256 = Object.freeze(Object.fromEntries(
     typeof fn === 'function' ? crypto.createHash('sha256')
       .update(Function.prototype.toString.call(fn)).digest('hex') : null])));
 if (require.main === module) main();
-module.exports = {main, operate, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};
+module.exports = {main, operate, recoverLongBind, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};

@@ -13,22 +13,21 @@ if it is not already available. It creates no facts, task state or authority;
 respect the host's instruction hierarchy and the user's applicable choices.
 Repeated delivery of the same guidance is one foundation, not extra authority.
 
-Start with native tools. Third-party Skills and managers are optional.
-For a short description or stale path, use `coordinate_task_execution` action
-`inventory` with task terms in `skillQuery`, using another language when useful.
-On `inventoryRead`, use the permitted helper. Fall back to the host's current catalog.
-It may omit explicit-only Skills. Check the source, policy and effects.
-Read it here when permitted. For delegated work, send the brief and reviewed
-Skill item via `spawn_agent.items` if offered, or `send_input.items` for a new
-turn after the recipient finishes. A supported text entry accepts a verified
-unique `$name`. Record who chose it. Verify delivery and use. A running
-recipient may receive only the text.
+Use native tools. Third-party Skills and managers are optional. The initial list
+can omit explicit-only Skills. When useful, call `search_skill_catalog` with the
+actual workspace `cwd` and `skillQuery`. Translate terms for the catalog as needed.
+On `inventoryRead`, use its helper if permitted. If unavailable, use a host catalog
+if offered or keep coverage unknown. Review source, policy and effects.
+Choose a permitted explicit route within delegated authority. Read here or use
+`spawn_agent.items` or a fresh turn via `send_input.items` when the host offers
+them. A supported text entry accepts a verified unique `$name`. Busy recipients
+may get text alone. Record who chose the method and verify delivery and use.
 
-For a gap or credible improvement, search the host marketplace or public web
-using public task terms. Read only what settles fit, permissions and upkeep.
-Reuse or obtain confirmation for installation, enablement or new trust.
-Verify actual use. Drop redundant task routes. Before freezing or retiring
-a shared addition, check its owner and dependents and use host controls.
+If a gap or credible improvement remains, search an available host marketplace
+or public web with public terms within network permissions. Check fit and upkeep.
+Reuse or obtain confirmation for installation, enablement or new trust. Personal
+actions stay with the user. Drop redundant task routes. Check owners and
+dependents before freezing or retiring shared additions through host controls.
 
 When branches need the same history, consider an authorized native fork.
 Weigh a fixed model and effort against a fresh brief with selected settings.

@@ -7,8 +7,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
-const {operate, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
-const {TOOL: EXECUTION_TOOL, createNativeTaskExecution} = require('./native-task-execution.cjs');
+const {operate, recoverLongBind, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
+const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
@@ -100,7 +100,7 @@ const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
 }, required: ['present'], additionalProperties: false});
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: 'Bind, pause, retire or explicitly reconcile this root task\'s saved native inputs using the exact observed epoch and revision. Identity comes only from native call metadata. For native-input-reconciliation-required, inspect_task_state with includeNativeInputs, review actual pending input and coverage, then reconcile-input with its evidenceCursor; rebind a complete reviewed contract under the returned new epoch. This does not resume a pause or clear recovery flags. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue every time; none of these five fields is inherited. Use inputs: [] when appropriate and at least one output predicate. These operations write no business files or user messages. Retire retains its existing task-state predicates. Metadata, reasons and source matches establish neither permission nor completion; verify the actual user decision.',
+  description: 'Bind, pause, retire or explicitly reconcile this root task\'s saved native inputs using the exact observed epoch and revision. Identity comes only from native call metadata. For native-input-reconciliation-required, inspect_task_state with includeNativeInputs, review actual pending input and coverage, then reconcile-input with its evidenceCursor; rebind a complete reviewed contract under the returned new epoch. This does not resume a pause or clear recovery flags. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue every time; none of these five fields is inherited. Use inputs: [] when appropriate and at least one output predicate. When inspection exceeds its native input range, an explicit same-turn bind can recheck the existing contract within a larger cancellable read. Preserve its result, inputs, outputs, feasibility, pause and unresolved effects. These operations write no business files or user messages. Retire retains its existing task-state predicates. Metadata, reasons and source matches establish neither permission nor completion; verify the actual user decision.',
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input']},
@@ -366,7 +366,7 @@ function readTaskInput(params) {
   return {isError: false, value, ...(imageContent ? {imageContent} : {})};
 }
 
-function manageTaskState(params) {
+function manageTaskState(params, recover = null) {
   const rejected = (reason, effect = 'not-requested') => ({isError: true, value: {
     schema: 'yiyuan-accord-native-state-mutation/v1', state: 'unavailable', reason,
     ...(reason === 'native-input-reconciliation-required' ? {recoveryHint:
@@ -460,26 +460,37 @@ function manageTaskState(params) {
     ...(source.model && source.hostVersion ? {currentHost: {threadId: source.threadId, turnId: source.turnId,
       model: source.model, hostVersion: source.hostVersion, sourceRef: `codex-mcp-call:${source.callId}`}} : {})};
   for (const key of byAction[args.action]) if (own(args, key)) request[key] = args[key];
-  let observation;
-  try { observation = operate(request); }
-  catch (error) {
-    const response = rejected(inspectionReason(error), 'unknown-check-post-state');
+  const failure = (error, effect = 'unknown-check-post-state') => {
+    const response = rejected(inspectionReason(error), effect);
     const diagnostic = nativeInputDiagnostic(error);
     if (diagnostic) response.value.nativeInputDiagnostic = diagnostic;
     return response;
+  };
+  const success = observation => {
+    let value = {schema: 'yiyuan-accord-native-state-mutation/v1', state: 'observed-operation',
+      action: args.action, source, workspace: {cwd: args.cwd, binding: 'caller-selected'},
+      observation, claimLimit: MANAGE_CLAIM_LIMIT};
+    if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) {
+      const summary = Object.fromEntries(['revision', 'mode', 'retired', 'scope']
+        .filter(key => own(observation, key)).map(key => [key, observation[key]]));
+      const status = observation.inspection?.status ?? observation.pending?.status;
+      if (typeof status === 'string') summary.inspection = {status};
+      summary.details = 'omitted-bounded-result';
+      value = {...value, observation: summary};
+    }
+    return {isError: false, value};
+  };
+  try { return success(operate(request)); }
+  catch (error) {
+    const diagnostic = nativeInputDiagnostic(error);
+    if (recover && request.op === 'bind' && diagnostic?.stage === 'initial-validation' &&
+        diagnostic.readerReason === 'native-input-recovery-range-exceeded') {
+      let publishing = false;
+      return recover(request, () => { publishing = true; }).then(success,
+        error => failure(error, publishing ? 'unknown-check-post-state' : 'not-requested'));
+    }
+    return failure(error);
   }
-  let value = {schema: 'yiyuan-accord-native-state-mutation/v1', state: 'observed-operation',
-    action: args.action, source, workspace: {cwd: args.cwd, binding: 'caller-selected'},
-    observation, claimLimit: MANAGE_CLAIM_LIMIT};
-  if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) {
-    const summary = Object.fromEntries(['revision', 'mode', 'retired', 'scope']
-      .filter(key => own(observation, key)).map(key => [key, observation[key]]));
-    const status = observation.inspection?.status ?? observation.pending?.status;
-    if (typeof status === 'string') summary.inspection = {status};
-    summary.details = 'omitted-bounded-result';
-    value = {...value, observation: summary};
-  }
-  return {isError: false, value};
 }
 
 function runtimeVersion(root = path.resolve(__dirname, '..')) {
@@ -492,7 +503,26 @@ function runtimeVersion(root = path.resolve(__dirname, '..')) {
 }
 
 function createHandler(version = runtimeVersion(), executionOptions = {}) {
-  let initialized = false, ready = false;
+  let initialized = false, ready = false, recovery = null;
+  const catalogWorkspaces = new Map();
+  const workspaceKey = (sessionId, turnId) => JSON.stringify([sessionId, turnId]);
+  const activeIds = new Set();
+  const ownRecovery = async (id, request, publishing) => {
+    if (recovery) throw new Error('native-input-recovery-busy');
+    const slot = {id, session: request.session_id, turn: request.nativeTurnId, cancelled: false};
+    recovery = slot;
+    const deadline = performance.now() + 15000;
+    const check = () => {
+      if (slot.cancelled) throw new Error('native-input-recovery-cancelled');
+      if (performance.now() >= deadline) throw new Error('native-input-recovery-expired');
+    };
+    try { return await recoverLongBind(request, check, publishing); }
+    finally { recovery = null; }
+  };
+  const track = (id, promise) => {
+    activeIds.add(id);
+    return promise.finally(() => activeIds.delete(id));
+  };
   const execution = createNativeTaskExecution({...executionOptions, sourceOf: nativeCallSource});
   const error = (id, code, message) => ({jsonrpc: '2.0', id, error: {code, message}});
   const result = (id, value) => ({jsonrpc: '2.0', id, result: value});
@@ -502,11 +532,15 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
     }
     if (!own(request, 'id')) {
       if (request.method === 'notifications/initialized' && initialized) ready = true;
-      if (request.method === 'notifications/cancelled' && ready) execution.cancelRequest(request.params?.requestId).catch(() => {});
+      if (request.method === 'notifications/cancelled' && ready) {
+        if (recovery && recovery.id === request.params?.requestId) recovery.cancelled = true;
+        execution.cancelRequest(request.params?.requestId).catch(() => {});
+      }
       return null;
     }
     const id = request.id;
     if (!(text(id, 1024) || Number.isSafeInteger(id))) return error(null, -32600, 'Invalid request id');
+    if (activeIds.has(id)) return error(null, -32600, 'Duplicate pending request id');
     if (request.method === 'ping') return result(id, {});
     if (request.method === 'initialize') {
       if (initialized) return error(id, -32600, 'Already initialized');
@@ -524,7 +558,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
       if (request.params != null && (!record(request.params) || request.params.cursor != null)) {
         return error(id, -32602, 'Invalid tool-list parameters');
       }
-      return result(id, {tools: [TOOL, INPUT_TOOL, MANAGE_TOOL, EXECUTION_TOOL]});
+      return result(id, {tools: [TOOL, INPUT_TOOL, MANAGE_TOOL, EXECUTION_TOOL, CATALOG_TOOL]});
     }
     if (request.method === 'tools/call') {
       // Registered by the plugin's native Hook. Ordinary model callers have
@@ -535,28 +569,57 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
           meta.threadId === event.session_id && !own(meta, 'callId') && !own(meta, 'x-codex-turn-metadata');
         const hookEventName = event?.hook_event_name ?? 'PreToolUse';
         const post = hookEventName === 'PostToolUse';
+        if (bound && hookEventName === 'PreToolUse' && text(event.turn_id, 200) &&
+            text(event.cwd, 4096) && path.isAbsolute(event.cwd)) {
+          const key = workspaceKey(event.session_id, event.turn_id);
+          const cwd = path.resolve(event.cwd);
+          const normalized = process.platform === 'win32' ? cwd.toLowerCase() : cwd;
+          const prior = catalogWorkspaces.get(key);
+          if (catalogWorkspaces.size >= 64 && !catalogWorkspaces.has(key)) {
+            catalogWorkspaces.delete(catalogWorkspaces.keys().next().value);
+          }
+          catalogWorkspaces.set(key, prior === undefined || prior === normalized ? normalized : null);
+        }
         const notice = bound && (post ? text(event.tool_use_id, 200) : hookEventName === 'PreToolUse') &&
           toolRecoveryNotice?.(event, post ? event.tool_use_id : null);
         const output = notice ? {hookSpecificOutput: {hookEventName, additionalContext: notice}} : {};
         return result(id, {content: [{type: 'text', text: JSON.stringify(output)}], structuredContent: output});
       }
+      if (request.params?.name === CATALOG_TOOL.name) {
+        // Execution observation can cancel and persist an owned operation.
+        const source = nativeCallSource(request.params);
+        const workspace = source && catalogWorkspaces.get(workspaceKey(source.sessionTreeId, source.turnId));
+        return track(id, execution.searchCatalog(request.params, workspace).then(inspected =>
+          result(id, {isError: inspected.isError, structuredContent: inspected.value,
+            content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
+      }
       if (!record(request.params) || ![TOOL.name, INPUT_TOOL.name, MANAGE_TOOL.name, EXECUTION_TOOL.name].includes(request.params.name)) {
         return error(id, -32602, 'Unknown tool');
       }
       execution.observe(request.params);
-      if (request.params.name === EXECUTION_TOOL.name) return execution.call(request.params, id).then(inspected =>
+      if (recovery) {
+        const source = nativeCallSource(request.params);
+        if (source?.threadId === recovery.session && source.turnId !== recovery.turn) recovery.cancelled = true;
+      }
+      if (request.params.name === EXECUTION_TOOL.name) return track(id, execution.call(request.params, id).then(inspected =>
         result(id, {isError: inspected.isError, structuredContent: inspected.value,
-          content: [{type: 'text', text: JSON.stringify(inspected.value)}]}));
+          content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
       const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version)
-        : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params) : manageTaskState(request.params);
-      execution.observe(request.params);
-      return result(id, {isError: inspected.isError, structuredContent: inspected.value,
-        content: [{type: 'text', text: JSON.stringify(inspected.value)},
-          ...(inspected.imageContent ? [inspected.imageContent] : [])]});
+        : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params) : manageTaskState(request.params, (request, publishing) => ownRecovery(id, request, publishing));
+      const respond = inspected => {
+        execution.observe(request.params);
+        return result(id, {isError: inspected.isError, structuredContent: inspected.value,
+          content: [{type: 'text', text: JSON.stringify(inspected.value)},
+            ...(inspected.imageContent ? [inspected.imageContent] : [])]});
+      };
+      return typeof inspected.then === 'function' ? track(id, inspected.then(respond)) : respond(inspected);
     }
     return error(id, -32601, 'Method not found');
   };
-  handle.close = () => execution.close();
+  handle.close = () => {
+    if (recovery) recovery.cancelled = true;
+    return execution.close();
+  };
   return handle;
 }
 
@@ -601,7 +664,7 @@ async function serve(input = process.stdin, output = process.stdout, version = r
     try { request = JSON.parse(decoder.decode(frame)); }
     catch (_) { return emit({jsonrpc: '2.0', id: null, error: {code: -32700, message: 'Invalid JSON'}}); }
     if (inFlight.size >= 64 && record(request) && own(request, 'id')
-        && request.method === 'tools/call' && request.params?.name === EXECUTION_TOOL.name) {
+        && request.method === 'tools/call' && [EXECUTION_TOOL.name, MANAGE_TOOL.name, CATALOG_TOOL.name].includes(request.params?.name)) {
       return emit({jsonrpc: '2.0', id: request.id ?? null, error: {code: -32001, message: 'Too many pending requests'}});
     }
     try { response = handle(request); }

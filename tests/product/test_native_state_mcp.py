@@ -1017,6 +1017,14 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             return response['result']
         return process, responses, send, call
 
+    def catalog_workspace(self, send, responses, cwd=None, turn_id=None):
+        native = self.params['_meta']['x-codex-turn-metadata']
+        session = native['session_id']
+        request_id = send('tools/call', {'name': 'inspect_tool_failure',
+            '_meta': {'threadId': session}, 'arguments': {'session_id': session,
+                'turn_id': turn_id or native['turn_id'], 'cwd': str(cwd or self.work)}})
+        self.assertEqual(responses.get(timeout=5)['id'], request_id)
+
     def execution_contract(self):
         self.native_context()
         write_fixture_json(self.work / 'drain.json', {'fixture': True,
@@ -1115,7 +1123,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.execution_at_phase(call, operation_id, 'awaiting-intake-review', timeout=timeout)
         return operation_id
 
-    def execution_skill(self, enabled=True):
+    def execution_skill(self, enabled=True, *, catalog_mode='normal'):
         from types import SimpleNamespace
         from tests.product.test_codex_capabilities import CodexCapabilitiesTests
         skill = self.work/'managed'/'sample'/'SKILL.md'
@@ -1125,7 +1133,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         policy.parent.mkdir()
         policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
         fixture = CodexCapabilitiesTests.fixture(SimpleNamespace(root=self.work, skill=skill,
-            log=self.work/'skill-query.jsonl'), enabled=enabled, duplicate=True)
+            log=self.work/'skill-query.jsonl'), enabled=enabled, duplicate=True, mode=catalog_mode)
         request = {'originalRequest': 'Review the candidate',
             'delegation': {'sourceRef': 'current-bound-goal', 'scope': 'Review only'},
             'selection': {'name': 'sample', 'path': str(skill),
@@ -4076,6 +4084,103 @@ process.stdout.write(JSON.stringify({result,changed}));
                 nextAction='Continue bounded work', canContinue=True)['isError'])
             self.assertEqual(receipt.read_bytes(), original)
 
+    def test_long_same_turn_bind_delivers_cancellation_interrupt_and_preserves_contract(self):
+        self.native_context()
+        self.append_native_message(text='Keep the original pause.')
+        initial = self.native_input_preview()
+        captured = self.reconcile_input(initial['epoch'], 0, initial['nativeInputEvidence']['cursor'])
+        self.assertFalse(captured['isError'], captured)
+        epoch = self.native_input_preview()['epoch']
+        contract = dict(result='Check the pending effect', inputs=[], outputs=[{'path': 'note.txt'}],
+            nextAction='Keep the source writer', canContinue=False, unresolved=['Remote effect remains unknown'])
+        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
+        self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Wait for disposition')['isError'])
+        original = self.state_snapshot()
+        row = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+            'content': 'x' * (256 * 1024)}}).encode() + b'\n'
+        with self.rollout_path().open('ab') as file:
+            first_row = file.tell()
+            for _ in range(144):
+                file.write(row)
+        trigger = self.root / 'append-at-fsync'
+        interrupt = self.root / 'interrupt-during-proof'
+        preload = self.root / 'transcript-races.cjs'
+        preload.write_text(r"""
+const fs = require('node:fs');
+const env = process.env;
+const sync = fs.fsyncSync, read = fs.readSync;
+fs.fsyncSync = function(fd) {
+  const result = sync(fd);
+  if (fs.existsSync(env.FSYNC_TRIGGER)) {
+    fs.unlinkSync(env.FSYNC_TRIGGER);
+    const payload = {type: 'message', role: 'user', content: [{type: 'input_text', text: 'Hold the shared effect'}]};
+    fs.appendFileSync(env.FSYNC_SOURCE, JSON.stringify({type: 'response_item', payload}) + '\\n');
+  }
+  return result;
+};
+fs.readSync = function(fd, buffer, offset, size, position) {
+  const bytes = read.apply(this, arguments);
+  if (size === 65536 && position >= Number(env.SCAN_OFFSET) && fs.existsSync(env.INTERRUPT_TRIGGER)) {
+    fs.unlinkSync(env.INTERRUPT_TRIGGER);
+    const hook = require('node:child_process').spawnSync(process.execPath,
+      [env.CHECKPOINT, '--hook', 'Interrupt'], {input: env.INTERRUPT_EVENT, timeout: 5000});
+    if (hook.status !== 0) throw Error('fixture-interrupt-failed');
+  }
+  return bytes;
+};
+""", encoding='utf-8')
+        anchor = read_fixture_json(self.receipt_path())['nativeInputReconciliation']['cursor']['anchorOffset']
+        self.env.update(FSYNC_TRIGGER=str(trigger), FSYNC_SOURCE=str(self.rollout_path()),
+            SCAN_OFFSET=str(anchor + 65536), INTERRUPT_TRIGGER=str(interrupt), CHECKPOINT=str(CHECKPOINT),
+            INTERRUPT_EVENT=json.dumps(dict(hook_event_name='Interrupt', session_id=self.turn_metadata['thread_id'],
+                turn_id=self.turn_metadata['turn_id'], cwd=str(self.work))),
+            NODE_OPTIONS='--require "' + preload.as_posix() + '"')
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+        def bind(revision):
+            return send('tools/call', {**self.params, 'name': 'manage_task_state',
+                'arguments': dict(cwd=str(self.work), action='bind', epoch=epoch, expectedRevision=revision, **contract)})
+        def reply(ident):
+            frame = responses.get(timeout=10)
+            self.assertEqual(frame['id'], ident, frame)
+            return frame['result']
+        attempt = bind(2)
+        send('notifications/cancelled', {'requestId': attempt}, notification=True)
+        cancelled = reply(attempt)['structuredContent']
+        self.assertEqual((cancelled['reason'], cancelled['effect']), ('native-input-recovery-cancelled', 'not-requested'))
+        self.assertEqual(self.state_snapshot(), original)
+        accepted = bind(2)
+        self.assertEqual(reply(send('ping')), {})
+        committed = reply(accepted)['structuredContent']['observation']
+        self.assertEqual((committed['revision'], committed['mode']), (3, 'paused'))
+        before_interrupt = self.checkpoint_path().read_bytes()
+        self.assertEqual(json.loads(before_interrupt)['unresolved'], contract['unresolved'])
+        # The receipt still points to an older prefix. The checkpoint just committed
+        # also binds its longer prefix, even when all human/control signals survive.
+        offset = first_row + len(row) * 143 + row.index(b'xxx')
+        with self.rollout_path().open('r+b') as file:
+            file.seek(offset)
+            file.write(b'y')
+        stale = reply(bind(3))['structuredContent']
+        self.assertEqual((stale['reason'], stale['effect']), ('native-input-evidence-changed', 'not-requested'))
+        self.assertEqual(self.checkpoint_path().read_bytes(), before_interrupt)
+        with self.rollout_path().open('r+b') as file:
+            file.seek(offset)
+            file.write(b'x')
+        original_size = self.rollout_path().stat().st_size
+        trigger.touch()
+        changed = reply(bind(3))['structuredContent']
+        self.assertEqual((changed['reason'], changed['effect']), ('native-input-evidence-changed', 'not-requested'))
+        self.assertFalse(trigger.exists())
+        self.assertEqual(self.checkpoint_path().read_bytes(), before_interrupt)
+        with self.rollout_path().open('r+b') as file:
+            file.truncate(original_size)
+        interrupt.touch()
+        held = reply(bind(3))['structuredContent']
+        self.assertFalse(interrupt.exists())
+        self.assertEqual((held['reason'], held['effect']), ('latest-user-input-not-reconciled', 'not-requested'))
+        self.assertEqual(self.checkpoint_path().read_bytes(), before_interrupt)
+        self.assertTrue(read_fixture_json(self.receipt_path())['interrupted'])
+
     def test_recent_desktop_receipt_survives_full_input_window(self):
         self.native_context(v2=True)
         self.append_native_message(id='reviewed')
@@ -6522,6 +6627,99 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIn('nextStep', empty)
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
+    def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
+        fixture, _ = self.execution_skill()
+        _, responses, send, legacy = self.start_execution_wire(capability_cli=fixture)
+
+        def search(arguments):
+            request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog', 'arguments': arguments})
+            response = responses.get(timeout=5)
+            self.assertEqual(response['id'], request_id, response)
+            return response['result']
+
+        args = {'cwd': str(self.work), 'skillQuery': ['接续', 'unused description']}
+        self.catalog_workspace(send, responses, turn_id='previous-turn')
+        self.assertEqual(search(args)['structuredContent']['reason'], 'native-workspace-unavailable')
+        self.catalog_workspace(send, responses)
+        result = search(args)
+        self.assertFalse(result['isError'], result)
+        value = result['structuredContent']
+        previous = legacy('inventory', skillQuery=args['skillQuery'])['structuredContent']
+        self.assertEqual(value['totalMatches'], 2)
+        self.assertEqual(value['skills'], previous['skills'])
+        self.assertEqual(json.loads(result['content'][0]['text']), value)
+        self.assertNotIn('nativePreparation', value['skillUse'])
+        empty = search({**args, 'skillQuery': 'no-such-native-match'})
+        self.assertFalse(empty['isError'], empty)
+        self.assertEqual(empty['structuredContent']['totalMatches'], 0)
+        self.assertGreater(empty['structuredContent']['enabledSkillCount'], 0)
+        before = self.files()
+        for invalid, reason in (
+                ({'cwd': str(self.work)}, 'explicit-workspace-and-skill-query-required'),
+                ({**args, 'action': 'cancel'}, 'explicit-workspace-and-skill-query-required'),
+                ({**args, 'skillQuery': []}, 'INVALID_INPUT'),
+                ({**args, 'cwd': str(self.root/'missing')}, 'native-workspace-mismatch'),
+                ({**args, 'cwd': str(self.root)}, 'native-workspace-mismatch')):
+            with self.subTest(invalid=invalid):
+                unavailable = search(invalid)
+                self.assertTrue(unavailable['isError'], unavailable)
+                self.assertEqual(unavailable['structuredContent']['reason'], reason)
+                self.assertNotIn('skills', unavailable['structuredContent'])
+        if os.name == 'nt':
+            network = search({**args, 'cwd': r'\\not-a-local-root\lookup'})
+            self.assertEqual(network['structuredContent']['reason'], 'local-workspace-required')
+        source = self.params['_meta']['x-codex-turn-metadata']
+        self.catalog_workspace(send, responses, cwd=self.root)
+        self.assertEqual(search(args)['structuredContent']['reason'], 'native-workspace-unavailable')
+        source['turn_id'] = 'missing-workspace-turn'
+        missing = self.root/'missing'
+        self.catalog_workspace(send, responses, cwd=missing)
+        self.assertEqual(search({**args, 'cwd': str(missing)})['structuredContent']['reason'], 'execution-directory-missing')
+        source['thread_id'] = 'child-review'
+        fallback = search(args)
+        self.assertTrue(fallback['isError'], fallback)
+        self.assertEqual(fallback['structuredContent']['reason'], 'shared-session-scope-requires-reconciliation')
+        self.assertEqual(fallback['structuredContent']['inventoryRead']['args'],
+                         ['inventory', '--cwd', str(self.work), '--skill-query', '接续', '--skill-query', 'unused description'])
+        del source['turn_id']
+        self.assertEqual(search(args)['structuredContent']['reason'], 'native-call-metadata-unavailable')
+        self.assertEqual(self.files(), before)
+        self.assertFalse(self.state.exists())
+
+    def test_readonly_skill_catalog_leaves_an_owned_execution_untouched(self):
+        contract = self.execution_contract()
+        _, responses, send, execute = self.start_execution_wire()
+        operation_id = self.execution_intake(execute, contract)
+        # Changing a protected input would stop the execution if this lookup
+        # passed through the ordinary execution observer.
+        (self.work/'drain.json').write_text('changed quiescence evidence', encoding='utf-8')
+        before = self.files()
+        self.catalog_workspace(send, responses)
+        request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog',
+            'arguments': {'cwd': str(self.work), 'skillQuery': 'review'}})
+        response = responses.get(timeout=5)
+        self.assertEqual(response['id'], request_id, response)
+        self.assertFalse(response['result']['isError'], response)
+        self.assertEqual(self.files(), before)
+        execute('inspect', operationId=operation_id)
+        self.execution_at_phase(execute, operation_id, 'cancelled-held')
+        self.assertNotEqual(self.files(), before)
+
+    def test_readonly_skill_catalog_distinguishes_failed_native_list_from_zero_matches(self):
+        fixture, _ = self.execution_skill(catalog_mode='foreign-cwd')
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        self.catalog_workspace(send, responses)
+        request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog',
+            'arguments': {'cwd': str(self.work), 'skillQuery': 'sample'}})
+        response = responses.get(timeout=5)
+        self.assertEqual(response['id'], request_id, response)
+        self.assertTrue(response['result']['isError'], response)
+        value = response['result']['structuredContent']
+        self.assertEqual((value['state'], value['reason']), ('unavailable', 'NATIVE_QUERY_FAILED'))
+        self.assertNotIn('totalMatches', value)
+        self.assertTrue(value['process']['closeObserved'])
+        self.assertFalse(self.state.exists())
+
     def test_shared_session_inventory_reuses_the_callers_own_metadata_executor(self):
         contract = self.execution_contract()
         fixture, request = self.execution_skill()
@@ -7207,6 +7405,11 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual([tool['name'] for tool in rows[2]['result']['tools'][:3]],
                          ['inspect_task_state', 'read_task_input', 'manage_task_state'])
         self.assertEqual(rows[2]['result']['tools'][3]['name'], 'coordinate_task_execution')
+        catalog = rows[2]['result']['tools'][4]
+        self.assertEqual(catalog['name'], 'search_skill_catalog')
+        self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
+                                                 'idempotentHint': True, 'openWorldHint': False})
+        self.assertEqual(catalog['inputSchema']['required'], ['cwd', 'skillQuery'])
         self.assertFalse(rows[2]['result']['tools'][1]['annotations']['readOnlyHint'])
         self.assertTrue(rows[2]['result']['tools'][1]['annotations']['destructiveHint'])
         self.assertFalse(rows[2]['result']['tools'][2]['annotations']['readOnlyHint'])

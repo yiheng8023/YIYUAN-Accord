@@ -133,14 +133,21 @@ async function launcherVersion(launch, cwd, signal) {
   return output.trim();
 }
 const string = {type: 'string', minLength: 1, maxLength: 4096};
+const skillQuery = {anyOf: [{...string, maxLength: 160},
+  {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
+  description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
+const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
+  description: 'Read enabled installed Skill metadata for the root workspace observed by the current native PreToolUse Hook, including candidates omitted from the initial catalog. Supply the absolute workspace cwd and task terms in skillQuery. Review the selected source and policy before use. Without verified workspace scope, use an available host catalog or your own permitted metadata executor. This tool does not prepare a Skill or control a task.',
+  annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  inputSchema: {type: 'object', additionalProperties: false,
+    properties: {cwd: string, skillQuery}, required: ['cwd', 'skillQuery']},
+});
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'Discover Skills or coordinate a bounded native target. Inventory allows 10s plus three 5s cleanup windows. Review the Skill and its policy before dispatch. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. Read-only intake can return only source-current. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
+  description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. Read-only intake can return only source-current. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
-    skillQuery: {anyOf: [{...string, maxLength: 160},
-      {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
-      description: 'Inventory: use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'},
+    skillQuery,
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
@@ -725,6 +732,50 @@ function createNativeTaskExecution(options) {
     const slot = requestOperations.get(requestId);
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
+  function inventoryFallback(args, source, phrases) {
+    if (!source || source.threadId === source.sessionTreeId) return null;
+    // The native call does not attest the descendant's permitted cwd. Its host executor owns that boundary.
+    return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable',
+      reason: 'shared-session-scope-requires-reconciliation',
+      inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
+        args: ['inventory', '--cwd', args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase])]},
+      claimLimit: 'Run this metadata query with Node through the current task executor in its authorized workspace and within its permissions. If unavailable, keep inventory unknown.'}};
+  }
+  async function queryCapabilities(args, prepareSkill = false) {
+    if (capabilitiesPending.size >= 2) fail('capability-query-busy');
+    // Keep the helper's measured default query/cleanup windows. A host's
+    // tool timeout is configured separately; never shorten healthy cleanup.
+    const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
+    if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
+    const pending = prepareSkill ? capability.prepare(args.skillRequest, query) : capability.inventory(query);
+    capabilitiesPending.add(pending);
+    try { return await pending; } finally { capabilitiesPending.delete(pending); }
+  }
+  async function searchCatalog(params, nativeWorkspace) {
+    try {
+      if (closing) fail('execution-transport-closing');
+      const args = params.arguments;
+      if (!args || typeof args !== 'object' || Array.isArray(args) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
+          !Object.hasOwn(args, 'skillQuery') || Object.keys(args).some(key => !['cwd', 'skillQuery'].includes(key))) {
+        fail('explicit-workspace-and-skill-query-required');
+      }
+      if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(args.cwd)) fail('local-workspace-required');
+      const phrases = capabilities.queryPhrases(args.skillQuery);
+      const source = sourceOf(params);
+      const fallback = inventoryFallback(args, source, phrases);
+      if (fallback) return fallback;
+      rootSource(source);
+      if (!nativeWorkspace) fail('native-workspace-unavailable');
+      if (!samePath(args.cwd, nativeWorkspace)) fail('native-workspace-mismatch');
+      safeDirectory(args.cwd);
+      const value = await queryCapabilities(args);
+      return {isError: false, value};
+    } catch (error) {
+      return {isError: true, value: {schema: 'yiyuan-accord-capability-inventory/v1', state: 'unavailable',
+        reason: safeCode(error), ...(error.processState ? {process: error.processState} : {}),
+        claimLimit: 'The catalog is unknown. Use an available host catalog or permitted metadata executor, or proceed with the evidence available.'}};
+    }
+  }
   async function call(params, requestId = null) {
     let preparation = null;
     try {
@@ -736,26 +787,15 @@ function createNativeTaskExecution(options) {
         try { phrases = capabilities.queryPhrases(args.skillQuery); }
         catch (_) { fail('invalid-task-execution-request'); }
       }
-      if (source && source.threadId !== source.sessionTreeId && args.action === 'inventory') {
-        // The native call does not attest the descendant's permitted cwd. Its host executor owns that boundary.
-        return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable',
-          reason: 'shared-session-scope-requires-reconciliation',
-          inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
-            args: ['inventory', '--cwd', args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase])]},
-          claimLimit: 'Run this metadata query with Node through the current task executor in its authorized workspace and within its permissions. If unavailable, keep inventory unknown.'}};
+      if (args.action === 'inventory') {
+        const fallback = inventoryFallback(args, source, phrases);
+        if (fallback) return fallback;
       }
       rootSource(source);
       safeDirectory(args.cwd);
       observe(params);
       if (args.action === 'inventory' || args.action === 'prepare-skill') {
-        if (capabilitiesPending.size >= 2) fail('capability-query-busy');
-        // Keep the helper's measured default query/cleanup windows. A host's
-        // tool timeout is configured separately; never shorten healthy cleanup.
-        const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
-        if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
-        const pending = args.action === 'inventory' ? capability.inventory(query) : capability.prepare(args.skillRequest, query);
-        capabilitiesPending.add(pending);
-        let value; try { value = await pending; } finally { capabilitiesPending.delete(pending); }
+        const value = await queryCapabilities(args, args.action === 'prepare-skill');
         if (args.action === 'inventory' && value?.skillUse) value.skillUse.nativePreparation = {
           action: 'prepare-skill', requestField: 'skillRequest',
           when: 'For an authorized native dispatch, pass the original request, delegation and exact reviewed selection. Root prepare also accepts skillRequest with an active checkpoint and complete reconciled input.',
@@ -930,7 +970,7 @@ function createNativeTaskExecution(options) {
     await Promise.allSettled([...capabilitiesPending]);
     return [...results, ...recorderResults].map(row => row.status === 'fulfilled' ? row.value : {state: 'cleanup-unverified'});
   }
-  return Object.freeze({call, close, observe, cancelRequest});
+  return Object.freeze({call, close, observe, cancelRequest, searchCatalog});
 }
 function safeCode(error) { return /^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(error?.code || error?.message || '') ? error.code || error.message : 'task-execution-unavailable'; }
-module.exports = {TOOL, createNativeTaskExecution};
+module.exports = {TOOL, CATALOG_TOOL, createNativeTaskExecution};

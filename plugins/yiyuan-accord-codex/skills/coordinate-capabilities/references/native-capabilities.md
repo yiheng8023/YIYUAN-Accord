@@ -9,18 +9,24 @@ workflow fit, target control, execution, verification and resource closure.
 
 ## Discover and prepare
 
-When available, call `coordinate_task_execution` with the actual receipt `cwd`:
+Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`.
 
-- `action: "inventory"` obtains that workspace's native Skill metadata without
-  starting a model turn. Treat load errors as incomplete discovery. Inspect the
-  selected managed source, including its `SKILL.md` and policy, before dispatch.
-  When a trigger is abridged or the name is unfamiliar, supply `skillQuery`.
+- This tool obtains native Skill metadata without starting a model turn,
+  observing execution state or changing an in-progress operation. It checks the
+  current root turn's workspace against the native PreToolUse Hook. When the
+  scope is unavailable, use a permitted native catalog or metadata helper. On Windows,
+  supply an absolute local-drive workspace. Treat load errors as incomplete
+  discovery. Inspect the selected `SKILL.md` and policy before dispatch.
+  Generic tools can already be available. The model's initial list can omit
+  enabled workflows whose sources require explicit invocation. Looking up
+  candidate metadata leaves the choice of invocation for source and authority review.
   Choose one phrase or up to three alternatives from the task and likely catalog
-  vocabulary, including another language if useful. The CLI accepts alternatives
-  by repeating `--skill-query`. A single native list supplies up to eight enabled
-  matches. All words in a phrase must appear in an entry's native name or
+  vocabulary. Translate terms when the catalog uses another language. Repeat
+  `--skill-query` for CLI alternatives. A single native list supplies up to eight
+  enabled matches. All words in a phrase must appear in an entry's native name or
   descriptive text, including its display name and short descriptions.
-  Use `totalMatches` to refine broad queries.
+  Exact names lead the preview. The remaining places are shared across the
+  supplied phrases in native order. Use `totalMatches` to refine broad queries.
   If there are no matches but `enabledSkillCount` is positive, use one bounded
   lookup with other relevant words when the result could change the work.
   A zero enabled count with no load errors means this native list has no enabled
@@ -29,9 +35,11 @@ When available, call `coordinate_task_execution` with the actual receipt `cwd`:
   Matching MCP and CLI queries return `skillUse` for the current task. If the
   source cannot be read under existing permissions, use a permitted alternative
   or deliver what the available sources establish and state what remains to be
-  verified. A matching root MCP query also returns the conditional preparation
-  route for a necessary, already authorized dispatch.
-- `action: "prepare-skill"` takes `skillRequest` containing `originalRequest`,
+  verified. The legacy `coordinate_task_execution` action `inventory` still
+  supplies the conditional preparation route when available. Its permissions
+  are those of the mixed task-control tool.
+- For a necessary, already authorized dispatch, `coordinate_task_execution`
+  action `prepare-skill` takes `skillRequest` containing `originalRequest`,
   `delegation: {sourceRef, scope}` and `selection: {name, path,
   expectedSha256, expectedPolicySha256}`. Keep the exact native name, including
   the plugin prefix in `plugin:skill`, and the enabled native path;
@@ -59,8 +67,9 @@ request and the coordinator's selection. A user never needs to learn a Skill
 name or type a command for delegated work.
 
 The installed [helper](../../../runtime/codex-capabilities.cjs) provides the same
-bounded preparation when the MCP action is unavailable. Run its `--help`, then
-`inventory --cwd ABSOLUTE` or pipe the structured request to `prepare --cwd ABSOLUTE`.
+bounded lookup and preparation when the MCP route is unavailable. Run its
+`--help`, then `inventory --cwd ABSOLUTE` or pipe the structured request to
+`prepare --cwd ABSOLUTE`.
 For a shared-session subtask, an `inventoryRead` response supplies the installed
 helper path and argument list. Run that inventory once through the subtask's own
 permitted Node executor in its authorized workspace. If the host disallows it,
@@ -106,7 +115,11 @@ owned process closure. A formatted input, metadata receipt or target assertion i
 insufficient. Keep manager-owned files and policy unchanged.
 
 For a gap or plausible benefit, look for a suitable capability in an available
-host marketplace or on the public web. Check the candidate's source, fit,
+host marketplace or on the public web. Use the host's plugin search when offered.
+In Codex CLI, `codex plugin list --available --json` includes uninstalled
+marketplace entries; scope it to a known marketplace with `--marketplace NAME`
+when appropriate. Respect network limits and submit only public search terms.
+Check the candidate's source, fit,
 permissions and upkeep. Present anything needing a new installation decision
 to the user. Reuse a prior confirmation that covers the same effect and conditions.
 After installation check actual loading, task use and outcome. If a native
