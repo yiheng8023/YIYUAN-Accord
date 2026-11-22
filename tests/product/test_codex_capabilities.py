@@ -228,6 +228,23 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
                     self.assertEqual((code, result.get('error', {}).get('code')), (1, 'SKILL_INVOCATION_RESTRICTED'))
                     self.assertNotIn('nativeInput', result)
 
+    def test_native_delimiters_and_unrelated_sequence_metadata_preserve_author_choice(self):
+        for policy, allowed in (('disable-model-invocation: true', False),
+                                ('disable-model-invocation: false', True), ('', True)):
+            with self.subTest(policy=policy):
+                self.skill.write_text('  ---\t\nname: sample\ndescription: Review changes\n'
+                                      'tags:\n- review\n' + policy + '\n\t---  \nReview current work.\n',
+                                      encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                self.assertEqual(code, 0 if allowed else 1, result)
+                if not allowed:
+                    self.assertEqual(result['error']['code'], 'SKILL_INVOCATION_RESTRICTED')
+                    self.assertNotIn('nativeInput', result)
+        self.skill.write_text('---\nname: sample\ndescription: Review changes\ntags:\n- review\n---\n',
+                              encoding='utf-8')
+        code, result = self.call('prepare', self.request())
+        self.assertEqual(code, 0, result)
+
     def test_native_cwd_alias_uses_the_requested_canonical_inventory(self):
         alias = self.root / 'cwd-alias'
         if os.name == 'nt':
@@ -288,6 +305,17 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertFalse(result['cli']['available'])
         self.assertEqual(result['cli']['reason'], 'ambiguous-enabled-name')
         self.assertIsNone(result['cli']['stdin'])
+
+    def test_plugin_skill_uses_its_complete_native_name_and_author_policy(self):
+        request = self.request()
+        request['selection']['name'] = 'review-tools:sample'
+        peer = self.fixture(extra_skills=[{**request['selection'], 'scope': 'user', 'enabled': True}])
+        code, result = self.call('prepare', request, fixture=peer)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['nativeInput'][1], {'type': 'skill', **request['selection']})
+        self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\n', encoding='utf-8')
+        code, result = self.call('prepare', request, fixture=peer)
+        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_RESTRICTED'))
 
     def test_previously_reviewed_source_and_policy_drift_are_rejected(self):
         for field, expected in [('expectedSha256', '0' * 64), ('expectedPolicySha256', '1' * 64)]:

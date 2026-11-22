@@ -187,7 +187,7 @@ function requestInput(raw) {
   if (!object(raw) || Buffer.byteLength(JSON.stringify(raw), 'utf8') > MAX_INPUT ||
       !text(raw.originalRequest) || !object(raw.delegation) || !text(raw.delegation.sourceRef, 4096) ||
       !text(raw.delegation.scope, 8192) || !object(raw.selection) ||
-      !text(raw.selection.name, 128) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(raw.selection.name) ||
+      !text(raw.selection.name, 256) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9][a-zA-Z0-9_-]*)?$/.test(raw.selection.name) ||
       !text(raw.selection.path, 32768) || !path.isAbsolute(raw.selection.path)) fail('INVALID_INPUT', 'bounded original request, delegation source/scope and exact skill selection are required');
   if (Object.hasOwn(raw.selection, 'expectedSha256') &&
       (typeof raw.selection.expectedSha256 !== 'string' || !HASH.test(raw.selection.expectedSha256))) fail('INVALID_INPUT', 'expected source hash must be SHA-256');
@@ -218,21 +218,27 @@ function readSource(file, maximum, optional = false) {
   return {realPath, sha256: digest(bytes), body};
 }
 function sourceInvocationRestriction(skill) {
-  if (!/^\uFEFF?---[ \t]*(?:\r?\n|$)/.test(skill)) return 'unspecified';
-  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(skill);
-  if (!header) return 'unknown';
-  const lines = header[1].split(/\r?\n/).filter(line => !/^\s*(?:#.*)?$/.test(line));
-  if (!lines.length) return 'unspecified';
+  // Codex trims Unicode whitespace on the opening and closing lines.
+  const rows = skill.split('\n');
+  const delimiter = /^\p{White_Space}*---\p{White_Space}*$/u;
+  if (!delimiter.test(rows[0])) return 'unknown';
+  const end = rows.findIndex((line, index) => index > 0 && delimiter.test(line));
+  if (end < 0) return 'unknown';
+  const lines = rows.slice(1, end).map(line => line.replace(/\r$/, '')).filter(line => !/^\s*(?:#.*)?$/.test(line));
+  if (!lines.length) return 'unknown';
   const indent = /^ */.exec(lines[0])[0];
   let restriction = 'unspecified';
+  let sequenceValue = false;
   for (const line of lines) {
     if (!line.startsWith(indent)) return 'unknown';
     const field = line.slice(indent.length);
     if (field.startsWith(' ')) continue; // Nested value or literal block text.
+    if (sequenceValue && /^-(?:[ \t]|$)/.test(field)) continue;
     // Only ordinary block-mapping keys have an unambiguous identity here.
     // Complex keys, aliases and merges require the author's native entry.
     const entry = /^(?:([A-Za-z0-9_-]+)|"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)')[ \t]*:(?:[ \t]+(.*)|$)/.exec(field);
     if (!entry) return 'unknown';
+    sequenceValue = /^(?:#.*)?$/.test((entry[4] || '').trim());
     if ((entry[1] || entry[2] || entry[3]) !== 'disable-model-invocation') continue;
     const value = /^(true|false)(?:[ \t]+#.*)?$/i.exec((entry[4] || '').trim());
     if (restriction !== 'unspecified' || !value) return 'unknown';

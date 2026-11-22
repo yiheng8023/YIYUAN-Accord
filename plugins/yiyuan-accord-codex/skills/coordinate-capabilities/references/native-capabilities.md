@@ -21,7 +21,8 @@ When available, call `coordinate_task_execution` with the actual receipt `cwd`:
   broad queries. An empty result covers those terms in that inventory only.
 - `action: "prepare-skill"` takes `skillRequest` containing `originalRequest`,
   `delegation: {sourceRef, scope}` and `selection: {name, path,
-  expectedSha256, expectedPolicySha256}`. Use the exact enabled native path;
+  expectedSha256, expectedPolicySha256}`. Keep the exact native name, including
+  the plugin prefix in `plugin:skill`, and the enabled native path;
   the hashes bind the reviewed Skill and policy (`null` denotes absent policy).
   Preserve the actual request and delegation, rather than inventing a human
   request naming the Skill. A reference identifies evidence, not permission.

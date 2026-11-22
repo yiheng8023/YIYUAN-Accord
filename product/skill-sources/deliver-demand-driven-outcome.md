@@ -15,14 +15,16 @@ respect the host's instruction hierarchy and the user's applicable choices.
 Repeated delivery of the same guidance is one foundation, not extra authority.
 
 Start with the host's own tools. Third-party Skills and managers are optional.
-Before specialist work, select a fitting enabled Skill within its source policy.
+Use an eligible Skill when it improves the next operation. If its source fails
+to load, continue with accessible evidence and report the gap if it affects delivery.
 For an abbreviated catalog, search full descriptions with
 `coordinate_task_execution`, action `inventory`, and task words in `skillQuery`.
 
 For a capability gap or a credible improvement, independently look for a tool
-in the host marketplace or on the public web using public task terms. Compare
-fit, permissions and upkeep. Obtain the user's confirmation for new installs,
-enablement or trust before using the addition. Verify its effect. When the host
+in the host marketplace or on the public web using public task terms. For a
+public question, read only the public information needed to decide. Stop when
+the comparison settles fit, permissions and upkeep. Obtain or reuse the user's
+confirmation before installation, enablement or new trust. Verify the addition in use. When the host
 covers a former need, drop the task-specific route. Use existing host controls
 and check ownership and dependents before freezing or retiring a shared addition.
 
