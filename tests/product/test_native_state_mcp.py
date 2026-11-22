@@ -625,10 +625,13 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
                 'thread_id': 'current-thread', 'session_id': 'current-thread', 'turn_id': 'current-turn',
                 'model': 'observed-model', 'codex_version': 'observed-version'}}}
 
+    def run_node_json(self, arguments, request, *, env=None, cwd=None):
+        return subprocess.run([self.node, *arguments], input=json.dumps(request),
+            capture_output=True, encoding='utf-8', env=self.env if env is None else env, cwd=cwd, timeout=10)
+
     def helper(self, operation, *, session='current-thread', hook=None):
         body = {'session_id': session, 'cwd': str(self.work), **operation}
-        p = subprocess.run([self.node, str(CHECKPOINT), *(['--hook', hook] if hook else [])],
-            input=json.dumps(body), capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+        p = self.run_node_json([str(CHECKPOINT), *(['--hook', hook] if hook else [])], body)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)
 
@@ -639,8 +642,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         allowed = {'PATH', 'SYSTEMROOT', 'WINDIR', *config['mcpServers']['accord-state'].get('env_vars', [])}
         env = {key: value for key, value in self.env.items() if key.upper() in allowed}
         env.update(HOME=str(self.root), USERPROFILE=str(self.root))
-        p = subprocess.run([self.node, '-e', code, str(BRIDGE), operation], input=json.dumps(params or self.params),
-            capture_output=True, text=True, encoding='utf-8', env=env, timeout=10)
+        p = self.run_node_json(['-e', code, str(BRIDGE), operation], params or self.params, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)
 
@@ -786,8 +788,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         if paused:
             self.assertEqual(snapshot['checkpoint']['details'], 'omitted-bounded-result')
             self.assertFalse(snapshot['checkpoint']['canContinue'])
-        full = subprocess.run([self.node, fallback['helperPath']], input=json.dumps(fallback['request']),
-                              capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+        full = self.run_node_json([fallback['helperPath']], fallback['request'])
         self.assertEqual(full.returncode, 0, full.stderr)
         restored = json.loads(full.stdout)
         self.assertEqual(restored['epoch'], fallback['expected']['epoch'])
@@ -1698,11 +1699,10 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  process.stdout.write(JSON.stringify(output));
 })().catch(error=>{process.stderr.write(error.stack);process.exitCode=1;});
 """
-        result = subprocess.run([self.node, '-e', script], input=json.dumps({
+        result = self.run_node_json(['-e', script], {
             'runtime': str(BRIDGE.parent), 'storage': str(self.state), 'cwd': str(self.work),
             'transcript': str(transcript), 'meta': self.turn_metadata,
-            'contract': contract, 'mode': mode}), capture_output=True, text=True,
-            encoding='utf-8', env=self.env, timeout=10)
+            'contract': contract, 'mode': mode})
         self.assertEqual(result.returncode, 0, result.stderr)
         value = json.loads(result.stdout)
         self.assertEqual(value['nativeStarts'], 0)
@@ -1797,9 +1797,8 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             meta = self.turn_metadata
             host = {'threadId': meta['thread_id'], 'turnId': meta['turn_id'], 'model': meta['model'],
                     'hostVersion': meta['codex_version'], 'sourceRef': 'synthetic-native-call'}
-            process = subprocess.run([self.node, '-e', code, str(BRIDGE.with_name('codex-context.cjs'))],
-                input=json.dumps({'input': self.goal_receipt(), 'host': host}),
-                capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+            process = self.run_node_json(['-e', code, str(BRIDGE.with_name('codex-context.cjs'))],
+                {'input': self.goal_receipt(), 'host': host})
             self.assertEqual(process.returncode, 0, process.stderr)
             result = json.loads(process.stdout)
             self.assertEqual(result['state'], 'observed' if accepted else 'unknown', result)
@@ -2524,8 +2523,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                   "const v=JSON.parse(b);v.epoch='changed';b=Buffer.from(JSON.stringify(v));}return b;};"
                   "process.stdout.write(JSON.stringify(m.readTaskInput(JSON.parse(read(0,'utf8')))));" )
         before = self.files()
-        p = subprocess.run([self.node, '-e', script, str(BRIDGE), str(receipt)], input=json.dumps(params),
-                           capture_output=True, encoding='utf-8', env=self.env, timeout=10)
+        p = self.run_node_json(['-e', script, str(BRIDGE), str(receipt)], params)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)['value']['reason'], 'input-changed-during-read')
         self.assertEqual(self.files(), before)
@@ -3501,8 +3499,7 @@ process.stdout.write(JSON.stringify({response,changed}));
 """
                 request = dict(params=params, change=change, source=str(source),
                                receipt=str(receipt), transcript=str(transcript))
-                p = subprocess.run([self.node, '-e', script, str(BRIDGE)], input=json.dumps(request),
-                    text=True, encoding='utf-8', capture_output=True, env=self.env, timeout=10)
+                p = self.run_node_json(['-e', script, str(BRIDGE)], request)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 value = json.loads(p.stdout)
                 self.assertTrue(value['changed'])
@@ -3542,9 +3539,8 @@ fs.lstatSync=(file,...args)=>{
 const result=require(process.argv[1]).inspectNativeState(x.params);
 process.stdout.write(JSON.stringify({result,changed}));
 """
-        p = subprocess.run([self.node, '-e', script, str(BRIDGE)],
-            input=json.dumps(dict(params=self.params, transcript=str(transcript))),
-            capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+        p = self.run_node_json(['-e', script, str(BRIDGE)],
+            dict(params=self.params, transcript=str(transcript)))
         self.assertEqual(p.returncode, 0, p.stderr)
         value = json.loads(p.stdout)
         context = value['result']['value']['context']
@@ -4431,10 +4427,10 @@ const bound=x.reader?null:bridge.manageTaskState({...x.params,name:'manage_task_
 process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindMs:performance.now()-start-inspectMs,
   memory:process.memoryUsage(),maxRssKiB:process.resourceUsage().maxRSS,changed}));
 """
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE)], input=json.dumps({
+        request = {
             'params': params, 'transcript': str(transcript), 'receipt': str(receipt), 'anchor': anchor,
-            'stateLock': str(receipt).replace('.input.json', '.lock'), 'epoch': json.loads(original)['epoch']}),
-            capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+            'stateLock': str(receipt).replace('.input.json', '.lock'), 'epoch': json.loads(original)['epoch']}
+        run = self.run_node_json(['-e', script, str(BRIDGE)], request)
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         self.assertFalse(result['inspected']['isError'], result)
@@ -4461,11 +4457,8 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         budget_source = transcript.read_bytes()
         size = anchor + 32 * 1024 * 1024 - 64 * 1024 - 8192 - len(short_source)
         transcript.write_bytes(short_source + prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
-        measured = subprocess.run([self.node, '-e', script, str(BRIDGE)], input=json.dumps({
-            'params': params, 'transcript': str(transcript), 'receipt': str(receipt), 'anchor': anchor,
-            'stateLock': str(receipt).replace('.input.json', '.lock'), 'epoch': json.loads(original)['epoch'],
-            'reader': str(ROOT / 'runtime' / 'codex-context.cjs')}),
-            capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+        measured = self.run_node_json(['-e', script, str(BRIDGE)],
+            {**request, 'reader': str(ROOT / 'runtime' / 'codex-context.cjs')})
         self.assertEqual(measured.returncode, 0, measured.stderr)
         limited = json.loads(measured.stdout)
         self.assertTrue(limited['changed'], limited)
@@ -4616,8 +4609,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     payload = {'type': {'pause': 'event_msg', 'compact': 'compacted', 'unknown': 'unknown'}[kind],
                                'payload': {'type': 'turn_aborted'}}
                 request['append'] = json.dumps(payload) + '\n'
-                run = subprocess.run([self.node, '-e', script, str(BRIDGE)], input=json.dumps(request),
-                    capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+                run = self.run_node_json(['-e', script, str(BRIDGE)], request)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 result = json.loads(run.stdout)
                 self.assertTrue(result['changed'], result)
@@ -4909,9 +4901,8 @@ fs.readSync=(fd,...args)=>{
 const response=require(process.argv[1]).manageTaskState(x.params);
 process.stdout.write(JSON.stringify({response,changed}));
 """
-                result = subprocess.run([self.node, '-e', script, str(BRIDGE)],
-                    input=json.dumps(dict(params=params, receipt=str(receipt), transcript=str(transcript), change=change)),
-                    capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+                result = self.run_node_json(['-e', script, str(BRIDGE)],
+                    dict(params=params, receipt=str(receipt), transcript=str(transcript), change=change))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 value = json.loads(result.stdout)
                 self.assertTrue(value['changed'])
@@ -5207,8 +5198,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                         'currentHost': {'threadId': meta['session_id'], 'turnId': meta['turn_id'],
                             'model': meta['model'], 'hostVersion': meta['codex_version'],
                             'sourceRef': 'codex-mcp-call:native-call-1'}, 'session_id': meta['session_id'], 'cwd': str(self.work)}
-                    helper = subprocess.run([self.node, str(CHECKPOINT)], input=json.dumps(body),
-                        capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+                    helper = self.run_node_json([str(CHECKPOINT)], body)
                     self.assertNotEqual(helper.returncode, 0, helper.stdout)
                     self.assertIn('invalid-native-source-selection', helper.stderr)
                     self.assertEqual(self.files(), before)
@@ -5252,9 +5242,8 @@ Buffer.from=(value,encoding,...rest)=>{
 const response=require(process.argv[1])[x.operation==='source-read'?'readTaskInput':'manageTaskState'](x.params);
 process.stdout.write(JSON.stringify({response,changed}));
 """
-                result = subprocess.run([self.node, '-e', script, str(BRIDGE)],
-                    input=json.dumps(dict(params=params, transcript=str(transcript), operation=operation)),
-                    capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+                result = self.run_node_json(['-e', script, str(BRIDGE)],
+                    dict(params=params, transcript=str(transcript), operation=operation))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 value = json.loads(result.stdout)
                 self.assertTrue(value['changed'])
@@ -5529,10 +5518,9 @@ if(x.recheck&&x.unbound){const open=fs.openSync;let count=0;
   if(!changed&&typeof file==='string'&&path.resolve(file)===x.source){changed=true;fs.unlinkSync(x.transcript);}return value;};}
 process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.params)));
 """
-                    p = subprocess.run([f.node,'-e',script,str(BRIDGE)], input=json.dumps(dict(params=params,
-                        source=str(source),transcript=str(transcript),recheck=phase=='commit-recheck',
-                        unbound=action=='retire-unbound')),
-                        capture_output=True,text=True,encoding='utf-8',env=f.env,timeout=10)
+                    p = f.run_node_json(['-e', script, str(BRIDGE)], dict(params=params,
+                        source=str(source), transcript=str(transcript), recheck=phase == 'commit-recheck',
+                        unbound=action == 'retire-unbound'))
                     self.assertEqual(p.returncode,0,p.stderr)
                     response = json.loads(p.stdout)
                     self.assert_mcp_error(response, 'native-call-turn-conflict' if retry else 'native-input-evidence-unavailable')
@@ -5548,8 +5536,7 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
         body=dict(op='bind',session_id=meta['session_id'],cwd=str(self.work),epoch=status['epoch'],
             expectedRevision=0,nativeTurnId=meta['turn_id'],result='Retain objective',inputs=[],
             outputs=[{'path':'report.txt'}],nextAction='Continue safely',canContinue=True)
-        p=subprocess.run([self.node,str(CHECKPOINT)],input=json.dumps(body),capture_output=True,
-            text=True,encoding='utf-8',env=self.env,timeout=10)
+        p=self.run_node_json([str(CHECKPOINT)], body)
         self.assertEqual(p.returncode,1)
         self.assertIn('native-input-evidence-unavailable',p.stderr)
         lines=[json.loads(line) for line in p.stderr.splitlines() if line.startswith('{')]
@@ -5567,9 +5554,8 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
 """
         for metadata in ({'stage':'initial-validation','readerReason':'transcript-unavailable'},
                          {'stage':'PRIVATE_PATH','readerReason':'PRIVATE_INPUT','extra':'PRIVATE_EXCEPTION'}):
-            p=subprocess.run([self.node,'-e',script,str(BRIDGE),str(CHECKPOINT)],
-                input=json.dumps(dict(params=params,metadata=metadata)),capture_output=True,text=True,
-                encoding='utf-8',env=self.env,timeout=10)
+            p=self.run_node_json(['-e', script, str(BRIDGE), str(CHECKPOINT)],
+                dict(params=params, metadata=metadata))
             self.assertEqual(p.returncode,0,p.stderr)
             value=json.loads(p.stdout)['value']
             self.assertNotIn('nativeInputDiagnostic',value)
@@ -5587,8 +5573,7 @@ require(path.join(path.dirname(process.argv[1]),'codex-context.cjs')).inspectNat
 process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.params)));
 """
         for reason in ('PRIVATE_PATH/PRIVATE_INPUT', {'exception':'PRIVATE_EXCEPTION'}, None):
-            p=subprocess.run([self.node,'-e',script,str(BRIDGE)],input=json.dumps(dict(params=params,reason=reason)),
-                capture_output=True,text=True,encoding='utf-8',env=self.env,timeout=10)
+            p=self.run_node_json(['-e', script, str(BRIDGE)], dict(params=params, reason=reason))
             self.assertEqual(p.returncode,0,p.stderr)
             value=json.loads(p.stdout)['value']
             self.assertEqual(value['nativeInputDiagnostic'],
@@ -5609,8 +5594,7 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
         self.assertIn('read-native-input', json.loads(package_help)['operations'])
         self.assertEqual(help_output(root / 'runtime/task-checkpoint.cjs'), package_help)
         code="const fs=require('node:fs');process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(JSON.parse(fs.readFileSync(0,'utf8')))));"
-        p=subprocess.run([self.node,'-e',code,str(root/'runtime/native-state-mcp.cjs')],input=json.dumps(params),
-            capture_output=True,text=True,encoding='utf-8',env=self.env,timeout=10)
+        p=self.run_node_json(['-e', code, str(root/'runtime/native-state-mcp.cjs')], params)
         self.assertEqual(p.returncode,0,p.stderr)
         self.assertEqual(json.loads(p.stdout)['value']['nativeInputDiagnostic'],
             {'stage':'initial-validation','readerReason':'transcript-unavailable'})
@@ -5639,9 +5623,8 @@ const after=call();
 process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagnosticFunctions}));
 '''
         before_files = {p.name: p.read_bytes() for p in self.state.glob("*") if p.is_file()}
-        p = subprocess.run([self.node, '-e', script], input=json.dumps({
-            'cached': str(cached), 'retired': str(retired), 'params': self.params}),
-            capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
+        p = self.run_node_json(['-e', script],
+            {'cached': str(cached), 'retired': str(retired), 'params': self.params})
         self.assertEqual(p.returncode, 0, p.stderr)
         result = json.loads(p.stdout)
         first, after = result['before']['runtime'], result['after']['runtime']
@@ -5670,9 +5653,9 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             "fs.renameSync(process.argv[2],process.argv[3]);"
             "process.stdout.write(JSON.stringify(m.inspectNativeState(request)));"
         )
-        p = subprocess.run([self.node, '-e', script, str(cached / 'runtime/native-state-mcp.cjs'),
-            str(cached), str(retired)], input=json.dumps(self.params), text=True,
-            encoding='utf-8', capture_output=True, env=self.env, cwd=self.work, timeout=10)
+        p = self.run_node_json(
+            ['-e', script, str(cached / 'runtime/native-state-mcp.cjs'), str(cached), str(retired)],
+            self.params, cwd=self.work)
         self.assertEqual(p.returncode, 0, p.stderr)
         context = json.loads(p.stdout)['value']['context']
         self.assertEqual(context['state'], 'observed', context)
@@ -5697,9 +5680,8 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             "arguments:{session_id:'fixture'},_meta:{threadId:'fixture'}}});"
             "process.stdout.write(JSON.stringify({status,context:m.inspectNativeState(request),feedback}));"
         )
-        p = subprocess.run([self.node, '-e', script, str(cached / 'runtime/native-state-mcp.cjs')],
-            input=json.dumps(self.params), text=True, encoding='utf-8', capture_output=True,
-            env=self.env, cwd=self.work, timeout=10)
+        p = self.run_node_json(['-e', script, str(cached / 'runtime/native-state-mcp.cjs')],
+            self.params, cwd=self.work)
         self.assertEqual(p.returncode, 0, p.stderr)
         result = json.loads(p.stdout)
         self.assertEqual(result['status']['value']['checkpoint']['state'], 'observed')
@@ -5759,8 +5741,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
     def test_context_input_change_during_state_read_is_not_combined(self):
         self.params['arguments']['includeContext'] = True
         script = "const h=require(process.argv[1]);h.operate=x=>x.op==='status'?{epoch:'one'}:{state:'observed',epoch:'two'};const m=require(process.argv[2]);let s='';process.stdin.on('data',x=>s+=x);process.stdin.on('end',()=>process.stdout.write(JSON.stringify(m.inspectNativeState(JSON.parse(s)))));"
-        p = subprocess.run([self.node, '-e', script, str(CHECKPOINT), str(BRIDGE)],
-            input=json.dumps(self.params), capture_output=True, encoding='utf-8', env=self.env, timeout=10)
+        p = self.run_node_json(['-e', script, str(CHECKPOINT), str(BRIDGE)], self.params)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)['value']['context']['reason'], 'input-changed-between-state-and-context')
 
@@ -9000,9 +8981,8 @@ fs.readSync=(fd,...args)=>{const result=read(fd,...args);if(fds.has(fd)&&++reads
 const response=require(process.argv[1]).manageTaskState(x.params);
 process.stdout.write(JSON.stringify({response,changed}));
 """
-                p = subprocess.run([self.node,'-e',script,str(BRIDGE)], input=json.dumps({
-                    'params':params,'transcript':str(self.transcript),'late':late}), capture_output=True,
-                    text=True,encoding='utf-8',env=self.env,timeout=10)
+                p = self.run_node_json(['-e', script, str(BRIDGE)],
+                    {'params': params, 'transcript': str(self.transcript), 'late': late})
                 self.assertEqual(p.returncode,0,p.stderr); result=json.loads(p.stdout)
                 self.assertTrue(result['changed']); self.assertTrue(result['response']['isError'],result)
                 self.assertEqual(receipt.read_bytes(),original)
