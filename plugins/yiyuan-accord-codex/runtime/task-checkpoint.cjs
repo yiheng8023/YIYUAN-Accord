@@ -357,12 +357,26 @@ function readNativeContextSnapshot(request, where) {
   };
   const snapshot = read(), {input, state} = snapshot;
   const observation = observeStoredContext(input, request, Date.now(), state);
+  let capacityObservation;
+  if (observation.reason === 'native-input-recovery-range-exceeded') {
+    // The input basis is still unverified. A current-turn sample may inform
+    // recovery planning, but cannot stand in for this observation or assessment.
+    const execution = retryBinding(input, request);
+    const cursor = retainedOriginCursor(input, request, state);
+    const origin = inputBasis(input)?.source;
+    if (cursor && execution && origin && samePath(execution.transcriptPath, origin.transcriptPath)) {
+      const sample = nativeContextReader(execution, {now: Date.now(), maxAgeMs: request.maxAgeMs ?? 30000,
+        currentHost: request.currentHost, capacitySourceCursor: cursor});
+      capacityObservation = {...sample, scope: 'native-last-response-capacity-only', sourceReleaseAllowed: false};
+    }
+  }
   if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
   const remaining = observation.inputVerificationRemainingBytes;
   const atLimit = remaining === 0 || observation.reason === 'native-input-recovery-range-exceeded';
   const recoveryAdvice = atLimit ? 'Keep source recovery. Inspect with includeNativeInputs for a possible recentCapturedInput, then read its original receipt entry by epoch and index. Check other inputs, pauses, prior authority and pending effects through the owner host before dependent work.'
     : inputWindowPressure(observation) ? 'Another response or rebuild of the observed size would exhaust input verification. Preserve pauses and pending effects. Prepare a fresh carrier for authorized unfinished work and verify takeover before releasing the source.' : null;
-  return {...observation, epoch: input.epoch, sourceReleaseAllowed: false, ...(recoveryAdvice ? {recoveryAdvice} : {})};
+  return {...observation, epoch: input.epoch, sourceReleaseAllowed: false,
+    ...(capacityObservation ? {capacityObservation} : {}), ...(recoveryAdvice ? {recoveryAdvice} : {})};
 }
 
 function relativeName(name) {
@@ -1862,9 +1876,9 @@ const HELP = {
   },
   nativeContext: {
     read: {op: 'observe-context', session_id: 'native-session-id', cwd: 'absolute-workspace', maxAgeMs: 30000},
-    source: 'Only the native transcript binding retained from a root UserPromptSubmit event is read; request-supplied paths are ignored. Reads are bounded to that file and do not scan other task history. Missing, stale, changing or unbound metadata is unknown. recordedHostVersion is session metadata, not live identity. For current host conditions pass currentHost {threadId, turnId, model, hostVersion, sourceRef} from an actual native observation, or use MCP includeContext. A different turn requires proved capacity recovery, host-attributed App messages or explicitly source-reconciled human/Goal execution lineage from the original input basis within the same bounded snapshot used for counters. Typed Goal runtime context retains its source and caller review duty; it is not human permission or a Goal state/dispatch controller. These observations change no receipt or authority. Without currentHost conditions.hostVersion stays null; caller data is not authentication.',
-    assessment: 'Use assess-context with nativeContext=true, the same independently sourced currentHost and chosen maxAgeMs, current epoch/revision, observation.conditions and your inspected integrity/time/estimate claims. Provide estimates.contextTailUpperBoundTokens for unaccounted history after the latest response, plus nextWorkTokens/handoffTokens/recoveryTokens/safetyMarginTokens and sourceRef. The operation reads counters within that age limit and derives contextUpperBoundTokens from lastResponseTokens plus the tail estimate; normal response growth does not force an observe/assess retry loop. Changed model/turn/context generation still requires reassessment. Returned observationId/nativeSourceRef identify the facts actually used.',
-    limit: 'Native last usage is a recent response-boundary basis, cumulative usage is not occupancy, and neither proves inheritance integrity or authority. Existing pauses, input recovery, forecast and ownership checks remain; no automatic mode activation, dispatch or source release.'
+    source: 'Reads only the bound root UserPromptSubmit transcript. Missing, stale or changing evidence stays unknown. Use MCP includeContext or pass currentHost {threadId, turnId, model, hostVersion, sourceRef} from a native observation. Caller data cannot authenticate the host. recordedHostVersion describes the session. Without currentHost, conditions.hostVersion stays null. Cross-turn reads require proved capacity recovery, host App messages or source-reconciled human/Goal lineage from the original input basis in this snapshot. Goal context requires caller review. Reads preserve receipts and authority.',
+    assessment: 'Use assess-context with nativeContext=true, the verified currentHost, maxAgeMs, epoch/revision and observation.conditions. Supply time-bounded integrity evidence and estimates.contextTailUpperBoundTokens, nextWorkTokens, handoffTokens, recoveryTokens and safetyMarginTokens with sourceRef. The last response plus the tail estimate bounds context. Reassess when the turn, model or generation changes. observationId and nativeSourceRef identify the evidence used.',
+    limit: 'Last usage describes a response boundary. Cumulative usage is not occupancy. At the input read limit, use capacityObservation for recovery planning. pendingUsage awaits its window report. An earlier pair keeps its time and window. The outer result stays unknown and assess-context preserves recovery, pauses and ownership.'
   },
   status: {op: 'status', session_id: 'native-session-id', cwd: 'absolute-workspace'},
   retainedInputs: {

@@ -531,6 +531,11 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def reconcile_input(self, epoch, revision, cursor):
         return self.manage(action='reconcile-input', epoch=epoch, expectedRevision=revision, evidenceCursor=cursor)
 
+    def reconcile_initial_input(self):
+        pending = self.native_input_preview()
+        reply = self.reconcile_input(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])
+        self.assertFalse(reply['isError'], reply)
+
     def assert_mcp_error(self, reply, reason):
         self.assertTrue(reply['isError'], reply)
         self.assertEqual(reply['value']['reason'], reason, reply)
@@ -1706,18 +1711,20 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         self.assertIsNone(value['state']['revision'])
         return value
 
+    def response_usage_record(self, turn, total=1):
+        session = self.turn_metadata['thread_id']
+        counts = dict(input_tokens=total-1, cached_input_tokens=0, cache_write_input_tokens=0,
+                      output_tokens=1, reasoning_output_tokens=0, total_tokens=total)
+        return {'type': 'token_usage_record', 'payload': {
+            'thread_id': session, 'session_id': session, 'turn_id': turn, 'root_turn_id': turn,
+            'response_id': 'synthetic-response-' + str(total), 'usage': counts,
+            'turn_token_usage': dict(counts), 'thread_token_usage': dict(counts)}}
+
     def goal_record_fixture(self, kind):
         old = self.rows[2]['payload']['turn_id']
         session = self.turn_metadata['thread_id']
         if kind == 'token':
-            keys = ('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
-                    'output_tokens', 'reasoning_output_tokens', 'total_tokens')
-            counts = dict.fromkeys(keys, 1)
-            return {'type': 'token_usage_record', 'payload': {
-                'thread_id': session, 'turn_id': old, 'session_id': session, 'root_turn_id': old,
-                'response_id': 'synthetic-response', 'usage': counts,
-                'turn_token_usage': dict(counts), 'thread_token_usage': dict(counts),
-            }}
+            return self.response_usage_record(old)
         if kind == 'settings':
             return {'type': 'event_msg', 'payload': {
                 'type': 'thread_settings_applied', 'thread_id': session,
@@ -4050,9 +4057,7 @@ process.stdout.write(JSON.stringify({result,changed}));
     def test_retained_cursor_recovers_input_origin_beyond_anonymous_tail_budget(self):
         self.native_context()
         self.append_native_message(text='Preserve the original source order.', id='saved-steering')
-        pending = self.native_input_preview()
-        reconciled = self.reconcile_input(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])
-        self.assertFalse(reconciled['isError'], reconciled)
+        self.reconcile_initial_input()
         receipt = self.receipt_path()
         original = receipt.read_bytes()
         for _ in range(9):
@@ -4303,8 +4308,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
     def test_retained_cursor_recovery_rejects_untrusted_changed_or_out_of_budget_sources(self):
         self.native_context()
         self.append_native_message(id='saved-steering')
-        pending = self.native_input_preview()
-        self.assertFalse(self.reconcile_input(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])['isError'])
+        self.reconcile_initial_input()
         receipt = self.receipt_path()
         original = receipt.read_bytes()
         for _ in range(9):
@@ -4376,8 +4380,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             for _ in range(3): stream.write(prefix + b'x' * (1024 * 1024) + suffix)
             stream.write(b''.join(lines[1:]))
         self.append_native_message(id='source-before-long-tail')
-        pending = self.native_input_preview()
-        self.assertFalse(self.reconcile_input(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])['isError'])
+        self.reconcile_initial_input()
         receipt = self.receipt_path(); original = receipt.read_bytes()
         anchor = json.loads(original)['nativeInputReconciliation']['cursor']['anchorOffset']
         self.append_context_usage(4700)
@@ -4487,10 +4490,78 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
         self.assertEqual(self.inspect()['value']['contextAssessment']['reasons'], ['native-input-recovery-range-exceeded'])
 
+    def test_capacity_only_observation_preserves_out_of_range_input_gate(self):
+        self.native_context()
+        transcript = self.rollout_path()
+        meta = self.turn_metadata
+        self.append_native_message(id='retained-input-for-capacity-test')
+        self.reconcile_initial_input()
+        current = self.stored_status(meta['session_id'])
+        bound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=0,
+            result='Keep the bound task', inputs=[], outputs=[{'path': 'report.txt'}], nextAction='Continue',
+            canContinue=True)
+        self.assertFalse(bound['isError'], bound)
+        self.params['arguments']['includeContext'] = True
+        assessment = self.context_assessment(self.inspect()['value'])
+        context = self.read_rollout(transcript)[1]
+        with transcript.open('ab') as stream:
+            stream.write(b' ' * (33 * 1024 * 1024) + b'\n')
+        prefix_size = transcript.stat().st_size
+        stamp = context['timestamp']
+        turn, thread = meta['turn_id'], meta['thread_id']
+        typed = {'timestamp': stamp, **self.response_usage_record(turn, 9400)}
+        pending = {'timestamp': stamp, **self.response_usage_record(turn, 9600)}
+        wrong_root = {**typed, 'payload': {**typed['payload'], 'root_turn_id': 'unrelated-root'}}
+        sample = {'timestamp': stamp, 'type': 'event_msg', 'payload': {
+            'type': 'token_count', 'info': {'last_token_usage': typed['payload']['usage'], 'total_token_usage': {'total_tokens': 500000},
+                'model_context_window': 12000}}}
+        foreign_window = {**sample, 'payload': {**sample['payload'], 'turn_id': 'other-turn'}}
+        old = (datetime.fromisoformat(stamp) - timedelta(minutes=1)).isoformat()
+        old_pair = [{**row, 'timestamp': old} for row in (context, typed, sample)]
+        start = {'timestamp': stamp, 'type': 'event_msg', 'payload': {
+            'type': 'item_started', 'thread_id': thread, 'turn_id': turn,
+            'item': {'type': 'ContextCompaction', 'id': 'building'}}}
+        before = self.state_snapshot()
+        for records, reason in (
+            ([typed, context, sample], 'native-response-usage-unmatched'),
+            ([context, wrong_root, sample], 'native-response-usage-unmatched'),
+            ([context, typed, foreign_window], 'token-count-execution-mismatch'),
+            ([context, typed, sample, sample], 'native-response-usage-unmatched'),
+            ([context, pending], 'native-window-report-pending'),
+            ([*old_pair, pending], 'native-window-report-pending'),
+            ([context, typed, sample, pending], 'previous-paired-response'),
+            ([context, typed, sample, start], 'compaction-in-progress'),
+            ([context, typed, sample], 'native-last-response-boundary'),
+        ):
+            with transcript.open('r+b') as stream:
+                stream.truncate(prefix_size)
+            for row in records:
+                self.append_rollout(transcript, row)
+            observation = self.inspect()['value']['context']
+            self.assertEqual((observation['state'], observation['reason']),
+                ('unknown', 'native-input-recovery-range-exceeded'))
+            capacity = observation['capacityObservation']
+            self.assertEqual(capacity['reason'], reason, capacity)
+            if records[-1] is pending:
+                self.assertEqual(capacity['pendingUsage']['totalTokens'], 9600)
+                self.assertEqual(capacity['lastResponseTokens'], 9400 if reason == 'previous-paired-response' else None)
+            self.assertFalse(observation['sourceReleaseAllowed'])
+            self.assertFalse(capacity['sourceReleaseAllowed'])
+        self.assertEqual(capacity['state'], 'observed')
+        self.assertEqual((capacity['lastResponseTokens'], capacity['windowTokens']), (9400, 12000))
+        self.assertEqual(capacity['conditions']['turnId'], turn)
+        generation = capacity['conditions']['contextGeneration']
+        self.assertNotEqual(generation, assessment['contextGeneration'])
+        assessment['contextGeneration'] = generation
+        self.params['arguments']['contextAssessment'] = assessment
+        decision = self.inspect()['value']['contextAssessment']
+        self.assertEqual(decision['decision'], 'preserve-recovery')
+        self.assertEqual(decision['reasons'], ['native-input-recovery-range-exceeded'])
+        self.assertEqual(self.state_snapshot(), before)
+
     def test_retained_cursor_recovery_rechecks_read_derivation_and_commit_sources(self):
         transcript = self.replace_anchor_png(self.png_fixture())
-        pending = self.native_input_preview()
-        self.assertFalse(self.reconcile_input(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])['isError'])
+        self.reconcile_initial_input()
         receipt = self.receipt_path(); original = receipt.read_bytes()
         short_source = transcript.read_bytes()
         for _ in range(9): self.append_long_tail_and_repeated_context()
@@ -7859,16 +7930,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
 
     def test_goal_record_token_usage_keeps_native_execution(self):
         self.goal_auto_source()
-        old = self.rows[2]['payload']['turn_id']
-        session = self.turn_metadata['thread_id']
-        counts = dict.fromkeys(('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
-                               'output_tokens', 'reasoning_output_tokens', 'total_tokens'), 1)
-        record = {'type': 'token_usage_record', 'payload': {
-            'thread_id': session, 'turn_id': old, 'session_id': session, 'root_turn_id': old,
-            'response_id': 'synthetic-response', 'usage': counts,
-            'turn_token_usage': counts, 'thread_token_usage': counts,
-        }}
-        self.rows.insert(5, record)
+        self.rows.insert(5, self.goal_record_fixture('token'))
         self.goal_write_source()
         before = self.files()
         preview = self.goal_preview()

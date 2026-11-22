@@ -864,15 +864,19 @@ function continuationAssociation(rows, binding, host, promptHash, sourceRef, cap
 // Recognize recorded host data inside a same-execution origin or Goal proof.
 // These snapshots/output records do not grant permission, restore a turn, or
 // enter the global benign-append policy. Source bytes remain cursor-bound.
+function executionIdsMatch(payload, session, turn, root) {
+  return (!Object.hasOwn(payload, 'thread_id') || payload.thread_id === session) &&
+    (!Object.hasOwn(payload, 'session_id') || payload.session_id === session) &&
+    (!Object.hasOwn(payload, 'turn_id') || payload.turn_id === turn) &&
+    (!Object.hasOwn(payload, 'root_turn_id') || payload.root_turn_id === root);
+}
+
 function nativeExecutionRecord(line, binding, turn, root, model, attribution, human, anchor) {
   const p = line.payload;
   if (configurationUpdate(line)) return true;
   if (directoryDelta(line)) return true;
   if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
-  if (Object.hasOwn(p, 'thread_id') && p.thread_id !== binding.sessionId ||
-      Object.hasOwn(p, 'turn_id') && p.turn_id !== turn ||
-      Object.hasOwn(p, 'root_turn_id') && p.root_turn_id !== root ||
-      Object.hasOwn(p, 'session_id') && p.session_id !== binding.sessionId) return false;
+  if (!executionIdsMatch(p, binding.sessionId, turn, root)) return false;
   const object = value => value && typeof value === 'object' && !Array.isArray(value);
   const sameExecution = p.thread_id === binding.sessionId && p.turn_id === turn;
   if (line.type === 'token_usage_record') {
@@ -1751,6 +1755,7 @@ function toolRecoveryNotice(event, commandId) {
 
 function readNativeTranscript(binding, options = {}, snapshot = null) {
   const inputScan = options.inputScan;
+  const capacitySourceCursor = options.capacitySourceCursor;
   if (!binding || !['transcriptPath', 'sessionId', 'turnId', 'cwd'].every((key) => text(binding[key])) ||
       !inputScan && !options.toolFailure && !text(binding.model)) {
     return empty('binding-missing');
@@ -1772,6 +1777,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const liveHost = inputScan ? {host: null, reason: null} : retry ? currentHost({...execution, turnId: retryHost?.turnId,
     model: retryHost?.model}, {currentHost: retryHost}) : currentHost(execution, options);
   if (liveHost.reason) return empty(liveHost.reason);
+  if (capacitySourceCursor && !liveHost.host) return empty('current-host-binding-missing');
   if (retry && !/^[a-f0-9]{64}$/.test(options.retryInputSha256 || '')) return empty('capacity-retry-input-hash-missing');
 
   let sessionsRoot;
@@ -1838,17 +1844,20 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (failure !== true) return {recentToolFailure: false};
     }
     head ??= readSlice(fd, 0, Math.min(size, HEAD_BYTES));
-    if (retained) {
+    const sourceCursor = retained ?? capacitySourceCursor;
+    if (sourceCursor) {
       const first = completeLines(head, 0, false)[0];
-      if (typeof retained !== 'object' || Array.isArray(retained) ||
-          Object.keys(retained).sort().join(',') !== 'anchorOffset,endOffset,headSha256,prefixSha256,signalsSha256,sourceId' ||
-          !integer(retained.anchorOffset) || !integer(retained.endOffset) ||
-          retained.endOffset <= retained.anchorOffset || retained.endOffset > size ||
-          retained.sourceId !== `${before.dev}:${before.ino}` || !first ||
-          !['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(retained[key])) ||
-          retained.headSha256 !== crypto.createHash('sha256').update(first.bytes).digest('hex')) {
+      if (typeof sourceCursor !== 'object' || Array.isArray(sourceCursor) ||
+          Object.keys(sourceCursor).sort().join(',') !== 'anchorOffset,endOffset,headSha256,prefixSha256,signalsSha256,sourceId' ||
+          !integer(sourceCursor.anchorOffset) || !integer(sourceCursor.endOffset) ||
+          sourceCursor.endOffset <= sourceCursor.anchorOffset || sourceCursor.endOffset > size ||
+          sourceCursor.sourceId !== `${before.dev}:${before.ino}` || !first ||
+          !['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(sourceCursor[key])) ||
+          sourceCursor.headSha256 !== crypto.createHash('sha256').update(first.bytes).digest('hex')) {
         return empty('native-input-evidence-changed');
       }
+    }
+    if (retained) {
       longRecovery = inputScan?.recover && size - retained.anchorOffset > MAX_RETAINED_BYTES &&
         size - retained.anchorOffset <= MAX_LONG_BYTES && inputScan.expectedTurnId === binding.turnId &&
         currentHost(binding, {currentHost: inputScan.host}).host;
@@ -1928,13 +1937,13 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (!samePath(meta.cwd, binding.cwd)) return empty('session-cwd-mismatch');
   if (options.toolFailure) return finish({recentToolFailure: true});
-  if ((retry || inputScan) && !['cli', 'vscode', 'exec', 'appServer'].includes(meta.source)) return empty('capacity-retry-root-source-unproven');
   // v2 root rollouts can have a UUID suffix; children can be unsuffixed.
   // The shared session/tree ID must equal the bound thread, independently of
   // the filename suffix. Keep the native caller's thread/tree isolation and
   // all subsequent input/continuation checks. The retained cursor starts at
   // turn_context, so a preceding task_started need not remain in its window.
-  if (retry || inputScan) {
+  if (retry || inputScan || capacitySourceCursor) {
+    if (!['cli', 'vscode', 'exec', 'appServer'].includes(meta.source)) return empty('capacity-retry-root-source-unproven');
     if (match[5] && meta.multi_agent_version !== 'v2') return empty('capacity-retry-subagent-rollout');
     if (meta.multi_agent_version === 'v2' && (meta.session_id !== binding.sessionId ||
         meta.thread_source === 'subagent' || meta.parent_thread_id != null || meta.agent_path != null)) {
@@ -1988,12 +1997,14 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let currentCwd = null;
   let targetContext = null;
   let latestToken = null;
+  let typedCapacityUsage = null;
   let responseSpanBytes = 0;
   let pendingGeneration = null;
   let compaction = null;
   let lastCompactionId = null;
   let sawEarlierCompaction = false;
   const generationEvents = [];
+  const openCapacityCompactions = capacitySourceCursor ? new Set() : null;
 
   for (const [index, row] of tailRows.entries()) {
     const line = parseRow(row);
@@ -2012,19 +2023,31 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       currentModel = payload.model;
       currentCwd = payload.cwd;
       latestToken = null;
+      typedCapacityUsage = null;
       pendingGeneration = null;
       compaction = null;
       // This offset already identifies a new context. Older events may fall
       // outside a later bounded read and cannot describe this generation.
       generationEvents.length = 0;
-      if (currentTurn === binding.turnId) targetContext = {offset: row.offset, model: currentModel, cwd: currentCwd};
+      if (currentTurn === binding.turnId) targetContext = {offset: row.offset, model: currentModel,
+        cwd: currentCwd, root: Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn,
+        at: Date.parse(line.timestamp)};
       continue;
     }
+    const event = line.type === 'event_msg' ? line.payload : null;
+    const payloadType = event?.type;
+    const completed = completedCompaction(line, binding.sessionId, binding.turnId);
+    if (openCapacityCompactions && event?.turn_id === binding.turnId) {
+      if (payloadType === 'task_complete' || payloadType === 'turn_aborted') return empty('current-turn-not-observed-active');
+      if (event.thread_id === binding.sessionId && payloadType === 'item_started' &&
+          event.item?.type === 'ContextCompaction') {
+        if (!boundedText(event.item.id, 200)) return empty('invalid-compaction-start');
+        openCapacityCompactions.add(event.item.id);
+      }
+      if (completed) openCapacityCompactions.delete(event.item.id);
+    }
     if (currentTurn !== binding.turnId) continue;
-
-    const payloadType = line.type === 'event_msg' ? line.payload?.type : null;
     const responseType = line.type === 'response_item' ? line.payload?.type : null;
-    const completed = completedCompaction(line, binding.sessionId, currentTurn);
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
       const rebuiltAt = completed && latestToken && Date.parse(line.timestamp) <= now
@@ -2033,6 +2056,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         latestToken = null;
         pendingGeneration = 'compaction';
       }
+      typedCapacityUsage = null;
       compaction = null;
       if (completed) {
         const {id} = line.payload.item;
@@ -2051,6 +2075,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (payloadType === 'model_rerouted') {
       latestToken = null;
+      typedCapacityUsage = null;
       compaction = null;
       lastCompactionId = null;
       sawEarlierCompaction = false;
@@ -2059,7 +2084,25 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (text(line.payload?.to_model)) currentModel = line.payload.to_model;
       continue;
     }
+    if (capacitySourceCursor && line.type === 'token_usage_record') {
+      const root = targetContext?.root;
+      const at = Date.parse(line.timestamp);
+      typedCapacityUsage = boundedText(root, 200) && integer(at) && at >= targetContext.at && at <= now &&
+        (!latestToken || at >= latestToken.sampleAtMs) &&
+        nativeExecutionRecord(line, binding, binding.turnId, root)
+        ? {at, offset: row.offset, usage: line.payload.usage} : null;
+      if (!typedCapacityUsage) latestToken = null;
+      pendingGeneration = 'native-response-usage-unmatched';
+      continue;
+    }
     if (payloadType !== 'token_count') continue;
+    const responseUsage = typedCapacityUsage;
+    typedCapacityUsage = null;
+    if (!executionIdsMatch(event, binding.sessionId, currentTurn, targetContext?.root)) {
+      latestToken = null;
+      pendingGeneration = 'token-count-execution-mismatch';
+      continue;
+    }
     const info = line.payload?.info;
     if (!info) {
       latestToken = null;
@@ -2069,15 +2112,24 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const last = info.last_token_usage?.total_tokens;
     const cumulative = info.total_token_usage?.total_tokens;
     const window = info.model_context_window;
-    const observedAtMs = Date.parse(line.timestamp);
+    const sampleAtMs = Date.parse(line.timestamp);
     if (!integer(last) || !integer(cumulative) || !integer(window) || window === 0 ||
-        cumulative < last || last > window || !integer(observedAtMs)) {
+        cumulative < last || last > window || !integer(sampleAtMs)) {
       latestToken = null;
       pendingGeneration = 'invalid-token-count';
       continue;
     }
+    // A compacted Desktop sample can precede its completion marker. In the
+    // capacity-only path require a typed response after the context boundary.
+    if (capacitySourceCursor && (!responseUsage || responseUsage.at > sampleAtMs ||
+        canonical(responseUsage.usage) !== canonical(info.last_token_usage))) {
+      latestToken = null;
+      pendingGeneration = 'native-response-usage-unmatched';
+      continue;
+    }
     responseSpanBytes = latestToken ? row.offset - latestToken.offset : 0;
-    latestToken = {last, cumulative, window, observedAtMs, offset: row.offset,
+    latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
+      ...(responseUsage ? {typedUsageOffset: responseUsage.offset, sampleAtMs} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
     pendingGeneration = null;
   }
@@ -2088,9 +2140,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     return empty('turn-cwd-mismatch');
   }
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
+  if (openCapacityCompactions?.size) return empty('compaction-in-progress');
+  const pendingUsage = typedCapacityUsage && now - typedCapacityUsage.at < maxAgeMs
+    ? {totalTokens: typedCapacityUsage.usage.total_tokens, observedAtMs: typedCapacityUsage.at,
+      sourceRef: `${rolloutRef}#byte=${typedCapacityUsage.offset}`} : null;
+  if (pendingUsage && (!latestToken || now - latestToken.observedAtMs >= maxAgeMs)) {
+    return finish({...empty('native-window-report-pending'), pendingUsage});
+  }
   if (!latestToken) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),
     ...(compaction ? {compaction} : {})};
-  if (latestToken.observedAtMs > now) return empty('token-count-from-future');
+  if (capacitySourceCursor && (!integer(targetContext.at) || targetContext.at > latestToken.observedAtMs)) {
+    return empty('token-count-precedes-turn-context');
+  }
+  if (latestToken.observedAtMs > now || latestToken.sampleAtMs > now) return empty('token-count-from-future');
   const validUntilMs = latestToken.observedAtMs + maxAgeMs;
   if (!Number.isSafeInteger(validUntilMs) || validUntilMs <= now) {
     return {...empty('token-count-expired'), observedAtMs: latestToken.observedAtMs,
@@ -2115,12 +2177,15 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const observationId = sha({conditions, identity, latestToken, sourceRef,
     recordedHostVersion: meta.cli_version, hostSourceRef: liveHost.host?.sourceRef ?? null});
   return finish({
-    state: 'observed', reason: 'native-last-response-boundary', conditions,
-    lastResponseTokens: latestToken.last, lastResponseScope: 'last-native-response-boundary',
+    state: 'observed', reason: pendingUsage ? 'previous-paired-response' : 'native-last-response-boundary', conditions,
+    lastResponseTokens: latestToken.last,
+    lastResponseScope: pendingUsage ? 'paired-response-before-pending-window' : 'last-native-response-boundary',
+    ...(pendingUsage ? {pendingUsage} : {}),
     cumulativeTokens: latestToken.cumulative, cumulativeScope: 'session-cumulative-not-occupancy',
     windowTokens: latestToken.window, observedAtMs: latestToken.observedAtMs, validUntilMs,
     sampleAgeMs: now - latestToken.observedAtMs,
     observationId, sourceRef, recordedHostVersion: meta.cli_version,
+    ...(capacitySourceCursor ? {typedUsageSourceRef: `${rolloutRef}#byte=${latestToken.typedUsageOffset}`} : {}),
     ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length,
       responseSpanSourceBytes: Math.max(responseSpanBytes, tailOffset + tail.length - latestToken.offset)} : {}),
     ...(compaction ? {compaction} : {}),

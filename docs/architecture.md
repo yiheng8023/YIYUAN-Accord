@@ -1155,6 +1155,17 @@ or retirement is justified by this small sample alone.
 
 ### Context timing
 
+At the retained input read limit, `includeContext` can return a nested
+`capacityObservation` for the bound current execution. It comes from a bounded
+read of the same rollout identity. A typed usage record and its window report
+identify a response in the current context generation. When the window report
+has yet to arrive, `pendingUsage` retains the newer count and its source. A
+still-fresh earlier pair is labeled `previous-paired-response` and keeps its
+original observation time. The outer observation stays unknown. Use these
+observations to plan recovery. Input
+completeness, pause handling and the assessment's recovery decision still
+follow their existing evidence checks.
+
 Unknown capacity/efficiency signals require short work spans and early checkpoints;
 that fallback rule is not proof of historical prediction or an optimal margin.
 The helper's `assess-context` keeps `capacityFit` separate from its combined
