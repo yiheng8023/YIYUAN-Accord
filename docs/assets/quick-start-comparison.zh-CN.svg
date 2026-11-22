@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="356" viewBox="0 0 600 356" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">首用排障卡的两次实测</title>
+  <desc id="desc">两组都交付了可用卡片，人工补救均为 0 次。 耗时分别为 33.1 秒和 43.8 秒，宿主累计 token 分别为 174,296 和 182,445，包括缓存输入。</desc>
+  <rect x="1" y="1" width="598" height="354" rx="12" fill="#fbfaf7" stroke="#bebbb3"/>
+  <g font-family="system-ui, 'Microsoft YaHei', sans-serif" fill="#222923">
+    <text x="24" y="39" font-size="25" font-weight="700">首用排障卡的两次实测</text>
+    <text x="24" y="67" font-size="16">两组都交付了可用卡片，人工补救均为 0 次。</text>
+    <path d="M 24 84 H 576 M 24 203 H 576 M 24 315 H 576" stroke="#d5d5cc"/>
+    <text x="24" y="110" font-size="18" font-weight="700">交付耗时</text>
+    <text x="24" y="144" font-size="16">仅宿主</text>
+    <text x="24" y="178" font-size="16">启用 Accord</text>
+    <rect x="146" y="132" width="218.3544" height="13" fill="#737e79"/>
+    <rect x="146" y="166" width="289.179" height="13" fill="#1b665a"/>
+    <text x="568" y="145" text-anchor="end" font-size="18">33.1 秒</text>
+    <text x="568" y="179" text-anchor="end" font-size="18">43.8 秒</text>
+    <text x="24" y="230" font-size="18" font-weight="700">宿主累计 token</text>
+    <text x="572" y="230" text-anchor="end" font-size="14" fill="#46534b">含缓存输入</text>
+    <text x="24" y="264" font-size="16">仅宿主</text>
+    <text x="24" y="297" font-size="16">启用 Accord</text>
+    <rect x="146" y="252" width="287.5884" height="13" fill="#737e79"/>
+    <rect x="146" y="285" width="301.03425" height="13" fill="#1b665a"/>
+    <text x="568" y="265" text-anchor="end" font-size="18">174,296</text>
+    <text x="568" y="298" text-anchor="end" font-size="18">182,445</text>
+    <text x="24" y="340" font-size="15" fill="#46534b">Codex CLI 0.170.0 · Accord 3.3.17 · 每种配置各一次</text>
+  </g>
+</svg>

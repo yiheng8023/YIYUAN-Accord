@@ -105,8 +105,11 @@ read-only native-call route for needed signals. It may be unknown before the
 first usage event; preserve state and choose a smaller justified next step instead
 of polling unchanged evidence. Arguments cannot choose another thread or model.
 
-Choose supported compaction, same-task renewal or a fresh task by the needed effect;
-context-copying forks serve causal branches. Before history can be omitted, retain
+Choose supported compaction, same-task renewal or a fresh task by the needed effect.
+Use a host fork when an alternative inquiry needs the history at the point of
+divergence and the result justifies its cost. Keep the question and authority
+bounded, reconcile its actual conclusion in the parent and verify closure of any
+owned work. A copied history carries the original context cost. Before history can be omitted, retain
 the goal, authority and pauses, verified results with source references, observed
 or unknown effects and unfinished work. On recovery, reuse valid results, reconcile
 loss and inspect the next necessary source. Repeated reads or renewals without

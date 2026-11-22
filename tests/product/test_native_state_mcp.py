@@ -6389,10 +6389,19 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_execution_skill_uses_exact_typed_path_after_intake(self):
         contract = self.execution_contract()
         fixture, request = self.execution_skill()
+        skill = Path(request['selection']['path'])
+        skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the candidate only.\n',
+                         encoding='utf-8')
+        request['selection']['expectedSha256'] = hashlib.sha256(skill.read_bytes()).hexdigest()
+        review = {'disposition': 'delegated-explicit', 'sourceRef': 'current-bound-goal-and-source',
+                  'basis': 'The current task delegates a read-only review of the candidate.'}
+        request['selection']['invocationReview'] = review
         _, _, _, call = self.start_execution_wire(capability_cli=fixture)
         prepared = call('prepare-skill', skillRequest=request)
         self.assertFalse(prepared['isError'], prepared)
         self.assertFalse(prepared['structuredContent']['cli']['available'])
+        self.assertEqual(prepared['structuredContent']['origin']['invocationReview'], review)
+        self.assertEqual(prepared['structuredContent']['origin']['originalRequest'], 'Review the candidate')
         reply = call('prepare', **contract, skillRequest=request)
         self.assertFalse(reply['isError'], reply)
         operation_id = reply['structuredContent']['operationId']

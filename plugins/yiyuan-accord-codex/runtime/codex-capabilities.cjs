@@ -194,6 +194,12 @@ function requestInput(raw) {
   if (Object.hasOwn(raw.selection, 'expectedPolicySha256') &&
       (!Object.hasOwn(raw.selection, 'expectedSha256') || raw.selection.expectedPolicySha256 !== null &&
        (typeof raw.selection.expectedPolicySha256 !== 'string' || !HASH.test(raw.selection.expectedPolicySha256)))) fail('INVALID_INPUT', 'reviewed policy requires the reviewed skill hash and a SHA-256 or absent-policy null');
+  if (Object.hasOwn(raw.selection, 'invocationReview')) {
+    const review = raw.selection.invocationReview;
+    if (!object(review) || !['delegated-explicit', 'personal-action-required'].includes(review.disposition) ||
+        !text(review.sourceRef, 4096) || !text(review.basis, 2048) ||
+        !Object.hasOwn(raw.selection, 'expectedPolicySha256')) fail('INVALID_INPUT', 'bind the invocation review to both reviewed source hashes, its source and the delegated effect');
+  }
   return raw;
 }
 function readSource(file, maximum, optional = false) {
@@ -246,12 +252,40 @@ function sourceInvocationRestriction(skill) {
   }
   return restriction;
 }
+function implicitMatching(yaml) {
+  if (yaml == null) return 'unspecified';
+  const lines = yaml.split(/\r?\n/).filter(line => !/^\s*(?:#.*)?$/.test(line));
+  if (!lines.length) return 'unspecified';
+  const indent = /^ */.exec(lines[0])[0].length;
+  const mappingField = /^(?:([\w-]+)|"([\w-]+)"|'([\w-]+)')[ \t]*:(?:[ \t]+(.*)|$)/;
+  let inPolicy = false, seenPolicy = false, childIndent = null, value = 'unspecified';
+  for (const line of lines) {
+    const depth = /^ */.exec(line)[0].length, field = line.slice(depth);
+    if (depth < indent || field.startsWith('\t')) return 'unknown';
+    if (depth === indent) {
+      const root = mappingField.exec(field);
+      if (!root) return 'unknown';
+      inPolicy = (root[1] || root[2] || root[3]) === 'policy';
+      if (inPolicy) {
+        if (seenPolicy || !/^(?:#.*)?$/.test((root[4] || '').trim())) return 'unknown';
+        seenPolicy = true;
+      }
+    } else if (inPolicy) {
+      childIndent ??= depth;
+      if (depth < childIndent) return 'unknown';
+      if (depth !== childIndent) continue;
+      const child = mappingField.exec(field);
+      if (!child) return 'unknown';
+      if ((child[1] || child[2] || child[3]) !== 'allow_implicit_invocation') continue;
+      const flag = /^(true|false)(?:[ \t]+#.*)?$/.exec((child[4] || '').trim());
+      if (value !== 'unspecified' || !flag) return 'unknown';
+      value = flag[1] === 'true';
+    }
+  }
+  return value;
+}
 function invocationPolicy(skill, yaml) {
-  const sections = yaml == null ? [] : [...yaml.matchAll(/^policy:\s*\r?\n((?:[ \t]+[^\n]*(?:\n|$)|\r?\n)*)/gm)];
-  const implicit = sections.length === 1 ? [...sections[0][1].matchAll(/^[ \t]+allow_implicit_invocation:\s*(true|false)\s*$/gm)] : [];
-  const rootLines = yaml?.split(/\r?\n/).filter(line => /^[^\s#]/.test(line));
-  const interfaceOnly = rootLines?.length === 1 && /^interface:[ \t]*(?:#.*)?$/.test(rootLines[0]);
-  return {allowImplicitInvocation: implicit.length === 1 ? implicit[0][1] === 'true' : yaml == null || interfaceOnly ? 'unspecified' : 'unknown',
+  return {allowImplicitInvocation: implicitMatching(yaml),
     disableModelInvocation: sourceInvocationRestriction(skill),
     interpretation: 'Observed metadata only; false implicit matching is not a delegation prohibition. Review source-body restrictions separately.'};
 }
@@ -272,11 +306,16 @@ async function prepare(raw, options) {
     if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
         Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
     const policy = invocationPolicy(skill.body, yaml?.body ?? null);
-    if (policy.disableModelInvocation === true || policy.disableModelInvocation === 'unknown') {
-      fail('SKILL_INVOCATION_RESTRICTED', 'source restricts model invocation or its declaration is ambiguous; coordinator input was not prepared');
+    const review = expected.invocationReview;
+    if (policy.disableModelInvocation === 'unknown' || review?.disposition === 'personal-action-required') {
+      fail('SKILL_INVOCATION_RESTRICTED', 'the source declaration is ambiguous or the reviewed workflow requires personal action');
+    }
+    if (policy.disableModelInvocation === true && !review) {
+      fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the selected source and existing delegation for an explicit native invocation; bind both hashes and the effect, without asking the user to name the Skill');
     }
     const origin = {selection: 'coordinator-selected', originalRequest: request.originalRequest,
-      sourceRef: request.delegation.sourceRef, scope: request.delegation.scope};
+      sourceRef: request.delegation.sourceRef, scope: request.delegation.scope,
+      ...(review ? {invocationReview: {disposition: review.disposition, sourceRef: review.sourceRef, basis: review.basis}} : {})};
     const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
       policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
       policy};
@@ -307,7 +346,9 @@ async function readStdin(deadlineMs) {
 }
 async function main(args) {
   if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--skill-query "task words"] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
-    prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'}, selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null'}},
+    prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'},
+      selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null',
+        invocationReview: {disposition: 'delegated-explicit or personal-action-required', sourceRef: 'reviewed source and delegation', basis: 'effect covered by delegation or reserved for the person'}}},
     effects: 'One shell-free metadata process; no model turns, configuration changes, credential copying or existing-thread control.',
     timing: 'Prepare allows one input deadline before the query deadline, plus at most three cleanup windows. The caller must retain process ownership through this bound; forcible termination of this helper itself is outside its recovery guarantee.'};
   const op = args.shift(), options = {}, keys = {'--cwd': 'cwd', '--codex': 'codexPath', '--deadline-ms': 'deadlineMs', '--cleanup-ms': 'cleanupMs'};
@@ -322,7 +363,7 @@ async function main(args) {
 }
 if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
   process.stdout.write(JSON.stringify({status: 'failed', error: {code: typeof error.code === 'string' ? error.code : 'CAPABILITY_ERROR',
-    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
+    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, launcher};
+module.exports = {inventory, prepare, launcher, invocationPolicy};

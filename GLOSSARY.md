@@ -27,6 +27,14 @@ The host, Agent and surrounding capabilities selected for an authorized objectiv
 together with their responsibilities. Applicability depends on actual availability,
 quality, authority, total cost, privacy and exit conditions.
 
+**Capability discovery**
+
+Finding and comparing ways to perform a task when the choice could change the
+result. It may use the host's own inventory, a marketplace or a public source.
+Looking up a fact establishes that fact. Looking for a tool that supplies a
+missing capability can change how the work is done. Installation and connection
+require authority for those effects.
+
 **Responsibility continuity**:
 An accountable relationship among the goal, authority, effects, unknowns and
 unfinished duties through interruption, recovery or a change of responsible party.
@@ -62,6 +70,10 @@ the authority to publish are assessed separately.
 
 **能力组合（Capability composition）**：
 为受托目标选用的宿主、Agent 与外围能力及其责任关系。其适用性受实际可用性、质量、权限、总成本、隐私与退出条件共同限定。
+
+**能力发现（Capability discovery）**
+
+当选择有可能改变结果时，查找并比较完成任务的方法。可在宿主库存、市场或公开来源中查找。查询事实是为了回答问题，查找能补足缺口的工具是为了决定怎样完成工作。安装和连接分别需要覆盖其效果的授权。
 
 **责任连续性（Responsibility continuity）**：
 目标、授权、已发生效果、未知与未完义务在中断、恢复或承担者变化中保持可核对的责任关系。资料保存或转交回执不足以确认责任已被接管。

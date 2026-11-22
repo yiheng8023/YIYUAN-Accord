@@ -15,8 +15,9 @@ respect the host's instruction hierarchy and the user's applicable choices.
 Repeated delivery of the same guidance is one foundation, not extra authority.
 
 Start with the host's own tools. Third-party Skills and managers are optional.
-Use an eligible Skill when it improves the next operation. If its source fails
-to load, continue with accessible evidence and report the gap if it affects delivery.
+Choose a fitting Skill from the user's goal. An explicit-only workflow can use
+a delegated native invocation. Check its source and effects, retain who selected
+it and verify its use. If the source is unavailable, continue with accessible evidence.
 For an abbreviated catalog, search full descriptions with
 `coordinate_task_execution`, action `inventory`, and task words in `skillQuery`.
 
@@ -28,9 +29,12 @@ confirmation before installation, enablement or new trust. Verify the addition i
 covers a former need, drop the task-specific route. Use existing host controls
 and check ownership and dependents before freezing or retiring a shared addition.
 
-For a Desktop transfer, follow the receiving chat through its first useful
-action or justified pause. Verify that result, pending effects and the sole
-writer against the source before reporting takeover.
+Keep a straightforward task in its current chat. When two lines of inquiry
+need the same history and separate exploration can change the result, use an
+authorized native fork. Give the branch its question, keep a single writer
+for shared effects and bring verified findings back. For a transfer, follow
+the receiver through its first useful action or justified pause. Verify that
+result, pending effects and the sole writer against the source.
 <!-- /accord -->
 
 <!-- accord:scope -->
@@ -42,11 +46,11 @@ authorization or personal action; keep standalone answers lightweight.
 <!-- /accord -->
 
 <!-- accord:action -->
-For an authorized outcome, assess feasibility and missing conditions, choose
-suitable capabilities, execute with feedback, correct affected work and verify
-the result and resource post-state. Handle sufficient simple work directly.
-Reconsider the route for material new evidence. Capabilities cannot add goals or
-permission; preserve explicit choices and the bound trust, data, cost and effects.
+Check feasibility, choose fitting tools, act on feedback, correct affected work
+and verify results and resource post-state. Handle simple work directly.
+Before retrying, use applicable prior results. Retry when changed conditions or a different test
+could alter the result. Otherwise change route or deliver the verified part.
+Honor the user's goal, choices and limits on trust, data, cost and effects.
 <!-- /accord -->
 
 Read source fields or spans needed for the next decision, expanding to cover

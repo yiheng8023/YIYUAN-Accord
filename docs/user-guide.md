@@ -59,7 +59,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 初装只需宿主和 Accord。Matt Skills 等第三方技能包和 CC Switch 都可选。原生工具够用就直接完成。有具体缺口或更合适的方案时，助手应自行在宿主市场或公开网络查找工具，向你说明用途、权限和维护成本。新增安装、启用或信任需要你确认；同一条件下已确认的操作可直接接续。安装后按任务需要选用并核实结果。宿主后来补齐功能时，先验证能否接替，再停止使用多余的任务配置。冻结或卸载共享扩展前要核实归属、其他使用方和恢复办法。
 
-例如，维护项目时直接说明需要修复的现象。助手应在诊断、改写说明或审阅改动时自行选用适合的能力。遇到工具缺口或反复绕行时，应主动比较可用方案。交给下一聊天时，应沿用你已给的授权，核实接收方接对了哪项工作、哪些操作还要暂停。各项在开发版上的实测进度见[当前维护记录](operations/PLAN-v3.3.md#current-work)。
+例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。交给下一聊天时，应沿用你已给的授权，核实接收方接对了哪项工作、哪些操作还要暂停。[开发版维护记录](operations/PLAN-v3.3.md#current-work)
 
 Accord 的目标是让助手按实际任务研究可行性，发现宿主设置、选项、模型、权限、工具、项目和会话操作、记忆、自动化及扩展能力，协调需要的部分并验证结果。工具列表不是发现范围的全集，发现也不代表全部启用。已选模型、推理强度、限制和用户操作继续有效；不要求先重置环境，不因发现另一种配置便擅自改回默认。
 
@@ -200,7 +200,10 @@ Ask for a deliverable, a change under stated conditions, or continuation after c
 A fresh installation can use just the host and Accord. Third-party Skill packs such as Matt Skills and managers such as CC Switch are optional. When native tools suffice, the assistant can deliver directly. A gap or a credible improvement should prompt it to look for a tool in the host marketplace or on the public web and explain its purpose, permissions and upkeep. You confirm any new installation, enablement or trust. An existing confirmation can cover the same effect under the same conditions. The assistant should then use the addition when relevant and verify its result. When the host gains an equivalent feature, verify it first and release the redundant task setup. Freezing or removing a shared extension requires checking ownership, dependents and recovery.
 
 For project maintenance, describe the problem you want fixed. The assistant
-should choose suitable help as work moves from diagnosis to writing or review.
+should select suitable workflows, including ones usually started by name, as
+work moves from diagnosis to writing or review. If two investigations need the
+same history and separate checks can change the choice, it can use an authorized
+host fork and bring verified findings back. Simple work can stay in one chat.
 A missing capability or repeated workaround can justify checking alternatives.
 During a handoff it should use your existing authorization and verify which
 work the receiver took up and which actions remain on hold. The

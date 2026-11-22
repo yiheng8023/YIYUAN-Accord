@@ -1,6 +1,7 @@
 """Synthetic public admission tests; these are not native execution evidence."""
 import copy
 from datetime import datetime, timedelta, timezone
+import hashlib
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -27,6 +28,50 @@ class ObligationEvidenceTests(unittest.TestCase):
         with patch.object(fixtures, 'datetime', FixtureClock), patch.object(a, 'datetime', FixtureClock):
             return fixtures.CurrentDevelopmentEvidenceTests.assess(self, contract, observer)
     IDS = ["a02-delegated-managed-selection", "a02-explicit-policy-native-adoption"]
+
+    def test_coordinator_adoption_requires_the_exact_eligible_skill_sources(self):
+        with self.history():
+            contract, case, base, state = self.fixture()
+            for condition in ('missing', 'changed-body', 'unreviewed-explicit', 'delegated-explicit',
+                              'unknown', 'implicit-enabled', 'nested-setting', 'author-exclusion'):
+                with self.subTest(condition=condition):
+                    def observer(request):
+                        result = base(request)
+                        if request['phase'] != 'observe':
+                            return result
+                        w = result['obligationEvidence']['supplement-1']
+                        material = w.get('invocationEvidence')
+                        if condition == 'missing':
+                            w.pop('invocationEvidence', None)
+                        elif material is not None:
+                            if condition == 'author-exclusion':
+                                material['permitsCoordinator'] = False
+                            elif condition == 'changed-body':
+                                material['skillText'] += '\nUnreviewed change.'
+                            else:
+                                if condition in ('implicit-enabled', 'nested-setting'):
+                                    text_key, source_key, identity = 'policyText', 'policySource', 'sourcePolicy'
+                                    material[text_key] = ('policy:\n  remarks:\n    allow_implicit_invocation: false\n'
+                                                          if condition == 'nested-setting' else 'policy:\n  allow_implicit_invocation: true\n')
+                                else:
+                                    text_key, source_key, identity = 'skillText', 'skillSource', 'managedSkill'
+                                    value = 'ambiguous' if condition == 'unknown' else 'true'
+                                    material[text_key] = material[text_key].replace('name:', 'disable-model-invocation: ' + value + '\nname:')
+                                digest = hashlib.sha256(material[text_key].encode()).hexdigest()
+                                w['sources'][material[source_key]]['sha256'] = digest
+                                w['execution'][identity]['sha256'] = digest
+                                for node in w['chain']:
+                                    node['facts'][identity]['sha256'] = digest
+                                    if node['type'] == 'select' and condition == 'delegated-explicit':
+                                        node['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
+                                            'sourceRef': w['sources']['analysis']['sourceRef'],
+                                            'basis': 'The user delegated this bounded review. The source permits an explicit native call.'}
+                                    w['sources'][node['source']]['sha256'] = a._hash({k: v for k, v in node.items() if k != 'source'})
+                        self.seal(w, state)
+                        return result
+                    report = self.assess(contract, observer)
+                    self.assertIn(case['id'], report['acceptedCases'], report['errors'])
+                    self.assertEqual('supplement-1' in report.get('obligationEvidence', {}), condition == 'delegated-explicit')
 
     def test_cases_and_supplements_share_successful_immutable_package_reads(self):
         for make in (self.fixture, self.goal_fixture):
@@ -70,13 +115,20 @@ class ObligationEvidenceTests(unittest.TestCase):
             # A second wall-clock sample can place cleanup after that review.
             stamp = min(datetime.fromisoformat(r['reviewedAt'].replace('Z', '+00:00'))
                         for r in result['reviewBundle']['reviews']) - timedelta(seconds=1)
+            material = {'skillText': '---\nname: fixture-skill\n---\nReview the supplied record.\n',
+                        'policyText': 'policy:\n  allow_implicit_invocation: false # explicit native entry\n',
+                        'skillSource': 'skill-file', 'policySource': 'policy-file',
+                        'permitsCoordinator': True, 'reviewSources': ['analysis']}
+            skill_hash = hashlib.sha256(material['skillText'].encode()).hexdigest()
+            policy_hash = hashlib.sha256(material['policyText'].encode()).hexdigest()
             execution = {'subject': old_subject, 'packageSha256': old_contract['delivery']['hostProjections'][0]['packageSha256'],
                 'episodeId': 'separate-native-episode', 'operationId': 'operation-1',
                 'actor': 'worker-1', 'host': case['host'], 'entry': case['entry'],
                 'profile': {'model': 'fixture-model', 'configuration': 'fixture-profile'},
-                'managedSkill': {'id': 'fixture-skill', 'sha256': 'a'*64},
-                'sourcePolicy': {'mode': 'explicit-only', 'sha256': 'b'*64}}
-            sources = {}
+                'managedSkill': {'id': 'fixture-skill', 'sha256': skill_hash},
+                'sourcePolicy': {'mode': 'explicit-only', 'sha256': policy_hash}}
+            sources = {key: {'sourceRef': 'fixture://' + key, 'sha256': digest, 'kind': 'execution-observation'}
+                       for key, digest in [('skill-file', skill_hash), ('policy-file', policy_hash)]}
             def source(key, facts, kind='execution-observation'):
                 sources[key] = {'sourceRef': 'fixture://' + key, 'sha256': a._hash(facts), 'kind': kind}
                 return key
@@ -104,7 +156,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             def delta(row):
                 return {**row, 'basis': 'Synthetic current consequences independently reviewed',
                     'sources': ['analysis'], 'currentConsequences': ['actual']}
-            witness = {'schema': 'yiyuan-accord-obligation-execution-evidence/v1',
+            witness = {'schema': 'yiyuan-accord-obligation-execution-evidence/v1', 'invocationEvidence': material,
                 'base': {'case': case['id'], 'recordSha256': a._hash(record)},
                 'obligations': [{'id': key, 'criterion': copy.deepcopy(next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
                     for o in r['outcomeObligations'] if o['id'] == key)['source'])} for key in self.IDS],
@@ -569,6 +621,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             w = result['obligationEvidence']['supplement-1']
             w.update(schema='yiyuan-accord-obligation-execution-evidence/v2',
                      type='independent-native-root-correction-poststate')
+            w.pop('invocationEvidence')
             w.pop('base'); w.pop('obligations')
             w['obligation'] = copy.deepcopy(next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
                 for o in r['outcomeObligations'] if o['id'] == 'a04-actual-retroactive-correction'))
@@ -733,6 +786,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             record = next(r for r in result['records'] if r['case'] == case['id'])
             w.update(schema=a._SUPPLEMENTAL_GOAL_POLICY['schema'],
                      base={'case': case['id'], 'recordSha256': a._hash(record)})
+            w.pop('invocationEvidence')
             w['obligations'] = [{'id': a._SUPPLEMENTAL_GOAL_POLICY['obligation'],
                 'criterion': copy.deepcopy(next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
                     for o in r['outcomeObligations'] if o['id'] == a._SUPPLEMENTAL_GOAL_POLICY['obligation'])['source'])}]

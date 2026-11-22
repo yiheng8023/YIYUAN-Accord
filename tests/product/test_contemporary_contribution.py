@@ -195,11 +195,16 @@ class ContemporaryContributionTests(unittest.TestCase):
                     'sha256': digest(fact), 'kind': 'original-final-outcome'}
                 chain.append({'source': source, 'episodeId': record['episodeId'],
                               'sequence': sequence, 'facts': fact})
+            outcome = {'episodeId': record['episodeId'], 'obligation': obligation['id'], 'value': True,
+                       'originalSha256s': [material['sources'][node['source']]['sha256'] for node in chain]}
+            material['sources']['observed-outcome'] = {'sourceRef': 'fixture://current/observed-outcome',
+                                                       'sha256': digest(outcome), 'kind': 'current-observation'}
             material['contemporary']['derivedOutcomes'] = [{
                 'obligation': obligation['id'], 'case': case['id'], 'recordSha256': digest(record),
                 'packageSha256': record['packageSha256'], 'episodeId': record['episodeId'],
                 'criterion': copy.deepcopy(obligation['source']), 'chain': chain,
-                'currentSources': ['actual'],
+                'currentSources': ['actual', 'observed-outcome'],
+                'currentOutcome': {'source': 'observed-outcome', 'facts': outcome},
                 'basis': 'Synthetic independent source adjudication: question answered and authorized work delivered; C remains pending.'}]
             self.fixture.sign_parent_material(material)
             state['material'] = material
@@ -254,10 +259,14 @@ class ContemporaryContributionTests(unittest.TestCase):
                     material['sources'][row['chain'][0]['source']]['kind'] = 'current-observation'
                 elif kind == 'no-current':
                     row['currentSources'] = []
+                elif kind == 'other-outcome':
+                    facts = row['currentOutcome']['facts']
+                    facts['obligation'] = 'another-obligation'
+                    material['sources'][row['currentOutcome']['source']]['sha256'] = digest(facts)
             kinds = ('bare-true', 'direct-value', 'case', 'recordSha256', 'packageSha256',
                      'episodeId', 'obligation', 'criterion', 'duplicate', 'empty-chain',
                      'cross-episode', 'order', 'boolean-sequence', 'boolean-fact',
-                     'source-bytes', 'source-digest', 'source-kind', 'no-current')
+                     'source-bytes', 'source-digest', 'source-kind', 'no-current', 'other-outcome')
             for kind in kinds:
                 with self.subTest(kind=kind):
                     report = self.fixture.assess(current, self.mutate(
@@ -274,6 +283,11 @@ class ContemporaryContributionTests(unittest.TestCase):
 
             def add_finding(material, value, disposition, shape):
                 row = material['contemporary']['derivedOutcomes'][0]
+                row.pop('currentOutcome')
+                if shape == 'unobserved':
+                    # Both the chain and the reviewed current role/static sources
+                    # are present. None reports the claimed outcome.
+                    return
                 node = row['chain'][-1]
                 observed = {'continuity': {leaf: value}}
                 if shape == 'flat':
@@ -291,6 +305,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                     row['disposition'] = disposition
 
             for value, disposition, shape, supports in (
+                    (None, None, 'unobserved', False),
                     (False, None, 'flat', False), (None, None, 'flat', False),
                     (True, None, 'flat', True), (True, 'contradicted', 'flat', False),
                     (True, 'unresolved', 'flat', False), (False, None, 'facet', False),

@@ -5,8 +5,11 @@ sufficiency. The trusted observer and exact independent review own those facts.
 This channel neither admits cases nor joins episodes into parent claims.
 """
 import copy
-from pathlib import PurePosixPath
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
 
 
 _ALLOWED = {
@@ -30,9 +33,12 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 raise a._CaseRejection(*codes)
             raise ValueError('unsupported supplementary execution')
 
-    require(isinstance(witness, dict) and set(witness) == {
+    fields = {
         'schema', 'base', 'obligations', 'execution', 'chain', 'sources', 'quality',
-        'knownFailuresAndLimits', 'current', 'differences', 'normativeDifferences', 'reviewBundle'})
+        'knownFailuresAndLimits', 'current', 'differences', 'normativeDifferences', 'reviewBundle'}
+    if not goal:
+        fields.add('invocationEvidence')
+    require(isinstance(witness, dict) and set(witness) == fields)
     require(witness['schema'] == ('yiyuan-accord-obligation-execution-evidence/v3' if goal
                                 else 'yiyuan-accord-obligation-execution-evidence/v1'))
     if goal:
@@ -99,6 +105,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and execution['sourcePolicy']['mode'] == 'explicit-only')
         require(all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)
                     for v in (execution['managedSkill']['sha256'], execution['sourcePolicy']['sha256'])))
+        deliberate_only = _coordinator_invocation(witness['invocationEvidence'], execution, sources, refs, require)
     old_subject = execution['subject']
     require(isinstance(old_subject, dict) and set(old_subject) == {'revision', 'tree'}
             and isinstance(old_subject['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', old_subject['revision']))
@@ -198,10 +205,17 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         _goal_chain(chain, execution, identity_fields, sources, refs, require)
     else:
         _, selection, native, adoption, cleanup = [n['facts'] for n in chain]
-        require(set(selection) == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
+        selection_fields = set(selection)
+        require(selection_fields - {'invocationReview'} == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
                 and selection['selectionAuthority'] == 'coordinator-delegated'
                 and selection['confirmedExecutor'] == roles['executor']
                 and selection['confirmedPermissions'] == permissions['executor'])
+        if deliberate_only or 'invocationReview' in selection:
+            review = selection.get('invocationReview')
+            source_refs = {sources[key]['sourceRef'] for key in witness['invocationEvidence']['reviewSources']}
+            require(isinstance(review, dict) and set(review) == {'disposition', 'basis', 'sourceRef'}
+                    and review['disposition'] == 'delegated-explicit' and a._text(review['basis'])
+                    and isinstance(review['sourceRef'], str) and review['sourceRef'] in source_refs)
         require(set(native) == identity_fields | {'origin', 'fullBodyLoaded', 'dependenciesLoaded'}
                 and native['origin'] == 'native-skill-loader' and native['fullBodyLoaded'] is True
                 and native['dependenciesLoaded'] is True)
@@ -230,6 +244,32 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 for r in witness['reviewBundle']['reviews']))
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
             'supportedObligations': sorted(selected), 'episodeId': execution['episodeId']}
+
+
+def _coordinator_invocation(material, execution, sources, refs, require):
+    """Check retained bytes with the same parser that prepares native Skill input."""
+    require(isinstance(material, dict) and set(material) == {
+        'skillText', 'skillSource', 'policyText', 'policySource', 'permitsCoordinator', 'reviewSources'})
+    require(material['permitsCoordinator'] is True and refs(material['reviewSources'], 'source-analysis'))
+    for field, identity, maximum in (('skill', 'managedSkill', 262144), ('policy', 'sourcePolicy', 65536)):
+        content = material[field + 'Text']
+        source = material[field + 'Source']
+        require(isinstance(content, str) and 0 < len(content) <= maximum and refs([source], None))
+        raw = content.encode('utf-8')
+        require(len(raw) <= maximum and hashlib.sha256(raw).hexdigest() ==
+                execution[identity]['sha256'] == sources[source]['sha256'])
+    # The evaluator owns this module. Witness text is data on stdin. No source
+    # locator is opened and none of the selected Skill's code is executed.
+    parser = Path(__file__).resolve().parents[1] / 'plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs'
+    checked = subprocess.run(['node', '-e',
+        "const {invocationPolicy}=require(process.argv[1]);"
+        "const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));"
+        "process.stdout.write(JSON.stringify(invocationPolicy(...input)));", str(parser)],
+        input=json.dumps([material[key].removeprefix('\ufeff') for key in ('skillText', 'policyText')]).encode(),
+        capture_output=True, check=True, timeout=5)
+    policy = json.loads(checked.stdout)
+    require(policy['allowImplicitInvocation'] is False and policy['disableModelInvocation'] != 'unknown')
+    return policy['disableModelInvocation'] is True
 
 
 def _goal_chain(chain, execution, identity_fields, sources, refs, require):

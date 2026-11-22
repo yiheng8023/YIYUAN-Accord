@@ -197,14 +197,47 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual((result['skills'][0]['name'], len(result['skills']), result['totalMatches']),
                          ('review', 8, 10))
 
-    def test_coordinator_cannot_prepare_a_user_invoked_skill(self):
+    def test_coordinator_checks_a_deliberate_invocation_before_preparing_it(self):
         for value in ('true', 'true # the author reserves invocation', 'ambiguous'):
             with self.subTest(value=value):
                 self.skill.write_text(f'---\nname: sample\ndisable-model-invocation: {value}\n---\n',
                                       encoding='utf-8')
                 code, result = self.call('prepare', self.request())
-                self.assertEqual((code, result.get('error', {}).get('code')), (1, 'SKILL_INVOCATION_RESTRICTED'))
+                expected = 'SKILL_INVOCATION_RESTRICTED' if value == 'ambiguous' else 'SKILL_INVOCATION_REVIEW_REQUIRED'
+                self.assertEqual((code, result.get('error', {}).get('code')), (1, expected))
                 self.assertNotIn('nativeInput', result)
+
+    def test_delegated_native_input_keeps_the_original_unnamed_request_and_review(self):
+        self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the current change.\n',
+                              encoding='utf-8')
+        req = self.request()
+        review = {'disposition': 'delegated-explicit', 'basis': 'The requested code review covers the selected read-only method.',
+                  'sourceRef': 'fixture:reviewed-source-and-delegation'}
+        req['selection'].update(expectedSha256=hashlib.sha256(self.skill.read_bytes()).hexdigest(),
+                                expectedPolicySha256=hashlib.sha256(self.policy.read_bytes()).hexdigest(),
+                                invocationReview=review)
+        code, result = self.call('prepare', req)
+        self.assertEqual(code, 0, result)
+        self.assertNotIn('sample', req['originalRequest'])
+        self.assertEqual(result['origin']['selection'], 'coordinator-selected')
+        self.assertEqual(result['origin']['originalRequest'], req['originalRequest'])
+        self.assertEqual(result['origin']['invocationReview'], review)
+        self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
+        review['disposition'] = 'personal-action-required'
+        code, result = self.call('prepare', req)
+        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_RESTRICTED'))
+
+    def test_policy_reads_the_direct_native_setting_and_inline_comments(self):
+        for yaml, expected in (
+                ('policy:\n  notes:\n    allow_implicit_invocation: false\n', 'unspecified'),
+                ('policy: # native controls\n  allow_implicit_invocation: false # use the explicit path\n', False),
+                ('policy:\n  note: |\n    allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', True),
+                ('policy:\n  allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', 'unknown')):
+            with self.subTest(yaml=yaml):
+                self.policy.write_text(yaml, encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result['source']['policy']['allowImplicitInvocation'], expected)
 
     def test_interface_only_yaml_declares_no_invocation_override(self):
         self.policy.write_text('interface:\n  display_name: "Review"\n', encoding='utf-8')
@@ -225,7 +258,9 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
                 if allowed:
                     self.assertEqual(code, 0, result)
                 else:
-                    self.assertEqual((code, result.get('error', {}).get('code')), (1, 'SKILL_INVOCATION_RESTRICTED'))
+                    expected = ('SKILL_INVOCATION_REVIEW_REQUIRED' if frontmatter.startswith('  name: sample\n  "disable-model-invocation"')
+                                else 'SKILL_INVOCATION_RESTRICTED')
+                    self.assertEqual((code, result.get('error', {}).get('code')), (1, expected))
                     self.assertNotIn('nativeInput', result)
 
     def test_native_delimiters_and_unrelated_sequence_metadata_preserve_author_choice(self):
@@ -238,7 +273,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
                 code, result = self.call('prepare', self.request())
                 self.assertEqual(code, 0 if allowed else 1, result)
                 if not allowed:
-                    self.assertEqual(result['error']['code'], 'SKILL_INVOCATION_RESTRICTED')
+                    self.assertEqual(result['error']['code'], 'SKILL_INVOCATION_REVIEW_REQUIRED')
                     self.assertNotIn('nativeInput', result)
         self.skill.write_text('---\nname: sample\ndescription: Review changes\ntags:\n- review\n---\n',
                               encoding='utf-8')
@@ -315,7 +350,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', **request['selection']})
         self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\n', encoding='utf-8')
         code, result = self.call('prepare', request, fixture=peer)
-        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_RESTRICTED'))
+        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_REVIEW_REQUIRED'))
 
     def test_previously_reviewed_source_and_policy_drift_are_rejected(self):
         for field, expected in [('expectedSha256', '0' * 64), ('expectedPolicySha256', '1' * 64)]:

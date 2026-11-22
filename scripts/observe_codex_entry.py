@@ -1029,6 +1029,8 @@ def prepare(args, *, app_server_case=None, persistent_case=None, composition=Non
             _usage_caps(app_server_case["limits"]["usageCaps"])
     if persistent_case is not None:
         case_path, case_bytes, case = persistent_case
+        if "retiredReason" in case:
+            raise ValueError("persistent case retired: " + case["retiredReason"])
         turn_timeout, recovery_timeout = args.turn_timeout, args.recovery_timeout
         if (type(turn_timeout) is not int or type(recovery_timeout) is not int
                 or not 1 <= turn_timeout <= args.timeout <= 3600

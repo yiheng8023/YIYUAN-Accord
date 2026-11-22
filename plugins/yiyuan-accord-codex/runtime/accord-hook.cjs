@@ -40,9 +40,9 @@ process.stdin.on('end', () => {
       fail();
       return;
     }
-    const {entryGuidance, limitEntryContext} = require('./task-checkpoint.cjs');
+    const {entryGuidance} = require('./task-checkpoint.cjs');
     process.stdout.write(JSON.stringify({hookSpecificOutput: {
-      hookEventName: 'SubagentStart', additionalContext: limitEntryContext(entryGuidance() +
+      hookEventName: 'SubagentStart', additionalContext: entryGuidance(
         '\nAccord subagent entry: apply this foundation to your delegated task. The shared parent session id is not your task state or additional authority. Reconcile your own native inputs, permissions, pauses and writer responsibility; leave the parent checkpoint unchanged.'),
     }}));
     return;
@@ -101,7 +101,7 @@ process.stdin.on('end', () => {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'SessionStart',
-      additionalContext: require('./task-checkpoint.cjs').limitEntryContext(require('./task-checkpoint.cjs').entryGuidance() +
+      additionalContext: require('./task-checkpoint.cjs').entryGuidance(
         (event.source === 'fork' ? '\nAccord fork entry: inherited history is not restored task state, new authority or transferred writer ownership. Reconcile the current goal, native identity and prior effects before dependent actions; do not adopt or retire parent task evidence merely because history was copied.\n' : '') +
         (event.source === 'compact' ?
           '\nAccord compaction review: For unfinished work, compare the last verified progress with the next useful step. ' +

@@ -35,7 +35,7 @@ flowchart TD
     Q -. Decision received .-> A
 ```
 
-The host provides models, tools and execution. Accord helps the assistant keep track of what still applies when the request changes or work is interrupted. [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+The host provides models, tools and execution. Third-party Skills and their managers are optional. Even when a workflow usually requires a named command, Accord is designed to let the assistant choose it from your goal. You decide when installation or another effect needs new permission. If the request changes or work is interrupted, the assistant checks which requirements and results still apply. [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
 ## What problem it addresses
 
@@ -45,7 +45,9 @@ The host provides models, tools and execution. Accord helps the assistant keep t
 - **An interruption means explaining everything again.** Preserve goals, progress and unfinished work for recovery through supported host workflows.
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 
-In one comparison, both runs produced a usable quick-start card. The enabled run explained installation, enablement, trust and loading more clearly. It also took longer and had higher reported token usage. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+![One quick-start card per run. Host only took 33.1 seconds and 174,296 cumulative tokens. With Accord 3.3.17 it took 43.8 seconds and 182,445 tokens.](docs/assets/quick-start-comparison.en.svg)
+
+Both cards passed review. The Accord card put the checks for installation, enablement, trust and loading together. That run took longer and used more tokens. [Read the two results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 ## Get started
 

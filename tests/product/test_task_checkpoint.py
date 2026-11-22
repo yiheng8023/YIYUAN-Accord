@@ -666,11 +666,30 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                     self.assertLessEqual(len(context.encode()), 16000)
                     for name in ('coordinate-capabilities', 'maintain-task-continuity',
                                  'verify-and-close-outcome', 'manage-plugin-lifecycle'):
-                        self.assertIn(str(package / 'skills' / name / 'SKILL.md'), context)
+                        target = package / 'skills' / name / 'SKILL.md'
+                        if str(target) not in context:
+                            entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
+                            relative = f'../{name}/SKILL.md'
+                            self.assertIn('Resolve relative Skill links from the entry source file.', context)
+                            self.assertIn(str(entry), context)
+                            self.assertIn(f']({relative})', context)
+                            self.assertTrue((entry.parent / relative).samefile(target))
+                    if event == 'compact':
+                        self.assertIn('Accord compaction review:', context)
+                    if event == 'fork':
+                        self.assertIn('Accord fork entry:', context)
                 entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
                 base = json.loads(invoke('startup').stdout)['hookSpecificOutput']['additionalContext']
                 self.assertGreater(len(base.encode()), 12000, 'exercise the former failure boundary')
-                # The largest entry must still leave space for the maximal valid fork hints.
+                # Control the input size independently of the evolving production wording.
+                # Both link representations must be exercised at their exact boundaries.
+                header = entry.read_bytes().replace(b'\r\n', b'\n').split(b'\n---\n', 1)[0]
+                links = [f'[{name}](../{name}/SKILL.md)' for name in
+                         ('coordinate-capabilities', 'maintain-task-continuity',
+                          'verify-and-close-outcome', 'manage-plugin-lifecycle')]
+                entry.write_bytes(header + b'\n---\n\n' + '\n'.join(links).encode() + b'\n')
+                base = json.loads(invoke('startup').stdout)['hookSpecificOutput']['additionalContext']
+                self.assertNotIn('Resolve relative Skill links from the entry source file.', base)
                 entry.write_bytes(entry.read_bytes().rstrip(b'\r\n') + b'\n' +
                                   b'x' * (14000 - len(base.encode()) - 2) + b'!')
                 result = invoke('startup')

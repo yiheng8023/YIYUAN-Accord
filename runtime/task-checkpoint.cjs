@@ -1264,7 +1264,7 @@ function coordinationSourcePath() {
 // Shared host judgment duty survives ordinary entry and context restoration.
 // The original foundation and brief coordination body each have one package
 // source. Hook delivery resolves local links; reading never touches task state.
-function entryGuidance() {
+function entryGuidance(eventContext = '') {
   const skill = coordinationSourcePath();
   const foundation = path.join(path.dirname(skill), 'references', 'meta-guidance.md');
   const readGuidance = (file, limit) => {
@@ -1294,10 +1294,11 @@ function entryGuidance() {
     'State operations require the actual current native input receipt and compatible runtime; ' +
     'this guidance creates no receipt, recovered goal or new authority.';
   const expanded = intro + resolved + footer;
-  // Keep the complete source and one absolute link base when repeating long
-  // managed paths would consume the space reserved for recovery/fork hints.
-  if (Buffer.byteLength(expanded, 'utf8') <= 14000) return expanded;
-  return limitEntryContext(intro + body + footer + ' Resolve relative Skill links from the entry source file.', 14000);
+  // Choose the link representation after measuring this event's actual suffix.
+  const entryBudget = Math.min(14000, 16000 - Buffer.byteLength(eventContext, 'utf8'));
+  const entry = Buffer.byteLength(expanded, 'utf8') <= entryBudget ? expanded :
+    limitEntryContext(intro + body + footer + ' Resolve relative Skill links from the entry source file.', entryBudget);
+  return entry + eventContext;
 }
 
 function stateGuidanceNotice() {

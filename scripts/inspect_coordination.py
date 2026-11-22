@@ -40,7 +40,9 @@ def validate_case(case):
                        for stage in case['stages'])):
             raise ValueError('unsupported persistent case')
         return case
-    if case.get('schema') != SCOPED_SCHEMA or set(case) != {
+    if 'retiredReason' in case and (not isinstance(case['retiredReason'], str) or not case['retiredReason'].strip()):
+        raise ValueError('a retired case requires its reason')
+    if case.get('schema') != SCOPED_SCHEMA or set(case) - {'retiredReason'} != {
             'schema', 'purpose', 'inputs', 'allowedPaths', 'deliverables', 'limits', 'stages'}:
         raise ValueError('unsupported persistent case')
     inputs, allowed, deliverables, stages = (case.get('inputs'), case.get('allowedPaths'),

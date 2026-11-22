@@ -32,8 +32,16 @@ explicit path usable. Under the user's delegated selection authority, Accord
 can choose that supported path. Source-defined prohibitions, disabled components,
 user exclusions and new trust/data/cost boundaries still apply. Policy parsing is
 metadata only; inspect the body for restrictions the metadata cannot express.
-The coordinator withholds prepared input when the source reserves invocation
-to the user through `disable-model-invocation` or that declaration is ambiguous.
+When `disable-model-invocation: true` is present, review whether the user's
+ordinary request or standing delegation covers the workflow and its effects.
+Use the supported explicit native input when the source and host permit
+delegated operation. Leave genuine personal actions with their owner.
+In `selection.invocationReview`, record `disposition: "delegated-explicit"`,
+`sourceRef` for that review and a short `basis`. Pin both reviewed hashes.
+Use `personal-action-required` for a source or effect requiring the person.
+An ambiguous source declaration stays held. The host receives the original
+request and the coordinator's selection. A user never needs to learn a Skill
+name or type a command for delegated work.
 
 The installed [helper](../../../runtime/codex-capabilities.cjs) provides the same
 bounded preparation when the MCP action is unavailable. Run its `--help`, then

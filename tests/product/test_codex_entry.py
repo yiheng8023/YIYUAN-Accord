@@ -2931,6 +2931,24 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(receipt["usageObservation"]["source"]["ordinal"], 182)
             job.terminate.assert_called_once_with()
 
+    def test_retired_skill_observations_are_readable_but_cannot_start_new_work(self):
+        originals = {
+            "workflow-retro-v3.3.json": "6d3e6ffb93cefd4b7cb2071f265820d3b78c77b360cd1b7b0949b2918153dff2",
+            "explicit-retro-v3.3.json": "30c96a71cd34a25f74e97cb86ac288e4b861fba24461ac2e64f478b46ed3ffd3",
+        }
+        for name, digest in originals.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                path = SCRIPT.parents[1] / "product/cases" / name
+                _, _, case = entry.load_persistent_case(path)
+                retained = {key: value for key, value in case.items() if key != "retiredReason"}
+                canonical = json.dumps(retained, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+                self.assertEqual(hashlib.sha256(canonical.encode()).hexdigest(), digest)
+                with self.assertRaisesRegex(ValueError, "retired.*retro"):
+                    self.prepared_persistent(root, path)
+                self.assertFalse((root / "evidence").exists())
+                self.assertFalse((root / "work").exists())
+
     def test_persistent_case_rejects_workspace_escape_names(self):
         source = SCRIPT.parents[1] / "product/cases/coordination-v3.3.json"
         case = json.loads(source.read_text(encoding="utf-8"))

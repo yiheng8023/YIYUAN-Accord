@@ -35,7 +35,7 @@ flowchart TD
     Q -. 收到决定 .-> A
 ```
 
-宿主提供模型、工具和执行能力。需求有变化或工作中断时，Accord 帮助助手理清哪些要求和成果依然有效。 [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+宿主提供模型、工具和执行能力。第三方 Skill 和管理工具都是可选的。即使一个工作流通常要用命令点名，Accord 的设计目标也是让助手根据你的需求代为选用。安装扩展或执行超出已有授权的操作时，才需要你决定。需求有变化或工作中断时，助手要核对哪些要求和成果依然有效。[用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 
 ## 它要解决什么问题
 
@@ -45,7 +45,9 @@ flowchart TD
 - **中断后，要重新交代一遍。** 在宿主支持的流程中保留目标、进度和未完事项，为继续工作提供恢复依据。
 - **做了很多，却难以判断是否完成。** 按约定核对成果、实际影响和收尾情况，说明剩余问题。
 
-一次实际对照中，两组都交付了可用的首用卡。启用组把安装、启用、信任和加载区分得更清楚，耗时和宿主报告的 token 用量也更高。 [实际结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+![同一首用卡任务。仅用宿主耗时 33.1 秒、累计 174,296 token，启用 Accord 3.3.17 耗时 43.8 秒、累计 182,445 token。](docs/assets/quick-start-comparison.zh-CN.svg)
+
+两张卡都通过核对。启用 Accord 的卡把安装、启用、信任和加载四项检查放在了一起，这次交付的耗时和用量也更高。[查看两组结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 ## 开始使用
 

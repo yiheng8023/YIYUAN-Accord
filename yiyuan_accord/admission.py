@@ -1372,7 +1372,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
         rows = material["contemporary"]["derivedOutcomes"]
         require(isinstance(rows, list))
         for row in rows:
-            require(isinstance(row, dict) and set(row) - {"disposition"} == {
+            require(isinstance(row, dict) and set(row) - {"disposition", "currentOutcome"} == {
                 "obligation", "case", "recordSha256", "packageSha256", "episodeId",
                 "criterion", "chain", "currentSources", "basis"})
             key = row["obligation"]
@@ -1402,9 +1402,27 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 value = _source_outcome(node["facts"], obligation["pointer"], record["episodeId"])
                 if value is not _MISSING_OUTCOME:
                     observed = value
-            # An ordered source can record a failed attempt and a later resolution.
-            # A matching hash cannot turn an explicit false or unknown into success.
-            if disposition == "current-applicable" and (observed is _MISSING_OUTCOME or observed is True):
+            # A reviewed derivation may interpret historical facts in their native
+            # form. Bind that interpretation to this obligation and the exact
+            # ordered facts. A general configuration or static check cannot
+            # certify an outcome absent from the source.
+            current_value = _MISSING_OUTCOME
+            if "currentOutcome" in row:
+                current_outcome = row["currentOutcome"]
+                require(isinstance(current_outcome, dict) and set(current_outcome) == {"source", "facts"})
+                source, facts = current_outcome["source"], current_outcome["facts"]
+                require(source in row["currentSources"] and isinstance(facts, dict)
+                        and set(facts) == {"episodeId", "obligation", "originalSha256s", "value"}
+                        and facts["episodeId"] == record["episodeId"] and facts["obligation"] == key
+                        and facts["originalSha256s"] == [sources[node["source"]]["sha256"] for node in chain]
+                        and (facts["value"] is None or type(facts["value"]) is bool)
+                        and sources[source]["sha256"] == _hash(facts))
+                current_value = facts["value"]
+            # Neither an unbound summary nor a later interpretation supersedes
+            # an explicit false or unknown from this episode.
+            if (disposition == "current-applicable"
+                    and observed in (_MISSING_OUTCOME, True) and current_value in (_MISSING_OUTCOME, True)
+                    and (observed is True or current_value is True)):
                 derived_outcomes.add(key)
             else:
                 unsupported_outcomes.add(key)
