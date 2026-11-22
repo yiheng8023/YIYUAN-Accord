@@ -83,6 +83,10 @@ Verify actual execution and substitutions. Recheck after
 material changes or errors; names, versions and listings prove neither fitness
 nor execution. Do not fix a model ladder or infer missing access/cache/cost facts.
 
+For a hard token or spending ceiling, verify a host limit or a conservative
+upper bound for in-flight work and each new request. Include the stated usage
+categories. Receipts measure prior use. Choose a route that can honor the limit.
+
 Before creating a native subagent, choose its model and reasoning effort for
 that bound subtask, then supply the selected values through the actual dispatch
 interface's supported fields. Select the parent's values only when they fit this
