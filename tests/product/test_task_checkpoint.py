@@ -42,6 +42,10 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         (self.work / "keep.txt").write_bytes(b"user-owned input\n")
         self.event("UserPromptSubmit", prompt="Deliver both files from the source and preserve the input.")
 
+    def submit_with_preload(self, preload):
+        return subprocess.run([self.node, '--require', str(preload), str(RUNTIME), '--hook', 'UserPromptSubmit'],
+            input='{}', encoding='utf-8', capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+
     def workspace_failure_marker(self):
         key = str(self.work).lower() if os.name == 'nt' else str(self.work)
         return self.state / (hashlib.sha256(key.encode()).hexdigest() + '.workspace-input-failure.json')
@@ -1072,10 +1076,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         preload = self.root / 'failed-stdin.cjs'
         preload.write_text("process.nextTick(() => process.stdin.destroy(new Error('private-transport-detail')));",
                            encoding='utf-8')
-        result = subprocess.run([self.node, '--require', str(preload), str(RUNTIME),
-                                 '--hook', 'UserPromptSubmit'],
-            input='{}', text=True, encoding='utf-8', capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        result = self.submit_with_preload(preload)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
         self.assertTrue(self.status()['needsNativeReplay'])
@@ -1087,10 +1088,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.bind()
         preload = self.root / 'closed-stdin.cjs'
         preload.write_text("process.nextTick(() => process.stdin.destroy());", encoding='utf-8')
-        result = subprocess.run([self.node, '--require', str(preload), str(RUNTIME),
-                                 '--hook', 'UserPromptSubmit'],
-            input='{}', text=True, encoding='utf-8', capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        result = self.submit_with_preload(preload)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
         self.assertTrue(self.status()['needsNativeReplay'])
@@ -1123,10 +1121,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             "process.stdin.emit('error', new Error('private-transport-detail'));"
             f"process.stdin.emit('data', {json.dumps(event)});"
             "process.stdin.emit('end'); process.stdin.destroy(); });", encoding='utf-8')
-        result = subprocess.run([self.node, '--require', str(preload), str(RUNTIME),
-                                 '--hook', 'UserPromptSubmit'],
-            input='{}', text=True, encoding='utf-8', capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        result = self.submit_with_preload(preload)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, '')
         self.assertEqual(result.stderr.count('native-input-read-failed'), 1)
@@ -2107,6 +2102,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         for history, expected in [
             ([('event_msg', {'type': 'task_started'}), world], 'observed'),
             ([('compacted', marker), world], 'unknown'), ([('compacted', {}), world], 'unknown'),
+            ([(None, {}), ('event_msg', {'type': 'task_started'}), world], 'observed'),
+            ([(None, {}), world], 'unknown'),
             ([start, ('response_item', {'type': 'message'}), world], 'unknown'),
             ([start, done, world], 'observed'),
             ([('event_msg', dict(start[1], turn_id='other')), world], 'observed'),

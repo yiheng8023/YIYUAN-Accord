@@ -434,7 +434,9 @@ function rebuiltSampleOffset(rows, endIndex, binding, completion, origin = 0) {
     if (i === 0) return 'prefix-missing';
     marker = previous();
   }
-  if (marker?.type !== 'compacted') return null;
+  if (marker?.type !== 'compacted') {
+    return rows[i].offset < origin && !text(marker?.type) ? 'prefix-missing' : null;
+  }
   const data = marker.payload;
   const receipt = data?.latest_token_usage_record;
   if (receipt?.thread_id !== binding.sessionId || receipt.turn_id !== binding.turnId ||
@@ -2037,7 +2039,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   for (const [index, row] of contextRows.entries()) {
     const beforeAnchor = index < beforeOrigin.length;
     const line = parseRow(row);
-    if (!line || (beforeAnchor && !text(line.type))) return empty('invalid-complete-tail-record');
+    if (!line) {
+      if (beforeAnchor) continue;
+      return empty('invalid-complete-tail-record');
+    }
     const event = line.type === 'event_msg' ? line.payload : null;
     const payloadType = event?.type;
     const completed = completedCompaction(line, binding.sessionId, binding.turnId);
