@@ -44,12 +44,17 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   native snapshot. A missing qualified source with a reviewed hash may receive
   up to two later reads inside the same request deadline. Continue by an
   available route if discovery adds no evidence.
-  Matching MCP and CLI queries return `skillUse` for the current task. If the
-  source cannot be read under existing permissions, use a permitted alternative
-  or deliver what the available sources establish and state what remains to be
-  verified. The legacy `coordinate_task_execution` action `inventory` still
-  supplies the conditional preparation route when available. Its permissions
-  are those of the mixed task-control tool.
+  Matching queries return `skillUse`. If a permitted reader cannot start, a
+  previously reviewed source can still be used in an already authorized native
+  turn. Pass the absolute `cwd` and the existing `skillRequest` to
+  `search_skill_catalog`, including `expectedSha256` and `expectedPolicySha256`
+  (null for an absent policy). The result supplies a typed `skillItem` and the
+  first selection record. Check the exact item is enabled in the destination,
+  then attach it to the original task as a native input on that turn. Check the
+  full source in the model request and its effect on the work. A tool receipt
+  can contain more text than the model receives. If the source, enabled state
+  or delegation is uncertain, use an available permitted method.
+
 - For a necessary, already authorized dispatch, `coordinate_task_execution`
   action `prepare-skill` takes `skillRequest` containing `originalRequest`,
   `delegation: {sourceRef, scope}` and `selection: {name, path,

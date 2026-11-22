@@ -463,7 +463,7 @@ async function inventory(options, selection = null) {
   if (!phrases) return result;
   if (projection.skills.length) {
     result.skillUse = {
-      currentTask: 'These are candidate descriptions. Review the selected source, policy and effects with your permitted tools. Use a permitted explicit route for an explicit-only workflow within delegated authority; leave personal actions to the user.',
+      currentTask: 'These are candidate descriptions. Review the selected source, policy and effects with your permitted tools. For an already reviewed workflow, search_skill_catalog can prepare its native Skill item with skillRequest and both pinned hashes. Keep personal actions with the user.',
       authorizedDelegation: 'For an authorized delegation, include a native skill item (reviewed name and path) with the task in spawn_agent.items when offered, or send_input.items for a new turn after the recipient finishes. Verify source delivery; an accepted message to a running agent can lose the Skill item.',
       unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
     };

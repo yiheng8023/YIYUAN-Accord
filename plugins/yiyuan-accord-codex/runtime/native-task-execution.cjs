@@ -136,12 +136,6 @@ const string = {type: 'string', minLength: 1, maxLength: 4096};
 const skillQuery = {anyOf: [{...string, maxLength: 160},
   {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
   description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
-const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
-  description: 'Read enabled installed Skill metadata for the root workspace observed by the current native PreToolUse Hook, including candidates omitted from the initial catalog. Supply the absolute workspace cwd and task terms in skillQuery. Review the selected source and policy before use. Without verified workspace scope, use an available host catalog or your own permitted metadata executor. This tool does not prepare a Skill or control a task.',
-  annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-  inputSchema: {type: 'object', additionalProperties: false,
-    properties: {cwd: string, skillQuery}, required: ['cwd', 'skillQuery']},
-});
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
   description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. Read-only intake can return only source-current. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
@@ -179,6 +173,14 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
           required: ['disposition', 'sourceRef', 'basis']}}, required: ['name', 'path']},
     }, required: ['originalRequest', 'delegation', 'selection']},
   }, required: ['action', 'cwd']},
+});
+
+const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
+  description: 'Read enabled Skill metadata for the current root workspace with skillQuery. For an already reviewed workflow, supply skillRequest instead, with both reviewed hashes. This prepares a typed Skill item for an authorized native turn. The destination host controls loading.',
+  annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'],
+    properties: {cwd: string, skillQuery, skillRequest: TOOL.inputSchema.properties.skillRequest},
+    oneOf: [{required: ['skillQuery']}, {required: ['skillRequest']}]},
 });
 
 function createNativeTaskExecution(options) {
@@ -757,23 +759,37 @@ function createNativeTaskExecution(options) {
       if (closing) fail('execution-transport-closing');
       const args = params.arguments;
       if (!args || typeof args !== 'object' || Array.isArray(args) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
-          !Object.hasOwn(args, 'skillQuery') || Object.keys(args).some(key => !['cwd', 'skillQuery'].includes(key))) {
+          Object.keys(args).length !== 2 || (!Object.hasOwn(args, 'skillQuery') && !Object.hasOwn(args, 'skillRequest'))) {
         fail('explicit-workspace-and-skill-query-required');
       }
       if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(args.cwd)) fail('local-workspace-required');
-      const phrases = capabilities.queryPhrases(args.skillQuery);
       const source = sourceOf(params);
-      const fallback = inventoryFallback(args, source, phrases, !nativeWorkspace);
-      if (fallback) return fallback;
+      const preparing = Object.hasOwn(args, 'skillRequest');
+      if (!preparing) {
+        const fallback = inventoryFallback(args, source, capabilities.queryPhrases(args.skillQuery), !nativeWorkspace);
+        if (fallback) return fallback;
+      }
       rootSource(source);
+      if (!nativeWorkspace) fail('native-workspace-unavailable');
       if (!samePath(args.cwd, nativeWorkspace)) fail('native-workspace-mismatch');
       safeDirectory(args.cwd);
-      const value = await queryCapabilities(args);
-      return {isError: false, value};
+      if (!preparing) return {isError: false, value: await queryCapabilities(args)};
+      const selection = args.skillRequest?.selection;
+      if (!selection || !Object.hasOwn(selection, 'expectedSha256') || !Object.hasOwn(selection, 'expectedPolicySha256')) {
+        fail('reviewed-skill-hashes-required');
+      }
+      const prepared = await queryCapabilities(args, true);
+      const {origin, source: reviewed, nativeInput, status, process: processState} = prepared;
+      return {isError: false, value: capabilities.boundResult({
+        schema: 'yiyuan-accord-reviewed-skill-item/v1', status, skillItem: nativeInput[1],
+        firstSelection: origin.firstSelection, originalMentionsSkill: origin.originalMentionsSkill,
+        sha256: reviewed.sha256, policySha256: reviewed.policySha256, process: processState,
+        nextStep: 'Check the target still enables this exact Skill and permits its effects. Send the item with the authorized task on its next native input. Verify the original in the receiving turn and its use in the work.',
+      })};
     } catch (error) {
       return {isError: true, value: {schema: 'yiyuan-accord-capability-inventory/v1', state: 'unavailable',
         reason: safeCode(error), ...(error.processState ? {process: error.processState} : {}),
-        claimLimit: 'The catalog is unknown. Use an available host catalog or permitted metadata executor, or proceed with the evidence available.'}};
+        claimLimit: 'The requested lookup or preparation is unverified. Use the available evidence and permitted host routes.'}};
     }
   }
   async function call(params, requestId = null) {

@@ -902,6 +902,32 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(response['id'], request_id, response)
         return response['result']
 
+    def test_readonly_catalog_prepares_a_pinned_native_item_without_delivering_source_or_starting_work(self):
+        fixture, request = self.execution_skill()
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        search = partial(self.search_catalog, send, responses)
+        args = {'cwd': str(self.work), 'skillRequest': request}
+        self.assertEqual(search(args)['structuredContent']['reason'], 'native-workspace-unavailable')
+        self.catalog_workspace(send, responses)
+        selection = request['selection']
+        selection['firstSelection'] = {'origin': 'coordinator', 'sourceRef': 'fixture:method-choice'}
+        reply = search(args)
+        self.assertFalse(reply['isError'], reply)
+        value = reply['structuredContent']
+        self.assertEqual(value['skillItem'], {k: selection[k] for k in ('name', 'path')} | {'type': 'skill'})
+        self.assertEqual(value['firstSelection'], selection['firstSelection'])
+        self.assertEqual((value['sha256'], value['policySha256']),
+                         (selection['expectedSha256'], selection['expectedPolicySha256']))
+        self.assertNotIn('originalRequest', json.dumps(value))
+        self.assertFalse(self.state.exists())
+        for change, reason in (({'skillQuery': 'sample'}, 'explicit-workspace-and-skill-query-required'),
+                               ({'cwd': str(self.root)}, 'native-workspace-mismatch')):
+            self.assertEqual(search({**args, **change})['structuredContent']['reason'], reason)
+        selection['expectedSha256'] = '0' * 64
+        self.assertEqual(search(args)['structuredContent']['reason'], 'SOURCE_CHANGED')
+        del selection['expectedPolicySha256']
+        self.assertEqual(search(args)['structuredContent']['reason'], 'reviewed-skill-hashes-required')
+
     def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
         fixture, _ = self.execution_skill()
         _, responses, send, legacy = self.start_execution_wire(capability_cli=fixture)

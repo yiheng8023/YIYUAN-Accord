@@ -554,8 +554,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def check_paused_world_state_change(self, change):
         self.native_context()
         preview = self.native_input_preview()
-        self.assertFalse(self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-            result='Paused', inputs=[], outputs=[{'path': 'report.txt'}], nextAction='Wait', canContinue=False)['isError'])
+        self.assertFalse(self.bind_output(preview['epoch'], result='Paused', next_action='Wait')['isError'])
         self.assertFalse(self.manage(action='pause', epoch=preview['epoch'], expectedRevision=1, reason='Pause')['isError'])
         transcript = self.rollout_path()
         row = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'world_state',
@@ -606,9 +605,8 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         return case
 
     def _resume_control_bind_contract(self, epoch, revision=0):
-        return self.manage(action='bind', epoch=epoch, expectedRevision=revision,
-            result='Continue the original bounded task', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Create report', canContinue=True)
+        return self.bind_output(epoch, result='Continue the original bounded task',
+            next_action='Create report', revision=revision, can_continue=True)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='accord-native-state-mcp-')
@@ -650,6 +648,10 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         params = {**self.params, 'name': 'read_task_input',
                   'arguments': {**self.params['arguments'], **arguments}}
         return self.inspect(params, operation='readTaskInput')
+
+    def bind_output(self, epoch, *, result, next_action, output='report.txt', revision=0, can_continue=False):
+        return self.manage(action='bind', epoch=epoch, expectedRevision=revision, result=result,
+                           inputs=[], outputs=[{'path': output}], nextAction=next_action, canContinue=can_continue)
 
     def manage(self, **arguments):
         params = {**self.params, 'name': 'manage_task_state',
@@ -1920,16 +1922,8 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         new = 'synthetic-goal-turn'
         self.goal_write_source()
         s = self.goal_preview()
-        r = self.manage(
-            action='bind',
-            epoch=s['epoch'],
-            expectedRevision=0,
-            result='Synthetic bound outcome',
-            inputs=[],
-            outputs=[{'path': 'result.txt'}],
-            nextAction='Review source',
-            canContinue=False,
-        )
+        r = self.bind_output(s['epoch'], result='Synthetic bound outcome',
+            next_action='Review source', output='result.txt')
         self.assertFalse(r['isError'], r)
         if paused:
             self.assertFalse(self.manage(
@@ -2498,9 +2492,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(self.files(), before)
         inspected = self.inspect()['value']['checkpoint']['snapshot']
         self.assertFalse(inspected['currentInputReconciled'])
-        rejected = self.manage(action='bind', epoch=observed['epoch'], expectedRevision=0,
-            result='Review local material.', inputs=[], outputs=[{'path': 'result.txt'}],
-            nextAction='Reconcile current input first.', canContinue=False)
+        rejected = self.bind_output(observed['epoch'], result='Review local material.',
+            next_action='Reconcile current input first.', output='result.txt')
         self.assertTrue(rejected['isError'])
         self.assertEqual(self.files(), before)
         self.assertEqual(self.helper({'hook_event_name': 'Stop'}, hook='Stop'), {})
@@ -2609,9 +2602,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
     def test_captured_multipart_input_requires_parts_and_pending_skill_reconciliation(self):
         self.native_context()
         before = self.native_input_preview()
-        self.assertFalse(self.manage(action='bind', epoch=before['epoch'], expectedRevision=0,
-            result='Keep pending report', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Hold', canContinue=False)['isError'])
+        self.assertFalse(self.bind_output(before['epoch'], result='Keep pending report',
+            next_action='Hold')['isError'])
         self.assertFalse(self.manage(action='pause', epoch=before['epoch'],
             expectedRevision=1, reason='User pause')['isError'])
         meta = self.turn_metadata
@@ -2705,9 +2697,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.automatic_capacity_retry('retry-two')
         retry = self.native_input_preview()
         self.assertTrue(retry['nativeInputEvidence']['latestNativeInputsComplete'])
-        reply = self.manage(action='bind', epoch=retry['epoch'], expectedRevision=retry['revision'],
-            result='Keep pending report', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Hold', canContinue=False)
+        reply = self.bind_output(retry['epoch'], result='Keep pending report', next_action='Hold',
+            revision=retry['revision'])
         self.assertFalse(reply['isError'], reply)
         self.assertEqual(reply['value']['observation']['mode'], 'paused')
 
@@ -3093,9 +3084,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row}) + '\n' for row in rows),
             encoding='utf-8')
         before = self.files()
-        result = self.manage(action='bind', epoch='unbound-tool-event', expectedRevision=0,
-            result='No invented human input', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Keep cold-start receipt gap explicit', canContinue=False)
+        result = self.bind_output('unbound-tool-event', result='No invented human input',
+            next_action='Keep cold-start receipt gap explicit')
         self.assert_mcp_error(result, 'native-user-input-receipt-missing')
         self.assertEqual(self.files(), before)
 
@@ -3436,9 +3426,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     write_fixture_json(receipt, value)
                 self.automatic_capacity_retry()
                 before = self.files()
-                rejected = self.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
-                    result='Retain original task', inputs=[], outputs=[{'path': 'report.txt'}],
-                    nextAction='Create report.txt', canContinue=True)
+                rejected = self.bind_output(status['epoch'], result='Retain original task',
+                    next_action='Create report.txt', can_continue=True)
                 self.assertEqual(rejected['value']['reason'], 'native-call-turn-conflict')
                 self.assertEqual(self.files(), before)
                 receipt.write_bytes(original_input)
@@ -3631,9 +3620,8 @@ process.stdout.write(JSON.stringify({result,changed}));
         preview = self.native_input_preview()
         self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'])
         self.assertEqual(self.files(), before)
-        result = self.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
-            result='Keep the authorized contract', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Create report', canContinue=True)
+        result = self.bind_output(status['epoch'], result='Keep the authorized contract',
+            next_action='Create report', can_continue=True)
         self.assertFalse(result['isError'], result)
 
     def test_native_origin_late_first_input_retains_control_and_pause_guards(self):
@@ -3744,9 +3732,8 @@ process.stdout.write(JSON.stringify({result,changed}));
                 self.assertEqual(saved['promptSha256'], original['promptSha256'])
                 self.assertEqual(saved['inputSource'], 'native-input-event')
                 self.automatic_capacity_retry('retry-after-initial-ambient')
-                bound = self.manage(action='bind', epoch=reconciled['value']['observation']['epoch'],
-                    expectedRevision=0, result='Preserve actual first user input', inputs=[],
-                    outputs=[{'path': 'report.txt'}], nextAction='Continue safely', canContinue=False)
+                bound = self.bind_output(reconciled['value']['observation']['epoch'],
+                    result='Preserve actual first user input', next_action='Continue safely')
                 self.assertFalse(bound['isError'], bound)
                 shutil.rmtree(self.state)
 
@@ -3883,9 +3870,9 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assertEqual(evidence['state'], 'observed', evidence)
                     self.assertTrue(evidence['latestNativeInputsComplete'])
                     self.automatic_capacity_retry('retry-after-usage')
-                    bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-                        result='Preserve the actual input across usage records', inputs=[],
-                        outputs=[{'path': 'report.txt'}], nextAction='Continue safely', canContinue=False)
+                    bound = self.bind_output(preview['epoch'],
+                        result='Preserve the actual input across usage records',
+                        next_action='Continue safely')
                     self.assertFalse(bound['isError'], bound)
                 else:
                     self.assertEqual(evidence['state'], 'unknown', evidence)
@@ -3989,9 +3976,9 @@ process.stdout.write(JSON.stringify({result,changed}));
                     rejected = self.reconcile_input(preview['epoch'], 0, evidence['cursor'])
                     self.assert_mcp_error(rejected, 'native-input-evidence-changed')
                     self.automatic_capacity_retry('retry-after-settings')
-                    bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-                        result='Preserve input across attributable settings', inputs=[],
-                        outputs=[{'path': 'report.txt'}], nextAction='Continue safely', canContinue=False)
+                    bound = self.bind_output(preview['epoch'],
+                        result='Preserve input across attributable settings',
+                        next_action='Continue safely')
                     self.assertFalse(bound['isError'], bound)
                 else:
                     self.assertEqual((evidence['state'], evidence['reason']),
@@ -4059,9 +4046,9 @@ process.stdout.write(JSON.stringify({result,changed}));
             sourcePart=source_part(evidence, record, 0))
         self.assertFalse(read['isError'], read)
         self.assertEqual(read['value']['input']['text'], 'Preserve the original source order.')
-        bound = self.manage(action='bind', epoch=observed['checkpoint']['snapshot']['epoch'],
-            expectedRevision=0, result='Preserve source-bound work', inputs=[],
-            outputs=[{'path': 'report.txt'}], nextAction='Continue bounded work', canContinue=True)
+        bound = self.bind_output(observed['checkpoint']['snapshot']['epoch'],
+            result='Preserve source-bound work', next_action='Continue bounded work',
+            can_continue=True)
         self.assertFalse(bound['isError'], bound)
         self.assertEqual(receipt.read_bytes(), original)
         for trigger, turn in (('capacity_retry_automatic', 'auto-long'), ('capacity_retry_manual', 'manual-long')):
@@ -4069,10 +4056,9 @@ process.stdout.write(JSON.stringify({result,changed}));
             self.append_context_usage(4600)
             current = self.assert_latest_context(trigger)
             self.assertEqual(current['context']['conditions']['turnId'], turn)
-            self.assertFalse(self.manage(action='bind', epoch=current['checkpoint']['snapshot']['epoch'],
-                expectedRevision=1 if trigger == 'capacity_retry_automatic' else 2,
-                result='Preserve source-bound work', inputs=[], outputs=[{'path': 'report.txt'}],
-                nextAction='Continue bounded work', canContinue=True)['isError'])
+            self.assertFalse(self.bind_output(current['checkpoint']['snapshot']['epoch'],
+                result='Preserve source-bound work', next_action='Continue bounded work',
+                revision=1 if trigger == 'capacity_retry_automatic' else 2, can_continue=True)['isError'])
             self.assertEqual(receipt.read_bytes(), original)
 
     def test_long_same_turn_bind_delivers_cancellation_interrupt_and_preserves_contract(self):
@@ -4343,9 +4329,8 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                     'unterminated': 'unterminated-tail-record', 'control': 'native-input-control-unrecognized',
                     'host': 'native-input-current-host-conflict'}
                 if change in reasons: self.assertEqual(current['reason'], reasons[change])
-                denied = self.manage(action='bind', epoch=valid['epoch'], expectedRevision=0,
-                    result='Keep source-bound work', inputs=[], outputs=[{'path': 'report.txt'}],
-                    nextAction='Hold changed evidence', canContinue=False)
+                denied = self.bind_output(valid['epoch'], result='Keep source-bound work',
+                    next_action='Hold changed evidence')
                 self.assertTrue(denied['isError'], denied)
                 if change in ('range', 'record'):
                     self.assertEqual(denied['value']['nativeInputDiagnostic'],
@@ -4480,9 +4465,8 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         self.append_native_message(id='retained-input-for-capacity-test')
         self.reconcile_initial_input()
         current = self.stored_status(meta['session_id'])
-        bound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=0,
-            result='Keep the bound task', inputs=[], outputs=[{'path': 'report.txt'}], nextAction='Continue',
-            canContinue=True)
+        bound = self.bind_output(current['epoch'], result='Keep the bound task',
+            next_action='Continue', can_continue=True)
         self.assertFalse(bound['isError'], bound)
         self.params['arguments']['includeContext'] = True
         assessment = self.context_assessment(self.inspect()['value'])
@@ -4852,9 +4836,9 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertTrue(evidence['latestInputReconciled'])
         self.assertFalse(evidence['latestNativeInputsComplete'])
         before = self.files()
-        rejected = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-            result='Text-only anchor does not verify image', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Hold attachment-dependent mutation', canContinue=False)
+        rejected = self.bind_output(preview['epoch'],
+            result='Text-only anchor does not verify image',
+            next_action='Hold attachment-dependent mutation')
         self.assertEqual(rejected['value']['reason'], 'native-input-content-coverage-unknown')
         self.assertEqual(self.files(), before)
 
@@ -4943,9 +4927,9 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertNotIn(base64.b64encode(png).decode(), json.dumps(saved))
         current = self.native_input_preview()
         self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
-        self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=0,
-            result='Source coverage is not image understanding', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Continue under actual task authority', canContinue=False)['isError'])
+        self.assertFalse(self.bind_output(current['epoch'],
+            result='Source coverage is not image understanding',
+            next_action='Continue under actual task authority')['isError'])
 
     def test_native_png_pending_ambient_and_repeated_media_are_ordered_without_read_gate(self):
         first, second = self.png_fixture(), self.png_fixture(255)
@@ -5034,9 +5018,8 @@ process.stdout.write(JSON.stringify({response,changed}));
         preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
         self.assertEqual([record['itemId'] for record in evidence['pendingInputs']], ['ambient'])
-        self.assertTrue(self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-            result='Cannot bind past missing input', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Reconcile source', canContinue=False)['isError'])
+        self.assertTrue(self.bind_output(preview['epoch'], result='Cannot bind past missing input',
+            next_action='Reconcile source')['isError'])
         reconciled = self.reconcile_input(preview['epoch'], 0, evidence['cursor'])
         self.assertFalse(reconciled['isError'], reconciled)
         saved = json.loads(receipt.read_bytes())
@@ -5049,9 +5032,8 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual([record['itemId'] for record in current['records']], [None, 'ambient', 'current-human'])
         self.automatic_capacity_retry('retry-after-ambient-gap')
         current = self.native_input_preview()
-        bound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=0,
-            result='Keep source order for retry proof', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Continue safely', canContinue=False)
+        bound = self.bind_output(current['epoch'], result='Keep source order for retry proof',
+            next_action='Continue safely')
         self.assertFalse(bound['isError'], bound)
 
     def test_native_multiple_png_second_image_must_meet_shape_and_total_budget(self):
@@ -5116,9 +5098,9 @@ process.stdout.write(JSON.stringify({response,changed}));
         saved = json.loads(self.receipt_path().read_bytes())
         self.assertEqual(saved['nativeInputs'][:2], original['nativeInputs'])
         self.automatic_capacity_retry('retry-after-reconciled-human')
-        bound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=0,
-            result='Preserve reconciled human source before later Hook', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Continue without replay', canContinue=False)
+        bound = self.bind_output(current['epoch'],
+            result='Preserve reconciled human source before later Hook',
+            next_action='Continue without replay')
         self.assertFalse(bound['isError'], bound)
 
     def test_native_reconciliation_cursor_survives_same_turn_hook_and_holds_changed_media(self):
@@ -7365,7 +7347,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(catalog['name'], 'search_skill_catalog')
         self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
                                                  'idempotentHint': True, 'openWorldHint': False})
-        self.assertEqual(catalog['inputSchema']['required'], ['cwd', 'skillQuery'])
+        self.assertEqual(catalog['inputSchema']['required'], ['cwd'])
+        self.assertEqual(catalog['inputSchema']['oneOf'], [{'required': ['skillQuery']}, {'required': ['skillRequest']}])
         self.assertFalse(rows[2]['result']['tools'][1]['annotations']['readOnlyHint'])
         self.assertTrue(rows[2]['result']['tools'][1]['annotations']['destructiveHint'])
         self.assertFalse(rows[2]['result']['tools'][2]['annotations']['readOnlyHint'])
@@ -7643,8 +7626,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         accepted = self.reconcile_input(latest['epoch'], 0, latest['nativeInputEvidence']['cursor'])
         self.assertFalse(accepted['isError'], accepted)
         post = self.native_input_preview(); self.assertTrue(post['nativeInputEvidence']['latestInputReconciled'])
-        bound = self.manage(action='bind', epoch=post['epoch'], expectedRevision=0,
-            result='Synthetic', inputs=[], outputs=[{'path': 'report.txt'}], nextAction='Review', canContinue=False)
+        bound = self.bind_output(post['epoch'], result='Synthetic', next_action='Review')
         self.assertFalse(bound['isError'], bound)
 
     def test_full_snapshot_cursor_invalidation(self):
@@ -7666,8 +7648,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                     self.append_rollout(transcript, row)
                 before = self.native_input_preview()
                 self.assertEqual(before['nativeInputEvidence']['state'], 'observed')
-                self.assertFalse(self.manage(action='bind', epoch=before['epoch'], expectedRevision=0,
-                    result='Synthetic', inputs=[], outputs=[{'path': 'report.txt'}], nextAction='Wait', canContinue=False)['isError'])
+                self.assertFalse(self.bind_output(before['epoch'], result='Synthetic',
+                    next_action='Wait')['isError'])
                 self.assertFalse(self.manage(action='pause', epoch=before['epoch'], expectedRevision=1, reason='Pause')['isError'])
                 self.append_rollout(transcript, {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
                         'id': 'synthetic-pending', 'content': [{'type': 'input_text', 'text': 'Pending input for review'}]}})
@@ -8011,11 +7993,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             records.append(record)
         self.goal_record_check(records, accepted=True, insertion=len(self.rows))
         preview = self.goal_preview()
-        result = self.manage(
-            action='bind', epoch=preview['epoch'], expectedRevision=preview['revision'],
-            result='Synthetic snapshot association only', inputs=[], outputs=[{'path': 'result.txt'}],
-            nextAction='Review current permission independently', canContinue=False,
-        )
+        result = self.bind_output(preview['epoch'], result='Synthetic snapshot association only',
+            next_action='Review current permission independently', output='result.txt',
+            revision=preview['revision'])
         self.assertFalse(result['isError'], result)
         self.assertFalse(self.goal_preview()['checkpoint']['canContinue'])
 
@@ -8085,11 +8065,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 self.assertFalse(self.goal_reconcile(preview)['isError'])
                 after = self.goal_preview()
                 self.assertEqual(after['nativeInputEvidence']['pendingInputs'], [])
-                result = self.manage(
-                    action='bind', epoch=after['epoch'], expectedRevision=after['revision'],
-                    result='Synthetic late human accepted', inputs=[], outputs=[{'path': 'result.txt'}],
-                    nextAction='Respect source and permission boundaries', canContinue=False,
-                )
+                result = self.bind_output(after['epoch'], result='Synthetic late human accepted',
+                    next_action='Respect source and permission boundaries', output='result.txt',
+                    revision=after['revision'])
                 self.assertFalse(result['isError'], result)
 
     def test_goal_late_human_origin_does_not_skip_conflicts_or_earlier_input(self):
@@ -8179,16 +8157,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         again = self.goal_preview()
         self.assertEqual(again['nativeInputEvidence']['state'], 'observed')
         self.assertEqual(again['nativeInputEvidence']['pendingInputs'], [])
-        bound = self.manage(
-            action='bind',
-            epoch=again['epoch'],
-            expectedRevision=again['revision'],
-            result='Synthetic bound outcome',
-            inputs=[],
-            outputs=[{'path': 'result.txt'}],
-            nextAction='Review Goal source controls; no permission inferred',
-            canContinue=False,
-        )
+        bound = self.bind_output(again['epoch'], result='Synthetic bound outcome',
+            next_action='Review Goal source controls; no permission inferred', output='result.txt',
+            revision=again['revision'])
         self.assertFalse(bound['isError'], bound)
 
     def test_goal_shapes_reject_untrusted_prefixes(self):
@@ -8339,16 +8310,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         s = self.goal_preview()
         self.assertFalse(self.goal_reconcile(s)['isError'])
         s = self.goal_preview()
-        self.assertFalse(self.manage(
-            action='bind',
-            epoch=s['epoch'],
-            expectedRevision=s['revision'],
-            result='Synthetic bound outcome',
-            inputs=[],
-            outputs=[{'path': 'result.txt'}],
-            nextAction='Review controls',
-            canContinue=False,
-        )['isError'])
+        self.assertFalse(self.bind_output(s['epoch'], result='Synthetic bound outcome',
+            next_action='Review controls', output='result.txt', revision=s['revision'])['isError'])
         old = 'synthetic-goal-turn'
         new = 'synthetic-goal-turn-2'
         root = 'current-turn'
@@ -8389,16 +8352,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.goal_setup_source()
         self.goal_write_source()
         s = self.goal_preview()
-        r = self.manage(
-            action='bind',
-            epoch=s['epoch'],
-            expectedRevision=0,
-            result='Synthetic outcome',
-            inputs=[],
-            outputs=[{'path': 'result.txt'}],
-            nextAction='Wait',
-            canContinue=False,
-        )
+        r = self.bind_output(s['epoch'], result='Synthetic outcome', next_action='Wait',
+            output='result.txt')
         self.assertFalse(r['isError'])
         self.assertFalse(self.manage(
             action='pause',
@@ -8499,16 +8454,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         state = json.loads(self.checkpoint_path().read_bytes())
         self.assertEqual(state['mode'], 'paused')
         before = self.files()
-        r = self.manage(
-            action='bind',
-            epoch=s['epoch'],
-            expectedRevision=s['revision'],
-            result='Synthetic bound outcome',
-            inputs=[],
-            outputs=[{'path': 'result.txt'}],
-            nextAction='No implicit resume',
-            canContinue=True,
-        )
+        r = self.bind_output(s['epoch'], result='Synthetic bound outcome',
+            next_action='No implicit resume', output='result.txt', revision=s['revision'],
+            can_continue=True)
         self.assertFalse(r['isError'], r)
         state = json.loads(self.checkpoint_path().read_bytes())
         self.assertEqual(state['mode'], 'paused')
@@ -8795,8 +8743,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(''.join(pages), raw.decode())
         self.assertEqual(hashlib.sha256(''.join(pages).encode()).hexdigest(), record['recordSha256'])
         self.assertEqual(self.files(), before)
-        blocked = self.manage(action='bind', epoch=s['epoch'], expectedRevision=0, result='Outcome',
-            inputs=[], outputs=[{'path':'result.txt'}], nextAction='Review', canContinue=False)
+        blocked = self.bind_output(s['epoch'], result='Outcome', next_action='Review',
+            output='result.txt')
         self.assertTrue(blocked['isError']); self.assertIn('reconciliation-required', blocked['value']['reason'])
         self.assertFalse(self.goal_reconcile(s)['isError'])
         saved = self.goal_receipt()
@@ -8859,9 +8807,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
 
     def test_user_goal_active_reconcile_preserves_pause_and_recovery(self):
         self.goal_setup_source(); self.goal_write_source(); s = self.goal_preview()
-        self.assertFalse(self.manage(action='bind', epoch=s['epoch'], expectedRevision=0,
-            result='Protected incomplete outcome', inputs=[], outputs=[{'path':'result.txt'}],
-            nextAction='Wait for explicit resume', canContinue=False)['isError'])
+        self.assertFalse(self.bind_output(s['epoch'], result='Protected incomplete outcome',
+            next_action='Wait for explicit resume', output='result.txt')['isError'])
         self.assertFalse(self.manage(action='pause', epoch=s['epoch'], expectedRevision=1,
             reason='Local user pause remains')['isError'])
         prior = self.checkpoint_path().read_bytes()
