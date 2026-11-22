@@ -462,7 +462,7 @@ def activation_mechanism_errors(
     task_checkpoint=False, tool_batch_feedback=False, retained_checkpoint_revision=None,
     resume_reconciliation=False, context_reentry=False, native_context=False,
     startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, tool_failure_feedback=False,
-    meta_guidance=False, checkpoint_native_events=None, native_task_execution=False,
+    meta_guidance=False, checkpoint_native_events=None, native_task_execution=False, execution_transport=None,
 ):
     prefix = f"adapter {adapter_id}"
     if (
@@ -576,7 +576,7 @@ def activation_mechanism_errors(
                 "env_vars": ["YIYUAN_ACCORD_TASK_STATE_DIR", "CODEX_HOME"],
                 "startup_timeout_sec": 10, "tool_timeout_sec": 10}}}
             if native_task_execution:
-                expected_mcp["mcpServers"]["accord-state"]["env_vars"].append("CODEX_CLI_PATH")
+                expected_mcp["mcpServers"]["accord-state"]["env_vars"] = execution_transport["envVars"]
                 expected_mcp["mcpServers"]["accord-state"]["tool_timeout_sec"] = 30
             if (adapter_id != "codex" or delivered is None or canonical_mcp is None
                     or delivered.is_symlink() or canonical_mcp.is_symlink()
@@ -897,6 +897,11 @@ def validate_host_projection(
         if type(projection["toolFailureFeedback"]) is not bool or projection["toolFailureFeedback"] != bool(
                 expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("toolFailureFeedback")):
             errors.append(f"{prefix} tool failure feedback is outside the declared adapter")
+    execution_transport = (expected_contract or {}).get("nativeTaskStateMcp", {}).get("transportConfiguration", {})
+    if "desktopRuntimeLauncher" in projection:
+        expected_shape.add("desktopRuntimeLauncher")
+        if projection["desktopRuntimeLauncher"] is not ("CODEX_APP_RUNTIME_CLI_PATH" in execution_transport.get("envVars", ())):
+            errors.append(f"{prefix} desktop runtime launcher is outside the declared adapter")
     if "inputStateNotice" in projection:
         expected_shape |= {"inputStateNotice"}
         if type(projection["inputStateNotice"]) is not bool:
@@ -1037,6 +1042,7 @@ def validate_host_projection(
         native_state_mcp=bool(expected_contract and expected_contract.get("nativeTaskStateMcp")),
         meta_guidance=bool(expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("metaGuidance")),
         native_task_execution=bool(expected_contract and expected_contract.get("nativeTaskStateMcp", {}).get("execution")),
+        execution_transport=execution_transport,
     ))
     expected_contract = expected_contract if expected_contract is not None else {
         "schema": 1, "productId": product_id, "packageId": expected_package,

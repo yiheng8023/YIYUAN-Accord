@@ -350,27 +350,14 @@ class SkillReferencePackageTests(unittest.TestCase):
             self.assertNotIn('execution', before['nativeTaskStateMcp'])
         current = delivery_adapter_contract('codex', 'yiyuan-accord-codex',
             package_version='3.3.2-dev.1+codex.20261021091952', **options)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.3', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.4', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.5', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.6', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.8', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.9', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.10', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.11', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.11-dev.1', **options), current)
-        for version in ('3.3.12', '3.3.12-dev.1', '3.3.13', '3.3.13-dev.1', R101_TARGET, R101_TARGET+'-dev.1+fixture', R103_TARGET, R103_TARGET+'-dev.1+fixture', R105_TARGET, R105_TARGET+'-dev.1+fixture', R108_TARGET, R108_TARGET+'-dev.1+fixture'):
-            self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-                package_version=version, **options), current)
+        older = [f'3.3.{patch}' for patch in range(3, 14)]
+        older.extend(('3.3.11-dev.1', '3.3.12-dev.1', '3.3.13-dev.1', '3.3.20-dev.13+r159'))
+        for target in (R101_TARGET, R103_TARGET, R105_TARGET, R108_TARGET):
+            older.extend((target, target + '-dev.1+fixture'))
+        for version in older:
+            with self.subTest(version=version):
+                self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
+                    package_version=version, **options), current)
         execution = current['nativeTaskStateMcp']
         self.assertEqual(execution['executionTool'], 'coordinate_task_execution')
         self.assertEqual(execution['execution']['entry'], 'runtime/native-task-execution.cjs')
@@ -388,7 +375,7 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(configuration['tool_timeout_sec'], 30)
         self.assertEqual(configuration['startup_timeout_sec'], 10)
         self.assertEqual(configuration['env_vars'],
-                         ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH'])
+                         ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH', 'CODEX_APP_RUNTIME_CLI_PATH'])
         self.assertNotIn('env', configuration)
 
     def test_v332_execution_modules_are_exact_declared_package_members(self):

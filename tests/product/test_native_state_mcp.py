@@ -701,6 +701,14 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assertFalse(bound['isError'], bound)
         return session, status, contract
 
+    def append_unproved_composer(self, turn):
+        self.turn_metadata['turn_id'] = turn
+        transcript = self.rollout_path()
+        for row in (task_started(turn, turn, 'composer'),
+                    {'type': 'turn_context', 'payload': {'turn_id': turn, 'cwd': str(self.work),
+                                                         'model': self.turn_metadata['model']}}):
+            self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **row})
+
     def automatic_capacity_retry(self, turn='retry-turn', trigger='capacity_retry_automatic'):
         meta = self.turn_metadata
         original = meta['turn_id']
@@ -4493,6 +4501,14 @@ process.stdout.write(JSON.stringify({response,changed}));
                     self.assertFalse(preview['nativeInputEvidence']['latestNativeInputsComplete'])
 
     def test_native_input_replay_uses_original_basis_without_new_turn_human_record(self):
+        def assert_continuation(turn):
+            params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True}}
+            observed = self.inspect(params)['value']
+            self.assertEqual(observed['context']['state'], 'observed', observed)
+            self.assertEqual(observed['context']['conditions']['turnId'], turn)
+            params['arguments']['contextAssessment'] = self.context_assessment(observed)
+            self.assertEqual(self.inspect(params)['value']['contextAssessment']['decision'], 'continue-bounded')
+
         self.native_context()
         meta = self.turn_metadata; session = meta['session_id']
         receipt = self.receipt_path()
@@ -4520,12 +4536,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.append_context_usage(4500)
         bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=1, **contract)
         self.assertFalse(bound['isError'], bound)
-        params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True}}
-        observed = self.inspect(params)['value']
-        self.assertEqual(observed['context']['state'], 'observed', observed)
-        self.assertEqual(observed['context']['conditions']['turnId'], 'capacity-after-resume')
-        params['arguments']['contextAssessment'] = self.context_assessment(observed)
-        self.assertEqual(self.inspect(params)['value']['contextAssessment']['decision'], 'continue-bounded')
+        assert_continuation('capacity-after-resume')
         self.append_native_message(text='Actual same-turn post-resume steering', id='resume-steer')
         pending = self.native_input_preview()
         self.assertFalse(pending['nativeInputEvidence']['latestInputReconciled'])
@@ -4539,20 +4550,8 @@ process.stdout.write(JSON.stringify({response,changed}));
         bound = self.manage(action='bind', epoch=reconciled['value']['observation']['epoch'],
                             expectedRevision=2, **contract)
         self.assertFalse(bound['isError'], bound)
-        params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True}}
-        observed = self.inspect(params)['value']
-        self.assertEqual(observed['context']['state'], 'observed', observed)
-        self.assertEqual(observed['context']['conditions']['turnId'], 'capacity-after-resumed-reconcile')
-        params['arguments']['contextAssessment'] = self.context_assessment(observed)
-        self.assertEqual(self.inspect(params)['value']['contextAssessment']['decision'], 'continue-bounded')
-        meta['turn_id'] = 'unproved-composer-after-recovery'
-        with transcript.open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'event_msg',
-                'payload': {'type': 'task_started', 'turn_id': meta['turn_id'], 'root_turn_id': meta['turn_id'],
-                    'turn_attribution': {'turn_id': meta['turn_id'], 'root_turn_id': meta['turn_id'],
-                        'turn_trigger': 'composer', 'parent_turn_id': None, 'initiating_agent_path': None}}})+'\n')
-            stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'turn_context',
-                'payload': {'turn_id': meta['turn_id'], 'cwd': str(self.work), 'model': meta['model']}})+'\n')
+        assert_continuation('capacity-after-resumed-reconcile')
+        self.append_unproved_composer('unproved-composer-after-recovery')
         self.append_native_message(text='Native input cannot prove this execution transition', id='unproved-steer')
         pending = self.native_input_preview(); before = self.files()
         for action in ('bind', 'reconcile-input'):
@@ -4585,16 +4584,7 @@ process.stdout.write(JSON.stringify({response,changed}));
     def test_native_input_reconciliation_cannot_attest_unproved_new_execution_turn(self):
         self.native_context()
         self.append_native_message(id='steer-on-original-turn')
-        meta = self.turn_metadata
-        meta['turn_id'] = 'unproved-new-turn'
-        transcript = self.rollout_path()
-        with transcript.open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'event_msg',
-                'payload': {'type': 'task_started', 'turn_id': meta['turn_id'], 'root_turn_id': meta['turn_id'],
-                    'turn_attribution': {'turn_id': meta['turn_id'], 'root_turn_id': meta['turn_id'],
-                        'turn_trigger': 'composer', 'parent_turn_id': None, 'initiating_agent_path': None}}})+'\n')
-            stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'turn_context',
-                'payload': {'turn_id': meta['turn_id'], 'cwd': str(self.work), 'model': meta['model']}})+'\n')
+        self.append_unproved_composer('unproved-new-turn')
         preview = self.native_input_preview()
         before = self.files()
         rejected = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
@@ -7115,7 +7105,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         config = read_fixture_json(package / '.mcp.json')
         self.assertEqual(config, {'mcpServers': {'accord-state': {'command': 'node',
             'args': ['runtime/native-state-mcp.cjs'], 'cwd': '.',
-            'env_vars': ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH'],
+            'env_vars': ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH', 'CODEX_APP_RUNTIME_CLI_PATH'],
             'startup_timeout_sec': 10, 'tool_timeout_sec': 30}}})
         adapter = read_fixture_json(package / 'adapter.json')
         self.assertTrue(adapter['persistentProcessAdded'])

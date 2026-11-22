@@ -163,6 +163,31 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
                 'delegation': {'sourceRef': 'current-user-input:3', 'scope': 'Read-only review of the current candidate.'},
                 'selection': {'name': 'sample', 'path': str(self.skill)}}
 
+    def test_desktop_runtime_is_an_absolute_native_fallback(self):
+        filename = 'codex.exe' if os.name == 'nt' else 'codex'
+        bundled = self.root / filename
+        bundled.touch()
+        other = self.root / 'cli' / filename
+        other.parent.mkdir()
+        other.touch()
+        script = self.root / 'codex.cmd'
+        script.touch()
+        probe = """const {launcher} = require(process.argv[1]);
+try { console.log(launcher(process.argv[2]).executable); }
+catch (error) { console.log(error.code); }"""
+        missing = 'LAUNCHER_UNAVAILABLE'
+        for pointer, search, explicit, expected in (
+            (bundled, '', [], bundled), (filename, '', [], missing),
+            (self.root / 'missing' / filename, '', [], missing), (script, '', [], missing),
+            (bundled, str(other.parent), [], other), (bundled, '', [str(other)], other),
+            (bundled, '', [str(self.root / 'missing')], missing),
+        ):
+            with self.subTest(pointer=pointer, search=search, explicit=explicit):
+                result = owned_run([shutil.which('node'), '-e', probe, str(MODULE), *explicit],
+                    cwd=self.root, env={**os.environ, 'PATH': search, 'CODEX_APP_RUNTIME_CLI_PATH': str(pointer)},
+                    text=True, encoding='utf-8')
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, str(expected)), result.stderr)
+
     def test_inventory_is_native_cwd_scoped_projected_and_closed(self):
         code, result = self.call('inventory')
         self.assertEqual(code, 0)

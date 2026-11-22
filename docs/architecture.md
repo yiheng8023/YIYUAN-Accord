@@ -334,7 +334,8 @@ observed adoption is not a counterfactual measure of Accord's contribution.
 In the Codex development adapter the ordinary entry matches enabled Skills to
 the next substantive operation. When the host shortens a useful description,
 the existing inventory can search the native names and descriptive text with
-`skillQuery`. A single native inventory supports up to three alternative
+`skillQuery`. On desktop the installed helper can use the bundled Codex executable when PATH has no CLI. The root MCP forwards the host-supplied path. An entry that prohibits approval may decline the mixed read/write coordination tool before the plugin sees the request. Use an available native inventory or the installed metadata helper only within the current executor’s permissions.
+A single native inventory supports up to three alternative
 phrases and returns up to eight enabled matches for source review.
 The coordinator checks the selected managed source before preparing native Skill
 input. A source that reserves invocation for the user also binds delegated

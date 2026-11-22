@@ -67,6 +67,13 @@ function launcher(explicit) {
       if (npm) return npm;
     }
   }
+  // Desktop can supply its bundled executable even without a CLI on PATH.
+  const desktop = process.env.CODEX_APP_RUNTIME_CLI_PATH;
+  if (desktop && (process.platform === 'win32'
+    ? path.basename(desktop).toLowerCase() === 'codex.exe' : path.basename(desktop) === 'codex')) {
+    const bundled = command(desktop);
+    if (bundled) return bundled;
+  }
   fail('LAUNCHER_UNAVAILABLE', 'no shell-free Codex launcher found; supply --codex');
 }
 function milliseconds(value, fallback, maximum) {

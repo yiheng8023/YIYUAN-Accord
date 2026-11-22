@@ -128,7 +128,7 @@ def _strings(value, *, empty=False):
             and len(value) == len(set(value)))
 
 
-def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None, startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, meta_guidance=False, input_state_notice=False, native_onboarding=False, tool_failure_feedback=False, package_version=None):
+def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None, startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, meta_guidance=False, input_state_notice=False, native_onboarding=False, tool_failure_feedback=False, desktop_runtime_launcher=False, package_version=None):
     """Describe this development package, not a mandatory product mechanism."""
     package_baseline = (package_version.split("+")[0].split("-")[0]
                         if isinstance(package_version, str) else None)
@@ -177,7 +177,8 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 contract["nativeTaskStateMcp"].update({
                     "executionTool": "coordinate_task_execution",
                     "transportConfiguration": {
-                        "envVars": ["YIYUAN_ACCORD_TASK_STATE_DIR", "CODEX_HOME", "CODEX_CLI_PATH"],
+                        "envVars": ["YIYUAN_ACCORD_TASK_STATE_DIR", "CODEX_HOME", "CODEX_CLI_PATH"]
+                                   + (["CODEX_APP_RUNTIME_CLI_PATH"] if desktop_runtime_launcher else []),
                         "startupTimeoutSeconds": 10, "toolTimeoutSeconds": 30,
                     },
                     "effect": "checkpoint reads do not write checkpoint/business files or dispatch; shared handler may stop existing owned execution and retain operation evidence on invalid source; separate explicit bounded execution and independent review",
