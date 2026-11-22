@@ -61,6 +61,8 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。交给下一聊天时，应沿用你已给的授权，核实接收方接对了哪项工作、哪些操作还要暂停。[开发版维护记录](operations/PLAN-v3.3.md#current-work)
 
+**一次任务里，助手具体帮了什么？** 在一次开发维护中，受托助手要回答“命令失败后，能否更早提醒”。它自行查阅宿主文档、试了两种退出结果。维护者随后把有效的方法接入开发包。在桌面内核使用预设收尾回复的试验中，失败提示已进入该回复的输入。另一次，作者先提醒留意可用的 Skill，协调者才代选平时需要点名的复盘方法，交出了用例漏检原因。两次记录分别说明了谁先提出方法、实际改进了什么。日常任务可以直接说目标。[维护实证与适用范围](operations/PLAN-v3.3.md#r158-work)
+
 Accord 的目标是让助手按实际任务研究可行性，发现宿主设置、选项、模型、权限、工具、项目和会话操作、记忆、自动化及扩展能力，协调需要的部分并验证结果。工具列表不是发现范围的全集，发现也不代表全部启用。已选模型、推理强度、限制和用户操作继续有效；不要求先重置环境，不因发现另一种配置便擅自改回默认。
 
 子代理是可选能力。不可用或关闭时使用足够的单代理路线，保留必要核验缺口；委派不自动授权改变主模型。变更固定选择或跨越既有授权未涵盖的账户、数据、服务商与重大费用边界时，先说明影响并取得必要决定；已有明确授权不重复索取。
@@ -210,6 +212,8 @@ A missing capability or repeated workaround can justify checking alternatives.
 During a handoff it should use your existing authorization and verify which
 work the receiver took up and which actions remain on hold. The
 [maintenance record](operations/PLAN-v3.3.md#current-work) tracks observations on the development build.
+
+**What did the assistant contribute?** In one development task, a delegated assistant was asked whether a failed command could be reported sooner. It looked up the host documentation and tested two exit codes. The maintainer then added the working method to the development build. In a desktop test with a preset final answer, the failure notice reached the model input for that answer. In a separate review, the author had already asked the coordinator to consider available Skills. The coordinator chose a normally explicit retrospective and used it to explain a missed test condition. The records show who chose each method and what it changed. You can start an ordinary task by describing your goal. [Maintenance observations and limits](operations/PLAN-v3.3.md#r158-work)
 
 Accord aims to have the assistant assess feasibility and discover relevant host settings, options, models, permissions, tools, project/session operations, memory, automations and extensions. The exposed tool list is not the whole discovery boundary; discovering capabilities does not enable all of them. Explicit model/effort choices, restrictions and user actions remain effective. No reset to defaults is required, and an alternative configuration is not permission to undo your choices.
 

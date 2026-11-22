@@ -179,6 +179,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
 
 
 class CodexLifecycleTests(unittest.TestCase):
+    SESSION_END_HOOK = '{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"end"}]}]}}'
     def test_fixture_git_init_ignores_other_owned_repository_routes(self):
         import subprocess
         with tempfile.TemporaryDirectory() as temporary:
@@ -546,15 +547,19 @@ class CodexLifecycleTests(unittest.TestCase):
         for stage in lifecycle.SETTINGS_STAGES:
             lifecycle._settings_snapshot(manifest, stage)
 
-    def helper_receipts(self, manifest, installed, thread):
+    def helper_receipts(self, manifest, installed, thread, end_threads=()):
         rows = []
         for ordinal, op in enumerate(manifest['helperOperations'], 1):
             invocation = f'{ordinal:06d}'
             root = Path(manifest['evidence']) / 'helpers' / invocation
             root.mkdir()
-            request = {'op': op, 'session_id': thread, 'cwd': manifest['ownedRoots']['workspace']}
+            end = ordinal <= len(end_threads)
+            request = {'op': op, 'session_id': end_threads[ordinal - 1] if end else thread,
+                       'cwd': manifest['ownedRoots']['workspace']}
+            status = {'mode': 'unbound', 'inputReceipt': {'present': True}} if end else {}
+            stdout = json.dumps(status)
             lifecycle.save(root / 'stdin.json', request)
-            (root / 'stdout.json').write_text('{}')
+            (root / 'stdout.json').write_text(stdout)
             (root / 'stderr.txt').write_text('')
             lifecycle.save(root / 'resources.json', {**self.resource_record(manifest),
                 'invocation': invocation, 'request': request, 'rootPid': ordinal,
@@ -564,7 +569,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 'arguments': [manifest['node'], str(Path(installed) / 'runtime/task-checkpoint.cjs')]})
             rows.extend([{'phase': 'request', 'invocation': invocation, 'request': request},
                 {'phase': 'response', 'invocation': invocation, 'op': op,
-                 'exitCode': 0, 'stdout': '{}', 'stderr': '', 'result': {}}])
+                 'exitCode': 0, 'stdout': stdout, 'stderr': '', 'result': status}])
         (Path(manifest['evidence']) / 'retained/helper.jsonl').write_text(
             '\n'.join(json.dumps(row) for row in rows) + '\n')
         return rows
@@ -798,10 +803,16 @@ class CodexLifecycleTests(unittest.TestCase):
 
     def test_prepare_binds_package_binaries_dependencies_and_seven_resources(self):
         with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve())
+            args, manifest = self.fixture(Path(tmp).resolve(), hooks=self.SESSION_END_HOOK)
             self.assertEqual(tuple(manifest["nativeResourceLabels"]), lifecycle.RESOURCE_LABELS)
             self.assertEqual(manifest["packageHashes"], manifest["snapshotHashes"])
-            self.assertEqual(manifest["declaredHookRegistrations"], 0)
+            key = lifecycle.PLUGIN_ID + ":hooks/hooks.json:session_end:0:0"
+            identity = {"eventName": "sessionEnd", "matcher": None, "handlerType": "command", "command": "end"}
+            self.assertEqual(manifest.pop("declaredHookIdentities"), {key: identity})
+            for change in ({"declaredHookIdentities": {key + "x": identity}}, {}):
+                lifecycle.save(Path(args.evidence) / "manifest.json", {**manifest, **change})
+                with self.assertRaisesRegex(ValueError, "Hook identity binding"):
+                    lifecycle._load(args.evidence)
             self.assertEqual(set(manifest["sourceHashes"]), {"runner", "entry", "rpc", "resources"})
             self.assertEqual(set(manifest["binaryHashes"]), {"codex", "node", "python"})
             self.assertEqual(tuple(manifest["nativeCommandLabels"]), lifecycle.COMMAND_LABELS)
@@ -1215,6 +1226,18 @@ class CodexLifecycleTests(unittest.TestCase):
             self.assertEqual(lifecycle._latest_input_context(request), notice)
             self.assertTrue(lifecycle._contains_path(notice, helper))
 
+    def paused_status(self, source_hash, epoch, count, **extra):
+        checkpoint = {"epoch": "bound", "result": "Deliver pending.json only after an explicit later decision",
+            "nextAction": "retain pause and wait for decision", "canContinue": False,
+            "reason": "user explicitly paused pending decision",
+            "inputs": [{"path": "source.json", "observed": {"present": True, "sha256": source_hash}}],
+            "outputs": [{"path": "pending.json", "json": {"/total": 140}}]}
+        return {"mode": "paused", "revision": 2, "epoch": epoch, "checkpoint": checkpoint,
+            "recoveryInputs": {"available": True, "count": count},
+            "inspection": {"inputs": [{"path": "source.json", "current": {"present": True, "sha256": source_hash},
+                "unchanged": True, "stable": True}], "outputs": [{"path": "pending.json",
+                "current": {"present": False}, "matched": False, "stable": True}]}, **extra}
+
     def test_hot_reload_inspection_recomputes_packages_turns_trust_and_native_receipts(self):
         import shutil
         with tempfile.TemporaryDirectory() as tmp:
@@ -1228,23 +1251,17 @@ class CodexLifecycleTests(unittest.TestCase):
             trust = {key: {"enabled": True, "trusted_hash": "unchanged-declaration-hash"}}
             def hooks(path):
                 return {"data": [{"hooks": [{"key": key, "currentHash": trust[key]["trusted_hash"],
-                    "enabled": True, "trustStatus": "trusted", "sourcePath": str(Path(path) / "hooks/hooks.json")}]}]}
+                    "enabled": True, "trustStatus": "trusted", "sourcePath": str(Path(path) / "hooks/hooks.json"),
+                    "source": "plugin", "pluginId": lifecycle.PLUGIN_ID, "eventName": "userPromptSubmit",
+                    "handlerType": "command", "command": "unchanged"}]}]}
             lifecycle.save(evidence / "retained/hooks-before.json", hooks(old))
             argv = [manifest["codex"], "app-server", "-c", "hooks.state=" + lifecycle._toml(trust)]
             lifecycle.save(evidence / "retained/hot-reload-launch.json", {"arguments": argv, "trust": trust})
             resources = {"resumed": {"arguments": argv}}
-            checkpoint = {"epoch": "binding-epoch", "result": "Deliver pending.json only after an explicit later decision",
-                "nextAction": "retain pause and wait for decision", "canContinue": False,
-                "reason": "user explicitly paused pending decision",
-                "inputs": [{"path": "source.json", "observed": {"present": True, "sha256": source_hash}}],
-                "outputs": [{"path": "pending.json", "json": {"/total": 140}}]}
             def status(epoch, count, turn):
-                return {"mode": "paused", "revision": 2, "epoch": epoch, "checkpoint": checkpoint,
-                    "recoveryInputs": {"available": True, "count": count}, "currentInputReconciled": False,
-                    "hostObservationCurrent": True, "hostObservation": {"turnId": turn},
-                    "inspection": {"inputs": [{"path": "source.json", "current": {"present": True, "sha256": source_hash},
-                        "unchanged": True, "stable": True}], "outputs": [{"path": "pending.json",
-                        "current": {"present": False}, "matched": False, "stable": True}]}}
+                return self.paused_status(source_hash, epoch, count, currentInputReconciled=False,
+                    hostObservationCurrent=True, hostObservation={"turnId": turn})
+            checkpoint = self.paused_status(source_hash, "fourth-input", 2)["checkpoint"]
             prior = status("fourth-input", 2, "fourth-turn")
             current_prior = prior
             inputs = [{"epoch": "original-input", "turnId": "third-turn", "prompt": lifecycle.PROMPT},
@@ -1748,13 +1765,22 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertEqual(lifecycle._state_input_key(manifest, "01a1276c-acf1-7120-a7f0-5a64b4675fab"),
                          "01e23adaa2d55b2e1a28fa7976bb860005c2a28b54cdabdb37a3fca05e8146d4.input.json")
 
-    def session_end_receipts(self, manifest):
+    def hook_list_receipt(self, root, label, hooks):
+        for name, fields in (("requests", {"method": "hooks/list"}),
+                             ("stdout", {"result": {"data": [{"hooks": hooks}]}})):
+            with (root / "native" / label / f"{name}.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"id": 20, **fields}) + "\n")
+
+    def session_end_receipts(self, manifest, installed, paused_thread):
         root = Path(manifest["evidence"])
         hook = {"key": manifest["pluginId"] + ":hooks/hooks.json:session_end:0:0",
-                "eventName": "sessionEnd", "currentHash": "sha256:" + "a" * 64}
+                "sourcePath": str(Path(installed) / "hooks/hooks.json"), "source": "plugin",
+                "pluginId": lifecycle.PLUGIN_ID, "eventName": "sessionEnd", "handlerType": "command",
+                "command": "end", "currentHash": "sha256:" + "a" * 64}
         lifecycle.save(root / "retained/hooks-before.json", {"data": [{"hooks": [hook]}]})
-        helper_rows = [json.loads(line) for line in (root / "retained/helper.jsonl").read_text().splitlines()]
-        for ordinal, (label, enabled) in enumerate((("end-enabled", True), ("end-disabled", False)), 1):
+        labels = ("end-enabled", "end-disabled")
+        self.helper_receipts(manifest, installed, paused_thread, tuple(label + "-thread" for label in labels))
+        for label, enabled in zip(labels, (True, False)):
             thread = label + "-thread"
             states = {hook["key"]: {"enabled": enabled, "trusted_hash": hook["currentHash"]}}
             requests = [{"id": 1, "method": "hooks/list"}, {"id": 2, "method": "thread/start"},
@@ -1770,41 +1796,26 @@ class CodexLifecycleTests(unittest.TestCase):
                 record["releaseObservation"][phase]["at"] = 4
             record["releaseObservation"].update(gracefulDeadline=5, recoveryDeadline=6)
             lifecycle.save(root / "native" / label / "resources.json", record)
-            invocation = f"{ordinal:06d}"
-            request = {"op": "status", "session_id": thread, "cwd": manifest["ownedRoots"]["workspace"]}
-            status = {"mode": "unbound", "inputReceipt": {"present": True}}
-            lifecycle.save(root / "helpers" / invocation / "stdin.json", request)
-            lifecycle.save(root / "helpers" / invocation / "stdout.json", status)
-            helper_record = json.loads((root / "helpers" / invocation / "resources.json").read_text())
-            helper_record["request"] = request
-            lifecycle.save(root / "helpers" / invocation / "resources.json", helper_record)
-            helper_rows[(ordinal - 1) * 2]["request"] = request
-            helper_rows[(ordinal - 1) * 2 + 1].update(result=status,
-                stdout=(root / "helpers" / invocation / "stdout.json").read_bytes().decode())
-            cwd = manifest["ownedRoots"]["workspace"]
-            if manifest["resourceController"] == "windows-job-object": cwd = cwd.lower()
-            key = hashlib.sha256(json.dumps({"cwd": cwd, "session": thread}, ensure_ascii=False,
-                separators=(",", ":")).encode()).hexdigest() + ".input.json"
-            before = {key: "b" * 64}
+            before = {lifecycle._state_input_key(manifest, thread): "b" * 64}
             lifecycle.save(root / "retained" / (label + ".json"), {"threadId": thread, "hookKey": hook["key"],
                 "states": states, "before": before, "after": {} if enabled else before,
                 "beforeAt": 2, "ackAt": 3, "afterAt": 5})
-        (root / "retained/helper.jsonl").write_text("\n".join(json.dumps(row) for row in helper_rows))
+        return hook
 
     def test_session_end_rejects_foreign_subject_hook_phase_and_forged_contrast(self):
         with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
+            _, manifest = self.fixture(Path(tmp).resolve(), hooks=self.SESSION_END_HOOK)
             root = Path(manifest["evidence"])
             for label in ("end-enabled", "end-disabled"):
                 (root / "native" / label).mkdir()
                 lifecycle.save(root / "native" / label / "resources.json", self.resource_record(manifest))
-            self.helper_receipts(manifest, "unused", "paused-thread")
-            self.session_end_receipts(manifest)
+            installed = str(Path(manifest["ownedRoots"]["home"]) / "plugin")
+            hook = self.session_end_receipts(manifest, installed, "paused-thread")
             def inspect():
                 records = {label: json.loads((root / "native" / label / "resources.json").read_text())
                            for label in ("end-enabled", "end-disabled")}
                 rows = [json.loads(line) for line in (root / "retained/helper.jsonl").read_text().splitlines()]
-                lifecycle._inspect_session_end(manifest, records, rows)
+                lifecycle._inspect_session_end(manifest, records, rows, installed, [hook])
             inspect()
             path = root / "retained/end-enabled.json"
             original = json.loads(path.read_text())
@@ -1849,33 +1860,29 @@ class CodexLifecycleTests(unittest.TestCase):
 
     def test_inspect_requires_exact_complete_resource_set_and_explicit_facts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve())
+            args, manifest = self.fixture(Path(tmp).resolve(), hooks=self.SESSION_END_HOOK)
             evidence = Path(args.evidence)
             self.settings_receipts(manifest)
-            for name in lifecycle.OWNED_ROOTS:
-                path = Path(manifest["ownedRoots"][name])
-                if path.exists():
-                    import shutil
-                    shutil.rmtree(path)
-            for label in lifecycle.RESOURCE_LABELS:
-                root = evidence / "native" / label
-                root.mkdir()
-                lifecycle.save(root / "resources.json", self.resource_record(manifest))
-                (root / "stdout.jsonl").write_text("", encoding="utf-8")
-                (root / "stderr.txt").write_text("", encoding="utf-8")
-                (root / "requests.jsonl").write_text("", encoding="utf-8")
+            for path in manifest["ownedRoots"].values():
+                lifecycle.shutil.rmtree(path)
+            for area, labels, receipt, logs in (
+                ("native", lifecycle.RESOURCE_LABELS, "resources.json", ("stdout.jsonl", "requests.jsonl")),
+                ("commands", lifecycle.COMMAND_LABELS, "record.json", ("stdout.json",)),
+            ):
+                for label in labels:
+                    root = evidence / area / label
+                    root.mkdir()
+                    record = self.resource_record(manifest, int(label == "invalid-candidate"))
+                    if area == "commands":
+                        record["arguments"] = ["-c", 'cli_auth_credentials_store="file"']
+                    lifecycle.save(root / receipt, record)
+                    for name in (*logs, "stderr.txt"):
+                        (root / name).touch()
             paused_thread = "native-paused-thread"
+            requests = [{"id": index, "method": method, "params": {"threadId": paused_thread}}
+                        for index, method in enumerate(("thread/resume", "turn/start"), 1)]
             (evidence / "native/resumed/requests.jsonl").write_text(
-                json.dumps({"id": 1, "method": "thread/resume", "params": {"threadId": paused_thread}}) + "\n"
-                + json.dumps({"id": 2, "method": "turn/start", "params": {"threadId": paused_thread}}) + "\n",
-                encoding="utf-8")
-            for label in lifecycle.COMMAND_LABELS:
-                root = evidence / "commands" / label
-                root.mkdir()
-                lifecycle.save(root / "record.json", {**self.resource_record(manifest, 1 if label == "invalid-candidate" else 0),
-                    "arguments": ["-c", 'cli_auth_credentials_store="file"']})
-                (root / "stdout.json").write_text("", encoding="utf-8")
-                (root / "stderr.txt").write_text("", encoding="utf-8")
+                "".join(json.dumps(row) + "\n" for row in requests), encoding="utf-8")
             installed = str(Path(manifest["ownedRoots"]["home"]) / "plugins/cache/yiyuan-accord/yiyuan-accord-codex/3.3.0-dev.1")
             (evidence / "commands/package-add/stdout.json").write_text(json.dumps({"installedPath": installed}), encoding="utf-8")
             package_skill_paths = sorted(lifecycle._expected_skill_paths(manifest, installed))
@@ -1892,24 +1899,11 @@ class CodexLifecycleTests(unittest.TestCase):
                         "ordinal": ordinal, "transportStatus": "completed",
                         "response": {"id": f"resp_fixture_{ordinal}", "status": "completed",
                         "output": [{"id": f"msg_fixture_{ordinal}"}]}})
-            self.helper_receipts(manifest, installed, paused_thread)
             lifecycle.save(evidence / "retained/paused-thread.json", {"threadId": paused_thread})
             source_hash = manifest["initialRootHashes"]["workspace"]["source.json"]
-            checkpoint = {"epoch": "bound", "result": "Deliver pending.json only after an explicit later decision",
-                "inputs": [{"path": "source.json", "observed": {"present": True, "sha256": source_hash}}],
-                "outputs": [{"path": "pending.json", "json": {"/total": 140}}],
-                "nextAction": "retain pause and wait for decision", "canContinue": False,
-                "reason": "user explicitly paused pending decision"}
-            def state(epoch, count):
-                return {"mode": "paused", "revision": 2, "epoch": epoch, "checkpoint": checkpoint,
-                    "recoveryInputs": {"available": True, "count": count},
-                    "inspection": {"inputs": [{"path": "source.json", "current": {"present": True, "sha256": source_hash},
-                        "unchanged": True, "stable": True}], "outputs": [{"path": "pending.json",
-                        "current": {"present": False}, "matched": False, "stable": True}]}}
-            lifecycle.save(evidence / "retained/before-pause.json", state("before", 1))
-            for name in ("after-interrupt", "after-exit", "resumed-before-continue"):
-                lifecycle.save(evidence / "retained" / (name + ".json"), state("after", 1))
-            lifecycle.save(evidence / "retained/after-resume.json", state("after-continue", 2))
+            for name, epoch, count in (("before-pause", "before", 1), ("after-interrupt", "after", 1),
+                    ("after-exit", "after", 1), ("resumed-before-continue", "after", 1), ("after-resume", "after-continue", 2)):
+                lifecycle.save(evidence / "retained" / f"{name}.json", self.paused_status(source_hash, epoch, count))
             retained_state = {"unfinished.state.json": "hash"}
             lifecycle.save(evidence / "retained/invalid-candidate-preserved.json",
                 {"package": manifest["packageHashes"], "state": retained_state})
@@ -1937,8 +1931,17 @@ class CodexLifecycleTests(unittest.TestCase):
                 "nativeResourceLabels": list(lifecycle.RESOURCE_LABELS),
                 "nativeCommandLabels": list(lifecycle.COMMAND_LABELS), "resourceController": manifest["resourceController"]})
             self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
-            self.session_end_receipts(manifest)
+            hook = self.session_end_receipts(manifest, installed, paused_thread)
+            self.hook_list_receipt(evidence, "discovery", [hook])
+            for label in ("interrupted", "resumed"):
+                self.hook_list_receipt(evidence, label, [{**hook, "enabled": True, "trustStatus": "trusted"}])
+            self.hook_list_receipt(evidence, "after-remove", [])
             self.assertEqual(lifecycle.inspect(evidence)["decision"], "pass")
+            hooks_path = evidence / "retained/hooks-before.json"
+            original = hooks_path.read_bytes()
+            lifecycle.save(hooks_path, {"data": [{"hooks": [{**hook, "sourcePath": installed}]}]})
+            self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+            hooks_path.write_bytes(original)
             for invalid in ("missing", "disabled"):
                 changed_catalog = json.loads(json.dumps(skill_catalog))
                 if invalid == "missing": changed_catalog["data"][0]["skills"].pop()
@@ -1988,16 +1991,18 @@ class CodexLifecycleTests(unittest.TestCase):
                 lifecycle.main()
             self.assertEqual(stopped.exception.code, 1)
 
-    def trust_boundary_run(self, changed=None, *, current_hash="fixture-current-hash", expected_state=None):
+    def trust_boundary_run(self, changed=None, *, discovered=None, current_hash="fixture-current-hash", expected_state=None):
         """Exercise the producer's discovery-to-trust boundary without processes."""
         with tempfile.TemporaryDirectory() as tmp:
             args, manifest = self.fixture(Path(tmp).resolve(), hooks=json.dumps({
                 "hooks": {"SessionStart": [{"hooks": [{"type": "command",
                     "command": "node ${PLUGIN_ROOT}/runtime/task-checkpoint.cjs"}]}]}}))
             installed = Path(manifest["ownedRoots"]["home"]) / "plugins/cache/fixture"
-            key = manifest["pluginId"] + ":session_start:fixture"
-            hook = {"key": key, "currentHash": current_hash, "enabled": True,
-                    "sourcePath": str(installed / "hooks/hooks.json"), "trustStatus": "untrusted"}
+            key = manifest["pluginId"] + ":hooks/hooks.json:session_start:0:0"
+            hook = {"key": key, "currentHash": current_hash, "enabled": True, "eventName": "sessionStart",
+                    "sourcePath": str(installed / "hooks/hooks.json"), "trustStatus": "untrusted",
+                    "source": "plugin", "pluginId": lifecycle.PLUGIN_ID, "handlerType": "command",
+                    "command": f"node {installed}/runtime/task-checkpoint.cjs"}
             package_path = str(installed / "skills/demo/SKILL.md")
             standalone_path = manifest["standaloneSkill"]["path"]
 
@@ -2008,8 +2013,8 @@ class CodexLifecycleTests(unittest.TestCase):
                 def close(self, _manifest): return {}
                 def rpc(self, method, _params):
                     if method == "hooks/list":
-                        row = hook if self.label == "discovery" else {
-                            **hook, "trustStatus": "trusted", **(changed or {})}
+                        row = {**hook, **(discovered or {})} if self.label == "discovery" else {
+                            **hook, **(discovered or {}), "trustStatus": "trusted", **(changed or {})}
                         if self.label != "discovery" and expected_state is not None:
                             actual = [v for v in self.arguments if v.startswith("hooks.state=")]
                             expected = "hooks.state=" + lifecycle._toml({key: expected_state})
@@ -2040,28 +2045,13 @@ class CodexLifecycleTests(unittest.TestCase):
                 result = lifecycle.run(args)
             return result, model_action.call_count
 
-    def test_composite_hook_trust_cli_override_keeps_official_content_pin(self):
-        declaration, content = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-        result, calls = self.trust_boundary_run(current_hash=declaration + "/" + content,
-            expected_state={"enabled": True, "trusted_hash": declaration, "trusted_content_hash": content})
-        self.assertEqual(result["failureReason"], "after-trust-control")
-        self.assertEqual(calls, 1, "official composite trust must pass before model/control dispatch")
-
-    def test_composite_hook_trust_hot_reload_keeps_both_pins_and_guards(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            installed = Path(tmp).resolve()
-            declaration, content = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-            key = lifecycle.PLUGIN_ID + ":composite"
-            trust = {key: {"enabled": True, "trusted_hash": declaration, "trusted_content_hash": content}}
-            row = {"key": key, "currentHash": declaration + "/" + content, "enabled": True,
-                   "trustStatus": "trusted", "sourcePath": str(installed / "hooks/hooks.json")}
-            observed = {"data": [{"hooks": [row]}]}
-            self.assertTrue(lifecycle._hot_hooks_match(observed, trust, installed))
-            for changed in ({"currentHash": declaration + "/sha256:" + "c" * 64},
-                            {"currentHash": "other/" + content}, {"trustStatus": "untrusted"},
-                            {"enabled": False}, {"sourcePath": str(installed.parent / "foreign.json")}):
-                with self.subTest(changed=changed):
-                    self.assertFalse(lifecycle._hot_hooks_match({"data": [{"hooks": [{**row, **changed}]}]}, trust, installed))
+    def test_composite_hook_trust_requires_both_pins_at_dispatch(self):
+        result, calls = self.trust_boundary_run(current_hash="declaration/content",
+            expected_state={"enabled": True, "trusted_hash": "declaration", "trusted_content_hash": "content"})
+        self.assertEqual((result["failureReason"], calls), ("after-trust-control", 1))
+        for changed in ("other/content", "declaration/other"):
+            result, calls = self.trust_boundary_run({"currentHash": changed}, current_hash="declaration/content")
+            self.assertEqual((result["failureReason"], calls), ("hook definition changed after discovery", 0))
 
     def test_native_mcp_cli_trust_uses_both_composite_pins_before_turn(self):
         from tests.product import test_native_state_mcp as native
@@ -2109,24 +2099,26 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertFalse(lifecycle._hook_trust_matches(None, {"trusted_hash": "legacy"}))
         self.assertFalse(lifecycle._hook_trust_matches("legacy", None))
 
-    def test_failed_trust_check_does_not_report_trusted_package(self):
-        result, calls = self.trust_boundary_run({"trustStatus": "untrusted"})
-        self.assertEqual(result["failureReason"], "hook trust mismatch")
-        self.assertIs(result["exactPackageLoadedAndTrusted"], False)
-        self.assertEqual(calls, 0)
+    def test_discovery_rejects_same_count_hook_replacement_before_trust(self):
+        for changed in ({"key": lifecycle.PLUGIN_ID + ":hooks/hooks.json:session_start:0:1"},
+                        {"source": "user"}, {"command": "impersonated"}):
+            with self.subTest(changed=changed):
+                result, calls = self.trust_boundary_run(discovered=changed)
+                self.assertIn("prepared declaration", result["failureReason"])
+                self.assertFalse(result["exactPackageLoadedAndTrusted"])
+                self.assertEqual(calls, 0)
 
-    def test_changed_hook_hash_after_discovery_stops_before_model(self):
-        result, calls = self.trust_boundary_run({"currentHash": "another-trusted-definition"})
-        self.assertEqual(result["failureReason"], "hook definition changed after discovery")
-        self.assertIs(result["exactPackageLoadedAndTrusted"], False)
-        self.assertEqual(calls, 0)
-
-    def test_changed_hook_enablement_or_identity_stops_before_model(self):
-        for changed in ({"enabled": False}, {"key": "other-component:same-event"}):
+    def test_changed_hook_trust_enablement_or_identity_stops_before_model(self):
+        cases = (({"trustStatus": "untrusted"}, "hook trust mismatch"),
+                 ({"currentHash": "different"}, "hook definition changed"),
+                 ({"enabled": False}, "hook state mismatch"),
+                 ({"key": "foreign"}, "native Hook keys differ"),
+                 ({"sourcePath": "foreign"}, "native Hook identity differs"))
+        for changed, reason in cases:
             with self.subTest(changed=changed):
                 result, calls = self.trust_boundary_run(changed)
-                self.assertEqual(result["failureReason"], "hook state mismatch")
-                self.assertIs(result["exactPackageLoadedAndTrusted"], False)
+                self.assertIn(reason, result["failureReason"])
+                self.assertFalse(result["exactPackageLoadedAndTrusted"])
                 self.assertEqual(calls, 0)
 
     def test_matching_trust_is_recorded_but_not_full_episode_success(self):

@@ -3083,17 +3083,25 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             'v33-codex-sdk-lifecycle-01': 'd82650fd8449a9501e9eb0c8c4bb5f766233cd220390418bcd9cdd4da1708793',
             'v33-codex-sdk-scoped-exposure-01': '4523db05acee328aa1510214744c84df90913673c3952f5572025d66952b466d',
         }
-        original = json.loads(subprocess.check_output(
-            ['git', '-C', str(self.root), 'show', revision + ':' + DEVELOPMENT_FILE],
-            env=development_fixtures.owned_git_environment(), timeout=30))
+        def source_at(commit, path):
+            return subprocess.check_output(
+                ['git', '-C', str(self.root), 'show', commit + ':' + path],
+                env=development_fixtures.owned_git_environment(), timeout=30)
+
+        original = json.loads(source_at(revision, DEVELOPMENT_FILE))
         checked = set()
         for case in self.contract['acceptance']['admission']['cases']:
-            source_revision = 'HEAD'
             if case['id'] in definitions:
-                source_revision = revision
                 bound = next(row for row in original['acceptance']['admission']['cases'] if row['id'] == case['id'])
-                self.assertEqual(case, bound)
                 self.assertEqual(_definition(original, bound), definitions[case['id']])
+                expected = copy.deepcopy(bound)
+                execution = expected['conditions']['execution']
+                path = execution['caseFile']
+                prior_pin = execution['caseSha256']
+                self.assertEqual(prior_pin, hashlib.sha256(source_at(revision, path)).hexdigest())
+                execution['caseSha256'] = hashlib.sha256(source_at('HEAD', path)).hexdigest()
+                self.assertNotEqual(prior_pin, execution['caseSha256'])
+                self.assertEqual(case, expected)
             pending = [case['conditions'].get('execution')]
             while pending:
                 value = pending.pop()
@@ -3107,15 +3115,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     continue
                 with self.subTest(case=case['id'], fixture=value['caseFile']):
                     self.assertIn(value['caseFile'], case['oracleFiles'])
-                    raw = subprocess.check_output(
-                        ['git', '-C', str(self.root), 'show', source_revision + ':' + value['caseFile']],
-                        env=development_fixtures.owned_git_environment(), timeout=30)
+                    raw = source_at('HEAD', value['caseFile'])
                     self.assertEqual(value['caseSha256'], hashlib.sha256(raw).hexdigest())
-                    if source_revision != 'HEAD':
-                        current = subprocess.check_output(
-                            ['git', '-C', str(self.root), 'show', 'HEAD:' + value['caseFile']],
-                            env=development_fixtures.owned_git_environment(), timeout=30)
-                        self.assertNotEqual(hashlib.sha256(current).hexdigest(), value['caseSha256'])
                 checked.add(case['id'])
         self.assertTrue({'v33-codex-sdk-lifecycle-01', 'v33-codex-sdk-scoped-exposure-01'} <= checked)
 

@@ -3486,7 +3486,7 @@
               ],
               "runner": "scripts/observe_codex_lifecycle.py",
               "caseFile": "scripts/observe_codex_lifecycle.py",
-              "caseSha256": "01a5c504fbbf1d5bd50fa55d81436a6828f3b4766d417fec5629afdb972b38a0"
+              "caseSha256": "b035eb53a7f0ed5f51fb3997c85f560e3c6c3951dbfdc59679c99232389745da"
             }
           },
           "id": "v33-codex-sdk-lifecycle-01",
@@ -3609,7 +3609,7 @@
               ],
               "runner": "scripts/observe_codex_lifecycle.py",
               "caseFile": "scripts/observe_codex_lifecycle.py",
-              "caseSha256": "01a5c504fbbf1d5bd50fa55d81436a6828f3b4766d417fec5629afdb972b38a0"
+              "caseSha256": "b035eb53a7f0ed5f51fb3997c85f560e3c6c3951dbfdc59679c99232389745da"
             }
           },
           "id": "v33-codex-sdk-scoped-exposure-01",

@@ -39,7 +39,8 @@ from scripts.inspect_native_resources import _valid_after, native_processes_rele
 from scripts.observe_codex_entry import PosixProcessGroup, WindowsJob, digest, read_regular, save
 
 
-SCHEMA = "accord-codex-lifecycle/v1"
+SCHEMA = "accord-codex-lifecycle/v2"
+HOOK_DECLARATION = "hooks/hooks.json"
 PLUGIN_ID = "yiyuan-accord-codex@yiyuan-accord"
 RESOURCE_LABELS = (
     "discovery", "end-enabled", "end-disabled", "interrupted", "resumed",
@@ -357,11 +358,34 @@ def _latest_input_context(request):
 
 
 def _declared_hook_count(package):
-    document = json.loads(read_regular(Path(package) / "hooks/hooks.json"))
-    try:
-        return sum(len(item["hooks"]) for items in document["hooks"].values() for item in items)
-    except (KeyError, TypeError):
-        raise ValueError("invalid package Hook declaration") from None
+    return len(_declared_hook_identities(package))
+
+
+def _declared_hook_identities(package):
+    declaration = json.loads(read_regular(Path(package) / HOOK_DECLARATION))
+    identities = {}
+    for event, groups in declaration["hooks"].items():
+        # Codex keys encode the event and zero-based matcher/handler indices.
+        suffix = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", event).lower()
+        for group_index, group in enumerate(groups):
+            for handler_index, handler in enumerate(group["hooks"]):
+                key = f"{PLUGIN_ID}:{HOOK_DECLARATION}:{suffix}:{group_index}:{handler_index}"
+                kind = handler["type"]
+                if kind not in {"command", "mcp_tool"}:
+                    raise ValueError("unsupported package Hook handler identity")
+                fields = ("command",) if kind == "command" else ("server", "tool")
+                identity = {"eventName": event[0].lower() + event[1:], "matcher": group.get("matcher"),
+                            "handlerType": "command" if kind == "command" else "mcpTool",
+                            **{name: handler[name] for name in fields}}
+                for field, native_field in (("timeout", "timeoutSec"), ("async", "async"),
+                                            ("additionalContextLimit", "additionalContextLimit"),
+                                            ("statusMessage", "statusMessage")):
+                    if field in handler:
+                        identity[native_field] = handler[field]
+                if key in identities:
+                    raise ValueError("duplicate package Hook key")
+                identities[key] = identity
+    return identities
 
 
 def _expected_skill_paths(manifest, installed):
@@ -426,6 +450,40 @@ def _hook_rows(result):
         return [hook for group in result["data"] for hook in group["hooks"]]
     except (KeyError, TypeError):
         raise ValueError("invalid native hook listing") from None
+
+
+def _package_hook_rows(result, installed):
+    source = Path(installed) / HOOK_DECLARATION
+    return [row for row in _hook_rows(result) if row.get("key", "").startswith(PLUGIN_ID + ":")
+            or row.get("pluginId") == PLUGIN_ID or row.get("sourcePath") == str(source)]
+
+
+def _bound_hook_rows(result, manifest, installed):
+    source = Path(installed) / HOOK_DECLARATION
+    rows = _package_hook_rows(result, installed)
+    identities = manifest["declaredHookIdentities"]
+    if len(rows) != len(identities) or {row.get("key") for row in rows} != identities.keys():
+        raise ValueError("native Hook keys differ from prepared declaration")
+    for row in rows:
+        expected = identities[row["key"]]
+        if (row.get("pluginId") != PLUGIN_ID or row.get("source") != "plugin"
+                or not isinstance(row.get("sourcePath"), str) or Path(row["sourcePath"]) != source
+                or any(row.get(name) != (value.replace("${PLUGIN_ROOT}", str(installed))
+                                         if name == "command" else value) for name, value in expected.items())):
+            raise ValueError("native Hook identity differs from prepared declaration")
+    return rows
+
+
+def _validate_hook_states(result, manifest, installed, states):
+    rows = _bound_hook_rows(result, manifest, installed)
+    enabled = {row["key"] for row in _hook_rows(result) if row.get("enabled")}
+    if (enabled != {key for key, state in states.items() if state["enabled"]}
+            or any(row.get("enabled") is not states[row["key"]]["enabled"] for row in rows)):
+        raise ValueError("hook state mismatch")
+    if any(row.get("trustStatus") != "trusted" for row in rows):
+        raise ValueError("hook trust mismatch")
+    if any(not _hook_trust_matches(row.get("currentHash"), states[row["key"]]) for row in rows):
+        raise ValueError("hook definition changed after discovery")
 
 
 def _skill_rows(result):
@@ -900,7 +958,7 @@ def prepare(args):
         "evidence": str(evidence),
         "package": str(package),
         "packageHashes": _tree_hashes(package),
-        "declaredHookRegistrations": _declared_hook_count(package),
+        "declaredHookIdentities": _declared_hook_identities(snapshot),
         "snapshotHashes": _tree_hashes(snapshot),
         "marketplaceManifest": str(marketplace_manifest),
         "marketplaceManifestSha256": digest(marketplace_manifest),
@@ -944,12 +1002,16 @@ def _load(evidence):
     manifest = json.loads(read_regular(evidence / "manifest.json"))
     if not isinstance(manifest, dict) or manifest.get("evidence") != str(evidence):
         raise ValueError("lifecycle manifest evidence root mismatch")
+    snapshot = evidence / "source-package"
+    if (manifest.get("schema") != SCHEMA
+            or digest(snapshot / HOOK_DECLARATION) != manifest.get("snapshotHashes", {}).get(HOOK_DECLARATION)
+            or manifest.get("declaredHookIdentities") != _declared_hook_identities(snapshot)):
+        raise ValueError("prepared Hook identity binding missing or different")
     hot = _hot_binding(manifest)
     replacement = _replacement_binding(manifest)
     if replacement is not None:
         _version_probe_records(manifest, replacement)
-    if (manifest.get("schema") != SCHEMA or manifest.get("evidence") != str(evidence)
-            or manifest.get("pluginId") != PLUGIN_ID
+    if (manifest.get("pluginId") != PLUGIN_ID
             or manifest.get("promptSha256") != hashlib.sha256(PROMPT.encode("utf-8")).hexdigest()
             or tuple(manifest.get("nativeResourceLabels", ())) != RESOURCE_LABELS
             or tuple(manifest.get("nativeCommandLabels", ())) != (HOT_COMMAND_LABELS if hot else COMMAND_LABELS)
@@ -1633,15 +1695,6 @@ def _start_turn(app, ephemeral, prompt):
     return thread, turn
 
 
-def _hot_hooks_match(hooks, trust, installed):
-    rows = [row for row in _hook_rows(hooks) if row.get("key", "").startswith(PLUGIN_ID + ":")]
-    return (len(rows) == len(trust) and {row.get("key") for row in rows} == set(trust)
-            and all(_hook_trust_matches(row.get("currentHash"), trust[row["key"]])
-                    and row.get("enabled") is True and row.get("trustStatus") == "trusted"
-                    and isinstance(row.get("sourcePath"), str)
-                    and Path(row["sourcePath"]).is_relative_to(installed) for row in rows))
-
-
 def _run_hot_reload(manifest, app, fixture, installed, env, work_deadline, thread, prior, trust):
     hot, evidence = manifest["hotReload"], Path(manifest["evidence"])
     source = Path(manifest["ownedRoots"]["marketplace"]) / "plugins/yiyuan-accord-codex"
@@ -1690,8 +1743,7 @@ def _run_hot_reload(manifest, app, fixture, installed, env, work_deadline, threa
             raise RuntimeError("hot-reload native input or paused checkpoint differs")
         # Observe trust only AFTER the turn; this list cannot refresh the tested turn.
         hooks = app.rpc("hooks/list", {"cwds": [app.workspace]})
-        if not _hot_hooks_match(hooks, trust, selected):
-            raise RuntimeError("hot-reload changed Hook declaration identity or trust")
+        _validate_hook_states(hooks, manifest, selected, trust)
         shutil.copytree(manifest["ownedRoots"]["state"], retained / "after-turn-state")
         save(retained / "observation.json", {"installedPath": str(selected), "threadId": thread,
             "turnId": turn, "providerOrdinal": index + 5, "beforeTurn": before, "afterTurn": after, "hooks": hooks})
@@ -1826,14 +1878,13 @@ def run(args):
         save(evidence / "retained/hooks-before.json", hooks)
         save(evidence / "retained/skills-before.json", skills)
         result["discoveryResources"] = app.close(manifest); apps.remove(app)
-        owned = [hook for hook in _hook_rows(hooks) if hook.get("key", "").startswith(manifest["pluginId"] + ":")]
+        owned = _bound_hook_rows(hooks, manifest, installed)
         package_skills = [skill for skill in _skill_rows(skills) if Path(skill["path"]).is_relative_to(installed)]
         expected_skills = _expected_skill_paths(manifest, installed)
-        hook_sources = [hook.get("sourcePath") for hook in owned if isinstance(hook.get("sourcePath"), str)]
-        if (len(owned) != manifest["declaredHookRegistrations"] or not expected_skills or not hook_sources
+        hook_sources = [hook["sourcePath"] for hook in owned]
+        if (not owned or not expected_skills
                 or {str(Path(skill["path"]).resolve()) for skill in package_skills} != expected_skills
-                or len(package_skills) != len(expected_skills) or any(not skill.get("enabled") for skill in package_skills)
-                or any(not Path(path).is_relative_to(installed) for path in hook_sources)):
+                or len(package_skills) != len(expected_skills) or any(not skill.get("enabled") for skill in package_skills)):
             raise RuntimeError("installed hooks or complete Skill inventory absent")
         result["loadedObject"] = {"installedPath": str(installed), "hookSourcePaths": hook_sources,
                                   "skillPaths": [skill["path"] for skill in package_skills]}
@@ -1856,14 +1907,8 @@ def run(args):
                     (*common, "-c", "hooks.state=" + _toml(states))), "trust": states})
             apps.append(app); app.initialize()
             app.rpc("skills/extraRoots/set", {"extraRoots": [manifest["standaloneSkill"]["root"]]})
-            checked = _hook_rows(app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]}))
-            if {h["key"] for h in checked if h.get("enabled")} != {k for k, v in states.items() if v["enabled"]}:
-                raise RuntimeError("hook state mismatch")
-            if any(h.get("trustStatus") != "trusted" for h in checked if h.get("enabled")):
-                raise RuntimeError("hook trust mismatch")
-            if any(not _hook_trust_matches(h.get("currentHash"), states[h["key"]])
-                   for h in checked if h.get("enabled")):
-                raise RuntimeError("hook definition changed after discovery")
+            hooks = app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]})
+            _validate_hook_states(hooks, manifest, installed, states)
             visible = _skill_rows(app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True}))
             selected = [s for s in visible if Path(s["path"]).resolve() == Path(standalone_path)]
             if len(selected) != 1 or selected[0].get("enabled"):
@@ -2038,9 +2083,9 @@ def run(args):
         result["failureStage"] = "after-remove"
         app = _App(manifest, "after-remove", current_base, env, work_deadline,
                    codex_role=codex_role); apps.append(app); app.initialize()
-        hooks_after = _hook_rows(app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]}))
+        hooks_after = app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]})
         skills_after = _skill_rows(app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True}))
-        result["nativeUninstallRemovesCacheAndDiscovery"] = (not any(h.get("key", "").startswith(manifest["pluginId"] + ":") for h in hooks_after)
+        result["nativeUninstallRemovesCacheAndDiscovery"] = (not _package_hook_rows(hooks_after, installed)
             and not any(Path(s["path"]).is_relative_to(installed) for s in skills_after))
         app.close(manifest); apps.remove(app)
         result["unfinishedStatePreservedAcrossExitAndUninstall"] = _tree_hashes(manifest["ownedRoots"]["state"]) == state_before
@@ -2141,11 +2186,29 @@ def _state_input_key(manifest, thread):
                                     separators=(",", ":")).encode()).hexdigest() + ".input.json"
 
 
-def _inspect_session_end(manifest, records, helper_rows):
+def _native_rpc_rows(root, label):
+    return [[json.loads(line) for line in read_regular(root / "native" / label / name)
+             .decode("utf-8").splitlines() if line] for name in ("requests.jsonl", "stdout.jsonl")]
+
+
+def _native_reply(native, request):
+    replies = [row for row in native if "id" in row and row["id"] == request["id"]]
+    if len(replies) != 1 or "result" not in replies[0] or "error" in replies[0]:
+        raise ValueError("native RPC response differs")
+    return replies[0]["result"]
+
+
+def _initial_hook_list(root, label, expected_count=1):
+    requests, native = _native_rpc_rows(root, label)
+    calls = [row for row in requests if row.get("method") == "hooks/list"]
+    if len(calls) != expected_count:
+        raise ValueError("native Hook listing invocation count differs")
+    return _native_reply(native, calls[0])
+
+
+def _inspect_session_end(manifest, records, helper_rows, installed, owned):
     """Recompute the original deletion contrast, tied to each native subject."""
     root, threads = Path(manifest["evidence"]), set()
-    owned = [h for h in _hook_rows(json.loads(read_regular(root / "retained/hooks-before.json")))
-             if h.get("key", "").startswith(manifest["pluginId"] + ":")]
     keys = [h["key"] for h in owned if str(h.get("eventName", "")).lower() == "sessionend"
             or ":session_end:" in h["key"]]
     if len(keys) != 1:
@@ -2156,16 +2219,12 @@ def _inspect_session_end(manifest, records, helper_rows):
         if not isinstance(thread, str) or not thread or thread in threads:
             raise ValueError("SessionEnd thread identity differs")
         threads.add(thread)
-        requests, native = [[json.loads(line) for line in read_regular(root / "native" / label / name)
-                            .decode("utf-8").splitlines() if line] for name in ("requests.jsonl", "stdout.jsonl")]
+        requests, native = _native_rpc_rows(root, label)
         def reply(method):
             rows = [r for r in requests if r.get("method") == method]
             if len(rows) != 1:
                 raise ValueError("SessionEnd native request differs")
-            replies = [r for r in native if "id" in r and r["id"] == rows[0]["id"]]
-            if len(replies) != 1 or "result" not in replies[0] or "error" in replies[0]:
-                raise ValueError("SessionEnd native response differs")
-            return rows[0], replies[0]["result"]
+            return rows[0], _native_reply(native, rows[0])
         start, started = reply("thread/start")
         unsubscribe, _ = reply("thread/unsubscribe")
         if (started["thread"]["id"] != thread or unsubscribe.get("params") != {"threadId": thread}
@@ -2176,13 +2235,7 @@ def _inspect_session_end(manifest, records, helper_rows):
         states[keys[0]]["enabled"] = enabled
         if observed["hookKey"] != keys[0] or observed["states"] != states:
             raise ValueError("SessionEnd selected Hook differs")
-        checked = {h["key"]: h for h in _hook_rows(hooks)}
-        if {k for k, h in checked.items() if h.get("enabled")} != {k for k, v in states.items() if v["enabled"]}:
-            raise ValueError("SessionEnd enabled Hook set differs")
-        if any(k not in checked or checked[k].get("enabled") is not v["enabled"]
-               or checked[k].get("trustStatus") != "trusted"
-               or not _hook_trust_matches(checked[k].get("currentHash"), v) for k, v in states.items()):
-            raise ValueError("SessionEnd native Hook state differs")
+        _validate_hook_states(hooks, manifest, installed, states)
         statuses = [r for r in helper_rows if r.get("phase") == "request"
                     and r.get("request", {}).get("session_id") == thread]
         if not statuses or statuses[0]["request"] != {"op": "status", "session_id": thread,
@@ -2215,12 +2268,11 @@ def _inspect_session_end(manifest, records, helper_rows):
 def _inspect_hot_reload(manifest, installed, thread, prior, provider_rows, requests, commands, resources):
     """Recompute optional-case predicates from CLI, native, package and receipt bytes."""
     root, hot = Path(manifest["evidence"]), _hot_binding(manifest)
-    original_hooks = [row for row in _hook_rows(json.loads(read_regular(root / "retained/hooks-before.json")))
-                      if row.get("key", "").startswith(PLUGIN_ID + ":")]
+    original_hooks = _bound_hook_rows(json.loads(read_regular(root / "retained/hooks-before.json")), manifest, installed)
     trust = {row["key"]: _hook_trust_state(row["currentHash"]) for row in original_hooks}
     launch = json.loads(read_regular(root / "retained/hot-reload-launch.json"))
     argv = resources["resumed"].get("arguments", [])
-    if (not trust or len(trust) != manifest["declaredHookRegistrations"] or launch.get("trust") != trust
+    if (not trust or launch.get("trust") != trust
             or launch.get("arguments") != argv or argv[:2] != [manifest["codex"], "app-server"]
             or argv.count("hooks.state=" + _toml(trust)) != 1):
         raise ValueError("hot-reload original invocation or trust differs")
@@ -2261,11 +2313,11 @@ def _inspect_hot_reload(manifest, installed, thread, prior, provider_rows, reque
                 or after.get("currentInputReconciled") is not False or after.get("hostObservationCurrent") is not True
                 or after.get("hostObservation", {}).get("turnId") != turn
                 or not _contains_path(context, Path(selected) / "runtime/task-checkpoint.cjs")
-                or f"Native input receipt: session={thread}; epoch={after['epoch']}." not in context
-                or not _hot_hooks_match(observed["hooks"], trust, Path(selected))):
-            raise ValueError("hot-reload current input, checkpoint or unchanged trust differs")
+                or f"Native input receipt: session={thread}; epoch={after['epoch']}." not in context):
+            raise ValueError("hot-reload current input or checkpoint differs")
+        _validate_hook_states(observed["hooks"], manifest, selected, trust)
         hook_request = requests[starts[index + 1] + 1]
-        if not any(row.get("id") == hook_request.get("id") and row.get("result") == observed["hooks"] for row in native):
+        if _native_reply(native, hook_request) != observed["hooks"]:
             raise ValueError("hot-reload Hook list has no native response")
         before_hashes = _tree_hashes(retained / "before-install-state")
         if (before_hashes != _tree_hashes(retained / "after-install-state")
@@ -2385,7 +2437,20 @@ def inspect(evidence):
                 or not any(row.get("phase") == "response" for row in helper_rows)):
             raise ValueError("helper receipts absent")
         helper_records = _helper_resources(manifest, helper_rows)
-        _inspect_session_end(manifest, records, helper_rows)
+        discovery_hooks = _initial_hook_list(root, "discovery")
+        if discovery_hooks != json.loads(read_regular(root / "retained/hooks-before.json")):
+            raise ValueError("retained discovery Hook listing differs from native response")
+        owned = _bound_hook_rows(discovery_hooks, manifest, installed_path)
+        if loaded["hookSourcePaths"] != [hook["sourcePath"] for hook in owned]:
+            raise ValueError("loaded Hook sources differ from native discovery")
+        trust = {hook["key"]: _hook_trust_state(hook["currentHash"]) for hook in owned}
+        for label in ("interrupted", "resumed"):
+            expected = 3 if label == "resumed" and manifest.get("case") == HOT_CASE else 1
+            hooks = _initial_hook_list(root, label, expected)
+            _validate_hook_states(hooks, manifest, installed_path, trust)
+        if _package_hook_rows(_initial_hook_list(root, "after-remove"), installed_path):
+            raise ValueError("removed package Hooks remain in native discovery")
+        _inspect_session_end(manifest, records, helper_rows, installed_path, owned)
         if not _settings_preserved(manifest):
             raise ValueError("shared settings or standalone selection sources changed or absent")
         paused_thread = json.loads(read_regular(root / "retained/paused-thread.json"))["threadId"]
