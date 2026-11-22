@@ -732,14 +732,15 @@ function createNativeTaskExecution(options) {
     const slot = requestOperations.get(requestId);
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
-  function inventoryFallback(args, source, phrases) {
-    if (!source || source.threadId === source.sessionTreeId) return null;
-    // The native call does not attest the descendant's permitted cwd. Its host executor owns that boundary.
-    return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable',
-      reason: 'shared-session-scope-requires-reconciliation',
+  function inventoryFallback(args, source, phrases, missingWorkspace = false) {
+    if (!source) return null;
+    const root = source.threadId === source.sessionTreeId;
+    if (root && !missingWorkspace) return null;
+    return {isError: true, value: {schema: root ? 'yiyuan-accord-capability-inventory/v1' : 'yiyuan-accord-task-execution/v1', state: 'unavailable',
+      reason: root ? 'native-workspace-unavailable' : 'shared-session-scope-requires-reconciliation',
       inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
-        args: ['inventory', '--cwd', args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase])]},
-      claimLimit: 'Run this metadata query with Node through the current task executor in its authorized workspace and within its permissions. If unavailable, keep inventory unknown.'}};
+        args: ['inventory', '--cwd', root ? '.' : args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase])]},
+      claimLimit: 'Use Node in the current task executor and its authorized workspace. If unavailable, keep inventory unknown.'}};
   }
   async function queryCapabilities(args, prepareSkill = false) {
     if (capabilitiesPending.size >= 2) fail('capability-query-busy');
@@ -762,10 +763,9 @@ function createNativeTaskExecution(options) {
       if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(args.cwd)) fail('local-workspace-required');
       const phrases = capabilities.queryPhrases(args.skillQuery);
       const source = sourceOf(params);
-      const fallback = inventoryFallback(args, source, phrases);
+      const fallback = inventoryFallback(args, source, phrases, !nativeWorkspace);
       if (fallback) return fallback;
       rootSource(source);
-      if (!nativeWorkspace) fail('native-workspace-unavailable');
       if (!samePath(args.cwd, nativeWorkspace)) fail('native-workspace-mismatch');
       safeDirectory(args.cwd);
       const value = await queryCapabilities(args);

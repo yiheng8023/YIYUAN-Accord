@@ -665,7 +665,7 @@ async function readStdin(deadlineMs) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (_) { fail('INVALID_INPUT', 'stdin must contain one JSON request'); }
 }
 async function main(args) {
-  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--skill-query "task words" (up to 3)] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
+  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE|. [--skill-query "task words" (up to 3)] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
     prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'},
       selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null',
         firstSelection: {origin: selectionOrigins.join(' | '), sourceRef: 'observed first decision or reminder'},
@@ -681,6 +681,7 @@ async function main(args) {
     if (key === 'skillQuery') (options.skillQuery ??= []).push(value);
     else options[key] = value;
   }
+  if (op === 'inventory' && options.cwd === '.') options.cwd = process.cwd();
   return op === 'inventory' ? inventory(options) : prepare(await readStdin(milliseconds(options.deadlineMs, 10000, 60000)), options);
 }
 if (require.main === module && process.platform === 'linux' && process.send && process.argv[2] === LINUX_GROUP_OWNER) {

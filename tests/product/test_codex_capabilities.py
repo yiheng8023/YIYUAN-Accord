@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from functools import partial
 import hashlib
 import sys
 import json
@@ -230,7 +231,7 @@ catch (error) { console.log(error.code); }"""
         self.assertEqual(result['skills'], [{'name': 'sample', 'path': str(self.skill), 'enabled': True, 'scope': 'user'}])
         self.assertEqual(result['errors'][0]['path'], str(self.root / 'broken' / 'SKILL.md'))
         self.assertNotIn('sensitive-unused-description', json.dumps(result))
-        self.assertEqual([json.loads(x) for x in self.log.read_text().splitlines()],
+        self.assertEqual(self.native_methods(),
                          ['initialize', 'initialized', 'skills/list'])
         self.assertTrue(result['process']['stdinClosed'])
         self.assertTrue(result['process']['exitObserved'])
@@ -277,7 +278,7 @@ catch (error) { console.log(error.code); }"""
         for query in [['one', 'two', 'three', 'four'], ['valid', 'x' * 161]]:
             code, result = self.call('inventory', query=query)
             self.assertEqual((code, result['error']['code']), (1, 'INVALID_INPUT'))
-        self.assertEqual(self.log.read_text().count('"skills/list"'), 1)
+        self.assertEqual(self.native_methods().count('skills/list'), 1)
 
     def test_broad_matches_leave_room_for_specific_task_vocabulary(self):
         rows = [{'name': f'generic-{index}', 'scope': 'user', 'enabled': True,
@@ -289,7 +290,7 @@ catch (error) { console.log(error.code); }"""
                                  query=['review', 'invoice reconciliation'])
         self.assertEqual((code, result['totalMatches'], len(result['skills'])), (0, 13, 8))
         self.assertIn('opaque', [entry['name'] for entry in result['skills']])
-        self.assertEqual(self.log.read_text().count('"skills/list"'), 1)
+        self.assertEqual(self.native_methods().count('skills/list'), 1)
 
     def test_zero_match_distinguishes_enabled_inventory_and_load_errors(self):
         for enabled, load_error, advice in [(True, False, 'one lookup'), (False, False, 'host tools'),
@@ -302,21 +303,26 @@ catch (error) { console.log(error.code); }"""
                                  (int(enabled), int(load_error)))
                 self.assertIn(advice, result['nextStep'])
 
+    def installed_skill(self):
+        return {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
+                'description': 'Review installed workflow evidence'}
+
+    def native_methods(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
     def test_exact_plugin_skill_is_rechecked_in_the_same_native_connection(self):
-        remote = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
-                  'description': 'Review installed workflow evidence'}
+        remote = self.installed_skill()
         fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[remote])
         code, value = self.call('inventory', fixture=fixture, query=['unused description', 'catalog:installed'])
         self.assertEqual(code, 0, value)
         self.assertEqual([row['name'] for row in value['skills']], ['catalog:installed', 'sample'])
         self.assertEqual(value['catalogCoverage'], {'state': 'native-snapshot', 'reads': 2,
             'requestedExactUnconfirmed': [], 'priorNamespacesMissing': 0, 'firstGeneralLookup': False})
-        self.assertEqual([json.loads(row) for row in self.log.read_text().splitlines()],
+        self.assertEqual(self.native_methods(),
                          ['initialize', 'initialized', 'skills/list', 'skills/list'])
 
     def test_broad_query_rechecks_a_plugin_family_previously_seen_in_the_same_workspace(self):
-        remote = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
-                  'description': 'Review installed workflow evidence'}
+        remote = self.installed_skill()
         fixture = self.fixture(mode='cold-peer', load_error=False, late_skills=[remote])
         script = """
 const {inventory}=require(process.argv[1]); const [cwd,codexPath]=process.argv.slice(2);
@@ -336,8 +342,7 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         self.assertEqual([m['name'] for m in other['skills']], ['sample'])
 
     def test_first_task_word_query_rechecks_empty_and_partial_cold_snapshots(self):
-        late = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
-                'description': 'Review installed workflow evidence'}
+        late = self.installed_skill()
         for start in ([], [{**late, 'name': 'local-review'}]):
             with self.subTest(initial_candidates=len(start)):
                 fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=start, late_skills=[late])
@@ -551,7 +556,7 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
         self.assertIn('coordinator-dispatched', result['cli']['stdin'])
         self.assertTrue(result['cli']['requiresNativeLoadVerification'])
-        self.assertEqual(len(self.log.read_text().splitlines()), 3)
+        self.assertEqual(len(self.native_methods()), 3)
 
     def test_disabled_selection_is_rejected(self):
         code, result = self.call('prepare', self.request(), fixture=self.fixture(enabled=False))
@@ -667,7 +672,7 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         self.assertTrue(result['process']['closeObserved'], result)
         # Attempted query stage is not a receipt; the fixed peer records intake.
         self.assertTrue(self.log.is_file(), result)
-        self.assertIn('initialize', [json.loads(line) for line in self.log.read_text().splitlines()])
+        self.assertIn('initialize', self.native_methods())
         self.assertIn(result['process']['queryPhase'], ['initialize', 'initialized', 'skills-list'])
         self.assertGreaterEqual(result['process']['terminationElapsedMs'], 0)
         self.assertIsNone(result['process']['terminationError'])
@@ -723,7 +728,7 @@ setTimeout(()=>process.exit(2),5000).unref();
             self.assertNotIn('secret-', output)
             value = json.loads(output)
             self.assertTrue(self.log.is_file(), value)
-            self.assertIn('initialize', [json.loads(line) for line in self.log.read_text().splitlines()])
+            self.assertIn('initialize', self.native_methods())
             self.assertEqual(value['code'], 'CLEANUP_UNVERIFIED', value)
             self.assertFalse(value['process']['exitObserved'], value)
             self.assertFalse(value['process']['closeObserved'], value)
@@ -891,19 +896,25 @@ setTimeout(()=>process.exit(2),5000).unref();
 
 
 class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
+    def search_catalog(self, send, responses, arguments):
+        request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog', 'arguments': arguments})
+        response = responses.get(timeout=5)
+        self.assertEqual(response['id'], request_id, response)
+        return response['result']
+
     def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
         fixture, _ = self.execution_skill()
         _, responses, send, legacy = self.start_execution_wire(capability_cli=fixture)
-
-        def search(arguments):
-            request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog', 'arguments': arguments})
-            response = responses.get(timeout=5)
-            self.assertEqual(response['id'], request_id, response)
-            return response['result']
-
+        search = partial(self.search_catalog, send, responses)
         args = {'cwd': str(self.work), 'skillQuery': ['接续', 'unused description']}
         self.catalog_workspace(send, responses, turn_id='previous-turn')
-        self.assertEqual(search(args)['structuredContent']['reason'], 'native-workspace-unavailable')
+        missing = search({**args, 'cwd': str(self.root/'unverified')})['structuredContent']
+        self.assertEqual(missing['reason'], 'native-workspace-unavailable')
+        recipe = missing['inventoryRead']
+        self.assertEqual(recipe['args'][:3], ['inventory', '--cwd', '.'])
+        run = owned_run([self.node, recipe['helperPath'], *recipe['args'], '--codex', str(fixture)], cwd=self.work)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertTrue(os.path.samefile(json.loads(run.stdout)['cwd'], self.work))
         self.catalog_workspace(send, responses)
         result = search(args)
         self.assertFalse(result['isError'], result)
@@ -929,6 +940,7 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertTrue(unavailable['isError'], unavailable)
                 self.assertEqual(unavailable['structuredContent']['reason'], reason)
                 self.assertNotIn('skills', unavailable['structuredContent'])
+                self.assertNotIn('inventoryRead', unavailable['structuredContent'])
         if os.name == 'nt':
             network = search({**args, 'cwd': r'\\not-a-local-root\lookup'})
             self.assertEqual(network['structuredContent']['reason'], 'local-workspace-required')
@@ -959,11 +971,8 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         (self.work/'drain.json').write_text('changed quiescence evidence', encoding='utf-8')
         before = self.files()
         self.catalog_workspace(send, responses)
-        request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog',
-            'arguments': {'cwd': str(self.work), 'skillQuery': 'review'}})
-        response = responses.get(timeout=5)
-        self.assertEqual(response['id'], request_id, response)
-        self.assertFalse(response['result']['isError'], response)
+        result = self.search_catalog(send, responses, {'cwd': str(self.work), 'skillQuery': 'review'})
+        self.assertFalse(result['isError'], result)
         self.assertEqual(self.files(), before)
         execute('inspect', operationId=operation_id)
         self.execution_at_phase(execute, operation_id, 'cancelled-held')
@@ -973,12 +982,9 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         fixture, _ = self.execution_skill(catalog_mode='foreign-cwd')
         _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
         self.catalog_workspace(send, responses)
-        request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog',
-            'arguments': {'cwd': str(self.work), 'skillQuery': 'sample'}})
-        response = responses.get(timeout=5)
-        self.assertEqual(response['id'], request_id, response)
-        self.assertTrue(response['result']['isError'], response)
-        value = response['result']['structuredContent']
+        result = self.search_catalog(send, responses, {'cwd': str(self.work), 'skillQuery': 'sample'})
+        self.assertTrue(result['isError'], result)
+        value = result['structuredContent']
         self.assertEqual((value['state'], value['reason']), ('unavailable', 'NATIVE_QUERY_FAILED'))
         self.assertNotIn('totalMatches', value)
         self.assertTrue(value['process']['closeObserved'])

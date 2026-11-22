@@ -82,9 +82,11 @@ The installed [helper](../../../runtime/codex-capabilities.cjs) provides the sam
 bounded lookup and preparation when the MCP route is unavailable. Run its
 `--help`, then `inventory --cwd ABSOLUTE` or pipe the structured request to
 `prepare --cwd ABSOLUTE`.
-For a shared-session subtask, an `inventoryRead` response supplies the installed
-helper path and argument list. Run that inventory once through the subtask's own
-permitted Node executor in its authorized workspace. If the host disallows it,
+An `inventoryRead` response supplies the installed helper path and arguments.
+Run it once with Node in the current task's authorized workspace. For a root
+task without a verified workspace, `inventory --cwd .` uses the executor's
+working directory. Shared-session subtasks use their own permitted executor.
+If the host disallows the lookup,
 retain the discovery gap and continue with the available evidence. Parent
 receipt reads, execution preparation and task control stay with their owner.
 An explicit `--codex` selects an absolute executable or installed JavaScript launcher;
