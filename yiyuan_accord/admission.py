@@ -153,6 +153,25 @@ def _outcome_value(expected, pointer):
     return value
 
 
+def _source_outcome(facts, pointer, episode):
+    """Read the exact consequence in flat facts, a retained facet, or a full record."""
+    facet_name = _outcome_pointer(pointer)[0]
+    observations = []
+    for source in (facts, facts.get("facts")):
+        if not isinstance(source, dict):
+            continue
+        same_episode = facts.get("episodeId", episode) == source.get("episodeId", episode) == episode
+        direct = _outcome_value(source, pointer)
+        if direct is not _MISSING_OUTCOME:
+            observations.append(same_episode and direct is True)
+        facet = source.get(facet_name)
+        if isinstance(facet, dict) and "value" in facet:
+            wrapped = _outcome_value({facet_name: facet["value"]}, pointer)
+            if wrapped is not _MISSING_OUTCOME:
+                observations.append(same_episode and facet.get("episodeId") == episode and wrapped is True)
+    return all(observations) if observations else _MISSING_OUTCOME
+
+
 def _case_supports_obligation(case, obligation, applicability, supplemental):
     key = obligation["id"]
     material = applicability.get(case["id"], {})
@@ -1380,7 +1399,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
                         and isinstance(node["facts"], dict) and bool(node["facts"])
                         and sources[node["source"]]["sha256"] == _hash(node["facts"]))
                 previous = node["sequence"]
-                value = _outcome_value(node["facts"], obligation["pointer"])
+                value = _source_outcome(node["facts"], obligation["pointer"], record["episodeId"])
                 if value is not _MISSING_OUTCOME:
                     observed = value
             # An ordered source can record a failed attempt and a later resolution.

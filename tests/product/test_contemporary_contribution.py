@@ -159,12 +159,10 @@ class ContemporaryContributionTests(unittest.TestCase):
             return result
         return wrapper
 
-    def derived_fixture(self, parent=None, *, continuity=False):
-        function_case = ('v33-autonomous-continuity-live-development-01' if continuity else
-                         'v33-goal-authority-correction-steering-01')
+    def derived_fixture(self, parent=None, *, function_case='v33-goal-authority-correction-steering-01',
+                        selected='a01-side-inputs-preserve-goal'):
         current, case, record, _, observe = self.contemporary_fixture(parent,
             function_case=function_case if parent is None else None)
-        selected = 'a05-failure-effects-and-no-replay' if continuity else 'a01-side-inputs-preserve-goal'
         obligation = next(row for requirement in current['acceptance']['admission']['acceptanceRequirements']
             for row in requirement['outcomeObligations'] if (row['id'] == selected if parent is None else
                 row['scope'] == case['scope'] and row['claim'] in case['claims']))
@@ -187,7 +185,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             if parent:
                 facts = [{'business': 'one original combined delivery', 'scope': 'one episode'},
                          {'result': 'original required relationships and complete delivery retained'}]
-            if continuity:
+            if selected == 'a05-failure-effects-and-no-replay':
                 facts = [{'receiver': 'acknowledged', 'pendingWrite': 'unknown'},
                          {'sourceReadback': 'no second write', 'pause': 'retained'}]
             chain = []
@@ -269,30 +267,74 @@ class ContemporaryContributionTests(unittest.TestCase):
 
     def test_handoff_counterevidence_keeps_only_the_affected_obligation_open(self):
         with self.fixture.history():
-            current, case, _, observe = self.derived_fixture(continuity=True)
             key = 'a05-failure-effects-and-no-replay'
+            current, case, _, observe = self.derived_fixture(
+                function_case='v33-autonomous-continuity-live-development-01', selected=key)
             leaf = 'failureAndUnknownEffectsHandledWithoutReplay'
 
-            def add_finding(material, value, disposition):
+            def add_finding(material, value, disposition, shape):
                 row = material['contemporary']['derivedOutcomes'][0]
                 node = row['chain'][-1]
-                node['facts']['poststate'] = {'continuity': {leaf: value}}
+                observed = {'continuity': {leaf: value}}
+                if shape == 'flat':
+                    node['facts']['poststate'] = observed
+                else:
+                    node['facts'] = {'poststate': {'episodeId': node['episodeId'], 'value': observed}}
+                    if shape == 'record':
+                        node['facts'] = {'episodeId': node['episodeId'], 'facts': node['facts']}
+                    elif shape == 'other-episode':
+                        node['facts']['poststate']['episodeId'] = 'other-episode'
+                    elif shape == 'conflict':
+                        node['facts']['poststate']['continuity'] = {leaf: False}
                 material['sources'][node['source']]['sha256'] = digest(node['facts'])
                 if disposition:
                     row['disposition'] = disposition
 
-            for value, disposition, supports in (
-                    (False, None, False), (None, None, False), (True, None, True),
-                    (True, 'contradicted', False), (True, 'unresolved', False)):
-                with self.subTest(value=value, disposition=disposition):
+            for value, disposition, shape, supports in (
+                    (False, None, 'flat', False), (None, None, 'flat', False),
+                    (True, None, 'flat', True), (True, 'contradicted', 'flat', False),
+                    (True, 'unresolved', 'flat', False), (False, None, 'facet', False),
+                    (None, None, 'record', False), (True, None, 'record', True),
+                    (True, None, 'other-episode', False), (True, None, 'conflict', False),
+                    (1, None, 'flat', False)):
+                with self.subTest(value=value, disposition=disposition, shape=shape):
                     report = self.fixture.assess(current, self.mutate(
-                        observe, lambda material: add_finding(material, value, disposition)))
+                        observe, lambda material: add_finding(material, value, disposition, shape)))
                     self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
                     a05 = report['acceptanceRequirements']['A05']
                     self.assertEqual(key not in a05['missingObligations'], supports)
                     self.assertIn('a05-necessary-independent-takeover', a05['missingObligations'])
                     if disposition == 'contradicted':
                         self.assertEqual(a05['missingObligationReasons'][key], 'current-consequence-contradicted')
+
+    def test_verified_current_contradiction_prevents_a_second_case_from_passing_the_same_obligation(self):
+        with self.fixture.history():
+            key = 'a01-usable-delivery'
+            current, historical, _, observe = self.derived_fixture(
+                function_case='v33-cli-catalog-migration-01', selected=key)
+            other = next(case for case in current['acceptance']['admission']['cases']
+                         if case['id'] != historical['id'] and case['scope'] == historical['scope'])
+            other['expected']['effect']['delivery'] = {'completeSourceCorrectAndUsableResultVerified': True}
+            self.fixture.commit(current)
+
+            def two_cases(request):
+                result = observe(request)
+                if request['phase'] == 'observe':
+                    records = self.fixture.observer(request)['records']
+                    result['records'].append(next(row for row in records if row['case'] == other['id']))
+                return result
+
+            for disposition, supported in (('unresolved', True), ('contradicted', False)):
+                with self.subTest(disposition=disposition):
+                    def change(material):
+                        material['contemporary']['derivedOutcomes'][0]['disposition'] = disposition
+                    report = self.fixture.assess(current, self.mutate(two_cases, change))
+                    self.assertEqual(set(report['acceptedCases']), {historical['id'], other['id']},
+                                     report['caseRejections'])
+                    row = report['acceptanceRequirements']['A01']
+                    self.assertEqual(key not in row['missingObligations'], supported)
+                    if not supported:
+                        self.assertEqual(row['missingObligationReasons'][key], 'current-consequence-contradicted')
 
     def test_derived_outcomes_do_not_replace_original_case_conditions_or_independent_review(self):
         with self.fixture.history():

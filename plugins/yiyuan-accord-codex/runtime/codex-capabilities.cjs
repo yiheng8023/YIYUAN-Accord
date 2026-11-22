@@ -217,16 +217,36 @@ function readSource(file, maximum, optional = false) {
   try { body = new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch (_) { fail('INVALID_SOURCE', 'selected source is not UTF-8'); }
   return {realPath, sha256: digest(bytes), body};
 }
+function sourceInvocationRestriction(skill) {
+  if (!/^\uFEFF?---[ \t]*(?:\r?\n|$)/.test(skill)) return 'unspecified';
+  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(skill);
+  if (!header) return 'unknown';
+  const lines = header[1].split(/\r?\n/).filter(line => !/^\s*(?:#.*)?$/.test(line));
+  if (!lines.length) return 'unspecified';
+  const indent = /^ */.exec(lines[0])[0];
+  let restriction = 'unspecified';
+  for (const line of lines) {
+    if (!line.startsWith(indent)) return 'unknown';
+    const field = line.slice(indent.length);
+    if (field.startsWith(' ')) continue; // Nested value or literal block text.
+    // Only ordinary block-mapping keys have an unambiguous identity here.
+    // Complex keys, aliases and merges require the author's native entry.
+    const entry = /^(?:([A-Za-z0-9_-]+)|"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)')[ \t]*:(?:[ \t]+(.*)|$)/.exec(field);
+    if (!entry) return 'unknown';
+    if ((entry[1] || entry[2] || entry[3]) !== 'disable-model-invocation') continue;
+    const value = /^(true|false)(?:[ \t]+#.*)?$/i.exec((entry[4] || '').trim());
+    if (restriction !== 'unspecified' || !value) return 'unknown';
+    restriction = value[1].toLowerCase() === 'true';
+  }
+  return restriction;
+}
 function invocationPolicy(skill, yaml) {
-  const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skill)?.[1] || '';
-  const declarations = [...frontmatter.matchAll(/^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:[ \t]*(.*)$/gm)];
-  const model = declarations.length === 1 && /^(true|false)(?:[ \t]+#.*)?$/i.exec(declarations[0][1].trim());
   const sections = yaml == null ? [] : [...yaml.matchAll(/^policy:\s*\r?\n((?:[ \t]+[^\n]*(?:\n|$)|\r?\n)*)/gm)];
   const implicit = sections.length === 1 ? [...sections[0][1].matchAll(/^[ \t]+allow_implicit_invocation:\s*(true|false)\s*$/gm)] : [];
   const rootLines = yaml?.split(/\r?\n/).filter(line => /^[^\s#]/.test(line));
   const interfaceOnly = rootLines?.length === 1 && /^interface:[ \t]*(?:#.*)?$/.test(rootLines[0]);
   return {allowImplicitInvocation: implicit.length === 1 ? implicit[0][1] === 'true' : yaml == null || interfaceOnly ? 'unspecified' : 'unknown',
-    disableModelInvocation: model ? model[1].toLowerCase() === 'true' : declarations.length ? 'unknown' : 'unspecified',
+    disableModelInvocation: sourceInvocationRestriction(skill),
     interpretation: 'Observed metadata only; false implicit matching is not a delegation prohibition. Review source-body restrictions separately.'};
 }
 async function prepare(raw, options) {

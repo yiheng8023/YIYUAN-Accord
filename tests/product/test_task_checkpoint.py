@@ -681,10 +681,41 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 self.assertLessEqual(len(json.loads(result.stdout)['hookSpecificOutput']['additionalContext'].encode()), 16000)
                 with entry.open('ab') as stream:
                     stream.write(b'y')
+                compact = invoke('startup')
+                self.assertEqual(compact.returncode, 0, compact.stderr)
+                full_body = json.loads(compact.stdout)['hookSpecificOutput']['additionalContext']
+                self.assertIn('Resolve relative Skill links from the entry source file.', full_body)
+                self.assertIn('!y', full_body)
+                self.assertIn(str(entry), full_body)
+                self.assertLessEqual(len(full_body.encode()), 14000)
+                with entry.open('ab') as stream:
+                    stream.write(b'z' * (14001 - len(full_body.encode())))
                 result = invoke('fork')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b'', 'never emit a truncated foundation or entry')
                 self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()}, before)
+
+    def test_long_multibyte_package_root_keeps_resolvable_skill_links(self):
+        package = self.root / ('维护' * 30) / ('候选' * 30)
+        shutil.copytree(RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex', package)
+        entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
+        foundation = (entry.parent / 'references/meta-guidance.md').read_bytes()
+        for event in ({'hook_event_name': 'SessionStart', 'source': 'startup'},
+                      {'hook_event_name': 'SubagentStart', 'agent_id': 'child', 'agent_type': 'reviewer'}):
+            result = subprocess.run([self.node, str(package / 'runtime/accord-hook.cjs')],
+                                    input=json.dumps(event).encode(), env=self.environment,
+                                    cwd=self.work, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+            self.assertIn(str(entry), context)
+            self.assertIn('Resolve relative Skill links from the entry source file.', context)
+            self.assertIn(foundation, context.encode())
+            for name in ('coordinate-capabilities', 'maintain-task-continuity',
+                         'verify-and-close-outcome', 'manage-plugin-lifecycle'):
+                target = package / 'skills' / name / 'SKILL.md'
+                relative = '../' + name + '/SKILL.md'
+                self.assertTrue(str(target) in context or
+                                (relative in context and (entry.parent / relative).samefile(target)))
 
     def test_default_entry_includes_exact_translation_and_rejects_changed_foundation(self):
         package = self.root / 'meta-package'

@@ -13,18 +13,17 @@ if it is not already available. It creates no facts, task state or authority;
 respect the host's instruction hierarchy and the user's applicable choices.
 Repeated delivery of the same guidance is one foundation, not extra authority.
 
-Before a specialist decision, match the work you are about to do to enabled
-Skills. Editing agent instructions can call for a writing Skill even during
-debugging. Use a fitting Skill in time to guide the action. If the catalog
-cuts off a trigger or hides a likely match, use `coordinate_task_execution`
-with action `inventory` and task words in `skillQuery` to search full
-descriptions. Check the selected source's invocation policy.
+Start with the host's own tools. Third-party Skills and managers are optional.
+Before specialist work, select a fitting enabled Skill within its source policy.
+For an abbreviated catalog, search full descriptions with
+`coordinate_task_execution`, action `inventory`, and task words in `skillQuery`.
 
-When a missing capability, repeated workaround or likely reduction in rework
-could change the approach, compare available tools with a maintained external
-option. Use an authorized public catalog or web search on your own initiative,
-with public task terms. Verify suitability and use a permitted option. Explain
-what it changed when that matters to the user. Keep routine work direct.
+For a capability gap or a credible improvement, independently look for a tool
+in the host marketplace or on the public web using public task terms. Compare
+fit, permissions and upkeep. Obtain the user's confirmation for new installs,
+enablement or trust before using the addition. Verify its effect. When the host
+covers a former need, drop the task-specific route. Use existing host controls
+and check ownership and dependents before freezing or retiring a shared addition.
 
 For a Desktop transfer, follow the receiving chat through its first useful
 action or justified pause. Verify that result, pending effects and the sole

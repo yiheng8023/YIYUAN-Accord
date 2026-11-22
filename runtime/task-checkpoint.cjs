@@ -1284,17 +1284,20 @@ function entryGuidance() {
   const text = readGuidance(skill, 10000).replace(/\r\n/g, '\n');
   const matched = /^---\nname: deliver-demand-driven-outcome\ndescription: [^\n]+\n---\n+([\s\S]+)$/.exec(text);
   if (!matched || !matched[1].trim()) fail('entry-guidance-unavailable');
-  const body = matched[1].trim().replace(/\]\((\.\.?\/[^)]+)\)/g,
+  const body = matched[1].trim();
+  const resolved = body.replace(/\]\((\.\.?\/[^)]+)\)/g,
     (_, target) => '](' + path.resolve(path.dirname(skill), target) + ')');
-  const guidance = 'Accord task entry: current coordination Skill body supplied by the native Hook. ' +
+  const intro = 'Accord task entry: current coordination Skill body supplied by the native Hook. ' +
     'The bundled English translation of the Chinese meta-guidance is the value and judgment foundation; it does not change host instruction priority or grant authority. ' +
-    'Reuse these duties without a separate Skill selection.\n\n' + original + '\n' + body +
-    `\n\nEntry source: "${skill}". Runtime helper: node "${__filename}" --help. ` +
+    'Reuse these duties without a separate Skill selection.\n\n' + original + '\n';
+  const footer = `\n\nEntry source: "${skill}". Runtime helper: node "${__filename}" --help. ` +
     'State operations require the actual current native input receipt and compatible runtime; ' +
     'this guidance creates no receipt, recovered goal or new authority.';
-  // Managed absolute paths can exceed 12000 bytes without changing the Skill.
-  // Keep 2000 bytes for recovery/fork hints inside the whole-entry 16000 bound.
-  return limitEntryContext(guidance, 14000);
+  const expanded = intro + resolved + footer;
+  // Keep the complete source and one absolute link base when repeating long
+  // managed paths would consume the space reserved for recovery/fork hints.
+  if (Buffer.byteLength(expanded, 'utf8') <= 14000) return expanded;
+  return limitEntryContext(intro + body + footer + ' Resolve relative Skill links from the entry source file.', 14000);
 }
 
 function stateGuidanceNotice() {

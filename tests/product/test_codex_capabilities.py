@@ -212,6 +212,22 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(code, 0, result)
         self.assertEqual(result['source']['policy']['allowImplicitInvocation'], 'unspecified')
 
+    def test_source_policy_handles_root_indentation_and_ambiguous_mappings(self):
+        for frontmatter, allowed in (
+                ('  name: sample\n  "disable-model-invocation": true\n---\n', False),
+                ('{name: sample, disable-model-invocation: true}\n---\n', False),
+                ('name: sample\n<<: *defaults\n---\n', False),
+                ('name: sample\ndisable-model-invocation: true\n', False),
+                ('  name: sample\n  description: |\n    disable-model-invocation: true\n---\n', True)):
+            with self.subTest(frontmatter=frontmatter):
+                self.skill.write_text('---\n' + frontmatter, encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                if allowed:
+                    self.assertEqual(code, 0, result)
+                else:
+                    self.assertEqual((code, result.get('error', {}).get('code')), (1, 'SKILL_INVOCATION_RESTRICTED'))
+                    self.assertNotIn('nativeInput', result)
+
     def test_native_cwd_alias_uses_the_requested_canonical_inventory(self):
         alias = self.root / 'cwd-alias'
         if os.name == 'nt':

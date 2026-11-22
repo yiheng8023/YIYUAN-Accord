@@ -127,7 +127,10 @@ cache, the current Hook approval, an actual Hook event and the version returned
 by the running MCP server. An existing session can still have an earlier
 runtime while the new package is on disk. Public installation follows the
 published tag. Qualify behavior on the selected version with the existing
-[ordinary-entry criteria](docs/operations/ACCEPTANCE-v3.3.md#r149-acceptance).
+[ordinary-entry criteria](docs/operations/ACCEPTANCE-v3.3.md#r150-acceptance).
+Development machines may use CC Switch and third-party Skill packs. For
+initial-installation checks, inspect the effective native Skill inventory.
+A new configuration directory can still inherit account-level Skills.
 
 Run current development and package admission from a Git checkout with the
 repository's full history. Source archives alone are not a validation checkout:

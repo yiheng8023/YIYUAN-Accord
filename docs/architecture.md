@@ -340,7 +340,13 @@ input. A source that reserves invocation for the user also binds delegated
 selection. A material capability gap, recurring workaround or likely reduction
 in rework can justify comparing a maintained public alternative under the
 current authority. The acceptance evidence is the choice in the original task
-and its effect on the deliverable. [Ordinary-entry acceptance](operations/ACCEPTANCE-v3.3.md#r149-acceptance)
+and its effect on the deliverable. A native-only initial setup is supported.
+Installed Skill packs and configuration managers are optional. Existing host
+marketplaces and public capability searches supply candidates for a specific
+need. Installation and trust follow the user's applicable decisions. Verify a
+native replacement against that need before releasing a redundant task route.
+Shared installations retain their owners, dependents and recovery responsibilities.
+[Ordinary-entry acceptance](operations/ACCEPTANCE-v3.3.md#r150-acceptance)
 
 ### Responsibility before packaging
 

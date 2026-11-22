@@ -1,7 +1,9 @@
 # Native capabilities, Skill input and delegation evidence
 
 Read for native inventory, deliberate Skill input or missing delegation receipts.
-Use the current task's authority, manager, enabled choices and source restrictions.
+Use the native inventory and the current task's authority, enabled choices and
+source restrictions. A separately configured manager is an optional source of
+ownership information. An initial installation can have zero third-party Skills.
 This interface supplies metadata and a prepared input; the coordinator still owns
 workflow fit, target control, execution, verification and resource closure.
 
@@ -63,9 +65,15 @@ coordinator's adoption or rejection with reasons. Recheck source identity and
 owned process closure. A formatted input, metadata receipt or target assertion is
 insufficient. Keep manager-owned files and policy unchanged.
 
-Discovery beyond installed capabilities remains a bounded comparison for a real
-gap or plausible benefit. This local query is not an ecosystem search, enablement
-or installation. The [official Skill policy](https://learn.chatgpt.com/docs/build-skills)
+For a gap or plausible benefit, look for a suitable capability in an available
+host marketplace or on the public web. Check the candidate's source, fit,
+permissions and upkeep. Present anything needing a new installation decision
+to the user. Reuse a prior confirmation that covers the same effect and conditions.
+After installation check actual loading, task use and outcome. If a native
+feature takes over, test it against the original need, end the redundant
+task route, and use the owner's existing controls for any authorized freeze
+or retirement. Preserve shared dependents and a recovery route.
+The [official Skill policy](https://learn.chatgpt.com/docs/build-skills)
 distinguishes implicit matching from explicit invocation; actual dispatch and
 support remain bound to the current host version and task authority.
 
