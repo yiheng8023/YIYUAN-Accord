@@ -1993,7 +1993,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             self.assertFalse(answer["sourceReleaseAllowed"])
         self.assertEqual(before, self.state_snapshot())
 
-    def native_transcript(self):
+    def native_transcript(self, before_context=()):
         self.session = '11111111-2222-4333-8444-555555555555'
         self.native_host = dict(threadId=self.session, turnId='native-turn', model='fixture-model',
                                 hostVersion='current-fixture-host', sourceRef='native-fixture-call')
@@ -2003,6 +2003,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.transcript.parent.mkdir(parents=True)
         self.transcript.write_text('', encoding='utf-8')
         self.append_native('session_meta', dict(id=self.session, cwd=str(self.work), cli_version='0.154.0'))
+        for kind, payload in before_context:
+            self.append_native(kind, payload)
         self.append_native('turn_context', dict(turn_id='native-turn', cwd=str(self.work), model='fixture-model'))
         self.append_usage(4000)
         self.event('UserPromptSubmit', prompt='Continue the authorized delivery.', turn_id='native-turn',
@@ -2019,8 +2021,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             last_token_usage=dict(total_tokens=last), total_token_usage=dict(total_tokens=1000000),
             model_context_window=window)))
 
-    def origin_bound_task(self):
-        self.native_transcript()
+    def origin_bound_task(self, before_context=()):
+        self.native_transcript(before_context)
         lines = self.transcript.read_bytes().splitlines(keepends=True)
         meta = json.loads(lines[0]); meta['payload']['source'] = 'cli'
         self.transcript.write_bytes(json.dumps(meta).encode('utf-8')+b'\n'+b''.join(lines[1:]))
@@ -2093,6 +2095,25 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertFalse(context['sourceReleaseAllowed'])
         self.assertEqual(self.state_snapshot(), before)
         self.assertEqual(receipt.read_bytes(), before_receipt)
+
+    def test_retained_context_checks_predecessors_beyond_the_session_header(self):
+        turn = 'native-turn'
+        marker = dict(compaction_response_id='c1', resume_metadata=dict(last_started_turn_id=turn),
+            latest_token_usage_record=dict(thread_id='11111111-2222-4333-8444-555555555555', turn_id=turn, response_id='c1'))
+        for previous, expected in [(('event_msg', {'type': 'task_started'}), 'observed'),
+                                   (('compacted', marker), 'unknown'), (('compacted', {}), 'unknown')]:
+            with self.subTest(previous=previous[0]):
+                self.setUp()
+                self.origin_bound_task([('response_item', {'type': 'message', 'content': 'x' * 70000}),
+                                        previous, ('world_state', {})])
+                self.append_origin_padding(17*1024*1024)
+                self.append_usage(4200)
+                result = self.invoke(dict(op='observe-context', currentHost=self.native_host))
+                self.assertEqual(result['state'], expected, result)
+                if expected == 'observed':
+                    self.assertEqual(result['lastResponseTokens'], 4200)
+                else:
+                    self.assertEqual(result['reason'], 'compaction-in-progress')
 
     def test_native_origin_proof_rejects_forgery_stale_basis_and_cross_task(self):
         checkpoint, receipt = self.origin_bound_task()

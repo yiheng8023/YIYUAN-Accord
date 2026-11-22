@@ -505,7 +505,10 @@ checkpoint write. It binds the verified cursor to the exact receipt, input basis
 epoch, session and workspace; inspection never writes this proof or accepts it
 from caller parameters. It only locates source evidence for revalidation. The
 ordinary origin search remains 16 MiB and the retained origin-to-EOF validation
-window remains 32 MiB. An older or changed basis, pause or unverifiable prefix
+window remains 32 MiB. To classify a window at that origin, the context reader
+can use the preceding two complete records from the header or from spare read
+capacity. A coherent retry also compares the bytes used for that lookback.
+An older or changed basis, pause or unverifiable prefix
 still holds dependent actions; saving a cursor neither rolls its origin forward
 nor establishes unlimited continuity or takeover.
 When that window is exhausted, explicit current-host input inspection can

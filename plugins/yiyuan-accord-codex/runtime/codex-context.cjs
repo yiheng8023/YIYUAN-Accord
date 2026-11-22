@@ -418,7 +418,7 @@ function completedCompaction(line, sessionId, turnId) {
 
 // Desktop can publish the rebuilt token sample before closing its compaction
 // item. Only this ordered, same-turn native sequence can retain that sample.
-function rebuiltSampleOffset(rows, endIndex, binding, completion) {
+function rebuiltSampleOffset(rows, endIndex, binding, completion, origin = 0) {
   let i = endIndex;
   const previous = () => i > 0 ? parseRow(rows[--i]) : null;
   const usage = previous();
@@ -439,7 +439,9 @@ function rebuiltSampleOffset(rows, endIndex, binding, completion) {
   const receipt = data?.latest_token_usage_record;
   if (receipt?.thread_id !== binding.sessionId || receipt.turn_id !== binding.turnId ||
       data.resume_metadata?.last_started_turn_id !== binding.turnId ||
-      !boundedText(data.compaction_response_id, 256) || receipt.response_id !== data.compaction_response_id) return null;
+      !boundedText(data.compaction_response_id, 256) || receipt.response_id !== data.compaction_response_id) {
+    return rows[i].offset < origin ? 'prefix-missing' : null;
+  }
   if (!completion) return rows[i].offset;
   const times = [completion.payload.started_at_ms, Date.parse(marker.timestamp), Date.parse(context.timestamp),
     Date.parse(usage.timestamp), completion.payload.completed_at_ms, Date.parse(completion.timestamp)];
@@ -1817,6 +1819,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tail;
   let tailOffset;
   let retainedOrigin = false;
+  let lookbehind = 0;
   let receiptMarker = null, recentInput = null, longRecovery = false;
   const rolloutRef = `codex-rollout:${relative.split(path.sep).join('/')}`;
   try {
@@ -1885,6 +1888,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       // Read each byte once on the same descriptor and fixed snapshot size.
       // Keep bounded bytes/row views; rebuild every semantic sequence below.
       tailOffset = retained.anchorOffset;
+      if (!inputScan && !proofOnly && tailOffset > head.length) {
+        const spare = (snapshot?.maximumBytes ?? MAX_RETAINED_BYTES) - head.length - (size - tailOffset);
+        lookbehind = Math.min(HEAD_BYTES, Math.max(0, spare));
+        tailOffset -= lookbehind;
+      }
       tail = readSlice(fd, tailOffset, size - tailOffset, TAIL_BYTES);
       retainedOrigin = true;
     } else if (!options.toolFailure) {
@@ -1927,6 +1935,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   };
   if (snapshot) Object.assign(snapshot, {identity, size: Number(before.size), head, tail, tailOffset, transcriptPath, sourceUnchanged});
   if (!sourceUnchanged()) return empty('transcript-path-changed-after-read');
+  let beforeOrigin = [];
+  if (retainedOrigin && !inputScan && !proofOnly) {
+    // Keep every byte in the retry snapshot. Only the original anchored suffix
+    // enters the input proof; the two preceding records classify the window.
+    tailOffset += lookbehind;
+    const prior = tailOffset <= head.length ? head.subarray(0, tailOffset) : tail.subarray(0, lookbehind);
+    tail = tail.subarray(lookbehind);
+    if (prior.at(-1) === 10) {
+      const start = tailOffset - prior.length;
+      const rows = completeLines(prior, start, start > 0).slice(-2);
+      if (rows.every(row => text(parseRow(row)?.type))) beforeOrigin = rows;
+    }
+  }
   // Parsing, media decoding and proof derivation can outlast the file read.
   // Recheck the same source after deriving a result; this is a bounded snapshot,
   // not an atomic transaction with the native writer's future appends.
@@ -2012,6 +2033,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let sawEarlierCompaction = false;
   const generationEvents = [];
   const openCompactions = new Set();
+  const rebuildRows = beforeOrigin.length ? beforeOrigin.concat(tailRows) : tailRows;
 
   for (const [index, row] of tailRows.entries()) {
     const line = parseRow(row);
@@ -2067,7 +2089,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
       const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
-        ? rebuiltSampleOffset(tailRows, index, binding, line) : null;
+        ? rebuiltSampleOffset(rebuildRows, beforeOrigin.length + index, binding, line) : null;
       if (!integer(rebuiltAt)) {
         latestToken = null;
         pendingGeneration = 'compaction';
@@ -2140,7 +2162,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     // Desktop reports a rebuilt window before proving completion.
     const beforeCompletion = !responseUsage && !capacitySourceCursor &&
-      rebuiltSampleOffset(tailRows, index + 1, binding) !== null;
+      rebuiltSampleOffset(rebuildRows, beforeOrigin.length + index + 1, binding, null, tailOffset) !== null;
     if (!beforeCompletion && requiresPairedUsage && (!responseUsage || responseUsage.at > sampleAtMs ||
         canonical(responseUsage.usage) !== canonical(info.last_token_usage))) {
       latestToken = null;
