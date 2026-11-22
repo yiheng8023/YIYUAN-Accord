@@ -26,6 +26,19 @@ This module performs the bounded transfer after those conditions are established
 
 ## App task input compatibility
 
+For an authorized Desktop chat transfer, preserve the source record and stop its
+transferred writes. Give the receiver the bound checkout, original evidence and
+every pause, pending effect and unfinished duty. Reuse the actual user's grant
+for the operations it covers. Each app tool still controls its own scope.
+
+At the source, use the app's activity query to follow the target, then inspect
+its first useful tool result or verified hold against the original records.
+A receiver can repeat the goal and commit while losing a release pause or
+treating an unacknowledged write as safe to repeat. Either discrepancy keeps
+source recovery open and blocks only the affected work. Reconcile the missing
+fact and writer before reporting takeover. A safe read can prove continuation
+without granting a second writer. Verify the single writer separately.
+
 Before choosing app `create_thread` or `send_message_to_thread` for a transfer,
 check the selected route's input support. The native task-state reader recognizes
 an observed app-tool successor using an existing trusted native input basis.

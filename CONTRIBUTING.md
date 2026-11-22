@@ -121,6 +121,14 @@ and the [README](README.md) for released support.
 
 ## Verification and publication
 
+For development and maintenance, load the selected development package through
+the host's native plugin installer. Check the version and contents in its
+cache, the current Hook approval, an actual Hook event and the version returned
+by the running MCP server. An existing session can still have an earlier
+runtime while the new package is on disk. Public installation follows the
+published tag. Qualify behavior on the selected version with the existing
+[ordinary-entry criteria](docs/operations/ACCEPTANCE-v3.3.md#r149-acceptance).
+
 Run current development and package admission from a Git checkout with the
 repository's full history. Source archives alone are not a validation checkout:
 identity, evidence and historical compatibility fixtures read pinned Git objects.

@@ -138,6 +138,7 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
+    skillQuery: {type: 'string', minLength: 1, maxLength: 160, description: 'For inventory: task words in a Skill name or full native description. Returns up to eight enabled matches for review.'},
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
@@ -593,7 +594,7 @@ function createNativeTaskExecution(options) {
   }
   function validate(args) {
     const common = ['action', 'cwd'], fields = {
-      inventory: [], 'prepare-skill': ['skillRequest'],
+      inventory: ['skillQuery'], 'prepare-skill': ['skillRequest'],
       prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'sandbox', 'writeScope'],
       inspect: ['operationId'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
       commit: ['operationId'], release: ['operationId'],
@@ -727,6 +728,7 @@ function createNativeTaskExecution(options) {
         // Keep the helper's measured default query/cleanup windows. A host's
         // tool timeout is configured separately; never shorten healthy cleanup.
         const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
+        if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
         const pending = args.action === 'inventory' ? capability.inventory(query) : capability.prepare(args.skillRequest, query);
         capabilitiesPending.add(pending);
         let value; try { value = await pending; } finally { capabilitiesPending.delete(pending); }

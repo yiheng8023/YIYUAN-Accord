@@ -331,6 +331,17 @@ peer-feedback corrections and later verification. It introduces no new router,
 watchdog or per-task ceremony. A file read is not a typed Skill-call receipt;
 observed adoption is not a counterfactual measure of Accord's contribution.
 
+In the Codex development adapter the ordinary entry matches enabled Skills to
+the next substantive operation. When the host shortens a useful description,
+the existing inventory can search the native descriptions with `skillQuery`.
+Only matching entries are returned, up to eight, with the total match count.
+The coordinator checks the selected managed source before preparing native Skill
+input. A source that reserves invocation for the user also binds delegated
+selection. A material capability gap, recurring workaround or likely reduction
+in rework can justify comparing a maintained public alternative under the
+current authority. The acceptance evidence is the choice in the original task
+and its effect on the deliverable. [Ordinary-entry acceptance](operations/ACCEPTANCE-v3.3.md#r149-acceptance)
+
 ### Responsibility before packaging
 
 The inherited duties are coverage indexes, not thirteen modules or a fixed
@@ -828,6 +839,14 @@ The former verifies receipt, transfer of writing responsibility and actual work,
 not autonomous detection. Prior user rescue remains a failed autonomous result.
 
 ### Host-owned native handoff
+
+The sending Desktop chat retains recovery until it can compare the receiver's
+first useful action or justified hold with the source evidence, active pauses,
+pending effects and the actual owner of writes. Reuse the user's authority for
+covered follow-up. A discrepancy calls for reconciliation before release of the
+affected duty. A cold app-created chat can receive a handoff record while its
+Accord state interface still lacks a native human-input basis. Supported input
+and actual takeover are checked separately. [Desktop transfer](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#app-task-input-compatibility)
 
 Long-lived state readers retain their optional context-reader code when the
 runtime loads. Native updates may retire the original package directory before

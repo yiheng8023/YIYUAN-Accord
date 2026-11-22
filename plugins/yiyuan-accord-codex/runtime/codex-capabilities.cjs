@@ -61,15 +61,29 @@ function milliseconds(value, fallback, maximum) {
   if (!Number.isSafeInteger(n) || n < 50 || n > maximum) fail('INVALID_INPUT', 'deadline is outside the supported bounds');
   return n;
 }
-function safeProjection(raw, cwd) {
+function safeProjection(raw, cwd, query) {
   if (!Array.isArray(raw?.data)) fail('NATIVE_QUERY_FAILED', 'native skills result has no data array');
   const rows = raw.data.filter(row => samePath(row?.cwd, cwd));
   if (rows.length !== 1 || !Array.isArray(rows[0].skills) || !Array.isArray(rows[0].errors)) fail('NATIVE_QUERY_FAILED', 'native skills result does not identify one complete cwd inventory');
   if (rows[0].skills.length > 4096 || rows[0].errors.length > 4096) fail('NATIVE_QUERY_FAILED', 'native inventory exceeds the supported limit');
-  const skills = rows[0].skills.map(row => {
+  const terms = query?.trim().toLowerCase().split(/\s+/u);
+  const skills = [];
+  for (const row of rows[0].skills) {
     if (!text(row?.name, 256) || !text(row.path, 32768) || !path.isAbsolute(row.path) || typeof row.enabled !== 'boolean' || !text(row.scope, 64)) fail('NATIVE_QUERY_FAILED', 'native skill identity is incomplete');
-    return {name: row.name, path: row.path, enabled: row.enabled, scope: row.scope};
-  });
+    const identity = {name: row.name, path: row.path, enabled: row.enabled, scope: row.scope};
+    if (!terms) {
+      skills.push(identity);
+      continue;
+    }
+    const description = text(row.description, 4096) ? row.description : null;
+    const searchable = (row.name + ' ' + (description || '')).toLowerCase();
+    if (row.enabled && terms.every(term => searchable.includes(term))) skills.push({...identity, description});
+  }
+  if (terms) {
+    const exact = query.trim().toLowerCase();
+    skills.sort((a, b) => Number(b.name.toLowerCase() === exact) - Number(a.name.toLowerCase() === exact));
+    return {skills: skills.slice(0, 8), totalMatches: skills.length, loadErrorCount: rows[0].errors.length};
+  }
   // Error text and descriptions may contain unrelated configuration or data.
   const errors = rows[0].errors.map(row => ({kind: 'native-skill-load-error',
     path: text(row?.path, 32768) && path.isAbsolute(row.path) ? row.path : null, detailsOmitted: true}));
@@ -77,6 +91,7 @@ function safeProjection(raw, cwd) {
 }
 async function inventory(options) {
   if (!object(options)) fail('INVALID_INPUT', 'inventory options are required');
+  if (Object.hasOwn(options, 'skillQuery') && !text(options.skillQuery, 160)) fail('INVALID_INPUT', 'skill query must contain 1 to 160 characters');
   const cwd = existingCwd(options.cwd);
   const deadlineMs = milliseconds(options.deadlineMs, 10000, 60000);
   const cleanupMs = milliseconds(options.cleanupMs, 5000, 10000);
@@ -114,7 +129,7 @@ async function inventory(options) {
     await connection.transport.notify('initialized', {}, deadline);
     queryPhase = 'skills-list';
     const result = await connection.transport.request('skills/list', {cwds: [cwd], forceReload: true}, deadline);
-    projection = safeProjection(result, cwd);
+    projection = safeProjection(result, cwd, options.skillQuery);
     queryPhase = 'complete';
   } catch (_) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'native metadata query failed; no model turn was requested'};
@@ -204,15 +219,19 @@ function readSource(file, maximum, optional = false) {
 }
 function invocationPolicy(skill, yaml) {
   const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skill)?.[1] || '';
-  const model = [...frontmatter.matchAll(/^disable-model-invocation:\s*(true|false)\s*$/gm)];
+  const declarations = [...frontmatter.matchAll(/^(?:disable-model-invocation|"disable-model-invocation"|'disable-model-invocation')[ \t]*:[ \t]*(.*)$/gm)];
+  const model = declarations.length === 1 && /^(true|false)(?:[ \t]+#.*)?$/i.exec(declarations[0][1].trim());
   const sections = yaml == null ? [] : [...yaml.matchAll(/^policy:\s*\r?\n((?:[ \t]+[^\n]*(?:\n|$)|\r?\n)*)/gm)];
   const implicit = sections.length === 1 ? [...sections[0][1].matchAll(/^[ \t]+allow_implicit_invocation:\s*(true|false)\s*$/gm)] : [];
-  return {allowImplicitInvocation: implicit.length === 1 ? implicit[0][1] === 'true' : yaml == null ? 'unspecified' : 'unknown',
-    disableModelInvocation: model.length === 1 ? model[0][1] === 'true' : /^disable-model-invocation:/m.test(frontmatter) ? 'unknown' : 'unspecified',
+  const rootLines = yaml?.split(/\r?\n/).filter(line => /^[^\s#]/.test(line));
+  const interfaceOnly = rootLines?.length === 1 && /^interface:[ \t]*(?:#.*)?$/.test(rootLines[0]);
+  return {allowImplicitInvocation: implicit.length === 1 ? implicit[0][1] === 'true' : yaml == null || interfaceOnly ? 'unspecified' : 'unknown',
+    disableModelInvocation: model ? model[1].toLowerCase() === 'true' : declarations.length ? 'unknown' : 'unspecified',
     interpretation: 'Observed metadata only; false implicit matching is not a delegation prohibition. Review source-body restrictions separately.'};
 }
 async function prepare(raw, options) {
   const request = requestInput(raw); // Reject invalid origin before any process.
+  if (options && Object.hasOwn(options, 'skillQuery')) fail('INVALID_INPUT', 'skill query applies only to inventory');
   const current = await inventory(options);
   try {
     const exact = current.skills.filter(row => row.name === request.selection.name && samePath(row.path, request.selection.path));
@@ -226,11 +245,15 @@ async function prepare(raw, options) {
     const expected = request.selection;
     if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
         Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
+    const policy = invocationPolicy(skill.body, yaml?.body ?? null);
+    if (policy.disableModelInvocation === true || policy.disableModelInvocation === 'unknown') {
+      fail('SKILL_INVOCATION_RESTRICTED', 'source restricts model invocation or its declaration is ambiguous; coordinator input was not prepared');
+    }
     const origin = {selection: 'coordinator-selected', originalRequest: request.originalRequest,
       sourceRef: request.delegation.sourceRef, scope: request.delegation.scope};
     const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
       policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
-      policy: invocationPolicy(skill.body, yaml?.body ?? null)};
+      policy};
     const instruction = `$${chosen.name}\nThis is a coordinator-selected bounded subtask, not a claim that the human named this Skill.\n` +
       'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
       JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
@@ -257,12 +280,13 @@ async function readStdin(deadlineMs) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (_) { fail('INVALID_INPUT', 'stdin must contain one JSON request'); }
 }
 async function main(args) {
-  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [same options] < request.json'],
+  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--skill-query "task words"] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
     prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'}, selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null'}},
     effects: 'One shell-free metadata process; no model turns, configuration changes, credential copying or existing-thread control.',
     timing: 'Prepare allows one input deadline before the query deadline, plus at most three cleanup windows. The caller must retain process ownership through this bound; forcible termination of this helper itself is outside its recovery guarantee.'};
   const op = args.shift(), options = {}, keys = {'--cwd': 'cwd', '--codex': 'codexPath', '--deadline-ms': 'deadlineMs', '--cleanup-ms': 'cleanupMs'};
   if (!['inventory', 'prepare'].includes(op)) fail('INVALID_INPUT', 'expected inventory or prepare');
+  if (op === 'inventory') keys['--skill-query'] = 'skillQuery';
   while (args.length) {
     const key = keys[args.shift()], value = args.shift();
     if (!key || value === undefined || Object.hasOwn(options, key)) fail('INVALID_INPUT', 'unsupported, duplicate or incomplete option');
@@ -272,7 +296,7 @@ async function main(args) {
 }
 if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
   process.stdout.write(JSON.stringify({status: 'failed', error: {code: typeof error.code === 'string' ? error.code : 'CAPABILITY_ERROR',
-    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
+    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
 module.exports = {inventory, prepare, launcher};

@@ -153,6 +153,17 @@ def _outcome_value(expected, pointer):
     return value
 
 
+def _case_supports_obligation(case, obligation, applicability, supplemental):
+    key = obligation["id"]
+    material = applicability.get(case["id"], {})
+    if (key not in material.get("unsupportedOutcomes", [])
+            and (_outcome_value(case["expected"], obligation["pointer"]) is True
+                 or key in material.get("derivedOutcomes", []))):
+        return True
+    return any(row.get("baseCase") == case["id"] and key in row["supportedObligations"]
+               for row in supplemental.values())
+
+
 _INDEPENDENT_OBLIGATION_POLICY = {"type": "independent-native-root-correction-poststate",
                                    "obligation": "a04-actual-retroactive-correction"}
 _SUPPLEMENTAL_GOAL_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v3",
@@ -1332,7 +1343,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
         # Preserve the caller's reviewed partial material without promoting it
         # to a whole original case or introducing partial-case coverage.
         raise _CaseRejection("current-contribution-incomplete")
-    derived_outcomes = []
+    derived_outcomes, unsupported_outcomes, contradicted_outcomes = set(), set(), set()
     if derived:
         # The trusted observer supplies source facts; hashes check identity,
         # not origin or semantic sufficiency. The exact material review above
@@ -1342,12 +1353,15 @@ def _current_impact(root, material, record, original_contract, original, contrac
         rows = material["contemporary"]["derivedOutcomes"]
         require(isinstance(rows, list))
         for row in rows:
-            require(isinstance(row, dict) and set(row) == {
+            require(isinstance(row, dict) and set(row) - {"disposition"} == {
                 "obligation", "case", "recordSha256", "packageSha256", "episodeId",
                 "criterion", "chain", "currentSources", "basis"})
             key = row["obligation"]
-            require(isinstance(key, str) and key in obligations and key not in derived_outcomes)
+            require(isinstance(key, str) and key in obligations
+                    and key not in derived_outcomes and key not in unsupported_outcomes)
             obligation = obligations[key]
+            disposition = row.get("disposition", "current-applicable")
+            require(isinstance(disposition, str) and disposition in {"current-applicable", "unresolved", "contradicted"})
             require(obligation["scope"] == case["scope"] and obligation["claim"] in case["claims"]
                     and obligation["source"]["path"] in case["oracleFiles"]
                     and row["criterion"] == obligation["source"] and row["case"] == case["id"]
@@ -1357,6 +1371,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
             chain = row["chain"]
             require(isinstance(chain, list) and bool(chain))
             previous = -1
+            observed = _MISSING_OUTCOME
             for node in chain:
                 require(isinstance(node, dict) and set(node) == {
                     "source", "episodeId", "sequence", "facts"})
@@ -1365,13 +1380,25 @@ def _current_impact(root, material, record, original_contract, original, contrac
                         and isinstance(node["facts"], dict) and bool(node["facts"])
                         and sources[node["source"]]["sha256"] == _hash(node["facts"]))
                 previous = node["sequence"]
-            derived_outcomes.append(key)
+                value = _outcome_value(node["facts"], obligation["pointer"])
+                if value is not _MISSING_OUTCOME:
+                    observed = value
+            # An ordered source can record a failed attempt and a later resolution.
+            # A matching hash cannot turn an explicit false or unknown into success.
+            if disposition == "current-applicable" and (observed is _MISSING_OUTCOME or observed is True):
+                derived_outcomes.add(key)
+            else:
+                unsupported_outcomes.add(key)
+                if disposition == "contradicted":
+                    contradicted_outcomes.add(key)
     return {"evidenceSha256": digest, "original": copy.deepcopy(old), "current": copy.deepcopy(current),
             "definitionComparison": {"kind": comparison,
                 "originalVersion": original_contract["delivery"]["version"],
                 "currentVersion": contract["delivery"]["version"]},
             "conditionBindings": copy.deepcopy(bindings),
             **({"derivedOutcomes": sorted(derived_outcomes)} if derived else {}),
+            **({"unsupportedOutcomes": sorted(unsupported_outcomes)} if unsupported_outcomes else {}),
+            **({"contradictedOutcomes": sorted(contradicted_outcomes)} if contradicted_outcomes else {}),
             **({"contemporary": copy.deepcopy(material["contemporary"])} if contemporary else {}),
             **({"predicateBindings": copy.deepcopy(material["predicateBindings"]),
                 "roles": copy.deepcopy(material["roles"]), "relationships": copy.deepcopy(material["relationships"])}
@@ -1807,10 +1834,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                 key in admitted and case["scope"] == obligation["scope"]
                                 and obligation["claim"] in case["claims"]
                                 and obligation["source"]["path"] in case["oracleFiles"]
-                                and (_outcome_value(case["expected"], obligation["pointer"]) is True
-                                     or obligation["id"] in applicable.get(key, {}).get("derivedOutcomes", [])
-                                      or any(row.get("baseCase") == key and obligation["id"] in row["supportedObligations"]
-                                            for row in supplemental.values()))
+                                and _case_supports_obligation(case, obligation, applicable, supplemental)
                                 for key, case in cases.items())):
                             continue
                         try:
@@ -1953,6 +1977,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         # discharge an obligation. A generic healthy/no-action contribution
         # remains admitted without standing in for an unobserved capability.
         derived_cases = {**current_applicability, **parent_applicability}
+        contradicted = {oid for key in admitted for oid in derived_cases.get(key, {}).get("contradictedOutcomes", [])}
         for requirement in policy["acceptanceRequirements"]:
             if "outcomeObligations" not in requirement:
                 continue
@@ -1964,18 +1989,18 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 coverage.setdefault("outcomeObligations", [])
                 candidates = [case for key, case in cases.items() if key in admitted
                     and case["scope"] == scope_id and claim in case["claims"]
-                    and (_outcome_value(case["expected"], obligation["pointer"]) is True
-                         or obligation["id"] in derived_cases.get(key, {}).get("derivedOutcomes", [])
-                          or any(row.get("baseCase") == key and obligation["id"] in row["supportedObligations"]
-                                for row in supplemental.values()))]
+                    and _case_supports_obligation(case, obligation, derived_cases, supplemental)]
                 source_cases = [case for case in candidates
                     if obligation["source"]["path"] in case["oracleFiles"]]
                 source_key = (obligation["source"]["path"], obligation["source"]["anchor"])
                 independent = any(_independent_obligation(row, obligation) for row in supplemental.values())
-                supported = (bool(source_cases) or independent) and criterion_sources.get(source_key, False)
+                current_conflict = obligation["id"] in contradicted
+                supported = (not current_conflict and (bool(source_cases) or independent)
+                             and criterion_sources.get(source_key, False))
                 if not supported:
                     missing_obligations[requirement["id"]].append(obligation["id"])
-                    reason = ("consequence-unobserved" if not candidates and not independent else
+                    reason = ("current-consequence-contradicted" if current_conflict else
+                              "consequence-unobserved" if not candidates and not independent else
                               "criterion-not-in-case-oracle" if not source_cases and not independent else "criterion-anchor-unavailable")
                     obligation_reasons[requirement["id"]][obligation["id"]] = reason
                     coverage["outcomeObligations"].append(obligation["id"])

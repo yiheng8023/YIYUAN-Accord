@@ -994,7 +994,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         from tests.product.test_codex_capabilities import CodexCapabilitiesTests
         skill = self.work/'managed'/'sample'/'SKILL.md'
         skill.parent.mkdir(parents=True)
-        skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the candidate only.\n', encoding='utf-8')
+        skill.write_text('---\nname: sample\n---\nReview the candidate only.\n', encoding='utf-8')
         policy = skill.parent/'agents'/'openai.yaml'
         policy.parent.mkdir()
         policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
@@ -6376,6 +6376,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertFalse(any(row['method']=='thread/resume' for row in wire))
         self.assertFalse((self.work/'review.json').exists())
 
+    def test_inventory_searches_native_descriptions_from_the_root_tool(self):
+        fixture, _ = self.execution_skill()
+        _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        reply = call('inventory', skillQuery='unused description')
+        self.assertFalse(reply['isError'], reply)
+        self.assertEqual(reply['structuredContent']['totalMatches'], 2)
+        self.assertTrue(all(row['description'] == 'sensitive-unused-description'
+                            for row in reply['structuredContent']['skills']))
+        self.assertFalse((self.root/'native-wire.jsonl').exists())
+
     def test_execution_skill_uses_exact_typed_path_after_intake(self):
         contract = self.execution_contract()
         fixture, request = self.execution_skill()
@@ -6423,7 +6433,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         evidence = call('read-evidence', operationId=operation_id, evidenceId=review['observationSha256'], maxChars=16000)
         packet = json.loads(evidence['structuredContent']['text'])
         skill = packet['state']['preparedSkill']
-        self.assertTrue(skill['source']['policy']['disableModelInvocation'])
+        self.assertEqual(skill['source']['policy']['disableModelInvocation'], 'unspecified')
         self.assertFalse(skill['source']['policy']['allowImplicitInvocation'])
         self.assertEqual(skill['origin']['selection'], 'coordinator-selected')
         call('review', operationId=operation_id, reviewId=review['reviewId'],

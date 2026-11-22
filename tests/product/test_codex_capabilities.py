@@ -103,17 +103,18 @@ class CodexCapabilitiesTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.skill = self.root / 'managed' / 'sample' / 'SKILL.md'
         self.skill.parent.mkdir(parents=True)
-        self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview current work.\n', encoding='utf-8')
+        self.skill.write_text('---\nname: sample\n---\nReview current work.\n', encoding='utf-8')
         self.policy = self.skill.parent / 'agents' / 'openai.yaml'
         self.policy.parent.mkdir()
         self.policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
         self.log = self.root / 'methods.jsonl'
 
-    def fixture(self, *, enabled=True, duplicate=False, mode='normal'):
+    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=()):
         rows = [{'name': 'sample', 'path': str(self.skill), 'enabled': enabled, 'scope': 'user',
                  'description': 'sensitive-unused-description'}]
         if duplicate:
             rows.append({**rows[0], 'path': str(self.root / 'other' / 'SKILL.md')})
+        rows.extend(extra_skills)
         result = {'data': [{'cwd': str(self.root), 'skills': rows,
                            'errors': [{'path': str(self.root / 'broken' / 'SKILL.md'),
                                        'message': 'secret-native-error-must-not-escape'}]}]}
@@ -143,9 +144,11 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
 '''.replace('RESULT', json.dumps(result)).replace('MODE', json.dumps(mode)).replace('LOG', json.dumps(str(self.log))), encoding='utf-8')
         return fixture
 
-    def call(self, op, request=None, *, fixture=None, timeout_ms=1800):
+    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, query=None):
         command = [shutil.which('node'), str(MODULE), op, '--cwd', str(self.root),
                    '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', '5000']
+        if query is not None:
+            command.extend(['--skill-query', query])
         result = owned_run(command, input='' if request is None else json.dumps(request),
                                 text=True, encoding='utf-8', timeout=25)
         self.assertNotIn('secret-', result.stdout)
@@ -171,6 +174,43 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertTrue(result['process']['exitObserved'])
         self.assertFalse(result['process']['forced'])
         self.assertEqual(result['process']['exitCode'], 0)
+
+    def test_task_words_recover_a_matching_native_description_without_loading_a_skill(self):
+        description = 'Write documents for agents. Use when editing a Skill or AGENTS.md.'
+        fixture = self.fixture(extra_skills=[{'name': 'opaque', 'description': description, 'enabled': True,
+                                              'path': str(self.root / 'missing' / 'SKILL.md'), 'scope': 'user'}])
+        code, result = self.call('inventory', fixture=fixture, query='  EDITING   agents ')
+        self.assertEqual(code, 0, result)
+        self.assertEqual([(row['name'], row['description']) for row in result['skills']], [('opaque', description)])
+        self.assertEqual(result['totalMatches'], 1)
+        self.assertNotIn('sensitive-unused-description', json.dumps(result))
+        self.assertTrue(result['process']['exitObserved'])
+        code, empty = self.call('inventory', fixture=self.fixture(enabled=False), query='sample')
+        self.assertEqual((code, empty['skills'], empty['totalMatches']), (0, [], 0))
+
+    def test_broad_query_reports_omitted_matches_and_prefers_an_exact_name(self):
+        rows = [{'name': f'other-{index}', 'scope': 'user', 'enabled': True, 'description': 'review files',
+                 'path': str(self.root / str(index) / 'SKILL.md')} for index in range(9)]
+        rows.append({**rows[0], 'name': 'review', 'description': 'Check a change'})
+        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows), query='review')
+        self.assertEqual(code, 0, result)
+        self.assertEqual((result['skills'][0]['name'], len(result['skills']), result['totalMatches']),
+                         ('review', 8, 10))
+
+    def test_coordinator_cannot_prepare_a_user_invoked_skill(self):
+        for value in ('true', 'true # the author reserves invocation', 'ambiguous'):
+            with self.subTest(value=value):
+                self.skill.write_text(f'---\nname: sample\ndisable-model-invocation: {value}\n---\n',
+                                      encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                self.assertEqual((code, result.get('error', {}).get('code')), (1, 'SKILL_INVOCATION_RESTRICTED'))
+                self.assertNotIn('nativeInput', result)
+
+    def test_interface_only_yaml_declares_no_invocation_override(self):
+        self.policy.write_text('interface:\n  display_name: "Review"\n', encoding='utf-8')
+        code, result = self.call('prepare', self.request())
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['source']['policy']['allowImplicitInvocation'], 'unspecified')
 
     def test_native_cwd_alias_uses_the_requested_canonical_inventory(self):
         alias = self.root / 'cwd-alias'
@@ -213,7 +253,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
                                            'originalRequest': request['originalRequest']})
         self.assertEqual(result['source']['sha256'], hashlib.sha256(self.skill.read_bytes()).hexdigest())
         self.assertFalse(result['source']['policy']['allowImplicitInvocation'])
-        self.assertTrue(result['source']['policy']['disableModelInvocation'])
+        self.assertEqual(result['source']['policy']['disableModelInvocation'], 'unspecified')
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
         self.assertIn('coordinator-selected', result['cli']['stdin'])
         self.assertTrue(result['cli']['requiresNativeLoadVerification'])

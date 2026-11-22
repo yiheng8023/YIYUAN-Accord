@@ -57,6 +57,8 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 可以说：“把这份材料整理成可交付成果”“按这些条件完成修改”“继续未完工作，先核对上次实际做到了哪里”。你无需先把请求翻译成 Skill 名、工具调用或检查点格式。
 
+例如，维护项目时直接说明需要修复的现象。助手应在诊断、改写说明或审阅改动时自行选用适合的能力；遇到工具缺口或反复绕行时，应主动比较可用方案。交给下一聊天时，应沿用你已给的授权，核实接收方接对了哪项工作、哪些操作还要暂停。各项在开发版上的实测进度见[当前维护记录](operations/PLAN-v3.3.md#r149-work)。
+
 Accord 的目标是让助手按实际任务研究可行性，发现宿主设置、选项、模型、权限、工具、项目和会话操作、记忆、自动化及扩展能力，协调需要的部分并验证结果。工具列表不是发现范围的全集，发现也不代表全部启用。已选模型、推理强度、限制和用户操作继续有效；不要求先重置环境，不因发现另一种配置便擅自改回默认。
 
 子代理是可选能力。不可用或关闭时使用足够的单代理路线，保留必要核验缺口；委派不自动授权改变主模型。变更固定选择或跨越既有授权未涵盖的账户、数据、服务商与重大费用边界时，先说明影响并取得必要决定；已有明确授权不重复索取。
@@ -192,6 +194,13 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 ### Start with the goal
 
 Ask for a deliverable, a change under stated conditions, or continuation after checking what actually happened. You need not translate your request into Skill names, tool calls or checkpoint formats.
+
+For project maintenance, describe the problem you want fixed. The assistant
+should choose suitable help as work moves from diagnosis to writing or review.
+A missing capability or repeated workaround can justify checking alternatives.
+During a handoff it should use your existing authorization and verify which
+work the receiver took up and which actions remain on hold. The
+[maintenance record](operations/PLAN-v3.3.md#r149-work) tracks observations on the development build.
 
 Accord aims to have the assistant assess feasibility and discover relevant host settings, options, models, permissions, tools, project/session operations, memory, automations and extensions. The exposed tool list is not the whole discovery boundary; discovering capabilities does not enable all of them. Explicit model/effort choices, restrictions and user actions remain effective. No reset to defaults is required, and an alternative configuration is not permission to undo your choices.
 

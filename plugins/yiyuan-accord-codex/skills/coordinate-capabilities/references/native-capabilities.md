@@ -12,6 +12,11 @@ When available, call `coordinate_task_execution` with the actual receipt `cwd`:
 - `action: "inventory"` obtains that workspace's native Skill metadata without
   starting a model turn. Treat load errors as incomplete discovery. Inspect the
   selected managed source, including its `SKILL.md` and policy, before dispatch.
+  When a trigger is abridged or the name is unfamiliar, supply `skillQuery`
+  (CLI `--skill-query`). Choose words from the work and the catalog's language.
+  All words must occur in the native name or description. Up to eight enabled
+  matches include their descriptions and paths. Use the match count to refine
+  broad queries. An empty result covers those terms in that inventory only.
 - `action: "prepare-skill"` takes `skillRequest` containing `originalRequest`,
   `delegation: {sourceRef, scope}` and `selection: {name, path,
   expectedSha256, expectedPolicySha256}`. Use the exact enabled native path;
@@ -24,6 +29,8 @@ explicit path usable. Under the user's delegated selection authority, Accord
 can choose that supported path. Source-defined prohibitions, disabled components,
 user exclusions and new trust/data/cost boundaries still apply. Policy parsing is
 metadata only; inspect the body for restrictions the metadata cannot express.
+The coordinator withholds prepared input when the source reserves invocation
+to the user through `disable-model-invocation` or that declaration is ambiguous.
 
 The installed [helper](../../../runtime/codex-capabilities.cjs) provides the same
 bounded preparation when the MCP action is unavailable. Run its `--help`, then

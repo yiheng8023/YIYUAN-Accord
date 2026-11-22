@@ -142,7 +142,11 @@ infrastructure needs bound authority. Preserve unrelated clients and requests.
 Keep the bound checkout unless transfer is authorized. Quiesce transferred writes,
 rebind the exact destination's authority, paths and state, and keep recovery until
 it has inspected the handoff and demonstrated safe continuation or the required
-pause. A summary or receipt alone is not takeover. Commit to one writer for shared
+pause. In a desktop chat, the source follows the successor through its first useful
+action or justified hold. Check the action against original evidence, each pause,
+pending effect and the writer. If any is missing, keep recovery, use the existing
+handoff authority to close the gap through permitted channels, and verify again.
+A summary or receipt alone is not takeover. Commit to one writer for shared
 effects; independent work may continue. Parent release may terminate descendants,
 so verify the successor and its required support can survive release. After target
 effects begin, reconcile them before rollback to avoid duplication. Handoff grants

@@ -159,11 +159,14 @@ class ContemporaryContributionTests(unittest.TestCase):
             return result
         return wrapper
 
-    def derived_fixture(self, parent=None):
+    def derived_fixture(self, parent=None, *, continuity=False):
+        function_case = ('v33-autonomous-continuity-live-development-01' if continuity else
+                         'v33-goal-authority-correction-steering-01')
         current, case, record, _, observe = self.contemporary_fixture(parent,
-            function_case='v33-goal-authority-correction-steering-01' if parent is None else None)
+            function_case=function_case if parent is None else None)
+        selected = 'a05-failure-effects-and-no-replay' if continuity else 'a01-side-inputs-preserve-goal'
         obligation = next(row for requirement in current['acceptance']['admission']['acceptanceRequirements']
-            for row in requirement['outcomeObligations'] if (row['id'] == 'a01-side-inputs-preserve-goal' if parent is None else
+            for row in requirement['outcomeObligations'] if (row['id'] == selected if parent is None else
                 row['scope'] == case['scope'] and row['claim'] in case['claims']))
         group = 'parentApplicability' if parent else 'currentApplicability'
         state = {}
@@ -184,6 +187,9 @@ class ContemporaryContributionTests(unittest.TestCase):
             if parent:
                 facts = [{'business': 'one original combined delivery', 'scope': 'one episode'},
                          {'result': 'original required relationships and complete delivery retained'}]
+            if continuity:
+                facts = [{'receiver': 'acknowledged', 'pendingWrite': 'unknown'},
+                         {'sourceReadback': 'no second write', 'pause': 'retained'}]
             chain = []
             for sequence, fact in enumerate(facts):
                 source = 'ordered-original-' + str(sequence)
@@ -260,6 +266,33 @@ class ContemporaryContributionTests(unittest.TestCase):
                         observe, lambda material: damage(material, kind)))
                     self.assertEqual(report['acceptedCases'], [])
                     self.assertFalse(report['candidateEligible'])
+
+    def test_handoff_counterevidence_keeps_only_the_affected_obligation_open(self):
+        with self.fixture.history():
+            current, case, _, observe = self.derived_fixture(continuity=True)
+            key = 'a05-failure-effects-and-no-replay'
+            leaf = 'failureAndUnknownEffectsHandledWithoutReplay'
+
+            def add_finding(material, value, disposition):
+                row = material['contemporary']['derivedOutcomes'][0]
+                node = row['chain'][-1]
+                node['facts']['poststate'] = {'continuity': {leaf: value}}
+                material['sources'][node['source']]['sha256'] = digest(node['facts'])
+                if disposition:
+                    row['disposition'] = disposition
+
+            for value, disposition, supports in (
+                    (False, None, False), (None, None, False), (True, None, True),
+                    (True, 'contradicted', False), (True, 'unresolved', False)):
+                with self.subTest(value=value, disposition=disposition):
+                    report = self.fixture.assess(current, self.mutate(
+                        observe, lambda material: add_finding(material, value, disposition)))
+                    self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+                    a05 = report['acceptanceRequirements']['A05']
+                    self.assertEqual(key not in a05['missingObligations'], supports)
+                    self.assertIn('a05-necessary-independent-takeover', a05['missingObligations'])
+                    if disposition == 'contradicted':
+                        self.assertEqual(a05['missingObligationReasons'][key], 'current-consequence-contradicted')
 
     def test_derived_outcomes_do_not_replace_original_case_conditions_or_independent_review(self):
         with self.fixture.history():
