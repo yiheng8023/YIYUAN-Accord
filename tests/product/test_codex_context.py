@@ -60,6 +60,9 @@ class CodexContextTests(unittest.TestCase):
         content = "\n".join(lines) + ("\n" if trailing_newline else "")
         self.rollout.write_text(content, encoding="utf-8")
 
+    def sample_rows(self):
+        return self.meta(), self.context(), self.usage()
+
     def current_host(self, binding=None, **changes):
         binding = binding or self.binding
         host = {"threadId": binding["sessionId"], "turnId": binding["turnId"],
@@ -86,6 +89,13 @@ class CodexContextTests(unittest.TestCase):
             request["options"]["currentHost"] = self.current_host(effective_binding)
         elif current_host is not False:
             request["options"]["currentHost"] = current_host
+        return self.run_reader(script, request)
+
+    def race_request(self, **changes):
+        return {"binding": self.binding, "options": {
+            "now": NOW, "maxAgeMs": 30000, "sessionsRoot": str(self.sessions)}, **changes}
+
+    def run_reader(self, script, request):
         result = subprocess.run([self.node, "-e", script, str(RUNTIME)], input=json.dumps(request),
                                 text=True, encoding="utf-8", capture_output=True, timeout=10,
                                 cwd=ROOT)
@@ -93,7 +103,7 @@ class CodexContextTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_observes_current_native_response_boundary_without_using_cumulative_as_occupancy(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         result = self.observe()
         self.assertEqual(result["state"], "observed")
         self.assertEqual(result["conditions"], {
@@ -113,7 +123,7 @@ class CodexContextTests(unittest.TestCase):
         self.assertNotIn(str(self.root), result["sourceRef"])
 
     def test_accepts_host_namespaced_paths_without_relaxing_session_scope(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         before = self.rollout.read_bytes()
         outside = self.root / "outside.jsonl"
         outside.write_bytes(before)
@@ -126,7 +136,7 @@ class CodexContextTests(unittest.TestCase):
         self.assertEqual(self.rollout.read_bytes(), before)
 
     def test_rejects_noncanonical_path_and_session_or_workspace_identity_drift(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         outside = self.root / "outside.jsonl"
         outside.write_text(self.meta() + "\n", encoding="utf-8")
         binding = {**self.binding, "transcriptPath": str(outside)}
@@ -142,7 +152,7 @@ class CodexContextTests(unittest.TestCase):
 
     def test_requires_the_bound_turn_to_be_latest_and_associates_token_count_by_turn_context(self):
         later = "01a09f75-297a-7bf3-aee6-d12add1e3bbd"
-        self.write(self.meta(), self.context(), self.usage(), self.context(later),
+        self.write(*self.sample_rows(), self.context(later),
                    self.usage(last=5000, cumulative=55000))
         self.assertEqual(self.observe()["reason"], "current-turn-not-latest")
 
@@ -159,31 +169,31 @@ class CodexContextTests(unittest.TestCase):
         reroute = self.line({"type": "event_msg", "payload": {
             "type": "model_rerouted", "to_model": "gpt-5.6-terra"}})
 
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         before = self.observe()
-        self.write(self.meta(), self.context(), self.usage(), compact)
+        self.write(*self.sample_rows(), compact)
         self.assertEqual(self.observe()["reason"], "compaction")
-        self.write(self.meta(), self.context(), self.usage(), compact,
+        self.write(*self.sample_rows(), compact,
                    self.usage(last=1000, cumulative=51000))
         after = self.observe()
         self.assertEqual(after["state"], "observed")
         self.assertNotEqual(before["conditions"]["contextGeneration"],
                             after["conditions"]["contextGeneration"])
 
-        self.write(self.meta(), self.context(), self.usage(), reroute,
+        self.write(*self.sample_rows(), reroute,
                    self.usage(last=1000, cumulative=51000))
         self.assertEqual(self.observe()["reason"], "turn-model-mismatch")
 
         unknown = self.line({"type": "event_msg", "payload": {"type": "token_count", "info": None}})
-        self.write(self.meta(), self.context(), self.usage(), unknown)
+        self.write(*self.sample_rows(), unknown)
         self.assertEqual(self.observe()["reason"], "unknown-token-count")
 
         completed = {"type": "item_completed", "thread_id": SESSION, "turn_id": TURN,
                      "item": {"type": "ContextCompaction", "id": "compact-1"}}
         compact = self.line({"type": "event_msg", "payload": completed})
-        self.write(self.meta(), self.context(), self.usage(), compact)
+        self.write(*self.sample_rows(), compact)
         self.assertEqual(self.observe()["reason"], "compaction")
-        self.write(self.meta(), self.context(), self.usage(), compact,
+        self.write(*self.sample_rows(), compact,
                    self.usage(last=1000, cumulative=51000))
         refreshed = self.observe()
         self.assertEqual(refreshed["state"], "observed")
@@ -191,7 +201,7 @@ class CodexContextTests(unittest.TestCase):
                             refreshed["conditions"]["contextGeneration"])
         for field in ("thread_id", "turn_id"):
             with self.subTest(foreign=field):
-                self.write(self.meta(), self.context(), self.usage(), self.line({
+                self.write(*self.sample_rows(), self.line({
                     "type": "event_msg", "payload": {**completed, field: "foreign"}}))
                 foreign = self.observe()
                 self.assertEqual(foreign["state"], "observed")
@@ -267,11 +277,11 @@ class CodexContextTests(unittest.TestCase):
         self.write(self.meta(), self.context(), self.usage(last=6000, cumulative=5000))
         self.assertEqual(self.observe()["reason"], "invalid-token-count")
 
-        self.write(self.meta(), self.context(), self.usage(), '{"unfinished":', trailing_newline=False)
+        self.write(*self.sample_rows(), '{"unfinished":', trailing_newline=False)
         self.assertEqual(self.observe()["reason"], "unterminated-tail-record")
 
     def test_generation_is_stable_for_usage_growth_and_changes_with_window_or_file_identity(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         first = self.observe()
         with self.rollout.open("a", encoding="utf-8") as stream:
             stream.write(self.usage(last=4500, cumulative=54500,
@@ -356,13 +366,9 @@ class CodexContextTests(unittest.TestCase):
         )
         for name, append_line, allowed in variants:
             with self.subTest(shape=name):
-                self.write(self.meta(), self.context(), self.usage())
-                request = {"binding": self.binding, "line": append_line,
-                           "options": {"now": NOW, "maxAgeMs": 30000, "sessionsRoot": str(self.sessions)}}
-                run = subprocess.run([self.node, "-e", script, str(RUNTIME)], input=json.dumps(request),
-                    text=True, encoding="utf-8", capture_output=True, timeout=10, cwd=ROOT)
-                self.assertEqual(run.returncode, 0, run.stderr)
-                result = json.loads(run.stdout)
+                self.write(*self.sample_rows())
+                request = self.race_request(line=append_line)
+                result = self.run_reader(script, request)
                 self.assertTrue(result["appended"])
                 self.assertEqual(result["result"]["state"], "observed" if allowed else "unknown")
                 self.assertEqual(result["result"]["reason"], "native-last-response-boundary" if allowed
@@ -380,15 +386,10 @@ class CodexContextTests(unittest.TestCase):
         )
         for mode in ("append", "truncate"):
             with self.subTest(change=mode):
-                self.write(self.meta(), self.context(), self.usage())
+                self.write(*self.sample_rows())
                 self.assertEqual(self.observe()["state"], "observed")
-                request = {"binding": self.binding, "mode": mode, "line": self.usage(),
-                           "options": {"now": NOW, "maxAgeMs": 30000,
-                                       "sessionsRoot": str(self.sessions)}}
-                run = subprocess.run([self.node, "-e", script, str(RUNTIME)], input=json.dumps(request),
-                    text=True, encoding="utf-8", capture_output=True, timeout=10, cwd=ROOT)
-                self.assertEqual(run.returncode, 0, run.stderr)
-                result = json.loads(run.stdout)
+                request = self.race_request(mode=mode, line=self.usage())
+                result = self.run_reader(script, request)
                 self.assertTrue(result["changed"])
                 self.assertEqual(result["checks"], 2)
                 self.assertEqual(result["result"]["state"], "unknown")
@@ -399,7 +400,7 @@ class CodexContextTests(unittest.TestCase):
                     self.assertEqual(fresh["reason"], "native-last-response-boundary")
 
     def test_rejects_path_replacement_after_bounded_read(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         replacement = self.rollout.with_suffix(".replacement")
         replacement.write_bytes(self.rollout.read_bytes())
         old = self.rollout.with_suffix(".old")
@@ -413,14 +414,8 @@ class CodexContextTests(unittest.TestCase):
             "fs.renameSync(x.replacement,x.binding.transcriptPath);}};"
             "process.stdout.write(JSON.stringify(observeNativeTranscript(x.binding,x.options)));"
         )
-        request = {"binding": self.binding, "replacement": str(replacement), "old": str(old),
-                   "options": {"now": NOW, "maxAgeMs": 30000,
-                               "sessionsRoot": str(self.sessions)}}
-        result = subprocess.run([self.node, "-e", script, str(RUNTIME)], input=json.dumps(request),
-                                text=True, encoding="utf-8", capture_output=True, timeout=10,
-                                cwd=ROOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["reason"], "transcript-path-changed-after-read")
+        request = self.race_request(replacement=str(replacement), old=str(old))
+        self.assertEqual(self.run_reader(script, request)["reason"], "transcript-path-changed-after-read")
 
     def test_bounded_tail_does_not_search_older_history_for_a_missing_turn_context(self):
         huge = self.line({"type": "response_item", "payload": {
@@ -431,7 +426,7 @@ class CodexContextTests(unittest.TestCase):
         self.assertEqual(result["reason"], "current-turn-context-not-in-bounded-tail")
 
     def test_long_turn_extends_read_without_losing_its_generation_or_usage(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         before = self.observe()
         large = self.line({"type": "response_item", "payload": {
             "type": "message", "role": "assistant", "content": "x" * (2 * 1024 * 1024)}})
@@ -449,7 +444,7 @@ class CodexContextTests(unittest.TestCase):
         self.assertNotEqual(compacted['conditions']['contextGeneration'], before['conditions']['contextGeneration'])
 
     def test_raw_history_version_is_not_current_host_identity(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         without_host = self.observe(current_host=False)
         self.assertEqual(without_host["state"], "observed")
         self.assertIsNone(without_host["conditions"]["hostVersion"])
@@ -463,7 +458,7 @@ class CodexContextTests(unittest.TestCase):
         self.assertEqual(current["hostSourceRef"], "current-mcp:one")
 
     def test_rejects_invalid_or_mismatched_current_host_without_history_fallback(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         cases = (
             (self.current_host(threadId="other-thread"), "current-host-thread-mismatch"),
             (self.current_host(turnId="other-turn"), "current-host-turn-mismatch"),
@@ -479,7 +474,7 @@ class CodexContextTests(unittest.TestCase):
                 self.assertIsNone(result["conditions"])
 
     def test_live_host_version_changes_observation_identity(self):
-        self.write(self.meta(), self.context(), self.usage())
+        self.write(*self.sample_rows())
         first = self.observe(current_host=self.current_host(hostVersion="0.155.1",
                                                             sourceRef="current-mcp:one"))
         repeated = self.observe(current_host=self.current_host(hostVersion="0.155.1",
@@ -498,6 +493,16 @@ class CodexContextTests(unittest.TestCase):
 
 
 class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase):
+    def sequenced_control(self):
+        control = self.configuration_control()
+        control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
+        return control
+
+    def assert_input_coverage(self, evidence):
+        self.assertEqual(evidence['state'], 'observed', evidence)
+        self.assertTrue(evidence['latestInputReconciled'])
+        self.assertTrue(evidence['latestNativeInputsComplete'])
+
     def test_configuration_metadata_retry_compaction_keeps_pause_and_identity(self):
         for v2, kind in ((v2, kind) for v2 in (False, True)
                          for kind in ('active', 'paused', 'foreign')):
@@ -507,8 +512,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                 meta = self.turn_metadata
                 transcript = self.rollout_path()
                 rows = self.read_rollout(transcript)
-                control = self.configuration_control()
-                control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
+                control = self.sequenced_control()
                 control['timestamp'] = rows[0]['timestamp']
                 # The retained input origin must recognize the same control as
                 # the later retry/compaction path, without treating it as input.
@@ -552,9 +556,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                     if kind == 'paused':
                         self.assertEqual(current['checkpoint']['reason'], 'Explicit user pause')
                     evidence = self.native_input_preview()['nativeInputEvidence']
-                    self.assertEqual(evidence['state'], 'observed', evidence)
-                    self.assertTrue(evidence['latestInputReconciled'])
-                    self.assertTrue(evidence['latestNativeInputsComplete'])
+                    self.assert_input_coverage(evidence)
                     self.assertEqual(len(evidence['controls']), 2)
                 self.assertEqual(receipt.read_bytes(), original)
 
@@ -565,8 +567,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                         nextAction='Verify the report', canContinue=False)
         self.assertFalse(self.manage(action='bind', epoch=first['epoch'], expectedRevision=0, **contract)['isError'])
         (self.work / 'report.txt').write_text('verified original result', encoding='utf-8')
-        control = self.configuration_control()
-        control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
+        control = self.sequenced_control()
         self._resume_control_append_rows([control])
         retired = self.manage(action='retire', epoch=first['epoch'], expectedRevision=1)
         self.assertFalse(retired['isError'], retired)
@@ -618,9 +619,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                 self.write_rollout(transcript, rows)
                 before = self.files()
                 evidence = self.native_input_preview()['nativeInputEvidence']
-                self.assertEqual(evidence['state'], 'observed', evidence)
-                self.assertTrue(evidence['latestInputReconciled'])
-                self.assertTrue(evidence['latestNativeInputsComplete'])
+                self.assert_input_coverage(evidence)
                 self.assertEqual(len(evidence['records']), 1)
                 self.assertEqual(len(evidence['controls']), 1)
                 self.assertEqual(evidence['controls'][0]['controlDisposition'], 'host-control-not-human-or-permission')
@@ -640,8 +639,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                 self.native_context()
                 preview = self.native_input_preview()
                 transcript = self.rollout_path()
-                control = self.configuration_control()
-                control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
+                control = self.sequenced_control()
                 control['metadata'].update(changes)
                 if kind == 'missing-client': control['metadata'].pop('client_authored')
                 if kind == 'missing-host-flag': control['metadata'].pop('harness_authored_configuration')

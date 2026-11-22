@@ -128,7 +128,7 @@ def _strings(value, *, empty=False):
             and len(value) == len(set(value)))
 
 
-def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None, startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, meta_guidance=False, input_state_notice=False, native_onboarding=False, package_version=None):
+def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None, startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, meta_guidance=False, input_state_notice=False, native_onboarding=False, tool_failure_feedback=False, package_version=None):
     """Describe this development package, not a mandatory product mechanism."""
     package_baseline = (package_version.split("+")[0].split("-")[0]
                         if isinstance(package_version, str) else None)
@@ -267,6 +267,8 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 "without reading or writing task-state storage; no receipt, restored state or new authority. "
                 "Node and current Hook trust remain prerequisites."
             )
+        if tool_failure_feedback and native_state_mcp:
+            contract["ordinaryInputParticipation"]["toolFailureFeedback"] = "An enabled, trusted PreToolUse calls the existing accord-state MCP for Bash and MCP actions. Read up to 16 KiB of the current native rollout tail, plus up to 64 KiB of its header only for an observed current-turn failure. Return a fixed advisory to the model on a matching snapshot. Missing or ambiguous evidence produces no context. No tool authorization, replay, blocking, state write or model call."
         if input_state_notice:
             contract["ordinaryInputParticipation"]["effect"] = "capture-input-and-inject-bounded-state-reconciliation-notice"
             contract["ordinaryInputParticipation"]["limits"] = (

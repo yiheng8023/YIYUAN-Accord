@@ -1,5 +1,6 @@
 """Current entry event scope and retained historical registration."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -65,6 +66,71 @@ class HookEventScopeTests(unittest.TestCase):
             self.assertEqual(context['signal']['source'], 'resume')
             self.assertIn('archive-only-with-explicit-user-authorization', context['directives'])
             self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_native_failure_advice_reads_only_the_bound_snapshot_and_never_echoes_output(self):
+        node = shutil.which('node')
+        self.assertIsNotNone(node)
+        runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
+        session = '00000000-0000-4000-8000-000000000001'
+        turn = '00000000-0000-4000-8000-000000000002'
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            base = workspace / 'sessions/2026/11/22'
+            base.mkdir(parents=True)
+            transcript = base / f'rollout-2026-11-22T10-00-00-{session}.jsonl'
+            adjacent = workspace / transcript.name
+            meta = {'type': 'session_meta', 'payload': {'id': session, 'cwd': folder, 'cli_version': 'test'}}
+            def receipt(status, owner=session, bound_turn=turn):
+                return {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': owner,
+                    'turn_id': bound_turn, 'item': {'type': 'McpToolCall', 'status': status,
+                    'result': {'content': [{'type': 'text', 'text': 'private text about a failed tool'}]}}}}
+            event = {'session_id': session, 'turn_id': turn, 'cwd': folder, 'transcript_path': str(transcript)}
+            script = r"""
+const fs = require('node:fs'), handle = require(process.argv[1]).createHandler('fixture');
+const params = JSON.parse(fs.readFileSync(0, 'utf8'));
+handle({jsonrpc:'2.0', id:1, method:'initialize', params:{
+  protocolVersion:'2025-06-18', clientInfo:{name:'fixture',version:'1'}, capabilities:{}}});
+handle({jsonrpc:'2.0', method:'notifications/initialized'});
+const open = fs.openSync, read = fs.readSync, opens = [], sizes = [];
+fs.openSync = (file, ...args) => { opens.push(String(file)); return open(file, ...args); };
+fs.readSync = (fd, buffer, offset, length, position) => {
+  sizes.push(length); return read(fd, buffer, offset, length, position);
+};
+const res = handle({jsonrpc:'2.0', id:2, method:'tools/call', params});
+console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}));
+"""
+            def observe(rows, *, selected=transcript, scope=None, native=None):
+                data = ''.join(json.dumps(x) + '\n' for x in [meta, *rows]).encode()
+                transcript.write_bytes(data)
+                adjacent.write_bytes(data)
+                observed = subprocess.run([node, '-e', script, str(runtime)], input=json.dumps({
+                    'name': 'inspect_tool_failure', 'arguments': {**event, 'transcript_path': str(selected),
+                    **(scope or {})}, '_meta': native if native is not None else {'threadId': session}}),
+                    text=True, capture_output=True, check=True, env={**os.environ, 'CODEX_HOME': folder})
+                return json.loads(observed.stdout)
+            positive = observe([receipt('failed')])
+            self.assertEqual(positive['opens'], [str(transcript)])
+            self.assertEqual(len(positive['sizes']), 2)
+            notice = positive['output']['hookSpecificOutput']['additionalContext']
+            self.assertIn('reconcile unknown effects', notice)
+            advice = {'type':'response_item','payload':{'role':'developer','content':[{'text':notice}],
+                'internal_chat_message_metadata_passthrough':{'turn_id':turn,'content_item_kinds':['hooks.additional_context']}}}
+            self.assertNotIn('private text', json.dumps(positive['output']))
+            for rows in ([], [receipt('completed')], [receipt('failed'), receipt('completed')],
+                         [receipt('failed'), {'type':'compacted','payload':{}}], [receipt('failed'), advice, receipt('failed')],
+                         [receipt('failed'), {'type':'event_msg','payload':{'type':'context_compacted'}}],
+                         [receipt('failed', bound_turn='earlier')], [receipt('failed', owner='other')]):
+                self.assertEqual(observe(rows)['output'], {})
+            for case in (observe([receipt('failed')], selected=adjacent),
+                         observe([receipt('failed')], scope={'transcript_path': None}),
+                         observe([receipt('failed')], native={'threadId':'other'}),
+                         observe([receipt('failed')], native={'threadId':session,'callId':'model-call'})):
+                self.assertEqual((case['output'], case['opens']), ({}, []))
+            # A previous error outside the retained tail is unknown. Normal and
+            # unknown outcomes read one bounded tail and skip the header.
+            long = {'type':'response_item','payload':{'type':'message','role':'assistant','text':'x' * 80000}}
+            unknown = observe([receipt('failed'), long])
+            self.assertEqual((unknown['sizes'], unknown['output']), ([16384], {}))
 
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
         development = json.loads((ROOT / 'product/development.json').read_bytes())

@@ -138,6 +138,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
   if(mode==='rpc-error'){process.stdout.write(JSON.stringify({id:m.id,error:{code:-32001,message:'secret-rpc-error'}})+'\\n');return;}
   if(mode==='invalid'){process.stdout.write('{invalid}\\n');return;}
   rows.data[0].cwd=m.params.cwds[0];
+  if(mode==='missing-skills')delete rows.data[0].skills;
   process.stdout.write(JSON.stringify({id:m.id,result:rows})+'\\n');
  }
 });
@@ -196,6 +197,13 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(code, 0, result)
         self.assertEqual((result['skills'][0]['name'], len(result['skills']), result['totalMatches']),
                          ('review', 8, 10))
+
+    def test_filtered_inventory_holds_an_oversize_result_after_closing_its_peer(self):
+        rows = [{'name': f'sample-{index}', 'enabled': True, 'scope': 'user',
+                 'path': str(self.root / str(index) / ('x' * 15000) / 'SKILL.md')} for index in range(8)]
+        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows), query='sample')
+        self.assertEqual((code, result['error']['code']), (1, 'bounded-capability-result-exceeded'))
+        self.assertTrue(result['process']['closeObserved'])
 
     def test_coordinator_checks_a_deliberate_invocation_before_preparing_it(self):
         for value in ('true', 'true # the author reserves invocation', 'ambiguous'):
@@ -441,7 +449,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
             process.stderr.close()
 
     def test_rpc_and_protocol_failures_close_the_owned_process(self):
-        for mode in ['rpc-error', 'invalid']:
+        for mode in ['rpc-error', 'invalid', 'missing-skills']:
             with self.subTest(mode=mode):
                 code, result = self.call('inventory', fixture=self.fixture(mode=mode))
                 self.assertEqual(code, 1)

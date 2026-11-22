@@ -1041,12 +1041,15 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             return review is not None and (stage is None or review['stage'] == stage)
         return self.execution_until(call, operation_id, pending, timeout=timeout)
 
+    def execution_review(self, call, operation_id, review, decision, source_ref):
+        return call('review', operationId=operation_id, reviewId=review['reviewId'],
+            observationSha256=review['observationSha256'], decision=decision, sourceRef=source_ref)
+
     def execution_accept(self, call, operation_id, stage, *, timeout=8):
         waiting = self.wait_for_execution_review(call, operation_id, timeout=timeout)
         review = waiting['reviewRequest']
         self.assertEqual(review['stage'], stage)
-        result = call('review', operationId=operation_id, reviewId=review['reviewId'],
-            observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-independent-review')
+        result = self.execution_review(call, operation_id, review, 'allow', 'fixed-independent-review')
         self.assertFalse(result['isError'], result)
         return waiting
 
@@ -1056,13 +1059,26 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             'outputs': [{'path': 'review.json', 'expectedSha256': None, 'expectedEffect': 'Two fixed fixture writes'}]})
         return contract
 
-    def execution_intake(self, call, contract, *, timeout=8):
-        reply = call('prepare', **contract)
+    def execution_wire(self):
+        return [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+
+    def execution_prepare(self, call, **arguments):
+        reply = call('prepare', **arguments)
         self.assertFalse(reply['isError'], reply)
-        operation_id = reply['structuredContent']['operationId']
+        return reply['structuredContent']['operationId']
+
+    def execution_evidence(self, call, operation_id, evidence_id, **options):
+        reply = call('read-evidence', operationId=operation_id, evidenceId=evidence_id, **options)
+        return json.loads(reply['structuredContent']['text'])
+
+    def execution_at_phase(self, call, operation_id, *phases, timeout=8):
+        return self.execution_until(call, operation_id, lambda value: value['phase'] in phases, timeout=timeout)
+
+    def execution_intake(self, call, contract, *, timeout=8):
+        operation_id = self.execution_prepare(call, **contract)
         for stage in ('prepare', 'target-created'):
             self.execution_accept(call, operation_id, stage, timeout=timeout)
-        self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-intake-review', timeout=timeout)
+        self.execution_at_phase(call, operation_id, 'awaiting-intake-review', timeout=timeout)
         return operation_id
 
     def execution_skill(self, enabled=True):
@@ -1097,8 +1113,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             review = waiting['reviewRequest']
             self.assertEqual(review['stage'], 'prepare')
             if disposition == 'deny':
-                call('review', operationId=operation_id, reviewId=review['reviewId'],
-                    observationSha256=review['observationSha256'], decision='deny', sourceRef='fixture-denial')
+                self.execution_review(call, operation_id, review, 'deny', 'fixture-denial')
             else:
                 call('cancel', operationId=operation_id, reason='Fixture cancelled before any dispatch')
             phase = 'held' if disposition == 'deny' else 'cancelled-held'
@@ -1119,18 +1134,16 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         for stage in (['prepare'] if mode == 'hang-on-eof' else ['prepare', 'target-created']):
             waiting = self.wait_for_execution_review(call, operation_id)
             review = waiting['reviewRequest']; self.assertEqual(review['stage'], stage)
-            self.assertFalse(call('review', operationId=operation_id, reviewId=review['reviewId'],
-                observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-independent-review')['isError'])
+            self.assertFalse(self.execution_review(call, operation_id, review, 'allow', 'fixed-independent-review')['isError'])
         if mode == 'hang-on-eof':
             self.wait_for_execution_review(call, operation_id, stage='target-created')
         elif mode == 'normal':
-            self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-intake-review')
+            self.execution_at_phase(call, operation_id, 'awaiting-intake-review')
             self.assertFalse(call('commit', operationId=operation_id)['isError'])
             waiting = self.wait_for_execution_review(call, operation_id)
             review = waiting['reviewRequest']
-            self.assertFalse(call('review', operationId=operation_id, reviewId=review['reviewId'],
-                observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-writer-review')['isError'])
-            self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-release-review')
+            self.assertFalse(self.execution_review(call, operation_id, review, 'allow', 'fixed-writer-review')['isError'])
+            self.execution_at_phase(call, operation_id, 'awaiting-release-review')
         else:
             self.execution_until(call, operation_id, lambda x: x['pendingEffect'] is not None
                 and x['pendingEffect']['method']=='turn/start' and x['pendingEffect']['requestRef'] is not None)
@@ -1152,11 +1165,10 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         operation_id = call('prepare', **contract)['structuredContent']['operationId']
         waiting = self.wait_for_execution_review(call, operation_id)
         review = waiting['reviewRequest']
-        self.assertFalse(call('review', operationId=operation_id, reviewId=review['reviewId'],
-            observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-plan-review')['isError'])
+        self.assertFalse(self.execution_review(call, operation_id, review, 'allow', 'fixed-plan-review')['isError'])
         self.wait_for_execution_review(call, operation_id, stage='target-created')
         if mode == 'expired':
-            self.execution_until(call, operation_id, lambda x: x['phase']=='held')
+            self.execution_at_phase(call, operation_id, 'held')
         process.stdin.close(); process.wait(timeout=5)
         wire_before = (self.root/'native-wire.jsonl').read_bytes()
         # A genuinely new native input/turn is appended; the old source is not
@@ -1197,9 +1209,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if mode == 'source-paused':
             self.assertFalse(self.manage(action='pause', epoch=contract['epoch'],
                 expectedRevision=contract['expectedRevision'], reason='User paused before settlement.')['isError'])
-        decision = fresh('review', operationId=operation_id, reviewId=review['reviewId'],
-            observationSha256=review['observationSha256'], decision='allow',
-            sourceRef='independent-old-actor-and-resource-effect-review')
+        decision = self.execution_review(fresh, operation_id, review, 'allow', 'independent-old-actor-and-resource-effect-review')
         if mode in ('record-change', 'source-paused'):
             self.assertTrue(decision['isError'], decision)
             self.assertEqual(decision['structuredContent']['reason'],
@@ -1265,9 +1275,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 waiting = self.wait_for_execution_review(call, operation_id, timeout=phase_timeout)
                 review = waiting['reviewRequest']
                 self.assertEqual(review['stage'], 'commit')
-                call('review', operationId=operation_id, reviewId=review['reviewId'],
-                     observationSha256=review['observationSha256'], decision='deny', sourceRef='fixed-commit-denial')
-            old = self.execution_until(call, operation_id, lambda x: x['phase']=='held', timeout=phase_timeout)
+                self.execution_review(call, operation_id, review, 'deny', 'fixed-commit-denial')
+            old = self.execution_at_phase(call, operation_id, 'held', timeout=phase_timeout)
         elif not source_intake:
             call('commit', operationId=operation_id)
             for stage in ('write-prepare', 'commit'):
@@ -1289,7 +1298,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 and x['pendingEffect']['method']=='turn/start' and x['pendingEffect']['requestRef'], timeout=phase_timeout)
             old = call('cancel', operationId=operation_id, reason='Inspect uncertain ACK and actual partial effects')['structuredContent']
         else:
-            old = self.execution_until(call, operation_id, lambda x: x['phase']=='held', timeout=phase_timeout)
+            old = self.execution_at_phase(call, operation_id, 'held', timeout=phase_timeout)
         process.stdin.close(); process.wait(timeout=5)
         original_writer = 'source' if source_intake else 'target'
         self.assertEqual(old['writer'], original_writer)
@@ -1375,7 +1384,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if mode == 'paused':
             self.assertFalse(self.manage(action='pause', epoch=current['epoch'], expectedRevision=current['revision'],
                 reason='Fixture user has not authorized resumption.')['isError'])
-        before_turns = sum(json.loads(line)['method']=='turn/start' for line in (self.root/'native-wire.jsonl').read_text().splitlines())
+        before_turns = sum(row['method']=='turn/start' for row in self.execution_wire())
         reply = fresh('reconcile-target', **args)
         if mode in ('stale', 'unknown', 'late-effect-unknown', 'paused', 'input-change', 'source-intake-grant-target',
                     'source-intake-capacity-input-change', 'source-intake-capacity-output-change',
@@ -1417,7 +1426,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                              if json.loads(p.read_text())['operationId'] == operation_id)
             self.assertEqual(json.loads(persisted.read_text())['targetRecoveryResource'],
                              stopped['targetRecoveryResource'])
-            wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+            wire = self.execution_wire()
             self.assertFalse(any(row['method']=='thread/read' for row in wire))
             self.assertEqual(sum(row['method']=='turn/start' for row in wire), before_turns)
             return
@@ -1436,19 +1445,16 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.assertIsNotNone(waiting['reviewRequest'], waiting)
         self.assertEqual(waiting['reviewRequest']['stage'], 'external-known-stopped-target')
         if reader_mode:
-            packet = json.loads(fresh('read-evidence', operationId=operation_id,
-                evidenceId=waiting['reviewRequest']['observationSha256'], maxChars=16000)['structuredContent']['text'])
+            packet = self.execution_evidence(fresh, operation_id, waiting['reviewRequest']['observationSha256'], maxChars=16000)
             self.assertEqual(packet['nativeReader']['hostVersion'], 'fixed-native-fixture-next')
             self.assertEqual(packet['nativeReader']['originalHostVersion'], old_state['connection']['hostVersion'])
             self.assertTrue(packet['nativeReader']['versionChanged'])
             if reader_mode == 'new':
-                facts = json.loads(fresh('read-evidence', operationId=operation_id,
-                    evidenceId=packet['nativeFactsEvidence']['evidenceId'], maxChars=16000)['structuredContent']['text'])
+                facts = self.execution_evidence(fresh, operation_id, packet['nativeFactsEvidence']['evidenceId'], maxChars=16000)
                 self.assertEqual(facts['turns'][0]['items'][0]['text'], 'Persistent original item')
         if reader_mode == 'drift':
             review = waiting['reviewRequest']
-            rejected = fresh('review', operationId=operation_id, reviewId=review['reviewId'],
-                observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-reader-review')
+            rejected = self.execution_review(fresh, operation_id, review, 'allow', 'fixed-reader-review')
             self.assertTrue(rejected['isError'], rejected)
             stopped = fresh('inspect', operationId=operation_id)['structuredContent']
             self.assertEqual(stopped['writer'], original_writer)
@@ -1467,8 +1473,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 connection.execute("CREATE TRIGGER fail_recovery_scope BEFORE UPDATE ON scopes BEGIN SELECT RAISE(ABORT,'fixture settlement uncertainty'); END")
             try:
                 review = waiting['reviewRequest']
-                failed = fresh('review', operationId=operation_id, reviewId=review['reviewId'],
-                    observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-independent-effect-review')
+                failed = self.execution_review(fresh, operation_id, review, 'allow', 'fixed-independent-effect-review')
                 self.assertTrue(failed['isError'], failed)
             finally:
                 with closing(sqlite3.connect(database)) as connection:
@@ -1483,11 +1488,9 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.assertEqual((self.root/'native-wire.jsonl').read_bytes(), wire)
             return
         if capacity:
-            packet = json.loads(fresh('read-evidence', operationId=operation_id,
-                evidenceId=waiting['reviewRequest']['observationSha256'], maxChars=16000)['structuredContent']['text'])
+            packet = self.execution_evidence(fresh, operation_id, waiting['reviewRequest']['observationSha256'], maxChars=16000)
             evidence = packet['material']['effectSource']['evidence']
-            source = json.loads(fresh('read-evidence', operationId=operation_id,
-                evidenceId=evidence['evidenceId'], maxChars=16000)['structuredContent']['text'])
+            source = self.execution_evidence(fresh, operation_id, evidence['evidenceId'], maxChars=16000)
             self.assertEqual(base64.b64decode(source['contentsBase64']), effect.read_bytes())
             self.assertEqual(source['sha256'], hashlib.sha256(effect.read_bytes()).hexdigest())
         if mode == 'source-intake-capacity-effect-source-drift':
@@ -1508,15 +1511,14 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if mode in ('effect-drift', 'lease-drift', 'native-drift', 'source-intake-native-drift',
                     'source-intake-capacity-effect-source-drift'):
             review = waiting['reviewRequest']
-            rejected = fresh('review', operationId=operation_id, reviewId=review['reviewId'],
-                observationSha256=review['observationSha256'], decision='allow', sourceRef='stale-independent-judgment')
+            rejected = self.execution_review(fresh, operation_id, review, 'allow', 'stale-independent-judgment')
             self.assertTrue(rejected['isError'], rejected)
-            held = self.execution_until(fresh, operation_id, lambda x: x['phase'] in ('held', 'cancelled-held'), timeout=phase_timeout)
+            held = self.execution_at_phase(fresh, operation_id, 'held', 'cancelled-held', timeout=phase_timeout)
             self.assertEqual(held['writer'], original_writer)
             self.assertEqual(held['targetRecoveryResource']['state'], 'closed')
             return
         self.execution_accept(fresh, operation_id, 'external-known-stopped-target', timeout=phase_timeout)
-        done = self.execution_until(fresh, operation_id, lambda x: x['phase']=='external-target-reconciled', timeout=phase_timeout)
+        done = self.execution_at_phase(fresh, operation_id, 'external-target-reconciled', timeout=phase_timeout)
         self.assertEqual(done['writer'], 'target' if mode=='target-retained' else 'source')
         self.assertEqual(done['scopeBinding']['requestedScope'], contract['scopeRef'])
         if source_intake:
@@ -1527,9 +1529,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             after = self.native_input_preview()
             self.assertEqual([row['path'] for row in after['checkpoint']['inputs']], protected_inputs)
             self.assertEqual(after['checkpoint']['outputs'], [{'path': 'review.json'}])
-        self.assertEqual(sum(json.loads(line)['method']=='turn/start' for line in (self.root/'native-wire.jsonl').read_text().splitlines()), before_turns)
-        state = json.loads(fresh('read-evidence', operationId=operation_id,
-            evidenceId=done['stateEvidence']['sha256'], maxChars=16000)['structuredContent']['text'])
+        self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+        state = self.execution_evidence(fresh, operation_id, done['stateEvidence']['sha256'], maxChars=16000)
         if reader_mode:
             self.assertEqual(state['reconciliation']['nativeReader'], packet['nativeReader'])
             self.assertEqual(state['reconciliation']['nativeReadRequest']['connectionId'], packet['nativeReader']['connectionId'])
@@ -1555,8 +1556,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             for number in range(14):
                 transient = fresh('prepare', **{**contract, 'scopeRef': 'denied-after-recovery-'+str(number)})['structuredContent']['operationId']
                 request = self.wait_for_execution_review(fresh, transient, timeout=phase_timeout)['reviewRequest']
-                fresh('review', operationId=transient, reviewId=request['reviewId'],
-                    observationSha256=request['observationSha256'], decision='deny', sourceRef='fixed-denial')
+                self.execution_review(fresh, transient, request, 'deny', 'fixed-denial')
                 self.execution_until(fresh, transient, lambda x: x['phase']=='held' and not x['busy'], timeout=phase_timeout)
             following = fresh('prepare', **contract)
             self.assertFalse(following['isError'], following)
@@ -5770,9 +5770,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                     encoding='utf-8')
                 self.env['CODEX_CLI_PATH'] = str(cli)
                 process, _, _, call = self.start_execution_wire(direct=True, contain=True)
-                reply = call('prepare', **{**contract, 'scopeRef': 'startup-'+stage})
-                self.assertFalse(reply['isError'], reply)
-                operation_id = reply['structuredContent']['operationId']
+                operation_id = self.execution_prepare(call, **{**contract, 'scopeRef': 'startup-'+stage})
                 self.execution_accept(call, operation_id, 'prepare')
                 deadline = time.monotonic()+5
                 while not marker.exists() and time.monotonic() < deadline:
@@ -5811,9 +5809,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             "rl.on('line',line=>fs.writeFileSync("+json.dumps(str(marker))+",line));}", encoding='utf-8')
         self.env['CODEX_CLI_PATH'] = str(cli)
         _, _, _, call = self.start_execution_wire(direct=True, contain=True)
-        reply = call('prepare', **contract)
-        self.assertFalse(reply['isError'], reply)
-        operation_id = reply['structuredContent']['operationId']
+        operation_id = self.execution_prepare(call, **contract)
         self.execution_accept(call, operation_id, 'prepare')
         deadline = time.monotonic()+4
         while not marker.exists() and time.monotonic() < deadline:
@@ -5865,9 +5861,7 @@ global.clearTimeout=timer=>{if(polls.has(timer)){clearInterval(polls.get(timer))
         self.env['DEADLINE_TEST_FILES'] = json.dumps([str(armed), str(trigger), str(fired)])
         self.env['CODEX_CLI_PATH'] = str(cli)
         _, _, _, call = self.start_execution_wire(direct=True, contain=True)
-        reply = call('prepare', **contract)
-        self.assertFalse(reply['isError'], reply)
-        operation_id = reply['structuredContent']['operationId']
+        operation_id = self.execution_prepare(call, **contract)
         self.execution_accept(call, operation_id, 'prepare')
         limit = time.monotonic()+6
         while not (armed.exists() and marker.exists()) and time.monotonic() < limit: time.sleep(.01)
@@ -6018,8 +6012,7 @@ else {process.argv=[process.execPath,__filename,NATIVE_LOG,'normal'];require(HOS
         operation_id = call('prepare', **contract)['structuredContent']['operationId']
         value = self.wait_for_execution_review(call, operation_id)
         review = value['reviewRequest']
-        self.assertFalse(call('review', operationId=operation_id, reviewId=review['reviewId'],
-            observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-launch-plan')['isError'])
+        self.assertFalse(self.execution_review(call, operation_id, review, 'allow', 'fixed-launch-plan')['isError'])
         value = self.wait_for_execution_review(call, operation_id, stage='target-created')
         evidence = call('read-evidence', operationId=operation_id,
             evidenceId=value['reviewRequest']['observationSha256'], maxChars=16000)['structuredContent']
@@ -6163,9 +6156,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_execution_wire_hash_bound_reviews_and_post_release_result(self):
         contract = self.execution_contract()
         process, _, _, call = self.start_execution_wire()
-        prepared = call('prepare', **contract)
-        self.assertFalse(prepared['isError'], prepared)
-        operation_id = prepared['structuredContent']['operationId']
+        operation_id = self.execution_prepare(call, **contract)
         stages = []
         while True:
             value = self.execution_until(call, operation_id, lambda x:
@@ -6184,14 +6175,13 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 wrong = call('review', operationId=operation_id, reviewId=request['reviewId'],
                     observationSha256='0'*64, decision='allow', sourceRef='fixture-independent-review')
                 self.assertTrue(wrong['isError'])
-                accepted = call('review', operationId=operation_id, reviewId=request['reviewId'],
-                    observationSha256=request['observationSha256'], decision='allow', sourceRef='fixture-independent-review')
+                accepted = self.execution_review(call, operation_id, request, 'allow', 'fixture-independent-review')
                 self.assertFalse(accepted['isError'], accepted)
             else:
                 action = 'commit' if value['phase'] == 'awaiting-intake-review' else 'release'
                 self.assertFalse(call(action, operationId=operation_id)['isError'])
         self.assertEqual(stages, ['prepare', 'target-created', 'commit', 'release', 'result', 'closed'])
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertEqual(sum(row['method']=='turn/start' for row in wire), 3)
         process.stdin.close(); process.wait(timeout=5)
         self.assertEqual(process.returncode, 0)
@@ -6199,12 +6189,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_execution_workspace_writes_only_after_reviewed_native_policy(self):
         contract = self.execution_write_contract()
         _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
-        reply = call('prepare', **contract)
-        self.assertFalse(reply['isError'], reply)
-        operation_id = reply['structuredContent']['operationId']
-        for stage in ('prepare', 'target-created'):
-            self.execution_accept(call, operation_id, stage)
-        self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-intake-review')
+        operation_id = self.execution_intake(call, contract)
         self.assertFalse((self.work/'review.json').exists())
         call('commit', operationId=operation_id)
         self.execution_accept(call, operation_id, 'write-prepare')
@@ -6212,15 +6197,15 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(waiting['reviewRequest']['stage'], 'commit')
         self.assertFalse((self.work/'review.json').exists())
         self.execution_accept(call, operation_id, 'commit')
-        self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-release-review')
+        self.execution_at_phase(call, operation_id, 'awaiting-release-review')
         self.assertEqual(json.loads((self.work/'review.json').read_text())['turn'], 2)
         call('release', operationId=operation_id)
         for stage in ('release', 'result', 'closed'):
             self.execution_accept(call, operation_id, stage)
-        final = self.execution_until(call, operation_id, lambda x: x['phase']=='completed')
+        final = self.execution_at_phase(call, operation_id, 'completed')
         self.assertTrue(final['nativeClosed']['closed'])
         self.assertEqual(json.loads((self.work/'review.json').read_text())['turn'], 3)
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         turns = [row['params'] for row in wire if row['method']=='turn/start']
         self.assertEqual([p['sandboxPolicy']['type'] for p in turns], ['readOnly', 'workspaceWrite', 'workspaceWrite'])
         self.assertTrue(all('review.json' in turn['input'][0]['text'] and
@@ -6238,7 +6223,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 operation_id = self.execution_intake(call, {**contract, 'scopeRef': mode})
                 call('commit', operationId=operation_id)
                 self.execution_accept(call, operation_id, 'write-prepare')
-                held = self.execution_until(call, operation_id, lambda x: x['phase']=='held')
+                held = self.execution_at_phase(call, operation_id, 'held')
                 self.assertEqual(held['writer'], 'source')
                 self.assertIn(held['failure'], ('NATIVE_WRITE_POLICY_UNVERIFIED', 'NATIVE_REQUIREMENTS_DENIED'))
                 self.assertIsNone(held['reconciliationBasis'])
@@ -6253,9 +6238,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         waiting = self.wait_for_execution_review(call, operation_id)
         self.assertEqual(waiting['reviewRequest']['stage'], 'write-prepare')
         (self.work/'review.json').write_text('another writer changed the reviewed baseline', encoding='utf-8')
-        held = self.execution_until(call, operation_id, lambda x: x['phase'] in ('held', 'cancelled-held'))
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertEqual(held['writer'], 'source')
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertFalse(any(row['method']=='thread/resume' for row in wire))
 
     def test_execution_unknown_resume_retains_source_lease_without_replay(self):
@@ -6272,7 +6257,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIsNone(held['targetReconciliationBasis'])
         self.assertFalse((self.work/'review.json').exists())
         call('commit', operationId=op)
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertEqual([row['method'] for row in wire].count('turn/start'), 1)
         self.assertEqual([row['method'] for row in wire].count('thread/resume'), 1)
 
@@ -6291,7 +6276,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIsNone(held['reconciliationBasis'])
         self.assertEqual(json.loads((self.work/'review.json').read_text())['turn'], 2)
         call('commit', operationId=operation_id)
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertEqual(sum(row['method']=='turn/start' for row in wire), 2)
 
     def test_execution_workspace_interrupted_write_keeps_effects_and_writer(self):
@@ -6301,7 +6286,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         call('commit', operationId=operation_id)
         for stage in ('write-prepare', 'commit'):
             self.execution_accept(call, operation_id, stage)
-        held = self.execution_until(call, operation_id, lambda x: x['phase']=='held')
+        held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual(held['writer'], 'target')
         self.assertIsNone(held['reconciliationBasis'])
         self.assertEqual(json.loads((self.work/'review.json').read_text())['turn'], 2)
@@ -6334,11 +6319,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         reply = call('prepare', **contract)
         operation_id = reply['structuredContent']['operationId']
         waiting = self.wait_for_execution_review(call, operation_id)
-        packet = json.loads(call('read-evidence', operationId=operation_id,
-            evidenceId=waiting['reviewRequest']['observationSha256'], maxChars=16000)['structuredContent']['text'])
+        packet = self.execution_evidence(call, operation_id, waiting['reviewRequest']['observationSha256'], maxChars=16000)
         baseline = packet['writes']['baseline']
-        source = json.loads(call('read-evidence', operationId=operation_id,
-            evidenceId=baseline['evidence']['sha256'])['structuredContent']['text'])
+        source = self.execution_evidence(call, operation_id, baseline['evidence']['sha256'])
         self.assertEqual(base64.b64decode(source['files'][0]['contentsBase64']), original)
         self.assertEqual(source['files'][0]['sha256'], hashlib.sha256(original).hexdigest())
         call('cancel', operationId=operation_id, reason='baseline verification complete')
@@ -6350,11 +6333,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         operation_id = self.execution_intake(call, contract)
         call('commit', operationId=operation_id)
         self.execution_accept(call, operation_id, 'write-prepare')
-        held = self.execution_until(call, operation_id, lambda x: x['phase']=='held')
+        held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual(held['writer'], 'source')
         self.assertFalse(held['nativeClosed']['closed'])
         self.assertTrue(held['nativeClosed']['forced'])
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertEqual(sum(row['method']=='initialize' for row in wire), 1)
         self.assertFalse(any(row['method']=='thread/resume' for row in wire))
         self.assertFalse((self.work/'review.json').exists())
@@ -6367,6 +6350,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(reply['structuredContent']['totalMatches'], 2)
         self.assertTrue(all(row['description'] == 'sensitive-unused-description'
                             for row in reply['structuredContent']['skills']))
+        use = json.loads(reply['content'][0]['text'])['skillUse']
+        self.assertIn('deliver independently verifiable work', use['unavailable'])
+        self.assertNotIn('skillUse', call('inventory', skillQuery='no-such-native-match')['structuredContent'])
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
     def test_shared_session_inventory_reuses_the_callers_own_metadata_executor(self):
@@ -6391,6 +6377,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(completed.returncode, 0, completed.stdout)
         inventory = json.loads(completed.stdout)
         self.assertEqual(inventory['totalMatches'], 2)
+        self.assertIn('with your permitted tools', inventory['skillUse']['currentTask'])
+        self.assertIn('deliver independently verifiable work', inventory['skillUse']['unavailable'])
+        self.assertNotIn('nativePreparation', inventory['skillUse'])
         self.assertTrue(inventory['process']['closeObserved'])
         after_inventory = self.files()
         query_log = (self.work/'skill-query.jsonl').relative_to(self.root).as_posix()
@@ -6436,22 +6425,19 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         first = {'origin': 'controller-preselected', 'sourceRef': 'test-driver:execution_skill'}
         request['selection']['firstSelection'] = first
         _, _, _, call = self.start_execution_wire(capability_cli=fixture)
-        prepared = call('prepare-skill', skillRequest=request)
+        found = call('inventory', skillQuery='sample')['structuredContent']
+        route = found['skillUse']['nativePreparation']
+        prepared = call(route['action'], **{route['requestField']: request})
         self.assertFalse(prepared['isError'], prepared)
         self.assertFalse(prepared['structuredContent']['cli']['available'])
         self.assertEqual(prepared['structuredContent']['origin']['invocationReview'], review)
         self.assertEqual(prepared['structuredContent']['origin']['firstSelection'], first)
         self.assertEqual(prepared['structuredContent']['origin']['originalRequest'], 'Review the candidate')
-        reply = call('prepare', **contract, skillRequest=request)
-        self.assertFalse(reply['isError'], reply)
-        operation_id = reply['structuredContent']['operationId']
-        for stage in ('prepare', 'target-created'):
-            self.execution_accept(call, operation_id, stage)
-        self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-intake-review')
+        operation_id = self.execution_intake(call, {**contract, 'skillRequest': request})
         call('commit', operationId=operation_id)
         self.execution_accept(call, operation_id, 'commit')
-        self.execution_until(call, operation_id, lambda x: x['phase']=='awaiting-release-review')
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        self.execution_at_phase(call, operation_id, 'awaiting-release-review')
+        wire = self.execution_wire()
         turns = [row['params'] for row in wire if row['method']=='turn/start']
         self.assertEqual([item['type'] for item in turns[0]['input']], ['text'])
         self.assertIn({'type': 'skill', 'name': 'sample', 'path': request['selection']['path']}, turns[1]['input'])
@@ -6466,9 +6452,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         contract = self.execution_contract()
         fixture, request = self.execution_skill(enabled=False)
         _, _, _, call = self.start_execution_wire(capability_cli=fixture)
-        reply = call('prepare', **contract, skillRequest=request)
-        self.assertFalse(reply['isError'], reply)
-        held = self.execution_until(call, reply['structuredContent']['operationId'], lambda x: x['phase']=='held')
+        operation_id = self.execution_prepare(call, **contract, skillRequest=request)
+        held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual(held['failure'], 'SKILL_DISABLED')
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
@@ -6486,9 +6471,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(skill['source']['policy']['disableModelInvocation'], 'unspecified')
         self.assertFalse(skill['source']['policy']['allowImplicitInvocation'])
         self.assertEqual(skill['origin']['selection'], 'coordinator-dispatched')
-        call('review', operationId=operation_id, reviewId=review['reviewId'],
-            observationSha256=review['observationSha256'], decision='deny', sourceRef='source-body-restriction-reviewed')
-        self.execution_until(call, operation_id, lambda x: x['phase']=='held')
+        self.execution_review(call, operation_id, review, 'deny', 'source-body-restriction-reviewed')
+        self.execution_at_phase(call, operation_id, 'held')
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
     def test_execution_skill_changed_after_review_holds_before_intake(self):
@@ -6500,9 +6484,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.execution_accept(call, operation_id, 'prepare')
         self.wait_for_execution_review(call, operation_id)
         Path(request['selection']['path']).write_text('Changed source is not the reviewed Skill.', encoding='utf-8')
-        held = self.execution_until(call, operation_id, lambda x: x['phase'] in ('held', 'cancelled-held'))
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertEqual(held['writer'], 'source')
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertFalse(any(row['method']=='turn/start' for row in wire))
 
     def test_execution_skill_preparation_eof_waits_for_owned_metadata_peer(self):
@@ -6533,10 +6517,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         value = self.wait_for_execution_review(call, operation_id)
         old = value['reviewRequest']
         self.append_native_message(text='Stop the previous scope and inspect the change.')
-        rejected = call('review', operationId=operation_id, reviewId=old['reviewId'],
-            observationSha256=old['observationSha256'], decision='allow', sourceRef='stale-review')
+        rejected = self.execution_review(call, operation_id, old, 'allow', 'stale-review')
         self.assertTrue(rejected['isError'])
-        held = self.execution_until(call, operation_id, lambda x: x['phase'] in ('held', 'cancelled-held'))
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertIsNone(held['reviewRequest'])
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
@@ -6569,16 +6552,13 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         contract = self.execution_contract()
         _, _, _, call = self.start_execution_wire(state_delay_ms=1000)
         contract['deadlineMs'] = int(time.time()*1000)+500
-        reply = call('prepare', **contract)
-        self.assertFalse(reply['isError'], reply)
-        operation_id = reply['structuredContent']['operationId']
+        operation_id = self.execution_prepare(call, **contract)
         stopped = self.execution_until(call, operation_id, lambda x: x['failure'] is not None)
         self.assertEqual(stopped['phase'], 'cancelled-held')
         self.assertEqual(stopped['controllerState'], 'not-owned-current-process')
         self.assertEqual(stopped['failure'], 'INVALID_PLAN')
         rejection = stopped['prestartRejection']
-        original = json.loads(call('read-evidence', operationId=operation_id,
-            evidenceId=rejection['evidence']['sha256'])['structuredContent']['text'])
+        original = self.execution_evidence(call, operation_id, rejection['evidence']['sha256'])
         self.assertEqual(original['code'], 'INVALID_PLAN')
         self.assertEqual(original['deadlineMs'], contract['deadlineMs'])
         self.assertEqual(original['observation']['phase'], 'new')
@@ -6598,9 +6578,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         _, _, _, call = self.start_execution_wire()
         first = None
         for number in range(16):
-            reply = call('prepare', **{**contract, 'scopeRef': 'unsettled-'+str(number)})
-            self.assertFalse(reply['isError'], reply)
-            operation_id = reply['structuredContent']['operationId']
+            operation_id = self.execution_prepare(call, **{**contract, 'scopeRef': 'unsettled-'+str(number)})
             first = first or operation_id
             self.execution_accept(call, operation_id, 'prepare')
             self.wait_for_execution_review(call, operation_id)
@@ -6619,18 +6597,17 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         completed_id = self.execution_intake(call, contract)
         call('commit', operationId=completed_id)
         self.execution_accept(call, completed_id, 'commit')
-        self.execution_until(call, completed_id, lambda x: x['phase']=='awaiting-release-review')
+        self.execution_at_phase(call, completed_id, 'awaiting-release-review')
         call('release', operationId=completed_id)
         for stage in ('release', 'result', 'closed'):
             self.execution_accept(call, completed_id, stage)
-        self.execution_until(call, completed_id, lambda x: x['phase']=='completed')
+        self.execution_at_phase(call, completed_id, 'completed')
         for number in range(15):
             reply = call('prepare', **{**contract, 'scopeRef': 'denied-'+str(number)})
             operation_id = reply['structuredContent']['operationId']
             waiting = self.wait_for_execution_review(call, operation_id)
             review = waiting['reviewRequest']
-            call('review', operationId=operation_id, reviewId=review['reviewId'],
-                observationSha256=review['observationSha256'], decision='deny', sourceRef='fixed-denial')
+            self.execution_review(call, operation_id, review, 'deny', 'fixed-denial')
             self.execution_until(call, operation_id, lambda x: x['phase']=='held' and not x['busy'])
         following = call('prepare', **{**contract, 'scopeRef': 'following-task'})
         self.assertFalse(following['isError'], following)
@@ -6652,7 +6629,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         paused = responses.get(timeout=5)
         self.assertEqual(paused['id'], identifier)
         self.assertFalse(paused['result']['isError'], paused)
-        held = self.execution_until(call, operation_id, lambda x: x['phase'] in ('held', 'cancelled-held'))
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertEqual(held['failure'], 'current-source-not-executable')
         self.assertIsNone(held['reviewRequest'])
         self.assertFalse((self.root/'native-wire.jsonl').exists())
@@ -6667,7 +6644,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         operation_id = result['structuredContent']['operationId']
         self.wait_for_execution_review(call, operation_id)
         send('notifications/cancelled', {'requestId': request_id}, notification=True)
-        held = self.execution_until(call, operation_id, lambda x: x['phase'] in ('held', 'cancelled-held'))
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertIsNone(held['reviewRequest'])
         process.stdin.close(); process.wait(timeout=5)
         saved = list(self.state.rglob('status.json'))
@@ -6682,8 +6659,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         value = self.wait_for_execution_review(call, operation_id)
         review = value['reviewRequest']
         self.assertEqual(review['stage'], 'prepare')
-        self.assertFalse(call('review', operationId=operation_id, reviewId=review['reviewId'],
-            observationSha256=review['observationSha256'], decision='allow', sourceRef='fixed-plan-review')['isError'])
+        self.assertFalse(self.execution_review(call, operation_id, review, 'allow', 'fixed-plan-review')['isError'])
         self.wait_for_execution_review(call, operation_id, stage='target-created')
         process.stdin.close(); process.wait(timeout=5)
         self.assertEqual(process.returncode, 0)
@@ -6691,7 +6667,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIn(saved['phase'], ('held', 'cancelled-held'))
         self.assertTrue(saved['nativeClosed']['closed'])
         self.assertFalse(saved['nativeClosed']['forced'])
-        wire = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire = self.execution_wire()
         self.assertEqual(sum(row['method']=='thread/start' for row in wire), 1)
         self.assertFalse(any(row['method']=='turn/start' for row in wire))
         # A new MCP process can inspect retained evidence, but cannot take over
@@ -6703,7 +6679,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         replay = new_call('prepare', **contract)
         self.assertTrue(replay['isError'])
         self.assertEqual(replay['structuredContent']['reason'], 'SCOPE_BUSY')
-        wire_after = [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        wire_after = self.execution_wire()
         self.assertEqual(wire_after, wire)
 
     def test_known_stopped_transfer_can_be_reviewed_and_settled_without_native_replay(self):

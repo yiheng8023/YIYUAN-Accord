@@ -567,6 +567,15 @@ Standalone startup resolves configured state/session/home/temp paths against its
 original cwd, then leaves the plugin cache directory before serving. This avoids
 pinning a Windows cache directory during native replacement without rebinding
 relative state paths. It does not itself reload code already held by an old process.
+
+In the r154 developer package, a trusted `PreToolUse` for Bash and MCP calls
+asks the existing local MCP process about a recent failed operation. It reads
+up to 16 KiB from the current native transcript tail. A matching failed item
+requires the same thread and turn, then a header check binds the workspace.
+An available later model request can receive recovery guidance. An ephemeral
+session or a task ending immediately after the failed tool can miss this signal.
+Tool permissions, execution and remedy selection stay with the host and agent.
+
 The checkpoint connects UserPromptSubmit, SessionStart, SessionEnd and Interrupt.
 The development-only Stop continuation was withdrawn from the product. These
 connections establish available mechanisms, not demonstrated ordinary-task adoption

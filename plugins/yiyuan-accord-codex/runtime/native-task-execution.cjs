@@ -749,8 +749,11 @@ function createNativeTaskExecution(options) {
         const pending = args.action === 'inventory' ? capability.inventory(query) : capability.prepare(args.skillRequest, query);
         capabilitiesPending.add(pending);
         let value; try { value = await pending; } finally { capabilitiesPending.delete(pending); }
-        if (Buffer.byteLength(JSON.stringify(value)) > 100 * 1024) fail('bounded-capability-result-exceeded');
-        return {isError: false, value};
+        if (args.action === 'inventory' && value?.skillUse) value.skillUse.nativePreparation = {
+          action: 'prepare-skill', requestField: 'skillRequest',
+          when: 'Use after authorized source review for a necessary, already authorized native dispatch. Pass the original request, delegation and exact reviewed selection. Root prepare accepts the same skillRequest with a current checkpoint and complete reconciled native input.',
+        };
+        return {isError: false, value: capabilities.boundResult(value)};
       }
       if (args.action === 'prepare') {
         if (slots.size >= 16) reclaimFinishedSlots();

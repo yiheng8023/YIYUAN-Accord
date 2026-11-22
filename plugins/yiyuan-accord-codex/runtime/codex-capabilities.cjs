@@ -15,6 +15,11 @@ const MAX_POLICY = 65536;
 const HASH = /^[a-f0-9]{64}$/i;
 const selectionOrigins = ['coordinator', 'user-named', 'user-reminder', 'controller-preselected', 'host', 'unknown'];
 function fail(code, message) { const error = new Error(message); error.code = code; throw error; }
+function boundResult(value) {
+  if (Buffer.byteLength(JSON.stringify(value)) > 100 * 1024) throw Object.assign(new Error('capability result exceeds 100 KiB'),
+    {code: 'bounded-capability-result-exceeded', processState: value?.process});
+  return value;
+}
 function object(value) { return value && typeof value === 'object' && !Array.isArray(value); }
 function text(value, limit = 16384) { return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0'); }
 function digest(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -181,8 +186,14 @@ async function inventory(options) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'metadata process did not close normally; inventory is not admitted'};
   }
   if (pendingFailure) { const error = new Error(pendingFailure.message); error.code = pendingFailure.code; error.processState = processState; throw error; }
-  return {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
+  const result = {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
     ...projection, process: processState, claimLimit: 'Native cwd inventory only; no task control, model execution or authority is established.'};
+  if (!options.skillQuery) return result;
+  if (projection.skills.length) result.skillUse = {
+    currentTask: 'Check fit. Review the exact selected Skill and policy with your permitted tools, then apply suitable guidance in this task.',
+    unavailable: 'If a source read or needed execution route is unavailable, use a permitted alternative or deliver independently verifiable work from existing materials. Report the remaining verification gap.',
+  };
+  return boundResult(result);
 }
 function requestInput(raw) {
   if (!object(raw) || Buffer.byteLength(JSON.stringify(raw), 'utf8') > MAX_INPUT ||
@@ -379,7 +390,7 @@ async function main(args) {
 }
 if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
   process.stdout.write(JSON.stringify({status: 'failed', error: {code: typeof error.code === 'string' ? error.code : 'CAPABILITY_ERROR',
-    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
+    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill};
+module.exports = {inventory, prepare, boundResult, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill};

@@ -132,6 +132,8 @@ Accord 不训练模型、不扩大上下文、不越过宿主权限，也不注�
 
 ### 维护者检查
 
+开发版 r154 的持久 Codex 会话在后续工具调用时，可以提醒助手核实上一次失败的效果。例如，浏览器测量失败时，助手仍可先交付依据原数值改好的图表，并说明哪些屏宽尚待实测。可从实际答复、成品和测量结果判断这次补救是否奏效。[开发条件与实测](operations/PLAN-v3.3.md#r154-work)
+
 以下检查不要求安装插件；Python 属于维护工具要求：
 
 ```sh
@@ -279,6 +281,13 @@ State tools read saved root state/input, assess a bounded work span and manage A
 Bootstrap, correction, recovery and long-term evolution are [design and acceptance directions](operations/PLAN-v3.3.md#自举的能力维度与证据), not a claim that all eight dimensions—self-knowledge, coherence, autonomy, learning, correction, recovery, evidence and evolution—are implemented. Full duties, justified source coverage, dynamic ordering and resource stewardship remain in the [system diagram](operations/PLAN-v3.3.md#稳定关系与动态方法), [procedure relationships](operations/PLAN-v3.3.md#工序与依赖), [architecture](architecture.md), [acceptance criteria](operations/ACCEPTANCE-v3.3.md) and [glossary](../GLOSSARY.md).
 
 ### Maintainer checks
+
+In the r154 developer build, a later tool call in a persistent Codex session
+can prompt the assistant to check the effect of an earlier failure. For
+example, if browser measurement fails, the assistant can still deliver a chart
+using the supplied figures and identify which screen widths need testing.
+Check the actual reply, chart and measurements to assess the recovery.
+[Development conditions and observations](operations/PLAN-v3.3.md#r154-work)
 
 These checks do not require plugin installation; Python is a maintainer dependency:
 

@@ -68,6 +68,25 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$|^mcp__",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "accord-state",
+            "tool": "inspect_tool_failure",
+            "input": {
+              "session_id": "${session_id}",
+              "turn_id": "${turn_id}",
+              "cwd": "${cwd}",
+              "transcript_path": "${transcript_path}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
     ]
   }
 }

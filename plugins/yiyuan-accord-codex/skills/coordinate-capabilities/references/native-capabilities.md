@@ -19,6 +19,11 @@ When available, call `coordinate_task_execution` with the actual receipt `cwd`:
   All words must occur in the native name or description. Up to eight enabled
   matches include their descriptions and paths. Use the match count to refine
   broad queries. An empty result covers those terms in that inventory only.
+  Matching MCP and CLI queries return `skillUse` for the current task. If the
+  source cannot be read under existing permissions, use a permitted alternative
+  or deliver what the available sources establish and state what remains to be
+  verified. A matching root MCP query also returns the conditional preparation
+  route for a necessary, already authorized dispatch.
 - `action: "prepare-skill"` takes `skillRequest` containing `originalRequest`,
   `delegation: {sourceRef, scope}` and `selection: {name, path,
   expectedSha256, expectedPolicySha256}`. Keep the exact native name, including

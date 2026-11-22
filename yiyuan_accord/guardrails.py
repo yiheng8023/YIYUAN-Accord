@@ -461,7 +461,7 @@ def activation_mechanism_errors(
     root, adapter_id, mechanism_locators, activation_context, additional_mechanisms=(),
     task_checkpoint=False, tool_batch_feedback=False, retained_checkpoint_revision=None,
     resume_reconciliation=False, context_reentry=False, native_context=False,
-    startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False,
+    startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, tool_failure_feedback=False,
     meta_guidance=False, checkpoint_native_events=None, native_task_execution=False,
 ):
     prefix = f"adapter {adapter_id}"
@@ -687,6 +687,11 @@ def activation_mechanism_errors(
             errors.append(f"{prefix} task-checkpoint module is unreadable")
     if meta_guidance:
         expected_value["hooks"]["SubagentStart"] = [{"hooks": [handler]}]
+    if tool_failure_feedback:
+        expected_value["hooks"]["PreToolUse"] = [{"matcher": "^Bash$|^mcp__", "hooks": [{
+            "type": "mcp_tool", "server": "accord-state", "tool": "inspect_tool_failure", "timeout": 2,
+            "input": {key: "${" + key + "}" for key in ("session_id", "turn_id", "cwd", "transcript_path")},
+        }]}]
     if value != expected_value:
         errors.append(f"{prefix} activation mechanism contract is invalid")
     try:
@@ -884,6 +889,11 @@ def validate_host_projection(
             errors.append(f"{prefix} meta guidance declaration must be boolean")
         if projection["metaGuidance"] and not (expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("metaGuidance")):
             errors.append(f"{prefix} meta guidance is outside the declared adapter")
+    if "toolFailureFeedback" in projection:
+        expected_shape.add("toolFailureFeedback")
+        if type(projection["toolFailureFeedback"]) is not bool or projection["toolFailureFeedback"] != bool(
+                expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("toolFailureFeedback")):
+            errors.append(f"{prefix} tool failure feedback is outside the declared adapter")
     if "inputStateNotice" in projection:
         expected_shape |= {"inputStateNotice"}
         if type(projection["inputStateNotice"]) is not bool:
@@ -1012,6 +1022,7 @@ def validate_host_projection(
         task_checkpoint=bool(expected_contract and "optionalTaskCheckpoint" in expected_contract),
         checkpoint_native_events=(expected_contract.get("optionalTaskCheckpoint", {}).get("nativeEvents")
                                   if expected_contract else None),
+        tool_failure_feedback=bool(expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("toolFailureFeedback")),
         tool_batch_feedback=bool(expected_contract and "optionalToolBatchFeedback" in expected_contract),
         retained_checkpoint_revision=retained_checkpoint_revision,
         resume_reconciliation=bool(expected_contract and expected_contract.get("optionalTaskCheckpoint", {}).get("resumeReconciliation")),

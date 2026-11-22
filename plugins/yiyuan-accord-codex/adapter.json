@@ -145,7 +145,8 @@
       "originalSourceSha256": "9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a",
       "originalSourceBytes": 3418,
       "originalSourceLanguage": "zh-CN"
-    }
+    },
+    "toolFailureFeedback": "An enabled, trusted PreToolUse calls the existing accord-state MCP for Bash and MCP actions. Read up to 16 KiB of the current native rollout tail, plus up to 64 KiB of its header only for an observed current-turn failure. Return a fixed advisory to the model on a matching snapshot. Missing or ambiguous evidence produces no context. No tool authorization, replay, blocking, state write or model call."
   },
   "nativeOnboarding": {
     "manifestField": "extensions.com.openai.onboardingSkill",
