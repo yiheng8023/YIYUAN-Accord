@@ -7,10 +7,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
-const {operate, loadedFunctionSha256, nativeInputDiagnostic} = require('./task-checkpoint.cjs');
+const {operate, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
 const {TOOL: EXECUTION_TOOL, createNativeTaskExecution} = require('./native-task-execution.cjs');
-
-const {toolRecoveryNotice} = require('./codex-context.cjs');
 
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
@@ -535,7 +533,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         const {arguments: event, _meta: meta} = request.params;
         const bound = record(event) && record(meta) && text(meta.threadId, 200) &&
           meta.threadId === event.session_id && !own(meta, 'callId') && !own(meta, 'x-codex-turn-metadata');
-        const notice = bound && toolRecoveryNotice(event);
+        const notice = bound && toolRecoveryNotice?.(event);
         const output = notice ? {hookSpecificOutput: {hookEventName: 'PreToolUse', additionalContext: notice}} : {};
         return result(id, {content: [{type: 'text', text: JSON.stringify(output)}], structuredContent: output});
       }

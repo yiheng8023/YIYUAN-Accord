@@ -114,16 +114,13 @@ the goal, authority and pauses, verified results with source references, observe
 or unknown effects and unfinished work. On recovery, reuse valid results, reconcile
 loss and inspect the next necessary source. Repeated reads or renewals without
 progress call for changing the work unit, representation or permitted topology.
-At a compact recovery with unfinished work, compare verified progress and the
-cost of rebuilding with the next useful step and its verification. A lower
-post-compaction usage reading describes the rebuilt window. The optional
-`compaction` field reports the last completed item seen in the current turn,
-its duration when available, and whether a distinct prior completion was
-visible in the same model and workspace. This covers only the bounded read.
-Carry the last verified milestone in existing recovery state when needed for
-the next comparison. When repeated
-recovery prevents progress, prepare a supported fresh carrier within the
-current authority, and retain the source if transfer cannot be verified.
+After compaction, compare the last verified milestone and rebuild cost with
+the next step. Token usage describes the rebuilt window. `compaction` reports
+the current turn's observed duration and any earlier distinct completion.
+If `compaction.sourceBytes` would consume the retained input's
+`inputVerificationRemainingBytes`, or repeated rebuilds stall progress,
+preserve pauses and effects and prepare an authorized fresh carrier. At the
+limit, reconcile original host records. Keep the source until verified takeover.
 
 Local Codex CLI, app and IDE clients share the Codex foundation and configuration;
 app and IDE can continue the same project chat. Prefer supported same-task resume

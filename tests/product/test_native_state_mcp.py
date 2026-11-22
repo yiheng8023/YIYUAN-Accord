@@ -38,6 +38,15 @@ def task_started(turn_id, root_turn_id, trigger, *, parent=None):
     }
 
 
+def source_part(evidence, record, part_index):
+    return {
+        'evidenceCursor': evidence['cursor'],
+        'recordOffset': record['recordOffset'],
+        'recordSha256': record['recordSha256'],
+        'partIndex': part_index,
+    }
+
+
 def native_tool_result(call):
     reply = call.get('result') or {}
     value = reply.get('structuredContent')
@@ -580,9 +589,8 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         transcript = self._resume_control_append_rows(rows)
         meta['turn_id'] = turn
         if replay:
-            self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Continue this work.',
-                'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript),
-                'recovery_epoch': token}, session=session, hook='UserPromptSubmit')
+            self.submit_native_prompt(
+                'Continue this work.', transcript, meta, session=session, recovery_epoch=token)
         return original, transcript
 
     def _resume_control_fresh(self):
@@ -862,6 +870,17 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def files(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
+    def submit_native_prompt(self, prompt, transcript, meta, *, session=None, turn_id=None, **event_fields):
+        event = {
+            'hook_event_name': 'UserPromptSubmit',
+            'prompt': prompt,
+            'turn_id': meta['turn_id'] if turn_id is None else turn_id,
+            'model': meta['model'],
+            'transcript_path': str(transcript),
+            **event_fields,
+        }
+        return self.helper(event, session=meta['session_id'] if session is None else session, hook='UserPromptSubmit')
+
     def native_context(self, age=0, *, v2=False):
         session = '11111111-2222-4333-8444-555555555555'
         meta = self.turn_metadata
@@ -887,9 +906,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
                 history_mode='paginated', thread_source='agent_created_thread')
             records.insert(1, task_started(meta['turn_id'], meta['turn_id'], 'composer'))
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row})+'\n' for row in records), encoding='utf-8')
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Continue this work.',
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-            session=session, hook='UserPromptSubmit')
+        self.submit_native_prompt('Continue this work.', transcript, meta, session=session)
 
     def context_assessment(self, inspection, **changes):
         observation = inspection['context']
@@ -1188,9 +1205,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.append_rollout(transcript, {'type': 'turn_context', 'payload': {
                 'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}})
         self.append_native_message(text='Reconcile the stopped review and continue the same authorized scope.')
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Reconcile the stopped review and continue the same authorized scope.',
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-            session=meta['session_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt(
+            'Reconcile the stopped review and continue the same authorized scope.', transcript, meta)
         current = self.native_input_preview()
         self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
             result='Review the authorized fixed candidate', inputs=['drain.json'], outputs=[{'path': 'review.json'}],
@@ -1370,8 +1386,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}})
         prompt = 'Review the stopped partial effects and take back the remaining current task.'
         self.append_native_message(text=prompt)
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt, 'turn_id': meta['turn_id'],
-            'model': meta['model'], 'transcript_path': str(transcript)}, session=meta['session_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt(prompt, transcript, meta)
         current = self.native_input_preview()
         revised_inputs = {}
         if mode in ('input-change', 'source-intake-capacity-input-change'):
@@ -1831,9 +1846,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         }}
         self.rows.append(user)
         self.goal_write_source()
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt, 'turn_id': turn,
-                     'model': meta['model'], 'transcript_path': str(self.transcript)},
-                    session=meta['thread_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt(prompt, self.transcript, meta, session=meta['thread_id'], turn_id=turn)
         return user
 
     def goal_context_record(self, text='Synthetic Goal control.', turn=None):
@@ -2591,9 +2604,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         def write(data):
             self.write_rollout(transcript, data)
         write(rows)
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': ''.join(parts),
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-            session=meta['session_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt(''.join(parts), transcript, meta)
         current = self.native_input_preview()
         evidence = current['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
@@ -3678,12 +3689,10 @@ process.stdout.write(JSON.stringify({result,changed}));
                     'internal_chat_message_metadata_passthrough': {'turn_id': meta['turn_id'], 'content_item_kinds': ['user.text']}}})
                 with transcript.open('a', encoding='utf-8') as stream:
                     for row in prefix: stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), **row})+'\n')
-                f.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Late bound input', 'turn_id': meta['turn_id'], 'model': meta['model'],
-                    'transcript_path': str(transcript)}, session=meta['session_id'], hook='UserPromptSubmit')
+                f.submit_native_prompt('Late bound input', transcript, meta)
                 if kind == 'late':
                     f.append_native_message(text='Second same-turn input')
-                    f.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Second same-turn input', 'turn_id': meta['turn_id'], 'model': meta['model'],
-                        'transcript_path': str(transcript)}, session=meta['session_id'], hook='UserPromptSubmit')
+                    f.submit_native_prompt('Second same-turn input', transcript, meta)
                 before = f.files()
                 preview = f.native_input_preview()
                 self.assertEqual(f.files(), before)
@@ -4011,9 +4020,8 @@ process.stdout.write(JSON.stringify({result,changed}));
                 timezone.utc).isoformat(), 'type': 'turn_context',
                 'payload': {'turn_id': meta['turn_id'], 'cwd': str(self.work),
                     'model': meta['model']}})
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Continue this work.',
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript),
-            'recovery_epoch': status['epoch']}, session=session, hook='UserPromptSubmit')
+        self.submit_native_prompt(
+            'Continue this work.', transcript, meta, session=session, recovery_epoch=status['epoch'])
         self.append_context_usage(4500)
         self.assert_latest_context('retained-recovery-short-control')
         self.append_long_tail_and_repeated_context()
@@ -4037,8 +4045,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assertEqual(observed['context']['lastResponseTokens'], 4500)
         record = evidence['records'][1]
         read = self.read_input(expectedReceiptEpoch=observed['checkpoint']['snapshot']['epoch'],
-            sourcePart={'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-                        'recordSha256': record['recordSha256'], 'partIndex': 0})
+            sourcePart=source_part(evidence, record, 0))
         self.assertFalse(read['isError'], read)
         self.assertEqual(read['value']['input']['text'], 'Preserve the original source order.')
         bound = self.manage(action='bind', epoch=observed['checkpoint']['snapshot']['epoch'],
@@ -4118,9 +4125,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assertEqual(denied['value']['nativeInputDiagnostic'],
                         {'stage': 'initial-validation', 'readerReason': reasons[change]})
                 # An expected cursor supplied by the caller cannot enable located recovery.
-                self.assertTrue(self.read_input(expectedReceiptEpoch=valid['epoch'], sourcePart={
-                    'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-                    'recordSha256': record['recordSha256'], 'partIndex': 0})['isError'])
+                self.assertTrue(self.read_input(expectedReceiptEpoch=valid['epoch'], sourcePart=source_part(evidence, record, 0))['isError'])
                 self.assertEqual(self.files(), before)
                 self.turn_metadata['model'] = 'observed-model'
 
@@ -4140,13 +4145,23 @@ process.stdout.write(JSON.stringify({result,changed}));
         receipt = self.receipt_path(); original = receipt.read_bytes()
         anchor = json.loads(original)['nativeInputReconciliation']['cursor']['anchorOffset']
         self.append_context_usage(4700)
+        records = self.read_rollout(transcript)
+        context = next(row for row in records if row['type'] == 'turn_context')
+        _, rebuild_bytes = self.append_desktop_rebuild(context, records[-1])
         short_source = transcript.read_bytes()
-        remaining = anchor + 32 * 1024 * 1024 - transcript.stat().st_size
+        remaining = anchor + 32 * 1024 * 1024 - transcript.stat().st_size - 1
         full, rest = divmod(remaining, 1024 * 1024)
         if 0 < rest < len(prefix) + len(suffix): full -= 1; rest += 1024 * 1024
         with transcript.open('ab') as stream:
             for size in [1024 * 1024] * full + ([rest] if rest else []):
                 stream.write(prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
+        self.params['arguments'] = {'cwd': str(self.work), 'includeContext': True}
+        near = self.inspect()['value']
+        self.assertEqual(near['context']['inputVerificationRemainingBytes'], 1)
+        self.assertIn('fresh carrier', near['context']['recoveryAdvice'])
+        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': self.context_assessment(near)}
+        self.assertEqual(self.inspect()['value']['contextAssessment']['decision'], 'prepare-handoff')
+        with transcript.open('ab') as stream: stream.write(b'\n')
         self.assertEqual(transcript.stat().st_size - anchor, 32 * 1024 * 1024)
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True,
                                              'includeNativeInputs': True}}
@@ -4187,7 +4202,16 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         result = json.loads(run.stdout)
         self.assertFalse(result['inspected']['isError'], result)
         self.assertFalse(result['bound']['isError'], result)
-        self.assertEqual(result['inspected']['value']['context']['lastResponseTokens'], 4700)
+        observed = result['inspected']['value']['context']
+        self.assertEqual(observed['lastResponseTokens'], 4700)
+        self.assertEqual(observed['compaction']['sourceBytes'], rebuild_bytes)
+        self.assertEqual(observed['inputVerificationRemainingBytes'], 0)
+        self.params['arguments'] = {'cwd': str(self.work), 'includeContext': True}
+        assessment = self.context_assessment(self.inspect()['value'])
+        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
+        decision = self.inspect()['value']['contextAssessment']
+        self.assertEqual((decision['capacityFit'], decision['decision']), ('fits', 'preserve-recovery'))
+        self.assertFalse(decision['sourceReleaseAllowed'])
         self.assertGreaterEqual(len(result['scans']), 4)
         for scan in result['scans']:
             self.assertEqual(scan['bytes'], 32 * 1024 * 1024 + 64 * 1024, scan)
@@ -4214,6 +4238,10 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         with transcript.open('ab') as stream: stream.write(b'\n')
         self.assertEqual(self.native_input_preview()['nativeInputEvidence']['reason'],
                          'native-input-recovery-range-exceeded')
+        self.params['arguments'] = {'cwd': str(self.work), 'includeContext': True}
+        self.assertEqual(self.inspect()['value']['context']['reason'], 'native-input-recovery-range-exceeded')
+        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
+        self.assertEqual(self.inspect()['value']['contextAssessment']['reasons'], ['native-input-recovery-range-exceeded'])
 
     def test_retained_cursor_recovery_rechecks_read_derivation_and_commit_sources(self):
         transcript = self.replace_anchor_png(self.png_fixture())
@@ -4224,9 +4252,7 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         for _ in range(9): self.append_long_tail_and_repeated_context()
         current = self.assert_latest_context('complete-media-coverage-after-retained-recovery')
         evidence = current['checkpoint']['snapshot']['nativeInputEvidence']; record = evidence['records'][0]
-        image = self.read_input(expectedReceiptEpoch=json.loads(original)['epoch'], sourcePart={
-            'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-            'recordSha256': record['recordSha256'], 'partIndex': 2})
+        image = self.read_input(expectedReceiptEpoch=json.loads(original)['epoch'], sourcePart=source_part(evidence, record, 2))
         self.assertFalse(image['isError'], image)
         self.assertEqual(base64.b64decode(image['imageContent']['data']), self.png_fixture())
         baseline = transcript.read_bytes()
@@ -4397,9 +4423,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertEqual(len(evidence['records']), 2)
                 self.assertEqual([r['itemId'] for r in evidence['pendingInputs']], ['browser-context'])
                 record = evidence['pendingInputs'][0]
-                read = self.read_input(expectedReceiptEpoch=preview['epoch'], sourcePart={
-                    'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-                    'recordSha256': record['recordSha256'], 'partIndex': 0})
+                read = self.read_input(expectedReceiptEpoch=preview['epoch'], sourcePart=source_part(evidence, record, 0))
                 self.assertFalse(read['isError'], read)
                 self.assertEqual(read['value']['input']['text'], payload['content'][0]['text'])
                 self.assertFalse(self.native_input_preview()['nativeInputEvidence']['latestNativeInputsComplete'])
@@ -4469,9 +4493,8 @@ process.stdout.write(JSON.stringify({response,changed}));
         meta.update(turn_id='resume-turn', model='resumed-model')
         self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'turn_context',
                 'payload': {'turn_id': meta['turn_id'], 'cwd': str(self.work), 'model': meta['model']}})
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Continue this work.',
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript),
-            'recovery_epoch': status['epoch']}, session=session, hook='UserPromptSubmit')
+        self.submit_native_prompt(
+            'Continue this work.', transcript, meta, session=session, recovery_epoch=status['epoch'])
         before = self.files()
         preview = self.native_input_preview()
         self.assertFalse(preview['needsResumeReconciliation'])
@@ -4622,8 +4645,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         record = evidence['records'][0]
         image = record['parts'][2]
         self.assertEqual((image['bytes'], image['sha256']), (len(png), hashlib.sha256(png).hexdigest()))
-        selector = {'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-                    'recordSha256': record['recordSha256'], 'partIndex': 2}
+        selector = source_part(evidence, record, 2)
         before = self.files()
         read = self.read_input(sourcePart=selector, expectedReceiptEpoch=preview['epoch'])
         self.assertFalse(read['isError'], read)
@@ -4673,9 +4695,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         png = self.png_fixture() + b'\x00'*(156915-len(self.png_fixture()))
         self.replace_anchor_png(png)
         preview = self.native_input_preview(); record = preview['nativeInputEvidence']['records'][0]
-        args = {'cwd': str(self.work), 'expectedReceiptEpoch': preview['epoch'], 'sourcePart': {
-            'evidenceCursor': preview['nativeInputEvidence']['cursor'], 'recordOffset': record['recordOffset'],
-            'recordSha256': record['recordSha256'], 'partIndex': 2}}
+        args = {'cwd': str(self.work), 'expectedReceiptEpoch': preview['epoch'], 'sourcePart': source_part(preview['nativeInputEvidence'], record, 2)}
         request = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
             **self.params, 'name': 'read_task_input', 'arguments': args}}
         handshake = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
@@ -4709,8 +4729,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual([part['sha256'] for part in images],
                          [hashlib.sha256(data).hexdigest() for data in (first, second)])
         for part, data in zip(images, (first, second)):
-            selected = {'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-                        'recordSha256': record['recordSha256'], 'partIndex': part['partIndex']}
+            selected = source_part(evidence, record, part['partIndex'])
             before = self.files()
             read = self.read_input(sourcePart=selected, expectedReceiptEpoch=preview['epoch'])
             self.assertFalse(read['isError'], read)
@@ -4732,9 +4751,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
                 'content_item_kinds': ['additional_content.codex_apps_open_page']})
         transcript = self.append_native_message(text=prompt, id='current-human')
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt,
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-            session=meta['session_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt(prompt, transcript, meta)
         receipt = self.receipt_path(); original = json.loads(receipt.read_bytes())
         preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
@@ -4797,9 +4814,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.append_native_message(text='<external_codex_apps_open_page>{}</external_codex_apps_open_page>'
                     if kind != 'changed-old-human' else 'Changed old human input', **fields)
                 transcript = self.append_native_message(text='Later matching text')
-                self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Later matching text',
-                    'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-                    session=meta['session_id'], hook='UserPromptSubmit')
+                self.submit_native_prompt('Later matching text', transcript, meta)
                 before = self.files()
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual(evidence['state'], 'unknown', evidence)
@@ -4816,9 +4831,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         original = json.loads(self.receipt_path().read_bytes())
         self.append_native_message(text='Human B', id='human-b')
         meta = self.turn_metadata
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Human B',
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-            session=meta['session_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt('Human B', transcript, meta)
         current = self.native_input_preview(); evidence = current['nativeInputEvidence']
         self.assertTrue(evidence['latestNativeInputsComplete'], evidence)
         self.assertEqual([record['itemId'] for record in evidence['records']], [None, 'human-c', 'human-b'])
@@ -4839,9 +4852,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         old = json.loads(self.receipt_path().read_bytes())
         meta = self.turn_metadata
         self.append_native_message(text='Later Hook input', id='later-hook')
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Later Hook input',
-            'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
-            session=meta['session_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt('Later Hook input', transcript, meta)
         saved = json.loads(self.receipt_path().read_bytes())
         self.assertEqual(saved['nativeInputReconciliation'], old['nativeInputReconciliation'])
         transcript.write_text(transcript.read_text(encoding='utf-8').replace(
@@ -4870,9 +4881,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
                 self.assertFalse(evidence['pendingInputs'][0]['supported'])
                 record = evidence['pendingInputs'][0]; before = self.files()
-                denied = self.read_input(expectedReceiptEpoch=preview['epoch'], sourcePart={
-                    'evidenceCursor': evidence['cursor'], 'recordOffset': record['recordOffset'],
-                    'recordSha256': record['recordSha256'], 'partIndex': 2})
+                denied = self.read_input(expectedReceiptEpoch=preview['epoch'], sourcePart=source_part(evidence, record, 2))
                 self.assertTrue(denied['isError'], denied)
                 self.assertTrue(self.reconcile_input(preview['epoch'], 0, evidence['cursor'])['isError'])
                 self.assertEqual(self.files(), before)
@@ -4885,8 +4894,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     file.unlink()
                 transcript = self.replace_anchor_png(self.png_fixture())
                 preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']; record = evidence['records'][0]
-                args = {'expectedReceiptEpoch': preview['epoch'], 'sourcePart': {'evidenceCursor': evidence['cursor'],
-                    'recordOffset': record['recordOffset'], 'recordSha256': record['recordSha256'], 'partIndex': 2}}
+                args = {'expectedReceiptEpoch': preview['epoch'], 'sourcePart': source_part(evidence, record, 2)}
                 if change == 'epoch': args['expectedReceiptEpoch'] = 'different-epoch'
                 elif change == 'index': args['index'] = 0
                 elif change == 'hash': args['sourcePart']['recordSha256'] = '0'*64
@@ -4931,9 +4939,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 record = preview['nativeInputEvidence']['records'][0]
                 arguments = {'cwd': str(self.work)}
                 if operation == 'source-read':
-                    arguments.update(expectedReceiptEpoch=preview['epoch'], sourcePart={
-                        'evidenceCursor': preview['nativeInputEvidence']['cursor'],
-                        'recordOffset': record['recordOffset'], 'recordSha256': record['recordSha256'], 'partIndex': 2})
+                    arguments.update(expectedReceiptEpoch=preview['epoch'], sourcePart=source_part(preview['nativeInputEvidence'], record, 2))
                 else:
                     arguments.update(action=operation, epoch=preview['epoch'], expectedRevision=0)
                     if operation == 'reconcile-input':
@@ -5392,7 +5398,13 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             "const fs=require('node:fs');const m=require(process.argv[1]);"
             "const request=JSON.parse(fs.readFileSync(0,'utf8'));"
             "const status=m.inspectNativeState(request);request.arguments.includeContext=true;"
-            "process.stdout.write(JSON.stringify({status,context:m.inspectNativeState(request)}));"
+            "const handle=m.createHandler('fixture');"
+            "handle({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',"
+            "clientInfo:{name:'fixture',version:'1'},capabilities:{}}});"
+            "handle({jsonrpc:'2.0',method:'notifications/initialized'});"
+            "const feedback=handle({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'inspect_tool_failure',"
+            "arguments:{session_id:'fixture'},_meta:{threadId:'fixture'}}});"
+            "process.stdout.write(JSON.stringify({status,context:m.inspectNativeState(request),feedback}));"
         )
         p = subprocess.run([self.node, '-e', script, str(cached / 'runtime/native-state-mcp.cjs')],
             input=json.dumps(self.params), text=True, encoding='utf-8', capture_output=True,
@@ -5402,6 +5414,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(result['status']['value']['checkpoint']['state'], 'observed')
         self.assertNotIn('context', result['status']['value'])
         self.assertEqual(result['context']['value']['context']['reason'], 'MODULE_NOT_FOUND')
+        self.assertEqual(result['feedback']['result']['structuredContent'], {})
 
     def test_context_is_opt_in_and_current_version_comes_from_native_call(self):
         self.native_context()
@@ -5460,13 +5473,12 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)['value']['context']['reason'], 'input-changed-between-state-and-context')
 
-    def test_first_rebuilt_desktop_sample_can_choose_a_bounded_step_or_prepare_handoff(self):
-        self.native_context()
+    def append_desktop_rebuild(self, context, usage):
         transcript = self.rollout_path()
-        records = self.read_rollout(transcript)
-        thread = records[0]['payload']['id']
-        turn = records[1]['payload']['turn_id']
-        stamp = records[-1]['timestamp']
+        start = transcript.stat().st_size
+        thread = self.turn_metadata['thread_id']
+        turn = context['payload']['turn_id']
+        stamp = usage['timestamp']
         end = int(datetime.fromisoformat(stamp).timestamp() * 1000)
         snapshot = {'compaction_response_id': 'rebuild', 'latest_token_usage_record': {
             'thread_id': thread, 'turn_id': turn, 'response_id': 'rebuild'},
@@ -5475,13 +5487,21 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                      'started_at_ms': end - 1000, 'completed_at_ms': end,
                      'item': {'type': 'ContextCompaction', 'id': 'done'}}
         with transcript.open('a', encoding='utf-8') as stream:
-            for row in ({'type': 'compacted', 'payload': snapshot}, records[1], records[-1],
+            for row in ({'type': 'compacted', 'payload': snapshot},
+                        {'type': 'world_state', 'payload': {'full': True, 'state': {}}}, context, usage,
                         {'type': 'event_msg', 'payload': completed}):
-                stream.write(json.dumps({'timestamp': stamp, **row}) + '\n')
+                stream.write(json.dumps({**row, 'timestamp': stamp}) + '\n')
+        return end, transcript.stat().st_size - start
+
+    def test_first_rebuilt_desktop_sample_can_choose_a_bounded_step_or_prepare_handoff(self):
+        self.native_context()
+        records = self.read_rollout(self.rollout_path())
+        end, rebuild_bytes = self.append_desktop_rebuild(records[1], records[-1])
         self.params['arguments']['includeContext'] = True
         observed = self.inspect()['value']
         self.assertEqual(observed['context']['state'], 'observed')
         self.assertEqual(observed['context']['compaction']['completedAtMs'], end)
+        self.assertEqual(observed['context']['compaction']['sourceBytes'], rebuild_bytes)
         assessment = self.context_assessment(observed)
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
         for cost, expected in ((1000, 'continue-bounded'), (7000, 'prepare-handoff')):
@@ -7872,17 +7892,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         meta = self.turn_metadata
         self.state_input = self.receipt_path()
         self.state_input.unlink()
-        self.helper(
-            {
-                'hook_event_name': 'UserPromptSubmit',
-                'prompt': text,
-                'turn_id': meta['turn_id'],
-                'model': meta['model'],
-                'transcript_path': str(self.transcript),
-            },
-            session=meta['thread_id'],
-            hook='UserPromptSubmit',
-        )
+        self.submit_native_prompt(text, self.transcript, meta, session=meta['thread_id'])
         self.rows.insert(3, g)
         self.goal_write_source()
         e = self.goal_preview()['nativeInputEvidence']
@@ -7910,17 +7920,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                     })
                     self.goal_write_source()
                     m = self.turn_metadata
-                    self.helper(
-                        {
-                            'hook_event_name': 'UserPromptSubmit',
-                            'prompt': 'Second synthetic human.',
-                            'turn_id': m['turn_id'],
-                            'model': m['model'],
-                            'transcript_path': str(self.transcript),
-                        },
-                        session=m['thread_id'],
-                        hook='UserPromptSubmit',
-                    )
+                    self.submit_native_prompt('Second synthetic human.', self.transcript, m, session=m['thread_id'])
                 original = self.goal_receipt()
                 s = self.goal_preview()
                 self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
@@ -7942,12 +7942,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         s = self.goal_preview()
         g = s['nativeInputEvidence']['pendingInputs'][0]
         read = self.read_input(
-            sourcePart={
-                'evidenceCursor': s['nativeInputEvidence']['cursor'],
-                'recordOffset': g['recordOffset'],
-                'recordSha256': g['recordSha256'],
-                'partIndex': 0,
-            },
+            sourcePart=source_part(s['nativeInputEvidence'], g, 0),
             expectedReceiptEpoch=s['epoch'],
         )
         self.assertFalse(read['isError'], read)
@@ -8052,17 +8047,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         })
         self.goal_write_source()
         m = self.turn_metadata
-        self.helper(
-            {
-                'hook_event_name': 'UserPromptSubmit',
-                'prompt': 'Later synthetic human.',
-                'turn_id': new,
-                'model': m['model'],
-                'transcript_path': str(self.transcript),
-            },
-            session=m['thread_id'],
-            hook='UserPromptSubmit',
-        )
+        self.submit_native_prompt('Later synthetic human.', self.transcript, m, session=m['thread_id'], turn_id=new)
         receipt = self.goal_receipt()
         s = self.goal_preview()
         self.assertEqual(s['nativeInputEvidence']['state'], 'observed', s)
@@ -8421,8 +8406,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         for r in (control, event):
             raw = self.transcript.read_bytes().splitlines()
             row = next(b for b in raw if hashlib.sha256(b).hexdigest() == r['recordSha256'])
-            page = self.read_input(sourcePart={'evidenceCursor': e['cursor'], 'recordOffset': r['recordOffset'],
-                'recordSha256': r['recordSha256'], 'partIndex': 0}, expectedReceiptEpoch=s['epoch'])
+            page = self.read_input(sourcePart=source_part(e, r, 0), expectedReceiptEpoch=s['epoch'])
             self.assertFalse(page['isError'], page)
             value = page['value']['input']
             self.assertEqual(value['text'], row.decode() if r is event else
@@ -8514,8 +8498,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(record['goalState']['instructionAssociation'], 'unproven')
         self.assertFalse(record['textComplete'])
         self.assertEqual(record['parts'][0]['format'], 'control-json')
-        selection = dict(sourcePart={'evidenceCursor': e['cursor'], 'recordOffset': record['recordOffset'],
-            'recordSha256': record['recordSha256'], 'partIndex': 0}, expectedReceiptEpoch=s['epoch'], maxChars=701)
+        selection = dict(sourcePart=source_part(e, record, 0), expectedReceiptEpoch=s['epoch'], maxChars=701)
         pages = []; before = self.files()
         while selection:
             page = self.read_input(**selection); self.assertFalse(page['isError'], page)
@@ -8579,8 +8562,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                        {'omitted':True} if kind == 'omitted' else {'clear':True} if kind == 'clear' else {'status':'paused'}))
                 self.rows.append(row); self.goal_write_source(); before = self.files()
                 self.assertTrue(self.goal_reconcile(s)['isError'])
-                stale = self.read_input(sourcePart={'evidenceCursor':s['nativeInputEvidence']['cursor'],
-                    'recordOffset':record['recordOffset'],'recordSha256':record['recordSha256'],'partIndex':0},
+                stale = self.read_input(sourcePart=source_part(s['nativeInputEvidence'], record, 0),
                     expectedReceiptEpoch=s['epoch'])
                 self.assertTrue(stale['isError']); self.assertEqual(self.files(), before)
                 fresh = self.goal_preview(); self.assertFalse(self.goal_reconcile(fresh)['isError'])
@@ -8679,8 +8661,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.rows[3]['payload']['content'][0]['text'] = text
         self.goal_write_source(); m = self.turn_metadata
         self.receipt_path().unlink()
-        self.helper({'hook_event_name':'UserPromptSubmit','prompt':text,'turn_id':m['turn_id'],
-            'model':m['model'],'transcript_path':str(self.transcript)}, session=m['thread_id'], hook='UserPromptSubmit')
+        self.submit_native_prompt(text, self.transcript, m, session=m['thread_id'])
         self.rows.insert(3, control); self.goal_write_source()
         s = self.goal_preview(); e = s['nativeInputEvidence']
         self.assertEqual(e['state'], 'observed', e)

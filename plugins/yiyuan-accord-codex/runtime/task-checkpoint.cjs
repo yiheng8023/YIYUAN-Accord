@@ -12,9 +12,9 @@ const {TextDecoder} = require('node:util');
 // A long-lived MCP may outlive its old package directory during native update.
 // Loading code here performs no transcript read; missing optional code is still
 // reported only when a context operation actually needs it.
-let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeContextLoadError;
+let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeContextLoadError, toolRecoveryNotice;
 try { ({observeNativeTranscript: nativeContextReader, associateNativeTurn: nativeTurnAssociation,
-  inspectNativeInputs: nativeInputReader} = require('./codex-context.cjs')); }
+  inspectNativeInputs: nativeInputReader, toolRecoveryNotice} = require('./codex-context.cjs')); }
 catch (error) { nativeContextLoadError = error; }
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const canonical = (value) => JSON.stringify(value, function (_, child) {
@@ -309,8 +309,10 @@ function observeStoredContext(input, request, now = Date.now(), state = null) {
     const evidence = inputEvidence(input, request, null, null, state), proof = turnProofBasis(input, request, evidence, state);
     if (!proof || evidence.state !== 'observed' || !evidence.latestInputReconciled || !evidence.latestNativeInputsComplete) {
       const execution = retryBinding(input, request);
+      const reason = evidence.reason === 'native-input-recovery-range-exceeded'
+        ? evidence.reason : 'current-native-input-or-execution-basis-unavailable';
       return {state: 'unknown', reason: execution && request.currentHost.turnId !== execution.turnId
-          ? 'current-host-turn-mismatch' : 'current-native-input-or-execution-basis-unavailable',
+          ? 'current-host-turn-mismatch' : reason,
         scope: 'native-last-response-context-basis', sourceReleaseAllowed: false};
     }
     return nativeContextReader(proof.binding, {now, maxAgeMs: request.maxAgeMs ?? 30000,
@@ -334,7 +336,12 @@ function readNativeContextSnapshot(request, where) {
   const snapshot = read(), {input, state} = snapshot;
   const observation = observeStoredContext(input, request, Date.now(), state);
   if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
-  return {...observation, epoch: input.epoch, sourceReleaseAllowed: false};
+  const remaining = observation.inputVerificationRemainingBytes;
+  const atLimit = remaining === 0 || observation.reason === 'native-input-recovery-range-exceeded';
+  const nearLimit = observation.compaction?.sourceBytes >= remaining;
+  const recoveryAdvice = atLimit ? 'Keep source recovery. Reconcile original inputs, pauses and pending effects through the owner host before dependent work.'
+    : nearLimit ? 'Another rebuild of the observed size would exhaust input verification. Preserve pauses and pending effects. Prepare a fresh carrier for authorized unfinished work and verify takeover before releasing the source.' : null;
+  return {...observation, epoch: input.epoch, sourceReleaseAllowed: false, ...(recoveryAdvice ? {recoveryAdvice} : {})};
 }
 
 function relativeName(name) {
@@ -838,6 +845,9 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   let transcript = null;
   if (request.nativeContext === true) {
     transcript = transcriptObservation;
+    if (!Object.hasOwn(request, 'signals') && transcript?.reason === 'native-input-recovery-range-exceeded') {
+      return stop('preserve-recovery', transcript.reason);
+    }
     if (Object.hasOwn(request, 'signals') || transcript?.state !== 'observed' ||
         canonical(transcript.conditions) !== canonical(scope) || transcript.validUntilMs <= now) {
       return stop('reassess', 'native-transcript-observation-changed-or-unavailable');
@@ -927,7 +937,11 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   result.capacityFit = reserve + estimate.nextWorkTokens < window ? 'fits' : 'does-not-fit';
   result.remainingAfterReserves = limit - reserve;
   if (result.remainingAfterReserves <= 0) return stop('preserve-recovery', 'transfer-reserve-already-at-risk');
+  if (transcript?.inputVerificationRemainingBytes === 0) return stop('preserve-recovery', 'input-verification-window-full');
   if (estimate.nextWorkTokens >= result.remainingAfterReserves) return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
+  if (transcript?.compaction?.sourceBytes >= transcript?.inputVerificationRemainingBytes) {
+    return stop('prepare-handoff', 'last-rebuild-would-exhaust-input-verification-window');
+  }
   // Efficiency and the native compaction threshold can remain unknown without
   // making a sourced, bounded capacity forecast unknowable. Preserve state
   // first: the host may compact sooner than this hard-window estimate.
@@ -1795,4 +1809,4 @@ const loadedFunctionSha256 = Object.freeze(Object.fromEntries(
   Object.entries({handleHook, retireFiles, nativeContextReader, nativeInputDiagnostic}).map(([name, fn]) => [name,
     typeof fn === 'function' ? crypto.createHash('sha256')
       .update(Function.prototype.toString.call(fn)).digest('hex') : null])));
-module.exports = {operate, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic};
+module.exports = {operate, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};

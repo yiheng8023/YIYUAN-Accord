@@ -105,7 +105,7 @@ process.stdin.on('end', () => {
         (event.source === 'fork' ? '\nAccord fork entry: inherited history is not restored task state, new authority or transferred writer ownership. Reconcile the current goal, native identity and prior effects before dependent actions; do not adopt or retire parent task evidence merely because history was copied.\n' : '') +
         (event.source === 'compact' ?
           '\nAccord compaction review: For unfinished work, compare the last verified progress with the next useful step. ' +
-          'Use native observations to weigh rebuilding time and the capacity needed for that step, verification and takeover. ' +
+          'Check model capacity and input-verification bytes against the last rebuild, the next step and takeover costs. ' +
           'If the step fits and progress survives, continue it here. If another rebuild would displace the work or consume the transfer reserve, ' +
           'preserve the task and use an available fresh carrier within the existing authority. Keep a single writer and keep source recovery until takeover is verified. ' +
           'Retain the decision and its evidence in existing recovery state when repeated compaction could obscure them.' : '') +
