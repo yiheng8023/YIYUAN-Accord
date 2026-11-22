@@ -59,6 +59,8 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 初装只需宿主和 Accord。Matt Skills 等第三方技能包和 CC Switch 都可选。原生工具够用就直接完成。有具体缺口或更合适的方案时，助手应自行在宿主市场或公开网络查找工具，向你说明用途、权限和维护成本。新增安装、启用或信任需要你确认；同一条件下已确认的操作可直接接续。安装后按任务需要选用并核实结果。宿主后来补齐功能时，先验证能否接替，再停止使用多余的任务配置。冻结或卸载共享扩展前要核实归属、其他使用方和恢复办法。
 
+有时助手能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，助手应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
+
 例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。交给下一聊天时，应沿用你已给的授权，核实接收方接对了哪项工作、哪些操作还要暂停。[开发版维护记录](operations/PLAN-v3.3.md#current-work)
 
 **一次任务里，助手具体帮了什么？** 在一次开发维护中，受托助手要回答“命令失败后，能否更早提醒”。它自行查阅宿主文档、试了两种退出结果。维护者随后把有效的方法接入开发包。在桌面内核使用预设收尾回复的试验中，失败提示已进入该回复的输入。另一次，作者先提醒留意可用的 Skill，协调者才代选平时需要点名的复盘方法，交出了用例漏检原因。两次记录分别说明了谁先提出方法、实际改进了什么。日常任务可以直接说目标。[维护实证与适用范围](operations/PLAN-v3.3.md#r158-work)
@@ -204,6 +206,8 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 Ask for a deliverable, a change under stated conditions, or continuation after checking what actually happened. You need not translate your request into Skill names, tool calls or checkpoint formats.
 
 A fresh installation can use just the host and Accord. Third-party Skill packs such as Matt Skills and managers such as CC Switch are optional. When native tools suffice, the assistant can deliver directly. A gap or a credible improvement should prompt it to look for a tool in the host marketplace or on the public web and explain its purpose, permissions and upkeep. You confirm any new installation, enablement or trust. An existing confirmation can cover the same effect under the same conditions. The assistant should then use the addition when relevant and verify its result. When the host gains an equivalent feature, verify it first and release the redundant task setup. Freezing or removing a shared extension requires checking ownership, dependents and recovery.
+
+Sometimes the assistant can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 
 For project maintenance, describe the problem you want fixed. The assistant
 should select suitable workflows, including ones usually started by name, as
