@@ -77,6 +77,7 @@ _PROJECTION_FILE_FIELDS = {
     "legalFiles", "metadataFiles", "mechanismFiles", "referenceFiles", "supportingSkills",
 }
 _MISSING_OUTCOME = object()
+_FOREIGN_EPISODE = object()
 
 
 class _CaseRejection(ValueError):
@@ -160,15 +161,18 @@ def _source_outcome(facts, pointer, episode):
     for source in (facts, facts.get("facts")):
         if not isinstance(source, dict):
             continue
-        same_episode = facts.get("episodeId", episode) == source.get("episodeId", episode) == episode
+        if source.get("episodeId", episode) != episode:
+            return _FOREIGN_EPISODE
         direct = _outcome_value(source, pointer)
         if direct is not _MISSING_OUTCOME:
-            observations.append(same_episode and direct is True)
+            observations.append(direct is True)
         facet = source.get(facet_name)
         if isinstance(facet, dict) and "value" in facet:
+            if facet.get("episodeId", episode) != episode:
+                return _FOREIGN_EPISODE
             wrapped = _outcome_value({facet_name: facet["value"]}, pointer)
             if wrapped is not _MISSING_OUTCOME:
-                observations.append(same_episode and facet.get("episodeId") == episode and wrapped is True)
+                observations.append(facet.get("episodeId") == episode and wrapped is True)
     return all(observations) if observations else _MISSING_OUTCOME
 
 
@@ -1400,7 +1404,8 @@ def _current_impact(root, material, record, original_contract, original, contrac
                         and sources[node["source"]]["sha256"] == _hash(node["facts"]))
                 previous = node["sequence"]
                 value = _source_outcome(node["facts"], obligation["pointer"], record["episodeId"])
-                if value is not _MISSING_OUTCOME:
+                # A later local result cannot bind a foreign source to this business.
+                if observed is not _FOREIGN_EPISODE and value is not _MISSING_OUTCOME:
                     observed = value
             # A reviewed derivation may interpret historical facts in their native
             # form. Bind that interpretation to this obligation and the exact

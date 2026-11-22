@@ -6272,6 +6272,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             self.assertNotIn(value['phase'], ('held', 'cancelled-held'), value)
             if value['phase'] == 'completed':
                 self.assertTrue(value['nativeClosed']['closed'])
+                self.assertIsNone(value.get('lastDeniedReview'))
                 break
             request = value['reviewRequest']
             if request:
@@ -6293,6 +6294,59 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(sum(row['method']=='turn/start' for row in wire), 3)
         process.stdin.close(); process.wait(timeout=5)
         self.assertEqual(process.returncode, 0)
+
+    def test_denied_intake_review_can_be_recovered_from_the_original_root(self):
+        contract = self.execution_contract()
+        contract['intake'] = 'Keep release paused. The earlier registration has no receipt. Reconcile it before resubmission.'
+        process, _, _, call = self.start_execution_wire()
+        operation_id = self.execution_intake(call, contract)
+        self.assertFalse(call('commit', operationId=operation_id)['isError'])
+        review = self.wait_for_execution_review(call, operation_id, stage='commit')['reviewRequest']
+        packet = self.execution_evidence(call, operation_id, review['observationSha256'], maxChars=16000)
+        self.assertEqual(packet['state']['plan']['intake'], contract['intake'])
+        self.assertEqual(packet['state']['intake']['output'], '固定协议测试：未调用模型。')
+        note = self.work / 'intake-review.json'
+        write_fixture_json(note, {'authority': contract['authoritySourceRef'],
+            'observed': review['observationSha256'], 'release': 'still paused',
+            'registration': 'original receipt unknown; reconcile before sending'})
+        reply = self.execution_review(call, operation_id, review, 'deny', note.name)
+        self.assertFalse(reply['isError'], reply)
+        held = self.execution_at_phase(call, operation_id, 'held')
+        self.assertEqual(held['writer'], 'source')
+        self.assertEqual(held['sourceRecovery'], 'retained')
+        self.assertEqual(held['failure'], 'VERIFICATION_DENIED')
+        process.stdin.close(); process.wait(timeout=5)
+        _, _, _, reopened = self.start_execution_wire()
+        saved = reopened('inspect', operationId=operation_id)['structuredContent']
+        self.assertIsNotNone(saved.get('lastDeniedReview'), 'root lost the source of its denial on restart')
+        self.assertEqual(saved['lastDeniedReview'], reply['structuredContent']['lastDeniedReview'])
+        denial = self.execution_evidence(reopened, operation_id, saved['lastDeniedReview']['sha256'])
+        self.assertEqual((denial['stage'], denial['reviewId'], denial['observationSha256'], denial['decision']),
+                         ('commit', review['reviewId'], review['observationSha256'], 'deny'))
+        self.assertEqual(read_fixture_json(self.work / denial['sourceRef'])['authority'], contract['authoritySourceRef'])
+
+        basis = saved['targetReconciliationBasis']
+        effects = self.work / 'intake-effects.json'
+        write_fixture_json(effects, {'kind': 'external-target-effects/v1', 'operationId': operation_id,
+            'recordSha256': basis['recordSha256'], 'actorSourceRef': 'closed fixed peer',
+            'authoritySourceRef': contract['authoritySourceRef'], 'unresolved': [],
+            'effects': [{'disposition': 'no-effect-verified', 'sourceRef': 'fixed peer intake wire'}]})
+        recovery = reopened('reconcile-target', operationId=operation_id, epoch=contract['epoch'],
+            expectedRevision=contract['expectedRevision'], deadlineMs=int(time.time()*1000)+12000,
+            writerDisposition='source-current', effectSourceRef=effects.name, **basis)
+        self.assertFalse(recovery['isError'], recovery)
+        review = self.wait_for_execution_review(reopened, operation_id, stage='external-known-stopped-target')['reviewRequest']
+        refused = self.execution_review(reopened, operation_id, review, 'deny', 'receipt still outstanding')
+        self.assertFalse(refused['isError'], refused)
+        latest = refused['structuredContent']['lastDeniedReview']['sha256']
+        denial = self.execution_evidence(reopened, operation_id, latest)
+        self.assertEqual(denial['previousDenialSha256'], saved['lastDeniedReview']['sha256'])
+        self.assertEqual(denial['observationSha256'], review['observationSha256'])
+        self.assertEqual(denial['sourceRef'], 'receipt still outstanding')
+        self.assertEqual(refused['structuredContent']['writer'], 'source')
+        turns = [row for row in self.execution_wire() if row['method']=='turn/start']
+        self.assertEqual([row['params']['sandboxPolicy']['type'] for row in turns], ['readOnly'])
+        self.assertFalse((self.work / 'review.json').exists())
 
     def test_execution_workspace_writes_only_after_reviewed_native_policy(self):
         contract = self.execution_write_contract()

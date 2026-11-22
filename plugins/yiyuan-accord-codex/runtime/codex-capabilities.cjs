@@ -215,6 +215,7 @@ async function inventory(options) {
   if (projection.skills.length) {
     result.skillUse = {
       currentTask: 'Review the selected Skill and policy with your permitted tools, then apply suitable guidance.',
+      authorizedDelegation: 'For an authorized delegation, include a native skill item (reviewed name and path) with the task in spawn_agent.items when offered, or send_input.items for a new turn after the recipient finishes. Verify source delivery; an accepted message to a running agent can lose the Skill item.',
       unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
     };
   } else if (projection.loadErrorCount) {

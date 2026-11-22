@@ -207,6 +207,9 @@ function retainedInputs(input) {
 // Recovery evidence only. Paging does not reconcile current input or grant access
 // to another session, attachments, work progress or unrecorded earlier history.
 function readNativeInput(request, input) {
+  if (Object.hasOwn(request, 'expectedReceiptEpoch') && request.expectedReceiptEpoch !== input.epoch) {
+    fail('captured-input-basis-changed');
+  }
   const entries = retainedInputs(input);
   const result = {available: entries !== null, coverage: entries?.some(item => item.source === 'reconciled-native-input')
     ? 'captured-native-input-records' : 'captured-hook-inputs-only',
@@ -235,7 +238,7 @@ function readNativeInput(request, input) {
     offset += content.length;
     if (offset === characters.length) { index++; offset = 0; }
   }
-  if (index < entries.length) result.next = {index, offset};
+  if (index < entries.length) result.next = {index, offset, expectedReceiptEpoch: input.epoch};
   return result;
 }
 

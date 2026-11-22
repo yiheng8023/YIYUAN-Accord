@@ -26,7 +26,7 @@ Accord 的通用设计不绑定某一家模型厂商或宿主。**当前发行�
 
 ```mermaid
 flowchart TD
-    U["你提出目标<br/>一张首用排障卡"] --> A["Accord 协调<br/>理清要求，选用工具"]
+    U["你提出目标<br/>一张首用排障卡"] --> A["助手按 Accord 指引<br/>理清要求，选用工具"]
     A -- 条件齐备 --> H["助手用宿主工具<br/>查资料，写卡片"]
     H --> V["助手核对卡片<br/>步骤和出处"]
     V -- 符合要求 --> R["你收到卡片<br/>附出处和适用范围"]
@@ -35,7 +35,7 @@ flowchart TD
     Q -. 收到决定 .-> A
 ```
 
-宿主提供模型、工具和执行能力。第三方 Skill 和管理工具都是可选的。即使一个工作流通常要用命令点名，Accord 的设计目标也是让助手根据你的需求代为选用。安装扩展或执行超出已有授权的操作时，才需要你决定。需求有变化或工作中断时，助手要核对哪些要求和成果依然有效。[用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+你把目标交给正在使用的助手。它可以直接用宿主工具，第三方 Skill 和管理工具都是可选的。如果一个已启用的工作流通常需要点名，3.3.19 可以为助手准备调用内容。助手要能把它发给目标任务，再核实工作流确已加载、用在了成品上。安装扩展或需要新授权时由你决定。需求变化或工作中断后，助手还要核对哪些要求和成果依然有效。[3.3.19 的调用条件](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 
 ## 它要解决什么问题
 

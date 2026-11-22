@@ -142,7 +142,6 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     require(isinstance(chain, list) and len(chain) == len(types))
     previous_sequence, previous_time = -1, None
     for node, kind, role_name in zip(chain, types, role_names, strict=True):
-        identity = {**roles[role_name], **common}
         require(isinstance(node, dict) and set(node) == {
             'type', 'source', 'episodeId', 'operationId', 'sequence', 'at', 'facts', 'role'}
             and node['type'] == kind and node['episodeId'] == execution['episodeId']
@@ -151,7 +150,11 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
             and type(node['sequence']) is int and node['sequence'] > previous_sequence
             and refs([node['source']], 'execution-observation') and isinstance(node['facts'], dict)
             and sources[node['source']]['sha256'] == a._hash({k: v for k, v in node.items() if k != 'source'})
-            and all(node['facts'].get(k) == v for k, v in identity.items()))
+            and all(node['facts'].get(k) == v for k, v in roles[role_name].items()))
+        # A prospective business binding can precede the choice of method.
+        # If it already names one, retain and verify both source identities.
+        if kind != 'pre-effect-binding' or common.keys() & node['facts'].keys():
+            require(all(node['facts'].get(k) == v for k, v in common.items()))
         at = a._fresh(node['at'], float('inf'), now)
         require(at is not None and (previous_time is None or at > previous_time))
         previous_sequence, previous_time = node['sequence'], at
@@ -159,6 +162,11 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     bound = binding['facts']
     bound_fields = identity_fields | {'subject', 'packageSha256', 'naturalInput',
         'oneWriter', 'resourceLimits', 'deadlineAt', 'expectedRoles', 'rolePermissions'}
+    preselected = 'managedSkill' in bound
+    if not preselected:
+        bound_fields.difference_update(common)
+        if not goal:
+            bound_fields.add('inputSourceRef')
     bound_fields |= {'inputMode'} if goal else {'selectionDelegation'}
     require(set(bound) == bound_fields
         and bound['subject'] == old_subject and bound['packageSha256'] == execution['packageSha256']
@@ -208,14 +216,20 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         require(len(bound['naturalInput']) <= 16384)
         input_sha = hashlib.sha256(bound['naturalInput'].encode()).hexdigest()
         first_at = a._fresh(first['at'], float('inf'), now)
-        require(sources[first['inputSource']]['sha256'] == input_sha
-                and first_at is not None and first_at <= a._fresh(chain[1]['at'], float('inf'), now)
-                and sources[first['source']]['sha256'] == a._hash({
-                    'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
-                    'managedSkill': execution['managedSkill']['id'], 'inputSha256': input_sha,
-                    'origin': first['origin'], 'at': first['at']}))
-        policy, independent_selection = _coordinator_invocation(witness['invocationEvidence'], execution,
+        input_source = sources[first['inputSource']]
+        require(input_source['sha256'] == input_sha
+                and first_at is not None and first_at <= a._fresh(chain[1]['at'], float('inf'), now))
+        material = witness['invocationEvidence']
+        policy, independent_selection = _coordinator_invocation(material, execution,
             bound['naturalInput'], first['origin'], sources, refs, require)
+        decision = {'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
+                    'managedSkill': execution['managedSkill']['id'], 'inputSha256': input_sha,
+                    'origin': first['origin'], 'at': first['at']}
+        if not preselected:
+            require(bound['inputSourceRef'] == input_source['sourceRef'])
+            decision.update(inputSourceRef=input_source['sourceRef'], skillSource=sources[material['skillSource']],
+                            policySource=sources[material['policySource']])
+        require(sources[first['source']]['sha256'] == a._hash(decision))
         selection_fields = set(selection)
         require(selection_fields - {'invocationReview', 'firstSelection'} == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
                 and selection['selectionAuthority'] == 'coordinator-delegated'
@@ -234,7 +248,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and adoption['useful'] is True and a._text(adoption['actualEffect']))
         require(set(cleanup) == identity_fields | {'resourcesReleased', 'poststate'}
                 and cleanup['resourcesReleased'] is True and a._text(cleanup['poststate']))
-        eligible = {'a02-delegated-managed-selection': independent_selection and binding_at <= first_at,
+        eligible = {'a02-delegated-managed-selection': independent_selection and not preselected and binding_at < first_at,
                     'a02-explicit-policy-native-adoption': policy['allowImplicitInvocation'] is False}
         supported = [oid for oid in selected if eligible[oid]]
         require(supported)

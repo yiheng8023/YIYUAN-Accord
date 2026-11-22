@@ -1254,6 +1254,21 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         for fields in ({'index': -1}, {'offset': -1}, {'offset': 9999}, {'maxChars': 0}, {'maxChars': 16001}):
             self.assertIn('invalid-input-page', self.invoke({'op': 'read-native-input', **fields}, success=False))
 
+    def test_helper_input_cursor_pins_the_receipt_across_corrections(self):
+        first = self.invoke({'op': 'read-native-input', 'maxChars': 1})
+        cursor = first['next']
+        self.assertEqual(cursor['expectedReceiptEpoch'], first['receiptEpoch'])
+        request = {'op': 'read-native-input', **cursor, 'maxChars': 1}
+        current = self.invoke(request)
+        self.assertEqual(current['entries'][0]['offset'], 1)
+        self.event('UserPromptSubmit', prompt='Hold the next operation.')
+        before = self.state_snapshot()
+        self.assertIn('captured-input-basis-changed', self.invoke(request, success=False))
+        latest = self.invoke({'op': 'read-native-input', 'index': 1})
+        self.assertEqual(latest['entries'][0]['text'], 'Hold the next operation.')
+        self.assertNotEqual(latest['receiptEpoch'], first['receiptEpoch'])
+        self.assertEqual(self.state_snapshot(), before)
+
     def test_legacy_receipt_does_not_invent_missing_native_text(self):
         path = self.receipt_path()
         legacy = read_fixture_json(path)

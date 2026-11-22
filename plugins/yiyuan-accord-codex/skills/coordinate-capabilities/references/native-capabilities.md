@@ -81,8 +81,19 @@ an unverified result even if later fixture or operator cleanup succeeds.
 ## Execute through the actual target
 
 Preparation returns `nativeInput` with a typed Skill item bound to the selected
-path. Send it only through a supported, authorized native turn interface whose
-target the coordinator owns. When `cli.available` is true, `cli.stdin` supports
+path. An authorized Codex delegation can pass these items with the bounded task
+through `spawn_agent.items` when the current interface offers it. For an existing
+recipient, send `send_input.items` into a new turn after its current work finishes.
+A running recipient can accept a submission and receive the text alone. Check
+what reached it before depending on the workflow or repeating any action.
+For a message-only interface, use the unique `$name` form where supported.
+If only the brief reached the recipient, it can read the reviewed source
+within its permissions when the source allows that use. Record how the method
+reached the recipient and verify its application to the result. A native Skill message may carry the user role even when the
+coordinator made the choice. The caller still owns its original delegation.
+For work in the current turn, use an available permitted source reader.
+Select delegation only when the task itself calls for it. For an owned CLI
+target, when `cli.available` is true, `cli.stdin` supports
 the normal explicit Skill route in `codex exec`; it still needs the bounded task
 instructions and suitable current model, permissions, deadline and cleanup.
 Name ambiguity withholds this CLI form; use the exact native path or resolve the

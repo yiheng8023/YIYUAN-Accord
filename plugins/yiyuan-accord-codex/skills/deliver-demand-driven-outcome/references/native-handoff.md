@@ -86,6 +86,12 @@ and respecting one writer per scope. Independent source work may continue.
    original sources and native effects, then call `review` with that `reviewId`,
    `observationSha256`, `decision` and the actual review `sourceRef`. These are the
    coordinator's judgments, not additional user approvals or target self-approval.
+   After a denial, `inspect` retains `lastDeniedReview` across MCP restarts. Read
+   that evidence to recover the reviewer's `sourceRef` and `observationSha256`.
+   A later denial links the earlier one through `previousDenialSha256`. Use the
+   original evidence and current authority to resolve the gap, preserving pauses
+   and checking outstanding effects before any further business write. For older
+   records without this locator, consult the original source review.
 4. The optional `sandbox: "workspace-write"` branch requires `writeScope` with a
    protected `authoritySourceRef` and 1–64 `outputs`. Each output names an existing
    checkpoint output `path`, its exact `expectedSha256` (or `null` for absent), and

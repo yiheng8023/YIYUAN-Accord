@@ -26,7 +26,7 @@ Here is how the roles fit together when you ask for a quick-start troubleshootin
 
 ```mermaid
 flowchart TD
-    U["You ask for a result<br/>A quick-start card"] --> A["Accord coordinates<br/>Goals, limits and tools"]
+    U["You ask for a result<br/>A quick-start card"] --> A["The assistant follows<br/>Accord’s guidance<br/>to choose tools"]
     A -- Ready --> H["The assistant drafts<br/>with host tools"]
     H --> V["The assistant checks<br/>Steps and sources"]
     V -- Meets the goal --> R["You get the card<br/>Sources and scope"]
@@ -35,7 +35,7 @@ flowchart TD
     Q -. Decision received .-> A
 ```
 
-The host provides models, tools and execution. Third-party Skills and their managers are optional. Even when a workflow usually requires a named command, Accord is designed to let the assistant choose it from your goal. You decide when installation or another effect needs new permission. If the request changes or work is interrupted, the assistant checks which requirements and results still apply. [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+Give your goal to the assistant you already use. It can work with the host's tools alone. Third-party Skills and their managers are optional. If an enabled workflow usually has to be named, 3.3.19 can help the assistant prepare the invocation. The assistant needs a way to send it to the target task and check that the workflow loaded and contributed to the result. You decide on installations and new permissions. After a change or interruption, the assistant checks which requirements and results still apply. [Workflow invocation in 3.3.19](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
 ## What problem it addresses
 

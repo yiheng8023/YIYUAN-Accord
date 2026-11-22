@@ -420,6 +420,40 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
                     self.assertEqual(report['acceptedCases'], [])
 
+    def test_a08_derivation_preserves_explicit_episode_identity_in_native_source_facts(self):
+        with self.fixture.history():
+            current, case, _, observe = self.derived_fixture('v33-system-integration-live-development-01')
+            key = 'a08-claim-and-exact-candidate-consistency'
+            for shape in ('flat', 'record', 'facet'):
+                for origin in ('bound', 'foreign'):
+                    def use_native_source(material):
+                        row = material['contemporary']['derivedOutcomes'][0]
+                        row['obligation'] = key
+                        first, last = row['chain']
+                        episode = row['episodeId'] if origin == 'bound' else 'a-separate-business'
+                        native = {'episodeId': episode, 'result': 'Candidate claims reviewed.'}
+                        if shape == 'flat':
+                            first['facts'] = native
+                        elif shape == 'record':
+                            first['facts'] = {'episodeId': row['episodeId'], 'facts': native}
+                        else:
+                            first['facts'] = {'poststate': {'episodeId': episode, 'value': native['result']}}
+                        last['facts']['poststate'] = {'systemIntegration': {
+                            'claimsActualScopeAndExactCandidateConsistent': True}}
+                        for node in row['chain']:
+                            material['sources'][node['source']]['sha256'] = digest(node['facts'])
+                        adjudication = row['currentOutcome']
+                        adjudication['facts'].update(obligation=key, originalSha256s=[
+                            digest(node['facts']) for node in row['chain']])
+                        material['sources'][adjudication['source']]['sha256'] = digest(adjudication['facts'])
+
+                    with self.subTest(shape=shape, origin=origin):
+                        result = self.fixture.assess(current, self.mutate(observe, use_native_source, parent=True))
+                        self.assertEqual(result['acceptedCases'], [case['id']], result['caseRejections'])
+                        a08 = result['acceptanceRequirements']['A08']
+                        self.assertEqual(key in a08['missingObligations'], origin == 'foreign')
+                        self.assertFalse(a08['complete'])
+
     def test_v3_parent_derived_outcome_keeps_same_episode_joint_gate_and_a08_prerequisites(self):
         with self.fixture.history():
             current, case, record, observe = self.derived_fixture('v33-system-integration-live-development-01')

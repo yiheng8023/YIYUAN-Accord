@@ -314,6 +314,7 @@ function createNativeTaskExecution(options) {
       nativeClosed: view?.nativeClosed || null, failure: slot.failure || view?.failure?.code || null,
       reviewRequest: slot.review ? {reviewId: slot.review.id, stage: slot.review.stage,
         observationSha256: slot.review.evidence.sha256, evidence: slot.review.evidence} : null,
+      lastDeniedReview: slot.lastDeniedReview || null,
       stateEvidence: slot.stateEvidence || null, controllerState: slot.recovery ? 'reconciliation-only-current-process' : 'owned-current-process',
       reconciliationBasis: stoppedBasis(slot),
       targetReconciliationBasis: stoppedBasis(slot, true),
@@ -598,7 +599,7 @@ function createNativeTaskExecution(options) {
     const dir = safeDirectory(path.join(directory(source, cwd), id));
     const summary = JSON.parse(readFile(path.join(dir, 'status.json')));
     if (summary.operationId !== id || summary.source.threadId !== source.threadId) fail('operation-owner-mismatch');
-    return {id, dir, cwd, source, saved: {...summary, busy: null, controllerState: 'not-owned-current-process',
+    return {id, dir, cwd, source, lastDeniedReview: summary.lastDeniedReview, saved: {...summary, busy: null, controllerState: 'not-owned-current-process',
       recovery: 'Read retained evidence; no execution, cancellation of an unknown process, or replay is authorized by this record.'}};
   }
   function validate(args) {
@@ -891,7 +892,9 @@ function createNativeTaskExecution(options) {
         if (hash(bytes) !== args.observationSha256) fail('execution-evidence-changed');
         const decision = putEvidence(slot, {reviewId: review.id, observationSha256: args.observationSha256,
           stage: review.stage, decision: args.decision, sourceRef: args.sourceRef,
+          ...(args.decision === 'deny' && slot.lastDeniedReview ? {previousDenialSha256: slot.lastDeniedReview.sha256} : {}),
           nativeSource: {threadId: source.threadId, turnId: source.turnId, callId: source.callId}});
+        if (args.decision === 'deny') slot.lastDeniedReview = decision;
         slot.review = null;
         if (slot.recovery?.target) {
           slot.running = finishTargetReconciliation(slot, args, source, decision, review);

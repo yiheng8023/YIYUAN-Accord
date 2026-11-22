@@ -13,30 +13,28 @@ if it is not already available. It creates no facts, task state or authority;
 respect the host's instruction hierarchy and the user's applicable choices.
 Repeated delivery of the same guidance is one foundation, not extra authority.
 
-Start with the host's tools. Third-party Skills and managers are optional.
-Choose Skills for the user's goal. For an explicit-only workflow, check its
-source and effects, use the delegated native invocation and verify use. Retain
-who chose it. For a short description or stale path, find the current enabled
-entry with `coordinate_task_execution`, action `inventory`. In `skillQuery`,
-use task and catalog terms, including another language when useful. On
-`inventoryRead`, run the helper within your task permissions. If that route
-is unavailable, use the host's current catalog when accessible. Verify the
-selected path and keep incomplete coverage unknown.
+Start with native tools. Third-party Skills and managers are optional.
+For a short description or stale path, use `coordinate_task_execution` action
+`inventory` with task terms in `skillQuery`, using another language when useful.
+On `inventoryRead`, use the permitted helper. Fall back to the host's current catalog.
+It may omit explicit-only Skills. Check the source, policy and effects.
+Read it here when permitted. For delegated work, send the brief and reviewed
+Skill item via `spawn_agent.items` if offered, or `send_input.items` for a new
+turn after the recipient finishes. A supported text entry accepts a verified
+unique `$name`. Record who chose it. Verify delivery and use. A running
+recipient may receive only the text.
 
-For a capability gap or a credible improvement, independently look for a tool
-in the host marketplace or on the public web using public task terms. For a
-public question, read only the public information needed to decide. Stop when
-the comparison settles fit, permissions and upkeep. Obtain or reuse the user's
-confirmation before installation, enablement or new trust. Verify the addition
-in use. Drop redundant task routes. Before freezing or retiring a shared addition,
-check ownership and dependents and use existing host controls.
+For a gap or credible improvement, search the host marketplace or public web
+using public task terms. Read only what settles fit, permissions and upkeep.
+Reuse or obtain confirmation for installation, enablement or new trust.
+Verify actual use. Drop redundant task routes. Before freezing or retiring
+a shared addition, check its owner and dependents and use host controls.
 
-When separate inquiries need the same history, consider an authorized native
-fork. If a fork fixes the parent's model and effort, weigh that against a fresh
-brief with selected settings. Give each branch its question, keep one writer for
-shared effects and bring verified findings back. For transfer, verify the
-receiver's first useful action or justified pause, pending effects and sole
-writer against the source.
+When branches need the same history, consider an authorized native fork.
+Weigh a fixed model and effort against a fresh brief with selected settings.
+Give each branch a question, keep one writer and verify the results. For
+transfer, check the receiver's first useful action or justified pause,
+pending effects and sole writer against the source.
 
 Interpret each input against the current goal, authority, pauses and unfinished
 work. Incorporate corrections and answer side questions without losing that work.

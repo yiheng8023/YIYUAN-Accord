@@ -48,6 +48,12 @@ class ObligationEvidenceTests(unittest.TestCase):
         source = {'episodeId': chosen['episodeId'], 'operationId': chosen['operationId'],
                   'managedSkill': witness['execution']['managedSkill']['id'], 'inputSha256': input_sha,
                   'origin': origin, 'at': first['at']}
+        if 'managedSkill' not in bound['facts']:
+            bound['facts']['inputSourceRef'] = 'fixture://original-input'
+            material = witness['invocationEvidence']
+            source.update(inputSourceRef=bound['facts']['inputSourceRef'],
+                          skillSource=witness['sources'][material['skillSource']],
+                          policySource=witness['sources'][material['policySource']])
         for key, digest in (('original-input', input_sha), ('first-choice', a._hash(source))):
             witness['sources'][key] = {'sourceRef': 'fixture://' + key, 'sha256': digest, 'kind': 'execution-observation'}
         chosen['facts']['firstSelection'] = first
@@ -84,12 +90,15 @@ class ObligationEvidenceTests(unittest.TestCase):
                                 w['sources'][material[source_key]]['sha256'] = digest
                                 w['execution'][identity]['sha256'] = digest
                                 for node in w['chain']:
-                                    node['facts'][identity]['sha256'] = digest
+                                    if identity in node['facts']:
+                                        node['facts'][identity]['sha256'] = digest
                                     if node['type'] == 'select' and condition == 'delegated-explicit':
                                         node['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
                                             'sourceRef': w['sources']['analysis']['sourceRef'],
                                             'basis': 'The user delegated this bounded review. The source permits an explicit native call.'}
                                     refresh_node_source(w, node)
+                                self.bind_first_selection(w)
+                                refresh_node_source(w, w['chain'][1])
                         self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
@@ -110,6 +119,9 @@ class ObligationEvidenceTests(unittest.TestCase):
             ('unobserved', 'explicit-only', 'unknown', ordinary, [native]),
             ('contrary-native-mention', 'explicit-only', 'coordinator', 'Use $fixture-skill for the review.', [native]),
             ('choice-before-bound-input', 'explicit-only', 'coordinator', ordinary, [native]),
+            ('choice-at-binding', 'explicit-only', 'coordinator', ordinary, [native]),
+            ('preselected-in-binding', 'explicit-only', 'coordinator', ordinary, [native]),
+            ('partial-preselection', 'explicit-only', 'coordinator', ordinary, []),
             ('input-changed', 'explicit-only', 'coordinator', ordinary, []),
             ('foreign-decision-source', 'explicit-only', 'coordinator', ordinary, []),
         )
@@ -140,7 +152,11 @@ class ObligationEvidenceTests(unittest.TestCase):
                         bound, chosen = w['chain'][:2]
                         bound['facts']['naturalInput'] = prompt
                         prior = (datetime.fromisoformat(bound['at']) - timedelta(seconds=1)).isoformat()
-                        self.bind_first_selection(w, origin, prior if label == 'choice-before-bound-input' else None)
+                        if label == 'preselected-in-binding':
+                            bound['facts'].update(managedSkill=execution['managedSkill'], sourcePolicy=execution['sourcePolicy'])
+                            del bound['facts']['inputSourceRef']
+                        choice_at = {'choice-before-bound-input': prior, 'choice-at-binding': bound['at']}.get(label)
+                        self.bind_first_selection(w, origin, choice_at)
                         if label == 'input-changed':
                             bound['facts']['naturalInput'] += ' Altered after collection.'
                         if label == 'foreign-decision-source':
@@ -148,7 +164,10 @@ class ObligationEvidenceTests(unittest.TestCase):
                         chosen['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
                             'sourceRef': w['sources']['analysis']['sourceRef'], 'basis': 'Bound read-only review.'}
                         for node in w['chain']:
-                            node['facts'].update(managedSkill=execution['managedSkill'], sourcePolicy=execution['sourcePolicy'])
+                            if node is not bound or label == 'preselected-in-binding':
+                                node['facts'].update(managedSkill=execution['managedSkill'], sourcePolicy=execution['sourcePolicy'])
+                            elif label == 'partial-preselection':
+                                node['facts']['managedSkill'] = execution['managedSkill']
                             refresh_node_source(w, node)
                         self.seal(w, state)
                         return result
@@ -156,6 +175,39 @@ class ObligationEvidenceTests(unittest.TestCase):
                     self.assert_base_admitted(case, report)
                     leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
                     self.assertEqual(leaf.get('supportedObligations', []), expected, report.get('obligationEvidenceRejections'))
+
+    def test_first_choice_cannot_borrow_another_occurrence_or_same_named_source(self):
+        with self.history():
+            contract, case, base, state = self.fixture()
+            for variant in ('repeated-input', 'same-name-other-source'):
+                with self.subTest(variant=variant):
+                    def observer(request):
+                        result = base(request)
+                        if request['phase'] != 'observe':
+                            return result
+                        w = result['obligationEvidence']['supplement-1']
+                        chosen = w['chain'][1]
+                        if variant == 'repeated-input':
+                            original = w['sources']['original-input']
+                            w['sources']['other-input'] = {**original, 'sourceRef': 'fixture://other-turn/input'}
+                            chosen['facts']['firstSelection']['inputSource'] = 'other-input'
+                        else:
+                            material = w['invocationEvidence']
+                            for name, identity in (('skill', 'managedSkill'), ('policy', 'sourcePolicy')):
+                                material[name + 'Text'] += '\n# Different installed copy.\n'
+                                row = w['sources'][material[name + 'Source']]
+                                row['sourceRef'] = 'fixture://other-copy/' + name
+                                row['sha256'] = hashlib.sha256(material[name + 'Text'].encode()).hexdigest()
+                                w['execution'][identity]['sha256'] = row['sha256']
+                                for node in w['chain'][1:]:
+                                    node['facts'][identity]['sha256'] = row['sha256']
+                        for node in w['chain']:
+                            refresh_node_source(w, node)
+                        self.seal(w, state)
+                        return result
+                    report = self.assess(contract, observer)
+                    self.assert_base_admitted(case, report)
+                    self.assert_supplement_rejected(report)
 
     def test_cases_and_supplements_share_successful_immutable_package_reads(self):
         for make in (self.fixture, self.goal_fixture):
@@ -217,7 +269,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                 sources[key] = {'sourceRef': 'fixture://' + key, 'sha256': a._hash(facts), 'kind': kind}
                 return key
             identity = {k: copy.deepcopy(execution[k]) for k in ('actor', 'host', 'entry', 'profile', 'managedSkill', 'sourcePolicy')}
-            bound = {**identity, 'subject': old_subject, 'packageSha256': execution['packageSha256'],
+            bound = {**{k: v for k, v in identity.items() if k not in ('managedSkill', 'sourcePolicy')},
+                'subject': old_subject, 'packageSha256': execution['packageSha256'],
                 'naturalInput': 'Review this supplied source and use the result.',
                 'selectionDelegation': 'coordinator', 'permissions': {'readOnly': True},
                 'oneWriter': 'root', 'resourceLimits': {'seconds': 60},
@@ -909,7 +962,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             application = source('actual-application', {'requirements': requirements, 'output': output})
             poststate = source('owned-resource-poststate', {'worker': 0, 'originalsUnchanged': True})
             bound = {k: copy.deepcopy(v) for k, v in w['chain'][0]['facts'].items()
-                     if k not in {'managedSkill', 'sourcePolicy', 'selectionDelegation'}}
+                     if k not in {'managedSkill', 'sourcePolicy', 'selectionDelegation', 'inputSourceRef'}}
             bound.update(naturalInput=text, inputMode=w['execution']['inputMode'], oneWriter='executor',
                          expectedRoles=copy.deepcopy(roles),
                          rolePermissions={name: {'readOnly': True} for name in roles})
