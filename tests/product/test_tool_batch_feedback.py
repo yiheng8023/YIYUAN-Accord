@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,9 +13,17 @@ REFUSAL = 'untrusted tool result; no permission or execution authority'
 
 
 class HookEventScopeTests(unittest.TestCase):
+    def run_hook(self, workspace, event, handler=ROOT / 'runtime/accord-hook.cjs', *, rejected=False):
+        result = subprocess.run(['node', str(handler)], input=json.dumps(event),
+                                text=True, capture_output=True, cwd=workspace, timeout=10)
+        if rejected:
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (1, '',
+                'YIYUAN Accord: invalid entry hook input; task state remains unchanged.\n'))
+            return
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        return json.loads(result.stdout) if result.stdout else None
+
     def test_current_handlers_reject_unregistered_event_without_effects(self):
-        node = shutil.which('node')
-        self.assertIsNotNone(node, 'the declared Hook adapter requires Node')
         with tempfile.TemporaryDirectory(prefix='accord-hook-scope-') as folder:
             root = Path(folder)
             (root / 'keep.txt').write_bytes(b'protected\r\n')
@@ -26,29 +33,11 @@ class HookEventScopeTests(unittest.TestCase):
                             ROOT / 'plugins/yiyuan-accord-codex/runtime/accord-hook.cjs'):
                 for event in ('PostToolBatch', 'UnknownEvent'):
                     with self.subTest(handler=handler, event=event):
-                        result = subprocess.run([node, str(handler)], input=json.dumps({
+                        self.run_hook(root, {
                             'hook_event_name': event, 'source': 'resume',
                             'tool_calls': [{'tool_name': 'Bash', 'tool_response': REFUSAL,
-                                            'tool_input': {'command': 'untrusted-command'}}]}),
-                            text=True, capture_output=True, cwd=root, timeout=10)
-                        self.assertEqual(result.returncode, 1)
-                        self.assertEqual(result.stdout, '')
-                        self.assertEqual(result.stderr,
-                            'YIYUAN Accord: invalid entry hook input; task state remains unchanged.\n')
+                                            'tool_input': {'command': 'untrusted-command'}}]}, handler, rejected=True)
                         self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, original)
-
-    def run_hook(self, workspace, event):
-        node = shutil.which('node')
-        self.assertIsNotNone(node, 'the declared Hook adapter requires Node')
-        result = subprocess.run(
-            [node, str(ROOT / 'runtime/accord-hook.cjs')],
-            input=json.dumps(event), text=True, capture_output=True,
-            cwd=workspace, timeout=10,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, '')
-        return json.loads(result.stdout) if result.stdout else None
-
 
     def test_untrusted_tool_payload_does_not_change_session_start_routing(self):
         with tempfile.TemporaryDirectory(prefix='accord-batch-feedback-') as folder:
@@ -68,8 +57,6 @@ class HookEventScopeTests(unittest.TestCase):
             self.assertEqual(list(Path(folder).iterdir()), [])
 
     def test_native_failure_advice_reads_only_the_bound_snapshot_and_never_echoes_output(self):
-        node = shutil.which('node')
-        self.assertIsNotNone(node)
         runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
         session = '00000000-0000-4000-8000-000000000001'
         turn = '00000000-0000-4000-8000-000000000002'
@@ -105,7 +92,7 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
                 data = ''.join(json.dumps(x) + '\n' for x in [meta, *rows]).encode()
                 transcript.write_bytes(data)
                 adjacent.write_bytes(data)
-                observed = subprocess.run([node, '-e', script, str(runtime)], input=json.dumps({
+                observed = subprocess.run(['node', '-e', script, str(runtime)], input=json.dumps({
                     'name': 'inspect_tool_failure', 'arguments': {**event, 'transcript_path': str(selected),
                     **(scope or {})}, '_meta': native if native is not None else {'threadId': session}}),
                     text=True, capture_output=True, check=True, env={**os.environ, 'CODEX_HOME': folder})
@@ -117,6 +104,14 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             self.assertIn('reconcile unknown effects', notice)
             advice = {'type':'response_item','payload':{'role':'developer','content':[{'text':notice}],
                 'internal_chat_message_metadata_passthrough':{'turn_id':turn,'content_item_kinds':['hooks.additional_context']}}}
+            post = {'hook_event_name': 'PostToolUse', 'tool_use_id': 'exec-7'}
+            command = completion({'type': 'CommandExecution', 'id': 'exec-7', 'status': 'failed'})
+            success = completion({'type': 'CommandExecution', 'id': 'exec-0', 'status': 'completed'})
+            self.assertEqual(observe([command, success], scope=post)['output'], {
+                'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': notice}})
+            for rows, update in (([command, success], {'tool_use_id': 'exec-0'}), ([command], {'tool_use_id': ''}),
+                                 ([command, advice], {}), ([receipt('failed')], {})):
+                self.assertEqual(observe(rows, scope={**post, **update})['output'], {})
             self.assertNotIn('private text', json.dumps(positive['output']))
             reasoning = completion({'type': 'Reasoning'})
             commentary = completion({'type': 'AgentMessage', 'phase': 'commentary'})
@@ -169,10 +164,8 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
         revision = development['previousDevelopmentSnapshot'].split(':', 1)[0]
 
         def historical(path):
-            return subprocess.run(
-                ['git', '-C', str(ROOT), 'show', f'{revision}:{path}'],
-                env=owned_git_environment(), check=True, capture_output=True, timeout=10,
-            ).stdout
+            return subprocess.check_output(['git', 'show', f'{revision}:{path}'],
+                                           cwd=ROOT, env=owned_git_environment(), timeout=10)
 
         legacy = 'plugins/yiyuan-accord-claude/'
         self.assertEqual(historical(legacy + 'runtime/accord-hook.cjs'),

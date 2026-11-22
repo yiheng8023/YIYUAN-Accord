@@ -69,6 +69,27 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "accord-state",
+            "tool": "inspect_tool_failure",
+            "input": {
+              "hook_event_name": "PostToolUse",
+              "tool_use_id": "${tool_use_id}",
+              "session_id": "${session_id}",
+              "turn_id": "${turn_id}",
+              "cwd": "${cwd}",
+              "transcript_path": "${transcript_path}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "^Bash$|^mcp__",

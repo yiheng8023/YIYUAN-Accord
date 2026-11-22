@@ -1489,7 +1489,12 @@ function recentToolFailure(rows, binding) {
         progress = true;
         continue;
       }
-      if (!['McpToolCall', 'CommandExecution'].includes(item?.type) || item.status !== 'failed') return failed;
+      if (!['McpToolCall', 'CommandExecution'].includes(item?.type)) return failed;
+      if (binding.commandId) {
+        if (item.id === binding.commandId) return item.type === 'CommandExecution' && item.status === 'failed';
+        continue;
+      }
+      if (item.status !== 'failed') return failed;
       failed = true;
     }
     if (line.type === 'response_item' && p.role === 'developer' &&
@@ -1501,11 +1506,11 @@ function recentToolFailure(rows, binding) {
   return failed || (progress ? null : false);
 }
 
-function toolRecoveryNotice(event) {
+function toolRecoveryNotice(event, commandId) {
   if (!text(event.transcript_path) || !path.isAbsolute(event.transcript_path) ||
       !text(event.cwd) || !path.isAbsolute(event.cwd)) return null;
   const binding = {transcriptPath: event.transcript_path, sessionId: event.session_id,
-    turnId: event.turn_id, cwd: event.cwd};
+    turnId: event.turn_id, cwd: event.cwd, commandId};
   const result = readNativeTranscript(binding, {toolFailure: true});
   return result.recentToolFailure === true ? TOOL_RECOVERY_NOTICE : null;
 }

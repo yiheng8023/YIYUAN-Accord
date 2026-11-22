@@ -688,10 +688,13 @@ def activation_mechanism_errors(
     if meta_guidance:
         expected_value["hooks"]["SubagentStart"] = [{"hooks": [handler]}]
     if tool_failure_feedback:
-        expected_value["hooks"]["PreToolUse"] = [{"matcher": "^Bash$|^mcp__", "hooks": [{
-            "type": "mcp_tool", "server": "accord-state", "tool": "inspect_tool_failure", "timeout": 2,
-            "input": {key: "${" + key + "}" for key in ("session_id", "turn_id", "cwd", "transcript_path")},
-        }]}]
+        for event, matcher in (("PreToolUse", "^Bash$|^mcp__"), ("PostToolUse", "^Bash$")):
+            fields = {key: "${" + key + "}" for key in ("session_id", "turn_id", "cwd", "transcript_path")}
+            if event == "PostToolUse":
+                fields.update(hook_event_name=event, tool_use_id="${tool_use_id}")
+            expected_value["hooks"][event] = [{"matcher": matcher, "hooks": [{
+                "type": "mcp_tool", "server": "accord-state", "tool": "inspect_tool_failure",
+                "timeout": 2, "input": fields}]}]
     if value != expected_value:
         errors.append(f"{prefix} activation mechanism contract is invalid")
     try:

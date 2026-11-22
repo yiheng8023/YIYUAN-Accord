@@ -146,7 +146,7 @@
       "originalSourceBytes": 3418,
       "originalSourceLanguage": "zh-CN"
     },
-    "toolFailureFeedback": "An enabled, trusted PreToolUse calls the existing accord-state MCP for Bash and MCP actions. Read the last 16 KiB of the current native rollout. Extend the tail once to 64 KiB only when bound reasoning or commentary is visible without a deciding event. An observed current-turn failure also requires up to 64 KiB of header. Return a fixed advisory to the model on a matching snapshot. Missing or ambiguous evidence produces no context. No tool authorization, replay, blocking, state write or model call."
+    "toolFailureFeedback": "Trusted Bash PostToolUse checks the completed command ID. Bash/MCP PreToolUse checks recent failures. Both read a 16 KiB tail via accord-state, up to 64 KiB for bound model progress. A failure requires up to 64 KiB of header. Only verified failures return advice."
   },
   "nativeOnboarding": {
     "manifestField": "extensions.com.openai.onboardingSkill",

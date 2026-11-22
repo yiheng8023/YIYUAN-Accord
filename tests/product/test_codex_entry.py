@@ -344,12 +344,12 @@ class EntryTests(unittest.TestCase):
         (package / ".mcp.json").unlink()
         hooks_path = package / "hooks/hooks.json"
         hooks = json.loads(hooks_path.read_bytes())
-        # This fixture deliberately removes the native MCP connection. Verify
-        # precisely the dependent Hook being omitted from this command-only case.
-        self.assertEqual(hooks["hooks"].pop("PreToolUse"), [{"matcher": "^Bash$|^mcp__", "hooks": [{
-            "type": "mcp_tool", "server": "accord-state", "tool": "inspect_tool_failure", "timeout": 2,
-            "input": {key: "${" + key + "}" for key in ("session_id", "turn_id", "cwd", "transcript_path")},
-        }]}])
+        # The command-only fixture has no MCP server. Preserve all other hooks.
+        for event in ("PreToolUse", "PostToolUse"):
+            [group] = hooks["hooks"].pop(event)
+            [handler] = group["hooks"]
+            self.assertEqual((handler["type"], handler["server"], handler["tool"]),
+                             ("mcp_tool", "accord-state", "inspect_tool_failure"))
         entry.save(hooks_path, hooks)
         metadata_path = package / ".codex-plugin/plugin.json"
         metadata = json.loads(metadata_path.read_bytes())

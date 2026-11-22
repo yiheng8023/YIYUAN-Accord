@@ -533,8 +533,11 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         const {arguments: event, _meta: meta} = request.params;
         const bound = record(event) && record(meta) && text(meta.threadId, 200) &&
           meta.threadId === event.session_id && !own(meta, 'callId') && !own(meta, 'x-codex-turn-metadata');
-        const notice = bound && toolRecoveryNotice?.(event);
-        const output = notice ? {hookSpecificOutput: {hookEventName: 'PreToolUse', additionalContext: notice}} : {};
+        const hookEventName = event?.hook_event_name ?? 'PreToolUse';
+        const post = hookEventName === 'PostToolUse';
+        const notice = bound && (post ? text(event.tool_use_id, 200) : hookEventName === 'PreToolUse') &&
+          toolRecoveryNotice?.(event, post ? event.tool_use_id : null);
+        const output = notice ? {hookSpecificOutput: {hookEventName, additionalContext: notice}} : {};
         return result(id, {content: [{type: 'text', text: JSON.stringify(output)}], structuredContent: output});
       }
       if (!record(request.params) || ![TOOL.name, INPUT_TOOL.name, MANAGE_TOOL.name, EXECUTION_TOOL.name].includes(request.params.name)) {
