@@ -117,8 +117,9 @@ progress call for changing the work unit, representation or permitted topology.
 After compaction, compare the last verified milestone and rebuild cost with
 the next step. Token usage describes the rebuilt window. `compaction` reports
 the current turn's observed duration and any earlier distinct completion.
-If `compaction.sourceBytes` would consume the retained input's
-`inputVerificationRemainingBytes`, or repeated rebuilds stall progress,
+Compare `inputVerificationRemainingBytes` with the observed response span
+(`responseSpanSourceBytes`) even before the first rebuild. If that span or
+`compaction.sourceBytes` would consume the reserve, or rebuilds stall progress,
 preserve pauses and effects and prepare an authorized fresh carrier. At the
 limit, reconcile original host records. Keep the source until verified takeover.
 

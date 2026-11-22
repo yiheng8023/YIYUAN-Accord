@@ -323,6 +323,13 @@ function observeStoredContext(input, request, now = Date.now(), state = null) {
     ...(Object.hasOwn(request, 'currentHost') ? {currentHost: request.currentHost} : {})});
 }
 
+function inputWindowPressure(observation) {
+  const remaining = observation?.inputVerificationRemainingBytes;
+  if (observation?.compaction?.sourceBytes >= remaining) return 'last-rebuild-would-exhaust-input-verification-window';
+  if (observation?.responseSpanSourceBytes >= remaining) return 'response-span-would-exhaust-input-verification-window';
+  return null;
+}
+
 function readNativeContextSnapshot(request, where) {
   const read = () => {
     if (fs.existsSync(where.lock) || fs.existsSync(where.input + '.lock')) fail('input-read-busy');
@@ -338,9 +345,8 @@ function readNativeContextSnapshot(request, where) {
   if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
   const remaining = observation.inputVerificationRemainingBytes;
   const atLimit = remaining === 0 || observation.reason === 'native-input-recovery-range-exceeded';
-  const nearLimit = observation.compaction?.sourceBytes >= remaining;
   const recoveryAdvice = atLimit ? 'Keep source recovery. Reconcile original inputs, pauses and pending effects through the owner host before dependent work.'
-    : nearLimit ? 'Another rebuild of the observed size would exhaust input verification. Preserve pauses and pending effects. Prepare a fresh carrier for authorized unfinished work and verify takeover before releasing the source.' : null;
+    : inputWindowPressure(observation) ? 'Another response or rebuild of the observed size would exhaust input verification. Preserve pauses and pending effects. Prepare a fresh carrier for authorized unfinished work and verify takeover before releasing the source.' : null;
   return {...observation, epoch: input.epoch, sourceReleaseAllowed: false, ...(recoveryAdvice ? {recoveryAdvice} : {})};
 }
 
@@ -939,9 +945,8 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   if (result.remainingAfterReserves <= 0) return stop('preserve-recovery', 'transfer-reserve-already-at-risk');
   if (transcript?.inputVerificationRemainingBytes === 0) return stop('preserve-recovery', 'input-verification-window-full');
   if (estimate.nextWorkTokens >= result.remainingAfterReserves) return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
-  if (transcript?.compaction?.sourceBytes >= transcript?.inputVerificationRemainingBytes) {
-    return stop('prepare-handoff', 'last-rebuild-would-exhaust-input-verification-window');
-  }
+  const pressure = inputWindowPressure(transcript);
+  if (pressure) return stop('prepare-handoff', pressure);
   // Efficiency and the native compaction threshold can remain unknown without
   // making a sourced, bounded capacity forecast unknowable. Preserve state
   // first: the host may compact sooner than this hard-window estimate.

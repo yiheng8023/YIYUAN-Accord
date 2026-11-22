@@ -339,10 +339,23 @@ class ContemporaryContributionTests(unittest.TestCase):
                     result['records'].append(next(row for row in records if row['case'] == other['id']))
                 return result
 
-            for disposition, supported in (('unresolved', True), ('contradicted', False)):
-                with self.subTest(disposition=disposition):
+            for value, disposition, supported in (
+                    (True, 'unresolved', True), (True, 'contradicted', False),
+                    (False, None, False), (False, 'current-applicable', False),
+                    (False, 'unresolved', False), (None, None, True), ('historical-failure', None, True)):
+                with self.subTest(value=value, disposition=disposition):
                     def change(material):
-                        material['contemporary']['derivedOutcomes'][0]['disposition'] = disposition
+                        row = material['contemporary']['derivedOutcomes'][0]
+                        if disposition:
+                            row['disposition'] = disposition
+                        if value == 'historical-failure':
+                            row.pop('currentOutcome')
+                            node = row['chain'][-1]
+                            node['facts']['effect'] = {'delivery': {'completeSourceCorrectAndUsableResultVerified': False}}
+                        else:
+                            node = row['currentOutcome']
+                            node['facts']['value'] = value
+                        material['sources'][node['source']]['sha256'] = digest(node['facts'])
                     report = self.fixture.assess(current, self.mutate(two_cases, change))
                     self.assertEqual(set(report['acceptedCases']), {historical['id'], other['id']},
                                      report['caseRejections'])

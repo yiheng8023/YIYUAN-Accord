@@ -474,12 +474,12 @@ class CodexLifecycleTests(unittest.TestCase):
         code = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
         contract = json.loads((lifecycle.ROOT / "product/development.json").read_text(encoding="utf-8"))
         ids = ["v33-codex-sdk-lifecycle-01", "v33-codex-sdk-scoped-exposure-01"]
-        execution = next(c["conditions"]["execution"] for c in
-                         contract["acceptance"]["admission"]["cases"] if c["id"] == ids[0])
-        # This guard fixture models a fresh binding. The actual completed cases
-        # retain their original source hash and are not authorized for replay.
-        execution = {**execution, "caseSha256": hashlib.sha256(
-            (lifecycle.ROOT / execution["caseFile"]).read_bytes()).hexdigest()}
+        cases = {c["id"]: c["conditions"]["execution"] for c in
+                 contract["acceptance"]["admission"]["cases"] if c["id"] in ids}
+        execution = cases[ids[0]]
+        self.assertEqual(execution, cases[ids[1]])
+        self.assertEqual(execution["caseSha256"], hashlib.sha256(
+            (lifecycle.ROOT / execution["caseFile"]).read_bytes()).hexdigest())
         baseline = {k: execution[k] for k in
                     ("resourceController", "limits", "nativeResourceLabels", "nativeCommandLabels")}
         baseline["packageHashes"] = {"fixed-package-input": "fixture-hash"}

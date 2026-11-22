@@ -1932,15 +1932,11 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         self.turn_metadata['turn_id'] = new
         self.goal_write_source()
 
-    def goal_then_human_source(self, change=None):
-        self.goal_auto_source()
-        goal = 'synthetic-goal-turn'
-        human = 'synthetic-human-turn'
-        old = 'current-turn'
-        edge = [
+    def human_after_goal(self, goal, root, human, item_id, text):
+        return [
             {
                 'type': 'event_msg',
-                'payload': {'type': 'task_complete', 'turn_id': goal, 'root_turn_id': old, 'error': None},
+                'payload': {'type': 'task_complete', 'turn_id': goal, 'root_turn_id': root, 'error': None},
             },
             task_started(human, human, 'composer'),
             {
@@ -1952,8 +1948,8 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 'payload': {
                     'type': 'message',
                     'role': 'user',
-                    'id': 'synthetic-human',
-                    'content': [{'type': 'input_text', 'text': 'Synthetic later human input.'}],
+                    'id': item_id,
+                    'content': [{'type': 'input_text', 'text': text}],
                     'internal_chat_message_metadata_passthrough': {
                         'turn_id': human,
                         'content_item_kinds': ['user.text'],
@@ -1962,17 +1958,20 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 },
             },
         ]
+
+    def goal_then_human_source(self, change=None):
+        self.goal_auto_source()
+        human = 'synthetic-human-turn'
+        edge = self.human_after_goal('synthetic-goal-turn', 'current-turn', human,
+                                    'synthetic-human', 'Synthetic later human input.')
         if change:
             change(edge)
         self.rows.extend(edge)
         self.turn_metadata['turn_id'] = human
         self.goal_write_source()
 
-    def goal_human_goal_source(self, change=None):
-        self.goal_then_human_source()
-        human = 'synthetic-human-turn'
-        goal = 'synthetic-final-goal'
-        edge = [
+    def goal_after_human(self, human, goal):
+        return [
             {
                 'type': 'event_msg',
                 'payload': {'type': 'task_complete', 'turn_id': human, 'root_turn_id': human, 'error': None},
@@ -1984,6 +1983,11 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             },
             self.goal_context_record(turn=goal),
         ]
+
+    def goal_human_goal_source(self, change=None):
+        self.goal_then_human_source()
+        goal = 'synthetic-final-goal'
+        edge = self.goal_after_human('synthetic-human-turn', goal)
         if change:
             change(edge)
         self.rows.extend(edge)
@@ -4147,20 +4151,28 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.append_context_usage(4700)
         records = self.read_rollout(transcript)
         context = next(row for row in records if row['type'] == 'turn_context')
-        _, rebuild_bytes = self.append_desktop_rebuild(context, records[-1])
-        short_source = transcript.read_bytes()
-        remaining = anchor + 32 * 1024 * 1024 - transcript.stat().st_size - 1
-        full, rest = divmod(remaining, 1024 * 1024)
-        if 0 < rest < len(prefix) + len(suffix): full -= 1; rest += 1024 * 1024
-        with transcript.open('ab') as stream:
-            for size in [1024 * 1024] * full + ([rest] if rest else []):
-                stream.write(prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
-        self.params['arguments'] = {'cwd': str(self.work), 'includeContext': True}
-        near = self.inspect()['value']
-        self.assertEqual(near['context']['inputVerificationRemainingBytes'], 1)
-        self.assertIn('fresh carrier', near['context']['recoveryAdvice'])
-        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': self.context_assessment(near)}
-        self.assertEqual(self.inspect()['value']['contextAssessment']['decision'], 'prepare-handoff')
+        initial_size = transcript.stat().st_size
+        for rebuilt in (False, True):
+            if rebuilt:
+                with transcript.open('r+b') as stream: stream.truncate(initial_size)
+                _, rebuild_bytes = self.append_desktop_rebuild(context, records[-1])
+            short_source = transcript.read_bytes()
+            preview = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True}}
+            self.assertNotIn('recoveryAdvice', self.inspect(preview)['value']['context'])
+            remaining = anchor + 32 * 1024 * 1024 - len(short_source) - 1
+            full, rest = divmod(remaining, 1024 * 1024)
+            if 0 < rest < len(prefix) + len(suffix): full -= 1; rest += 1024 * 1024
+            with transcript.open('ab') as stream:
+                for size in [1024 * 1024] * full + ([rest] if rest else []):
+                    stream.write(prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
+            near = self.inspect(preview)['value']
+            self.assertEqual(near['context']['inputVerificationRemainingBytes'], 1)
+            self.assertIn('fresh carrier', near['context']['recoveryAdvice'])
+            self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': self.context_assessment(near)}
+            forecast = self.inspect()['value']['contextAssessment']
+            self.assertEqual(forecast['decision'], 'prepare-handoff')
+            span = 'last-rebuild' if rebuilt else 'response-span'
+            self.assertEqual(forecast['reasons'], [span + '-would-exhaust-input-verification-window'])
         with transcript.open('ab') as stream: stream.write(b'\n')
         self.assertEqual(transcript.stat().st_size - anchor, 32 * 1024 * 1024)
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True,
@@ -8324,51 +8336,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 for index in range(count):
                     human = f'extra-human-{index}'
                     goal = f'extra-goal-{index}'
-                    self.rows.extend([
-                        {
-                            'type': 'event_msg',
-                            'payload': {
-                                'type': 'task_complete',
-                                'turn_id': prior_goal,
-                                'root_turn_id': prior_root,
-                                'error': None,
-                            },
-                        },
-                        task_started(human, human, 'composer'),
-                        {
-                            'type': 'turn_context',
-                            'payload': {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'},
-                        },
-                        {
-                            'type': 'response_item',
-                            'payload': {
-                                'type': 'message',
-                                'role': 'user',
-                                'id': human,
-                                'content': [{'type': 'input_text', 'text': f'Synthetic human {index}.'}],
-                                'internal_chat_message_metadata_passthrough': {
-                                    'turn_id': human,
-                                    'content_item_kinds': ['user.text'],
-                                    'content_item_metadata': [{'provenance': {'type': 'user'}}],
-                                },
-                            },
-                        },
-                        {
-                            'type': 'event_msg',
-                            'payload': {
-                                'type': 'task_complete',
-                                'turn_id': human,
-                                'root_turn_id': human,
-                                'error': None,
-                            },
-                        },
-                        task_started(goal, human, 'goal', parent=human),
-                        {
-                            'type': 'turn_context',
-                            'payload': {'turn_id': goal, 'cwd': str(self.work), 'model': 'observed-model'},
-                        },
-                        self.goal_context_record(turn=goal),
-                    ])
+                    self.rows.extend(self.human_after_goal(prior_goal, prior_root, human, human,
+                                                           f'Synthetic human {index}.'))
+                    self.rows.extend(self.goal_after_human(human, goal))
                     prior_goal = goal
                     prior_root = human
                 self.turn_metadata['turn_id'] = prior_goal

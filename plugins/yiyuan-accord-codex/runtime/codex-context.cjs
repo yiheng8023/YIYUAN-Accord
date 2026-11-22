@@ -1723,6 +1723,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let currentCwd = null;
   let targetContext = null;
   let latestToken = null;
+  let responseSpanBytes = 0;
   let pendingGeneration = null;
   let compaction = null;
   let lastCompactionId = null;
@@ -1810,6 +1811,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       pendingGeneration = 'invalid-token-count';
       continue;
     }
+    responseSpanBytes = latestToken ? row.offset - latestToken.offset : 0;
     latestToken = {last, cumulative, window, observedAtMs, offset: row.offset,
       ordinal: integer(line.ordinal) ? line.ordinal : null};
     pendingGeneration = null;
@@ -1854,7 +1856,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     windowTokens: latestToken.window, observedAtMs: latestToken.observedAtMs, validUntilMs,
     sampleAgeMs: now - latestToken.observedAtMs,
     observationId, sourceRef, recordedHostVersion: meta.cli_version,
-    ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length} : {}),
+    ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length,
+      responseSpanSourceBytes: Math.max(responseSpanBytes, tailOffset + tail.length - latestToken.offset)} : {}),
     ...(compaction ? {compaction} : {}),
     hostSourceRef: liveHost.host?.sourceRef ?? null,
     ...(association ? {turnAssociation: association} : {}),

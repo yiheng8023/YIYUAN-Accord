@@ -1426,7 +1426,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 derived_outcomes.add(key)
             else:
                 unsupported_outcomes.add(key)
-                if disposition == "contradicted":
+                if current_value is False or disposition == "contradicted":
                     contradicted_outcomes.add(key)
     return {"evidenceSha256": digest, "original": copy.deepcopy(old), "current": copy.deepcopy(current),
             "definitionComparison": {"kind": comparison,
