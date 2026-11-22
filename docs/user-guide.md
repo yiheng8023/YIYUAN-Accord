@@ -36,7 +36,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。
 
 1. 核对当前宿主、运行时、已有配置和插件，以及正式发行的精确 tag。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 用下方 CLI 命令登记 3.3.19 的插件来源。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. 请已有权限的助手通过宿主支持的插件管理入口登记 3.3.19 来源，也可以自行登记。使用终端时可运行下面的命令。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
@@ -88,6 +88,7 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
 | 显示旧版本或更新后无变化 | 助手核对安装来源、安装包和原聊天当前应答的进程版本。 |
 | 升级后旧聊天还能回复，助手却打不开原来的工作流 | 继续在原聊天交代任务即可。助手会从当前目录查找工作流，并核对实际加载的版本。开发版也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，助手会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
+| 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。助手可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由助手说明具体用途。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
@@ -181,7 +182,7 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient.
 
 1. Check the host, runtime, existing configuration/plugins and exact official release tag. Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Register the 3.3.19 marketplace source with the CLI command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Ask an authorized assistant to register the 3.3.19 marketplace through a supported plugin manager, or register it yourself. For a terminal, use the command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
@@ -241,6 +242,7 @@ When changing a fixed source revision, if the host reports an existing different
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
 | Old version shown or update has no effect | The assistant checks the installation source, package and version of the process answering in the original chat. |
 | The chat still replies after an update, but the assistant cannot open a workflow at its old path | Continue in the same chat. The assistant looks up the workflow in the current catalog and checks the loaded version. The development build can use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the assistant uses available tools for the work it can still complete. Confirm personal trust when the host prompts you. |
+| A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The assistant checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).

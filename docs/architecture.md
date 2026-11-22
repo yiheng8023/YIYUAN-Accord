@@ -49,9 +49,11 @@ Cloud-orchestrated Work lacks the package's local command Hook route. Entry
 conditions do not change the portable duties or past evidence.
 
 The portable outcome and authority contracts do not require Codex events or
-protocols. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter;
-`runtime/task-checkpoint.cjs` and its byte-checked packaged mirror are this
-adaptation's state implementation, including its optional `codex-context` reader.
+protocols. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter.
+The checkout's `runtime/task-checkpoint.cjs` forwards CLI, Hook and library calls to
+the digest-bound package implementation. Guidance identifies the helper the caller
+actually invoked. Each installed package carries the complete checkpoint and its
+optional `codex-context` reader.
 Their repository location does not make those interfaces universal requirements.
 Keep host formats, observations and controls within the applicable adaptation;
 replace them by evidenced equivalents when adapting another host.
@@ -494,6 +496,16 @@ ordinary origin search remains 16 MiB and the retained origin-to-EOF validation
 window remains 32 MiB. An older or changed basis, pause or unverifiable prefix
 still holds dependent actions; saving a cursor neither rolls its origin forward
 nor establishes unlimited continuity or takeover.
+When that window is exhausted, explicit current-host input inspection can
+locate one newer desktop receipt in the bound rollout, using the receipt's
+file modification time to guide the search. The lookup reads the 64 KiB
+header and at most 32 further 64 KiB pages. It matches the typed human text,
+its adjacent native completion and the Hook output carrying the same receipt
+epoch and workspace. The input index and source digests support readback.
+Missing or misleading times, long records and exhausted probes leave the
+input unlocated unless those original records can be verified.
+Surrounding input coverage stays unknown. Only the complete prefix verifier
+can supply a cursor for reconciliation or a guarded state change.
 For client integration, bind/pause/retire parameters, contract changes or error
 reconciliation, use the [task-state client guide (Chinese)](task-state-clients.md).
 Every bind explicitly supplies `result`, `inputs`, `outputs`, `nextAction` and
@@ -967,7 +979,8 @@ The repository connection and session entries forward to the independently
 packaged implementations through fixed paths and digest-bound source checks.
 Native evidence collectors include the package-local dependencies when those
 facades are used; retained full-copy histories keep their original source set.
-The checkpoint's direct CLI and Hook entry remains a byte-checked mirror.
+The checkout checkpoint entry binds its package implementation by digest. Retained
+full-copy checkpoints keep their original byte check.
 Controllers may expose its optional `accord_inspect_context` dynamic tool to the
 source. The connection replies from the actual request identity and native journal;
 model arguments cannot select another task or operation. Unknown first-use signals

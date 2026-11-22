@@ -10,12 +10,11 @@ already available, first read the [brief entry](../deliver-demand-driven-outcome
 Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
-Start with suitable native and already available capabilities. Use the host's
-inventory and relevant live checks before proposing setup: distinguish reuse,
-enablement, reconnection, update, repair and a new installation. An existing usable
-match needs no installation; unknown inventory is not evidence of absence. Refresh
-affected facts when the host, user or another component changes them, rather than
-rescanning the whole system for every request.
+Start with the capabilities the host supplies to this task. If read-only policy
+blocks the combined inventory and execution tool, use an available host catalog
+or a relevant enabled workflow already visible here. Check its source before use.
+Keep missing entries unknown. Distinguish reuse, enablement, reconnection, update,
+repair and installation. Refresh the affected facts when their source changes.
 
 Own Skill selection within the user's delegation; users need not name Skills or
 time invocation. Reuse the manager and host inventory; distinguish installed,

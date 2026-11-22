@@ -2208,6 +2208,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         for locator, data, fragment in (
             ("plugins/yiyuan-accord-codex/hidden-state.txt", b"undeclared", "undeclared"),
             ("plugins/yiyuan-accord-codex/LICENSE", b"changed license", "LICENSE"),
+            ("plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs", b"changed checkpoint", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/codex-context.cjs", b"changed module", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs", b"changed handoff", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/codex-connection.cjs", b"changed connection", "canonical bytes"),
@@ -2225,12 +2226,16 @@ class DevelopmentDeliveryTests(unittest.TestCase):
 
     def test_connection_and_session_facades_preserve_binding_and_old_source_forms(self):
         from hashlib import sha256
-        for name, label in (("codex-connection", "owned-connection"), ("codex-session", "codex-session")):
+        from yiyuan_accord.guardrails import checkpoint_repository_entry
+        for name, label in (("codex-connection", "owned-connection"), ("codex-session", "codex-session"),
+                            ("task-checkpoint", "task-checkpoint")):
             locator = f"runtime/{name}.cjs"
             implementation = (self.root / f"plugins/yiyuan-accord-codex/runtime/{name}.cjs").read_bytes()
             facade = ("'use strict';\n// Packaged implementation SHA256: "
                       + sha256(implementation).hexdigest()
                       + f"\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/{name}.cjs');\n").encode()
+            if name == "task-checkpoint":
+                facade = checkpoint_repository_entry(implementation)
             for source in (facade, implementation):
                 with self.subTest(name=name, form="facade" if source == facade else "legacy"), self.changed(locator, source):
                     # Source compatibility is separate from current whole-product

@@ -396,9 +396,9 @@ def _codex_provenance_text(source, locator, module):
             or sha256(module.encode('utf-8')).hexdigest() != _CODEX_PROVENANCE_ENUM_SHA256):
         return source
     literal = repr(module)
-    expression = ('canonical(attribution[0]?.provenance) !== canonical({type: '
-                  + literal + ', hook: false})')
-    matches = {match.start() for match in re.finditer(re.escape(expression), source)
+    expression = 'canonical(attribution[0]?.provenance) !== canonical({type: ' + literal + ', hook: '
+    comparison = re.escape(expression) + r'(?:true|false)\}\)'
+    matches = {match.start() for match in re.finditer(comparison, source)
                if match.start() == 0 or source[match.start() - 1] in ' \t\r\n('}
     # Recognize only normal code, never a quoted/comment/template/regexp copy.
     # Ambiguous slash syntax is conservatively opaque, not a general JS parser.

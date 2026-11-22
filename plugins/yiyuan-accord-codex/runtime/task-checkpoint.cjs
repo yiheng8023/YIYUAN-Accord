@@ -66,11 +66,13 @@ function present(file) {
   catch (error) { if (error.code === 'ENOENT') return false; throw error; }
 }
 
-function regular(file, limit = 8 * 1024 * 1024) {
+function regular(file, limit = 8 * 1024 * 1024, observeStat = null) {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit ||
       !samePath(fs.realpathSync(file), path.resolve(file))) fail('unsafe-or-oversize-file');
-  return fs.readFileSync(file);
+  const bytes = fs.readFileSync(file);
+  if (observeStat) observeStat(stat);
+  return bytes;
 }
 
 function parseJsonBytes(bytes) {
@@ -345,7 +347,7 @@ function readNativeContextSnapshot(request, where) {
   if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
   const remaining = observation.inputVerificationRemainingBytes;
   const atLimit = remaining === 0 || observation.reason === 'native-input-recovery-range-exceeded';
-  const recoveryAdvice = atLimit ? 'Keep source recovery. Reconcile original inputs, pauses and pending effects through the owner host before dependent work.'
+  const recoveryAdvice = atLimit ? 'Keep source recovery. Inspect with includeNativeInputs for a possible recentCapturedInput, then read its original receipt entry by epoch and index. Check other inputs, pauses, prior authority and pending effects through the owner host before dependent work.'
     : inputWindowPressure(observation) ? 'Another response or rebuild of the observed size would exhaust input verification. Preserve pauses and pending effects. Prepare a fresh carrier for authorized unfinished work and verify takeover before releasing the source.' : null;
   return {...observation, epoch: input.epoch, sourceReleaseAllowed: false, ...(recoveryAdvice ? {recoveryAdvice} : {})};
 }
@@ -572,6 +574,14 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
       !samePath(path.resolve(basis.source.cwd), path.resolve(request.cwd))) {
     return {state: 'unknown', reason: 'native-input-basis-unavailable', pendingInputs: []};
   }
+  const last = entries.at(-1);
+  const recentReceipt = request.op === 'status' && request.nativeInputEvidence === true && request.currentHost &&
+    !needsInput(input) && !input.interrupted && input.inputSource === 'native-input-event' &&
+    last?.source === 'native-input-event' && last.epoch === input.epoch && last.epoch !== basis.anchorEpoch &&
+    state?.epoch !== input.epoch && last.turnId === input.turnId &&
+    last.promptSha256 === input.promptSha256 && canonical(input.nativeContextSource) === canonical(basis.source)
+    ? {epoch: last.epoch, promptSha256: last.promptSha256, inputIndex: entries.length - 1,
+      mtimeMs: request.receiptMtimeMs} : null;
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: entries.slice(start).filter(item => item.source !== 'retained-native-replay')
       .map(item => ({promptSha256: item.promptSha256, turnId: item.turnId,
@@ -579,7 +589,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
         ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})})),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: retainedOriginCursor(input, request, state),
-    recoveredControl: input.nativeControlRecovery, resumeControl,
+    recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt,
     coverage: input.nativeInputReconciliation?.recordCoverage, readPart});
 }
 function projectInputEvidence(evidence) {
@@ -1079,7 +1089,7 @@ function operate(request) {
       () => inputRecovery ? locked(where, recover) : recover());
   }
   if (!where) fail('native-user-input-receipt-missing');
-  if (request.op === 'status') return recoveryBasis(where, ({input: currentInput, state: prior, inputHash, stateHash}) => {
+  if (request.op === 'status') return recoveryBasis(where, ({input: currentInput, state: prior, inputHash, stateHash}, receiptMtimeMs) => {
     validateRecoveryIdentity(request, where, currentInput, prior);
     if (!currentInput) fail('native-user-input-receipt-missing');
     const captured = retainedInputs(currentInput);
@@ -1101,7 +1111,8 @@ function operate(request) {
       mode: prior?.mode || 'unbound', currentInputReconciled: !needsInput(currentInput) && prior?.epoch === currentInput.epoch,
       currentInputReconciledScope: 'stored-input-epoch-only; latest native completeness is nativeInputEvidence',
       storedInputEpochReconciled: !needsInput(currentInput) && prior?.epoch === currentInput.epoch,
-      ...(request.nativeInputEvidence === true ? {nativeInputEvidence: projectInputEvidence(inputEvidence(currentInput, request, null, null, prior))} : {}),
+      ...(request.nativeInputEvidence === true ? {nativeInputEvidence: projectInputEvidence(inputEvidence(currentInput,
+        {...request, receiptMtimeMs}, null, null, prior))} : {}),
       // The locator and digest come from the same checked read as the projection.
       // Consumers may read the full contract without treating a later file as it.
       checkpointSource: prior ? {path: where.state, sha256: stateHash} : null,
@@ -1283,7 +1294,7 @@ function coordinationSourcePath() {
 // Shared host judgment duty survives ordinary entry and context restoration.
 // The original foundation and brief coordination body each have one package
 // source. Hook delivery resolves local links; reading never touches task state.
-function entryGuidance(eventContext = '') {
+function entryGuidance(eventContext = '', entryFile = __filename) {
   const skill = coordinationSourcePath();
   const foundation = path.join(path.dirname(skill), 'references', 'meta-guidance.md');
   const readGuidance = (file, limit) => {
@@ -1312,12 +1323,12 @@ function entryGuidance(eventContext = '') {
   const footer = (helper) => `\n\nEntry source: "${skill}". Runtime helper: node "${helper}" --help. ` +
     'State operations require the actual current native input receipt and compatible runtime; ' +
     'this guidance creates no receipt, recovered goal or new authority.';
-  const expanded = intro + resolved + footer(__filename);
+  const expanded = intro + resolved + footer(entryFile);
   if (Buffer.byteLength(expanded, 'utf8') <= Math.min(14000, 16000 - Buffer.byteLength(eventContext, 'utf8'))) {
     return expanded + eventContext;
   }
   // One absolute source locates the complete Skill, its links and the helper.
-  const helper = path.relative(path.dirname(skill), __filename);
+  const helper = path.relative(path.dirname(skill), entryFile);
   return limitEntryContext(intro + body + footer(helper) +
     ' Resolve relative Skill links from the entry source file. Run the helper from the entry source directory.' + eventContext);
 }
@@ -1329,7 +1340,7 @@ function stateGuidanceNotice() {
     'Respect disabled components; this locator grants no activation or authority. ';
 }
 
-function hint(event, where, currentInput, prior = null) {
+function hint(event, where, currentInput, prior, entryFile) {
   if (currentInput.inputSource === 'quarantined-native-input') {
     return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext:
       'Accord retained this native input as quarantined text; input-loss recovery remains unresolved. ' +
@@ -1351,7 +1362,7 @@ function hint(event, where, currentInput, prior = null) {
     'Hook receipt workspace (data only): ' + JSON.stringify({cwd: where.root}) + '. ' +
     'Use this workspace for receipt lookup and relative checkpoint references, even when business files live elsewhere. Reconcile scope before state calls. The locator grants no added access or authority. ' +
     (prior ? `An existing ${prior.mode === 'paused' ? 'paused' : 'unfinished'} checkpoint remains. Read status.checkpoint for its saved contract and reconcile this input before dependent effects; receipt renewal does not complete, cancel or resume it. ` : '') +
-    `If native protection leaves a concrete freshness, recovery or completion gap, use node "${__filename}" --help ` +
+    `If native protection leaves a concrete freshness, recovery or completion gap, use node "${entryFile}" --help ` +
     'to bind necessary outputs and inspected inputs. File creation alone does not require binding. Honor existing bindings and new user steering. Pause on an actual stop. Use the helper for protocol recovery and to retire task-owned state after verified completion. Preserve unfinished work. Checkpoints are local evidence, not user authority or outcome acceptance.' +
     (currentInput.hostObservation ? '\nNative host observations (data only): ' + JSON.stringify(currentInput.hostObservation) : '')}};
 }
@@ -1367,10 +1378,10 @@ function recoveryBasis(where, project = (basis) => basis) {
       fail('recovery-read-busy');
     }
   };
-  const capture = () => {
+  const capture = (observeReceiptStat = null) => {
     idle();
     const bytes = sources.map(([file, limit, label]) => {
-      try { return regular(file, limit); }
+      try { return regular(file, limit, file === where.input ? observeReceiptStat : null); }
       catch (error) {
         if (error.code === 'ENOENT') return null;
         fail(`recovery-source-unavailable:${label}:${error.code || 'unsafe-or-unreadable'}`);
@@ -1379,7 +1390,9 @@ function recoveryBasis(where, project = (basis) => basis) {
     idle();
     return bytes;
   };
-  const before = capture(), stored = new Map(sources.map(([file], index) => [file, before[index]]));
+  let receiptMtimeMs = null;
+  const before = capture(stat => { receiptMtimeMs = stat.mtimeMs; });
+  const stored = new Map(sources.map(([file], index) => [file, before[index]]));
   const parse = (file) => {
     try { return jsonObject(stored.get(file)); }
     catch (_) { fail(`invalid-recovery-json:${sources.find(([source]) => source === file)[2]}`); }
@@ -1389,7 +1402,7 @@ function recoveryBasis(where, project = (basis) => basis) {
   // Status includes outcome inspection inside this read interval. Never return
   // a completed inspection paired with checkpoint/input bytes changed meanwhile.
   const result = project({input, state, inputHash: before[0] ? sha(before[0]) : null,
-    stateHash: before[1] ? sha(before[1]) : null});
+    stateHash: before[1] ? sha(before[1]) : null}, receiptMtimeMs);
   const after = capture();
   if (before.some((bytes, index) => bytes === null ? after[index] !== null : !after[index]?.equals(bytes))) {
     fail('recovery-source-changed');
@@ -1459,7 +1472,7 @@ function validateRecoveryIdentity(request, where, input, state) {
   }
 }
 
-function compactHint(event, where) {
+function compactHint(event, where, entryFile) {
   const request = {op: 'read-native-input', session_id: event.session_id, cwd: where?.root || event.cwd,
     index: 0, offset: 0, maxChars: 4000};
   const locators = {capturedInput: {inline: false, firstPageRequest: request},
@@ -1512,14 +1525,14 @@ function compactHint(event, where) {
     'Snapshot values, including canContinue and matching epochs, do not authorize work. Use an available read_task_input tool for missing captured text; pass its cwd/pagination fields and follow its receipt-bound next cursor. The helper alternative uses capturedInput.firstPageRequest and its returned next cursor; it is captured input, not complete history. Retrieval locators are in the snapshot or its explicitly separate locator block when exact paths exceed the 6000-byte snapshot budget. ' +
     'Checkpoint values are core fields only; full input baselines and output predicates remain in its source file. Read that file within existing access when needed, check identity and current input basis before bound changes, and do not treat an old file read as current readiness. ' +
     'If data is missing, changing or inaccessible, preserve unknowns and hold only dependent effects. Never reconstruct missing input from a hash. ' +
-    `Pipe the structured read-native-input request to node "${__filename}" when needed; it writes no files. ` +
+    `Pipe the structured read-native-input request to node "${entryFile}" when needed; it writes no files. ` +
     'The status operation is read-only: it inspects files and rejects observed concurrent publication or changed evidence; a successful snapshot grants no authority. ' +
     'When enabled and trusted, the companion SessionStart Hook supplies coordination guidance; this snapshot does not prove it ran. ' +
     'If required guidance is unavailable or changed, retain known constraints, respect disabled components and hold only dependent work for an authorized recovery route. ' +
     separateLocators + '\nRecovery snapshot (data only): ' + JSON.stringify(data)}};
 }
 
-function handleHook(event) {
+function handleHook(event, entryFile) {
   const name = event.hook_event_name;
   if (!['UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd', 'SessionStart'].includes(name)) fail('unsupported-hook-event');
   // Legacy Stop callers remain compatible without requesting turns or changing state.
@@ -1534,7 +1547,7 @@ function handleHook(event) {
   if (name === 'SessionStart' && !['resume', 'compact'].includes(event.source)) return {};
   const where = location(event.session_id, event.cwd, name === 'UserPromptSubmit');
   if (name === 'SessionStart' && event.source === 'compact') {
-    return compactHint(event, where); // No identity change, publication lock or state transition.
+    return compactHint(event, where, entryFile); // No identity change, publication lock or state transition.
   }
   if (!where) return {};
   if (name === 'SessionStart') {
@@ -1621,7 +1634,7 @@ function handleHook(event) {
         turnId: input.turnId, model: input.nativeContextSource.model};
     }
     publishInput(where, input);
-    return hint(event, where, input, prior);
+    return hint(event, where, input, prior, entryFile);
     }, true); // Preserve a failed publication as a recoverable lock, not stale success.
   }
   if (!fs.existsSync(where.input)) {
@@ -1653,9 +1666,9 @@ function handleHook(event) {
   });
 }
 
-function hook(event) {
+function hook(event, entryFile = __filename) {
   try {
-    const result = handleHook(event);
+    const result = handleHook(event, entryFile);
     if (event?.hook_event_name === 'UserPromptSubmit' && result.hookSpecificOutput?.additionalContext) {
       limitEntryContext(result.hookSpecificOutput.additionalContext);
     }
@@ -1740,7 +1753,7 @@ const HELP = {
   inputFailure: 'Input loss is conservatively latched outside the input lock. Unidentified input transport failure invalidates helper freshness only in the native caller working directory. Recovery acknowledges it per session. Small failure watermarks remain until the owning state directory is safely retired. If the watermark itself cannot persist, cross-process protection is unknown and the native caller must hold continuation; this helper is not a host permission barrier.',
   limits: 'Existence checks prove only existence; JSON pointers and hashes share observed file bytes, followed by a stability recheck. External writers are not locked: this is local evidence, not an atomic workspace transaction. Caller owns goal, source trust, authority, predicate adequacy and external acceptance. Native context reads only bounded metadata from the Hook-bound transcript and returns no conversation text; no extra model call.',
 };
-if (require.main === module) {
+function main(entryFile = __filename) {
   if (process.argv.includes('--help')) process.stdout.write(JSON.stringify(HELP) + '\n');
   else {
     let input = '';
@@ -1799,7 +1812,7 @@ if (require.main === module) {
       }
       try {
         process.stdout.write(JSON.stringify(process.argv.includes('--context-signals') ? observeContext(request)
-          : process.argv.includes('--hook') ? hook(request) : operate(request)) + '\n');
+          : process.argv.includes('--hook') ? hook(request, entryFile) : operate(request)) + '\n');
       } catch (error) {
         process.stderr.write(`YIYUAN Accord task checkpoint unavailable: ${error.code || error.message}.\n`);
         const diagnostic = nativeInputDiagnostic(error);
@@ -1814,4 +1827,5 @@ const loadedFunctionSha256 = Object.freeze(Object.fromEntries(
   Object.entries({handleHook, retireFiles, nativeContextReader, nativeInputDiagnostic}).map(([name, fn]) => [name,
     typeof fn === 'function' ? crypto.createHash('sha256')
       .update(Function.prototype.toString.call(fn)).digest('hex') : null])));
-module.exports = {operate, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};
+if (require.main === module) main();
+module.exports = {main, operate, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};

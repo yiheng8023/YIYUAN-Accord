@@ -16,6 +16,18 @@ from .identity import (
 )
 
 
+def checkpoint_repository_entry(implementation):
+    """Bind the checkout CLI and library entry to the self-contained package implementation."""
+    header = "'use strict';\n// Packaged implementation SHA256: " + sha256(implementation).hexdigest() + "\n"
+    return header.encode("ascii") + b"""const shared = require('../plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs');
+module.exports = {...shared,
+  entryGuidance: context => shared.entryGuidance(context, __filename),
+  hook: event => shared.hook(event, __filename),
+};
+if (require.main === module) shared.main(__filename);
+"""
+
+
 _NATIVE_MCP_REPOSITORY_ENTRY = b"""'use strict';
 
 // Repository entry; the packaged adapter owns the implementation.
@@ -680,9 +692,15 @@ def activation_mechanism_errors(
             )) if retained_checkpoint_revision is not None else
                 _owned_bytes(canonical_checkpoint) if canonical_checkpoint is not None else None)
             if (checkpoint is None or canonical_checkpoint is None
-                    or checkpoint.is_symlink() or canonical_checkpoint.is_symlink()
-                    or _owned_bytes(checkpoint) != canonical_bytes):
+                    or checkpoint.is_symlink() or canonical_checkpoint.is_symlink()):
                 errors.append(f"{prefix} task-checkpoint module differs from canonical bytes")
+            else:
+                implementation = _owned_bytes(checkpoint)
+                accepted = (implementation,)
+                if adapter_id == "codex" and retained_checkpoint_revision is None:
+                    accepted += (checkpoint_repository_entry(implementation),)
+                if canonical_bytes not in accepted:
+                    errors.append(f"{prefix} task-checkpoint module differs from canonical bytes")
         except (OSError, subprocess.SubprocessError, ValueError):
             errors.append(f"{prefix} task-checkpoint module is unreadable")
     if meta_guidance:

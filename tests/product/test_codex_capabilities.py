@@ -167,21 +167,32 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         filename = 'codex.exe' if os.name == 'nt' else 'codex'
         bundled = self.root / filename
         bundled.touch()
+        bundled.chmod(0o755)
         other = self.root / 'cli' / filename
         other.parent.mkdir()
         other.touch()
+        other.chmod(0o755)
         script = self.root / 'codex.cmd'
         script.touch()
         probe = """const {launcher} = require(process.argv[1]);
 try { console.log(launcher(process.argv[2]).executable); }
 catch (error) { console.log(error.code); }"""
         missing = 'LAUNCHER_UNAVAILABLE'
-        for pointer, search, explicit, expected in (
+        cases = [
             (bundled, '', [], bundled), (filename, '', [], missing),
             (self.root / 'missing' / filename, '', [], missing), (script, '', [], missing),
             (bundled, str(other.parent), [], other), (bundled, '', [str(other)], other),
             (bundled, '', [str(self.root / 'missing')], missing),
-        ):
+        ]
+        if os.name == 'nt':
+            rooted = str(bundled)[len(bundled.drive):]
+            cases.extend(((rooted, '', [], missing), (bundled, '', [rooted], missing)))
+        else:
+            skipped = self.root / 'no-execute' / filename
+            skipped.parent.mkdir()
+            skipped.touch(mode=0o600)
+            cases.extend(((skipped, '', [], missing), (bundled, str(skipped.parent), [], bundled)))
+        for pointer, search, explicit, expected in cases:
             with self.subTest(pointer=pointer, search=search, explicit=explicit):
                 result = owned_run([shutil.which('node'), '-e', probe, str(MODULE), *explicit],
                     cwd=self.root, env={**os.environ, 'PATH': search, 'CODEX_APP_RUNTIME_CLI_PATH': str(pointer)},

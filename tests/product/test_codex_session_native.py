@@ -1441,20 +1441,21 @@ class CodexSessionNativeOfflineTests(unittest.TestCase):
             files = runtime_source_files(ROOT, SOURCE_FILES)
             added = {f"plugins/yiyuan-accord-codex/runtime/{name}.cjs"
                      for name in ("codex-connection", "codex-session", "task-checkpoint")}
-            self.assertEqual(set(files), set(SOURCE_FILES) | added)
+            self.assertEqual(set(files), set(SOURCE_FILES) | added | {"yiyuan_accord/guardrails.py"})
             for name in files:
                 target = snapshot / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, target)
-            before = _source_hashes(snapshot)
+            self.assertEqual(set(_source_hashes(snapshot)), set(files))
             checkpoint = snapshot / "plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs"
             checkpoint.write_bytes(checkpoint.read_bytes() + b"// changed\n")
-            self.assertNotEqual(_source_hashes(snapshot), before)
+            with self.assertRaisesRegex(ValueError, "runtime facade implementation or source form differs"):
+                _source_hashes(snapshot)
             checkpoint.unlink()
             with self.assertRaises((ValueError, OSError)):
                 _source_hashes(snapshot)
             # Historical full copies need no new package-local checkpoint.
-            for name in ("codex-connection", "codex-session"):
+            for name in ("codex-connection", "codex-session", "task-checkpoint"):
                 shutil.copyfile(ROOT / f"plugins/yiyuan-accord-codex/runtime/{name}.cjs",
                                 snapshot / f"runtime/{name}.cjs")
             self.assertEqual(set(_source_hashes(snapshot)), set(SOURCE_FILES))

@@ -47,6 +47,16 @@ def runtime_source_files(root, sources):
         except OSError as error:
             raise ValueError('necessary execution sources not retained') from error
     required = set(sources)
+    checkpoint_entry = 'runtime/task-checkpoint.cjs'
+    if checkpoint_entry in required:
+        body = source_bytes(checkpoint_entry)
+        if b'../plugins/' in body or b'Packaged implementation SHA256:' in body:
+            from yiyuan_accord.guardrails import checkpoint_repository_entry
+            target = 'plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs'
+            if body != checkpoint_repository_entry(source_bytes(target)):
+                raise ValueError('runtime facade implementation or source form differs')
+            required.update((target, 'plugins/yiyuan-accord-codex/runtime/codex-context.cjs',
+                             'yiyuan_accord/guardrails.py'))
     for name in ('codex-connection', 'codex-session'):
         entry = f'runtime/{name}.cjs'
         if entry not in required:

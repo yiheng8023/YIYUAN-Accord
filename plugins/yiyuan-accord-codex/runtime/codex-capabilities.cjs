@@ -46,11 +46,16 @@ function sameSourcePath(a, b) {
   try { return samePath(fs.realpathSync(a), fs.realpathSync(b)); } catch (_) { return false; }
 }
 function launcher(explicit) {
+  const anchored = value => path.isAbsolute(value) && (process.platform !== 'win32' || path.parse(value).root.length > 1);
   const command = value => {
-    if (!path.isAbsolute(value) || !fs.existsSync(value) || !fs.statSync(value).isFile()) return null;
-    if (/\.c?js$/i.test(value)) return {executable: process.execPath, prefix: [value]};
-    if (process.platform !== 'win32' || /\.exe$/i.test(value)) return {executable: value, prefix: []};
-    return null; // Never pass .cmd/.ps1 through a shell.
+    if (!anchored(value)) return null;
+    try {
+      if (!fs.statSync(value).isFile()) return null;
+      const script = /\.c?js$/i.test(value);
+      if (!script && process.platform === 'win32' && !/\.exe$/i.test(value)) return null;
+      fs.accessSync(value, script ? fs.constants.R_OK : fs.constants.X_OK);
+      return script ? {executable: process.execPath, prefix: [value]} : {executable: value, prefix: []};
+    } catch { return null; }
   };
   if (explicit != null) {
     if (!text(explicit, 32768)) fail('INVALID_INPUT', 'codex path must be an absolute executable or JS launcher');
@@ -59,7 +64,7 @@ function launcher(explicit) {
     return selected;
   }
   for (const entry of (process.env.PATH || '').split(path.delimiter)) {
-    if (!entry || !path.isAbsolute(entry)) continue;
+    if (!entry || !anchored(entry)) continue;
     const direct = command(path.join(entry, process.platform === 'win32' ? 'codex.exe' : 'codex'));
     if (direct) return direct;
     if (process.platform === 'win32' && fs.existsSync(path.join(entry, 'codex.cmd'))) {

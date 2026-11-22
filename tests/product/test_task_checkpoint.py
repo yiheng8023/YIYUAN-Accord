@@ -2978,7 +2978,7 @@ catch(e){process.stdout.write(e.message);}
         # fragments as a substitute for actual semantic behavior.
         isolated = self.root / 'package/runtime/task-checkpoint.cjs'
         isolated.parent.mkdir(parents=True)
-        isolated.write_bytes(RUNTIME.read_bytes())
+        isolated.write_bytes((RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs').read_bytes())
         # The brief coordination source remains available; all four optional
         # detailed Skills are absent. This is not a complete installed package.
         package = isolated.parent.parent

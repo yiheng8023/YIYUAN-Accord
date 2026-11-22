@@ -54,24 +54,23 @@ For necessary user/external input, use `false` and retain unmet conditions.
 Active or unfinished is insufficient; `false` neither ends, cancels nor pauses
 the task, and preserves later user input.
 
-For truncated or damaged tool/file replies, recover the necessary missing spans
-from the original source or a supported bounded continuation. Check the recovered
-text before dependent effects; retain unaffected verified facts and leave only
-unresolved dependencies on hold. A successful read or valid JSON is not proof
-that instructions or evidence arrived completely and without character loss.
+Recover damaged tool or file replies from the original. Check missing spans before
+dependent actions and continue independently verified work.
 
-Retrieve missing captured text through `read_task_input` or `read-native-input`;
-these contain Hook inputs, not full history, attachments or progress. Pass each
-returned `next` cursor with its `expectedReceiptEpoch`; reconcile changed receipts
-instead of joining pages. Reading clears no input-loss, resume or interruption
-flags. When required, replay only host-retained current input through the helper
-using the status recovery token. A hash cannot reconstruct missing text.
-For native-input reconciliation, require an observed read and its complete returned
-evidence cursor. An unknown read with an empty pending list proves no absence;
-preserve the diagnostic and hold the dependent operation until evidence is sufficient.
-Prove dead ownership before lock recovery; preserve other sessions and failure
-watermarks. Missing/incompatible storage holds dependent effects until a surviving
-authorized host route restores sufficient evidence.
+Read captured Hook inputs with `read_task_input` or `read-native-input`. Follow
+`next` with its `expectedReceiptEpoch`. Reconcile a changed receipt before joining
+pages. Reading preserves loss, resume and interruption flags. Replay only an
+actual host-retained input with the recovery token.
+
+Full reconciliation requires an observed read and a complete evidence cursor.
+Beyond 32 MiB, request `includeNativeInputs`. If it returns `recentCapturedInput`,
+read `inputIndex` at `receiptEpoch` and verify its digest. This verifies one input.
+Check remaining inputs, earlier pauses, authority, effects and writer ownership
+against their originals. An empty pending list on an unknown read settles nothing.
+Retain unresolved duties and advance work with independent evidence.
+
+Prove the owner is dead before lock recovery. Preserve other sessions and failure
+watermarks. Recover sufficient evidence through an authorized host before dependent work.
 
 ## Interruptions and changed surroundings
 

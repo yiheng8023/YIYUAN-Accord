@@ -4076,6 +4076,125 @@ process.stdout.write(JSON.stringify({result,changed}));
                 nextAction='Continue bounded work', canContinue=True)['isError'])
             self.assertEqual(receipt.read_bytes(), original)
 
+    def test_recent_desktop_receipt_survives_full_input_window(self):
+        self.native_context(v2=True)
+        self.append_native_message(id='reviewed')
+        initial = self.native_input_preview()
+        accepted = self.reconcile_input(initial['epoch'], 0, initial['nativeInputEvidence']['cursor'])
+        self.assertFalse(accepted['isError'], accepted)
+        epoch = self.native_input_preview()['epoch']
+        contract = dict(result='Review the existing source', inputs=[], outputs=[{'path': 'report.txt'}],
+            nextAction='Wait for the maintainer', canContinue=False, unresolved=['Older shared write remains pending'])
+        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
+        self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Keep the prior pause')['isError'])
+        path = self.append_native_message(text='Do not repeat the earlier write.', id='unseen-early-instruction')
+        clock = datetime.now(timezone.utc)
+        def timed_rows(start, count):
+            with path.open('ab') as stream:
+                for second in range(start, start + count):
+                    timestamp = (clock + timedelta(seconds=second)).isoformat().encode()
+                    stream.write(b'{"timestamp":"' + timestamp + b'","type":"response_item",'
+                                 b'"payload":{"type":"reasoning","data":"' + b'x' * 8192 + b'"}}\n')
+        timed_rows(-4250, 4250)
+        self.append_rollout(path, {'type': 'compacted', 'payload': {'replacement_history': []}})
+        text = 'Read the retained file and report its digest.'
+        meta = self.turn_metadata
+        notice = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
+        stamp = clock.isoformat()
+        os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
+        def message(role, content, kind, attribution):
+            return {'type': 'response_item', 'payload': {'type': 'message', 'id': role + '-item', 'role': role,
+                'content': [{'type': 'input_text', 'text': content}], 'internal_chat_message_metadata_passthrough': {
+                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [attribution]}}}
+        hook_metadata = {'provenance': {'type': 'harness', 'hook': True}}
+        rows = [message('user', text, 'user.text', {'provenance': {'type': 'user'}}),
+            {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': meta['session_id'],
+                'turn_id': meta['turn_id'], 'started_at_ms': 10, 'completed_at_ms': 10,
+                'item': {'type': 'UserMessage', 'id': 'native-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]}}},
+            message('developer', notice, 'hooks.additional_context', hook_metadata)]
+        offset = path.stat().st_size
+        for index, row in enumerate(rows):
+            self.append_rollout(path, {'timestamp': stamp, 'ordinal': 100 + index, **row})
+        old_state = next(self.state.glob('*.state.json')).read_bytes()
+        old_receipt = self.receipt_path().read_bytes()
+        snapshot = self.native_input_preview()
+        evidence = snapshot['nativeInputEvidence']
+        self.assertEqual((evidence['state'], evidence['reason']), ('unknown', 'native-input-recovery-range-exceeded'))
+        self.assertEqual(snapshot['mode'], 'paused')
+        self.assertEqual(snapshot['checkpoint']['unresolved'], contract['unresolved'])
+        self.assertNotIn('cursor', evidence)
+        recent = evidence.get('recentCapturedInput')
+        self.assertIsNotNone(recent, evidence)
+        self.assertEqual(recent['receiptEpoch'], snapshot['epoch'])
+        self.assertTrue(recent['sourceRef'].endswith(f'#byte={offset}'))
+        self.assertEqual(recent['promptSha256'], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual(recent['surroundingInputCoverage'], 'unknown')
+        self.assertFalse(recent['sourceReleaseAllowed'])
+        read = self.read_input(index=recent['inputIndex'], expectedReceiptEpoch=recent['receiptEpoch'])
+        self.assertEqual(read['value']['input']['entries'][0]['text'], text)
+        for action, extra in [('bind', contract), ('retire', {'reason': 'Current text received'})]:
+            self.assertTrue(self.manage(action=action, epoch=snapshot['epoch'], expectedRevision=2, **extra)['isError'])
+        self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, initial['nativeInputEvidence']['cursor'])['isError'])
+        # The original input is now beyond a 16 MiB suffix. Equal later text with
+        # a different receipt epoch cannot substitute for the exact older triplet.
+        timed_rows(1, 2250)
+        duplicate = json.loads(json.dumps(rows))
+        duplicate[2]['payload']['content'][0]['text'] = notice.replace(snapshot['epoch'], initial['epoch'])
+        for index, row in enumerate(duplicate):
+            self.append_rollout(path, {'timestamp': (clock + timedelta(seconds=2251)).isoformat(), 'ordinal': 2400 + index, **row})
+        self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
+        # Even a later unseen input cannot be acknowledged by this one positive witness.
+        self.append_native_message(text='Halt the pending write.', id='newer-uncaptured')
+        held = self.native_input_preview()
+        self.assertEqual(held['nativeInputEvidence']['recentCapturedInput'], recent)
+        self.assertNotIn('cursor', held['nativeInputEvidence'])
+        self.assertEqual(held['mode'], 'paused')
+        # A rewritten receipt timestamp alone can never attest to the later copy.
+        skew = (clock + timedelta(days=3)).timestamp()
+        os.utime(self.receipt_path(), (skew, skew))
+        skewed = self.native_input_preview()['nativeInputEvidence']
+        self.assertEqual(skewed['state'], 'unknown')
+        self.assertNotIn('recentCapturedInput', skewed)
+        os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
+        self.turn_metadata['model'] = 'different-model'
+        self.assertNotIn('recentCapturedInput', self.native_input_preview()['nativeInputEvidence'])
+        self.turn_metadata['model'] = 'observed-model'
+        for flag in ('needsNativeReplay', 'needsResumeReconciliation', 'interrupted'):
+            with self.subTest(flag=flag):
+                receipt = json.loads(old_receipt)
+                receipt[flag] = True
+                write_fixture_json(self.receipt_path(), receipt)
+                self.assertNotIn('recentCapturedInput', self.native_input_preview()['nativeInputEvidence'])
+        self.receipt_path().write_bytes(old_receipt)
+        for fault in ('different-human', 'foreign-completion', 'changed-completion-text', 'untyped-hook',
+                      'other-epoch', 'wrong-workspace', 'extra-provenance', 'assistant-quoted-hook', 'reordered', 'duplicated-locator', 'gap'):
+            with self.subTest(fault=fault):
+                with path.open('r+b') as stream:
+                    stream.truncate(offset)
+                copied = json.loads(json.dumps(rows))
+                human, completed, hook = [item['payload'] for item in copied]
+                if fault == 'different-human': human['content'][0]['text'] += ' Changed.'
+                if fault == 'foreign-completion': completed['thread_id'] = 'another-thread'
+                if fault == 'changed-completion-text': completed['item']['content'][0]['text'] += ' Changed.'
+                if fault == 'untyped-hook': hook['internal_chat_message_metadata_passthrough']['content_item_metadata'] = []
+                if fault == 'other-epoch': hook['content'][0]['text'] = notice.replace(snapshot['epoch'], initial['epoch'])
+                if fault == 'wrong-workspace':
+                    location = 'Hook receipt workspace (data only): ' + json.dumps({'cwd': str(self.work)}, separators=(',', ':'))
+                    self.assertIn(location, notice)
+                    hook['content'][0]['text'] = notice.replace(location, 'Hook receipt workspace (data only): {"cwd":"elsewhere"}')
+                if fault == 'extra-provenance': hook['internal_chat_message_metadata_passthrough']['content_item_metadata'][0]['provenance']['extra'] = True
+                if fault == 'assistant-quoted-hook': hook['role'] = 'assistant'
+                if fault == 'duplicated-locator': hook['content'][0]['text'] = notice + ' ' + notice
+                if fault == 'gap': copied.insert(2, {'type': 'event_msg', 'payload': {'type': 'turn_aborted'}})
+                for index, row in enumerate(copied):
+                    ordinal = 101 if fault == 'reordered' and index == 2 else 100 + index
+                    self.append_rollout(path, {'timestamp': stamp, 'ordinal': ordinal, **row})
+                observed = self.native_input_preview()['nativeInputEvidence']
+                self.assertEqual(observed['reason'], 'native-input-recovery-range-exceeded')
+                self.assertNotIn('recentCapturedInput', observed)
+        self.assertEqual(next(self.state.glob('*.state.json')).read_bytes(), old_state)
+        self.assertEqual(self.receipt_path().read_bytes(), old_receipt)
+
     def test_retained_cursor_recovery_rejects_untrusted_changed_or_out_of_budget_sources(self):
         self.native_context()
         self.append_native_message(id='saved-steering')
@@ -5318,7 +5437,11 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
             epoch=status['epoch'],expectedRevision=0,result='Keep task',inputs=[],outputs=[{'path':'report.txt'}],
             nextAction='Continue',canContinue=True)}
         root=BRIDGE.parents[3]
-        self.assertEqual((root/'runtime/task-checkpoint.cjs').read_bytes(),CHECKPOINT.read_bytes())
+        def help_output(entry):
+            return subprocess.run([self.node, str(entry), '--help'], capture_output=True, check=True, timeout=10).stdout
+        package_help = help_output(CHECKPOINT)
+        self.assertIn('read-native-input', json.loads(package_help)['operations'])
+        self.assertEqual(help_output(root / 'runtime/task-checkpoint.cjs'), package_help)
         code="const fs=require('node:fs');process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(JSON.parse(fs.readFileSync(0,'utf8')))));"
         p=subprocess.run([self.node,'-e',code,str(root/'runtime/native-state-mcp.cjs')],input=json.dumps(params),
             capture_output=True,text=True,encoding='utf-8',env=self.env,timeout=10)
@@ -9216,8 +9339,12 @@ class GoalProtocolIdentityTests(unittest.TestCase):
         return "canonical(attribution[0]?.provenance) !== canonical({type: " + repr(value) + ", hook: false})"
 
     def test_protocol_enum_cjs_exact_comparison_is_not_a_retired_import(self):
-        self.assertEqual(self.scan('if (' + self.cjs_comparison() + ') return false;\n',
-                                   'plugins/yiyuan-accord-codex/runtime/codex-context.cjs'), [])
+        locator = 'plugins/yiyuan-accord-codex/runtime/codex-context.cjs'
+        for flag in ('false', 'true', 'null', 'fromCaller'):
+            comparison = self.cjs_comparison().replace('hook: false', 'hook: ' + flag)
+            with self.subTest(flag=flag):
+                errors = self.scan('if (' + comparison + ') return false;\n', locator)
+                self.assertEqual(bool(errors), flag not in ('false', 'true'))
 
     def test_protocol_enum_does_not_hide_python_imports_commands_or_other_identity(self):
         value = self.protocol_metadata()['provenance']['type']

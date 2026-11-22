@@ -91,11 +91,13 @@ function statIdentity(stat) {
   };
 }
 
-function readSlice(fd, position, length) {
+function readSlice(fd, position, length, chunkBytes = length) {
   const buffer = Buffer.alloc(length);
-  const read = fs.readSync(fd, buffer, 0, length, position);
-  if (read !== length) throw new Error('transcript-short-read');
-  return buffer.subarray(0, read);
+  for (let offset = 0; offset < length; offset += chunkBytes) {
+    const bytes = Math.min(chunkBytes, length - offset);
+    if (fs.readSync(fd, buffer, offset, bytes, position + offset) !== bytes) throw new Error('transcript-short-read');
+  }
+  return buffer;
 }
 
 function completeLines(buffer, baseOffset, dropLeadingPartial) {
@@ -1400,6 +1402,86 @@ function inspectNativeInputs(binding, scan) {
   return observeNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan: scan});
 }
 
+// In the desktop source a typed human item, its native completion, and the
+// attributed Hook response identify one occurrence even for repeated prompts.
+// This positive witness never certifies inputs or controls around that triplet.
+function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
+  for (let i = rows.length - 1; i >= 2; i--) {
+    if (!rows[i].bytes.includes(scan.recentReceipt.epoch)) continue;
+    const hook = parseRow(rows[i]), p = hook?.payload, meta = p?.internal_chat_message_metadata_passthrough;
+    const notice = p?.content?.[0]?.text, attribution = meta?.content_item_metadata;
+    if (hook?.type !== 'response_item' || p?.type !== 'message' || p.role !== 'developer' ||
+        meta?.turn_id !== binding.turnId || !Array.isArray(meta.content_item_kinds) ||
+        meta.content_item_kinds.length !== 1 || meta.content_item_kinds[0] !== 'hooks.additional_context' ||
+        !Array.isArray(attribution) || attribution.length !== 1 || !goalProducerKeys(attribution[0], ['provenance']) ||
+        canonical(attribution[0]?.provenance) !== canonical({type: 'harness', hook: true}) ||
+        !Array.isArray(p.content) || p.content.length !== 1 || p.content[0]?.type !== 'input_text' ||
+        typeof notice !== 'string' || !notice.startsWith('Accord input/state notice. ') ||
+        notice.split(' Native input receipt: session=').length !== 2 || !notice.includes(marker)) continue;
+    const row = rows[i - 2], human = parseRow(row), completion = parseRow(rows[i - 1]);
+    const at = rolloutUtcTime(human?.timestamp), completedAt = rolloutUtcTime(completion?.timestamp), hookAt = rolloutUtcTime(hook.timestamp);
+    if (row.offset < scan.retainedCursor.endOffset || !integer(human?.ordinal) ||
+        completion?.ordinal !== human.ordinal + 1 || hook.ordinal !== completion.ordinal + 1 ||
+        !at || !completedAt || !hookAt || completedAt < at || hookAt < completedAt ||
+        human.type !== 'response_item' || !typedHumanInput(human.payload, binding.turnId) ||
+        inputHash(human, binding, scan.recentReceipt.promptSha256) !== scan.recentReceipt.promptSha256 ||
+        completion.type !== 'event_msg' || completion.payload?.item?.type !== 'UserMessage' ||
+        !nativeExecutionRecord(completion, binding, binding.turnId, binding.turnId, binding.model, null, human.payload)) continue;
+    return {scope: 'one-hook-captured-human-input', receiptEpoch: scan.recentReceipt.epoch,
+      inputIndex: scan.recentReceipt.inputIndex, promptSha256: scan.recentReceipt.promptSha256,
+      turnId: binding.turnId, itemId: human.payload.id, sourceRef: sourceRef + '#byte=' + row.offset,
+      recordSha256: crypto.createHash('sha256').update(row.bytes).digest('hex'),
+      hookSourceRef: sourceRef + '#byte=' + rows[i].offset,
+      hookRecordSha256: crypto.createHash('sha256').update(rows[i].bytes).digest('hex'),
+      surroundingInputCoverage: 'unknown', sourceReleaseAllowed: false};
+  }
+  return null;
+}
+
+// File time only chooses where to look. Every positive result still needs
+// the complete typed human/completion/receipt triplet on this descriptor.
+// Empty, long or unordered rows can prevent a match but cannot certify one.
+function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
+  const start = scan.retainedCursor.endOffset;
+  let pages = 32;
+  const probe = (at, length = HEAD_BYTES) => {
+    const bytes = Math.min(length, size - at, pages * HEAD_BYTES);
+    pages -= Math.ceil(bytes / HEAD_BYTES);
+    const rows = completeLines(readSlice(fd, at, bytes, HEAD_BYTES), at, at > 0);
+    return {rows, found: recentCapturedInput(rows, binding, scan, marker, sourceRef)};
+  };
+  const newest = probe(Math.max(start, size - HEAD_BYTES)).found;
+  const time = new Date(scan.recentReceipt.mtimeMs);
+  if (newest || !Number.isFinite(scan.recentReceipt.mtimeMs) || !Number.isFinite(time.getTime())) return newest;
+  const hint = rolloutUtcTime(time.toISOString());
+  const utc = row => rolloutUtcTime(parseRow(row)?.timestamp);
+  let low = start, high = size;
+  while (low < high && pages > 0) {
+    const width = Math.min(HEAD_BYTES, high - low), span = high - low - width;
+    // Alternate positions avoid repeatedly reading the middle of one large line.
+    const positions = new Set([0.5, 0.25, 0.75, 0, 1].map(f => low + Math.floor(f * span)));
+    let narrowed = false;
+    for (const at of positions) {
+      if (!pages) return null;
+      const {rows, found} = probe(at, width);
+      if (found) return found;
+      if (!rows.length) continue;
+      const first = utc(rows[0]), last = utc(rows.at(-1));
+      if (!first || !last || first > last) continue;
+      if (hint < first) high = rows[0].offset;
+      else if (hint > last) low = rows.at(-1).offset + rows.at(-1).bytes.length + 1;
+      else {
+        const near = rows.find(row => utc(row) >= hint) || rows[0];
+        return probe(Math.max(start, near.offset - HEAD_BYTES), 3 * HEAD_BYTES).found;
+      }
+      narrowed = true;
+      break;
+    }
+    if (!narrowed) break;
+  }
+  return null;
+}
+
 // Read-only adapter over the one native rollout path supplied by the current Hook.
 // The byte limits bound local I/O only; they are not model capacity or quality limits.
 function retryRecordIsBenign(row) {
@@ -1573,6 +1655,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tail;
   let tailOffset;
   let retainedOrigin = false;
+  let receiptMarker = null, recentInput = null;
+  const rolloutRef = `codex-rollout:${relative.split(path.sep).join('/')}`;
   try {
     fd = fs.openSync(transcriptPath, 'r');
     before = fs.fstatSync(fd, {bigint: true});
@@ -1613,14 +1697,24 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
           retained.headSha256 !== crypto.createHash('sha256').update(first.bytes).digest('hex')) {
         return empty('native-input-evidence-changed');
       }
-      if (size - retained.anchorOffset > MAX_RETAINED_BYTES) return empty('native-input-recovery-range-exceeded');
+      if (size - retained.anchorOffset > MAX_RETAINED_BYTES) {
+        if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
+          return empty('native-input-recovery-range-exceeded');
+        }
+        const workspace = JSON.stringify({cwd: fs.realpathSync(binding.cwd)});
+        receiptMarker = ` Native input receipt: session=${binding.sessionId}; epoch=${inputScan.recentReceipt.epoch}. Hook receipt workspace (data only): ${workspace}. `;
+      }
+    }
+    if (receiptMarker) {
+      recentInput = locateRecentReceipt(fd, size, binding, inputScan, receiptMarker, rolloutRef);
+      // A noncontiguous witness does not establish an EOF suffix for append retry.
+      tail = Buffer.alloc(0);
+      tailOffset = size;
+    } else if (retained) {
       // Read each byte once on the same descriptor and fixed snapshot size.
       // Keep bounded bytes/row views; rebuild every semantic sequence below.
       tailOffset = retained.anchorOffset;
-      tail = Buffer.alloc(size - tailOffset);
-      for (let offset = 0; offset < tail.length; offset += TAIL_BYTES) {
-        tail.set(readSlice(fd, tailOffset + offset, Math.min(TAIL_BYTES, tail.length - offset)), offset);
-      }
+      tail = readSlice(fd, tailOffset, size - tailOffset, TAIL_BYTES);
       retainedOrigin = true;
     } else if (!options.toolFailure) {
       tailOffset = Math.max(0, size - TAIL_BYTES);
@@ -1690,6 +1784,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
   }
 
+  if (receiptMarker) {
+    return finish({...empty('native-input-recovery-range-exceeded'), ...(recentInput ? {recentCapturedInput: recentInput} : {})});
+  }
   if (hasUnterminatedRecord(tail) || retainedOrigin && tail.at(-1) !== 0x0a) return empty('unterminated-tail-record');
   const tailRows = completeLines(tail, tailOffset, tailOffset > 0 && !retainedOrigin);
   if (retainedOrigin && tailRows.some(row => row.bytes.length > MAX_TAIL_BYTES)) {
