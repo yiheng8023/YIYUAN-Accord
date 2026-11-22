@@ -370,9 +370,15 @@ class CodexContextTests(unittest.TestCase):
                 request = self.race_request(line=append_line)
                 result = self.run_reader(script, request)
                 self.assertTrue(result["appended"])
-                self.assertEqual(result["result"]["state"], "observed" if allowed else "unknown")
-                self.assertEqual(result["result"]["reason"], "native-last-response-boundary" if allowed
-                                 else "transcript-path-changed-after-read")
+                observation = result["result"]
+                if name == "usage":
+                    self.assertEqual(observation["reason"], "native-window-report-pending")
+                    self.assertEqual(observation["pendingUsage"]["totalTokens"], counts["total_tokens"])
+                    self.assertIsNone(observation["lastResponseTokens"])
+                else:
+                    self.assertEqual(observation["reason"], "native-last-response-boundary" if allowed
+                                     else "transcript-path-changed-after-read")
+                self.assertEqual(observation["state"], "observed" if allowed and name != "usage" else "unknown")
 
     def test_rejects_changes_during_read_and_recovers_from_a_stable_append(self):
         script = (

@@ -122,8 +122,13 @@ and the [README](README.md) for released support.
 ## Verification and publication
 
 For development and maintenance, load the selected development package through
-the host's native plugin installer. Check the version and contents in its
-cache, the current Hook approval, an actual Hook event and the version returned
+the host's native plugin installer. Start in an isolated profile when it can
+answer the question. Use the maintainer's own profile for effects that depend on
+it, such as an existing chat loading an update or a person confirming Hook trust.
+Group changes that need the same personal check so one review can cover the
+selected package. Record which profile and trust decision each result covers.
+Check the version and contents of the cached package, the current Hook approval,
+an actual Hook event and the version returned
 by the running MCP server. An existing session can still have an earlier
 runtime while the new package is on disk. Public installation follows the
 published tag. Qualify behavior on the selected version with the existing
