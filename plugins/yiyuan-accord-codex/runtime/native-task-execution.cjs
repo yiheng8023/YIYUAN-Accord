@@ -136,6 +136,23 @@ const string = {type: 'string', minLength: 1, maxLength: 4096};
 const skillQuery = {anyOf: [{...string, maxLength: 160},
   {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
   description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
+function skillRequestSchema(...requiredHashes) {
+  return {type: 'object', additionalProperties: false, properties: {
+    originalRequest: {...string, maxLength: 16384},
+    delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
+    selection: {type: 'object', additionalProperties: false, properties: {name: string, path: string,
+      firstSelection: {type: 'object', additionalProperties: false, properties: {
+        origin: {enum: capabilities.selectionOrigins}, sourceRef: {...string, maxLength: 4096}},
+        required: ['origin', 'sourceRef']},
+      expectedSha256: {type: 'string', pattern: '^[a-fA-F0-9]{64}$'},
+      expectedPolicySha256: {type: ['string', 'null']},
+      invocationReview: {type: 'object', additionalProperties: false,
+        description: 'Coordinator review of a deliberate native invocation under the existing user delegation. Verify the selected source permits this effect and personal actions remain with their owner. Pin both reviewed hashes.',
+        properties: {disposition: {enum: ['delegated-explicit', 'personal-action-required']},
+          sourceRef: {...string, maxLength: 4096}, basis: {...string, maxLength: 2048}},
+        required: ['disposition', 'sourceRef', 'basis']}}, required: ['name', 'path', ...requiredHashes]},
+  }, required: ['originalRequest', 'delegation', 'selection']};
+}
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
   description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. Read-only intake can return only source-current. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
@@ -157,30 +174,15 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     decision: {type: 'string', enum: ['allow', 'deny']}, sourceRef: string, reason: string,
     evidenceId: {type: 'string', pattern: '^[a-f0-9]{64}$'}, offset: {type: 'integer', minimum: 0},
     maxChars: {type: 'integer', minimum: 1, maximum: 16000},
-    skillRequest: {type: 'object', additionalProperties: false, properties: {
-      originalRequest: {...string, maxLength: 16384},
-      delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
-      selection: {type: 'object', additionalProperties: false, properties: {name: string, path: string,
-        firstSelection: {type: 'object', additionalProperties: false, properties: {
-          origin: {enum: capabilities.selectionOrigins}, sourceRef: {...string, maxLength: 4096}},
-          required: ['origin', 'sourceRef']},
-        expectedSha256: {type: 'string', pattern: '^[a-fA-F0-9]{64}$'},
-        expectedPolicySha256: {type: ['string', 'null']},
-        invocationReview: {type: 'object', additionalProperties: false,
-          description: 'Coordinator review of a deliberate native invocation under the existing user delegation. Verify the selected source permits this effect and personal actions remain with their owner. Pin both reviewed hashes.',
-          properties: {disposition: {enum: ['delegated-explicit', 'personal-action-required']},
-            sourceRef: {...string, maxLength: 4096}, basis: {...string, maxLength: 2048}},
-          required: ['disposition', 'sourceRef', 'basis']}}, required: ['name', 'path']},
-    }, required: ['originalRequest', 'delegation', 'selection']},
+    skillRequest: skillRequestSchema(),
   }, required: ['action', 'cwd']},
 });
 
 const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
-  description: 'Read enabled Skill metadata for the current root workspace with skillQuery. For an already reviewed workflow, supply skillRequest instead, with both reviewed hashes. This prepares a typed Skill item for an authorized native turn. The destination host controls loading.',
+  description: 'Supply cwd and exactly one of skillQuery or skillRequest. Use skillQuery to find enabled Skills. Use skillRequest with both reviewed hashes to prepare a typed Skill item for an authorized native turn. The destination host controls loading.',
   annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-  inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'],
-    properties: {cwd: string, skillQuery, skillRequest: TOOL.inputSchema.properties.skillRequest},
-    oneOf: [{required: ['skillQuery']}, {required: ['skillRequest']}]},
+  inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'], minProperties: 2, maxProperties: 2,
+    properties: {cwd: string, skillQuery, skillRequest: skillRequestSchema('expectedSha256', 'expectedPolicySha256')}},
 });
 
 function createNativeTaskExecution(options) {

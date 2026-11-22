@@ -2,6 +2,7 @@
 import json
 import base64
 import hashlib
+from copy import deepcopy
 import os
 from pathlib import Path
 import shutil
@@ -7337,25 +7338,31 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(rows[1]['result']['protocolVersion'], '2025-06-18')
         package_version = read_fixture_json(ROOT/'plugins/yiyuan-accord-codex/.codex-plugin/plugin.json')['version']
         self.assertEqual(rows[1]['result']['serverInfo']['version'], package_version)
-        self.assertFalse(rows[2]['result']['tools'][0]['annotations']['readOnlyHint'])
-        self.assertTrue(rows[2]['result']['tools'][0]['annotations']['destructiveHint'])
-        self.assertIn('contextAssessment', rows[2]['result']['tools'][0]['inputSchema']['properties'])
-        self.assertEqual([tool['name'] for tool in rows[2]['result']['tools'][:3]],
+        tools = rows[2]['result']['tools']
+        self.assertFalse(tools[0]['annotations']['readOnlyHint'])
+        self.assertTrue(tools[0]['annotations']['destructiveHint'])
+        self.assertIn('contextAssessment', tools[0]['inputSchema']['properties'])
+        self.assertEqual([tool['name'] for tool in tools[:3]],
                          ['inspect_task_state', 'read_task_input', 'manage_task_state'])
-        self.assertEqual(rows[2]['result']['tools'][3]['name'], 'coordinate_task_execution')
-        catalog = rows[2]['result']['tools'][4]
+        self.assertEqual(tools[3]['name'], 'coordinate_task_execution')
+        catalog = tools[4]
         self.assertEqual(catalog['name'], 'search_skill_catalog')
         self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
                                                  'idempotentHint': True, 'openWorldHint': False})
-        self.assertEqual(catalog['inputSchema']['required'], ['cwd'])
-        self.assertEqual(catalog['inputSchema']['oneOf'], [{'required': ['skillQuery']}, {'required': ['skillRequest']}])
-        self.assertFalse(rows[2]['result']['tools'][1]['annotations']['readOnlyHint'])
-        self.assertTrue(rows[2]['result']['tools'][1]['annotations']['destructiveHint'])
-        self.assertFalse(rows[2]['result']['tools'][2]['annotations']['readOnlyHint'])
-        self.assertTrue(rows[2]['result']['tools'][2]['annotations']['destructiveHint'])
-        self.assertEqual(rows[2]['result']['tools'][2]['inputSchema']['properties']['action']['enum'],
+        shared = tools[3]['inputSchema']['properties']
+        props = {key: deepcopy(shared[key]) for key in ('cwd', 'skillQuery', 'skillRequest')}
+        props['skillRequest']['properties']['selection']['required'].extend(['expectedSha256', 'expectedPolicySha256'])
+        self.assertEqual(catalog['inputSchema'], {
+            'type': 'object', 'required': ['cwd'], 'additionalProperties': False, 'minProperties': 2, 'maxProperties': 2,
+            'properties': props,
+        })
+        self.assertFalse(tools[1]['annotations']['readOnlyHint'])
+        self.assertTrue(tools[1]['annotations']['destructiveHint'])
+        self.assertFalse(tools[2]['annotations']['readOnlyHint'])
+        self.assertTrue(tools[2]['annotations']['destructiveHint'])
+        self.assertEqual(tools[2]['inputSchema']['properties']['action']['enum'],
                          ['bind', 'pause', 'retire', 'reconcile-input'])
-        manage_tool = rows[2]['result']['tools'][2]
+        manage_tool = tools[2]
         self.assertIn('For bind, explicitly provide result, inputs, outputs, nextAction and canContinue',
                       manage_tool['description'])
         for field in ('result', 'inputs', 'outputs', 'nextAction', 'canContinue'):
