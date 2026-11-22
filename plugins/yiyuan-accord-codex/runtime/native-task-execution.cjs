@@ -955,7 +955,7 @@ function createNativeTaskExecution(options) {
       ...(error.sourceObservation ? {sourceObservation: error.sourceObservation} : {}),
       ...(error.recorderCleanup?.state === 'close-unverified' ? {recorderCleanup:
         {state: 'close-unverified', code: safeCode({code: error.recorderCleanup.code})}} : {}),
-      ...(error.processState ? {process: Object.fromEntries(['pid', 'started', 'exitObserved', 'closeObserved', 'exitCode', 'signal', 'forced', 'terminationAttempt', 'queryPhase', 'terminationExitCode', 'terminationSignal', 'terminationError', 'terminationElapsedMs', 'primaryFallback', 'descendantVerification', 'processGroupId', 'processGroupState', 'groupSample'].filter(key => Object.hasOwn(error.processState, key)).map(key => [key, error.processState[key]]))} : {}),
+      ...(error.processState ? {process: Object.fromEntries(['pid', 'started', 'exitObserved', 'closeObserved', 'exitCode', 'signal', 'forced', 'terminationAttempt', 'queryPhase', 'terminationExitCode', 'terminationSignal', 'terminationError', 'terminationElapsedMs', 'terminationScope', 'primaryFallback', 'descendantVerification', 'processGroupId', 'processGroupState', 'groupSample'].filter(key => Object.hasOwn(error.processState, key)).map(key => [key, error.processState[key]]))} : {}),
       claimLimit: 'No new authority or success is implied. Inspect the exact existing operation before retrying an uncertain effect.'}}; }
   }
   async function close() {

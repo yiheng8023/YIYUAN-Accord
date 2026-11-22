@@ -152,10 +152,10 @@ function linuxCatalogOwner(cleanupMs, executable, args) {
   let closing = false;
   const native = spawn(executable, args, {stdio: 'inherit', shell: false});
   report({kind: 'native-start', pid: native.pid || null});
-  let nativeExited = false;
+  let nativeExit = null;
   native.once('error', () => report({kind: 'native-error'}));
   native.once('exit', (code, signal) => {
-    nativeExited = true;
+    nativeExit = {code, signal};
     report({kind: 'native-exit', code, signal});
   });
   async function settle(until) {
@@ -164,7 +164,7 @@ function linuxCatalogOwner(cleanupMs, executable, args) {
       const group = linuxGroupMembers(until);
       if (!group) break;
       last = group;
-      if (!group.live && !group.zombies && (nativeExited || !native.pid)) return group;
+      if (!group.live && !group.zombies && (nativeExit || !native.pid)) return group;
       await delay(Math.min(20, Math.max(1, until - performance.now())));
     }
     return last;
@@ -173,7 +173,7 @@ function linuxCatalogOwner(cleanupMs, executable, args) {
     const started = performance.now();
     const group = linuxGroupMembers(started + Math.max(cleanupMs / 4, 25));
     if (!group?.live) return;
-    await report({kind: 'group-stop', signal});
+    await report({kind: 'group-stop', signal, nativeExitedCleanly: nativeExit?.code === 0 && nativeExit.signal === null});
     try { process.kill(-process.pid, signal); }
     catch (error) { await report({kind: 'group-stop-error', code: error.code}); }
   }
@@ -188,7 +188,7 @@ function linuxCatalogOwner(cleanupMs, executable, args) {
     }
     if (group?.live) await stopOwned('SIGKILL');
     await report({kind: 'group-last-sample', live: group?.live ?? null, zombies: group?.zombies ?? null});
-    if (!nativeExited) native.unref();
+    if (!nativeExit) native.unref();
     if (process.connected) process.disconnect();
   }
   // The recovery SIGTERM targets this group, including its retained owner.
@@ -277,14 +277,17 @@ async function inventory(options, selection = null) {
   let exited = false, closeObserved = false, exitCode = null, signal = null, spawnError = false, stderrBytes = 0;
   let forced = false, terminationAttempt = null, terminationExitCode = null, terminationSignal = null,
     terminationError = null, terminationElapsedMs = null, processGroupState = null, groupSample = null,
-    groupStopObservedAt = null;
+    groupStopObservedAt = null, groupStopFollowedNativeExit = false;
   if (linux) child.on('message', message => {
     if (message.kind === 'native-start') { ownedPid = message.pid; ownerVerified = true; }
     if (message.kind === 'native-error') spawnError = true;
     if (message.kind === 'native-exit') { exited = true; exitCode = message.code; signal = message.signal; }
     if (message.kind === 'group-last-sample') groupSample = {live: message.live, zombies: message.zombies};
     if (message.kind === 'group-stop') {
-      groupStopObservedAt ??= performance.now();
+      if (groupStopObservedAt === null) {
+        groupStopObservedAt = performance.now();
+        groupStopFollowedNativeExit = message.nativeExitedCleanly === true;
+      }
       forced = true;
       terminationAttempt = 'owned-process-group';
       terminationSignal = message.signal;
@@ -428,17 +431,23 @@ async function inventory(options, selection = null) {
     queryPhase, terminationExitCode, terminationSignal, terminationError, terminationElapsedMs,
     descendantVerification: exited && !closeObserved ? 'unknown-launcher-exited-with-open-pipes' :
       linux && processGroupState === 'absent' ? 'owned-process-group-absent' : 'not-independently-observed',
-    ...(linux ? {processGroupId: ownerPid, processGroupState, groupSample} : {})};
+    ...(linux ? {processGroupId: ownerPid, processGroupState, groupSample,
+      ...(groupStopFollowedNativeExit ? {terminationScope: 'after-native-exit'} : {})} : {})};
+  // Keep a completed local response when only the verified post-query tail
+  // required a signal. Any unfinished query or unresolved group still fails.
+  const closedPostQueryTail = groupStopFollowedNativeExit && !terminationError && queryPhase === 'complete' &&
+    exited && exitCode === 0 && signal === null && closeObserved && processGroupState === 'absent';
   if (ownedPid !== null && !exited || !closeObserved || linux && ownerPid !== null && processGroupState !== 'absent') {
     // Do not keep this CLI alive for an unobserved child. Preserve its exact PID
     // for the caller's recovery; do not claim that a kill request proved exit.
     child.stdout.destroy(); child.stderr.destroy(); child.stdin.destroy(); child.unref();
     pendingFailure = {code: 'CLEANUP_UNVERIFIED', message: 'owned metadata process or group closure was not observed; reconcile the returned process information'};
-  } else if (!pendingFailure && (spawnError || forced || exitCode !== 0)) {
+  } else if (!pendingFailure && (spawnError || (forced && !closedPostQueryTail) || exitCode !== 0)) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'metadata process did not close normally; inventory is not admitted'};
   }
   if (pendingFailure) { const error = new Error(pendingFailure.message); error.code = pendingFailure.code; error.processState = processState; throw error; }
-  if (!snapshot.loadErrorCount && !catalogCoverage.recheckFailed) {
+  if (closedPostQueryTail) catalogCoverage.backgroundCompletion = 'unconfirmed-after-owned-group-stop';
+  if (!snapshot.loadErrorCount && !catalogCoverage.recheckFailed && !closedPostQueryTail) {
     const latest = recentNamespaces.get(catalogKey);
     const observation = latest && latest.observedAt > snapshotObservedAt ? latest :
       {namespaces: snapshot.namespaces, observedAt: snapshotObservedAt};
@@ -465,6 +474,10 @@ async function inventory(options, selection = null) {
   else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
   else if (!projection.skills.length) coverage = projection.enabledSkillCount ?
     'If it could change the work, try one lookup with related catalog terms or another language.' : 'No enabled Skills in this native list.';
+  if (closedPostQueryTail) {
+    const background = 'Background discovery completion is unconfirmed. The local snapshot was observed before the owned background processes were stopped.';
+    coverage = coverage ? coverage + ' ' + background : background;
+  }
   const nextStep = 'Deliver with host tools when sufficient. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
   result.nextStep = coverage ? coverage + ' ' + nextStep : nextStep;
   return boundResult(result);
@@ -626,7 +639,8 @@ async function prepare(raw, options) {
       'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
       JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
     const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
-    const cliAvailable = uniqueName && !current.catalogCoverage.priorNamespacesMissing && !current.catalogCoverage.recheckFailed;
+    const coverage = current.catalogCoverage;
+    const cliAvailable = uniqueName && !coverage.priorNamespacesMissing && !coverage.recheckFailed && !coverage.backgroundCompletion;
     return {schema: 'yiyuan-accord-prepared-skill-input/v1', status: 'prepared-not-authorized-or-executed',
       cwd: current.cwd, origin, source, nativeInput: [{type: 'text', text: instruction}, {type: 'skill', name: chosen.name, path: chosen.path}],
       cli: {available: cliAvailable, reason: !uniqueName ? 'ambiguous-enabled-name' :

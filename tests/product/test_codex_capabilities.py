@@ -131,6 +131,10 @@ const lateSkills=LATE; let reads=0, added=false;
 const began=performance.now();
 const coldPeer = mode==='cold-peer' && fs.existsSync(log);
 if(mode==='hang'||mode==='tree'||mode==='quiet-hang')setInterval(()=>{},1000);
+if(mode==='group-exit-on-signal'){
+ setInterval(()=>{},1000);
+ process.on('SIGTERM',()=>process.exit(0));
+}
 if(mode==='tree'||mode==='owner-exited'){
  const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{
   stdio:mode==='owner-exited'?['ignore',process.stdout,process.stderr]:'ignore',windowsHide:true,detached:mode==='owner-exited'});
@@ -165,9 +169,9 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
             .replace('LATE_MS', str(late_ms)).replace('LATE', json.dumps(late_skills)), encoding='utf-8')
         return fixture
 
-    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, query=None):
+    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, cleanup_ms=5000, query=None):
         command = [shutil.which('node'), str(MODULE), op, '--cwd', str(self.root),
-                   '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', '5000']
+                   '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', str(cleanup_ms)]
         if query is not None:
             for phrase in query if isinstance(query, list) else [query]:
                 command.extend(['--skill-query', phrase])
@@ -809,6 +813,41 @@ setTimeout(()=>process.exit(2),5000).unref();
         self.assertEqual(result['process']['processGroupState'], 'absent', result)
         self.assertFalse(result['process']['forced'], result)
 
+    def test_completed_linux_query_retains_snapshot_after_owned_tail_cleanup(self):
+        fixture = self.fixture(mode='group-tail-stuck', load_error=False)
+        code, result = self.call('inventory', fixture=fixture, query='sample', cleanup_ms=700)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['skills'][0]['name'], 'sample')
+        self.assertIn('Background discovery completion is unconfirmed.', result['nextStep'])
+        self.assertEqual(result['catalogCoverage']['backgroundCompletion'], 'unconfirmed-after-owned-group-stop')
+        process = result['process']
+        self.assertTrue(process['exitObserved'] and process['closeObserved'] and process['forced'], result)
+        self.assertEqual(process['exitCode'], 0, result)
+        self.assertEqual(process['terminationScope'], 'after-native-exit', result)
+        self.assertEqual(process['processGroupState'], 'absent', result)
+        grandchild = int(Path(str(self.log) + '.grandchild').read_text())
+        self.assertFalse(Path(f'/proc/{grandchild}').exists(), result)
+
+        request = self.request()
+        request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
+        code, prepared = self.call('prepare', request, fixture=fixture, cleanup_ms=700)
+        self.assertEqual(code, 0, prepared)
+        self.assertEqual(prepared['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
+        self.assertEqual(prepared['source']['sha256'], request['selection']['expectedSha256'])
+        self.assertFalse(prepared['cli']['available'], prepared)
+
+    def test_completed_response_is_held_when_native_peer_exits_zero_only_after_signal(self):
+        code, result = self.call('inventory', fixture=self.fixture(mode='group-exit-on-signal'), cleanup_ms=700)
+        self.assertEqual(code, 1, result)
+        self.assertNotIn('skills', result)
+        self.assertEqual(result['error']['code'], 'NATIVE_QUERY_FAILED', result)
+        process = result['process']
+        self.assertEqual(process['exitCode'], 0, result)
+        self.assertEqual(process['queryPhase'], 'complete', result)
+        self.assertTrue(process['forced'], result)
+        self.assertEqual(process['processGroupState'], 'absent', result)
+        self.assertNotIn('terminationScope', process)
+
     def test_linux_no_pipe_grandchild_zombie_keeps_group_cleanup_unverified(self):
         import ctypes
         import select
@@ -960,7 +999,10 @@ if sys.platform == 'linux':
     # observed retained group and no-pipe negative case under a live owner.
     delattr(CodexCapabilitiesTests, 'test_uncompleted_stop_retains_unknown_and_safe_helper_diagnostics')
 else:
-    delattr(CodexCapabilitiesTests, 'test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit')
+    for name in ('test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit',
+                 'test_completed_linux_query_retains_snapshot_after_owned_tail_cleanup',
+                 'test_completed_response_is_held_when_native_peer_exits_zero_only_after_signal'):
+        delattr(CodexCapabilitiesTests, name)
 if sys.platform != 'linux' or not hasattr(os, 'pidfd_open'):
     delattr(CodexCapabilitiesTests, 'test_linux_no_pipe_grandchild_zombie_keeps_group_cleanup_unverified')
 
