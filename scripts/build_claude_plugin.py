@@ -42,12 +42,12 @@ foundation within the host's instruction hierarchy and the user's authority."""
 
 SESSION_NOTES = {
     "startup": "",
-    "resume": "Accord resume entry: reconcile the current user instruction, pauses, ownership and observed effects before continuing.",
-    "clear": "Accord clear entry: recover any unfinished work only from explicitly retained, applicable evidence.",
-    "compact": "Accord compact entry: check which task facts survived and recover missing evidence before acting on it.",
-    "fork": "Accord fork entry: copied history carries context. Establish this task’s authority and writer before acting.",
+    "resume": "On resume, recheck the current request, pauses, ownership and observed effects.",
+    "clear": "After a clear, recover open work from retained evidence that still applies.",
+    "compact": "After compaction, check what survived and recover missing evidence before acting.",
+    "fork": "On fork, use copied history for context. Confirm this task's authority and writer.",
 }
-SUBAGENT_NOTE = "Accord subagent entry: apply these duties within the delegated scope. Reconcile your own inputs and leave the parent task state to its owner."
+SUBAGENT_NOTE = "Work within the delegated scope. Reconcile your inputs. The parent owns its task state."
 
 NATIVE_CAPABILITIES = """# Claude Code capabilities
 
@@ -109,10 +109,10 @@ def split_guidance(data, heading):
 def compile_entry_hook(template, skill, sections):
     """Bind the short Claude context to the full Skill before exposing the package."""
     context = "\n\n".join((
-        "Accord task entry. For material needs, consult the installed yiyuan-accord:deliver-demand-driven-outcome Skill. Reuse equivalent meta-guidance already present.",
+        "Use yiyuan-accord:deliver-demand-driven-outcome when needed. Reuse loaded meta-guidance.",
         sections["scope"],
         sections["action"],
-        "Retain the goal, authority, pauses, verified results and unfinished work. Check actual effects and writer ownership before retry, recovery or handoff.",
+        "Keep goals, authority, pauses, verified results and open work. Verify effects and the writer before retry, recovery or handoff.",
         sections["verification"],
     ))
     # Keep every variant within the project's budget for the local Desktop entry.
@@ -188,7 +188,7 @@ def build(output):
         raise ValueError("Expected a current Accord version")
     manifest = {key: metadata[key] for key in
                 ("description", "author", "homepage", "repository", "license", "keywords")}
-    manifest.update(name=PACKAGE, version=f"{version}-claude-dev.4", skills="./skills/")
+    manifest.update(name=PACKAGE, version=f"{version}-claude-dev.5", skills="./skills/")
     hook_command = 'node "${CLAUDE_PLUGIN_ROOT}/runtime/accord-hook.cjs"'
     command = {"type": "command", "command": hook_command, "timeout": 3}
     hooks = {
