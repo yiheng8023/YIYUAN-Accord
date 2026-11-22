@@ -89,6 +89,113 @@ function milliseconds(value, fallback, maximum) {
   if (!Number.isSafeInteger(n) || n < 50 || n > maximum) fail('INVALID_INPUT', 'deadline is outside the supported bounds');
   return n;
 }
+const LINUX_GROUP_OWNER = '--owned-linux-catalog';
+
+function linuxStat(pid) {
+  const line = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  const end = line.lastIndexOf(') ');
+  const [state, , group, session] = line.slice(end + 2).split(' ', 5);
+  if (end < 0 || !state || !/^\d+$/.test(group) || !/^\d+$/.test(session)) throw new Error('invalid-stat');
+  return {state, group: Number(group), session: Number(session)};
+}
+
+function linuxGroupAnchored() {
+  try {
+    const owner = linuxStat('self');
+    return owner.group === process.pid && owner.session === process.pid;
+  } catch (_) { return false; }
+}
+
+function linuxGroupMembers(deadline) {
+  if (!linuxGroupAnchored()) return null;
+  try {
+    let live = 0, zombies = 0;
+    const pids = fs.readdirSync('/proc');
+    for (const pid of pids) {
+      if (performance.now() >= deadline) return null;
+      if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+      try {
+        const row = linuxStat(pid);
+        if (row.group !== process.pid || row.session !== process.pid) continue;
+        if (row.state === 'Z' || row.state === 'X') zombies++;
+        else live++;
+      } catch (error) {
+        if (!['ENOENT', 'ESRCH'].includes(error.code)) return null;
+      }
+    }
+    return {live, zombies};
+  } catch (_) { return null; }
+}
+
+function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+async function waitLinuxGroup(pid, deadline) {
+  for (;;) {
+    try { process.kill(-pid, 0); }
+    catch (error) { return error.code === 'ESRCH' ? 'absent' : 'unobservable'; }
+    if (performance.now() >= deadline) return 'present';
+    await delay(Math.min(25, Math.max(1, deadline - performance.now())));
+  }
+}
+
+function linuxCatalogOwner(cleanupMs, executable, args) {
+  // Keep this setsid leader alive through the recovery signals. The observer
+  // never sends a signal using a numeric PGID after the owner has exited.
+  const report = message => new Promise(resolve => {
+    if (!process.connected) return resolve();
+    try { process.send(message, () => resolve()); } catch (_) { resolve(); }
+  });
+  if (!linuxGroupAnchored()) {
+    process.disconnect();
+    return;
+  }
+  let closing = false;
+  const native = spawn(executable, args, {stdio: 'inherit', shell: false});
+  report({kind: 'native-start', pid: native.pid || null});
+  let nativeExited = false;
+  native.once('error', () => report({kind: 'native-error'}));
+  native.once('exit', (code, signal) => {
+    nativeExited = true;
+    report({kind: 'native-exit', code, signal});
+  });
+  async function settle(until) {
+    let last = null;
+    while (performance.now() < until) {
+      const group = linuxGroupMembers(until);
+      if (!group) break;
+      last = group;
+      if (!group.live && !group.zombies && (nativeExited || !native.pid)) return group;
+      await delay(Math.min(20, Math.max(1, until - performance.now())));
+    }
+    return last;
+  }
+  async function stopOwned(signal) {
+    const started = performance.now();
+    const group = linuxGroupMembers(started + Math.max(cleanupMs / 4, 25));
+    if (!group?.live) return;
+    await report({kind: 'group-stop', signal});
+    try { process.kill(-process.pid, signal); }
+    catch (error) { await report({kind: 'group-stop-error', code: error.code}); }
+  }
+  async function release() {
+    if (closing) return;
+    closing = true;
+    const started = performance.now();
+    let group = await settle(started + cleanupMs);
+    if (group?.live) {
+      await stopOwned('SIGTERM');
+      group = await settle(started + 1.5 * cleanupMs);
+    }
+    if (group?.live) await stopOwned('SIGKILL');
+    await report({kind: 'group-last-sample', live: group?.live ?? null, zombies: group?.zombies ?? null});
+    if (!nativeExited) native.unref();
+    if (process.connected) process.disconnect();
+  }
+  // The recovery SIGTERM targets this group, including its retained owner.
+  process.on('SIGTERM', () => { void release(); });
+  process.once('disconnect', () => { void release(); });
+  process.on('message', message => { if (message === 'release') void release(); });
+}
 function safeProjection(raw, cwd, phrases) {
   if (!Array.isArray(raw?.data)) fail('NATIVE_QUERY_FAILED', 'native skills result has no data array');
   const rows = raw.data.filter(row => samePath(row?.cwd, cwd));
@@ -154,20 +261,44 @@ async function inventory(options, selection = null) {
     process.platform === 'win32' ? cwd.toLowerCase() : cwd]);
   const prior = recentNamespaces.get(catalogKey);
   const knownNamespaces = prior?.namespaces || new Set();
-  const child = spawn(launch.executable, [...launch.prefix, 'app-server', '--stdio'], {
-    cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', shell: false,
+  const linux = process.platform === 'linux';
+  const nativeArgs = [...launch.prefix, 'app-server', '--stdio'];
+  const child = spawn(linux ? process.execPath : launch.executable, linux
+    ? [__filename, LINUX_GROUP_OWNER, String(cleanupMs), launch.executable, ...nativeArgs] : nativeArgs, {
+    cwd, stdio: linux ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'],
+    windowsHide: true, detached: process.platform !== 'win32', shell: false,
   });
-  const ownedPid = child.pid || null;
+  const ownerPid = child.pid || null;
+  let ownedPid = linux ? null : ownerPid, ownerExited = false, ownerVerified = false;
   // Own stream errors even after the borrowed connection detaches during close.
   child.stdin.on('error', () => {});
   child.stdout.on('error', () => {});
   child.stderr.on('error', () => {});
   let exited = false, closeObserved = false, exitCode = null, signal = null, spawnError = false, stderrBytes = 0;
+  let forced = false, terminationAttempt = null, terminationExitCode = null, terminationSignal = null,
+    terminationError = null, terminationElapsedMs = null, processGroupState = null, groupSample = null,
+    groupStopObservedAt = null;
+  if (linux) child.on('message', message => {
+    if (message.kind === 'native-start') { ownedPid = message.pid; ownerVerified = true; }
+    if (message.kind === 'native-error') spawnError = true;
+    if (message.kind === 'native-exit') { exited = true; exitCode = message.code; signal = message.signal; }
+    if (message.kind === 'group-last-sample') groupSample = {live: message.live, zombies: message.zombies};
+    if (message.kind === 'group-stop') {
+      groupStopObservedAt ??= performance.now();
+      forced = true;
+      terminationAttempt = 'owned-process-group';
+      terminationSignal = message.signal;
+    }
+    if (message.kind === 'group-stop-error') terminationError = message.code || null;
+  });
   // Last attempted stage, not evidence that the peer received the request.
   let connection, pendingFailure, queryPhase = 'initialize';
   const closed = new Promise(resolve => {
     child.once('error', () => { spawnError = true; });
-    child.once('exit', (code, reason) => { exited = true; exitCode = code; signal = reason; });
+    child.once('exit', (code, reason) => {
+      ownerExited = true;
+      if (!linux) { exited = true; exitCode = code; signal = reason; }
+    });
     child.once('close', () => { closeObserved = true; resolve(); });
   });
   child.stderr.on('data', data => { stderrBytes += data.length; if (stderrBytes > MAX_SOURCE) connection?.close(); });
@@ -209,28 +340,46 @@ async function inventory(options, selection = null) {
       return !snapshot.loadErrorCount && (initialStartupCheck || missing.requestedSourceUnconfirmed ||
         missing.requestedExactUnconfirmed.length > 0 || missing.priorNamespacesMissing > 0);
     };
-    let reads = 1, recheckFailed = false;
+    let reads = 1, latePreparationReads = 0, recheckFailed = false;
+    async function recheck(forceReload) {
+      queryPhase = 'skills-list-recheck';
+      try { snapshot = await read(forceReload); }
+      catch (_) { recheckFailed = true; return; }
+      snapshotObservedAt = performance.now();
+      reads++;
+    }
     for (const [attempt, waitMs] of CATALOG_RECHECK_DELAYS.entries()) {
       if (!needsRecheck() || performance.now() + waitMs + 100 >= deadline) break;
-      await new Promise(resolve => setTimeout(resolve, waitMs));
-      queryPhase = 'skills-list-recheck';
+      await delay(waitMs);
       const previous = snapshot;
       // The host invalidates discovery caches when installed plugins change.
       // Let these reads reuse its caches; if the gap persists, allow one final
       // fresh scan when the preserved query budget can accommodate it.
       const reload = attempt === CATALOG_RECHECK_DELAYS.length - 1 && performance.now() + reloadBudget < deadline;
-      try { snapshot = await read(reload); }
-      catch (_) { recheckFailed = true; break; }
-      snapshotObservedAt = performance.now();
-      reads++;
+      await recheck(reload);
+      if (recheckFailed) break;
       if (initialStartupCheck && snapshot.namespaces.size > initialNamespaces &&
           snapshot.nativeNames.size === previous.nativeNames.size &&
           [...snapshot.nativeNames].every(name => previous.nativeNames.has(name))) {
         initialStartupCheck = false;
       }
     }
+    // A reviewed exact path can be missing even after the normal lookup window.
+    // Keep at most two late reads in its existing deadline, without admitting
+    // the path until the native list and the subsequent source hash agree.
+    if (selection?.expectedSha256) {
+      for (const finalRead of [false, true]) {
+        if (recheckFailed || snapshot.loadErrorCount || !selectionMissing()) break;
+        const available = deadline - performance.now() - Math.max(300, reloadBudget);
+        if (available < 300) break;
+        await delay(finalRead ? available : Math.min(1000, available / 2));
+        if (performance.now() >= deadline - Math.max(100, reloadBudget - 100)) break;
+        latePreparationReads++;
+        await recheck(finalRead);
+      }
+    }
     catalogCoverage = {state: 'native-snapshot', reads, ...gap(), firstGeneralLookup,
-      ...(recheckFailed ? {recheckFailed} : {})};
+      ...(recheckFailed ? {recheckFailed} : {}), ...(latePreparationReads ? {latePreparationReads} : {})};
     if (!recheckFailed) queryPhase = 'complete';
   } catch (_) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'native metadata query failed; no model turn was requested'};
@@ -241,9 +390,15 @@ async function inventory(options, selection = null) {
     child.stdout.resume();
     child.stdin.end();
   }
-  let forced = false, terminationAttempt = null, terminationExitCode = null, terminationSignal = null,
-    terminationError = null, terminationElapsedMs = null;
-  if (!await waitExit(cleanupMs)) {
+  if (linux && ownerPid !== null) {
+    const recoveryDeadline = performance.now() + 2 * cleanupMs;
+    if (child.connected) child.send('release', () => {});
+    await waitExit(Math.max(1, recoveryDeadline - performance.now()));
+    processGroupState = !ownerVerified ? 'unobservable' :
+      ownerExited ? await waitLinuxGroup(ownerPid, recoveryDeadline) : 'owner-not-exited';
+    if (groupStopObservedAt !== null) terminationElapsedMs = Math.max(0, Math.round(performance.now() - groupStopObservedAt));
+    if (child.connected) child.disconnect();
+  } else if (!await waitExit(cleanupMs)) {
     if (!exited && ownedPid !== null && child.pid === ownedPid && child.exitCode === null && child.signalCode === null) {
       forced = true;
       const terminationStarted = performance.now();
@@ -271,12 +426,14 @@ async function inventory(options, selection = null) {
   const processState = {pid: ownedPid, started: ownedPid !== null, stdinClosed: child.stdin.writableEnded,
     exitObserved: exited, closeObserved, exitCode, signal, forced, terminationAttempt, stderrBytes,
     queryPhase, terminationExitCode, terminationSignal, terminationError, terminationElapsedMs,
-    descendantVerification: exited && !closeObserved ? 'unknown-launcher-exited-with-open-pipes' : 'not-independently-observed'};
-  if (ownedPid !== null && !exited || !closeObserved) {
+    descendantVerification: exited && !closeObserved ? 'unknown-launcher-exited-with-open-pipes' :
+      linux && processGroupState === 'absent' ? 'owned-process-group-absent' : 'not-independently-observed',
+    ...(linux ? {processGroupId: ownerPid, processGroupState, groupSample} : {})};
+  if (ownedPid !== null && !exited || !closeObserved || linux && ownerPid !== null && processGroupState !== 'absent') {
     // Do not keep this CLI alive for an unobserved child. Preserve its exact PID
     // for the caller's recovery; do not claim that a kill request proved exit.
     child.stdout.destroy(); child.stderr.destroy(); child.stdin.destroy(); child.unref();
-    pendingFailure = {code: 'CLEANUP_UNVERIFIED', message: 'owned metadata process exit was not observed; reconcile the returned pid'};
+    pendingFailure = {code: 'CLEANUP_UNVERIFIED', message: 'owned metadata process or group closure was not observed; reconcile the returned process information'};
   } else if (!pendingFailure && (spawnError || forced || exitCode !== 0)) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'metadata process did not close normally; inventory is not admitted'};
   }
@@ -301,14 +458,15 @@ async function inventory(options, selection = null) {
       authorizedDelegation: 'For an authorized delegation, include a native skill item (reviewed name and path) with the task in spawn_agent.items when offered, or send_input.items for a new turn after the recipient finishes. Verify source delivery; an accepted message to a running agent can lose the Skill item.',
       unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
     };
-  } else {
-    let coverage = 'No enabled Skills in this native list.';
-    if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
-    else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. A native recheck failed, so this is the previous observed snapshot.';
-    else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
-    else if (projection.enabledSkillCount) coverage = 'If it could change the work, try one lookup with related catalog terms or another language.';
-    result.nextStep = coverage + ' Deliver with host tools when sufficient. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
   }
+  let coverage;
+  if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
+  else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. A native recheck failed, so this is the previous observed snapshot.';
+  else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
+  else if (!projection.skills.length) coverage = projection.enabledSkillCount ?
+    'If it could change the work, try one lookup with related catalog terms or another language.' : 'No enabled Skills in this native list.';
+  const nextStep = 'Deliver with host tools when sufficient. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
+  result.nextStep = coverage ? coverage + ' ' + nextStep : nextStep;
   return boundResult(result);
 }
 function requestInput(raw) {
@@ -511,7 +669,9 @@ async function main(args) {
   }
   return op === 'inventory' ? inventory(options) : prepare(await readStdin(milliseconds(options.deadlineMs, 10000, 60000)), options);
 }
-if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
+if (require.main === module && process.platform === 'linux' && process.send && process.argv[2] === LINUX_GROUP_OWNER) {
+  linuxCatalogOwner(milliseconds(process.argv[3], 5000, 10000), process.argv[4], process.argv.slice(5));
+} else if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
   process.stdout.write(JSON.stringify({status: 'failed', error: {code: typeof error.code === 'string' ? error.code : 'CAPABILITY_ERROR',
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;

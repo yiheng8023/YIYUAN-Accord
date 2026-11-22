@@ -113,7 +113,7 @@ class CodexCapabilitiesTests(unittest.TestCase):
         self.policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
         self.log = self.root / 'methods.jsonl'
 
-    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True, late_skills=()):
+    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True, late_skills=(), late_ms=0):
         rows = [{'name': 'sample', 'path': str(self.skill), 'enabled': enabled, 'scope': 'user',
                  'description': 'sensitive-unused-description'}]
         if duplicate:
@@ -127,13 +127,22 @@ class CodexCapabilitiesTests(unittest.TestCase):
 const fs=require('node:fs');
 const rl=require('node:readline').createInterface({input:process.stdin});
 const rows=RESULT; const mode=MODE; const log=LOG;
-const lateSkills=LATE; let reads=0;
+const lateSkills=LATE; let reads=0, added=false;
+const began=performance.now();
 const coldPeer = mode==='cold-peer' && fs.existsSync(log);
 if(mode==='hang'||mode==='tree'||mode==='quiet-hang')setInterval(()=>{},1000);
 if(mode==='tree'||mode==='owner-exited'){
  const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{
   stdio:mode==='owner-exited'?['ignore',process.stdout,process.stderr]:'ignore',windowsHide:true,detached:mode==='owner-exited'});
  fs.writeFileSync(log+'.child',String(child.pid));
+}
+if(mode.startsWith('group-tail-')){
+ const lifetime=mode==='group-tail-natural'?250:15000;
+ const worker="setTimeout(()=>{},"+lifetime+")";
+ const nest="const fs=require('node:fs');const {spawn}=require('node:child_process');"+
+   "const worker=spawn(process.execPath,['-e',"+JSON.stringify(worker)+"],{stdio:'ignore'});"+
+   "fs.writeFileSync("+JSON.stringify(log+'.grandchild')+",String(worker.pid));worker.unref();";
+ require('node:child_process').spawn(process.execPath,['-e',nest],{stdio:'ignore'});
 }
 rl.on('close',()=>{if(mode==='owner-exited')process.exit(0);});
 rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringify(m.method)+'\\n');
@@ -142,7 +151,8 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
  if(m.method==='skills/list'){
   reads++;
   if(mode==='recheck-timeout'&& reads>1)return;
-  if (reads === (mode==='cold-list' || coldPeer ? 2 : 1)) rows.data[0].skills.push(...lateSkills);
+  const ready = mode==='timed-late' ? performance.now()-began >= LATE_MS : reads === (mode==='cold-list' || coldPeer ? 2 : 1);
+  if (!added && ready) { rows.data[0].skills.push(...lateSkills); added=true; }
   if(mode==='hang'||mode==='tree')return;
   if(mode==='rpc-error'){process.stdout.write(JSON.stringify({id:m.id,error:{code:-32001,message:'secret-rpc-error'}})+'\\n');return;}
   if(mode==='invalid'){process.stdout.write('{invalid}\\n');return;}
@@ -152,7 +162,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
  }
 });
 '''.replace('RESULT', json.dumps(result)).replace('MODE', json.dumps(mode)).replace('LOG', json.dumps(str(self.log)))
-            .replace('LATE', json.dumps(late_skills)), encoding='utf-8')
+            .replace('LATE_MS', str(late_ms)).replace('LATE', json.dumps(late_skills)), encoding='utf-8')
         return fixture
 
     def call(self, op, request=None, *, fixture=None, timeout_ms=1800, query=None):
@@ -222,6 +232,10 @@ catch (error) { console.log(error.code); }"""
         self.assertTrue(result['process']['exitObserved'])
         self.assertFalse(result['process']['forced'])
         self.assertEqual(result['process']['exitCode'], 0)
+        if sys.platform == 'linux':
+            self.assertEqual(result['process']['processGroupState'], 'absent')
+            self.assertEqual(result['process']['groupSample'], {'live': 0, 'zombies': 0})
+            self.assertNotEqual(result['process']['processGroupId'], result['process']['pid'])
 
     def test_task_words_recover_a_matching_native_description_without_loading_a_skill(self):
         description = 'Write documents for agents. Use when editing a Skill or AGENTS.md.'
@@ -231,6 +245,8 @@ catch (error) { console.log(error.code); }"""
         code, result = self.call('inventory', fixture=fixture, query='  EDITING   agents ')
         self.assertEqual(code, 0, result)
         self.assertEqual([(row['name'], row['description']) for row in result['skills']], [('opaque', description)])
+        for condition in ('remaining gap', 'host marketplace search', 'public terms only', 'installation or trust'):
+            self.assertIn(condition, result.get('nextStep', ''), 'One matching description cannot establish task fit.')
         self.assertEqual(result['totalMatches'], 1)
         self.assertNotIn('sensitive-unused-description', json.dumps(result))
         self.assertTrue(result['process']['exitObserved'])
@@ -340,6 +356,24 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         self.assertEqual((result['cli']['available'], result['cli']['reason']), (False, 'ambiguous-enabled-name'))
         self.assertEqual(result['catalogCoverage']['reads'], 2)
         self.assertFalse(result['catalogCoverage']['requestedSourceUnconfirmed'])
+
+    def test_only_hash_bound_selected_sources_use_the_late_preparation_window(self):
+        selected = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill)}
+        request = self.request()
+        request['selection']['name'] = selected['name']
+        fixture = self.fixture(mode='timed-late', load_error=False, late_skills=[selected], late_ms=1400)
+        code, value = self.call('prepare', request, fixture=fixture, timeout_ms=2500)
+        self.assertEqual((code, value['error']['code']), (1, 'SKILL_CATALOG_UNCONFIRMED'), value)
+        request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
+        code, value = self.call('prepare', request, fixture=fixture, timeout_ms=2500)
+        self.assertEqual(code, 0, value)
+        self.assertEqual(value['catalogCoverage']['latePreparationReads'], 1)
+        self.assertEqual(value['nativeInput'][1]['path'], selected['path'])
+        fixture = self.fixture(load_error=False, extra_skills=[selected])
+        code, value = self.call('prepare', request, fixture=fixture)
+        self.assertEqual(code, 0, value)
+        self.assertEqual(value['catalogCoverage']['reads'], 1)
+        self.assertNotIn('latePreparationReads', value['catalogCoverage'])
 
     def test_recheck_timeout_preserves_the_prior_valid_native_snapshot_with_a_gap(self):
         fixture = self.fixture(mode='recheck-timeout', load_error=False)
@@ -767,6 +801,54 @@ setTimeout(()=>process.exit(2),5000).unref();
         self.assertEqual(self.last_fixture_resources['activeProcesses'], 0,
                          (result, self.last_fixture_resources))
 
+    def test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit(self):
+        fixture = self.fixture(mode='group-tail-natural')
+        code, result = self.call('inventory', fixture=fixture)
+        self.assertEqual(code, 0, result)
+        self.assertTrue(Path(str(self.log) + '.grandchild').is_file())
+        self.assertEqual(result['process']['processGroupState'], 'absent', result)
+        self.assertFalse(result['process']['forced'], result)
+
+    def test_linux_no_pipe_grandchild_zombie_keeps_group_cleanup_unverified(self):
+        import ctypes
+        import select
+        import signal
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+        original = ctypes.c_int()
+        self.assertEqual(prctl(37, ctypes.byref(original), 0, 0, 0), 0)  # PR_GET_CHILD_SUBREAPER
+        self.assertEqual(prctl(36, 1, 0, 0, 0), 0)  # Adopt, but do not reap until observation.
+        pid = None
+        pidfd = None
+        try:
+            fixture = self.fixture(mode='group-tail-stuck')
+            command = [shutil.which('node'), str(MODULE), 'inventory', '--cwd', str(self.root),
+                       '--codex', str(fixture), '--cleanup-ms', '700']
+            completed = owned_run(command, text=True, encoding='utf-8', timeout=12)
+            pid = int(Path(str(self.log) + '.grandchild').read_text())
+            pidfd = os.pidfd_open(pid)
+            poller = select.poll()
+            poller.register(pidfd, select.POLLIN)
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            value = json.loads(completed.stdout)
+            self.assertEqual(value['error']['code'], 'CLEANUP_UNVERIFIED', value)
+            self.assertNotIn('skills', value)
+            process = value['process']
+            self.assertTrue(process['exitObserved'] and process['closeObserved'], value)
+            self.assertEqual(process['processGroupState'], 'present', value)
+            self.assertTrue(process['forced'], value)
+            self.assertEqual(process['groupSample'], {'live': 0, 'zombies': 1}, value)
+            self.assertTrue(poller.poll(0), value)
+            stat = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()
+            self.assertEqual((stat[0], int(stat[2]), int(stat[3])),
+                             ('Z', process['processGroupId'], process['processGroupId']))
+        finally:
+            if pidfd is not None:
+                if not poller.poll(0):
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                os.close(pidfd)
+            self.assertEqual(prctl(36, original.value, 0, 0, 0), 0)
+
 
 
 class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
@@ -873,6 +955,14 @@ if os.name != 'nt':
         delattr(CodexCapabilitiesTests, name)
 if os.name != 'nt' and not hasattr(os, 'pidfd_open'):
     delattr(CodexCapabilitiesTests, 'test_exited_owner_with_open_descendant_pipe_is_held_without_stale_pid_stop')
+if sys.platform == 'linux':
+    # The direct-launcher failed-stop seam is superseded on Linux by the
+    # observed retained group and no-pipe negative case under a live owner.
+    delattr(CodexCapabilitiesTests, 'test_uncompleted_stop_retains_unknown_and_safe_helper_diagnostics')
+else:
+    delattr(CodexCapabilitiesTests, 'test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit')
+if sys.platform != 'linux' or not hasattr(os, 'pidfd_open'):
+    delattr(CodexCapabilitiesTests, 'test_linux_no_pipe_grandchild_zombie_keeps_group_cleanup_unverified')
 
 if __name__ == '__main__':
     unittest.main()

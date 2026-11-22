@@ -4959,6 +4959,112 @@ fs.fsyncSync = function(fd) {
         self.assertTrue(call('read_task_input', sourcePart=selector, expectedReceiptEpoch=observed['epoch'])['isError'])
         self.assertEqual(self.state_snapshot(), final)
 
+    def test_long_native_media_allows_one_verified_accounting_append(self):
+        self.native_context()
+        transcript, meta = self.rollout_path(), self.turn_metadata
+        epoch = self.native_input_preview()['epoch']
+        contract = dict(result='Review the retained image', inputs=[], outputs=[{'path': 'result.txt'}],
+                        canContinue=False, nextAction='Preserve the source writer', unresolved=['Earlier write remains unknown'])
+        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
+        self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Wait')['isError'])
+        png = self.png_fixture()
+        photo = self.wrapped_png(png, text='Keep the attachment and pending effect.')
+        self.submit_native_prompt(photo['content'][0]['text'], transcript, meta)
+        self.append_rollout(transcript, {'type':'response_item', 'payload':photo})
+        epoch = read_fixture_json(self.receipt_path())['epoch']
+        original = self.state_snapshot()
+        padding = json.dumps({'type':'response_item','payload':{'type':'message','role':'assistant',
+                                                                'content':'x'*(256*1024)}}).encode()+b'\n'
+        with transcript.open('ab') as stream:
+            offset = stream.tell() + padding.index(b'xxx')
+            for _ in range(134):
+                stream.write(padding)
+        trigger = self.root/'append-on-read.json'
+        script = self.root/'append-on-read.cjs'
+        script.write_text(r"""
+const fs = require('node:fs'), read = fs.readSync, env = process.env;
+fs.readSync = function(fd, data, pos, count, offset) {
+  const size = read.apply(this, arguments);
+  if (!Number.isSafeInteger(offset) || !fs.existsSync(env.GROW_EVENT) || offset < Number(env.GROW_OFFSET) + 512*1024) return size;
+  const event = JSON.parse(fs.readFileSync(env.GROW_EVENT));
+  if (count !== event.chunk) return size;
+  fs.unlinkSync(env.GROW_EVENT);
+  if (event.rewrite) {
+    const out = fs.openSync(env.GROW_SOURCE,'r+');
+    try { fs.writeSync(out,Buffer.from('y'),0,1,Number(env.GROW_OFFSET)); }
+    finally { fs.closeSync(out); }
+  }
+  fs.appendFileSync(env.GROW_SOURCE,event.text);
+  if (event.second) fs.writeFileSync(env.GROW_EVENT,JSON.stringify(event.second));
+  return size;
+};
+""",encoding='utf-8')
+        self.env.update(NODE_OPTIONS='--require "'+script.as_posix()+'"', GROW_EVENT=str(trigger),
+                        GROW_SOURCE=str(transcript), GROW_OFFSET=str(offset))
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+        def call(name, **args):
+            ident = send('tools/call', {**self.params,'name':name,'arguments':dict(cwd=str(self.work),**args)})
+            frame = responses.get(timeout=15)
+            self.assertEqual(frame['id'], ident)
+            return frame['result']
+        def bind(current):
+            return call('manage_task_state', action='bind', epoch=current, expectedRevision=2, **contract)
+        counts = dict.fromkeys(('input_tokens','cached_input_tokens','cache_write_input_tokens','output_tokens',
+                                'reasoning_output_tokens','total_tokens'),1)
+        stamp = datetime.now(timezone.utc).isoformat()
+        usage = {'timestamp':stamp,'type':'token_usage_record','payload':{'thread_id':meta['thread_id'],
+            'session_id':meta['session_id'],'turn_id':meta['turn_id'],'root_turn_id':meta['turn_id'],'response_id':'metered',
+            'usage':counts,'turn_token_usage':counts,'thread_token_usage':counts}}
+        def append(row, chunk=65536, **options):
+            data = row if isinstance(row,str) else json.dumps(row)+'\n'
+            event = dict(text=data, chunk=chunk, **options)
+            trigger.write_text(json.dumps(event), encoding='utf-8')
+        initial_size = transcript.stat().st_size
+        foreign = copy.deepcopy(usage)
+        foreign['payload']['turn_id'] = 'foreign'
+        for row, extra in [(foreign,{}),({'type':'response_item','payload':self.wrapped_png(png)},{}),
+                          ({'type':'event_msg','payload':{'type':'turn_aborted'}},{}),
+                          ({'type':'response_item','payload':{'type':'reasoning','summary':[]}},{}),
+                          ('unfinished',{}),
+                          ('\n'+json.dumps(usage)+'\n',{}),(usage,{'rewrite':True}),
+                          (usage,{'second':dict(text=json.dumps(usage)+'\n',chunk=1024*1024)})]:
+            with self.subTest(kind=str(row)[:25],change=list(extra)):
+                append(row, **extra)
+                rejected = bind(epoch)
+                self.assertEqual((rejected['structuredContent']['reason'], rejected['structuredContent']['effect']),
+                                 ('native-input-evidence-changed', 'not-requested'))
+                self.assertFalse(trigger.exists())
+                self.assertEqual(original,self.state_snapshot())
+                with transcript.open('r+b') as stream:
+                    stream.truncate(initial_size)
+                    stream.seek(offset)
+                    stream.write(b'x')
+        append(usage)
+        held = bind(epoch)['structuredContent']
+        evidence = held['nativeInputEvidence']
+        self.assertEqual((held['reason'],evidence['cursor']['endOffset']),
+                         ('native-input-content-coverage-unknown',transcript.stat().st_size))
+        record, = evidence['enrichments']
+        append(usage, chunk=1024*1024)
+        selected = call('read_task_input', expectedReceiptEpoch=epoch,sourcePart=source_part(evidence,record,2))
+        self.assertFalse(selected['isError'],selected)
+        self.assertEqual(base64.b64decode(selected['content'][1]['data']),png)
+        self.assertEqual(original,self.state_snapshot())
+        append(usage)
+        reviewed = call('manage_task_state', action='reconcile-input',epoch=epoch,expectedRevision=2,evidenceCursor=evidence['cursor'])
+        self.assertFalse(reviewed['isError'],reviewed)
+        current = reviewed['structuredContent']['observation']['epoch']
+        stored = read_fixture_json(self.receipt_path())['nativeInputReconciliation']['cursor']
+        self.assertEqual(stored['endOffset'],transcript.stat().st_size)
+        self.assertTrue(bind(epoch)['isError'])
+        append(usage)
+        rebound = bind(current)
+        self.assertFalse(rebound['isError'],rebound)
+        state = read_fixture_json(self.checkpoint_path())
+        self.assertEqual((state['mode'],state['revision'],state['unresolved']),('paused',3,contract['unresolved']))
+        self.assertEqual(state['nativeInputOriginProof']['cursor']['endOffset'],transcript.stat().st_size)
+
+
     def test_long_first_media_and_paged_compact_locators(self):
         # A 400-image record passes the row/media budget but exceeds both the
         # initial 64 KiB read and the full 128 KiB descriptor response.

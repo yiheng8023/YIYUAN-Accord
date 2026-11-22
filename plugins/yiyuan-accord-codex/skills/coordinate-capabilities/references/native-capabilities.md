@@ -41,7 +41,9 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   after a valid list and the process closes normally, the earlier snapshot
   remains available with that failure. A snapshot alone leaves startup
   completeness unknown. Preparation verifies the exact source against the full
-  native snapshot. Continue by an available route if discovery adds no evidence.
+  native snapshot. A missing qualified source with a reviewed hash may receive
+  up to two later reads inside the same request deadline. Continue by an
+  available route if discovery adds no evidence.
   Matching MCP and CLI queries return `skillUse` for the current task. If the
   source cannot be read under existing permissions, use a permitted alternative
   or deliver what the available sources establish and state what remains to be
@@ -96,6 +98,12 @@ code, signal, error code and elapsed milliseconds in `terminationExitCode`,
 observations remain `null`. These fields do not prove native exit or descendant
 closure. Evaluate the actual exit and close observations separately, preserving
 an unverified result even if later fixture or operator cleanup succeeds.
+On Linux, the temporary group leader is local to this query. The launcher exit,
+pipe closure and absence of `processGroupId` are separate observations. A retained
+group, including unreaped zombies, holds the result. `groupSample` counts live
+and zombie members in the last bounded sample. The check covers this group;
+descendants that leave it remain unobserved. On Windows, normal exit and pipe
+closure describe the launcher. Open pipes after its exit still hold the result.
 
 ## Execute through the actual target
 
@@ -124,8 +132,9 @@ coordinator's adoption or rejection with reasons. Recheck source identity and
 owned process closure. A formatted input, metadata receipt or target assertion is
 insufficient. Keep manager-owned files and policy unchanged.
 
-For a gap or plausible benefit, look for a suitable capability in an available
-host marketplace or on the public web. Use the host's plugin search when offered.
+Compare any listed candidates with the required task and permissions. Even a
+nonempty search can leave an operation uncovered. For a gap or plausible
+benefit, look in an available host marketplace or on the public web. Use the host's plugin search when offered.
 In Codex CLI, `codex plugin list --available --json` includes uninstalled
 marketplace entries; scope it to a known marketplace with `--marketplace NAME`
 when appropriate. Respect network limits and submit only public search terms.

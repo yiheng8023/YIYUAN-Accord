@@ -10,6 +10,7 @@ const TAIL_BYTES = 1024 * 1024;
 const MAX_TAIL_BYTES = 16 * TAIL_BYTES;
 // A receipt-located origin permits a separate cumulative source-verification
 // budget. It is neither an anonymous history search nor model capacity.
+const MAX_LONG_BYTES = 96 * TAIL_BYTES;
 const MAX_RETAINED_BYTES = 32 * TAIL_BYTES;
 const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt byte budget.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -1446,7 +1447,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
 async function verifyLongInput(source, publish) {
   const {size, tailOffset, binding, scan, identity, headHash, sourceRef, transcriptPath, sourceUnchanged} = source;
   const fd = fs.openSync(transcriptPath, 'r');
-  const stable = () => canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) === canonical(identity) && sourceUnchanged();
+  let checkedIdentity = identity, reviewedEnd = size, prefixDigest;
+  const descriptorIdentity = () => statIdentity(fs.fstatSync(fd, {bigint: true}));
+  const stable = () => canonical(descriptorIdentity()) === canonical(checkedIdentity) && sourceUnchanged(checkedIdentity);
   const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset, scan.expectedCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
     .filter(Number.isSafeInteger).sort((a, b) => a - b);
   function* readRows() {
@@ -1474,6 +1477,7 @@ async function verifyLongInput(source, publish) {
       yield null;
     }
     if (rowOffset !== size) throw new Error('unterminated-tail-record');
+    prefixDigest = digest;
   }
   const nextFrame = () => new Promise(resolve => setImmediate(resolve));
   try {
@@ -1490,22 +1494,54 @@ async function verifyLongInput(source, publish) {
     if (evidence.state !== 'observed') throw new Error(evidence.reason);
     if (!evidence.latestInputReconciled) throw new Error('native-input-reconciliation-required');
     if (!evidence.latestNativeInputsComplete && !evidence.enrichments?.length) throw new Error('native-input-content-coverage-unknown');
-    // Rehash the entire reviewed prefix. Only the last bounded block, the current head
-    // and descriptor/path identity need checking inside the checkpoint transaction.
-    const digest = crypto.createHash('sha256');
-    let offset = tailOffset;
-    while (size - offset > HEAD_BYTES) {
-      const count = Math.min(TAIL_BYTES, size - offset - HEAD_BYTES);
+    // The host can finish recording its own token usage while the first pass
+    // is in flight. Admit one bounded extension on the same descriptor only.
+    // All byte/control evidence predating it remains bound to the first pass.
+    const refreshUsage = () => {
+      const current = descriptorIdentity();
+      if (canonical(current) === canonical(checkedIdentity)) return false;
+      const end = Number(current.size), growth = end - size;
+      if (checkedIdentity !== identity || !['dev', 'ino', 'mode'].every(key => current[key] === identity[key]) ||
+          !Number.isSafeInteger(end) || growth <= 0 || growth > TAIL_BYTES || end - tailOffset > MAX_LONG_BYTES ||
+          !sourceUnchanged(current)) throw new Error('native-input-evidence-changed');
+      const extra = readSlice(fd, size, growth);
+      for (let start = 0; start < growth;) {
+        const newline = extra.indexOf(10, start);
+        if (newline < 0 || !retryNonControlAppend({bytes: extra.subarray(start, newline)}, binding, 'token_usage_record')) {
+          throw new Error('native-input-evidence-changed');
+        }
+        start = newline + 1;
+      }
+      checkedIdentity = current;
+      reviewedEnd = end;
+      evidence.cursor.endOffset = end;
+      evidence.cursor.prefixSha256 = prefixDigest.copy().update(extra).digest('hex');
+      return true;
+    };
+    // Rehash the entire reviewed prefix including the extension. Restart this
+    // read at most once, outside the lock, within the original 96 MiB budget.
+    let digest = crypto.createHash('sha256'), offset = tailOffset, rereadBytes = 0;
+    refreshUsage();
+    while (reviewedEnd - offset > HEAD_BYTES) {
+      const count = Math.min(TAIL_BYTES, reviewedEnd - offset - HEAD_BYTES);
       digest.update(readSlice(fd, offset, count));
       offset += count;
+      rereadBytes += count;
       await nextFrame();
       scan.recover();
+      if (checkedIdentity === identity && refreshUsage()) {
+        if (rereadBytes + reviewedEnd - tailOffset > MAX_LONG_BYTES) throw new Error('native-input-evidence-changed');
+        digest = crypto.createHash('sha256');
+        offset = tailOffset;
+      }
     }
+    // Never retry publication. The last block, head, descriptor, named path
+    // and private receipt/checkpoint remain subject to the commit-time fence.
     return await publish(evidence, () => {
       scan.recover();
       if (!stable()) throw new Error('native-input-evidence-changed');
       const first = completeLines(readSlice(fd, 0, HEAD_BYTES), 0, false)[0];
-      digest.update(readSlice(fd, offset, size - offset));
+      digest.update(readSlice(fd, offset, reviewedEnd - offset));
       if (!first || crypto.createHash('sha256').update(first.bytes).digest('hex') !== headHash ||
           digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
     });
@@ -1613,9 +1649,10 @@ function retryRecordIsBenign(row) {
 
 // Only these bound telemetry shapes extend coherent read retry. Their contents
 // remain data; this grants no input authority, capture, recovery or completion.
-function retryNonControlAppend(row, binding) {
-  if (retryRecordIsBenign(row)) return true;
+function retryNonControlAppend(row, binding, onlyType = null) {
+  if (!onlyType && retryRecordIsBenign(row)) return true;
   const line = parseRow(row), p = line?.payload;
+  if (onlyType && line?.type !== onlyType) return false;
   if (!goalProducerKeys(line, ['timestamp', 'type', 'payload'], ['ordinal']) ||
       typeof line.timestamp !== 'string' || !integer(Date.parse(line.timestamp)) ||
       Object.hasOwn(line, 'ordinal') && !integer(line.ordinal)) return false;
@@ -1813,7 +1850,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         return empty('native-input-evidence-changed');
       }
       longRecovery = inputScan?.recover && size - retained.anchorOffset > MAX_RETAINED_BYTES &&
-        size - retained.anchorOffset <= 96 * TAIL_BYTES && inputScan.expectedTurnId === binding.turnId &&
+        size - retained.anchorOffset <= MAX_LONG_BYTES && inputScan.expectedTurnId === binding.turnId &&
         currentHost(binding, {currentHost: inputScan.host}).host;
       if (!longRecovery && size - retained.anchorOffset > MAX_RETAINED_BYTES) {
         if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
@@ -1867,12 +1904,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const identity = statIdentity(before);
   if (canonical(suppliedIdentity) !== canonical(identity)) return empty('transcript-changed-before-read');
   if (canonical(identity) !== canonical(statIdentity(after))) return empty('transcript-changed-during-read');
-  const sourceUnchanged = () => {
+  const sourceUnchanged = (expected = identity) => {
     try {
       const supplied = path.resolve(binding.transcriptPath);
       const stat = fs.lstatSync(supplied, {bigint: true});
       return !stat.isSymbolicLink() && stat.isFile() &&
-        canonical(statIdentity(stat)) === canonical(identity) && samePath(realPath(supplied), transcriptPath);
+        canonical(statIdentity(stat)) === canonical(expected) && samePath(realPath(supplied), transcriptPath);
     } catch (_) { return false; }
   };
   if (snapshot) Object.assign(snapshot, {identity, size: Number(before.size), head, tail, tailOffset, transcriptPath, sourceUnchanged});
@@ -1908,7 +1945,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (longRecovery) {
     return {verify: publish => verifyLongInput({size: Number(before.size), tailOffset, binding, scan: inputScan,
       identity, headHash: crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'), sourceRef: rolloutRef,
-      transcriptPath, sourceUnchanged: () => sourceUnchanged() && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};
+      transcriptPath, sourceUnchanged: expected => sourceUnchanged(expected) && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};
   }
   if (receiptMarker) {
     return finish({...empty('native-input-recovery-range-exceeded'), ...(recentInput ? {recentCapturedInput: recentInput} : {})});
