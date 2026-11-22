@@ -33,6 +33,18 @@ flowchart TD
 ```
 
 See the [reader-facing example](../README.md#how-it-works) and the [detailed system diagram](operations/PLAN-v3.3.md#稳定关系与动态方法).
+
+In Codex, events such as task startup give Accord an opportunity to supply
+guidance. The host model interprets the user's goal and decides whether a
+workflow would help. The development adapter can search the host's installed
+catalog by words in workflow names and descriptions, including workflows omitted
+from the model's initial list. For an explicit-only workflow, the coordinator
+checks the author's instructions, invocation policy and delegated authority,
+then uses a supported explicit entry. The user can describe the work in their
+own words. Acceptance traces the original request, who selected the method,
+what reached the executor and what changed in the result.
+[Capability lookup and invocation](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare)
+
 For example, a drawing reader can report its units and supported operations.
 If it loses write access, the assistant can still inspect the drawing and
 explain which requested change needs a different authorized route. If the

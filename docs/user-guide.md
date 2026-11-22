@@ -21,7 +21,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 | Remote 桌面或手机 | 可作为已选本地宿主的交互控制通道；须核主机实际参与及控制端差异，手机不是独立运行本包的环境。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
 
-官方通用插件页仍写明 IDE 扩展不支持插件，并引导通过 ChatGPT 桌面或 CLI 安装；仓库同时保留了具体 IDE 构建的管理界面与原生参与实证。这项差异尚不能归结为所有版本都不可用，也不能反向保证所有版本都完整支持。按实际构建和必要功能核验，已有通过保留原范围；不把未重测写成能力被取消。
+2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。要在 VS Code 中使用，请助手从扩展自身核对当前版本和实际加载结果。首次安装可直接从桌面或 CLI 开始。[官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
 当前[Work说明](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices)中的“Local computer access with Work Cloud”由云端协调并连接本机执行；能访问本地文件不表示它等同本地Work。安装执行者应先识别具体模式及Hook支持，旧任务也不会仅因启用同步而自动变更模式。
 
@@ -167,7 +167,7 @@ The following entry conditions were checked on **2026-11-14** using the official
 | Remote desktop or mobile | May control a selected local host, subject to actual host participation and material client differences. Mobile is not an independent environment running this package. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
 
-The general plugin page still says the IDE extension does not support plugins and directs installation through the ChatGPT desktop app or CLI. Repository evidence also records management UI and native participation in specific IDE builds. This unresolved difference establishes neither universal unavailability nor complete support in every version. Check the actual build and necessary functions, retain prior results within their scope, and do not describe an untested update as withdrawn capability.
+On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. If you use VS Code, ask the assistant to verify your build and actual loading from the extension itself. For a first installation, start in the desktop app or CLI. [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
 The current [Work guide](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) says Local computer access with Work Cloud uses cloud coordination and a connected computer for local execution. Local file access does not make it local Work. Check the actual mode and Hook support; enabling sync does not automatically convert existing tasks.
 
