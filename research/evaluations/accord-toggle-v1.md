@@ -6,6 +6,23 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="r153-codex-ordinary"></a>
+
+## 2026-11-22 桌面内核 r153 的普通维护结果
+
+两次比较使用 Windows 桌面内核 `0.171.0-alpha.13` 和开发提交 `4aa8936c`，同一次比较的两组使用相同的普通业务输入、账号、模型、推理强度、只读权限和时限。四次均为临时会话，持久任务接管另有其入口条件。表中的 token 为宿主报告的累计用量，含缓存输入。每种条件各运行一次。
+
+| 业务任务与入口条件 | 宿主动作与成品 | 耗时与用量 |
+| --- | --- | --- |
+| 解释双语 Python 徽章。两组都已安装开发包，个人信任数为零。A 只收业务题。 | 直接回答，指出安装无需 Python、配置七个组合及实际通过需查 CI。盲审认为还需补齐 Node 指引，并把双语徽章和待送验提交纳入发布前核实。 | 76.1 秒，33,979 token，缓存输入为零。 |
+| 同一徽章问题。B 由控制器额外指定 Accord 总入口。 | 一次读取总入口文件失败，三次协调服务调用传输完成，原记录未保留那三次查询的内容。交付答复并提供 CI 入口，盲审仍要求人工编辑。 | 125.7 秒，143,459 token，含 117,504 缓存输入。 |
+| 修复手机上越界的双语说明图。个人已确认六项 Hook。A 的临时进程关闭 Accord。 | 尝试读取 Skill 和测量浏览器。时限内没有交付替换文本。 | 330 秒中断，最后可读累计用量 328,098 token。 |
+| 同一图表问题。B 的临时进程采用已受信的默认 Accord 入口。 | 业务输入没有指定方法。原生启动与输入 Hook 在模型输出前完成，核到完整协调正文和元指导。模型自行查询已装目录，返回一项匹配，随后尝试读取 Playwright Skill。读取和浏览器操作失败，时限内没有交付替换文本。 | 330 秒中断，最后可读累计用量 300,555 token。 |
+
+徽章试验只衡量额外指定总入口带来的差别，两边看见的都是同一已装候选。图表试验可观察默认入口的主动目录查询。它没有取得 Skill 正文采用、外部市场发现或成功交付的证据。两组原生进程均已退出，个人配置相同。图表试验留下的一个空浏览器文件已在写者退出后留样并恢复业务目录。维护者另行完成图表修复，两个语言版本在 320、375 和 760 CSS 像素下核对数值与内容宽度，六种组合均无横向越界。该次维护者接手计入人工补救。
+
+维护机保留 `C:\t\a3320r153\badge-pair-result.json`、`ordinary-entry\paired-runs\run-4aa8936c-17_o7vx8\blind\assessment.md`、`trusted-ordinary\private\independent-audit.json` 和 `readme-visuals\maintainer-mobile-fragments.json`。[当前验收标准](../../docs/operations/ACCEPTANCE-v3.3.md#r152-functions)
+
 <a id="r149-codex-ordinary"></a>
 
 ## 2026-11-22 桌面内核 r149 的两组普通维护任务

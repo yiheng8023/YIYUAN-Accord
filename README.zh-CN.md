@@ -45,18 +45,23 @@ flowchart TD
 - **中断后，要重新交代一遍。** 在宿主支持的流程中保留目标、进度和未完事项，为继续工作提供恢复依据。
 - **做了很多，却难以判断是否完成。** 按约定核对成果、实际影响和收尾情况，说明剩余问题。
 
-在 Codex CLI 0.170 上，两组各运行一次，都交付了可用的排障卡，人工补救均为零。每列的横条按该列较大值等比绘制。
+在 Codex CLI 0.170 上，两组各运行一次，都交付了可用的排障卡，人工补救均为零。
 
-| 配置 | 交付耗时 | 累计 token（含缓存输入） |
-| --- | ---: | ---: |
-| 仅用宿主 | `█████████▏` 33.1 秒 | `███████████▌` 174,296 |
-| 启用 Accord 3.3.17 | `████████████` 43.8 秒 | `████████████` 182,445 |
+**交付耗时**
 
-启用 Accord 的卡把安装、启用、信任和加载四项检查放在了一起，这次交付的耗时和用量也更高。[查看两组结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+- 仅用宿主 · `█████████▏` 33.1 秒
+- 启用 Accord 3.3.17 · `████████████` 43.8 秒
+
+**累计 token（含缓存输入）**
+
+- 仅用宿主 · `███████████▌` 174,296
+- 启用 Accord 3.3.17 · `████████████` 182,445
+
+启用 Accord 的卡把安装、启用、信任和加载四项检查放在了一起。这次交付多用 10.7 秒和 8,149 个 token。[查看两组结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 ## 开始使用
 
-正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。可在支持的 Codex 入口使用，也可在由本机编排并执行任务的本地 Work 会话中使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。仓库开发与验证支持 Python 3.13–3.15，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。可在支持的 Codex 入口使用，也可在由本机编排并执行任务的本地 Work 会话中使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
 1. **登记插件来源。** 下方 CLI 命令添加已发布的 3.3.19 来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
 

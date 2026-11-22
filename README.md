@@ -45,18 +45,23 @@ The host provides models, tools and execution. Third-party Skills and their mana
 - **An interruption means explaining everything again.** Preserve goals, progress and unfinished work for recovery through supported host workflows.
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 
-On Codex CLI 0.170, each configuration produced a usable troubleshooting card in one run without human intervention. Each column uses its own scale.
+On Codex CLI 0.170, each configuration delivered a usable troubleshooting card in one run without human intervention.
 
-| Configuration | Time to deliver | Cumulative tokens, including cached input |
-| --- | ---: | ---: |
-| Host only | `█████████▏` 33.1 s | `███████████▌` 174,296 |
-| With Accord 3.3.17 | `████████████` 43.8 s | `████████████` 182,445 |
+**Time to deliver**
 
-The Accord card put the checks for installation, enablement, trust and loading together. That run took longer and used more tokens. [Read the two results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+- Host only · `█████████▏` 33.1 s
+- Accord 3.3.17 · `████████████` 43.8 s
+
+**Cumulative tokens, including cached input**
+
+- Host only · `███████████▌` 174,296
+- Accord 3.3.17 · `████████████` 182,445
+
+The Accord card grouped the installation, enablement, trust and loading checks. In this trial it took 10.7 seconds longer and used 8,149 more tokens. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 ## Get started
 
-Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. Use a supported Codex entry or a local Work session that coordinates and executes the task on your computer. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. Repository development and verification support Python 3.13–3.15, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. Use a supported Codex entry or a local Work session that coordinates and executes the task on your computer. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
 1. **Register the marketplace source.** The CLI command below adds the published 3.3.19 source. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
 
