@@ -505,6 +505,8 @@ For ephemeral App Server tasks, retain native input/item/turn events while they
 occur. Codex 0.154 rejects `thread/read(includeTurns=true)` for these tasks;
 do not append that unsupported history read as a completion prerequisite.
 Preserve any auxiliary observation error separately from the required evidence.
+Use [NativeTurnWatch](scripts/codex_events.py) on the bound thread and turn to
+verify the native final answer and terminal status from those events.
 
 Evidence sufficiency follows the bound criteria, not a reviewer's preferred
 capture format. Distinguish an expected flag from a measurement produced by an
@@ -570,6 +572,12 @@ and verify their enforcement; when unavailable, disclose the limit of guidance.
 Choose reviewer roles and fresh contexts by actual risk and coordination cost,
 not a fixed five-Agent pipeline. Changes to checks need affected review and
 counterexamples, not permission to redefine an unmet requirement as a pass.
+
+For a time-bounded maintenance review, set an evidence-gathering cutoff that
+leaves time to verify source references and deliver findings. Start with the
+passages needed to establish scope and apply the relevant criteria. Expand reads
+to resolve specific gaps. Use the reserved time to submit supported findings
+and identify any required checks still unverified.
 
 For functional claims, bind the actual entry, executor, composition, exact package,
 conditions, observable effects, independent post-state and evidence limits.
