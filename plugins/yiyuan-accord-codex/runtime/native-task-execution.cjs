@@ -177,6 +177,9 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     evidenceId: {type: 'string', pattern: '^[a-f0-9]{64}$'}, offset: {type: 'integer', minimum: 0},
     maxChars: {type: 'integer', minimum: 1, maximum: 16000},
     skillRequest: skillRequestSchema(),
+    skillRequests: {type: 'array', minItems: 1, maxItems: capabilities.MAX_REVIEWED_SKILLS,
+      description: 'For prepare only. Ordered reviewed Skills for the first continuation. Supply this or skillRequest. Bind both hashes for every source.',
+      items: skillRequestSchema('expectedSha256', 'expectedPolicySha256')},
   }, required: ['action', 'cwd']},
 });
 
@@ -618,7 +621,7 @@ function createNativeTaskExecution(options) {
   function validate(args) {
     const common = ['action', 'cwd'], fields = {
       inventory: ['skillQuery'], 'prepare-skill': ['skillRequest'],
-      prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'sandbox', 'writeScope'],
+      prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'],
       inspect: ['operationId'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
       commit: ['operationId'], release: ['operationId'],
       review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef'], cancel: ['operationId', 'reason'],
@@ -628,6 +631,9 @@ function createNativeTaskExecution(options) {
     if (!args || !ACTIONS.includes(args.action) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
         Object.keys(args).some(key => !common.includes(key) && !fields[args.action].includes(key)) ||
         Buffer.byteLength(JSON.stringify(args)) > 128 * 1024) fail('invalid-task-execution-request');
+    if (Object.hasOwn(args, 'skillRequests') && (Object.hasOwn(args, 'skillRequest') ||
+        !Array.isArray(args.skillRequests) || !args.skillRequests.length ||
+        args.skillRequests.length > capabilities.MAX_REVIEWED_SKILLS)) fail('invalid-task-execution-request');
   }
   function launch(slot, action) {
     if (slot.saved) fail('controller-not-owned');
@@ -855,9 +861,10 @@ function createNativeTaskExecution(options) {
           const now = currentState(slot.caller, args.cwd, slot.expected, stage);
           const row = now.snapshot.inspection.inputs.find(x => x.path === args.quiescenceSourceRef && x.current.present === true);
           if (!row || row.current.sha256 !== quiescence.current.sha256) fail('quiescence-source-changed');
-          if (slot.skillSource) {
-            const skill = slot.skillSource, policy = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
-            if (hash(readFile(skill.realPath)) !== skill.sha256 ||
+          for (const skill of slot.skillSources || []) {
+            const policy = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
+            if (!samePath(fs.realpathSync(skill.path), skill.realPath) ||
+                hash(readFile(skill.realPath)) !== skill.sha256 ||
                 (fs.existsSync(policy) ? hash(readFile(policy)) : null) !== skill.policySha256) fail('skill-source-changed');
           }
           if (slot.outputReview && (slot.review || stage === 'after-' + slot.outputReview.stage) &&
@@ -872,13 +879,17 @@ function createNativeTaskExecution(options) {
           async prepareSkill(request) {
             current();
             if (capabilitiesPending.size >= 2) fail('capability-query-busy');
-            const pending = capability.prepare(request, {cwd: args.cwd,
+            const batch = Array.isArray(request);
+            const pending = capability[batch ? 'prepareBatch' : 'prepare'](request, {cwd: args.cwd,
               ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})});
             capabilitiesPending.add(pending);
             let result;
             try { result = await pending; } finally { capabilitiesPending.delete(pending); }
-            if (slot.skillSource && hash(JSON.stringify(result.source)) !== hash(JSON.stringify(slot.skillSource))) fail('skill-source-changed');
-            slot.skillSource = clone(result.source); current(); return result;
+            const sources = (batch ? result : [result]).map(item => item.source);
+            if (slot.skillSources && hash(JSON.stringify(sources)) !== hash(JSON.stringify(slot.skillSources))) fail('skill-source-changed');
+            slot.skillSources = clone(sources);
+            current();
+            return result;
           },
           nativeFactory: async opts => {
             try { return await factory({...opts, source}); }
@@ -915,7 +926,7 @@ function createNativeTaskExecution(options) {
         slots.set(id, slot);
         preparation = null; // The registered slot now owns its recorder and evidence.
         if (requestId !== null) requestOperations.set(requestId, slot);
-        const plan = Object.fromEntries(['model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'sandbox', 'writeScope'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
+        const plan = Object.fromEntries(['model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
         return {isError: false, value: launch(slot, () => slot.engine.prepare({...plan, cwd: args.cwd, transferId: id, scopeRef}))};
       }
       const slot = load(source, args.cwd, args.operationId);

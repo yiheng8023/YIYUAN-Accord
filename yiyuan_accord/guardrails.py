@@ -16,16 +16,26 @@ from .identity import (
 )
 
 
+def _pinned_repository_entry(implementation, launcher):
+    header = "'use strict';\n// Packaged implementation SHA256: " + sha256(implementation).hexdigest() + "\n"
+    return header.encode("ascii") + launcher
+
+
+def hook_repository_entry(implementation):
+    return _pinned_repository_entry(implementation, b"""const {run} = require('../plugins/yiyuan-accord-codex/runtime/accord-hook.cjs');
+run(context => require('./task-checkpoint.cjs').entryGuidance(context));
+""")
+
+
 def checkpoint_repository_entry(implementation):
     """Bind the checkout CLI and library entry to the self-contained package implementation."""
-    header = "'use strict';\n// Packaged implementation SHA256: " + sha256(implementation).hexdigest() + "\n"
-    return header.encode("ascii") + b"""const shared = require('../plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs');
+    return _pinned_repository_entry(implementation, b"""const shared = require('../plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs');
 module.exports = {...shared,
   entryGuidance: context => shared.entryGuidance(context, __filename),
   hook: event => shared.hook(event, __filename),
 };
 if (require.main === module) shared.main(__filename);
-"""
+""")
 
 
 _NATIVE_MCP_REPOSITORY_ENTRY = b"""'use strict';
@@ -494,87 +504,36 @@ def activation_mechanism_errors(
         f"plugins/yiyuan-accord-{package}/runtime/accord-hook.cjs",
     ]
     checkpoint_locator = f"plugins/yiyuan-accord-{package}/runtime/task-checkpoint.cjs"
-    if native_context:
-        context_locator = f"plugins/yiyuan-accord-{package}/runtime/codex-context.cjs"
-        additional_mechanisms = [*additional_mechanisms, context_locator]
+    additional_mechanisms = list(additional_mechanisms)
+
+    def bind_runtime_module(name, label):
+        locator = f"plugins/yiyuan-accord-{package}/runtime/{name}.cjs"
+        additional_mechanisms.append(locator)
         try:
-            context_path = repository_relative_path(root, context_locator)
-            canonical_context = repository_relative_path(root, "runtime/codex-context.cjs")
-            if (adapter_id != "codex" or context_path is None or canonical_context is None
-                    or context_path.is_symlink() or canonical_context.is_symlink()):
-                errors.append(f"{prefix} native-context module differs from canonical bytes")
-            else:
-                implementation = _owned_bytes(context_path)
-                # Keep exact byte binding without maintaining two implementations.
-                # Historical complete copies remain valid under their original form.
-                facade = ("'use strict';\n// Packaged implementation SHA256: "
-                          + sha256(implementation).hexdigest()
-                          + "\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/codex-context.cjs');\n").encode()
-                if _owned_bytes(canonical_context) not in (implementation, facade):
-                    errors.append(f"{prefix} native-context module differs from canonical bytes")
-        except OSError:
-            errors.append(f"{prefix} native-context module is unreadable")
-    if task_checkpoint:
-        additional_mechanisms = [*additional_mechanisms, checkpoint_locator]
-    if carrier_handoff:
-        handoff_locator = f"plugins/yiyuan-accord-{package}/runtime/carrier-handoff.cjs"
-        additional_mechanisms = [*additional_mechanisms, handoff_locator]
-        try:
-            handoff_path = repository_relative_path(root, handoff_locator)
-            canonical_handoff = repository_relative_path(root, "runtime/carrier-handoff.cjs")
-            if (adapter_id != "codex" or handoff_path is None or canonical_handoff is None
-                    or handoff_path.is_symlink() or canonical_handoff.is_symlink()):
-                errors.append(f"{prefix} carrier-handoff module differs from canonical bytes")
-            else:
-                implementation = _owned_bytes(handoff_path)
-                facade = ("'use strict';\n// Packaged implementation SHA256: "
-                          + sha256(implementation).hexdigest()
-                          + "\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs');\n").encode()
-                # Preserve original full-copy source compatibility and bind the
-                # repository entry to the exact independently shipped module.
-                if _owned_bytes(canonical_handoff) not in (implementation, facade):
-                    errors.append(f"{prefix} carrier-handoff module differs from canonical bytes")
-        except OSError:
-            errors.append(f"{prefix} carrier-handoff module is unreadable")
-        connection_locator = f"plugins/yiyuan-accord-{package}/runtime/codex-connection.cjs"
-        additional_mechanisms = [*additional_mechanisms, connection_locator]
-        try:
-            delivered = repository_relative_path(root, connection_locator)
-            canonical_connection = repository_relative_path(root, "runtime/codex-connection.cjs")
-            if (adapter_id != "codex" or delivered is None or canonical_connection is None
-                    or delivered.is_symlink() or canonical_connection.is_symlink()):
-                errors.append(f"{prefix} owned-connection module differs from canonical bytes")
-            else:
+            delivered = repository_relative_path(root, locator)
+            canonical = repository_relative_path(root, f"runtime/{name}.cjs")
+            if (adapter_id == "codex" and delivered is not None and canonical is not None
+                    and not delivered.is_symlink() and not canonical.is_symlink()):
                 implementation = _owned_bytes(delivered)
-                facade = ("'use strict';\n// Packaged implementation SHA256: "
-                          + sha256(implementation).hexdigest()
-                          + "\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/codex-connection.cjs');\n").encode()
-                if _owned_bytes(canonical_connection) not in (implementation, facade):
-                    errors.append(f"{prefix} owned-connection module differs from canonical bytes")
+                launcher = f"module.exports = require('../{locator}');\n".encode("ascii")
+                # Retain historical full copies and the current exact pinned entry.
+                if _owned_bytes(canonical) in (implementation, _pinned_repository_entry(implementation, launcher)):
+                    return
         except OSError:
-            errors.append(f"{prefix} owned-connection module is unreadable")
+            errors.append(f"{prefix} {label} module is unreadable")
+            return
+        errors.append(f"{prefix} {label} module differs from canonical bytes")
+
+    if native_context:
+        bind_runtime_module("codex-context", "native-context")
+    if task_checkpoint:
+        additional_mechanisms.append(checkpoint_locator)
+    if carrier_handoff:
+        bind_runtime_module("carrier-handoff", "carrier-handoff")
+        bind_runtime_module("codex-connection", "owned-connection")
     if carrier_session:
         for name in ("carrier-recorder", "codex-session"):
-            locator = f"plugins/yiyuan-accord-{package}/runtime/{name}.cjs"
-            additional_mechanisms = [*additional_mechanisms, locator]
-            try:
-                delivered = repository_relative_path(root, locator)
-                canonical = repository_relative_path(root, f"runtime/{name}.cjs")
-                if (adapter_id != "codex" or delivered is None or canonical is None
-                        or delivered.is_symlink() or canonical.is_symlink()):
-                    errors.append(f"{prefix} {name} module differs from canonical bytes")
-                else:
-                    implementation = _owned_bytes(delivered)
-                    # Bind the repository facade to the unchanged package;
-                    # retain historical full-copy source compatibility.
-                    facade = ("'use strict';\n// Packaged implementation SHA256: "
-                              + sha256(implementation).hexdigest()
-                              + f"\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/{name}.cjs');\n").encode()
-                    accepted = (implementation, facade)
-                    if _owned_bytes(canonical) not in accepted:
-                        errors.append(f"{prefix} {name} module differs from canonical bytes")
-            except OSError:
-                errors.append(f"{prefix} {name} module is unreadable")
+            bind_runtime_module(name, name)
     if native_state_mcp:
         config_locator = f"plugins/yiyuan-accord-{package}/.mcp.json"
         mcp_locator = f"plugins/yiyuan-accord-{package}/runtime/native-state-mcp.cjs"
@@ -716,7 +675,11 @@ def activation_mechanism_errors(
     if value != expected_value:
         errors.append(f"{prefix} activation mechanism contract is invalid")
     try:
-        if _owned_bytes(runtime_path) != _owned_bytes(canonical_runtime):
+        implementation = _owned_bytes(runtime_path)
+        accepted = [implementation]
+        if adapter_id == "codex" and retained_checkpoint_revision is None:
+            accepted.append(hook_repository_entry(implementation))
+        if _owned_bytes(canonical_runtime) not in accepted:
             errors.append(f"{prefix} live-hook module differs from canonical bytes")
     except OSError:
         errors.append(f"{prefix} live-hook module is unreadable")

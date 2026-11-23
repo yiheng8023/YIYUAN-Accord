@@ -2226,9 +2226,9 @@ class DevelopmentDeliveryTests(unittest.TestCase):
 
     def test_connection_and_session_facades_preserve_binding_and_old_source_forms(self):
         from hashlib import sha256
-        from yiyuan_accord.guardrails import checkpoint_repository_entry
+        from yiyuan_accord.guardrails import checkpoint_repository_entry, hook_repository_entry
         for name, label in (("codex-connection", "owned-connection"), ("codex-session", "codex-session"),
-                            ("task-checkpoint", "task-checkpoint")):
+                            ("task-checkpoint", "task-checkpoint"), ("accord-hook", "live-hook")):
             locator = f"runtime/{name}.cjs"
             implementation = (self.root / f"plugins/yiyuan-accord-codex/runtime/{name}.cjs").read_bytes()
             facade = ("'use strict';\n// Packaged implementation SHA256: "
@@ -2236,6 +2236,8 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                       + f"\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/{name}.cjs');\n").encode()
             if name == "task-checkpoint":
                 facade = checkpoint_repository_entry(implementation)
+            elif name == "accord-hook":
+                facade = hook_repository_entry(implementation)
             for source in (facade, implementation):
                 with self.subTest(name=name, form="facade" if source == facade else "legacy"), self.changed(locator, source):
                     # Source compatibility is separate from current whole-product

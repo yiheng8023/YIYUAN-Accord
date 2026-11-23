@@ -3,8 +3,10 @@
 // This is not a provider, model, GUI or actual human authorization observation.
 const path = require('node:path');
 const bridge = require('../../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs');
+const capabilities = require('../../plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs');
 const {createOwnedNativeRunner} = require('../../plugins/yiyuan-accord-codex/runtime/external-handoff.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const catalogFixture = process.argv[3];
 bridge.serve(process.stdin, process.stdout, 'fixed-execution-fixture', {
   nativeFactory: async opts => {
     const mode = process.argv[4] || 'normal';
@@ -20,9 +22,10 @@ bridge.serve(process.stdin, process.stdout, 'fixed-execution-fixture', {
           mode === 'reader-bad-ref' ? {...ref, connectionId: 'unbound-reader'} : ref) : undefined);
       }};
   },
-  capabilities: process.argv[3] ? {
-    inventory: options => require('../../plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs').inventory({...options, codexPath: process.argv[3]}),
-    prepare: (request, options) => require('../../plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs').prepare(request, {...options, codexPath: process.argv[3]}),
+  capabilities: catalogFixture ? {
+    inventory: options => capabilities.inventory({...options, codexPath: catalogFixture}),
+    prepare: (request, options) => capabilities.prepare(request, {...options, codexPath: catalogFixture}),
+    prepareBatch: (requests, options) => capabilities.prepareBatch(requests, {...options, codexPath: catalogFixture}),
   } : {
     async inventory({cwd}) { await delay(200); return {schema: 'fixed-no-model-inventory', cwd, skills: [], fixture: true}; },
     async prepare(request, {cwd}) { await delay(200); return {schema: 'fixed-no-model-skill-preparation', cwd, request, fixture: true}; },

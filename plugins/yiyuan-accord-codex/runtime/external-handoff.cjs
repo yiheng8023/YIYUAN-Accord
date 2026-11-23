@@ -113,7 +113,8 @@ function createExternalHandoff(options) {
   }
   async function turn(input, purpose) {
     if (purpose !== 'intake') await prepareSkill();
-    const skillInput = purpose === 'first-continuation' ? state.preparedSkill?.nativeInput || [] : [];
+    const skillInput = purpose === 'first-continuation'
+      ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:
       'Bound task write scope; this metadata grants no additional authority. Intake is read-only. ' +
       'Workspace sandbox capability does not authorize other effects. Preserve immutable inputs and follow the current reviewed delegation.\n' +
@@ -151,29 +152,36 @@ function createExternalHandoff(options) {
     record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
   }
   async function prepareSkill() {
-    if (!plan.skillRequest) return;
+    const requests = plan.skillRequests ?? plan.skillRequest;
+    if (!requests) return;
     if (typeof options.prepareSkill !== 'function') reject('SKILL_PREPARATION_UNAVAILABLE');
     await guard('before-skill-preparation');
     skillPreparationPending = true;
     const prepared = copy(await bounded(async () => {
-      try { return await options.prepareSkill(plan.skillRequest); }
+      try { return await options.prepareSkill(requests); }
       catch (error) {
         state = {...state, skillPreparationFailure: {code: error.code || 'SKILL_PREPARATION_FAILED',
           process: copy(error.processState || null)}};
         throw error;
       } finally { skillPreparationPending = false; }
     }, deadline));
-    const rows = prepared?.nativeInput, selected = prepared?.source;
-    if (prepared?.schema !== 'yiyuan-accord-prepared-skill-input/v1' ||
-        selected?.enabled !== true ||
-        !Array.isArray(rows) || rows.length !== 2 || rows[0]?.type !== 'text' || !text(rows[0].text) ||
-        rows[1]?.type !== 'skill' || rows[1].name !== selected.name || rows[1].path !== selected.path ||
-        Object.keys(rows[0]).some(k => !['type', 'text'].includes(k)) ||
-        Object.keys(rows[1]).some(k => !['type', 'name', 'path'].includes(k))) reject('SKILL_EXECUTION_NOT_ADMITTED');
-    if (state.preparedSkill && digest({source: selected, nativeInput: rows}) !==
-        digest({source: state.preparedSkill.source, nativeInput: state.preparedSkill.nativeInput})) reject('SKILL_SOURCE_CHANGED');
+    const batch = Array.isArray(requests);
+    const items = batch ? prepared : [prepared];
+    if (!Array.isArray(items) || items.length !== (batch ? requests.length : 1)) reject('SKILL_EXECUTION_NOT_ADMITTED');
+    for (const item of items) {
+      const rows = item?.nativeInput, selected = item?.source;
+      if (item?.schema !== 'yiyuan-accord-prepared-skill-input/v1' ||
+          selected?.enabled !== true ||
+          !Array.isArray(rows) || rows.length !== 2 || rows[0]?.type !== 'text' || !text(rows[0].text) ||
+          rows[1]?.type !== 'skill' || rows[1].name !== selected.name || rows[1].path !== selected.path ||
+          Object.keys(rows[0]).some(k => !['type', 'text'].includes(k)) ||
+          Object.keys(rows[1]).some(k => !['type', 'name', 'path'].includes(k))) reject('SKILL_EXECUTION_NOT_ADMITTED');
+    }
+    const previous = batch ? state.preparedSkills : state.preparedSkill && [state.preparedSkill];
+    const basis = entries => entries.map(({source, nativeInput}) => ({source, nativeInput}));
+    if (previous && digest(basis(items)) !== digest(basis(previous))) reject('SKILL_SOURCE_CHANGED');
     await guard('after-skill-preparation');
-    if (!state.preparedSkill) state = {...state, preparedSkill: prepared};
+    if (!previous) state = {...state, [batch ? 'preparedSkills' : 'preparedSkill']: prepared};
   }
   async function closeNative() {
     if (!native) return null;
@@ -263,11 +271,13 @@ function createExternalHandoff(options) {
   function prepare(raw) {
     if (busy) return Promise.reject(Object.assign(new Error('OPERATION_BUSY'), {code: 'OPERATION_BUSY'}));
     if (state.phase !== 'new') return Promise.reject(Object.assign(new Error('ALREADY_PREPARED'), {code: 'ALREADY_PREPARED'}));
-    const allowed = new Set(['transferId', 'scopeRef', 'cwd', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'sandbox', 'writeScope']);
+    const allowed = new Set(['transferId', 'scopeRef', 'cwd', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope']);
     if (!raw || Object.keys(raw).some(key => !allowed.has(key)) ||
         !['transferId', 'scopeRef', 'cwd', 'model', 'intake', 'continuation', 'postRelease'].every(key => text(raw[key])) ||
         !path.isAbsolute(raw.cwd) || !Number.isSafeInteger(raw.deadlineMs) || raw.deadlineMs <= Date.now() || raw.deadlineMs - Date.now() > 0x7fffffff ||
         (raw.effort !== undefined && !text(raw.effort)) ||
+        (Object.hasOwn(raw, 'skillRequests') && (Object.hasOwn(raw, 'skillRequest') ||
+          !Array.isArray(raw.skillRequests) || !raw.skillRequests.length)) ||
         ![undefined, 'read-only', 'workspace-write'].includes(raw.sandbox) ||
         (raw.sandbox === 'workspace-write' ? !raw.writeScope : raw.writeScope !== undefined)) return Promise.reject(Object.assign(new Error('INVALID_PLAN'), {code: 'INVALID_PLAN'}));
     plan = Object.freeze(copy(raw)); deadline = performance.now() + plan.deadlineMs - Date.now();

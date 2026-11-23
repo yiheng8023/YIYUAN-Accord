@@ -46,6 +46,10 @@ class HookEventScopeTests(unittest.TestCase):
             startup = self.run_hook(folder, event)['hookSpecificOutput']
             self.assertEqual(startup['hookEventName'], 'SessionStart')
             self.assertIn('Accord task entry:', startup['additionalContext'])
+            helper = ROOT / 'runtime/task-checkpoint.cjs'
+            entry = ROOT / 'plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome'
+            self.assertTrue(any(f'node "{ref}" --help' in startup['additionalContext']
+                                for ref in (helper, os.path.relpath(helper, entry))))
             self.assertNotIn('no-approval-surface', startup['additionalContext'])
             event['source'] = 'resume'
             output = self.run_hook(folder, event)['hookSpecificOutput']
@@ -149,12 +153,13 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             self.assertEqual((unknown['sizes'], unknown['output']), ([16384], {}))
 
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
+        from yiyuan_accord.guardrails import hook_repository_entry
         development = json.loads((ROOT / 'product/development.json').read_bytes())
         self.assertEqual([p['id'] for p in development['delivery']['hostProjections']],
                          ['codex'])
         canonical = (ROOT / 'runtime/accord-hook.cjs').read_bytes()
         package = ROOT / 'plugins/yiyuan-accord-codex'
-        self.assertEqual((package / 'runtime/accord-hook.cjs').read_bytes(), canonical)
+        self.assertEqual(hook_repository_entry((package / 'runtime/accord-hook.cjs').read_bytes()), canonical)
         hooks = json.loads((package / 'hooks/hooks.json').read_bytes())['hooks']
         self.assertNotIn('PostToolBatch', hooks)
         self.assertFalse((ROOT / 'plugins/yiyuan-accord-claude').exists())

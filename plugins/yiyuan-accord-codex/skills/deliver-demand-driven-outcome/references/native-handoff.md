@@ -109,10 +109,15 @@ and respecting one writer per scope. Independent source work may continue.
    fall back to full access.
 5. An optional `skillRequest` uses the same exact source, enabled native selection
    and delegation contract as [prepare-skill](../../coordinate-capabilities/references/native-capabilities.md).
-   Read the selected body and restrictions first. The runtime re-queries native
-   inventory and binds the prepared typed Skill input into the first continuation;
-   changed source, policy or enabled state holds dependent work. Prepared input
-   does not prove the target read or applied the Skill.
+   When the work needs a main Skill and companion Skills, supply `skillRequests`
+   instead. List up to eight distinct Skills in dispatch order. Review every
+   selected body and its restrictions, and bind both hashes for each request.
+   A companion named in the main Skill still needs its own review. Use `null`
+   for a policy hash only after checking the policy file is absent. The runtime
+   prepares the group from one native catalog observation at each verification
+   stage and sends the typed inputs together in the first continuation. A changed
+   source, policy or enabled state holds dependent work. Verify the target's actual
+   loading and use separately from preparation.
 6. After verified target intake and any write preparation, `commit` conditionally transfers the durable
    writer lease and requests first useful continuation. Only after that work is
    verified, `release` records the source duty release and starts the specified

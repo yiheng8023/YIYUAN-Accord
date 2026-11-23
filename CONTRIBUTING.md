@@ -192,8 +192,9 @@ It runs the three current development checks on tracked working-tree bytes
 in a new directory outside the checkout. This lets the maintenance checkout
 keep ignored evidence such as `.tmp` while the product checker examines the
 isolated copy.
-When editing the packaged `codex-context.cjs`, refresh the SHA-256 pin in
-[the repository entry](runtime/codex-context.cjs) before this check.
+When editing the packaged `codex-context.cjs` or `accord-hook.cjs`, refresh the
+SHA-256 pin in the corresponding checkout entry
+([context](runtime/codex-context.cjs), [Hook](runtime/accord-hook.cjs)).
 Use an existing short parent directory and a fresh check directory.
 
 ~~~powershell

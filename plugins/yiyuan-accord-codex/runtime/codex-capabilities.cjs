@@ -12,6 +12,7 @@ const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
 const MAX_INPUT = 65536;
 const MAX_SOURCE = 262144;
 const MAX_POLICY = 65536;
+const MAX_REVIEWED_SKILLS = 8;
 const HASH = /^[a-f0-9]{64}$/i;
 const QUALIFIED_SKILL = /^[a-z0-9_-]+:[a-z0-9_-]+$/i;
 const CATALOG_RECHECK_DELAYS = [150, 700, 2000];
@@ -248,10 +249,12 @@ function safeProjection(raw, cwd, phrases) {
     path: text(row?.path, 32768) && path.isAbsolute(row.path) ? row.path : null, detailsOmitted: true}));
   return {projection: {skills, errors}, nativeNames, namespaces, loadErrorCount: errors.length};
 }
-async function inventory(options, selection = null) {
+async function inventory(options, requested = null) {
   if (!object(options)) fail('INVALID_INPUT', 'inventory options are required');
+  const selections = Array.isArray(requested) ? requested : requested ? [requested] : [];
   const phrases = Object.hasOwn(options, 'skillQuery') ? queryPhrases(options.skillQuery) : null;
-  const terms = (selection ? [selection.name] : phrases || []).map(value => value.trim().toLowerCase());
+  const terms = (selections.length ? selections.map(selection => selection.name) : phrases || [])
+    .map(value => value.trim().toLowerCase());
   const exactNames = [...new Set(terms.filter(value => QUALIFIED_SKILL.test(value)))];
   const cwd = existingCwd(options.cwd);
   const deadlineMs = milliseconds(options.deadlineMs, 10000, 60000);
@@ -333,11 +336,11 @@ async function inventory(options, selection = null) {
       !terms.some(term => snapshot.nativeNames.has(term));
     const initialNamespaces = snapshot.namespaces.size;
     let initialStartupCheck = firstGeneralLookup;
-    const selectionMissing = () => !!selection && QUALIFIED_SKILL.test(selection.name) &&
+    const selectionMissing = selection => QUALIFIED_SKILL.test(selection.name) &&
       !snapshot.projection.skills.some(row => row.name === selection.name && sameSourcePath(row.path, selection.path));
     const gap = () => ({requestedExactUnconfirmed: exactNames.filter(name => !snapshot.nativeNames.has(name)),
       priorNamespacesMissing: [...knownNamespaces].filter(name => !snapshot.namespaces.has(name)).length,
-      ...(selection ? {requestedSourceUnconfirmed: selectionMissing()} : {})});
+      ...(selections.length ? {requestedSourceUnconfirmed: selections.some(selectionMissing)} : {})});
     const needsRecheck = () => {
       const missing = gap();
       return !snapshot.loadErrorCount && (initialStartupCheck || missing.requestedSourceUnconfirmed ||
@@ -370,9 +373,10 @@ async function inventory(options, selection = null) {
     // A reviewed exact path can be missing even after the normal lookup window.
     // Keep at most two late reads in its existing deadline, without admitting
     // the path until the native list and the subsequent source hash agree.
-    if (selection?.expectedSha256) {
+    const reviewed = selections.filter(selection => selection.expectedSha256);
+    if (reviewed.length) {
       for (const finalRead of [false, true]) {
-        if (recheckFailed || snapshot.loadErrorCount || !selectionMissing()) break;
+        if (recheckFailed || snapshot.loadErrorCount || !reviewed.some(selectionMissing)) break;
         const available = deadline - performance.now() - Math.max(300, reloadBudget);
         if (available < 300) break;
         await delay(finalRead ? available : Math.min(1000, available / 2));
@@ -598,57 +602,81 @@ function requestMentionsSkill(request, name) {
   return Array.from(request.matchAll(/\$([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9][a-zA-Z0-9_-]*)?)/g),
     match => match[1]).includes(name);
 }
-async function prepare(raw, options) {
-  const request = requestInput(raw); // Reject invalid origin before any process.
+function prepareSelected(request, current) {
+  const exact = current.skills.filter(row => row.name === request.selection.name && samePath(row.path, request.selection.path));
+  const matches = exact.length ? exact : current.skills.filter(row => row.name === request.selection.name && sameSourcePath(row.path, request.selection.path));
+  if (!matches.length && QUALIFIED_SKILL.test(request.selection.name) && current.catalogCoverage.requestedSourceUnconfirmed) {
+    fail('SKILL_CATALOG_UNCONFIRMED', 'exact selected plugin Skill was not observed in this native snapshot');
+  }
+  if (!matches.length || matches.some(row => row.enabled !== matches[0].enabled || !sameSourcePath(row.path, matches[0].path))) fail('SKILL_NOT_FOUND', 'exact selected skill is not unique in this native cwd inventory');
+  const chosen = matches[0];
+  if (!chosen.enabled) fail('SKILL_DISABLED', 'selected skill is disabled; no input was prepared');
+  const skill = readSource(chosen.path, MAX_SOURCE);
+  const policyPath = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
+  const yaml = readSource(policyPath, MAX_POLICY, true);
+  const expected = request.selection;
+  if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
+      Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
+  const policy = invocationPolicy(skill.body, yaml?.body ?? null);
+  const review = expected.invocationReview;
+  if (policy.disableModelInvocation === 'unknown' || review?.disposition === 'personal-action-required') {
+    fail('SKILL_INVOCATION_RESTRICTED', 'the source declaration is ambiguous or the reviewed workflow requires personal action');
+  }
+  if (policy.disableModelInvocation === true && !review) {
+    fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the selected source and existing delegation for an explicit native invocation; bind both hashes and the effect, without asking the user to name the Skill');
+  }
+  const mentioned = requestMentionsSkill(request.originalRequest, chosen.name);
+  const first = expected.firstSelection ?? {origin: 'unknown', sourceRef: null};
+  const origin = {selection: 'coordinator-dispatched', originalRequest: request.originalRequest,
+    firstSelection: mentioned && first.origin === 'coordinator' ? {...first, origin: 'unknown'} : first,
+    originalMentionsSkill: mentioned,
+    sourceRef: request.delegation.sourceRef, scope: request.delegation.scope,
+    ...(review ? {invocationReview: {disposition: review.disposition, sourceRef: review.sourceRef, basis: review.basis}} : {})};
+  const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
+    policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
+    policy};
+  const instruction = `$${chosen.name}\nThe coordinator dispatched this bounded subtask. The recorded first selection identifies its trigger.\n` +
+    'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
+    JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
+  const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
+  const coverage = current.catalogCoverage;
+  const cliAvailable = uniqueName && !coverage.priorNamespacesMissing && !coverage.recheckFailed && !coverage.backgroundCompletion;
+  return {schema: 'yiyuan-accord-prepared-skill-input/v1', status: 'prepared-not-authorized-or-executed',
+    cwd: current.cwd, origin, source, nativeInput: [{type: 'text', text: instruction}, {type: 'skill', name: chosen.name, path: chosen.path}],
+    cli: {available: cliAvailable, reason: !uniqueName ? 'ambiguous-enabled-name' :
+      cliAvailable ? 'unique-enabled-name' : 'native-catalog-coverage-unconfirmed',
+      stdin: cliAvailable ? instruction : null, requiresNativeLoadVerification: true},
+    catalogCoverage: current.catalogCoverage, process: current.process,
+    claimLimit: 'Preparation is neither source-body approval nor execution. Reconcile current authority and source restrictions, then verify actual native source loading, effects and exit. No sandbox/model or parent-thread change is requested.'};
+}
+async function prepareSelections(requests, options) {
   if (options && Object.hasOwn(options, 'skillQuery')) fail('INVALID_INPUT', 'skill query applies only to inventory');
-  const current = await inventory(options, request.selection);
+  const current = await inventory(options, requests.map(request => request.selection));
   try {
-    const exact = current.skills.filter(row => row.name === request.selection.name && samePath(row.path, request.selection.path));
-    const matches = exact.length ? exact : current.skills.filter(row => row.name === request.selection.name && sameSourcePath(row.path, request.selection.path));
-    if (!matches.length && current.catalogCoverage.requestedSourceUnconfirmed) {
-      fail('SKILL_CATALOG_UNCONFIRMED', 'exact selected plugin Skill was not observed in this native snapshot');
+    const prepared = requests.map(request => prepareSelected(request, current));
+    for (const [index, item] of prepared.entries()) {
+      if (prepared.slice(0, index).some(other => item.source.name === other.source.name ||
+          sameSourcePath(item.source.realPath, other.source.realPath))) {
+        fail('INVALID_INPUT', 'select distinct Skill names and source files');
+      }
     }
-    if (!matches.length || matches.some(row => row.enabled !== matches[0].enabled || !sameSourcePath(row.path, matches[0].path))) fail('SKILL_NOT_FOUND', 'exact selected skill is not unique in this native cwd inventory');
-    const chosen = matches[0];
-    if (!chosen.enabled) fail('SKILL_DISABLED', 'selected skill is disabled; no input was prepared');
-    const skill = readSource(chosen.path, MAX_SOURCE);
-    const policyPath = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
-    const yaml = readSource(policyPath, MAX_POLICY, true);
-    const expected = request.selection;
-    if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
-        Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
-    const policy = invocationPolicy(skill.body, yaml?.body ?? null);
-    const review = expected.invocationReview;
-    if (policy.disableModelInvocation === 'unknown' || review?.disposition === 'personal-action-required') {
-      fail('SKILL_INVOCATION_RESTRICTED', 'the source declaration is ambiguous or the reviewed workflow requires personal action');
-    }
-    if (policy.disableModelInvocation === true && !review) {
-      fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the selected source and existing delegation for an explicit native invocation; bind both hashes and the effect, without asking the user to name the Skill');
-    }
-    const mentioned = requestMentionsSkill(request.originalRequest, chosen.name);
-    const first = expected.firstSelection ?? {origin: 'unknown', sourceRef: null};
-    const origin = {selection: 'coordinator-dispatched', originalRequest: request.originalRequest,
-      firstSelection: mentioned && first.origin === 'coordinator' ? {...first, origin: 'unknown'} : first,
-      originalMentionsSkill: mentioned,
-      sourceRef: request.delegation.sourceRef, scope: request.delegation.scope,
-      ...(review ? {invocationReview: {disposition: review.disposition, sourceRef: review.sourceRef, basis: review.basis}} : {})};
-    const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
-      policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
-      policy};
-    const instruction = `$${chosen.name}\nThe coordinator dispatched this bounded subtask. The recorded first selection identifies its trigger.\n` +
-      'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
-      JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
-    const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
-    const coverage = current.catalogCoverage;
-    const cliAvailable = uniqueName && !coverage.priorNamespacesMissing && !coverage.recheckFailed && !coverage.backgroundCompletion;
-    return {schema: 'yiyuan-accord-prepared-skill-input/v1', status: 'prepared-not-authorized-or-executed',
-      cwd: current.cwd, origin, source, nativeInput: [{type: 'text', text: instruction}, {type: 'skill', name: chosen.name, path: chosen.path}],
-      cli: {available: cliAvailable, reason: !uniqueName ? 'ambiguous-enabled-name' :
-        cliAvailable ? 'unique-enabled-name' : 'native-catalog-coverage-unconfirmed',
-        stdin: cliAvailable ? instruction : null, requiresNativeLoadVerification: true},
-      catalogCoverage: current.catalogCoverage, process: current.process,
-      claimLimit: 'Preparation is neither source-body approval nor execution. Reconcile current authority and source restrictions, then verify actual native source loading, effects and exit. No sandbox/model or parent-thread change is requested.'};
+    return prepared;
   } catch (error) { error.processState = current.process; throw error; }
+}
+async function prepare(raw, options) {
+  const [prepared] = await prepareSelections([requestInput(raw)], options);
+  return prepared;
+}
+async function prepareBatch(raw, options) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_REVIEWED_SKILLS) {
+    fail('INVALID_INPUT', 'provide an ordered, bounded set of reviewed Skill requests');
+  }
+  const requests = raw.map(requestInput);
+  if (requests.some(({selection}) => !Object.hasOwn(selection, 'expectedSha256') ||
+      !Object.hasOwn(selection, 'expectedPolicySha256'))) {
+    fail('INVALID_INPUT', 'bind both reviewed hashes for each Skill in the batch');
+  }
+  return prepareSelections(requests, options);
 }
 async function readStdin(deadlineMs) {
   if (process.stdin.isTTY) fail('INVALID_INPUT', 'prepare requires piped JSON, not an interactive prompt');
@@ -691,4 +719,5 @@ if (require.main === module && process.platform === 'linux' && process.send && p
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, boundResult, launcher, invocationPolicy, selectionOrigins, requestMentionsSkill, queryPhrases};
+module.exports = {inventory, prepare, prepareBatch, boundResult, launcher, invocationPolicy,
+  selectionOrigins, requestMentionsSkill, queryPhrases, MAX_REVIEWED_SKILLS};

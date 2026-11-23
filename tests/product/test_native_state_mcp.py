@@ -1133,23 +1133,35 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.execution_at_phase(call, operation_id, 'awaiting-intake-review', timeout=timeout)
         return operation_id
 
-    def execution_skill(self, enabled=True, *, catalog_mode='normal'):
+    def write_execution_skill(self, name, metadata=''):
+        skill = self.work/'managed'/name/'SKILL.md'
+        policy = skill.parent/'agents'/'openai.yaml'
+        policy.parent.mkdir(parents=True)
+        skill.write_text(f'---\nname: {name}\n{metadata}---\nReview evidence for the candidate.\n', encoding='utf-8')
+        policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
+        return {'name': name, 'path': str(skill), 'expectedSha256': hashlib.sha256(skill.read_bytes()).hexdigest(),
+                'expectedPolicySha256': hashlib.sha256(policy.read_bytes()).hexdigest()}, policy
+
+    def execution_skill(self, enabled=True, *, catalog_mode='normal', extra_skills=()):
         from types import SimpleNamespace
         from tests.product.test_codex_capabilities import CodexCapabilitiesTests
-        skill = self.work/'managed'/'sample'/'SKILL.md'
-        skill.parent.mkdir(parents=True)
-        skill.write_text('---\nname: sample\n---\nReview the candidate only.\n', encoding='utf-8')
-        policy = skill.parent/'agents'/'openai.yaml'
-        policy.parent.mkdir()
-        policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
+        selection, _ = self.write_execution_skill('sample')
+        skill = Path(selection['path'])
         fixture = CodexCapabilitiesTests.fixture(SimpleNamespace(root=self.work, skill=skill,
-            log=self.work/'skill-query.jsonl'), enabled=enabled, duplicate=True, mode=catalog_mode)
-        request = {'originalRequest': 'Review the candidate',
+            log=self.work/'skill-query.jsonl'), enabled=enabled, duplicate=True, mode=catalog_mode,
+            extra_skills=extra_skills)
+        return fixture, {'originalRequest': 'Review the candidate',
             'delegation': {'sourceRef': 'current-bound-goal', 'scope': 'Review only'},
-            'selection': {'name': 'sample', 'path': str(skill),
-                'expectedSha256': hashlib.sha256(skill.read_bytes()).hexdigest(),
-                'expectedPolicySha256': hashlib.sha256(policy.read_bytes()).hexdigest()}}
-        return fixture, request
+            'selection': selection}
+
+    def execution_skill_batch(self, *, companion_reviewed=True):
+        selection, policy = self.write_execution_skill('companion', 'disable-model-invocation: true\n')
+        fixture, primary = self.execution_skill(extra_skills=(
+            {'name': 'companion', 'path': selection['path'], 'enabled': True, 'scope': 'user'},))
+        if companion_reviewed:
+            selection['invocationReview'] = {'disposition': 'delegated-explicit',
+                'sourceRef': 'companion-source-and-scope-review', 'basis': 'Read-only evidence work under the current goal.'}
+        return fixture, [primary, {**primary, 'selection': selection}], policy
 
     def check_prestart_slot_reclamation(self, disposition):
         contract = self.execution_contract()
@@ -6768,6 +6780,50 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual(held['failure'], 'SKILL_DISABLED')
         self.assertFalse((self.root/'native-wire.jsonl').exists())
+
+    def test_execution_skill_batch_uses_one_snapshot_and_preserves_item_order(self):
+        contract = self.execution_contract()
+        fixture, requests, _ = self.execution_skill_batch()
+        _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        operation_id = self.execution_prepare(call, **contract, skillRequests=requests)
+        waiting = self.wait_for_execution_review(call, operation_id)
+        self.assertEqual(waiting['reviewRequest']['stage'], 'prepare')
+        traffic = [json.loads(line) for line in (self.work/'skill-query.jsonl').read_text().splitlines()]
+        self.assertEqual(traffic.count('skills/list'), 1)
+        self.execution_accept(call, operation_id, 'prepare')
+        self.execution_accept(call, operation_id, 'target-created')
+        self.execution_at_phase(call, operation_id, 'awaiting-intake-review')
+        call('commit', operationId=operation_id)
+        self.execution_accept(call, operation_id, 'commit')
+        self.execution_at_phase(call, operation_id, 'awaiting-release-review')
+        turns = [r['params']['input'] for r in self.execution_wire() if r['method']=='turn/start']
+        self.assertEqual([item['type'] for item in turns[0]], ['text'])
+        self.assertEqual([item for item in turns[1] if item['type']=='skill'], [
+            {'type': 'skill', 'name': r['selection']['name'], 'path': r['selection']['path']} for r in requests])
+        self.assertEqual(turns[1][-1]['text'], contract['continuation'])
+        call('cancel', operationId=operation_id, reason='batch transport fixture complete')
+
+    def test_execution_skill_batch_rejects_unreviewed_companion_before_native_start(self):
+        contract = self.execution_contract()
+        fixture, requests, _ = self.execution_skill_batch(companion_reviewed=False)
+        _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        operation_id = self.execution_prepare(call, **contract, skillRequests=requests)
+        held = self.execution_at_phase(call, operation_id, 'held')
+        self.assertEqual((held['failure'], held['writer']), ('SKILL_INVOCATION_REVIEW_REQUIRED', 'source'))
+        self.assertFalse((self.root/'native-wire.jsonl').exists())
+
+    def test_execution_skill_batch_checks_companion_again_before_transfer(self):
+        contract = self.execution_contract()
+        fixture, requests, policy = self.execution_skill_batch()
+        _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        operation_id = self.execution_intake(call, {**contract, 'skillRequests': requests})
+        call('commit', operationId=operation_id)
+        waiting = self.wait_for_execution_review(call, operation_id)
+        self.assertEqual(waiting['reviewRequest']['stage'], 'commit')
+        policy.write_text('policy:\n  allow_implicit_invocation: true\n', encoding='utf-8')
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
+        self.assertEqual(held['writer'], 'source')
+        self.assertEqual(sum(r['method']=='turn/start' for r in self.execution_wire()), 1)
 
     def test_execution_skill_policy_is_observed_not_self_authorized(self):
         contract = self.execution_contract()
