@@ -61,7 +61,7 @@ class ObligationEvidenceTests(unittest.TestCase):
     def test_coordinator_adoption_requires_the_exact_eligible_skill_sources(self):
         with self.history():
             contract, case, base, state = self.fixture()
-            for condition in ('missing', 'changed-body', 'unreviewed-explicit', 'delegated-explicit',
+            for condition in ('missing', 'changed-body', 'unreviewed-explicit', 'unreviewed-native-opt-out', 'delegated-explicit',
                               'unknown', 'implicit-enabled', 'nested-setting', 'author-exclusion'):
                 with self.subTest(condition=condition):
                     def observer(request):
@@ -70,9 +70,13 @@ class ObligationEvidenceTests(unittest.TestCase):
                             return result
                         w = result['obligationEvidence']['supplement-1']
                         material = w.get('invocationEvidence')
+                        if condition in ('unreviewed-explicit', 'unreviewed-native-opt-out'):
+                            selection = w['chain'][1]
+                            del selection['facts']['invocationReview']
+                            refresh_node_source(w, selection)
                         if condition == 'missing':
                             w.pop('invocationEvidence', None)
-                        elif material is not None:
+                        elif condition != 'unreviewed-native-opt-out':
                             if condition == 'author-exclusion':
                                 material['permitsCoordinator'] = False
                             elif condition == 'changed-body':
@@ -92,10 +96,6 @@ class ObligationEvidenceTests(unittest.TestCase):
                                 for node in w['chain']:
                                     if identity in node['facts']:
                                         node['facts'][identity]['sha256'] = digest
-                                    if node['type'] == 'select' and condition == 'delegated-explicit':
-                                        node['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
-                                            'sourceRef': w['sources']['analysis']['sourceRef'],
-                                            'basis': 'The user delegated this bounded review. The source permits an explicit native call.'}
                                     refresh_node_source(w, node)
                                 self.bind_first_selection(w)
                                 refresh_node_source(w, w['chain'][1])
@@ -276,7 +276,9 @@ class ObligationEvidenceTests(unittest.TestCase):
                 'oneWriter': 'root', 'resourceLimits': {'seconds': 60},
                 'deadlineAt': (stamp + timedelta(seconds=50)).isoformat()}
             facts = [bound,
-                {**identity, 'selectionAuthority': 'coordinator-delegated'},
+                {**identity, 'selectionAuthority': 'coordinator-delegated',
+                 'invocationReview': {'disposition': 'delegated-explicit', 'sourceRef': 'fixture://analysis',
+                    'basis': 'The source permits delegation of the requested read-only review.'}},
                 {**identity, 'origin': 'native-skill-loader', 'fullBodyLoaded': True, 'dependenciesLoaded': True},
                 {**identity, 'useful': True, 'actualEffect': 'Source-linked review adopted by root'},
                 {**identity, 'resourcesReleased': True, 'poststate': 'No task-owned processes remain'}]

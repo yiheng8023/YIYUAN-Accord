@@ -235,7 +235,8 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and selection['selectionAuthority'] == 'coordinator-delegated'
                 and selection['confirmedExecutor'] == roles['executor']
                 and selection['confirmedPermissions'] == permissions['executor'])
-        if policy['disableModelInvocation'] is True or 'invocationReview' in selection:
+        if (policy['disableModelInvocation'] is True or policy['allowImplicitInvocation'] is False
+                or 'invocationReview' in selection):
             review = selection.get('invocationReview')
             source_refs = {sources[key]['sourceRef'] for key in witness['invocationEvidence']['reviewSources']}
             require(isinstance(review, dict) and set(review) == {'disposition', 'basis', 'sourceRef'}
