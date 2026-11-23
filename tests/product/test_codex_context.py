@@ -610,7 +610,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         # Exercise persisted host controls through the real MCP reader, both
         # before the captured input and as a later change to its source evidence.
         metadata_cases = ({}, {'history_sequence': 0}, {'sampled_through_sequence': 0},
-            {'history_sequence': 17, 'sampled_through_sequence': 12},
+            {'history_sequence': 17, 'sampled_through_sequence': 12, 'model_search_state': 'unused'},
             {'history_sequence': 2**53-1, 'sampled_through_sequence': 2**53-1})
         for position, metadata in ((p, m) for p in ('origin', 'tail') for m in metadata_cases):
             with self.subTest(position=position, metadata=metadata):
@@ -635,6 +635,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         invalid = (None, True, False, -1, 0.5, '17', [], {}, 2**53, 2**64-1, 2**64)
         cases = [(key + '-' + repr(value), {key: value})
             for key in ('history_sequence', 'sampled_through_sequence') for value in invalid]
+        cases += [(repr(value), {'model_search_state': value}) for value in (None, True, '', 'future', {})]
         cases += [('unknown', {'future_metadata': 1}), ('client', {'client_authored': True}),
             ('host-flag', {'harness_authored_configuration': False}),
             ('client-type', {'client_authored': 0}), ('host-flag-type', {'harness_authored_configuration': 1}),

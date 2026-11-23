@@ -182,7 +182,7 @@ function typedAmbient(line, turnId, activeContextAt) {
     // Recognize only the observed empty snapshot and retain it for review.
     if (singlePartSelection) {
       const at = rolloutUtcTime(line.timestamp);
-      return goalProducerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
+      return producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
         integer(line.ordinal) && line.ordinal >= 0 && activeContextAt !== null && at !== null && at >= activeContextAt &&
         metadata.create_time >= 0 && value ===
         '<external_codex_apps_selected_page_part_1_of_1>Companion Page snapshot part 1 of 1:\n' +
@@ -228,10 +228,8 @@ function goalRuntimeContext(payload, turnId) {
 
 const GOAL_STATUSES = ['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete'];
 
-// Local producer shape, not a schema for arbitrary Codex messages. A Goal
-// control must not hide a foreign root, inherited authorization or extra
-// configuration/tool semantics behind otherwise valid text/provenance.
-function goalProducerKeys(value, required, optional = []) {
+// Match the observed producer shape. Extra keys can carry control semantics.
+function producerKeys(value, required, optional = []) {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
     required.every(key => Object.hasOwn(value, key)) &&
     Object.keys(value).every(key => required.includes(key) || optional.includes(key));
@@ -255,23 +253,23 @@ function userGoalControl(line, binding, turnId, contextAt) {
   // contextual Message. The formatter sets these optional message fields to
   // None; only a neutral null is accepted if an older envelope includes them.
   // Goal stamping may supply creation time and rollout may supply ordinal.
-  if (!goalProducerKeys(line, ['type', 'payload', 'timestamp', 'metadata'], ['ordinal']) ||
+  if (!producerKeys(line, ['type', 'payload', 'timestamp', 'metadata'], ['ordinal']) ||
       typeof line.timestamp !== 'string' ||
       Object.hasOwn(line, 'ordinal') && !integer(line.ordinal) ||
-      !goalProducerKeys(line.metadata, ['client_authored', 'user_input_order']) ||
-      !goalProducerKeys(p, ['type', 'role', 'id', 'content', 'internal_chat_message_metadata_passthrough'],
+      !producerKeys(line.metadata, ['client_authored', 'user_input_order']) ||
+      !producerKeys(p, ['type', 'role', 'id', 'content', 'internal_chat_message_metadata_passthrough'],
         ['status', 'encrypted_content', 'phase']) ||
       ['status', 'encrypted_content', 'phase'].some(key => Object.hasOwn(p, key) && p[key] !== null) ||
-      !goalProducerKeys(m, ['turn_id', 'content_item_kinds', 'content_item_metadata'], ['create_time']) ||
+      !producerKeys(m, ['turn_id', 'content_item_kinds', 'content_item_metadata'], ['create_time']) ||
       Object.hasOwn(m, 'create_time') && (typeof m.create_time !== 'number' || !Number.isFinite(m.create_time) || m.create_time < 0)) return null;
   if (line?.type !== 'response_item' || p?.type !== 'message' || p.role !== 'user' ||
       !boundedText(p.id, 200) || !goalUtf8Text(p.id) || line.metadata?.client_authored !== false ||
       !Array.isArray(kinds) || kinds.length !== 1 || !['user.goal', 'user.goal.omitted'].includes(kinds[0]) ||
       !Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'input_text' ||
-      !goalProducerKeys(content[0], ['type', 'text']) ||
+      !producerKeys(content[0], ['type', 'text']) ||
       typeof content[0].text !== 'string' || !Array.isArray(attribution) ||
       attribution.length !== 1 ||
-      !goalProducerKeys(attribution[0], ['provenance']) ||
+      !producerKeys(attribution[0], ['provenance']) ||
       canonical(attribution[0]?.provenance) !== canonical({type: 'harness', hook: false}) ||
       !integer(line.metadata.user_input_order) || !boundedText(m.turn_id, 200) || !goalUtf8Text(m.turn_id) ||
       m.turn_id !== turnId && !/^auto-compact-(?:0|[1-9]\d*)$/u.test(m.turn_id) ||
@@ -317,7 +315,7 @@ function userGoalControl(line, binding, turnId, contextAt) {
 // No rollout cleared event is defined by the pinned protocol: keep it unknown.
 function goalStateObservation(line, binding, turnId, contextAt) {
   const p = line?.payload, g = p?.goal;
-  if (!goalProducerKeys(line, ['type', 'payload', 'timestamp'], ['ordinal']) ||
+  if (!producerKeys(line, ['type', 'payload', 'timestamp'], ['ordinal']) ||
       typeof line.timestamp !== 'string' ||
       Object.hasOwn(line, 'ordinal') && !integer(line.ordinal) ||
       line?.type !== 'event_msg' || p?.type !== 'thread_goal_updated' ||
@@ -565,20 +563,16 @@ function lateOriginOutput(row, binding) {
 // ordered source evidence, never a human instruction or authority to act.
 // The 200-character bound is local; callers must review custom value semantics.
 function configurationUpdate(line) {
-  const p = line?.payload, m = line?.metadata;
+  const p = line?.payload;
+  const {client_authored: clientAuthored, harness_authored_configuration: hostAuthored, ...metadata} = line?.metadata ?? {};
   return line?.type === 'response_item' && p?.type === 'configuration_update' &&
-    Object.keys(p).sort().join(',') === 'reasoning,type' &&
-    p.reasoning && typeof p.reasoning === 'object' && !Array.isArray(p.reasoning) &&
-    Object.keys(p.reasoning).join(',') === 'effort' &&
-    boundedText(p.reasoning.effort, 200) &&
-    m && typeof m === 'object' && !Array.isArray(m) &&
-    Object.keys(m).every(key => ['client_authored', 'harness_authored_configuration',
-      'history_sequence', 'sampled_through_sequence'].includes(key)) &&
-    m.client_authored === false && m.harness_authored_configuration === true &&
-    // The producer omits absent Option<u64> values. Preserve exact JS integer
-    // bounds; these counters neither replace source order nor grant authority.
-    ['history_sequence', 'sampled_through_sequence'].every(key =>
-      !Object.hasOwn(m, key) || integer(m[key]));
+    producerKeys(p, ['reasoning', 'type']) && producerKeys(p.reasoning, ['effort']) &&
+    boundedText(p.reasoning.effort, 200) && clientAuthored === false && hostAuthored === true &&
+    Object.entries(metadata).every(([key, value]) => {
+      // Keep unfamiliar search states unresolved until their producer is verified.
+      if (key === 'model_search_state') return value === 'unused';
+      return (key === 'history_sequence' || key === 'sampled_through_sequence') && integer(value);
+    });
 }
 
 function originMatcher(line, prior, binding, promptHash) {
@@ -1575,7 +1569,7 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
     if (hook?.type !== 'response_item' || p?.type !== 'message' || p.role !== 'developer' ||
         meta?.turn_id !== binding.turnId || !Array.isArray(meta.content_item_kinds) ||
         meta.content_item_kinds.length !== 1 || meta.content_item_kinds[0] !== 'hooks.additional_context' ||
-        !Array.isArray(attribution) || attribution.length !== 1 || !goalProducerKeys(attribution[0], ['provenance']) ||
+        !Array.isArray(attribution) || attribution.length !== 1 || !producerKeys(attribution[0], ['provenance']) ||
         canonical(attribution[0]?.provenance) !== canonical({type: 'harness', hook: true}) ||
         !Array.isArray(p.content) || p.content.length !== 1 || p.content[0]?.type !== 'input_text' ||
         typeof notice !== 'string' || !notice.startsWith('Accord input/state notice. ') ||
@@ -1665,27 +1659,27 @@ function retryNonControlAppend(row, binding, onlyType = null) {
   if (!onlyType && retryRecordIsBenign(row)) return true;
   const line = parseRow(row), p = line?.payload;
   if (onlyType && line?.type !== onlyType) return false;
-  if (!goalProducerKeys(line, ['timestamp', 'type', 'payload'], ['ordinal']) ||
+  if (!producerKeys(line, ['timestamp', 'type', 'payload'], ['ordinal']) ||
       typeof line.timestamp !== 'string' || !integer(Date.parse(line.timestamp)) ||
       Object.hasOwn(line, 'ordinal') && !integer(line.ordinal)) return false;
   if (line.type === 'token_usage_record') {
-    return goalProducerKeys(p, ['thread_id', 'turn_id', 'session_id', 'root_turn_id',
+    return producerKeys(p, ['thread_id', 'turn_id', 'session_id', 'root_turn_id',
       'response_id', 'usage', 'turn_token_usage', 'thread_token_usage']) &&
       nativeExecutionRecord(line, binding, binding.turnId, binding.turnId);
   }
-  if (line.type !== 'event_msg' || !goalProducerKeys(p,
+  if (line.type !== 'event_msg' || !producerKeys(p,
       ['type', 'thread_id', 'turn_id', 'item', 'started_at_ms', 'completed_at_ms']) ||
       p.type !== 'item_completed' || p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId ||
       !integer(p.started_at_ms) || !integer(p.completed_at_ms) || p.completed_at_ms < p.started_at_ms) return false;
   const item = p.item;
-  return goalProducerKeys(item, ['type', 'id', 'process_id', 'command', 'cwd', 'parsed_cmd',
+  return producerKeys(item, ['type', 'id', 'process_id', 'command', 'cwd', 'parsed_cmd',
     'source', 'status', 'aggregated_output', 'exit_code', 'duration']) &&
     item.type === 'CommandExecution' && boundedText(item.id, 200) && boundedText(item.process_id, 200) &&
     Array.isArray(item.command) && item.command.length > 0 && item.command.every(text) &&
     text(item.cwd) && samePath(item.cwd, binding.cwd) && Array.isArray(item.parsed_cmd) &&
     item.source === 'unified_exec_startup' && item.status === 'completed' &&
     typeof item.aggregated_output === 'string' && Number.isSafeInteger(item.exit_code) &&
-    goalProducerKeys(item.duration, ['secs', 'nanos']) && integer(item.duration.secs) &&
+    producerKeys(item.duration, ['secs', 'nanos']) && integer(item.duration.secs) &&
     integer(item.duration.nanos) && item.duration.nanos < 1000000000;
 }
 

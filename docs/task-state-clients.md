@@ -104,6 +104,8 @@ Goal记录完整进入来源顺序、原字节摘要和pending列表，标为`so
 
 [3.3.17](operations/PLAN-v3.3.md#release-3.3.17-closeout) 接纳 metadata 中可选的 `history_sequence` 与 `sampled_through_sequence`，3.3.16 采用原二键白名单。[已核 producer](https://github.com/openai/codex/blob/b8cbdbfeff72869e5d715480572aad24f739aa65/codex-rs/history/src/lib.rs#L69) 省略不存在的 `Option<u64>` 字段；本地 JSON 读取仅接纳 0 至 `Number.MAX_SAFE_INTEGER` 的精确整数，显式 null、布尔、负数、小数、字符串及超出精确表示范围的数保持未决。未知 metadata 键继续拒绝。两个序号仅随原记录进入摘要，物理顺序、时间、来源身份和恢复关系仍按各自证据核验；仅序号变化也使旧游标失效。
 
+开发版 r176 接纳桌面实际记录中的可选 `model_search_state: "unused"`。该记录随宿主控制进入原始摘要，沿同一来源、时间和顺序核对。其他值保持未决。联网权限和实际搜索仍由各自的宿主动作证明。[桌面续办实测](operations/PLAN-v3.3.md#r176-work)
+
 原记录进入完整控制signals，返回独立`controls`观察：sourceRef、recordOffset、recordSha256、当前来源上下文关联的turnId、reasoningEffort及非人类/非权限说明。turnId不是该记录自带身份。设置不进入人类输入序列或替换输入摘要；后到或改写设置使旧cursor失效。响应过大时省略controls详情并给出数量及既有只读helper入口，不能把省略当无设置。调用者仍须理解实际设置及Goal/预算，保留暂停、恢复和权限；对账与绑定依旧分别执行。
 
 ## 宿主工具目录增量

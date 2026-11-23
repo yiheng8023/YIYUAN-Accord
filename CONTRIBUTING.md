@@ -198,6 +198,8 @@ python -B -X utf8 -m unittest discover -s tests/product -v
 
 For the current v5 development contract, `check-snapshot` runs the three static
 checks on tracked working-tree bytes in a new directory outside the source.
+When editing the packaged `codex-context.cjs`, refresh the SHA-256 pin in
+[the repository entry](runtime/codex-context.cjs) before this check.
 Use a verified full commit SHA and an existing parent for the new work directory:
 
 ~~~powershell
