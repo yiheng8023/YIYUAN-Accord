@@ -103,7 +103,7 @@ const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
 }, required: ['present'], additionalProperties: false});
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: 'Bind, pause, retire or explicitly reconcile this root task\'s saved native inputs using the exact observed epoch and revision. Identity comes only from native call metadata. For native-input-reconciliation-required, inspect_task_state with includeNativeInputs, review actual pending input and coverage, then reconcile-input with its evidenceCursor; rebind a complete reviewed contract under the returned new epoch. This does not resume a pause or clear recovery flags. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue every time; none of these five fields is inherited. Use inputs: [] when appropriate and at least one output predicate. When inspection exceeds its native input range, an explicit same-turn bind can recheck the existing contract within a larger cancellable read. Preserve its result, inputs, outputs, feasibility, pause and unresolved effects. If it returns nativeInputEvidence.enrichments, review their source parts via read_task_input with the returned cursor, explicitly reconcile-input and retry the original bind with the new epoch. These operations write no business files or user messages. Retire retains its existing task-state predicates. Metadata, reasons and source matches establish neither permission nor completion; verify the actual user decision.',
+  description: 'Manage this root checkpoint with the observed epoch and revision and native caller identity. Each bind supplies result, inputs, outputs, nextAction and canContinue. Preserve pauses, recovery flags and unresolved effects. Retire retains its output requirements. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts, reconcile-input with its evidenceCursor and rebind at the new epoch. A same-turn bind can use a larger cancellable read. For nativeInputEvidence.enrichments, use read_task_input with returned cursors before reconciliation. A successful advance may return reviewAffectedWork. Only checkpoint state is writable.',
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input']},
@@ -113,19 +113,15 @@ const MANAGE_TOOL = Object.freeze({
     expectedRevision: {...TOKEN_BOUND,
       description: 'Exact current checkpoint revision from inspect_task_state. The adapter never refreshes it automatically.'},
     result: {type: 'string', minLength: 1, maxLength: 16384,
-      description: 'Required for bind: the intended authorized outcome and its scope, preserved across work spans. Put progress in nextAction, necessary unresolved conditions and sourced result records. Reconcile an actual authorized goal change; explicitly supply the reviewed outcome on every bind.'},
+      description: 'Intended authorized outcome and scope. Put progress in nextAction and record unresolved effects separately.'},
     inputs: {type: 'array', maxItems: 100, items: {type: 'string', minLength: 1, maxLength: 4096},
-      description: 'Required for bind: the complete protected input list, not inherited. Use [] when there are no protected inputs; reconcile any removal of prior inputs.'},
+      description: 'Complete protected input list. Use [] when empty. Reconcile removal of a prior input.'},
     outputs: {type: 'array', minItems: 1, maxItems: 100, items: OUTPUT_CHECK,
-      description: 'Required for bind: the complete output predicate list with at least one entry, not inherited. Read the current contract and reconcile changes before submitting it.'},
+      description: 'Complete output predicate list. Read the current contract and reconcile changes first.'},
     nextAction: {type: 'string', minLength: 1, maxLength: 16384,
-      description: 'Required for bind: the next concrete action within current authority; explicitly supply it on every bind.'},
+      description: 'Next concrete action within current authority.'},
     canContinue: {type: 'boolean',
-      description: 'Required for bind: explicitly supply true or false on every bind. Caller observation that the next safe work is feasible; this records feasibility and never requests a turn or drives automatic execution. '
-        + 'Set true only when the next concrete work can proceed safely within current authority. '
-        + 'Set false while waiting for necessary user observation, decision, authorization or external conditions, preserving unfinished conditions. '
-        + 'An unfinished project or mode=active alone does not justify true. '
-        + 'False does not mean completion, cancellation or user pause, and does not block later user input.'},
+      description: 'True only when the next action is safe and feasible within current authority. False while waiting for a required decision, observation, authorization or external condition. This records feasibility without requesting a turn, pausing, cancelling or completing work.'},
     revisionReason: {type: 'string', minLength: 1, maxLength: 2048},
     inputRevisions: {type: 'array', maxItems: 100, items: {type: 'object', properties: {
       path: {type: 'string', minLength: 1, maxLength: 4096}, observed: OBSERVED_FILE,
@@ -145,7 +141,7 @@ const MANAGE_TOOL = Object.freeze({
 });
 const CLAIM_LIMIT = 'Native-call metadata is received context, not authentication or permission. The workspace is caller-selected. Saved state and canContinue do not prove current intent, freshness, completion, takeover or control of this thread. The state read writes no checkpoint or business files and dispatches no new task. ' + OBSERVATION_EFFECT;
 const INPUT_CLAIM_LIMIT = 'Saved text pages and bound native source parts are recorded data, not human origin, permission, complete history or work progress. PNG byte identity, image-content return and Agent understanding are separate. A read does not clear quarantine, resume a pause or authorize effects; reconcile current input and actual authority separately. ' + CLAIM_LIMIT;
-const MANAGE_CLAIM_LIMIT = 'This operation records or retires only the existing root-task checkpoint state under the supplied stale-write conditions. Caller-provided reasons, native metadata, tool annotations and returned inspection are observations, not proof of task completion, user permission, current intent, writer ownership, takeover or external acceptance. The Agent must verify the actual user decision or applicable host-approved source; this adapter performs no keyword or semantic authorization judgment. Bind may read declared workspace files but does not write business outputs, dispatch work, replay input, recover locks or change a host mode. ' + OBSERVATION_EFFECT;
+const MANAGE_CLAIM_LIMIT = 'Only root checkpoint state can change under revision and input guards. Verify actual authority and effects independently of metadata, reasons and inspection. Bind reads declared files. Business writes, dispatch, input replay, lock recovery and host modes stay outside this operation. ' + OBSERVATION_EFFECT;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max = 200) => typeof value === 'string' && value.trim().length > 0
   && value.length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -498,7 +494,7 @@ function manageTaskState(params, recover = null) {
       action: args.action, source, workspace: {cwd: args.cwd, binding: 'caller-selected'},
       observation, claimLimit: MANAGE_CLAIM_LIMIT};
     if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) {
-      const summary = Object.fromEntries(['revision', 'mode', 'retired', 'scope']
+      const summary = Object.fromEntries(['revision', 'mode', 'retired', 'scope', 'reviewAffectedWork']
         .filter(key => own(observation, key)).map(key => [key, observation[key]]));
       const status = observation.inspection?.status ?? observation.pending?.status;
       if (typeof status === 'string') summary.inspection = {status};

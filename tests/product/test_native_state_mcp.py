@@ -2590,6 +2590,13 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         bound = self.manage(action='bind', epoch=status['epoch'], expectedRevision=status['revision'],
                             **contract)
         self.assertEqual(bound['value']['observation']['inspection']['status'], 'incomplete')
+        self.assertNotIn('reviewAffectedWork', bound['value']['observation'])
+        contract['nextAction'] = 'Use the verified local result while waiting for external acceptance'
+        contract['unresolved'].append('Local result verified; update its active status record.')
+        for advance in (True, False):
+            saved = self.stored_status()
+            result = self.manage(action='bind', epoch=saved['epoch'], expectedRevision=saved['revision'], **contract)
+            self.assertEqual('reviewAffectedWork' in result['value']['observation'], advance)
         current = self.stored_status()
         self.assertEqual(self.manage(action='retire', epoch=current['epoch'],
                                      expectedRevision=current['revision'])['value']['reason'],
@@ -2771,8 +2778,13 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(observation['inspection']['status'], 'incomplete')
         self.assertEqual(observation['details'], 'omitted-bounded-result')
         self.assertLess(len(json.dumps(result['value']).encode()), 128 * 1024)
+        unresolved[-1] += ' revised'
+        arguments.update(expectedRevision=1, nextAction='Verify remaining outputs', revisionReason='New evidence')
+        summary = self.manage(**arguments)['value']['observation']
+        self.assertEqual(summary['details'], 'omitted-bounded-result')
+        self.assertIn('reviewAffectedWork', summary)
         saved = self.stored_status()
-        self.assertEqual(saved['revision'], 1)
+        self.assertEqual(saved['revision'], 2)
         self.assertEqual(saved['checkpoint']['result'], 'Retain the bounded contract')
 
         # A successful write must remain inspectable through the same MCP entry.

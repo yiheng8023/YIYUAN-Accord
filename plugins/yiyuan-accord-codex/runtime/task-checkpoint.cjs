@@ -1117,7 +1117,14 @@ function prepareBinding(request, where, prior, currentInput) {
   for (const item of request.inputRevisions || []) {
     if (canonical(fingerprint(where.root, item.path)) !== canonical(item.observed)) fail('input-revision-unstable');
   }
-  return {state, inspection};
+  const observation = {revision: state.revision, mode: state.mode, inspection};
+  const previous = savedUnresolved(prior);
+  if (prior?.mode === 'active' && state.mode === 'active' && prior.result === state.result &&
+      prior.nextAction !== state.nextAction && (previous.length !== state.unresolved.length ||
+      previous.some(item => !state.unresolved.includes(item)))) {
+    observation.reviewAffectedWork = 'Before continuing or reporting this span, check affected active plans and results against verified changes. Correct stale records within existing authority and retain unresolved effects.';
+  }
+  return {state, observation};
 }
 
 function reconciledReceipt(raw, input, checked) {
@@ -1232,12 +1239,12 @@ async function recoverLongInput(request, check, publishing) {
       if (reading) return result;
       return {mediaReview: mediaReviewPage(evidence.enrichments, evidence.cursor)};
     }
-    let state, inspection, receipt;
+    let state, observation, receipt;
     if (reconciling) {
       if (!evidence.enrichments.length) fail('native-input-no-pending-input');
       receipt = reconciledReceipt(input, input, evidence);
     } else {
-      ({state, inspection} = prepareBinding(request, where, prior, input));
+      ({state, observation} = prepareBinding(request, where, prior, input));
       Object.assign(state, originProofForCommit(input, request, evidence.cursor, prior, where.root));
     }
     // Deliver cancellation/EOF queued during synchronous reference inspection.
@@ -1251,7 +1258,7 @@ async function recoverLongInput(request, check, publishing) {
         return reconciliationObservation(receipt.epoch, prior, evidence);
       }
       atomic(where.state, state, undefined, beforeRename);
-      return {revision: state.revision, mode: state.mode, inspection};
+      return observation;
     }, reconciling, false));
   });
 }
@@ -1373,11 +1380,11 @@ function operate(request) {
         : {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
     }
     if (request.op === 'bind') {
-      const {state, inspection} = prepareBinding(request, where, prior, currentInput);
+      const {state, observation} = prepareBinding(request, where, prior, currentInput);
       return inputLocked(where, () => {
         currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior);
         atomic(where.state, {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root)});
-        return {revision: state.revision, mode: state.mode, inspection};
+        return observation;
       });
     }
     if (request.op === 'retire' && !prior) {

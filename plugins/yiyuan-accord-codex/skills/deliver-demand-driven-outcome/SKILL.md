@@ -80,8 +80,10 @@ and the current validity of historical conclusions. Repair and verify affected
 results; retain consequential unknowns in host task state or an existing checkpoint
 unresolved list. Installing or updating Accord does not adopt
 unrelated prior history. Unknowns hold dependent actions while safe work continues.
-Keep current plans and progress consistent with actual effects. User, host and
-other components can change the environment during work: recheck affected shared
+When verified results change what is complete or pending, update affected active
+plans and status before continuing or reporting. Keep prior evidence tied to its
+own subject. Check only the affected records. User, host and other components
+can change the environment during work: recheck affected shared
 resources, compatibility and writer ownership regardless of who caused the change.
 Protect unknown ownership and user-selected components; coordinate within authority.
 
