@@ -135,8 +135,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                             return result
                         w = result['obligationEvidence']['supplement-1']
                         m, execution = w['invocationEvidence'], w['execution']
-                        # This source requires a deliberate explicit call. The author leaves the review delegable.
-                        m['skillText'] = m['skillText'].replace('name:', 'disable-model-invocation: true\nname:')
+                        if label != 'implicit-enabled':
+                            m['skillText'] = m['skillText'].replace('name:', 'disable-model-invocation: true\nname:')
                         skill_sha = hashlib.sha256(m['skillText'].encode()).hexdigest()
                         execution['managedSkill']['sha256'] = w['sources'][m['skillSource']]['sha256'] = skill_sha
                         policy_text = {'absent': None, 'unspecified': 'interface:\n  display_name: Review\n',
@@ -161,8 +161,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                             bound['facts']['naturalInput'] += ' Altered after collection.'
                         if label == 'foreign-decision-source':
                             w['sources']['first-choice']['sha256'] = w['sources']['analysis']['sha256']
-                        chosen['facts']['invocationReview'] = {'disposition': 'delegated-explicit',
-                            'sourceRef': w['sources']['analysis']['sourceRef'], 'basis': 'Bound read-only review.'}
+                        if label == 'implicit-enabled':
+                            del chosen['facts']['invocationReview']
                         for node in w['chain']:
                             if node is not bound or label == 'preselected-in-binding':
                                 node['facts'].update(managedSkill=execution['managedSkill'], sourcePolicy=execution['sourcePolicy'])
