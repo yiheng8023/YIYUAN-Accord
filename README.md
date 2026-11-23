@@ -26,7 +26,7 @@ YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to 
 | **Claude Code** | **Source preview.** Build the adapter separately. Startup guidance has been verified in the CLI and in the Code view of Claude Desktop on Windows. [Build and test results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **Source preview.** Load the extension for one local session. It has been used to draft release notes. [Session results](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **Experimental.** Isolated sessions have been tested on checking an interrupted operation and resuming unfinished work. [Recovery results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) |
-| **Google Antigravity** | **Experimental.** The CLI has been used to try the shared guidance on a documentation task. [Installation guide trial](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+| **Google Antigravity** | **Experimental.** The CLI exposed five Accord Skills in an isolated project. The shared guidance was also tried on a documentation task. [Workspace trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r177-antigravity-projection) · [Installation guide trial](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
 
 ## Get started
 
