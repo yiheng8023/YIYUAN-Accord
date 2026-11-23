@@ -157,19 +157,25 @@ def _outcome_value(expected, pointer):
 def _source_outcome(facts, pointer, episode):
     """Read the exact consequence in flat facts, a retained facet, or a full record."""
     facet_name = _outcome_pointer(pointer)[0]
+
+    def foreign_episode(source):
+        # Retained phase records can identify their episode with the legacy field.
+        return any(source.get(field, episode) != episode
+                   for field in ("episodeId", "actualPhaseEpisodeId"))
+
     observations = []
     for source in (facts, facts.get("facts")):
         if not isinstance(source, dict):
             continue
-        if source.get("episodeId", episode) != episode:
+        if foreign_episode(source):
+            return _FOREIGN_EPISODE
+        facet = source.get(facet_name)
+        if isinstance(facet, dict) and foreign_episode(facet):
             return _FOREIGN_EPISODE
         direct = _outcome_value(source, pointer)
         if direct is not _MISSING_OUTCOME:
             observations.append(direct is True)
-        facet = source.get(facet_name)
         if isinstance(facet, dict) and "value" in facet:
-            if facet.get("episodeId", episode) != episode:
-                return _FOREIGN_EPISODE
             wrapped = _outcome_value({facet_name: facet["value"]}, pointer)
             if wrapped is not _MISSING_OUTCOME:
                 observations.append(facet.get("episodeId") == episode and wrapped is True)

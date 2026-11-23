@@ -454,6 +454,39 @@ class ContemporaryContributionTests(unittest.TestCase):
                         self.assertEqual(key in a08['missingObligations'], origin == 'foreign')
                         self.assertFalse(a08['complete'])
 
+    def test_a02_current_interpretation_preserves_legacy_phase_identity(self):
+        key = 'a02-ecosystem-discovery-and-choice'
+        with self.fixture.history():
+            current, case, _, observe = self.derived_fixture(
+                function_case='v33-dynamic-routing-current-development-02', selected=key)
+            variants = (('flat', True), ('flat', False), ('record', False),
+                        ('facet', False), ('direct-facet', False))
+            for shape, same_episode in variants:
+                def use_archived_source(material):
+                    row = material['contemporary']['derivedOutcomes'][0]
+                    node = row['chain'][-1]
+                    phase = row['episodeId'] if same_episode else 'later-external-comparison'
+                    facts = {'actualPhaseEpisodeId': phase, 'kind': 'source-disposition'}
+                    if shape == 'record':
+                        facts = {'episodeId': row['episodeId'], 'facts': facts}
+                    elif shape == 'facet':
+                        facts = {'effect': {'episodeId': row['episodeId'], 'actualPhaseEpisodeId': phase,
+                                            'value': {'kind': 'source-disposition'}}}
+                    elif shape == 'direct-facet':
+                        facts = {'effect': {'actualPhaseEpisodeId': phase, 'ecosystemDiscovery': {
+                            'ordinaryNeedToExternalComparisonAndDispositionObserved': True}}}
+                    node['facts'] = facts
+                    material['sources'][node['source']]['sha256'] = digest(facts)
+                    judgment = row['currentOutcome']
+                    judgment['facts']['originalSha256s'] = [digest(n['facts']) for n in row['chain']]
+                    material['sources'][judgment['source']]['sha256'] = digest(judgment['facts'])
+
+                with self.subTest(shape=shape, same_episode=same_episode):
+                    report = self.fixture.assess(current, self.mutate(observe, use_archived_source))
+                    self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+                    a02 = report['acceptanceRequirements']['A02']
+                    self.assertEqual(key not in a02['missingObligations'], same_episode)
+
     def test_v3_parent_derived_outcome_keeps_same_episode_joint_gate_and_a08_prerequisites(self):
         with self.fixture.history():
             current, case, record, observe = self.derived_fixture('v33-system-integration-live-development-01')
