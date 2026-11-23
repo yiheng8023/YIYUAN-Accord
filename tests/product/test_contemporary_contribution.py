@@ -18,6 +18,17 @@ def digest(value):
                                     ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
+def bind_derived_chain(material, row):
+    ordered = []
+    for node in row['chain']:
+        observed = digest(node['facts'])
+        material['sources'][node['source']]['sha256'] = observed
+        ordered.append(observed)
+    judgment = row['currentOutcome']
+    judgment['facts'].update(obligation=row['obligation'], originalSha256s=ordered)
+    material['sources'][judgment['source']]['sha256'] = digest(judgment['facts'])
+
+
 def normative_changes(old, current, pointer=''):
     """Fixture source oracle: dictionaries expand; ordered arrays stay whole."""
     if isinstance(old, dict) and isinstance(current, dict):
@@ -440,12 +451,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                             first['facts'] = {'poststate': {'episodeId': episode, 'value': native['result']}}
                         last['facts']['poststate'] = {'systemIntegration': {
                             'claimsActualScopeAndExactCandidateConsistent': True}}
-                        for node in row['chain']:
-                            material['sources'][node['source']]['sha256'] = digest(node['facts'])
-                        adjudication = row['currentOutcome']
-                        adjudication['facts'].update(obligation=key, originalSha256s=[
-                            digest(node['facts']) for node in row['chain']])
-                        material['sources'][adjudication['source']]['sha256'] = digest(adjudication['facts'])
+                        bind_derived_chain(material, row)
 
                     with self.subTest(shape=shape, origin=origin):
                         result = self.fixture.assess(current, self.mutate(observe, use_native_source, parent=True))
@@ -476,10 +482,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                         facts = {'effect': {'actualPhaseEpisodeId': phase, 'ecosystemDiscovery': {
                             'ordinaryNeedToExternalComparisonAndDispositionObserved': True}}}
                     node['facts'] = facts
-                    material['sources'][node['source']]['sha256'] = digest(facts)
-                    judgment = row['currentOutcome']
-                    judgment['facts']['originalSha256s'] = [digest(n['facts']) for n in row['chain']]
-                    material['sources'][judgment['source']]['sha256'] = digest(judgment['facts'])
+                    bind_derived_chain(material, row)
 
                 with self.subTest(shape=shape, same_episode=same_episode):
                     report = self.fixture.assess(current, self.mutate(observe, use_archived_source))
