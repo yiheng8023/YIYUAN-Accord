@@ -460,28 +460,32 @@ class ContemporaryContributionTests(unittest.TestCase):
                         self.assertEqual(key in a08['missingObligations'], origin == 'foreign')
                         self.assertFalse(a08['complete'])
 
-    def test_a02_current_interpretation_preserves_legacy_phase_identity(self):
+    def test_a02_current_interpretation_preserves_phase_identity(self):
         key = 'a02-ecosystem-discovery-and-choice'
         with self.fixture.history():
             current, case, _, observe = self.derived_fixture(
                 function_case='v33-dynamic-routing-current-development-02', selected=key)
-            variants = (('flat', True), ('flat', False), ('record', False),
-                        ('facet', False), ('direct-facet', False))
+            variants = (('flat', True), ('flat', False), ('record', False), ('facet', False),
+                        ('direct', False), ('wrapped', False), ('wrapped', True),
+                        ('wrapped-record', False), ('nested', False), ('sibling', True))
             for shape, same_episode in variants:
                 def use_archived_source(material):
                     row = material['contemporary']['derivedOutcomes'][0]
                     node = row['chain'][-1]
                     phase = row['episodeId'] if same_episode else 'later-external-comparison'
-                    facts = {'actualPhaseEpisodeId': phase, 'kind': 'source-disposition'}
-                    if shape == 'record':
-                        facts = {'episodeId': row['episodeId'], 'facts': facts}
-                    elif shape == 'facet':
-                        facts = {'effect': {'episodeId': row['episodeId'], 'actualPhaseEpisodeId': phase,
-                                            'value': {'kind': 'source-disposition'}}}
-                    elif shape == 'direct-facet':
-                        facts = {'effect': {'actualPhaseEpisodeId': phase, 'ecosystemDiscovery': {
-                            'ordinaryNeedToExternalComparisonAndDispositionObserved': True}}}
-                    node['facts'] = facts
+                    mark = {'actualPhaseEpisodeId': phase}
+                    observed = {'ordinaryNeedToExternalComparisonAndDispositionObserved': True}
+                    facet = {'ecosystemDiscovery': observed}
+                    wrapped = {'episodeId': row['episodeId'], 'value': {**facet, **mark}}
+                    node['facts'] = {
+                        'flat': mark, 'record': {'facts': mark},
+                        'facet': {'effect': {**wrapped, **mark}},
+                        'direct': {'effect': {**facet, **mark}},
+                        'wrapped': {'effect': wrapped},
+                        'wrapped-record': {'facts': {'effect': wrapped}},
+                        'nested': {'effect': {'ecosystemDiscovery': {**observed, 'episodeId': phase}}},
+                        'sibling': {'effect': {**facet, 'other': {'episodeId': 'different-episode'}}},
+                    }[shape]
                     bind_derived_chain(material, row)
 
                 with self.subTest(shape=shape, same_episode=same_episode):
