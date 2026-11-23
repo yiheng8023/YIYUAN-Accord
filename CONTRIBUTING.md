@@ -183,9 +183,10 @@ and `registered Core process has no package identity` identify launch conditions
 to check before retrying. For a read-only subtask, the coordinator can supply
 the necessary source excerpts it already holds, with their locators and digests.
 When shell access is essential, verify a known read with exit code 0 and an exact
-byte match in the intended entry and permission profile. A standalone CLI can be
-used when it is already available and passes that check. Verify desktop and CLI
-entries separately. When the shell returns damaged Unicode despite a successful
+byte match in the intended entry and permission profile. Start an available
+standalone CLI in its own process environment so it does not inherit the desktop's
+registered Core request. Keep the same permission profile and verify each entry
+separately. When the shell returns damaged Unicode despite a successful
 exit and a matching file digest, re-read the original bytes within the same
 permissions and carry decoded text as ASCII JSON escapes. Verify the recovered
 text and digest before using it. See the [Windows sandbox documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox).
@@ -254,6 +255,20 @@ those inputs. If a change crosses a running check, retain that result and rerun
 the affected check against the fixed identity rather than changing its assertion.
 Bind fault injection to the relevant action or receipt boundary, rather than an
 incidental number of helper reads that changes when a safety check is added.
+
+For a parallel full regression on one platform, record the frozen commit,
+package digest, Python version and effective test configuration. Collect the
+complete test IDs once, keep shared fixtures together and assign each ID to one
+worker. Retain each worker's log, executed test IDs and exit status. Before
+accepting the result, compare the collected, assigned and executed IDs, verify
+that each ID ran exactly once, then check zero failures, errors or skips, all
+worker exits successful, and the frozen inputs unchanged.
+
+If only aggregation failed, rebuild the summary from the retained worker
+receipts. With unchanged inputs and execution conditions, rerun only missing or
+unverified groups. Preserve the original failure alongside the recovery. Bind
+the required checks to the new identity if the candidate changes. Record full
+local regression, real host behavior, hosted checks and publication separately.
 
 For a valid current contract, `verify-development` also emits
 `declarationSummary`: the admission verifier's existing case-binding gaps,
