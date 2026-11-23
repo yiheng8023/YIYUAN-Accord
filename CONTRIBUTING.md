@@ -506,17 +506,20 @@ occur. Codex 0.154 rejects `thread/read(includeTurns=true)` for these tasks;
 do not append that unsupported history read as a completion prerequisite.
 Preserve any auxiliary observation error separately from the required evidence.
 Use [NativeTurnWatch](scripts/codex_events.py) on the bound thread and turn to
-verify the native final answer and terminal status from those events.
+verify the final answer and terminal status. Verify a submitted Skill item from
+the turn input and the corresponding user-message event. For diagnostics before
+inference, `codex debug prompt-input` previews locally assembled input. See the
+[Codex developer command reference](https://learn.chatgpt.com/docs/developer-commands#codex-debug-prompt-input).
 
 For a check of which Skill instructions reached the model, set
 `CODEX_ROLLOUT_TRACE_ROOT` on the owned App Server process when the build supports
 local rollout tracing. Point it at a private directory. Reduce the bundle with
 the recording executable using `codex debug trace-reduce`. Follow the target
 turn's raw outgoing request and compare its Skill body with the reviewed source.
-A WebSocket continuation can
-carry only incremental input. Use separately linked full input to reconstruct
-context and attribute delivery to the request that carried the body. Keep raw
-captures local and share the verified findings and digests. See the
+A WebSocket continuation can carry only incremental input. Use separately linked
+full input to reconstruct context and attribute delivery to the request that
+carried the body. Reuse the same recording for further reviews of that inference.
+Keep raw captures local and share the verified findings and digests. See the
 [Codex rollout trace format](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/rollout-trace/README.md#bundle-layout).
 
 Evidence sufficiency follows the bound criteria, not a reviewer's preferred
