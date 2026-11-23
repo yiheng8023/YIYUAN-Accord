@@ -508,6 +508,17 @@ Preserve any auxiliary observation error separately from the required evidence.
 Use [NativeTurnWatch](scripts/codex_events.py) on the bound thread and turn to
 verify the native final answer and terminal status from those events.
 
+For a check of which Skill instructions reached the model, set
+`CODEX_ROLLOUT_TRACE_ROOT` on the owned App Server process when the build supports
+local rollout tracing. Point it at a private directory. Reduce the bundle with
+the recording executable using `codex debug trace-reduce`. Follow the target
+turn's raw outgoing request and compare its Skill body with the reviewed source.
+A WebSocket continuation can
+carry only incremental input. Use separately linked full input to reconstruct
+context and attribute delivery to the request that carried the body. Keep raw
+captures local and share the verified findings and digests. See the
+[Codex rollout trace format](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/rollout-trace/README.md#bundle-layout).
+
 Evidence sufficiency follows the bound criteria, not a reviewer's preferred
 capture format. Distinguish an expected flag from a measurement produced by an
 executed, source-bound observer. Disclose derived measurements and their limits;
