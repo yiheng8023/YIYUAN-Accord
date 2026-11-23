@@ -1118,11 +1118,9 @@ function prepareBinding(request, where, prior, currentInput) {
     if (canonical(fingerprint(where.root, item.path)) !== canonical(item.observed)) fail('input-revision-unstable');
   }
   const observation = {revision: state.revision, mode: state.mode, inspection};
-  const previous = savedUnresolved(prior);
-  if (prior?.mode === 'active' && state.mode === 'active' && prior.result === state.result &&
-      prior.nextAction !== state.nextAction && (previous.length !== state.unresolved.length ||
-      previous.some(item => !state.unresolved.includes(item)))) {
-    observation.reviewAffectedWork = 'Before continuing or reporting this span, check affected active plans and results against verified changes. Correct stale records within existing authority and retain unresolved effects.';
+  if (prior?.mode === 'active' && prior.result === state.result && prior.nextAction !== state.nextAction &&
+      canonical([...savedUnresolved(prior)].sort()) !== canonical([...state.unresolved].sort())) {
+    observation.reviewAffectedWork = 'Before continuing or reporting, check affected active plans and results against verified changes. Correct within authority and retain unknown effects.';
   }
   return {state, observation};
 }
