@@ -177,15 +177,15 @@ whole class with its historical objects and assertions unchanged. A successful
 class recheck does not turn a timed-out full suite into a pass; keep the complete
 required checks and exact hosted CI bound to their actual subjects.
 
-If a standalone Windows Codex session reports
-`Failed to create unified exec process: app runtime provisioning service is unavailable; refusing helper fallback`,
-record the affected shell checks as unrun. Four attempts across three
-read-only test sessions stopped before process creation. The same failure
-recurred with Accord disabled. To verify a shell-dependent check, have the
-intended session read a known file and confirm exit code 0 and an exact byte
-match. A separate check on the same kernel verified workflow delivery and a
-local browser measurement. The shell in the running desktop app requires its
-own observation.
+If a Windows Codex command fails before process creation, record the affected
+check as unrun. Errors such as `app runtime provisioning service is unavailable`
+and `registered Core process has no package identity` identify launch conditions
+to check before retrying. For a read-only subtask, the coordinator can supply
+the necessary source excerpts it already holds, with their locators and digests.
+When shell access is essential, verify a known read with exit code 0 and an exact
+byte match in the intended entry and permission profile. A standalone CLI can be
+used when it is already available and passes that check. Verify desktop and CLI
+entries separately. See the [Windows sandbox documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox).
 
 Start local static validation with `check-snapshot` from the repository root.
 It runs the three current development checks on tracked working-tree bytes
