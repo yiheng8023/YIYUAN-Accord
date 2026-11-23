@@ -41,6 +41,8 @@ from scripts.observe_codex_entry import PosixProcessGroup, WindowsJob, digest, r
 
 SCHEMA = "accord-codex-lifecycle/v2"
 HOOK_DECLARATION = "hooks/hooks.json"
+MARKETPLACE_MANIFEST = ".agents/plugins/marketplace.json"
+MALFORMED_MARKETPLACE = b"{invalid candidate"
 PLUGIN_ID = "yiyuan-accord-codex@yiyuan-accord"
 RESOURCE_LABELS = (
     "discovery", "end-enabled", "end-disabled", "interrupted", "resumed",
@@ -941,7 +943,7 @@ def prepare(args):
     market = evidence / "marketplace"
     (market / ".agents/plugins").mkdir(parents=True)
     (market / "plugins").mkdir()
-    shutil.copy2(marketplace_manifest, market / ".agents/plugins/marketplace.json")
+    shutil.copy2(marketplace_manifest, market / MARKETPLACE_MANIFEST)
     shutil.copytree(snapshot, market / "plugins/yiyuan-accord-codex")
     workspace = evidence / "workspace"
     (workspace / "source.json").write_text('{"total":140}\n', encoding="utf-8")
@@ -962,6 +964,7 @@ def prepare(args):
         "snapshotHashes": _tree_hashes(snapshot),
         "marketplaceManifest": str(marketplace_manifest),
         "marketplaceManifestSha256": digest(marketplace_manifest),
+        "invalidCandidatePath": MARKETPLACE_MANIFEST,
         "codex": str(codex), "node": str(node), "python": str(python),
         "binaryHashes": {"codex": digest(codex), "node": digest(node), "python": digest(python)},
         "preparedMarketplaceHashes": _tree_hashes(market),
@@ -2049,20 +2052,34 @@ def run(args):
         result["standaloneSkillBytesUnchanged"] = _tree_hashes(manifest["standaloneSkill"]["root"]) == standalone_before
         app.close(manifest); apps.remove(app)
 
-        source = Path(manifest["ownedRoots"]["marketplace"]) / "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json"
-        original = source.read_bytes(); installed_before = _tree_hashes(installed); state_before = _tree_hashes(manifest["ownedRoots"]["state"])
+        market = Path(manifest["ownedRoots"]["marketplace"])
+        source = market / MARKETPLACE_MANIFEST
+        result["failureStage"] = "invalid-candidate"
+        market_before = _tree_hashes(market)
+        if market_before != manifest["preparedMarketplaceHashes"]:
+            raise RuntimeError("marketplace differs before the malformed-catalog check")
+        original = read_regular(source)
+        installed_before = _tree_hashes(installed)
+        state_before = _tree_hashes(manifest["ownedRoots"]["state"])
         try:
-            source.write_bytes(b"{invalid candidate")
-            result["failureStage"] = "invalid-candidate"
+            source.write_bytes(MALFORMED_MARKETPLACE)
+            market_malformed = _tree_hashes(market)
+            if market_malformed != _malformed_marketplace_hashes(market_before):
+                raise RuntimeError("malformed-catalog fixture changed an unexpected file")
             bad, _ = _run_cli(manifest, "invalid-candidate", ["plugin", "add", manifest["pluginId"], "--json"],
                               env, work_deadline, codex_role=codex_role)
             if bad["exitCode"] == 0 or _tree_hashes(installed) != installed_before or _tree_hashes(manifest["ownedRoots"]["state"]) != state_before:
                 raise RuntimeError("malformed candidate changed healthy state")
-            save(evidence / "retained/invalid-candidate-preserved.json",
-                 {"package": _tree_hashes(installed), "state": _tree_hashes(manifest["ownedRoots"]["state"])})
-            result["malformedCandidateRejectedWithoutReplacement"] = True
         finally:
             source.write_bytes(original)
+        market_restored = _tree_hashes(market)
+        if market_restored != market_before:
+            raise RuntimeError("marketplace byte restoration differed")
+        save(evidence / "retained/invalid-candidate-preserved.json", {
+            "package": _tree_hashes(installed), "state": _tree_hashes(manifest["ownedRoots"]["state"]),
+            "marketplace": [market_before, market_malformed, market_restored],
+        })
+        result["malformedCandidateRejectedWithoutReplacement"] = True
         result["failureStage"] = "healthy-retry"
         healthy, _ = _run_cli(manifest, "healthy-retry", ["plugin", "add", manifest["pluginId"], "--json"],
                               env, work_deadline, codex_role=codex_role)
@@ -2345,6 +2362,10 @@ def _inspect_hot_reload(manifest, installed, thread, prior, provider_rows, reque
         prior, previous_tree = after, after_hashes
 
 
+def _malformed_marketplace_hashes(files):
+    return {**files, MARKETPLACE_MANIFEST: hashlib.sha256(MALFORMED_MARKETPLACE).hexdigest()}
+
+
 def inspect(evidence):
     manifest = _load(evidence)
     root = Path(manifest["evidence"])
@@ -2481,6 +2502,11 @@ def inspect(evidence):
         after_uninstall = json.loads(read_regular(root / "retained/state-after-uninstall.json"))
         if preserved.get("package") != manifest["packageHashes"] or preserved.get("state") != after_uninstall:
             raise ValueError("package or unfinished state evidence differs")
+        if "invalidCandidatePath" in manifest:
+            market = manifest["preparedMarketplaceHashes"]
+            if (manifest["invalidCandidatePath"] != MARKETPLACE_MANIFEST
+                    or preserved.get("marketplace") != [market, _malformed_marketplace_hashes(market), market]):
+                raise ValueError("marketplace fault or restoration evidence differs")
         if _replacement_binding(manifest) is not None:
             replacement_probe_records = _inspect_host_replacement(
                 manifest, records, command_records, paused_thread)

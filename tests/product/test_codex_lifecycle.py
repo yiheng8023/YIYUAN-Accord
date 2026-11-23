@@ -1905,8 +1905,11 @@ class CodexLifecycleTests(unittest.TestCase):
                     ("after-exit", "after", 1), ("resumed-before-continue", "after", 1), ("after-resume", "after-continue", 2)):
                 lifecycle.save(evidence / "retained" / f"{name}.json", self.paused_status(source_hash, epoch, count))
             retained_state = {"unfinished.state.json": "hash"}
-            lifecycle.save(evidence / "retained/invalid-candidate-preserved.json",
-                {"package": manifest["packageHashes"], "state": retained_state})
+            market = manifest["preparedMarketplaceHashes"]
+            fault = evidence / "retained/invalid-candidate-preserved.json"
+            preserved = {"package": manifest["packageHashes"], "state": retained_state,
+                         "marketplace": [market, lifecycle._malformed_marketplace_hashes(market), market]}
+            lifecycle.save(fault, preserved)
             lifecycle.save(evidence / "retained/state-after-uninstall.json", retained_state)
             facts = {"failure": None, "modelCalls": 0, "credentialHeaderSeen": False,
                 "ownedRootsAbsent": {name: True for name in lifecycle.OWNED_ROOTS},
@@ -1937,6 +1940,9 @@ class CodexLifecycleTests(unittest.TestCase):
                 self.hook_list_receipt(evidence, label, [{**hook, "enabled": True, "trustStatus": "trusted"}])
             self.hook_list_receipt(evidence, "after-remove", [])
             self.assertEqual(lifecycle.inspect(evidence)["decision"], "pass")
+            lifecycle.save(fault, {**preserved, "marketplace": [market] * 3})
+            self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+            lifecycle.save(fault, preserved)
             hooks_path = evidence / "retained/hooks-before.json"
             original = hooks_path.read_bytes()
             lifecycle.save(hooks_path, {"data": [{"hooks": [{**hook, "sourcePath": installed}]}]})
