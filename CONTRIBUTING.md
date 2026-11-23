@@ -121,6 +121,21 @@ and the [README](README.md) for released support.
 
 ## Verification and publication
 
+### Shared Skill edits
+
+Start with the [portable source and host-specific build instructions](docs/architecture.md#local-claude-code-candidate).
+After editing, run this from the repository root to check the tracked Codex copies.
+
+```sh
+python -B scripts/build_claude_plugin.py --check-codex-skills
+```
+
+The command reads the shared files and renders the generated portions in memory.
+On a mismatch it names the package file and its source. CI runs it before the
+full suite. Use the relevant adapter tests to check build and Hook behavior.
+
+### Load and validate a development package
+
 For development and maintenance, load the selected development package through
 the host's native plugin installer. Start in an isolated profile when it can
 answer the question. Use the maintainer's own profile for effects that depend on

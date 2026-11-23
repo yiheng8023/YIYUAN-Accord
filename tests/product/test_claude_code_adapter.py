@@ -218,15 +218,19 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                            check=True, capture_output=True)
             self.assertEqual((self.current / member).read_bytes(), dest.read_bytes())
 
-    def test_shared_continuity_paragraphs_match_the_codex_projection(self):
-        member = "skills/maintain-task-continuity/SKILL.md"
-        codex = (self.current / member).read_bytes()
-        intro, _ = builder.split_guidance(codex, "## Modes and saved task state")
-        _, tail = builder.split_guidance(codex, "## Interruptions and changed surroundings")
-        interruptions, _ = builder.split_guidance(tail.encode(), "## Context capacity and handoff")
-        portable = intro + "\n## Interruptions and changed surroundings" + interruptions.rstrip() + "\n"
-        shared = builder.ROOT / builder.SHARED_MEMBERS[member]
-        self.assertEqual(shared.read_text(encoding="utf-8"), portable)
+    def test_codex_skill_check_passes_current_files_and_reports_drift(self):
+        self.assertEqual(builder.check_codex_skills(), 7)
+        member = "skills/coordinate-capabilities/SKILL.md"
+        source = builder.ROOT / builder.SHARED_MEMBERS[member]
+        read = Path.read_bytes
+
+        def read_changed_source(path):
+            data = read(path)
+            return data + b"\nNew shared duty.\n" if path == source else data
+
+        with patch.object(Path, "read_bytes", read_changed_source):
+            with self.assertRaisesRegex(ValueError, f"{member} is out of sync"):
+                builder.check_codex_skills()
 
     def test_build_rejects_existing_market_without_editing_it(self):
         record = (self.market / "build.json").read_bytes()

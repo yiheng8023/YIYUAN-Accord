@@ -18,11 +18,13 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CODEX_PACKAGE = "plugins/yiyuan-accord-codex"
 METADATA_SOURCE = "product/plugin-metadata.json"
 PACKAGE = "yiyuan-accord"
 MARKETPLACE = "yiyuan-accord-development"
 HOOK_SOURCE = "plugins/yiyuan-accord-claude-code/runtime/accord-hook.cjs"
 LIFECYCLE_SKILL = "skills/manage-plugin-lifecycle/SKILL.md"
+CONTINUITY_SKILL = "skills/maintain-task-continuity/SKILL.md"
 LIFECYCLE_SOURCE = "product/skill-sources/manage-plugin-lifecycle.md"
 CODEX_LIFECYCLE_SOURCE = "product/skill-sources/manage-plugin-lifecycle.codex.md"
 SKILLS = ("coordinate-capabilities", "maintain-task-continuity",
@@ -139,16 +141,49 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
     return shared.rstrip() + b"\n\n" + appendix.lstrip()
 
 
-def build_codex_lifecycle(output):
-    """Write the Codex lifecycle projection to a new file."""
-    output = Path(output).absolute()
-    content = compose_lifecycle(
+def codex_lifecycle_content():
+    return compose_lifecycle(
         (ROOT / LIFECYCLE_SOURCE).read_bytes(),
         b"Accord's Node commands or state MCP",
         (ROOT / CODEX_LIFECYCLE_SOURCE).read_bytes(),
     )
-    write_new_projection(output, content)
+
+
+def build_codex_lifecycle(output):
+    """Write the Codex lifecycle projection to a new file."""
+    output = Path(output).absolute()
+    write_new_projection(output, codex_lifecycle_content())
     return output
+
+
+def check_codex_skills():
+    """Check the tracked Codex projections against the sources used for builds."""
+    entry, _ = compose_entry((ROOT / ENTRY_SOURCE).read_bytes())
+    comparisons = [
+        (f"skills/{ENTRY}/SKILL.md", ENTRY_SOURCE, entry),
+        (LIFECYCLE_SKILL, f"{LIFECYCLE_SOURCE} and {CODEX_LIFECYCLE_SOURCE}", codex_lifecycle_content()),
+        *((member, source, (ROOT / source).read_bytes()) for member, source in SHARED_MEMBERS.items()),
+    ]
+    differences = []
+    for member, source, expected in comparisons:
+        path = f"{CODEX_PACKAGE}/{member}"
+        actual = (ROOT / path).read_bytes()
+        if member == CONTINUITY_SKILL:
+            try:
+                intro, _ = split_guidance(actual, "## Modes and saved task state")
+                heading = "## Interruptions and changed surroundings"
+                _, tail = split_guidance(actual, heading)
+                interruptions, _ = split_guidance(tail.encode("utf-8"), "## Context capacity and handoff")
+            except ValueError as error:
+                differences.append(f"{path}: {error}")
+                continue
+            actual = f"{intro}\n{heading}{interruptions.rstrip()}\n".encode("utf-8")
+            expected = expected.replace(b"\r\n", b"\n")
+        if actual != expected:
+            differences.append(f"{path} is out of sync with {source}")
+    if differences:
+        raise ValueError("\n".join(differences))
+    return len(comparisons)
 
 
 def restore_staged_entry(output, staging, entry, written):
@@ -216,9 +251,8 @@ def build(output):
     files["runtime/accord-hook.cjs"] = compile_entry_hook(sources[HOOK_SOURCE], files[entry], sections)
     files["skills/coordinate-capabilities/references/native-capabilities.md"] = NATIVE_CAPABILITIES.encode("utf-8")
 
-    continuity = "skills/maintain-task-continuity/SKILL.md"
-    head, interruptions = split_guidance(files[continuity], "## Interruptions and changed surroundings")
-    files[continuity] = (
+    head, interruptions = split_guidance(files[CONTINUITY_SKILL], "## Interruptions and changed surroundings")
+    files[CONTINUITY_SKILL] = (
         head + "\n\n" + CONTINUITY + "## Interruptions and changed surroundings" + interruptions.rstrip() + "\n"
     ).encode("utf-8")
     files[LIFECYCLE_SKILL] = compose_lifecycle(
@@ -287,6 +321,7 @@ def main():
     codex_output_help = "a new file; on POSIX use a directory that permits hard links"
     destination.add_argument("--codex-lifecycle-output", type=Path, help=f"Render the lifecycle Skill to {codex_output_help}")
     destination.add_argument("--codex-entry-output", type=Path, help=f"Render the coordination Skill to {codex_output_help}")
+    destination.add_argument("--check-codex-skills", action="store_true", help="Check shared Skill files against the tracked Codex package without writing files")
     args = parser.parse_args()
     try:
         if args.codex_entry_output is not None:
@@ -295,6 +330,8 @@ def main():
             print(args.codex_entry_output)
         elif args.codex_lifecycle_output is not None:
             print(build_codex_lifecycle(args.codex_lifecycle_output))
+        elif args.check_codex_skills:
+            print(f"{check_codex_skills()} Codex Skill files match their sources.")
         else:
             print(build(args.output))
     except (OSError, ValueError, KeyError) as error:
