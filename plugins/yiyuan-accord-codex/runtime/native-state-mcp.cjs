@@ -103,7 +103,7 @@ const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
 }, required: ['present'], additionalProperties: false});
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: 'Manage this root checkpoint with the observed epoch and revision and native caller identity. Each bind supplies result, inputs, outputs, nextAction and canContinue. Preserve pauses, recovery flags and unresolved effects. Retire retains its output requirements. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts, reconcile-input with its evidenceCursor and rebind at the new epoch. A same-turn bind can use a larger cancellable read. For nativeInputEvidence.enrichments, use read_task_input with returned cursors before reconciliation. A successful advance may return reviewAffectedWork. Only checkpoint state is writable.',
+  description: 'Manage this root checkpoint with the observed epoch and revision and native caller identity. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue. Preserve pauses, recovery flags and unresolved effects. Retire retains its output requirements. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts, reconcile-input with its evidenceCursor and rebind at the new epoch. A same-turn bind can use a larger cancellable read. For nativeInputEvidence.enrichments, use read_task_input with returned cursors before reconciliation. A successful advance may return reviewAffectedWork. Only checkpoint state is writable.',
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input']},
@@ -113,15 +113,15 @@ const MANAGE_TOOL = Object.freeze({
     expectedRevision: {...TOKEN_BOUND,
       description: 'Exact current checkpoint revision from inspect_task_state. The adapter never refreshes it automatically.'},
     result: {type: 'string', minLength: 1, maxLength: 16384,
-      description: 'Intended authorized outcome and scope. Put progress in nextAction and record unresolved effects separately.'},
+      description: 'Required for bind. Intended authorized outcome and scope. Put progress in nextAction and record unresolved effects separately.'},
     inputs: {type: 'array', maxItems: 100, items: {type: 'string', minLength: 1, maxLength: 4096},
-      description: 'Complete protected input list. Use [] when empty. Reconcile removal of a prior input.'},
+      description: 'Required for bind. Complete protected input list. Use [] when there are no protected inputs. Reconcile removal of a prior input.'},
     outputs: {type: 'array', minItems: 1, maxItems: 100, items: OUTPUT_CHECK,
-      description: 'Complete output predicate list. Read the current contract and reconcile changes first.'},
+      description: 'Required for bind. The complete output predicate list is not inherited. Read the current contract and reconcile changes first.'},
     nextAction: {type: 'string', minLength: 1, maxLength: 16384,
-      description: 'Next concrete action within current authority.'},
+      description: 'Required for bind. Next concrete action within current authority.'},
     canContinue: {type: 'boolean',
-      description: 'True only when the next action is safe and feasible within current authority. False while waiting for a required decision, observation, authorization or external condition. This records feasibility without requesting a turn, pausing, cancelling or completing work.'},
+      description: 'Required for bind. True only when the next action is safe and feasible within current authority. False while waiting for a required decision, observation, authorization or external condition. This observation never requests a turn or drives automatic execution. Pause, cancellation and completion use their own controls.'},
     revisionReason: {type: 'string', minLength: 1, maxLength: 2048},
     inputRevisions: {type: 'array', maxItems: 100, items: {type: 'object', properties: {
       path: {type: 'string', minLength: 1, maxLength: 4096}, observed: OBSERVED_FILE,
