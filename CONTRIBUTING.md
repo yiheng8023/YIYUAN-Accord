@@ -187,23 +187,19 @@ match. A separate check on the same kernel verified workflow delivery and a
 local browser measurement. The shell in the running desktop app requires its
 own observation.
 
-Run these commands from the repository root:
-
-~~~powershell
-python -B -m yiyuan_accord verify-development --root . --json
-python -B -m yiyuan_accord verify --root . --json
-python -B -m yiyuan_accord host-check --adapter codex --root . --json
-python -B -X utf8 -m unittest discover -s tests/product -v
-~~~
-
-For the current v5 development contract, `check-snapshot` runs the three static
-checks on tracked working-tree bytes in a new directory outside the source.
+Start local static validation with `check-snapshot` from the repository root.
+It runs the three current development checks on tracked working-tree bytes
+in a new directory outside the checkout. This lets the maintenance checkout
+keep ignored evidence such as `.tmp` while the product checker examines the
+isolated copy.
 When editing the packaged `codex-context.cjs`, refresh the SHA-256 pin in
 [the repository entry](runtime/codex-context.cjs) before this check.
-Use a verified full commit SHA and an existing parent for the new work directory:
+Use an existing short parent directory and a fresh check directory.
 
 ~~~powershell
-python -B -m yiyuan_accord check-snapshot --root . --work-dir C:/accord-checks/new-check --expected-head <full-commit-sha> --adapter codex --archive --summary --json
+$sourceCommit = git rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) { throw "Could not identify the source commit." }
+python -B -m yiyuan_accord check-snapshot --root . --work-dir C:/accord-checks/new-check --expected-head $sourceCommit --adapter codex --summary --json
 $checkExitCode = $LASTEXITCODE
 if ($checkExitCode -ne 0) { throw "Static check failed; retain the full report and original exit code $checkExitCode." }
 ~~~
@@ -214,7 +210,8 @@ remain in `source.json` and `result.json`; individual check details remain in th
 named reports inside that directory. Preflight failure may create no directory,
 and report-write failure remains an error with a nonzero exit code. The view does
 not change checks, retained evidence, cleanup or exit status. Omit it for the
-original full stdout report. `--json` changes formatting only.
+original full stdout report. `--json` changes formatting only. Add `--archive`
+when the check needs a retained copy of the exact source bytes.
 
 For other commands or a full stdout report, preserve the output to a new file
 and select the fields needed for the next decision before emitting it. Keep a
@@ -236,6 +233,16 @@ check retains it for diagnosis; review ownership and retained evidence before
 cleanup. The command runs no test suite, model, CI, release or installation, and
 does not replace their necessary checks or authority. Review reports for private
 paths and context before sharing them.
+
+Run individual static checks and the product suite from a clean standalone
+checkout when preparing exact local verification.
+
+~~~powershell
+python -B -m yiyuan_accord verify-development --root . --json
+python -B -m yiyuan_accord verify --root . --json
+python -B -m yiyuan_accord host-check --adapter codex --root . --json
+python -B -X utf8 -m unittest discover -s tests/product -v
+~~~
 
 Keep source and package identity stable while a dependent check reads them.
 Finish edits and candidate sealing first; parallel work must be independent of
