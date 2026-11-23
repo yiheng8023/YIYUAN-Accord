@@ -162,8 +162,8 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 "transport": "host-managed-stdio", "tool": "inspect_task_state",
                 "inputTool": "read_task_input",
                 "stateTool": "manage_task_state",
-                "stateWrite": "root-native-metadata-bound bind/pause/retire; caller epoch/revision retained; native turn checked at read and publication; reasons are not authorization; no business-file write or host-mode change",
-                "inputRead": "root-native-metadata-bound read-native-input; bounded Unicode pages with receipt-bound next cursor; preserve input-loss/resume/interruption flags; captured input is not complete history, replay or authority",
+                "stateWrite": "root-native-metadata-bound bind/pause/retire/reconcile-input; caller epoch/revision retained; native turn checked at read and publication; reasons are not authorization; no business-file write or host-mode change",
+                "inputRead": "root-native-metadata-bound bounded Unicode pages and selected native source parts with receipt-bound cursors; preserve input-loss/resume/interruption flags; captured input is not complete history, replay or authority",
                 "scope": "calling-thread-metadata-and-explicit-caller-selected-workspace",
                 "effect": "read-or-manage-existing-task-checkpoint; optional-context-assessment-is-read-only",
                 "identity": "Codex callId and x-codex-turn-metadata; root-thread-only-checkpoint-access; descendant-shared-session-remains-unavailable; metadata-is-not-authentication",
@@ -967,7 +967,7 @@ def render_development_plan(contract):
               "| 环境变化 | 要观察的功能效果 | 失败判据 |", "|---|---|---|"]
     for scenario in contract["environmentControl"]["adaptationScenarios"]:
         lines.append(f"| {scenario['trigger']} | {scenario['requiredEffect']} | {scenario['failureOracle']} |")
-    lines += ["", "## 当前短板及证据边界", ""]
+    lines += ["", "## 历次评审问题及当时的证据边界", ""]
     for finding in contract["systemOptimization"]["priorityFindings"]:
         lines.append(f"- `{finding['id']}` — `{finding['status']}`：{finding['basis']}")
     lines += ["", "## 发布与收尾约束", "",

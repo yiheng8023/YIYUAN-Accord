@@ -1,6 +1,7 @@
 # YIYUAN Accord
 
-This is the derived glossary for YIYUAN Accord. The current consensus, dynamic
+This is YIYUAN Accord's detailed domain model. The [public glossary](GLOSSARY.md)
+defines the terms used in the user guides. The current consensus, dynamic
 evaluation and procedures live in `docs/operations/PLAN-v3.3.md`.
 `product/development.json` is its machine validation projection. Selectors into
 the unchanged v3.1 `product/constitution.json`, `product/program.json` and

@@ -1543,6 +1543,11 @@ def _parent_bindings(material, record, case, refs, require):
                 == (edge["fromEvent"], edge["fromRole"]))
         previous = edge
         kinds.remove(edge["kind"])
+    if joined:
+        sequence = [edge["kind"] for edge in edges]
+        before_action = set(sequence[:sequence.index("action")])
+        require({"authority", "single-writer"} <= before_action and not {"adoption", "feedback"} & before_action
+                and sequence[-1] == "poststate")
 
 
 def assess_development_evidence(root, contract, observer, review_bundle=None, *, subject=None):

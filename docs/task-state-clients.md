@@ -1,6 +1,6 @@
 # MCP 任务状态调用指南
 
-本文的三个状态工具与3.3.2包另加的 `coordinate_task_execution` 分工不同。后者用于原生Skill库存、受托输入准备及有限新目标执行；最终`ef8bde2a`已完成原绑定18案/17scope/52义务及A01–A08来源消费、Root采用和精确11/11 CI。公开发行与本机实际参与后态见[当前接续](operations/CONTINUATION.md#当前事实)；旧案例、源码声明或缓存存在均不证明所有入口完成。按需读取包内[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)或[接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)，不能把下文状态参数模板用于派发执行。
+3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 开发候选还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。 [公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 
 所属启动取消首片见[计划记录](operations/PLAN-v3.3.md#r79-首片所属启动取消与迟到效果核查2026-11-04)。执行接口的取消／期限信号覆盖所属版本查询与初始化等待，恢复reader同样接线；旧peer关闭后取消不再启动替换peer。`cancel`回执仍不等于效果全部停止。普通启动按`stateEvidence`定位并读取证据正文中的`nativeStartFailure`；恢复reader读`failure`及`targetRecoveryResource`中的`startupFailure`／`process`，分别核停止原因、先前错误及initialize请求关联和真实关闭事实。先前错误码缺省时保留null，不能补造；未返还owner／未审效果的原pending及租约保留，不自动重试或归还writer。该内部接线不增加用户状态参数或应用接续文档要求。
 
@@ -38,7 +38,7 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 `includeNativeInputs:true` 的证据摘要过大时，`nativeInputEvidence.details` 为 `omitted-bounded-result`，保留真实来源、完整性和恢复标志，并给出各列表的 `counts`；列表和对账 cursor 被省略，不表示空输入或已读完。按其 `detailRead` 使用可用、兼容的现有 helper 执行只读 `status` 请求，保持相同的宿主环境和状态存储选择。核对返回的 storage、epoch、revision 及原生来源/宿主，再读取完整证据与需要的源部件；任何变化或不可用仍待核。只有取得并审查完整来源后，才使用其新鲜 cursor 对账。回退不安装组件、不改共享配置、不写状态，也不授予新的权限；helper 路径不可用时保留未决并寻找已获授权的兼容入口。
 
-对账须有 `nativeInputEvidence.state === "observed"` 及完整的返回游标；`unknown` 同时返回空 `pendingInputs` 不证明无待核输入。保留诊断，仅持有依赖动作，不提交缺失或自行补出的游标。有限重读仅兼容已核的同身份非控制追加；用量与命令输出仍是数据，不授予权限、解除暂停或证明任务完成。
+普通读取后的对账使用 `nativeInputEvidence.state === "observed"` 及完整的返回游标。`unknown` 同时返回空 `pendingInputs` 时保留未决，并暂停依赖该输入的动作。同轮长输入 `bind` 还可返回下文的绑定审阅游标。有限重读仅兼容已核的同身份非控制追加。用量和命令输出只供核对。
 
 `needsNativeReplay=true` 表示助手的输入基准尚不能用于绑定或续轮，不单独证明本轮正文漏收。先区分 `inputReceipt.present`、`failureWatermarkScopes` 和 `inputSource`，再将捕获文本与实际当前任务的原生输入、身份及轮次核对。完整捕获可以与 `quarantined-native-input` 同时存在；这既不是恢复成功，也不是输入必然缺失。
 
@@ -66,7 +66,7 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 ## 宿主伴随页空选区
 
-未发布维护源码复用活跃同轮的宿主来源校验，识别单一`additional_content.codex_apps_selected_page_part_1_of_1`。记录须由宿主生成且`hook=false`，含已核外层角色、序号和UTC时间，唯一文本项、精确单段包装，以及`page_id`和`document_view`均为`null`的实测正文。带选区来源标记的多段、非空、混合或额外内容均保留为未知，包括出现在人类输入之后的记录。
+自 3.3.19 起，运行时复用活跃同轮的宿主来源校验，识别单一`additional_content.codex_apps_selected_page_part_1_of_1`。记录须由宿主生成且`hook=false`，含已核外层角色、序号和UTC时间，唯一文本项、精确单段包装，以及`page_id`和`document_view`均为`null`的实测正文。带选区来源标记的多段、非空、混合或额外内容均保留为未知，包括出现在人类输入之后的记录。
 
 单段空选区让输入定位继续查找同轮的人类Hook正文。选区原文、偏移与摘要作为待审记录保留，调用者仍走现有来源回读和显式对账。已核空选区保留既有的人类消息配对依据。暂停、旧游标和已核对前缀继续受原守卫保护。
 
@@ -122,7 +122,7 @@ Goal记录完整进入来源顺序、原字节摘要和pending列表，标为`so
 
 ## 宿主已批准命令前缀目录
 
-未发布维护源码在活跃同轮已匹配人类Hook输入之后，识别记录序号及UTC时间有效、`full=false`且只有`state.permissions.approved_command_prefixes`的已观察形状。列表、每项参数数组和参数字符串均非空。目录的时间顺序须与人类输入、后续结束及新轮边界相符。后续普通人类输入须有可核UTC时间且不早于该目录，同一时间有效；已匹配Hook和待显式对账的来源记录均适用。额外权限字段、混合段、其他控制和无法核实身份或时序的记录仍保留为未知。
+自 3.3.19 起，运行时在活跃同轮已匹配人类Hook输入之后，识别记录序号及UTC时间有效、`full=false`且只有`state.permissions.approved_command_prefixes`的已观察形状。列表、每项参数数组和参数字符串均非空。目录的时间顺序须与人类输入、后续结束及新轮边界相符。后续普通人类输入须有可核UTC时间且不早于该目录，同一时间有效；已匹配Hook和待显式对账的来源记录均适用。额外权限字段、混合段、其他控制和无法核实身份或时序的记录仍保留为未知。
 
 记录的偏移和摘要进入原有游标和`controls`，标记为`host-approved-prefix-directory-requires-review`。身份复查按原记录和轮次验证已匹配的人类Hook。前缀值留在宿主来源，调用者仍需核对相关动作的当前实际权限和用户授权。后到增量使旧游标失效。输入定位、执行归属、暂停和并发读取继续由原有保护负责。
 
@@ -157,9 +157,13 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 `unresolved` 省略才继承旧未决条件；显式列表替换它们，移除/重述旧条件需 revisionReason 和事实或授权范围变更依据。任何未决条件阻止 verified-local 与成功退役。重绑保留旧 pause；仅在实际恢复授权成立且 prior.mode=paused 时附非空 `resumeReason` 解除。reason 文字不是授权证据。恢复隔离/输入丢失不是 resumeReason 能解决的条件；本管理工具不 replay 或 recover-lock。[未决与恢复规则](../runtime/task-checkpoint.cjs)。
 
+3.3.20 开发候选在同一个活跃目标的 `nextAction` 和未决项集合都发生变化时，成功绑定回执可带 `observation.reviewAffectedWork`，精简成功回执也保留此项。助手据此检查受新进展影响的结果。实际检查、修正及其效果以对应原件核验。
+
 ## reconcile-input：审查来源后对账并重绑
 
 当返回 `native-input-reconciliation-required` 时，以同一工作区调用 `inspect_task_state` 并传 `includeNativeInputs: true`。核对实际 root/turn、宿主、输入依据、待处理记录、来源及覆盖；按需读取原始内容并审查用户意图和授权。没有可信来源、可用 cursor 或受支持内容时保持未决。上文超长回退须先取得完整证据，不把省略列表当空值。
+
+3.3.20 开发候选对已有合同和有效输入回执提供同一原生轮次的长输入核验。`bind` 可在可取消的 15 秒请求中流式核验自原始锚点起最多 96 MiB。普通检查仍可能报告未知。若绑定返回 `nativeInputEvidence.enrichments`，使用已返回的定位逐项读 `sourcePart`。遇到分页时，沿用同一 `expectedReceiptEpoch`，将返回的 `nativeInputEvidence.next` 原样传给 `read_task_input(reviewPage)`。带实际审阅的游标对账，再按新 epoch 复查当前输入和原合同并重绑。该路径限当轮及返回的审阅范围。
 
 `read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`；必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。受支持的单个 inline PNG 可作为临时图像内容返回，受既有 8 MiB 输入字节预算约束；不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断，不产生回执写入或解除隔离。[读取 schema 与 guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs)。
 
@@ -231,4 +235,4 @@ bind 缺参返回 `invalid-task-state-binding`、requiredFields/missingFields �
 
 宿主拒绝可能发生在 adapter 前；按实际 disposition 保留未完成工作，不能换策略或路线绕过拒绝。App Server 的工具错误有结果，宿主拒绝无结果；其规范化结果不重复原始 MCP isError。管理记录、原生 metadata、工具 annotations、原因文字及本地谓词均不证明 permission、当前意图、写者所有权、接管或外部验收。[架构：调用身份与效果边界](architecture.md#current-candidate-and-scoped-connections)。
 
-验证边界：本指南按源码静态核对，模板仅做隔离参数构造核对；未调用真实 MCP 状态、模型业务、CLI 或 SDK，未建立新信任。本指南的静态核对本身不提供普通模型行为或真实宿主接入证据；产品当前已验证范围及限制见[当前接续](operations/CONTINUATION.md#当前事实)。本指南不是新增 case 或 F-A 通过证据。
+本指南的模板用于构造参数。各版本实际接入、普通模型行为及正式验收按其原件核对。 [当前验证范围](operations/PLAN-v3.3.md#current-work) · [验收判据](operations/ACCEPTANCE-v3.3.md)

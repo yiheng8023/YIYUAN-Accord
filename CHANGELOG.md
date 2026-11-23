@@ -2,12 +2,13 @@
 
 ## 开发中（3.3.20 本地候选）
 
+- 修正验收器对已选入口模式和同一业务因果顺序的漏核。长聊天收到待配对的用量时保留已核进展，并提示可独立推进的小步或准备恢复。压缩快照沿用输入原件的覆盖标签。 [核查与发布边界](docs/operations/PLAN-v3.3.md#r181-work)
 - 修复子任务查询已装 Skill 受阻后无路可走、复制历史后漏读子线程实际配置，以及全部保留旧成果也能通过“实际纠正”验收的问题。普通入口在派发时要求按任务选择模型、推理强度和历史，并核对有效配置。[原生记录与验收范围](docs/operations/PLAN-v3.3.md#r153-work)
 
 - 用户只提目标时，协调者可沿已有委托，通过宿主显式调用默认要求点名的 Skill。调用记录区分谁先选择、谁实际分派，历史成果用于当前验收时逐项核原件。修正长安装路径下的启动指导，并在交接前核接收方实际目录。普通入口在重试前核先前结果，支持按需分支核验并汇回主线。双语 README 增加同一首用任务的交付耗时与用量图。[全功能复核](docs/operations/ACCEPTANCE-v3.3.md#r152-functions)
 
 - 修复市场插件的 Skill 能被发现、却因名称带插件前缀而无法准备调用的问题。结构化 Skill 输入和 CLI 入口均已核到正文送达，作者保留给用户的 Skill 仍受其原策略约束。[固定版本实测](docs/operations/PLAN-v3.3.md#r151-work)
-- 初装可以仅用宿主和 Accord。开发入口按任务缺口查找市场或公开网络上的工具，新增安装沿用用户确认，宿主补齐能力后可以退出多余配置。修复长安装路径的启动指导及用户专用 Skill 的识别，补验正式记录中的反证。[初装、退役实测和开发状态](docs/operations/PLAN-v3.3.md#r150-work)
+- 在仅有宿主和 Accord 的 Ubuntu 配置中，实测交出一份可用的本地文件交接说明，安装辅助与失败原件均已保留。开发指引要求助手遇到实质缺口时比较宿主市场或公开网络上的工具，由用户确认新增安装。普通任务自主发现、实际采用和后续退出仍分项验收。 [初装原件及后续验证](docs/operations/PLAN-v3.3.md#r180-work)
 - Codex 的原生 Skill 库存可以按任务词查询完整简介。协调器在准备委托调用时会核对所选 Skill 的来源策略，尊重保留给用户的调用。普通维护入口补充了何时比较外部能力、怎样核实接收方的第一项实际工作及未决效果。[实际观察与验收状态](docs/operations/PLAN-v3.3.md#r149-work)
 - 修复 ChatGPT/Codex 桌面压缩后的用量读取。宿主已给出重建后的用量，随后才通知压缩完成时，Accord 可以在同一任务内核实并沿用该读数。压缩恢复入口会结合已验证进展、下一步工作和验证余量复查是否需要交接。[本轮核查](docs/operations/PLAN-v3.3.md#r148-work)
 - ChatGPT/Codex 安装助手补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
@@ -20,7 +21,7 @@
 
 [3.3.19 正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19)于北京时间 2026-11-21 05:54:18 发布，发行提交为 `f9eae894ca87f188cf39dff250a0e2b100070f62`，30 个成员的包 SHA-256 为 `ea177d0f62941f916ff776816590290d9986eb22eb1ae3ecb2e5756cdc4bed5d`。1,516 项本地回归、三项静态检查、四轴独立审阅和两阶段正式验收均已通过。主分支 [CI #1077](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44811710583) 和标签 [CI #1078](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44824333977) 各 10 项通过，每次均核对两平台 18 份制品及 22 份来源清单。从公开标签在隔离 CLI 登记市场源，实际检出提交和 30 个插件成员均与发行源码一致。
 
-- 发行源码包含可独立构建的 Claude Code dev.4 适配。隔离 CLI 与 Windows Squirrel 版 Desktop Code 的启动指导已由受控网关实测。公开插件市场提供 ChatGPT/Codex 安装入口。[Claude 实测记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+- 发行源码包含可独立构建的 Claude Code dev.4 适配。隔离 CLI 与 Windows Squirrel 版 Desktop Code 的启动指导已由受控网关实测。项目的 GitHub 插件市场提供 ChatGPT/Codex 安装入口。 [Claude 实测记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
 - 3.3.19 的中英文安装命令使用完整发行标签，两份 README 和双语指南均保留 3.3.18 的固定安装入口。Codex 的两个 Skill 生成命令先写完临时文件再发布，写入失败后可以原路径重试，已有输出受到保护。
 - 补齐 ChatGPT/Codex 安装助手的 Hook 指引。实测桌面首次安装及更新后，用户可从「设置 → 钩子 → YIYUAN Accord」或输入框的钩子图标审阅并允许。已经允许时继续核对会话中的实际 Hook 事件。CLI 使用 `/hooks`。[安装说明](docs/user-guide.md)
 - 在 Codex CLI 0.171.0 复验开发说明的启用差异对照。通过同一录制二进制还原新版请求记录，核对实际工具定义、预热上下文、Skill 目录和被动 MCP 启动状态。[新对照](research/evaluations/accord-toggle-v1.md#r129-builder-note-pair)
@@ -583,4 +584,4 @@ CLI/App Server、Desktop、IDE、云端和其它宿主不互相替代验收。
 
 完整开发过程与早期失败摘要保留在
 [446d916 的更新日志](https://github.com/yiheng8023/YIYUAN-Accord/blob/446d916aa8ec37662d23b312158917cf9183c190/CHANGELOG.md)
-和当前源的历史观察中。已发布版本见[历史发布账本](docs/operations/HISTORY.md)。
+和当前源的历史观察中。 [3.2.0 发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.2.0) · [截至 3.1.0 的前代账本](docs/operations/HISTORY.md#public-release-ledger)

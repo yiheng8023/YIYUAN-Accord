@@ -2158,7 +2158,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         case_id = "v33-system-integration-live-development-01"
         with self.history():
             contract, case, record, base = self.parent_fixture(case_id)
-            for kind in ("empty", "missing-kind", "disjoint-events", "disjoint-roles", "child-episode"):
+            for kind in ("empty", "missing-kind", "disjoint-events", "disjoint-roles", "child-episode",
+                         "reversed-order", "feedback-before-action", "adoption-before-feedback"):
                 def observer(request):
                     result = base(request)
                     if request["phase"] == "observe":
@@ -2168,13 +2169,23 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         elif kind == "missing-kind": edges.pop()
                         elif kind == "disjoint-events": edges[1]["fromEvent"] = "independent-child-event"
                         elif kind == "disjoint-roles": edges[1]["fromRole"] = "1"
+                        elif kind == "reversed-order":
+                            for edge, label in zip(edges, [edge["kind"] for edge in edges][::-1], strict=True):
+                                edge["kind"] = label
+                        elif kind in {"feedback-before-action", "adoption-before-feedback"}:
+                            first = 2 if kind == "feedback-before-action" else 3
+                            left, right = edges[first:first + 2]
+                            left["kind"], right["kind"] = right["kind"], left["kind"]
                         else: edges[1]["episodeId"] = "independent-child-episode"
                         self.sign_parent_material(material)
                     return result
                 with self.subTest(kind=kind):
                     report = self.assess(contract, observer)
-                    self.assertNotIn(case_id, report["acceptedCases"])
-                    self.assertIn("current-applicability-unsupported", report["caseRejections"][case_id])
+                    if kind == "adoption-before-feedback":
+                        self.assertIn(case_id, report["acceptedCases"], report["caseRejections"])
+                    else:
+                        self.assertNotIn(case_id, report["acceptedCases"])
+                        self.assertIn("current-applicability-unsupported", report["caseRejections"][case_id])
 
     def test_parent_applicability_changed_definition_and_conditions_still_reject(self):
         case_id = "v33-system-integration-live-development-01"

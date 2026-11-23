@@ -12,17 +12,17 @@ Claude dev.4 的本机回环结果可作开发案例，说明一次 Markdown 换
 
 <a id="first-use-materials"></a>
 
-## 首用场景和演示准备（2026-11-18）
+## 首用场景和演示准备
 
-当前首用说明以 3.3.18 为准。下方的演示数据和历史排障卡来自 3.3.17，两组均交付了可用成品。集中传播前按届时正式发行复核当前说明。[3.3.17 对照记录](../../research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+### 当前首用核对
 
-### 当前首用核对（3.3.18）
-
-1. 从正式发行页确认版本。CLI 需要登记来源时，从[当时发布后核验的安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)复制命令，核对 `--ref` 指向 3.3.18 的发行提交 `699b24c3092edbafc431f0760a539eeca3f175e3`。该发行标签内的 README 和指南仍保留 3.3.17 的来源命令。登记后到 `/plugins` 选择 `yiyuan-accord`，安装并在目标作用域启用 Accord。桌面使用所用版本的插件目录或来源入口。[3.3.18 正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18) · [现行安装指南](../user-guide.md#首次安装与信任)
+1. 确认最新正式发行，再按相应版本的指南安装。使用 CLI 时，核对来源命令是否指向该发行的完整标签；登记后到 `/plugins` 选择 `yiyuan-accord`，安装并在目标作用域启用。桌面使用所用版本的插件目录或来源入口。 [最新正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest) · [中文安装指南](../user-guide.md#首次安装与信任) · [English installation guide](../user-guide.md#first-installation-and-trust)
 2. 在实测桌面端，首次安装及每次更新后，从**设置 → 钩子 → YIYUAN Accord**或输入框旁的钩子图标审阅并点击“允许”。CLI 用 `/hooks` 查看当前定义，按实际待确认项操作。
 3. 在目标会话核对实际插件来源、版本、适用 Hook 的执行记录与 MCP 连接。仍显示旧版时，先核安装来源和包，再按实际宿主支持的方式刷新或重载并读回。[排查、更新与退出](../user-guide.md#排查更新与退出)
 
 演示从新用户的实际问题开始，展示安装、启用、手动允许 Hook，再用一条普通请求确认该会话的加载。可从 NEXUS 复用片头、配色和制作经验。短任务的对照可展示两组都交付和本次成本差异，素材标明受测版本与条件。
+
+3.3.18 的发行标签内曾保留 3.3.17 的安装命令。该次发布后在固定说明中核验了正确的 3.3.18 来源与提交 `699b24c3092edbafc431f0760a539eeca3f175e3`。 [3.3.18 发布后的安装核验](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)
 
 ### 同一案例的对照画面
 

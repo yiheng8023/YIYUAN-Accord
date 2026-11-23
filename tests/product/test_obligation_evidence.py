@@ -400,26 +400,6 @@ class ObligationEvidenceTests(unittest.TestCase):
             self.assertEqual(report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations'),
                              self.IDS, report.get('obligationEvidenceRejections'))
 
-    def test_selected_cli_coordinator_can_reuse_desktop_base(self):
-        with self.history():
-            contract, case, base, state = self.role_fixture()
-            def observer(request):
-                result = base(request)
-                if request['phase'] == 'observe':
-                    w = result['obligationEvidence']['supplement-1']
-                    w['execution']['roles']['coordinator']['entry'] = 'cx-cli'
-                    w['chain'][0]['facts']['expectedRoles']['coordinator']['entry'] = 'cx-cli'
-                    for node in w['chain']:
-                        if node['role'] == 'coordinator':
-                            node['facts']['entry'] = 'cx-cli'
-                        refresh_node_source(w, node)
-                    self.seal(w, state)
-                return result
-            report = self.assess(contract, observer)
-            self.assertEqual(report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations'),
-                             self.IDS, report.get('obligationEvidenceRejections'))
-            self.assert_base_admitted(case, report)
-
     def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False):
         checked = {}
         def observer(request):
@@ -459,23 +439,32 @@ class ObligationEvidenceTests(unittest.TestCase):
     def test_coherent_coordinator_identity_still_requires_selected_same_host_entry(self):
         with self.history():
             contract, case, base, state = self.role_fixture()
-            for field, value in (('entry', 'cx-jetbrains'), ('host', 'claude-code')):
-                with self.subTest(field=field):
+            for changes, accepted in (
+                (dict(entry='cx-cli'), True),
+                (dict(entry='cx-jetbrains'), False),
+                (dict(host='claude-code'), False),
+                (dict(entry='chatgpt-desktop'), False),
+                (dict(entry='chatgpt-desktop', profile={'mode': 'chat'}), False),
+                (dict(entry='chatgpt-desktop', profile={'mode': 'work-local'}), True),
+                (dict(entry='chatgpt-mobile', profile={'mode': 'remote'}), True),
+            ):
+                with self.subTest(changes=changes):
                     def observer(request):
                         result = base(request)
                         if request['phase'] == 'observe':
                             w = result['obligationEvidence']['supplement-1']
-                            w['execution']['roles']['coordinator'][field] = value
-                            w['chain'][0]['facts']['expectedRoles']['coordinator'][field] = value
+                            w['execution']['roles']['coordinator'].update(changes)
+                            w['chain'][0]['facts']['expectedRoles']['coordinator'].update(changes)
                             for node in w['chain']:
                                 if node['role'] == 'coordinator':
-                                    node['facts'][field] = value
+                                    node['facts'].update(changes)
                                 refresh_node_source(w, node)
                             self.seal(w, state)
                         return result
                     report = self.assess(contract, observer)
-                    self.assert_supplement_rejected(report)
                     self.assert_base_admitted(case, report)
+                    leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+                    self.assertEqual(leaf.get('supportedObligations', []), self.IDS if accepted else [])
 
     def test_transitive_conflicts_reject_all_members_regardless_of_key_names(self):
         with self.history():
@@ -523,19 +512,13 @@ class ObligationEvidenceTests(unittest.TestCase):
             return result
         return observer
 
-    def test_late_load_or_adoption_cannot_be_excused_by_negative_attribution(self):
+    def test_effects_require_the_sourced_execution_window(self):
         with self.history():
             contract, _, base, state = self.role_fixture()
-            for variant in ('late-load', 'late-adoption'):
+            for variant in ('late-load', 'late-adoption', 'resource-window-mismatch'):
                 with self.subTest(variant=variant):
                     report = self.assess(contract, self.window_observer(contract, base, state, variant))
                     self.assert_supplement_rejected(report)
-
-    def test_resource_seconds_bound_the_sourced_execution_window(self):
-        with self.history():
-            contract, _, base, state = self.role_fixture()
-            report = self.assess(contract, self.window_observer(contract, base, state, 'resource-window-mismatch'))
-            self.assert_supplement_rejected(report)
 
     def test_late_cleanup_retains_failure_with_timely_adoption(self):
         with self.history():
@@ -547,8 +530,7 @@ class ObligationEvidenceTests(unittest.TestCase):
     def test_roles_reject_unselected_entries_identity_and_permission_drift(self):
         with self.history():
             contract, case, base, state = self.role_fixture()
-            for variant in ('deferred-entry', 'other-host', 'coordinator-deferred-entry', 'coordinator-other-host',
-                            'native-actor-drift', 'native-role-drift',
+            for variant in ('deferred-entry', 'other-host', 'native-actor-drift', 'native-role-drift',
                             'unconfirmed-target', 'permission-drift', 'retrospective-executor-profile'):
                 with self.subTest(variant=variant):
                     def observer(request):
@@ -559,10 +541,6 @@ class ObligationEvidenceTests(unittest.TestCase):
                                 w['execution']['roles']['executor']['entry'] = 'cx-jetbrains'
                             elif variant == 'other-host':
                                 w['execution']['roles']['executor']['host'] = 'claude-code'
-                            elif variant == 'coordinator-deferred-entry':
-                                w['execution']['roles']['coordinator']['entry'] = 'cx-jetbrains'
-                            elif variant == 'coordinator-other-host':
-                                w['execution']['roles']['coordinator']['host'] = 'claude-code'
                             elif variant == 'native-actor-drift':
                                 w['chain'][2]['facts']['actor'] = 'another-peer'
                             elif variant == 'native-role-drift':
@@ -734,12 +712,6 @@ class ObligationEvidenceTests(unittest.TestCase):
                     self.assertNotIn('obligationEvidenceRejectionCodes', report)
                     self.assertNotIn('private-exception-canary', repr(report))
 
-    def test_omission_preserves_legacy_envelope_result(self):
-        # No optional field means the existing input and verdict stay identical.
-        one = self.assess(observer=self.observer)
-        two = self.assess(observer=lambda request: self.observer(request))
-        self.assertEqual(one, two)
-
     def test_malformed_optional_mapping_preserves_base(self):
         with self.history():
             contract, case, base, _ = self.fixture()
@@ -835,6 +807,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         changes = [lambda w: w.update(base={'case': 'failed-cli'}),
             lambda w: w['obligation'].update(id='a08-same-business-complete-composition'),
             lambda w: w['execution'].update(entry='fixture-undeclared-entry'),
+            lambda w: w['execution'].update(entry='chatgpt-mobile', profile={'mode': 'chat'}),
             lambda w: w['sourceEpochs'][0].update(projectionPackageSha256='0'*64),
             lambda w: w['chain'].__setitem__(1, None),
             lambda w: w['chain'][0].update(at=w['chain'][1]['at']),

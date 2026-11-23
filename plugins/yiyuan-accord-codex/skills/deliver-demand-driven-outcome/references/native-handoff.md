@@ -97,9 +97,12 @@ and respecting one writer per scope. Independent source work may continue.
    checkpoint output `path`, its exact `expectedSha256` (or `null` for absent), and
    `expectedEffect`. Read the authority and original files; reference strings and
    hashes do not establish permission. Paths cannot escape the workspace, follow
-   symlinks or overlap protected inputs. Selected original/result bytes total at
-   most 1 MiB. These snapshots are not an OS file allowlist or proof that effects
-   outside the selected files are absent; independent review covers the actual scope.
+   symlinks or overlap protected inputs. Each snapshot may contain up to 1 MiB of
+   selected file bytes. Local evidence can retain original, result and recovery
+   bytes encoded as Base64. Its limits are 4 MiB per record and 16 MiB per
+   operation slot. Keep these records private and share only reviewed findings.
+   Verify the applicable native write restrictions and material effects outside
+   the selected files independently.
    All targets start with read-only intake. After the `write-prepare` review, the
    owned read-only peer must naturally exit and close. A new owned peer cold-resumes
    the same target; reported cwd, model, approval and effective workspace policy

@@ -151,8 +151,8 @@ Skill源策略和用户停用仍须遵守。默认`allow_implicit_invocation:fal
 
 ## 具体的验收映射问题
 
-1. **A05的总通过超过了直接可见的子范围证据。** 原[验收表](../../docs/operations/ACCEPTANCE-v3.3.md#L105)分别要求无人提醒的风险发现、健康继续、必要迁移与独立接管，并规定缺完整链只通过已验子项。机器投影把A05仅映射到`v33-autonomous-continuity`，该scope只有`v33-autonomous-continuity-live-development-01`一个case。正式报告的该原资格仍明确：`Original lack of necessarily triggered durable Root transfer, independent wakeup ... remains unknown`，列为`outside-case-claim`。历史健康继续有据，但不能据此宣称必要接管分支已被普通入口证据覆盖。
-2. **聚合检查不能自行发现语义漏项。** [admission.py第1513–1547行](../../yiyuan_accord/admission.py#L1513)核已定义case、职责/质量/情境标签及缺失scope，生成`functionalCompletion`和A01–A08完成状态。这对已绑定定义有用，但如果必要路径没有成为足够明确的case判据，或来源审查把它放到范围外，标签全齐仍可能全绿。问题位于原要求、机器投影、来源判断与整体结论之间；不能只增加计数或修一处调用。这不独立证明聚合算法有bug；需要追查将仍必要的责任裁定为`outside-case-claim`的依据，以及它为何被认为足以支持总通过。
+1. **A05的总通过超过了直接可见的子范围证据。** 原[验收表](https://github.com/yiheng8023/YIYUAN-Accord/blob/519d1a9ea378afa8b56532ef91d3cd2ffaa5ef58/docs/operations/ACCEPTANCE-v3.3.md#L105)分别要求无人提醒的风险发现、健康继续、必要迁移与独立接管，并规定缺完整链只通过已验子项。机器投影把A05仅映射到`v33-autonomous-continuity`，该scope只有`v33-autonomous-continuity-live-development-01`一个case。正式报告的该原资格仍明确：`Original lack of necessarily triggered durable Root transfer, independent wakeup ... remains unknown`，列为`outside-case-claim`。历史健康继续有据，但不能据此宣称必要接管分支已被普通入口证据覆盖。
+2. **聚合检查不能自行发现语义漏项。** [admission.py第1513–1547行](https://github.com/yiheng8023/YIYUAN-Accord/blob/519d1a9ea378afa8b56532ef91d3cd2ffaa5ef58/yiyuan_accord/admission.py#L1513-L1547)核已定义case、职责/质量/情境标签及缺失scope，生成`functionalCompletion`和A01–A08完成状态。这对已绑定定义有用，但如果必要路径没有成为足够明确的case判据，或来源审查把它放到范围外，标签全齐仍可能全绿。问题位于原要求、机器投影、来源判断与整体结论之间；不能只增加计数或修一处调用。这不独立证明聚合算法有bug；需要追查将仍必要的责任裁定为`outside-case-claim`的依据，以及它为何被认为足以支持总通过。
 3. **新资格决定不是新功能执行。** routing-02的新段确实改变Root工作表，有真实后果；其`newBusinessExecution=0`和`newHostOrPluginManagement=0`也同样真实。它合法保留历史行为的身份，不能被读作新版本刚完成普通Skill调度或外围发现。复用证据本身没有错误，错误是超出原主体、路径、条件和后果解释它。
 4. **当前职责未因记录限制而自动取消。** PLAN仍要求裸宿主能力发现、必要接续路径和非技术用户无需救场；10月16日版本更明确写过不能因GUI控制/无存活恢复者唤醒未实现而缩小必要职责签发布。后期摘要保留限制或删去旧段落，不独立构成用户批准取消功能。用户明确撤回的Stop自动续轮另当别论，不据此要求任意停止后的自动唤醒。
 

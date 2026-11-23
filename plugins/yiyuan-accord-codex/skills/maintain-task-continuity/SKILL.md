@@ -114,9 +114,11 @@ Compare `inputVerificationRemainingBytes` with the observed response span
 `compaction.sourceBytes` would consume the reserve, or rebuilds stall progress,
 preserve pauses and effects and prepare an authorized fresh carrier. At the
 limit, use a fresh `capacityObservation` to size the next recovery step. When
-`pendingUsage` appears, its window report is outstanding. An earlier pair keeps
-its own time and window. Reconcile inputs, pauses and effects from original host
-records. Keep the source until verified takeover.
+`pendingUsage` appears, its window report may arrive after the tool returns. Keep
+the earlier pair's own time and window. Preserve verified progress and take a
+short step with an independent basis or prepare recovery. Reassess on a new
+paired report or material change. Reconcile inputs, pauses and effects from
+original host records. Keep the source until verified takeover.
 
 Local Codex CLI, app and IDE clients share the Codex foundation and configuration;
 app and IDE can continue the same project chat. Prefer supported same-task resume

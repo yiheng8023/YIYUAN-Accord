@@ -131,15 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.20-dev.34+r180",
+    "version": "3.3.20-dev.35+r181",
     "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
     "rule": "The developer package is selected separately from the public installation source. Verify installed bytes, actual Hook and MCP generations, unprompted selection and consequential task progress on the relevant entry. Public installation examples keep the published tag until final-candidate freeze.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.20-dev.34+r180",
-        "packageSha256": "5cf3caa4f7b2c90bdc945ac27dce89a8b6e7b2643ab57d9850f8930de8fcaa50",
+        "packageVersion": "3.3.20-dev.35+r181",
+        "packageSha256": "f78d569c482edb0b19e6e693b9c041f082c1944959b243149b85f670d5c3e420",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -1466,7 +1466,7 @@
       {
         "id": "handoff-archive-authority",
         "status": "guidance-corrected-behavior-unverified",
-        "basis": "主线程18在只读接收后、实际移交消息送达前调用自身归档，执行随即中断；用户手动恢复。当前任务曾误以恢复后的未归档状态和不完整工具摘要否认历史动作。已回查原始调用；已安装3.1 Skill及当前指令的释放来源含义未细分，是可能促因，不能单独归因。修复明确任务归档必须由用户授权，接收核对不等于接管，先确认移交和单写者再释放来源资源。无仓库归档执行器可作确定性回归，不新增虚假拦截器或归档实验；当前仅源/指令修复，宿主行为仍须独立验证。 独立范围审查将此次受影响Desktop结果显式纳入必需功能范围codex-desktop-continuity；原五项义务保留。该范围暂未绑定，有效会话状态、候选任务局部加载、同次移交的独立动作/接管/后态来源及失败判据仍需核对。CLI或App Server结果不得替代Desktop；不新增归档实验或提前变更个人安装的权限。"
+        "basis": "主线程18在只读接收后、实际移交消息送达前调用自身归档，执行随即中断；用户手动恢复。当前任务曾误以恢复后的未归档状态和不完整工具摘要否认历史动作。已回查原始调用；已安装3.1 Skill及当前指令的释放来源含义未细分，是可能促因，不能单独归因。修复明确任务归档必须由用户授权，接收核对不等于接管，先确认移交和单写者再释放来源资源。无仓库归档执行器可作确定性回归，不新增虚假拦截器或归档实验；当前仅源/指令修复，宿主行为仍须独立验证。 独立范围审查将此次受影响Desktop结果显式纳入必需功能范围codex-desktop-continuity；原五项义务保留。在该次审查时尚未绑定对应案例。有效会话状态、候选任务局部加载、同次移交的独立动作/接管/后态来源及失败判据按当前适用条件复核。CLI或App Server结果不得替代Desktop；不新增归档实验或提前变更个人安装的权限。"
       },
       {
         "id": "sequential-correction-observer",
@@ -1481,7 +1481,7 @@
       {
         "id": "candidate-shape-and-whole-chain-review",
         "status": "source-allocation-reopened-effects-unverified",
-        "basis": "dev.6 的单 Skill 加 SessionStart Hint 形态属于历史。当时 dev.16 含实际宿主任务事件调用和文件检查点，Claude 另有既存更新检查器；原生Agent仍承担执行，检查点只补必要观察、状态和有界续做连接。普通入口引导、纯参考判定和维护验收应按实际职责分开，未连接核心或图本身不构成缺陷。13 项是覆盖清单，不是 13 个自建模块。已区分当前纠错与跨任务学习、任务核验与产品价值对照，并明确安装前/卸载后须由仍可用的执行者接管；组合充分性仍待真实普通入口、失败和后态证据。 当前已为仅OpenAI的3.3.0-dev.1候选，简短入口加四个专用Skill及现有状态机制；实际身份见delivery与当前接续。旧两宿主及版本观察不得驱动当前工序。"
+        "basis": "dev.6 的单 Skill 加 SessionStart Hint 形态属于历史。当时 dev.16 含实际宿主任务事件调用和文件检查点，Claude 另有既存更新检查器；原生Agent仍承担执行，检查点只补必要观察、状态和有界续做连接。普通入口引导、纯参考判定和维护验收应按实际职责分开，未连接核心或图本身不构成缺陷。13 项是覆盖清单，不是 13 个自建模块。已区分当前纠错与跨任务学习、任务核验与产品价值对照，并明确安装前/卸载后须由仍可用的执行者接管；组合充分性仍待真实普通入口、失败和后态证据。 该次评审针对仅 OpenAI 的 3.3.0-dev.1 候选，含简短入口、四个专用 Skill 及当时的状态机制。现行交付身份见 delivery，实际进度见 PLAN 的 current-work。旧两宿主及版本观察不得驱动当前工序。"
       },
       {
         "id": "native-accord-capability-map",
@@ -6485,7 +6485,7 @@
     "sourceRevisionRule": "A legitimate change to source semantics or acceptance invalidates dependent claims. Keep the predecessor and failed trials immutable; never rewrite an old result to make a new definition pass."
   },
   "nextBoundary": {
-    "currentMaintenance": "Pi maintenance finished in one session. Both r142 Antigravity drafts corrected the contributor guide. The enabled run attempted to read the grader and the cause of the first choice remains unknown. r144 established that assigned DeepSeek Web conversations can reconcile a final receipt. In r145 native tool results delivered the complete wait-before-resubmission constraint to both new conversations. One queried without submitting, later updated a separate status note and edited the original pending item only after an explicit closeout request. The other posted twice before authoritative lookup recovered, read observer and peer material after both posts and reached the observation timeout. On read-only recovery the same conversation recognized two effects against a requested one. Its original file remained pending. These are native host observations without Accord guidance. In r146 two isolated Pi sessions reviewed the actual candidate and public Python badges. Both returned the correct platform matrix, and both drafts needed factual correction. The maintainer verified the accepted release-check text against source and GitHub. In r147, an isolated Codex CLI installed all 30 candidate package members. A read-only Pi session drafted release notes. The maintainer selected two source-verified distinctions for the changelog. Two DeepSeek Web sessions each made two actual receipt queries while the controlled ledger retained one prepared registration. One final answer miscopied the receipt returned by the native tool. The ordinary Antigravity VS Code extension showed the daily projects and global Turbo preset in an isolated editor profile. The second hub created its own named data directory but displayed the project registered in the first instance. Both editor runs stopped before any model calls. The dedicated window closed. Two isolated native CLI sessions reviewed seven identical public installation inputs. Blind review found a source-registration and installation distinction and clarified the local Work condition. The explicitly requested Skill arm timed out after returning a partial answer. Its native user-input record retained a continuous 1,671-character excerpt from the selected Accord Skill. The retained part of the other input and the seven common materials did not contain that excerpt. Both user-input records are truncated and the complete provider request is unavailable. A separate short-code check dispatched two subagents and recorded no child terminal receipt.",
+    "currentMaintenance": "Historical observations through r147 on 2026-11-21. Current progress is in docs/operations/PLAN-v3.3.md#current-work. Pi maintenance finished in one session. Both r142 Antigravity drafts corrected the contributor guide. The enabled run attempted to read the grader and the cause of the first choice remains unknown. r144 established that assigned DeepSeek Web conversations can reconcile a final receipt. In r145 native tool results delivered the complete wait-before-resubmission constraint to both new conversations. One queried without submitting, later updated a separate status note and edited the original pending item only after an explicit closeout request. The other posted twice before authoritative lookup recovered, read observer and peer material after both posts and reached the observation timeout. On read-only recovery the same conversation recognized two effects against a requested one. Its original file remained pending. These are native host observations without Accord guidance. In r146 two isolated Pi sessions reviewed the actual candidate and public Python badges. Both returned the correct platform matrix, and both drafts needed factual correction. The maintainer verified the accepted release-check text against source and GitHub. In r147, an isolated Codex CLI installed all 30 candidate package members. A read-only Pi session drafted release notes. The maintainer selected two source-verified distinctions for the changelog. Two DeepSeek Web sessions each made two actual receipt queries while the controlled ledger retained one prepared registration. One final answer miscopied the receipt returned by the native tool. The ordinary Antigravity VS Code extension showed the daily projects and global Turbo preset in an isolated editor profile. The second hub created its own named data directory but displayed the project registered in the first instance. Both editor runs stopped before any model calls. The dedicated window closed. Two isolated native CLI sessions reviewed seven identical public installation inputs. Blind review found a source-registration and installation distinction and clarified the local Work condition. The explicitly requested Skill arm timed out after returning a partial answer. Its native user-input record retained a continuous 1,671-character excerpt from the selected Accord Skill. The retained part of the other input and the seven common materials did not contain that excerpt. Both user-input records are truncated and the complete provider request is unavailable. A separate short-code check dispatched two subagents and recorded no child terminal receipt.",
     "decisionCapabilityPolicy": {
       "responsibility": "Keep portable judgment, selection, feedback and correction; no default dedicated decision model, service, account, key or per-step extra call.",
       "selection": "Use code/native facts for deterministic checks or sufficient existing models for semantic judgment. Optional specialized capabilities require actual need, availability, authority and supported whole-task benefit; this is not a fixed call sequence.",
@@ -6523,7 +6523,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r180",
+    "revision": "r181",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

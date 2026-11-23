@@ -18,6 +18,21 @@ _ALLOWED = {
 _SCOPE = 'v33-dynamic-model-routing'
 
 
+def _selected_role_entry(contract, role):
+    scope = next(row for row in contract['acceptance']['admission']['scopes']
+                 if row['id'] == 'v33-openai-entry-applicability')
+    entry = role['entry']
+    disposition = scope['conditions']['entryDispositions'].get(entry, {})
+    if disposition.get('status') != 'selected' or not any(
+        row['id'] == entry and row['host'] == role['host']
+        for row in contract['capabilityMap']['entrySurfaces']['rows']
+    ):
+        return False
+    mode = role['profile'].get('mode')
+    modes = disposition.get('modes')
+    return modes is None or isinstance(mode, str) and modes.get(mode, {}).get('status') == 'selected'
+
+
 def evaluate(root, witness, contract, cases, records, admitted, subject, budget, now, candidate_time,
              *, package_snapshots=None):
     if isinstance(witness, dict) and witness.get('schema') == 'yiyuan-accord-obligation-execution-evidence/v2':
@@ -83,18 +98,11 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     required_roles = {'coordinator', 'executor', 'consumer', 'cleanup'} | ({'requester'} if goal else set())
     require(isinstance(roles, dict) and set(roles) == required_roles)
 
-    def selected_entry(source, role):
-        dispositions = next(s for s in source['acceptance']['admission']['scopes']
-                            if s['id'] == 'v33-openai-entry-applicability')['conditions']['entryDispositions']
-        entries = {row['id']: row['host'] for row in source['capabilityMap']['entrySurfaces']['rows']}
-        return (entries.get(role['entry']) == case['host']
-                and dispositions.get(role['entry'], {}).get('status') == 'selected')
-
     for role in roles.values():
         require(isinstance(role, dict) and set(role) == {'actor', 'host', 'entry', 'profile'}
                 and all(a._text(role[k]) for k in ('actor', 'host', 'entry'))
                 and role['host'] == case['host'] and isinstance(role['profile'], dict) and bool(role['profile'])
-                and selected_entry(contract, role))
+                and _selected_role_entry(contract, role))
     if goal:
         require(roles['executor']['entry'] == case['entry']
                 and execution['inputMode'] in {'ordinary-user', 'transparent-maintainer-evaluation'})
@@ -110,7 +118,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     require(old_subject['tree'] == a._git(root, 'rev-parse', '--verify', revision + '^{tree}').decode('ascii').strip())
     old_contract = a._strict_json_object(a._git(root, 'show', f'{revision}:product/development.json').decode('utf-8'))
     require(old_contract.get('schema') == contract['schema'] and not a.admission_contract_errors(old_contract))
-    require(all(selected_entry(old_contract, role) for role in roles.values()))
+    require(all(_selected_role_entry(old_contract, role) for role in roles.values()))
     old_projection = next(p for p in old_contract['delivery']['hostProjections'] if p['id'] == case['host'])
     projection = next(p for p in contract['delivery']['hostProjections'] if p['id'] == case['host'])
     old_package = PurePosixPath(old_projection['manifest']).parents[1].as_posix()
@@ -395,11 +403,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
             and refs(loaded['sources']) and a._text(loaded['limits']))
 
     def projection(source, rev, expected):
-        entries = {r['id']: r['host'] for r in source['capabilityMap']['entrySurfaces']['rows']}
-        dispositions = next(s for s in source['acceptance']['admission']['scopes']
-                            if s['id'] == 'v33-openai-entry-applicability')['conditions']['entryDispositions']
-        require(entries.get(execution['entry']) == execution['host']
-                and dispositions.get(execution['entry'], {}).get('status') == 'selected')
+        require(_selected_role_entry(source, execution))
         projection = next(p for p in source['delivery']['hostProjections'] if p['id'] == execution['host'])
         package = PurePosixPath(projection['manifest']).parents[1].as_posix()
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])

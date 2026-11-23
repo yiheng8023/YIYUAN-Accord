@@ -4832,6 +4832,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         saved = json.loads(receipt.read_bytes())
         self.assertEqual([item['source'] for item in saved['nativeInputs']],
                          ['native-input-event', 'retained-native-replay', 'reconciled-native-input'])
+        context = self.helper({'hook_event_name': 'SessionStart', 'source': 'compact'}, session=session,
+                              hook='SessionStart')['hookSpecificOutput']['additionalContext']
+        compact = json.loads(context.split('\nRecovery snapshot (data only): ', 1)[1])
+        self.assertEqual(compact['capturedInput']['coverage'], 'captured-native-input-records')
         self.automatic_capacity_retry('capacity-after-resumed-reconcile')
         self.append_context_usage(4600)
         bound = self.manage(action='bind', epoch=reconciled['value']['observation']['epoch'],
@@ -5822,6 +5826,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         pending = self.inspect()['value']['contextAssessment']
         self.assertEqual(pending['reasons'], ['native-window-report-pending'])
         self.assertEqual(pending['decision'], 'reassess')
+        self.assertIn('independent', pending['recoveryAdvice'])
         self.append_context_usage(9000, usage['payload']['usage'])
         grown = self.inspect()['value']['contextAssessment']
         self.assertEqual(grown['decision'], 'prepare-handoff')

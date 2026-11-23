@@ -25,7 +25,7 @@ YIYUAN Accord 是开源的人与 AI 协作系统。它的目标是让你直接�
 | **ChatGPT / Codex** | **正式版 3.3.19**。从 ChatGPT 桌面端或 Codex CLI 安装，也可用于桌面的本地 Work。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[各入口的条件](docs/user-guide.md#当前入口与运行条件) |
 | **Claude Code** | **源码预览**。可单独构建适配器，已在 CLI 和 Windows 桌面 Code 入口核实启动指引送达。[构建与实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **源码预览**。可以为一次本地会话加载扩展，已用它试写发行说明。[会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
-| **DeepSeek Harness** | **实验验证**。已在隔离会话测试中断后查询原操作、接续待办。[接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) |
+| **DeepSeek Harness** | **宿主观察**。已在隔离会话中用原生工具测试中断后查询原操作和接续待办。Accord 适配仍在评估。[接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) |
 | **Google Antigravity** | **实验验证**。CLI 在隔离项目中发现了五个 Accord Skill，也曾在实际文档维护中试用共享指引。[工作区实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r177-antigravity-projection) · [安装说明维护实测](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
 
 ## 开始使用

@@ -13,8 +13,10 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
 
 - This tool obtains native Skill metadata without starting a model turn,
   observing execution state or changing an in-progress operation. It checks the
-  current root turn's workspace against the native PreToolUse Hook. When the
-  scope is unavailable, use a permitted native catalog or metadata helper.
+  current root turn's workspace against the native PreToolUse Hook. The lookup
+  starts a temporary native App Server on the effective profile and owns its
+  shutdown. When the scope is unavailable, use a permitted native catalog or
+  metadata helper.
   `workspaceObservation` distinguishes a missing working directory for this root
   turn on this connection (`not-observed`) from conflicting observations
   (`conflicting`). On Windows,

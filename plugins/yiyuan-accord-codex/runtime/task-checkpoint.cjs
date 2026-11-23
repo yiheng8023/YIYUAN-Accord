@@ -1374,8 +1374,13 @@ function operate(request) {
       const observation = request.nativeContext === true ? observeStoredContext(currentInput, request, Date.now(), prior) : null;
       const result = assessContext(request, prior, currentInput, Date.now(), observation);
       const after = inputLocked(where, () => readInput(where));
-      return canonical(after) === canonical(currentInput) ? result
-        : {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
+      if (canonical(after) !== canonical(currentInput)) {
+        return {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
+      }
+      if (result.reasons[0] === 'native-window-report-pending') {
+        result.recoveryAdvice = 'Keep the verified progress, pauses, effects and writer. Take one short step with an independent basis or prepare recovery. Reassess on a new paired report or material change.';
+      }
+      return result;
     }
     if (request.op === 'bind') {
       const {state, observation} = prepareBinding(request, where, prior, currentInput);
@@ -1664,7 +1669,7 @@ function compactHint(event, where, entryFile) {
     data = {...data, state: 'observed-snapshot', receiptEpoch: input?.epoch || null, inputFlags: flags,
       checkpointEpochMatchesReceipt: Boolean(input && state && input.epoch === state.epoch),
       capturedInput: {...data.capturedInput, available: captured?.available || false, count: captured?.count || 0,
-        path: where.input, sha256: inputHash, coverage: 'captured-hook-inputs-only'},
+        path: where.input, sha256: inputHash, coverage: captured?.coverage ?? null},
       checkpoint: {...data.checkpoint, available: Boolean(state), sha256: stateHash, epoch: state?.epoch || null,
         revision: state?.revision || 0, mode: state?.mode || 'unbound', canContinue: state?.canContinue ?? null}};
     // Each block is complete or explicitly not inlined. In particular, never

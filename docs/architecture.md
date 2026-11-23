@@ -63,8 +63,9 @@ conditions do not change the portable duties or past evidence.
 The portable outcome and authority contracts do not require Codex events or
 protocols. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter.
 The checkout's `runtime/task-checkpoint.cjs` forwards CLI, Hook and library calls to
-the digest-bound package implementation. Guidance identifies the helper the caller
-actually invoked. Each installed package carries the complete checkpoint and its
+the package implementation. The maintainer verifier checks the source digest in
+the checkout facade. Guidance identifies the helper the caller actually invoked.
+Each installed package carries the complete checkpoint and its
 optional `codex-context` reader.
 Their repository location does not make those interfaces universal requirements.
 Keep host formats, observations and controls within the applicable adaptation;
@@ -457,6 +458,13 @@ The historical3.3.6 slice, following3.3.5, added bounded support for host-author
 
 That retained implementation reuses source-bound record validation for a same-execution late-input origin and Goal-chain attribution. This lookup neither skips uncovered human input nor changes read windows, permissions, Goal dispatch or recovery eligibility. A readable source segment is separate from execution attribution, reconciliation and complete recovery.
 
+#### Interfaces in the maintained Codex adapter
+
+Use the manifest and tools exposed by the installed version. The 3.3.19 release
+exposes three state tools and `coordinate_task_execution`. The 3.3.20 development
+adapter adds `search_skill_catalog`, the same-turn long-bind review described below
+and a progress-change reminder in binding results.
+
 The package exposes one brief coordinator and four independently discoverable specialist
 Skills for capabilities, continuity, verification and plugin lifecycle. Native
 SessionStart and SubagentStart supply the English meta-guidance translation and the same
@@ -470,7 +478,7 @@ checkpoint Hook's recovery evidence, preserving its bounded snapshot budget.
 Startup guidance reads the packaged brief, with no task-state access. A missing
 brief is an entry failure; unavailable optional details hold only dependent work.
 The package also registers one host-managed stdio MCP process with
-`inspect_task_state(cwd, includeContext?, contextMaxAgeMs?, contextAssessment?)`. It reuses checkpoint `status` and returns a selected
+`inspect_task_state(cwd, includeNativeInputs?, includeContext?, contextMaxAgeMs?, contextAssessment?)`. It reuses checkpoint `status` and returns a selected
 subset of the caller's native MCP metadata separately from that snapshot. The
 caller selects an absolute workspace; the tool does not attest it as the host's
 current cwd. The state read does not write checkpoints or business files, open a control connection or dispatch
@@ -523,6 +531,12 @@ Missing or misleading times, long records and exhausted probes leave the
 input unlocated unless those original records can be verified.
 Surrounding input coverage stays unknown. Only the complete prefix verifier
 can supply a cursor for reconciliation or a guarded state change.
+In the 3.3.20 development adapter, `bind` on an already bound task can also stream
+up to 96 MiB from the original input anchor for the same native turn, in a
+cancellable request bounded to 15 seconds. If the tool returns bound media
+locators, open them through `read_task_input` before `reconcile-input`, then
+inspect and rebind the current receipt. An ordinary inspection can still report
+unknown coverage. Older turns and other recovery failures keep their own limits.
 For client integration, bind/pause/retire parameters, contract changes or error
 reconciliation, use the [task-state client guide (Chinese)](task-state-clients.md).
 Every bind explicitly supplies `result`, `inputs`, `outputs`, `nextAction` and
@@ -540,7 +554,7 @@ An execution error requires post-state inspection; a successful operation with
 oversized inspection details returns a compact success receipt rather than hiding
 the applied mutation. Transport failure does not establish absence of prior effects.
 The same process exposes `read_task_input(cwd, index?, offset?, maxChars?,
-expectedReceiptEpoch?, sourcePart?)` for recovery text or a bound native source
+expectedReceiptEpoch?, sourcePart?, reviewPage?)` for recovery text or a bound native source
 part. It reuses `read-native-input` without
 another store or control connection, selects only the root session from native
 call metadata and returns captured-input pages with their original hashes and
@@ -626,9 +640,10 @@ until an explicit rebind reconciles new requirements.
 This adds scoped task state, no daemon, command executor or extra model call.
 The helper never decides user authority or whether the selected predicates fully
 express the goal. It leaves semantic judgment, execution and unsupported paths
-with the host Agent. Unfinished checkpoints survive session end; verified or
-explicitly cancelled tasks can retire only their checkpoint files. Proven dead
-locks have an explicit recovery operation.
+with the host Agent. Unfinished checkpoints survive session end. Retirement of a
+verified or explicitly cancelled task removes the matching checkpoint and input
+receipt and may retain a minimal acknowledged-failure generation. Proven dead locks
+have an explicit recovery operation.
 Recovery callers serialize owner inspection through deletion using a shared
 `.lock.recovery` gate; ordinary operations keep their existing state/input locks.
 State-lock recovery does not acquire the input lock, so two locks left by dead
@@ -649,7 +664,9 @@ before rejecting a concurrent input failure; partial deletion is also compensate
 These operations preserve failure watermarks and are not an external-writer
 transaction. If failure storage or compensation itself cannot work, the native
 caller must hold and recover through sufficient means; cross-process protection
-is unknown. Transport and bound checkpoint JSON remain bounded to 128 KiB.
+is unknown. The named `--hook UserPromptSubmit` capture and token-bound replay
+transport allow up to 8 MiB of JSON. Other helper transport and bound checkpoint
+JSON remain bounded to 128 KiB.
 The root-task input receipt retains successfully captured native input text and its hash
 in event order, bounded to 8 MiB without silent truncation. Recognized historical development Stop
 callbacks are not appended as user input; explicit recovery replays remain labeled.
@@ -903,8 +920,9 @@ Transcript data is still read only on demand. A missing optional module leaves
 ordinary status usable and is reported when context is requested; code loading
 does not establish permissions or adopt a newer on-disk runtime generation.
 
-The Codex package's separate `coordinate_task_execution` MCP tool
-connects a current root task to native Skill discovery, prepared typed Skill input
+The development adapter exposes `search_skill_catalog` for native Skill inventory.
+The separate `coordinate_task_execution` MCP tool also supports inventory and
+connects a current root task to prepared typed Skill input
 and a bounded task-owned fresh target. Its [ordinary-root interface](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 owns the exact request, review and recovery schema. `native-task-execution.cjs`
 binds actual root metadata, checkpoint revision and stable protected inputs;
@@ -996,7 +1014,8 @@ The repository connection and session entries forward to the independently
 packaged implementations through fixed paths and digest-bound source checks.
 Native evidence collectors include the package-local dependencies when those
 facades are used; retained full-copy histories keep their original source set.
-The checkout checkpoint entry binds its package implementation by digest. Retained
+The static verifier checks the digest recorded by the checkout checkpoint entry.
+At runtime the entry loads the package implementation by its fixed path. Retained
 full-copy checkpoints keep their original byte check.
 Controllers may expose its optional `accord_inspect_context` dynamic tool to the
 source. The connection replies from the actual request identity and native journal;
