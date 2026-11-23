@@ -2,6 +2,14 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r177-antigravity-projection"></a>
+
+### Antigravity 工作区发现共享 Skill（2026-11-23）
+
+从冻结提交 `97093dfc` 的共用正文生成专用工作区包，沿用现有入口和生命周期正文生成器。保留中英文基础原件，补入 Antigravity 的入口和能力参考。验证器以严格模式识别了五个 Skill，包内 11 份文件的摘要和相对链接均核对。[Google 的插件格式](https://antigravity.google/docs/build-plugins/)
+
+Antigravity 1.5.14 的原生 ACP 在两个隔离工作区新建会话。第一次使用绝对值设置应用数据目录，语言服务拒绝，未建会话。改为相对目录名后，空白工作区列出 13 项命令。专用包只放在另一工作区的 `.agents/plugins/`，该组列出 18 项命令，新增项与五个 Accord Skill 的名称逐一相符。两个会话不发送模型请求，所属进程均归零，包摘要保持一致。原件在维护机 `C:/t/a3320r177/antigravity/`。这项结果限于工作区发现，正文送达、任务中的自主采用和具体入口的权限仍各待原件。[Google 的工作区发现说明](https://antigravity.google/docs/customization-discovery/)
+
 <a id="r149-antigravity-read"></a>
 
 ### Antigravity CLI 1.5.14 的只读维护观察（2026-11-22）
