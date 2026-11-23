@@ -476,7 +476,7 @@ def _bound_hook_rows(result, manifest, installed):
     return rows
 
 
-def _validate_hook_states(result, manifest, installed, states):
+def _validate_hook_states(result, manifest, installed, states, *, replacement_package=None):
     rows = _bound_hook_rows(result, manifest, installed)
     enabled = {row["key"] for row in _hook_rows(result) if row.get("enabled")}
     if (enabled != {key for key, state in states.items() if state["enabled"]}
@@ -484,8 +484,19 @@ def _validate_hook_states(result, manifest, installed, states):
         raise ValueError("hook state mismatch")
     if any(row.get("trustStatus") != "trusted" for row in rows):
         raise ValueError("hook trust mismatch")
-    if any(not _hook_trust_matches(row.get("currentHash"), states[row["key"]]) for row in rows):
-        raise ValueError("hook definition changed after discovery")
+    reports_content_hash = False
+    for row in rows:
+        state, observed = states[row["key"]], row.get("currentHash")
+        if _hook_trust_matches(observed, state):
+            continue
+        # A verified host replacement can expose a previously unreported content hash.
+        if (replacement_package is None or "trusted_content_hash" in state or not isinstance(observed, str)
+                or not re.fullmatch(re.escape(state["trusted_hash"]) + r"/sha256:[0-9a-f]{64}", observed)):
+            raise ValueError("hook definition changed after discovery")
+        reports_content_hash = True
+    if reports_content_hash and _tree_hashes(replacement_package) != manifest["packageHashes"]:
+        raise ValueError("host replacement installed package differs")
+    return reports_content_hash
 
 
 def _skill_rows(result):
@@ -1911,7 +1922,13 @@ def run(args):
             apps.append(app); app.initialize()
             app.rpc("skills/extraRoots/set", {"extraRoots": [manifest["standaloneSkill"]["root"]]})
             hooks = app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]})
-            _validate_hook_states(hooks, manifest, installed, states)
+            replacing = label == "resumed" and codex_role == "replacement"
+            if _validate_hook_states(hooks, manifest, installed, states,
+                                     replacement_package=installed if replacing else None):
+                retained = evidence / "retained/replacement-installed-package"
+                shutil.copytree(installed, retained)
+                if _tree_hashes(retained) != manifest["packageHashes"]:
+                    raise ValueError("retained replacement package differs")
             visible = _skill_rows(app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True}))
             selected = [s for s in visible if Path(s["path"]).resolve() == Path(standalone_path)]
             if len(selected) != 1 or selected[0].get("enabled"):
@@ -2468,7 +2485,9 @@ def inspect(evidence):
         for label in ("interrupted", "resumed"):
             expected = 3 if label == "resumed" and manifest.get("case") == HOT_CASE else 1
             hooks = _initial_hook_list(root, label, expected)
-            _validate_hook_states(hooks, manifest, installed_path, trust)
+            replacing = label == "resumed" and manifest.get("case") == REPLACEMENT_CASE
+            retained = root / "retained/replacement-installed-package" if replacing else None
+            _validate_hook_states(hooks, manifest, installed_path, trust, replacement_package=retained)
         if _package_hook_rows(_initial_hook_list(root, "after-remove"), installed_path):
             raise ValueError("removed package Hooks remain in native discovery")
         _inspect_session_end(manifest, records, helper_rows, installed_path, owned)
