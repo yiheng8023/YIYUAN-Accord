@@ -1427,6 +1427,11 @@ Current and parent applicability retain `current-applicability-unsupported` and
 may append `source-analysis-reference-kind-mismatch` or
 `current-observation-reference-kind-mismatch` after the preceding row and reference
 checks pass. Optional execution witnesses retain their existing rejection strings.
+For an execution role on an entry with multiple modes, set `profile.mode` to
+the observed host mode. The verifier checks selection in the current candidate
+and at the execution's source revision. In a joined system episode, establish
+authority and the writer before the action, connect the action to feedback and
+adoption, and verify the final post-state.
 `obligationEvidenceRejectionCodes`, when present, is a sorted, deduplicated list
 of those static kind codes or `supplementary-base-case-not-admitted` from the
 first failed check. It aggregates across rejected witnesses without attributing

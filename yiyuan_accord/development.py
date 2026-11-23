@@ -967,7 +967,7 @@ def render_development_plan(contract):
               "| 环境变化 | 要观察的功能效果 | 失败判据 |", "|---|---|---|"]
     for scenario in contract["environmentControl"]["adaptationScenarios"]:
         lines.append(f"| {scenario['trigger']} | {scenario['requiredEffect']} | {scenario['failureOracle']} |")
-    lines += ["", "## 历次评审问题及当时的证据边界", ""]
+    lines += ["", "## 当前短板及证据边界", ""]
     for finding in contract["systemOptimization"]["priorityFindings"]:
         lines.append(f"- `{finding['id']}` — `{finding['status']}`：{finding['basis']}")
     lines += ["", "## 发布与收尾约束", "",

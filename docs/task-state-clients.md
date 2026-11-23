@@ -163,9 +163,11 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 当返回 `native-input-reconciliation-required` 时，以同一工作区调用 `inspect_task_state` 并传 `includeNativeInputs: true`。核对实际 root/turn、宿主、输入依据、待处理记录、来源及覆盖；按需读取原始内容并审查用户意图和授权。没有可信来源、可用 cursor 或受支持内容时保持未决。上文超长回退须先取得完整证据，不把省略列表当空值。
 
-3.3.20 开发候选对已有合同和有效输入回执提供同一原生轮次的长输入核验。`bind` 可在可取消的 15 秒请求中流式核验自原始锚点起最多 96 MiB。普通检查仍可能报告未知。若绑定返回 `nativeInputEvidence.enrichments`，使用已返回的定位逐项读 `sourcePart`。遇到分页时，沿用同一 `expectedReceiptEpoch`，将返回的 `nativeInputEvidence.next` 原样传给 `read_task_input(reviewPage)`。带实际审阅的游标对账，再按新 epoch 复查当前输入和原合同并重绑。该路径限当轮及返回的审阅范围。
+3.3.20 开发候选对已有合同和有效输入回执提供同一原生轮次的长输入核验。`bind` 可在可取消的 15 秒请求中流式核验自原始锚点起最多 96 MiB，保留原目标、输入、输出、`canContinue`、暂停及既有未决项。普通检查仍可能报告未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。该路径限当轮及返回的审阅范围。
 
 `read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`；必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。受支持的单个 inline PNG 可作为临时图像内容返回，受既有 8 MiB 输入字节预算约束；不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断，不产生回执写入或解除隔离。[读取 schema 与 guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs)。
+
+下列参数模板使用普通 `inspect_task_state` 返回的游标。同轮长输入使用上段的绑定或媒体审阅游标。
 
 ```js
 function sourcePartParams(latest, absoluteWorkspace, reviewedRecord, partIndex) {
