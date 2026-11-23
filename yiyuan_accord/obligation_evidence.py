@@ -220,7 +220,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         require(input_source['sha256'] == input_sha
                 and first_at is not None and first_at <= a._fresh(chain[1]['at'], float('inf'), now))
         material = witness['invocationEvidence']
-        policy, independent_selection = _coordinator_invocation(material, execution,
+        explicit, independent_selection = _coordinator_invocation(material, execution,
             bound['naturalInput'], first['origin'], sources, refs, require)
         decision = {'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
                     'managedSkill': execution['managedSkill']['id'], 'inputSha256': input_sha,
@@ -235,8 +235,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and selection['selectionAuthority'] == 'coordinator-delegated'
                 and selection['confirmedExecutor'] == roles['executor']
                 and selection['confirmedPermissions'] == permissions['executor'])
-        if (policy['disableModelInvocation'] is True or policy['allowImplicitInvocation'] is False
-                or 'invocationReview' in selection):
+        if explicit or 'invocationReview' in selection:
             review = selection.get('invocationReview')
             source_refs = {sources[key]['sourceRef'] for key in witness['invocationEvidence']['reviewSources']}
             require(isinstance(review, dict) and set(review) == {'disposition', 'basis', 'sourceRef'}
@@ -250,7 +249,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         require(set(cleanup) == identity_fields | {'resourcesReleased', 'poststate'}
                 and cleanup['resourcesReleased'] is True and a._text(cleanup['poststate']))
         eligible = {'a02-delegated-managed-selection': independent_selection and not preselected and binding_at < first_at,
-                    'a02-explicit-policy-native-adoption': policy['allowImplicitInvocation'] is False}
+                    'a02-explicit-policy-native-adoption': explicit}
         supported = [oid for oid in selected if eligible[oid]]
         require(supported)
 
@@ -301,20 +300,20 @@ def _coordinator_invocation(material, execution, original, origin, sources, refs
     # locator is opened and none of the selected Skill's code is executed.
     parser = Path(__file__).resolve().parents[1] / 'plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs'
     checked = subprocess.run(['node', '-e',
-        "const {invocationPolicy,requestMentionsSkill,selectionOrigins}=require(process.argv[1]);"
+        "const {invocationPolicy,requiresExplicitInvocation,requestMentionsSkill,selectionOrigins}=require(process.argv[1]);"
         "const [s,p,r,n,o]=JSON.parse(require('node:fs').readFileSync(0,'utf8'));"
-        "process.stdout.write(JSON.stringify([invocationPolicy(s,p),requestMentionsSkill(r,n),selectionOrigins.includes(o)]));", str(parser)],
+        "const policy=invocationPolicy(s,p);process.stdout.write(JSON.stringify([policy.allowImplicitInvocation,"
+        "requiresExplicitInvocation(policy),requestMentionsSkill(r,n),selectionOrigins.includes(o)]));", str(parser)],
         input=json.dumps([material['skillText'].removeprefix('\ufeff'),
             material['policyText'].removeprefix('\ufeff') if material['policyText'] is not None else None,
             original, execution['managedSkill']['id'], origin]).encode(),
         capture_output=True, check=True, timeout=5)
-    policy, mentioned, recognized_origin = json.loads(checked.stdout)
-    require(recognized_origin and policy['disableModelInvocation'] != 'unknown'
-            and policy['allowImplicitInvocation'] != 'unknown')
+    implicit, explicit, mentioned, recognized_origin = json.loads(checked.stdout)
+    require(recognized_origin and type(explicit) is bool)
     if material['policyText'] is not None:
         modes = {False: 'explicit-only', True: 'implicit-enabled', 'unspecified': 'unspecified'}
-        require(execution['sourcePolicy']['mode'] == modes[policy['allowImplicitInvocation']])
-    return policy, origin == 'coordinator' and not mentioned
+        require(execution['sourcePolicy']['mode'] == modes[implicit])
+    return explicit, origin == 'coordinator' and not mentioned
 
 
 def _goal_chain(chain, execution, identity_fields, sources, refs, require):

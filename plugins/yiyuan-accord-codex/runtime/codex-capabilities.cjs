@@ -563,6 +563,8 @@ function sourceInvocationRestriction(skill) {
 function implicitMatching(yaml) {
   if (yaml == null) return 'unspecified';
   const lines = yaml.split(/\r?\n/).filter(line => !/^\s*(?:#.*)?$/.test(line));
+  if (/^---(?:\s+#.*)?\s*$/.test(lines[0])) lines.shift();
+  if (/^\.\.\.(?:\s+#.*)?\s*$/.test(lines.at(-1))) lines.pop();
   if (!lines.length) return 'unspecified';
   const indent = /^ */.exec(lines[0])[0].length;
   const mappingField = /^(?:([\w-]+)|"([\w-]+)"|'([\w-]+)')[ \t]*:(?:[ \t]+(.*)|$)/;
@@ -575,12 +577,18 @@ function implicitMatching(yaml) {
       if (!root) return 'unknown';
       inPolicy = (root[1] || root[2] || root[3]) === 'policy';
       if (inPolicy) {
-        if (seenPolicy || !/^(?:#.*)?$/.test((root[4] || '').trim())) return 'unknown';
+        const raw = (root[4] || '').trim();
+        const inline = /^\{\s*(?:allow_implicit_invocation:\s*(true|false)\s*)?\}(?:\s+#.*)?$/.exec(raw);
+        if (seenPolicy || !inline && !/^(?:#.*)?$/.test(raw)) return 'unknown';
         seenPolicy = true;
+        if (inline) {
+          childIndent = -1;
+          if (inline[1]) value = inline[1] === 'true';
+        }
       }
     } else if (inPolicy) {
       childIndent ??= depth;
-      if (depth < childIndent) return 'unknown';
+      if (childIndent < 0 || depth < childIndent) return 'unknown';
       if (depth !== childIndent) continue;
       const child = mappingField.exec(field);
       if (!child) return 'unknown';
@@ -595,7 +603,11 @@ function implicitMatching(yaml) {
 function invocationPolicy(skill, yaml) {
   return {allowImplicitInvocation: implicitMatching(yaml),
     disableModelInvocation: sourceInvocationRestriction(skill),
-    interpretation: 'Observed metadata only; false implicit matching is not a delegation prohibition. Review source-body restrictions separately.'};
+    interpretation: 'Review source restrictions before using this metadata for delegated work.'};
+}
+function requiresExplicitInvocation({allowImplicitInvocation, disableModelInvocation}) {
+  return allowImplicitInvocation === 'unknown' || disableModelInvocation === 'unknown' ? 'unknown' :
+    allowImplicitInvocation === false || disableModelInvocation === true;
 }
 function requestMentionsSkill(request, name) {
   // A native $skill reference is observable. Plain-language choices and reminders require review of the original.
@@ -618,12 +630,12 @@ function prepareSelected(request, current) {
   if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
       Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
   const policy = invocationPolicy(skill.body, yaml?.body ?? null);
-  const review = expected.invocationReview;
-  if (policy.disableModelInvocation === 'unknown' || review?.disposition === 'personal-action-required') {
+  const explicit = requiresExplicitInvocation(policy), review = expected.invocationReview;
+  if (explicit === 'unknown' || review?.disposition === 'personal-action-required') {
     fail('SKILL_INVOCATION_RESTRICTED', 'the source declaration is ambiguous or the reviewed workflow requires personal action');
   }
-  if (policy.disableModelInvocation === true && !review) {
-    fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the selected source and existing delegation for an explicit native invocation; bind both hashes and the effect, without asking the user to name the Skill');
+  if (explicit && !review) {
+    fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the source and delegated effect; pin both hashes before preparing the native input');
   }
   const mentioned = requestMentionsSkill(request.originalRequest, chosen.name);
   const first = expected.firstSelection ?? {origin: 'unknown', sourceRef: null};
@@ -719,5 +731,5 @@ if (require.main === module && process.platform === 'linux' && process.send && p
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, prepareBatch, boundResult, launcher, invocationPolicy,
+module.exports = {inventory, prepare, prepareBatch, boundResult, launcher, invocationPolicy, requiresExplicitInvocation,
   selectionOrigins, requestMentionsSkill, queryPhrases, MAX_REVIEWED_SKILLS};

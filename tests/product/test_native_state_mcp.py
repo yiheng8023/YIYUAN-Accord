@@ -1146,6 +1146,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         from types import SimpleNamespace
         from tests.product.test_codex_capabilities import CodexCapabilitiesTests
         selection, _ = self.write_execution_skill('sample')
+        selection['invocationReview'] = {'disposition': 'delegated-explicit',
+            'sourceRef': 'current-bound-goal-and-source', 'basis': 'Read-only evidence work under the current goal.'}
         skill = Path(selection['path'])
         fixture = CodexCapabilitiesTests.fixture(SimpleNamespace(root=self.work, skill=skill,
             log=self.work/'skill-query.jsonl'), enabled=enabled, duplicate=True, mode=catalog_mode,
@@ -1155,12 +1157,11 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             'selection': selection}
 
     def execution_skill_batch(self, *, companion_reviewed=True):
-        selection, policy = self.write_execution_skill('companion', 'disable-model-invocation: true\n')
+        selection, policy = self.write_execution_skill('companion')
         fixture, primary = self.execution_skill(extra_skills=(
             {'name': 'companion', 'path': selection['path'], 'enabled': True, 'scope': 'user'},))
         if companion_reviewed:
-            selection['invocationReview'] = {'disposition': 'delegated-explicit',
-                'sourceRef': 'companion-source-and-scope-review', 'basis': 'Read-only evidence work under the current goal.'}
+            selection['invocationReview'] = {**primary['selection']['invocationReview'], 'sourceRef': 'companion-source-review'}
         return fixture, [primary, {**primary, 'selection': selection}], policy
 
     def check_prestart_slot_reclamation(self, disposition):
@@ -6743,9 +6744,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the candidate only.\n',
                          encoding='utf-8')
         request['selection']['expectedSha256'] = hashlib.sha256(skill.read_bytes()).hexdigest()
-        review = {'disposition': 'delegated-explicit', 'sourceRef': 'current-bound-goal-and-source',
-                  'basis': 'The current task delegates a read-only review of the candidate.'}
-        request['selection']['invocationReview'] = review
+        review = request['selection']['invocationReview']
         first = {'origin': 'controller-preselected', 'sourceRef': 'test-driver:execution_skill'}
         request['selection']['firstSelection'] = first
         _, _, _, call = self.start_execution_wire(capability_cli=fixture)

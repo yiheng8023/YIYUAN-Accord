@@ -109,9 +109,9 @@ class ObligationEvidenceTests(unittest.TestCase):
         ordinary = 'Review the supplied record.'
         managed, native = self.IDS
         cases = (
-            ('absent', 'absent', 'coordinator', ordinary, [managed]),
+            ('absent', 'absent', 'coordinator', ordinary, [managed, native]),
             ('unverified-absence', 'absent', 'coordinator', ordinary, []),
-            ('interface-only', 'unspecified', 'coordinator', ordinary, [managed]),
+            ('interface-only', 'unspecified', 'coordinator', ordinary, [managed, native]),
             ('implicit-enabled', 'implicit-enabled', 'coordinator', ordinary, [managed]),
             ('named', 'explicit-only', 'user-named', 'Review it using the fixture workflow.', [native]),
             ('reminder', 'explicit-only', 'user-reminder', ordinary, [native]),

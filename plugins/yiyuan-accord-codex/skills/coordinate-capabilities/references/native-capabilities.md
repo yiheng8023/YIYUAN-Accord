@@ -75,8 +75,9 @@ explicit path usable. Under the user's delegated selection authority, Accord
 can choose that supported path. Source-defined prohibitions, disabled components,
 user exclusions and new trust/data/cost boundaries still apply. Policy parsing is
 metadata only; inspect the body for restrictions the metadata cannot express.
-When `disable-model-invocation: true` is present, review whether the user's
-ordinary request or standing delegation covers the workflow and its effects.
+Both `disable-model-invocation: true` in `SKILL.md` and
+`allow_implicit_invocation: false` in `agents/openai.yaml` select this explicit
+route. Review whether the existing delegation covers the workflow and effects.
 Use the supported explicit native input when the source and host permit
 delegated operation. Leave genuine personal actions with their owner.
 In `selection.invocationReview`, record `disposition: "delegated-explicit"`,

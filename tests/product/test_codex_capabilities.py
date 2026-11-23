@@ -111,7 +111,7 @@ class CodexCapabilitiesTests(unittest.TestCase):
         self.skill.write_text('---\nname: sample\n---\nReview current work.\n', encoding='utf-8')
         self.policy = self.skill.parent / 'agents' / 'openai.yaml'
         self.policy.parent.mkdir()
-        self.policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
+        self.policy.write_text('interface:\n  display_name: "Review"\n', encoding='utf-8')
         self.log = self.root / 'methods.jsonl'
 
     def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True, late_skills=(), late_ms=0):
@@ -418,7 +418,7 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         self.assertTrue(result['process']['closeObserved'])
 
     def test_coordinator_checks_a_deliberate_invocation_before_preparing_it(self):
-        for value in ('true', 'true # the author reserves invocation', 'ambiguous'):
+        for value in ('true', 'true # explicit entry', 'ambiguous'):
             with self.subTest(value=value):
                 self.skill.write_text(f'---\nname: sample\ndisable-model-invocation: {value}\n---\n',
                                       encoding='utf-8')
@@ -430,12 +430,11 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
     def test_delegated_native_input_keeps_the_original_unnamed_request_and_review(self):
         self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the current change.\n',
                               encoding='utf-8')
+        self.policy.unlink()
         req = self.request()
-        review = {'disposition': 'delegated-explicit', 'basis': 'The requested code review covers the selected read-only method.',
-                  'sourceRef': 'fixture:reviewed-source-and-delegation'}
+        review = {'disposition': 'delegated-explicit', 'basis': 'Authorized read-only review.', 'sourceRef': 'fixture:source-review'}
         req['selection'].update(expectedSha256=hashlib.sha256(self.skill.read_bytes()).hexdigest(),
-                                expectedPolicySha256=hashlib.sha256(self.policy.read_bytes()).hexdigest(),
-                                invocationReview=review)
+                                expectedPolicySha256=None, invocationReview=review)
         code, result = self.call('prepare', req)
         self.assertEqual(code, 0, result)
         self.assertNotIn('sample', req['originalRequest'])
@@ -468,19 +467,19 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         for yaml, expected in (
                 ('policy:\n  notes:\n    allow_implicit_invocation: false\n', 'unspecified'),
                 ('policy: # native controls\n  allow_implicit_invocation: false # use the explicit path\n', False),
-                ('policy:\n  note: |\n    allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', True),
+                ('---\npolicy:\n  note: |\n    allow_implicit_invocation: false\n  allow_implicit_invocation: true\n...\n', True),
+                ('policy: {allow_implicit_invocation: true}\n', True),
+                ('policy: {allow_implicit_invocation: false} # explicit\n', False),
                 ('policy:\n  allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', 'unknown')):
             with self.subTest(yaml=yaml):
                 self.policy.write_text(yaml, encoding='utf-8')
                 code, result = self.call('prepare', self.request())
-                self.assertEqual(code, 0, result)
-                self.assertEqual(result['source']['policy']['allowImplicitInvocation'], expected)
-
-    def test_interface_only_yaml_declares_no_invocation_override(self):
-        self.policy.write_text('interface:\n  display_name: "Review"\n', encoding='utf-8')
-        code, result = self.call('prepare', self.request())
-        self.assertEqual(code, 0, result)
-        self.assertEqual(result['source']['policy']['allowImplicitInvocation'], 'unspecified')
+                failure = {False: 'SKILL_INVOCATION_REVIEW_REQUIRED', 'unknown': 'SKILL_INVOCATION_RESTRICTED'}.get(expected)
+                if failure:
+                    self.assertEqual((code, result.get('error', {}).get('code')), (1, failure))
+                else:
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result['source']['policy']['allowImplicitInvocation'], expected)
 
     def test_source_policy_handles_root_indentation_and_ambiguous_mappings(self):
         for frontmatter, allowed in (
@@ -551,7 +550,7 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
                                            'firstSelection': {'origin': 'unknown', 'sourceRef': None}, 'originalMentionsSkill': False,
                                            'originalRequest': request['originalRequest']})
         self.assertEqual(result['source']['sha256'], hashlib.sha256(self.skill.read_bytes()).hexdigest())
-        self.assertFalse(result['source']['policy']['allowImplicitInvocation'])
+        self.assertEqual(result['source']['policy']['allowImplicitInvocation'], 'unspecified')
         self.assertEqual(result['source']['policy']['disableModelInvocation'], 'unspecified')
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
         self.assertIn('coordinator-dispatched', result['cli']['stdin'])
