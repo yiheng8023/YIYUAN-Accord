@@ -36,7 +36,9 @@ Windows Python 3.13.14 的六项定向检查通过，覆盖历史入口兼容、
 
 用校准过的独立入口，另以“文档提交是否影响冻结回归”作两组普通维护。两组在模型运行前同样读回一份原件，此后均自行查完提交差异、包声明、回归和验收原件。启用组收到 r177 原生入口，在读业务文件前自行选择并读取 Accord 的核验 Skill。160 行中 159 行匹配，中文简介仍有乱码。盲评两稿相当。它们都正确地将双平台回归绑定到 `97093dfc`，后续五份文件的改动属于文档，包摘要一致。启用组报告 138,587 tokens、54.700 秒，停用组为 158,275 tokens、45.159 秒。两组均自然结束，所属进程归零。本例支持核验 Skill 的自主读取和当次用量差异，第三方默认显式 Skill 的代选授权、原生加载和对成品的作用仍须同一次业务记录。盲评明确指出须保留 `permitsCoordinator`、`reviewSources` 和适用的 `invocationReview`。整项接管和当前正式资格也仍待其原件。维护机原件 `C:/t/a3320r177/release-evidence-pair/verified-readback.json`。
 
-主26在普通继续输入后绑定只读证据准入复核，再从 r177 目录选到 Codex 自带的 Review Agent。原作者关闭了自动匹配，正文明确支持受另一代理委托。原生临时任务读回用户原句和带路径的 Skill 项，实载 r177、八项受信。模型在开始时明确采用该方法，之后执行 21 次只读命令，第一条返回约 15 万字符。约定时限内只有进度消息；最后一次观测为 319,468 tokens。所属进程已归零，所选 Skill 原件保持原字节。本次核到实际代选和宿主收件，完整模型请求与可用成品仍缺。按 Matt 的来源说明将 `retro` 记为本人发起，现有准备入口返回 `SKILL_INVOCATION_RESTRICTED`，未生成原生项。维护机原件 `C:/t/a3320r177/policy-maintenance/native-observations.json`。[Matt 的调用说明](https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/README.md#reference)
+主26在普通继续输入后绑定只读证据准入复核，再从 r177 目录选到 Codex 自带的 Review Agent。原作者关闭了自动匹配，正文明确支持受另一代理委托。原生临时任务读回用户原句和带路径的 Skill 项，实载 r177、八项受信。模型在开始时明确采用该方法，之后执行 21 次只读命令，第一条返回约 15 万字符。约定时限内只有进度消息；最后一次观测为 319,468 tokens。所属进程已归零，所选 Skill 原件保持原字节。本次核到实际代选和宿主收件，完整模型请求与可用成品仍缺。维护机原件 `C:/t/a3320r177/policy-maintenance/native-observations.json`。
+
+主26曾将 Matt 的 `retro` 默认显式入口误判为个人专属，提交 `personal-action-required` 后，r177 按该决定返回 `SKILL_INVOCATION_RESTRICTED`。用户指出共识偏离后，按既有判据复核原任务、授权和原策略。同一业务输入及相同正文和策略摘要，以 `delegated-explicit` 成功准备带路径的原生 `skill` 项。按需代选可在已有委托内沿宿主原生显式入口执行，来源或宿主明确限制委托、效果须本人决定时再保留个人操作。两份回执按原顺序保留。本次为准备阶段对照，实际模型调用为零，普通业务的首次选择、完整送达及成品采用仍凭同次原件。维护机原件 `C:/t/a3320r177/policy-maintenance/matt-corrected-preparation.json`。[既定验收](ACCEPTANCE-v3.3.md#3320-普通维护入口)
 
 主26在原验收器中复现了一处准入缺口。作者只用 `allow_implicit_invocation: false` 声明刻意调用时，缺少调用审阅的补充材料仍会获准。正式证据的检查已补齐该条件，要求同一选择事件保有可定位的 `invocationReview`。该改动作用于证据验收。现有宿主运行包仍为 r177，原先有效的独立案例与失败原件各自保留。
 
