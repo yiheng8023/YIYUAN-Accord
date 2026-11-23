@@ -185,7 +185,10 @@ the necessary source excerpts it already holds, with their locators and digests.
 When shell access is essential, verify a known read with exit code 0 and an exact
 byte match in the intended entry and permission profile. A standalone CLI can be
 used when it is already available and passes that check. Verify desktop and CLI
-entries separately. See the [Windows sandbox documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox).
+entries separately. When the shell returns damaged Unicode despite a successful
+exit and a matching file digest, re-read the original bytes within the same
+permissions and carry decoded text as ASCII JSON escapes. Verify the recovered
+text and digest before using it. See the [Windows sandbox documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox).
 
 Start local static validation with `check-snapshot` from the repository root.
 It runs the three current development checks on tracked working-tree bytes
