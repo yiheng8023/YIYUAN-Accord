@@ -5157,6 +5157,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.submit_native_prompt('Continue editing', transcript, self.turn_metadata)
         current = self.native_input_preview()
         evidence = current['nativeInputEvidence']
+        self.assertEqual(len(next(r for r in evidence['records'] if r['itemId'] == 'photo')['parts']), 4)
         self.assertEqual(evidence['enrichments'], [])
         self.assertTrue(evidence['latestNativeInputsComplete'])
         self.assertNotIn('nativeInputReconciliation', self.read_receipt())
