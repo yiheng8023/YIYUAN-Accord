@@ -26,7 +26,7 @@ YIYUAN Accord 是开源的人与 AI 协作系统。它的目标是让你直接�
 | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.331 新开或恢复会话均收到指引，Windows 桌面 Code 也有启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r181-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **源码预览**。可以为一次本地会话加载扩展，已用它试写发行说明。[会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **宿主观察**。已在隔离试验中核对中断后的接续，原生 Skill 注册模块也读到了一个项目级 Accord Skill。Accord 适配仍在评估。[接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [Skill 读取实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r181-host-preview) |
-| **Google Antigravity** | **实验验证**。1.5.15 的 CLI 在隔离项目中发现了五个 Accord Skill，也曾在实际文档维护中试用共享指引。[工作区实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r181-host-preview) · [安装说明维护实测](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+| **Google Antigravity** | **实验验证**。CLI 在隔离工作区发现了五个 Accord Skill。在另一项实测中，它审阅安装说明，指出了遗漏的安装步骤。[CLI 更新前后的工作区实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options) · [安装说明审阅](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
 
 ## 开始使用
 

@@ -18,7 +18,9 @@ r192 复用原流式读取验证已保存的前缀，再按原生记录顺序核
 
 冻结提交 `7c24f383` 的 30 个包文件已在维护入口逐字节核对。本人允许后，桌面实读八项 Hook 均已启用、受信，两组摘要全部匹配。主26的状态服务实际应答 r192，读回第 109 条输入和较早轮次的两张原图。返回的 PNG 分别为 10,678 和 12,301 字节，逐张重算摘要与原件相同。正常保存后独立复读，真实检查点从修订 102 进到 103，目标、发行输出条件及 32 项未决全部保留。主26继续独写，主25保留恢复入口。此次覆盖同一聊天续办，自动交接及后继接管仍依各自判据取证。原件见维护机 `C:/t/a3320r192-root/developer/hooks-after-trust.json` 和 `main26-live.json`。
 
-三项冻结静态检查通过。Windows 的 109 项关联测试通过，冻结版在 Ubuntu 的七项定向均通过，已回收该临时检出。Windows 冻结全量收集 1,582 个不同用例，分四组运行；终态及独立业务验收各由本次主体的原件确认。
+三项冻结静态检查通过。Windows 的 109 项关联测试通过。相同的七项附件与跨轮用例在 Windows Python 3.13.14 和 Ubuntu Python 3.14.4 均通过，两份临时检出已回收。Windows Python 3.15.2 的冻结全量收集 1,582 个不同用例，分四组运行。七组托管矩阵按发行流程单独核验。
+
+冻结树的 61 份 Markdown 共核对 966 处本地引用，其中 665 处带有 Markdown 锚点，13 处共享 Skill 源文引用在渲染后的插件目录中解析。双语首页的 Antigravity 行指向 CLI 更新前后的工作区记录，并单列实际安装说明审阅。工作区发现的五个 Skill 及两份审阅稿各有独立原件。[宿主版本与工作区记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options) · [审阅稿和维护者采纳](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
 
 <a id="r191-work"></a>
 
