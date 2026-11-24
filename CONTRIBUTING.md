@@ -43,6 +43,9 @@ application tasks use sufficient host state and necessary continuity support;
 users do not maintain this repository's plans or continuation log. Keep one
 current source for each decision or status, and link ended stages at exact
 Git revisions while retaining applicable limits and unfinished duties.
+When a change affects a graph-backed view, update its owning source and use
+the [graph's source and refresh rules](docs/architecture.md#dynamic-relation-graph)
+to verify the regenerated view.
 
 Maintainers and Agents own:
 

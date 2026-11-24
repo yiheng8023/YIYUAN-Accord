@@ -832,15 +832,9 @@ an implementation of dependency-scoped adaptation in an ordinary host session.
 
 The current capability map, duty references, work sequence and scenarios serve
 review of the consensus plan and its machine validation projection. Version 3.3
-uses human-maintained dynamic documents, not the historical plan generator.
-Their callers earn their present place. The duty `dependsOn` view checks implementation order;
-it is neither a live execution graph nor a ban on runtime feedback loops.
-
-An index or graph may improve repeated lookup and affected-change analysis.
-Compare that benefit with construction, refresh, staleness, coverage, memory
-and maintenance cost. Direct queries, host facilities and other representations
-are equally eligible. A visible map does not establish actual discovery,
-selection or execution. Do not build a universal host/model/tool catalogue.
+maintains the current consensus in its documents. The duty `dependsOn` view
+records implementation order. Runtime decisions follow actual task conditions
+and feedback.
 
 The uncalled self-contained graph demonstration was removed from the current
 tree. Its
@@ -858,6 +852,51 @@ Compare required effects, evidence, fit, maintenance, license, permissions and
 full adoption/use/recovery/exit cost. Stop when further search is unlikely to
 change the safe choice. Discovery grants no installation, account, data or cost
 authority; a specialist label does not establish domain quality.
+
+<a id="dynamic-relation-graph"></a>
+
+#### Using the dynamic relation graph
+
+The [current plan](operations/PLAN-v3.3.md#dynamic-graph-work) selects a
+rebuildable graph for two uses. Maintainers can trace requirements, components
+and evidence to find what a change affects. In an ordinary task, people and
+Agents can ask what is relevant to the goal, what remains open, who can act
+and which source supports the answer. An execution or handoff uses the
+authorized host entry to act and verify its effects.
+
+| Data | Owning source | Example query |
+| --- | --- | --- |
+| Design, criteria and coverage relationships | Consensus and acceptance documents, with stable identifiers and machine mappings in `product/development.json` | Which obligations, cases and evidence need review after a criterion changes? |
+| Components, capabilities and resources | Git and manifests for declared relationships. Current host observations for effective availability, health and access | Which available capabilities can take part in this task, and what depends on them? |
+| Task goal, authority and effects | User decisions, native receipts, protected checkpoints and verified effects at the target | What must be inherited, and who holds write authority for this workspace at the requested point? |
+| Acceptance, package and publication | Evidence scoped to the evaluated subject, package identity and verified publication records | What does this result support for this candidate and its operating conditions? |
+
+Use the existing stable identifiers to derive relationships during import.
+Keep each fact and edge attributable to an owning source, its location,
+revision or effective time, and its applicable scope. Keep the graph as a
+rebuildable projection of authorized data. When prose leaves a relationship
+ambiguous, resolve it at the owning source and record the confirmed meaning
+there before importing it as fact. A correction submitted through a graph
+client goes through that source's authorized write path, then refreshes the view.
+
+Refresh the affected relationships from their sources. An update notification
+can schedule refresh. On startup, after a notification gap or on a source
+mismatch, reconcile against the sources to catch changes, renames and
+deletions. Refreshing the same verified source set should produce the same view.
+Historical views resolve the original revisions and observations. To reconcile
+competing claims, compare the owning source, subject, revision, applicability
+and effective time. Return both sources and the uncertainty for an unresolved
+conflict. Check the owning source before acting on a stale or disputed fact.
+Hold the dependent action if the fact remains uncertain. Query access follows
+the task's actual source permissions.
+
+Start with a local, read-only view and on-demand refresh. Evaluate reuse of
+the existing update and host mechanisms against the actual refresh need. Add
+sources and consumers as they demonstrate an effect. Generate maintenance
+tables, dependency views and task summaries from queries when they cover
+actual readers. Account for lookup time, context, manual synchronization,
+refresh, fault recovery and upkeep before retiring a repeated view. Keep
+decisions, rationale and the evidence behind them at their owning sources.
 
 ### Environment, topology and failure
 

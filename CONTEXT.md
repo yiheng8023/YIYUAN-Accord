@@ -110,8 +110,8 @@ prohibition, flexibility without verification
 
 **Responsibility-to-form allocation**:
 Assign a needed outcome to sufficient host execution, justified Accord means or
-their composition, with observable effects and failure ownership. A direct
-decision can suffice; an index or graph is not a required intermediate layer.
+their composition, with observable effects and failure ownership. Use direct
+source reads when they supply what the current decision needs.
 _Source_: `product/development.json#/implementation`
 _Avoid_: one module per duty, permanent architecture, unverified composition
 
@@ -424,19 +424,24 @@ _Avoid_: global visibility, installation, unconditional SOP
 **Decision representation**:
 A replaceable view used by real callers to support a needed choice or check.
 Compare query speed and decision quality with construction, refresh, staleness,
-resource and maintenance cost. Direct queries, indexes and graphs are candidates;
-none is a product obligation. Current duty references serve maintainer review,
-not live host execution.
+resource and maintenance cost. Direct queries, indexes and graphs can serve
+different callers. Current duty references serve maintainer review.
 _Source_: `product/development.json#/capabilityMap/representation`,
 `product/development.json#/implementation/reconstructionRule`
 _Avoid_: a second authority, graph size as coverage, mandatory maintained index
 
+**Dynamic relation graph**:
+A decision representation that links versioned decisions, current observations
+and evidence for maintenance and task-scoped queries. Each relationship carries
+its source and the conditions under which it applies. The graph can be rebuilt
+from the owning sources.
+_Source_: [Current plan](docs/operations/PLAN-v3.3.md#dynamic-graph-work),
+[architecture](docs/architecture.md#dynamic-relation-graph)
+
 The predecessor's dynamic index, H/A views and graph vocabulary are
-[historical design terms](https://github.com/yiheng8023/YIYUAN-Accord/blob/1e5ef9635b41c576edd622001fd477f391944b59/CONTEXT.md#human-and-agent-roles),
-not required successor modules. Its
-[self-contained graph demonstration](https://github.com/yiheng8023/YIYUAN-Accord/blob/1e5ef9635b41c576edd622001fd477f391944b59/research/PROTOTYPE-dynamic-relation-graph.html)
-is retained in Git, not in the current delivery tree. Frozen source paths to
-that demonstration resolve in their original revision.
+[historical design terms](https://github.com/yiheng8023/YIYUAN-Accord/blob/1e5ef9635b41c576edd622001fd477f391944b59/CONTEXT.md#human-and-agent-roles).
+Git retains the [self-contained graph demonstration](https://github.com/yiheng8023/YIYUAN-Accord/blob/1e5ef9635b41c576edd622001fd477f391944b59/research/PROTOTYPE-dynamic-relation-graph.html)
+at its original revision, where frozen source paths resolve.
 
 **Capability provenance**:
 The observed origin of a capability: model-inherent, host-native,
