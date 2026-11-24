@@ -17,9 +17,11 @@
 
 Pi 首次观察在宿主退出码已经返回时终止了仍登记在 Job 中的进程；复验等待原生进程回收，两组所涉进程在两秒内自然归零。DeepSeek 探针首轮过早读取服务，等待宿主模块完成准备后复验通过。保留首轮探针和 Pi 负例。隔离进程及临时配置均已释放，包、原件和复验报告保存在维护机 `C:/t/a3320r181/host-preview/`。Claude 2.1.331 的原生日志及摘要在其 `claude-331/` 子目录。
 
+<a id="antigravity-orchestrator-options"></a>
+
 #### Antigravity Orchestrator 的配置边界（2026-11-24）
 
-Google 现行文档给出 App 本地会话的角色配置。符合条件的 Pro 或 Ultra 用户可在模型设置里分别选规划和执行模型与相应推理档，也可对单个会话覆盖规划模型。CLI 的 Orchestrator 模型项按所选规划模型搭配 Gemini 4 Hydrogen，推理档固定，使用 `--model` 选择。复核时本机桌面正在运行 2.35.0，CLI 实际应答 1.5.15，本机帮助提供会话级 `--model` 入口。[官方 Orchestrator 说明](https://antigravity.google/docs/models?authuser=5#orchestrator)
+Google 现行文档给出 App 本地会话的角色配置。符合条件的 Pro 或 Ultra 用户可在模型设置里分别选规划和执行模型与相应推理档，也可对单个会话覆盖规划模型。CLI 的 Orchestrator 模型项按所选规划模型搭配 Gemini 4 Hydrogen，推理档固定，使用 `--model` 选择。复核时本机桌面正在运行 2.35.0，CLI 实际应答 1.5.15，本机帮助提供会话级 `--model` 入口。[官方 Orchestrator 说明](https://antigravity.google/docs/models#orchestrator)
 
 适配优先通过宿主支持的会话选型复用原生编排。跨会话的授权、暂停、恢复及结果核验沿用 Accord 的共享机制。App 逐角色配置仍待本机实测，适配器能否读取或设置这些参数仍待公开接口证据。交付范围以当前计划为准。
 

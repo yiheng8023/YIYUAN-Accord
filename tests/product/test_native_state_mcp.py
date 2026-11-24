@@ -2137,7 +2137,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     append(case, f'answer-{index}', route != 'missing-provenance')
                     pending = case.native_input_preview(); evidence = pending['nativeInputEvidence']; before = case.files()
                     self.assertTrue(case.manage(action='bind', epoch=pending['epoch'], expectedRevision=pending['revision'], **contract)['isError'])
-                    result = case.manage(action='reconcile-input', epoch=pending['epoch'], expectedRevision=pending['revision'], evidenceCursor=evidence['cursor'])
+                    result = case.reconcile_input(pending['epoch'], pending['revision'], evidence['cursor'])
                     if route in ('missing-provenance', 'unproved-intermediate'):
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict'); self.assertEqual(case.files(), before); continue
                     self.assertFalse(result['isError'], result)
@@ -2204,8 +2204,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 case._resume_control_append_rows(rows); meta['turn_id'] = 'third' if mode == 'three' else 'second'
                 pending = case.native_input_preview(); evidence = pending['nativeInputEvidence']; before = case.files()
                 self.assertEqual(evidence['state'], 'observed', evidence)
-                result = case.manage(action='reconcile-input', epoch=pending['epoch'],
-                    expectedRevision=pending['revision'], evidenceCursor=evidence['cursor'])
+                result = case.reconcile_input(pending['epoch'], pending['revision'], evidence['cursor'])
                 if mode not in ('two', 'ambient', 'three', 'no-completion', 'async-start'):
                     self.assert_mcp_error(result, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before); continue
@@ -2631,9 +2630,11 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         meta['turn_id'] = 'multipart-turn'
         transcript = self.rollout_path()
         rows = self.read_rollout(transcript)
-        rows[1]['payload']['turn_id'] = meta['turn_id']
+        context, message = deepcopy(rows[1:3])
+        context['payload']['turn_id'] = meta['turn_id']
+        rows.extend((context, message))
         parts = ['provenance\n', 'scope\n', '业务🙂']
-        payload = rows[2]['payload']
+        payload = message['payload']
         payload['content'] = [{'type': 'input_text', 'text': value} for value in parts]
         payload['internal_chat_message_metadata_passthrough'] = {
             'turn_id': meta['turn_id'], 'content_item_kinds': ['user.text'] * len(parts)}
@@ -2648,44 +2649,40 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         evidence = current['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
         self.assertFalse(evidence['latestNativeInputsComplete'])
-        self.assertEqual(len(evidence['enrichments']), 1)
-        self.assertEqual(evidence['pendingInputs'][0]['itemId'], 'selected-skill')
-        def selected(record, index):
-            return dict(evidenceCursor=evidence['cursor'], recordOffset=record['recordOffset'],
-                        recordSha256=record['recordSha256'], partIndex=index)
+        record, = evidence['enrichments']
+        skill_record, = evidence['pendingInputs']
+        self.assertEqual(skill_record['itemId'], 'selected-skill')
         frozen = self.files()
         for index, value in enumerate(parts):
             reply = self.read_input(expectedReceiptEpoch=current['epoch'],
-                sourcePart=selected(evidence['records'][0], index))
+                sourcePart=source_part(evidence, record, index))
             self.assertEqual(reply['value']['input']['text'], value)
         reply = self.read_input(expectedReceiptEpoch=current['epoch'],
-            sourcePart=selected(evidence['pendingInputs'][0], 0))
+            sourcePart=source_part(evidence, skill_record, 0))
         self.assertEqual(reply['value']['input']['text'], skill)
         self.assertEqual(frozen, self.files())
         for metadata in [{'turn_id': 'foreign'}, {'content_item_kinds': ['user.text']}]:
             with self.subTest(metadata=metadata):
-                changed = json.loads(json.dumps(rows))
-                changed[2]['payload']['internal_chat_message_metadata_passthrough'].update(metadata)
+                changed = deepcopy(rows)
+                changed[-2]['payload']['internal_chat_message_metadata_passthrough'].update(metadata)
                 write(changed)
                 changed_files = self.files()
                 self.assertEqual(self.native_input_preview()['nativeInputEvidence']['state'], 'unknown')
                 self.assertEqual(changed_files, self.files())
-        write(rows)
-        changed = json.loads(json.dumps(rows))
+        changed = deepcopy(rows)
         changed[-1]['payload']['content'][0]['text'] = 'Replaced skill text'
         write(changed)
         changed_files = self.files()
         self.assertTrue(self.read_input(expectedReceiptEpoch=current['epoch'],
-            sourcePart=selected(evidence['pendingInputs'][0], 0))['isError'])
+            sourcePart=source_part(evidence, skill_record, 0))['isError'])
         self.assertEqual(changed_files, self.files())
-        write(rows)
-        changed = json.loads(json.dumps(rows))
-        changed[2]['payload']['content'][0]['text'] = 'provenance'
-        changed[2]['payload']['content'][1]['text'] = '\nscope\n'
+        changed = deepcopy(rows)
+        changed[-2]['payload']['content'][0]['text'] = 'provenance'
+        changed[-2]['payload']['content'][1]['text'] = '\nscope\n'
         write(changed)  # Same flat text, different part boundaries and source bytes.
         changed_files = self.files()
         self.assertTrue(self.read_input(expectedReceiptEpoch=current['epoch'],
-            sourcePart=selected(evidence['records'][0], 0))['isError'])
+            sourcePart=source_part(evidence, record, 0))['isError'])
         self.assertEqual(changed_files, self.files())
         write(rows)
         reply = self.reconcile_input(current['epoch'], current['revision'], evidence['cursor'])

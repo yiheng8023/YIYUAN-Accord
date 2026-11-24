@@ -1192,7 +1192,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const extension = scan.checkpointExtension;
   const sameTurnFrom = stream || extension ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
-  let selectedPart = null, matchOrigin = null;
+  let selectedPart = null, matchOrigin = null, taskStart = null;
   let index = stream ? start - 1 : -1;
   for (const row of stream ? stream.rows() : rows) {
     if (row === null) { yield; continue; } // Yield to native cancellation between bounded reads.
@@ -1211,6 +1211,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (matched) matchOrigin = null;
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
+    if (event === 'task_started') taskStart = line;
     const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
         (line.type === 'turn_context' && (payload?.turn_id !== binding.turnId || payload?.model !== binding.model) ||
@@ -1239,8 +1240,15 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         }
         resumeIndex++; pendingResume = null;
       }
-      if (payload.turn_id !== turn) hookAt = null;
-      turn = payload.turn_id; model = payload.model; contextAt = Date.parse(line.timestamp);
+      if (payload.turn_id !== turn) {
+        turn = payload.turn_id;
+        hookAt = null;
+        if (hooks[inputIndex]?.turnId === turn) {
+          const prior = taskStart?.payload.turn_id === turn ? taskStart : null;
+          matchOrigin = originMatcher(line, prior, {...binding, turnId: turn}, hooks[inputIndex].promptSha256);
+        }
+      }
+      model = payload.model; contextAt = Date.parse(line.timestamp);
       activeContextAt = rolloutUtcTime(line.timestamp);
       if (index === start) originModel = model;
       signals.push([row.offset, digest]);
