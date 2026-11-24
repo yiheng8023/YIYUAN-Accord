@@ -668,11 +668,50 @@ function configurationUpdate(line) {
     });
 }
 
-function originMatcher(line, prior, binding, promptHash) {
+function originMatcher(line, prior, binding, promptHash, retainedEnd = 0) {
   const root = prior?.payload.root_turn_id || line.payload.root_turn_id;
   const contextAt = Date.parse(line.timestamp);
   const activeContextAt = rolloutUtcTime(line.timestamp);
+  const start = prior?.payload, attribution = start?.turn_attribution;
+  const startAt = prior && rolloutUtcTime(prior.timestamp);
+  const toolTurn = attribution?.turn_trigger === 'app_tool_send_message' &&
+    attribution.turn_id === binding.turnId && attribution.root_turn_id === root &&
+    attribution.parent_turn_id === root && attribution.initiating_agent_path === null &&
+    executionIdsMatch(start, binding.sessionId, binding.turnId, root) && integer(prior.ordinal) &&
+    prior.ordinal + 1 === line.ordinal && startAt && activeContextAt && startAt <= activeContextAt;
+  const messageIds = new Set();
+  let awaitingCompletion = null;
   return (row, candidate) => {
+    // A retained cursor starts at the context. Reuse only the originally verified bytes.
+    const inPrefix = !prior && row.offset + row.bytes.length + 1 <= retainedEnd;
+    const value = candidate?.payload;
+    if (awaitingCompletion) {
+      const sent = awaitingCompletion;
+      awaitingCompletion = null;
+      const item = value?.item, at = rolloutUtcTime(candidate?.timestamp);
+      return (toolTurn || inPrefix) && candidate?.type === 'event_msg' && value?.type === 'item_completed' &&
+        candidate.ordinal === sent.ordinal + 1 && at && at >= sent.at &&
+        value.thread_id === binding.sessionId && value.turn_id === binding.turnId &&
+        executionIdsMatch(value, binding.sessionId, binding.turnId, root) &&
+        integer(value.started_at_ms) && integer(value.completed_at_ms) && value.started_at_ms <= value.completed_at_ms &&
+        item?.type === 'FunctionCallOutput' && producerKeys(item, ['type', 'id', 'namespace', 'name', 'output']) &&
+        ['id', 'namespace', 'name', 'output'].every(key => item[key] === sent.payload[key]) ? null : false;
+    }
+    if (candidate?.type === 'response_item' && nativeTaskOutput(value)) {
+      const receiver = candidate.metadata?.sender_user_messages, at = rolloutUtcTime(candidate.timestamp);
+      if (!(toolTurn || inPrefix) || !boundedText(root, 200) || root === binding.turnId ||
+          !executionIdsMatch(line.payload, binding.sessionId, binding.turnId, root) ||
+          !producerKeys(value, ['type', 'id', 'name', 'namespace', 'output', 'internal_chat_message_metadata_passthrough']) ||
+          root !== line.payload.root_turn_id || !activeContextAt || !at || at < activeContextAt ||
+          !integer(candidate.ordinal) || candidate.ordinal <= line.ordinal || candidate.metadata?.client_authored !== false ||
+          receiver?.receiver_turn_id !== binding.turnId || receiver.receiver_message_id !== value.id ||
+          value.name !== 'send_message_to_thread' || !taskMessageMatches(value, binding.turnId) ||
+          !executionIdsMatch(value.internal_chat_message_metadata_passthrough, binding.sessionId, binding.turnId, root) ||
+          messageIds.has(value.id)) return false;
+      messageIds.add(value.id);
+      awaitingCompletion = {payload: value, ordinal: candidate.ordinal, at};
+      return null;
+    }
     if (goalSourceControl(candidate, binding, binding.turnId, contextAt)) return null;
     if (candidate?.type === 'response_item') {
       const payload = candidate.payload;
@@ -713,13 +752,14 @@ function originMatcher(line, prior, binding, promptHash) {
   };
 }
 
-function retryOrigin(rows, binding, promptHash) {
+function retryOrigin(rows, binding, promptHash, retained) {
   let prior = null;
   for (let index = 0; index + 1 < rows.length; index++) {
     const line = parseRow(rows[index]);
     if (line?.type === 'event_msg' && line.payload?.type === 'task_started' && line.payload.turn_id === binding.turnId) prior = line;
     if (line?.type !== 'turn_context' || line.payload?.turn_id !== binding.turnId) continue;
-    const match = originMatcher(line, prior, binding, promptHash);
+    const match = originMatcher(line, prior, binding, promptHash,
+      retained?.anchorOffset === rows[index].offset ? retained.endOffset : 0);
     for (let next = index + 1; next < rows.length; next++) {
       const result = match(rows[next], parseRow(rows[next]));
       if (result !== null) return result ? index : -1;
@@ -731,8 +771,7 @@ function retryOrigin(rows, binding, promptHash) {
 // Keep the original input prefix separate from a receipt-accepted execution
 // turn (for example retained-input recovery). Only the saved receipt supplies
 // that starting turn; a trigger claim or latest context alone cannot.
-function capacityRetry(rows, binding, host, promptHash, sourceRef, captured = [promptHash], accepted = null, recovered = [], unchanged = false) {
-  const origin = retryOrigin(rows, binding, promptHash);
+function capacityRetry(rows, origin, binding, host, promptHash, sourceRef, captured = [promptHash], accepted = null, recovered = [], unchanged = false) {
   if (origin < 0) return empty('capacity-retry-original-input-unavailable');
   const execution = accepted || binding;
   const start = accepted ? rows.findIndex((row, index) => {
@@ -840,9 +879,8 @@ function taskMessageMatches(payload, turnId) {
 
 // This proof starts at the saved execution, retaining the same human origin.
 // It composes only native app-message and unchanged narrow capacity edges.
-function appToolContinuation(rows, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = []) {
+function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = []) {
   const reject = () => empty('native-tool-continuation-unproven');
-  const origin = retryOrigin(rows, binding, promptHash);
   if (origin < 0) return reject();
   const execution = accepted || binding;
   const start = rows.findIndex((row, index) => {
@@ -943,14 +981,14 @@ function appToolContinuation(rows, binding, host, promptHash, sourceRef, capture
     sourceRef: `${sourceRef}#byte=${firstToolOffset}`, hostSourceRef: host.sourceRef};
 }
 
-function continuationAssociation(rows, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = []) {
-  const retry = capacityRetry(rows, binding, host, promptHash, sourceRef, captured, accepted, recovered);
+function continuationAssociation(rows, origin, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = []) {
+  const retry = capacityRetry(rows, origin, binding, host, promptHash, sourceRef, captured, accepted, recovered);
   if (retry.state === 'observed' || !rows.some(row => {
     const line = parseRow(row);
     return line?.type === 'event_msg' && line.payload?.type === 'task_started' &&
       line.payload.turn_attribution?.turn_trigger === 'app_tool_send_message';
   })) return retry;
-  return appToolContinuation(rows, binding, host, promptHash, sourceRef, captured, accepted, recovered);
+  return appToolContinuation(rows, origin, binding, host, promptHash, sourceRef, captured, accepted, recovered);
 }
 
 // Prove only the native execution edge. The source context remains pending
@@ -1180,14 +1218,20 @@ function nativeHumanContinuation(rows, binding, host, hash, sourceRef, scan, acc
   const at = rows.findIndex((row, index) => index > start && context(row)?.turn_id === host.turnId);
   if (start < 0 || at < 0 || host.turnId === execution.turnId) return reject();
   const prefix = rows.slice(0, at), previous = prefix.findLast(row => context(row));
-  const prior = context(previous), root = prefix.map(parseRow).findLast(line =>
-    line?.payload?.type === 'task_started' && line.payload.turn_id === prior.turn_id)?.payload.root_turn_id || prior.turn_id;
+  const prior = context(previous), startRoot = prefix.map(parseRow).findLast(line =>
+    line?.payload?.type === 'task_started' && line.payload.turn_id === prior.turn_id)?.payload.root_turn_id;
+  if (startRoot && Object.hasOwn(prior, 'root_turn_id') && prior.root_turn_id !== startRoot) return reject();
+  // At a verified origin the start may precede the cursor. Its context still binds the root.
+  const anchored = previous.offset === scan.cursor?.anchorOffset && prior.turn_id === execution.turnId &&
+    prior.model === execution.model && boundedText(prior.root_turn_id, 200);
+  const root = startRoot || (anchored ? prior.root_turn_id : prior.turn_id);
+  if (!executionIdsMatch(prior, binding.sessionId, prior.turn_id, root)) return reject();
   let human = null;
   for (const row of rows.slice(at)) {
     const line = parseRow(row), p = line?.payload;
     if (line?.type === 'turn_context' && (p.turn_id !== host.turnId || p.model !== host.model ||
         !samePath(p.cwd, binding.cwd) || Object.hasOwn(p, 'source') ||
-        Object.hasOwn(p, 'root_turn_id') && p.root_turn_id !== host.turnId)) return reject();
+        !executionIdsMatch(p, binding.sessionId, host.turnId, host.turnId))) return reject();
     if (line?.type === 'event_msg' && ['task_started', 'task_complete'].includes(p?.type)) return reject();
     if (line?.type === 'response_item' && typedHumanInput(p, host.turnId)) {
       human = scan.records.find(item => item.recordOffset === row.offset && item.turnId === host.turnId && item.supported);
@@ -1202,6 +1246,7 @@ function nativeHumanContinuation(rows, binding, host, hash, sourceRef, scan, acc
     const line = parseRow(row), p = line?.payload;
     if (line?.type !== 'event_msg') return true;
     if (p?.type === 'task_started' && p.turn_id === host.turnId) {
+      if (!executionIdsMatch(p, binding.sessionId, host.turnId, host.turnId)) invalidBoundary = true;
       const a = p.turn_attribution;
       if (row.offset > previous.offset && ['composer', 'send_user_message_async_question'].includes(a?.turn_trigger) && a.turn_id === host.turnId && a.root_turn_id === host.turnId &&
           p.root_turn_id === host.turnId && a.parent_turn_id === null && a.initiating_agent_path === null) {
@@ -1210,7 +1255,7 @@ function nativeHumanContinuation(rows, binding, host, hash, sourceRef, scan, acc
     }
     if (row.offset > previous.offset && p?.type === 'task_complete' && p.turn_id === prior.turn_id &&
         p.root_turn_id === root && p.error == null) {
-      if (starts) invalidBoundary = true;
+      if (starts || !executionIdsMatch(p, binding.sessionId, prior.turn_id, root)) invalidBoundary = true;
       completions++; completionOffset = row.offset; completionAt = Date.parse(line.timestamp); return false;
     }
     return true;
@@ -1219,14 +1264,14 @@ function nativeHumanContinuation(rows, binding, host, hash, sourceRef, scan, acc
       completionOffset !== null && scan.records.some(item =>
         item.turnId === prior.turn_id && item.recordOffset >= completionOffset &&
         !['user-goal-control', 'goal-state-observation'].includes(item.sourceCategory))) return reject();
-  let proof = continuationAssociation(before, binding, {...host, turnId: prior.turn_id, model: prior.model}, hash,
-    sourceRef, scan.records.filter(item => item.recordOffset < rows[at].offset &&
-      !['user-goal-control', 'goal-state-observation'].includes(item.sourceCategory)).map(item => item.promptSha256), accepted, recovered);
+  const origin = retryOrigin(before, binding, hash, scan.cursor);
+  const priorHost = {...host, turnId: prior.turn_id, model: prior.model};
+  const captured = scan.records.filter(item => item.recordOffset < rows[at].offset &&
+    !['user-goal-control', 'goal-state-observation'].includes(item.sourceCategory)).map(item => item.promptSha256);
+  let proof = continuationAssociation(before, origin, binding, priorHost, hash, sourceRef, captured, accepted, recovered);
   // The previous execution may have stayed on its already accepted turn.
-  if (proof.state !== 'observed') proof = capacityRetry(before, binding,
-    {...host, turnId: prior.turn_id, model: prior.model}, hash, sourceRef,
-    scan.records.filter(item => item.recordOffset < rows[at].offset &&
-      !['user-goal-control', 'goal-state-observation'].includes(item.sourceCategory)).map(item => item.promptSha256), accepted, recovered, true);
+  if (proof.state !== 'observed') proof = capacityRetry(before, origin, binding, priorHost, hash,
+    sourceRef, captured, accepted, recovered, true);
   // A Goal predecessor needs its full normal-close/human-start boundary.
   // This does not relax the existing human or capacity continuation policies.
   const previousAt = Date.parse(parseRow(previous).timestamp), humanContextAt = Date.parse(parseRow(rows[at]).timestamp);
@@ -1260,7 +1305,7 @@ function scanNativeInputs(...args) {
 }
 
 function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHash, sourceRef, stream) {
-  const start = stream ? 0 : retryOrigin(rows, binding, scan.anchorHash);
+  const start = stream ? 0 : retryOrigin(rows, binding, scan.anchorHash, scan.retainedCursor);
   if (start < 0) return empty('native-input-origin-unavailable');
   const anchorOffset = stream ? tailOffset : rows[start].offset;
   const reviewed = new Map((scan.coverage ?? []).filter(item => item.recordOffset >= anchorOffset && item.parts?.length > 1)
@@ -1303,7 +1348,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
     if (stream && index === start) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
-      matchOrigin = originMatcher(line, null, binding, scan.anchorHash);
+      matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
     if (event === 'task_started') taskStart = line;
@@ -2151,7 +2196,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     recoveredInterruptOffsets = evidence.recoveredInterruptOffsets || [];
     inputProof = evidence;
   }
-  let association = retry ? continuationAssociation(tailRows, binding, liveHost.host, options.retryInputSha256,
+  const origin = retry ? retryOrigin(tailRows, binding, options.retryInputSha256, inputProof?.cursor) : -1;
+  let association = retry ? continuationAssociation(tailRows, origin, binding, liveHost.host, options.retryInputSha256,
     rolloutRef, options.capturedInputHashes, accepted, recoveredInterruptOffsets) : null;
   if (retry && inputProof && association.state !== 'observed') {
     const goal = goalContinuation(tailRows, binding, liveHost.host, options.retryInputSha256,

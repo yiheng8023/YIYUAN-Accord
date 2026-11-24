@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 import json
 import shutil
 import subprocess
@@ -7,7 +8,8 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, rollout_event, rollout_item, rollout_record,
+    NativeStateMcpFixture, append_assistant_padding, output_contract, rollout_event,
+    rollout_item, rollout_record, task_started,
 )
 
 
@@ -495,6 +497,148 @@ class CodexContextTests(unittest.TestCase):
         self.assertEqual(changed["conditions"]["hostVersion"], "0.155.2")
 
 
+
+
+class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
+    invalid = ('foreign-turn', 'wrong-completion', 'duplicate', 'foreign-session', 'without-start')
+    foreign_edges = {'foreign-close': 0, 'foreign-start': 1, 'foreign-context': 2}
+
+    def test_tool_started_origin_requires_attributed_pair_and_real_user(self):
+        for variant in ('paired', 'cold', 'retained-stream', 'next-human', *self.invalid, *self.foreign_edges):
+            with self.subTest(variant=variant), self.app_message_fixture() as case:
+                case.check_origin_case(variant)
+
+    def check_origin_case(self, variant):
+        prompt = 'Continue this work.'
+        self.native_context()
+        meta = self.turn_metadata
+        session, turn = meta['session_id'], meta['turn_id']
+        transcript = self.rollout_path()
+        rows = self.read_rollout(transcript)
+        context, user = rows[1:3]
+        root = 'source-root'
+        context['payload']['root_turn_id'] = root
+        context['payload']['collaboration_mode'] = {'mode': 'default', 'settings': {'model': meta['model']}}
+        stamp = context['timestamp']
+        at = dt.datetime.fromisoformat(stamp).timestamp()
+        begin = task_started(turn, root, 'app_tool_send_message', parent=root)
+        begin['payload'].update(started_at=int(at), model_context_window=258400,
+                                collaboration_mode_kind='default')
+        data = dict(id='incoming-tool-data', name='send_message_to_thread', namespace='codex_app',
+            output='<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
+                   '<input>Transport text for a separately authorized task.</input></codex_delegation>')
+        inbound = rollout_item('function_call_output', **data,
+            internal_chat_message_metadata_passthrough={
+                'turn_id': 'another-turn' if variant == 'foreign-turn' else turn, 'create_time': at})
+        inbound['metadata'] = {'client_authored': False, 'history_sequence': 1,
+            'sampled_through_sequence': 0, 'retain_across_windows': True,
+            'fallback_token_limit_override': 12000, 'user_input_order': 1,
+            'model_search_state': 'unused', 'sender_user_messages': {
+                'receiver_turn_id': turn, 'receiver_message_id': data['id'],
+                'text': 'Sender history is only transport context.'}}
+        done = dict(data, type='FunctionCallOutput')
+        if variant == 'wrong-completion':
+            done['output'] += ' mismatched payload'
+        completion = rollout_event('item_completed', thread_id=session, turn_id=turn,
+                                   item=done, started_at_ms=int(at*1000), completed_at_ms=int(at*1000))
+        user['payload'].update(id='actual-human', internal_chat_message_metadata_passthrough={
+            'turn_id': turn, 'create_time': at, 'content_item_kinds': ['user.text'],
+            'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+        selected = [rows[0], begin, context, inbound, completion]
+        if variant == 'duplicate':
+            selected.extend((inbound, completion))
+        if variant == 'foreign-session':
+            completion['payload']['session_id'] = 'another-session'
+        if variant == 'without-start':
+            selected.remove(begin)
+        if variant == 'cold':
+            self.receipt_path().unlink()
+        else:
+            selected.extend(rows[2:])
+        self.write_rollout(transcript, [dict(row, timestamp=stamp, ordinal=i)
+                                        for i, row in enumerate(selected)])
+        before = self.state_snapshot()
+        if variant == 'cold':
+            denied = self.bind_output('unbound-tool-event', result='No invented human input', next_action='Hold')
+            self.assert_mcp_error(denied, 'native-user-input-receipt-missing')
+            self.assertEqual(self.state_snapshot(), before)
+            return
+        preview = self.native_input_preview()
+        evidence = preview['nativeInputEvidence']
+        self.assertEqual(self.state_snapshot(), before)
+        if variant in self.invalid:
+            self.assertEqual(evidence['state'], 'unknown', evidence)
+            denied = self.bind_output(preview['epoch'], result='Do not bind foreign data', next_action='Hold')
+            self.assertTrue(denied['isError'], denied)
+            self.assertEqual(self.state_snapshot(), before)
+            return
+        self.assertEqual(evidence['state'], 'observed', evidence)
+        self.assertTrue(evidence['latestNativeInputsComplete'], evidence)
+        self.assertEqual([(r['itemId'], r['promptSha256']) for r in evidence['records']],
+                         [('actual-human', hashlib.sha256(prompt.encode()).hexdigest())])
+        self.assertEqual(evidence['pendingInputs'], [])
+        contract = output_contract('Use real receipt', 'Wait')
+        bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        if variant == 'next-human' or variant in self.foreign_edges:
+            saved = self.read_checkpoint()
+            prior_receipt = self.read_receipt()
+            anchor = saved['nativeInputOriginProof']['cursor']['anchorOffset']
+            prefix = transcript.read_bytes()
+            self.assertEqual(json.loads(prefix[anchor:].splitlines()[0])['type'], 'turn_context')
+            self.assertNotIn(b'app_tool_send_message', prefix[anchor:])
+            next_turn = 'next-composer'
+            next_prompt = 'Continue from the existing result.'
+            next_rows = [
+                rollout_event('task_complete', turn_id=turn, root_turn_id=root),
+                task_started(next_turn, next_turn, 'composer'),
+                rollout_record('turn_context', {'turn_id': next_turn, 'root_turn_id': next_turn,
+                    'cwd': str(self.work), 'model': meta['model']}),
+                rollout_item('message', role='user', id='next-human',
+                    content=[{'type': 'input_text', 'text': next_prompt}],
+                    internal_chat_message_metadata_passthrough={'turn_id': next_turn,
+                        'content_item_kinds': ['user.text'],
+                        'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+            ]
+            if variant in self.foreign_edges:
+                next_rows[self.foreign_edges[variant]]['payload']['thread_id'] = 'another-session'
+            self.append_timed_rows(next_rows)
+            meta['turn_id'] = next_turn
+            pending = self.native_input_preview()
+            pending_evidence = pending['nativeInputEvidence']
+            self.assertEqual(pending_evidence['state'], 'observed', pending_evidence)
+            self.assertEqual([r['itemId'] for r in pending_evidence['pendingInputs']], ['next-human'])
+            self.assertFalse(pending_evidence['latestInputReconciled'])
+            before = self.state_snapshot()
+            denied = self.manage(action='bind', epoch=pending['epoch'], expectedRevision=1, **contract)
+            self.assertTrue(denied['isError'], denied)
+            self.assertEqual(self.state_snapshot(), before)
+            if variant in self.foreign_edges:
+                denied = self.reconcile_input(pending['epoch'], 1, pending_evidence['cursor'])
+                self.assertTrue(denied['isError'], denied)
+                self.assertEqual(self.state_snapshot(), before)
+                return
+            self.assert_reconciled(pending['epoch'], 1, pending_evidence['cursor'])
+            current = self.native_input_preview()
+            self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
+            self.assertNotEqual(current['epoch'], pending['epoch'])
+            self.assertEqual(self.read_receipt()['nativeInputs'][:1], prior_receipt['nativeInputs'])
+            rebound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=1, **contract)
+            self.assertFalse(rebound['isError'], rebound)
+            self.assertEqual(self.read_checkpoint()['revision'], 2)
+
+        if variant == 'retained-stream':
+            self.assertIn('nativeInputOriginProof', self.read_checkpoint())
+            append_assistant_padding(transcript, 65, 512 * 1024)
+            self.assertGreater(transcript.stat().st_size - evidence['cursor']['anchorOffset'], 32 * 1024 * 1024)
+            before_receipt = self.receipt_path().read_bytes()
+            reply = self.direct_state_caller(timeout=20)('manage_task_state',
+                action='bind', epoch=preview['epoch'], expectedRevision=1, **contract)
+            self.assertFalse(reply['isError'], reply)
+            saved = self.read_checkpoint()
+            self.assertEqual(saved['revision'], 2)
+            self.assertEqual(saved['nativeInputOriginProof']['cursor']['endOffset'], transcript.stat().st_size)
+            self.assertEqual(self.receipt_path().read_bytes(), before_receipt)
 
 
 class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase):

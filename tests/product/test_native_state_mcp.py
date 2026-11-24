@@ -796,6 +796,15 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         meta['turn_id'] = turn
         return records
 
+    @contextmanager
+    def app_message_fixture(self):
+        case = type(self)()
+        case.setUp()
+        try:
+            yield case
+        finally:
+            case.doCleanups()
+
     def native_input_preview(self):
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeNativeInputs': True}}
         result = self.inspect(params)
@@ -2984,15 +2993,6 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     rejected = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
                     self.assert_mcp_error(rejected, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before)
-
-    @contextmanager
-    def app_message_fixture(self):
-        case = NativeStateMcpTests()
-        case.setUp()
-        try:
-            yield case
-        finally:
-            case.doCleanups()
 
     def test_app_message_continuation_does_not_weaken_capacity_failure_proof(self):
         _, status, contract = self.app_message_contract()
