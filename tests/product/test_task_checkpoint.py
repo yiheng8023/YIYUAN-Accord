@@ -2352,6 +2352,22 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(evidence['reason'], 'native-input-evidence-changed')
         self.assertEqual(checkpoint.read_bytes(), paused)
 
+    def test_new_transcript_cannot_reuse_the_old_source_as_complete(self):
+        checkpoint, _ = self.origin_bound_task()
+        old = self.transcript
+        original = old.read_bytes()
+        self.followup_origin_turn('current', capture=False)
+        self.transcript = old.with_name(old.name.replace('T12-00-00', 'T12-00-01'))
+        self.transcript.write_bytes(original)
+        self.followup_origin_turn('uncaptured', capture=False)
+        host = self.followup_origin_turn('current')
+        self.native_host = host
+        before = checkpoint.read_bytes()
+        self.assertEqual(self.origin_evidence()['nativeInputEvidence']['reason'], 'native-input-evidence-changed')
+        with self.assertRaisesRegex(AssertionError, 'native-input-evidence-unavailable'):
+            self.bind(nativeTurnId='current', currentHost=host)
+        self.assertEqual(checkpoint.read_bytes(), before)
+
     def transcript_request(self, observation):
         request = self.context_request()
         request.update(nativeContext=True, currentHost=self.native_host, conditions=observation['conditions'])

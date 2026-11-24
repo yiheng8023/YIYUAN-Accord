@@ -36,6 +36,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 长任务可用 `includeContext: true` 同时查看模型用量和输入核验余量。已绑定来源时，`inputVerificationRemainingBytes` 以字节计数。宿主完整记录过本轮压缩重建时，`compaction.sourceBytes` 包含压缩标记、期间的宿主状态和完成事件。若余量已容不下同样大小的重建，评估会建议提前准备交接。输入核验超界时，开发候选仍可通过 `capacityObservation` 提供同一回合有据可查的近期用量，供安排下一步工作量。新用量先到时，`pendingUsage` 给出实际计数。上一份完整样本仍在有效期内时一并返回，保留原始时间和对应窗口。普通评估也等待当前窗口报告，再判断下一段工作是否可继续。余量用尽时源端保留恢复职责，通过宿主原件核对输入、暂停和待确认效果。只有核实接收方实际接续及唯一写者后才可交出责任。
 
+用状态助手的 `assess-context` 基于原生转录评估时，`assessment.estimates.contextTailUpperBoundTokens` 是最新响应边界之后的上下文增长上界。使用有来源的估计，换轮、换模型或压缩后重新核对。
+
 `includeNativeInputs:true` 的证据摘要过大时，`nativeInputEvidence.details` 为 `omitted-bounded-result`，保留真实来源、完整性和恢复标志，并给出各列表的 `counts`；列表和对账 cursor 被省略，不表示空输入或已读完。按其 `detailRead` 使用可用、兼容的现有 helper 执行只读 `status` 请求，保持相同的宿主环境和状态存储选择。核对返回的 storage、epoch、revision 及原生来源/宿主，再读取完整证据与需要的源部件；任何变化或不可用仍待核。只有取得并审查完整来源后，才使用其新鲜 cursor 对账。回退不安装组件、不改共享配置、不写状态，也不授予新的权限；helper 路径不可用时保留未决并寻找已获授权的兼容入口。
 
 普通读取后的对账使用 `nativeInputEvidence.state === "observed"` 及完整的返回游标。`unknown` 同时返回空 `pendingInputs` 时保留未决，并暂停依赖该输入的动作。同轮长输入 `bind` 还可返回下文的绑定审阅游标。有限重读仅兼容已核的同身份非控制追加。用量和命令输出只供核对。
