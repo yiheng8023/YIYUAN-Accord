@@ -1202,13 +1202,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
+    const user = line.type === 'response_item' && payload?.role === 'user';
+    const origin = matchOrigin?.(row, line);
+    // A later turn can include a previously reconciled human record.
+    if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
     if (stream && index === start) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
       matchOrigin = originMatcher(line, null, binding, scan.anchorHash);
-    } else if (matchOrigin) {
-      const matched = matchOrigin(row, line);
-      if (matched === false) return empty('native-input-origin-unavailable');
-      if (matched) matchOrigin = null;
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
     if (event === 'task_started') taskStart = line;
@@ -1243,9 +1243,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (payload.turn_id !== turn) {
         turn = payload.turn_id;
         hookAt = null;
-        if (hooks[inputIndex]?.turnId === turn) {
+        const hook = hooks[inputIndex];
+        if (hook && (!hook.turnId || hook.turnId === turn)) {
           const prior = taskStart?.payload.turn_id === turn ? taskStart : null;
-          matchOrigin = originMatcher(line, prior, {...binding, turnId: turn}, hooks[inputIndex].promptSha256);
+          matchOrigin = originMatcher(line, prior, {...binding, turnId: turn}, hook.promptSha256);
         }
       }
       model = payload.model; contextAt = Date.parse(line.timestamp);
@@ -1294,7 +1295,6 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       continue;
     }
     if (line.type === 'response_item' && nativeTaskOutput(payload)) signals.push([row.offset, digest]);
-    const user = line.type === 'response_item' && payload?.role === 'user';
     const claimedSelection = line.type === 'response_item' && claimedPageSelection(payload);
     const ambient = user && typedAmbient(line, turn, activeContextAt);
     if (claimedSelection && !ambient) return empty('native-input-control-unrecognized');
@@ -1307,6 +1307,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         (!item.turnId || item.turnId === turn));
       if (sourceIndex >= 0 && matchedSources.has(sourceIndex)) return empty('native-captured-input-prefix-mismatch');
       const sourceMatch = sourceIndex >= 0;
+      if (origin === false && !sourceMatch) return empty('native-input-origin-unavailable');
       const goal = goalRuntimeContext(payload, turn);
       const userGoal = userGoalControl(line, binding, turn, contextAt);
       const hostContext = ambient || goal || userGoal || stateGoal;
@@ -1333,8 +1334,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         return empty('native-captured-input-prefix-mismatch');
       }
       if (sourceMatch) matchedSources.add(sourceIndex);
-      else if (hookMatch) inputIndex++;
-      else if (expected && !hostContext && (!expected.turnId || expected.turnId === turn)) {
+      else if (hookMatch) {
+        inputIndex++;
+        matchOrigin = null;
+      } else if (expected && !hostContext && (!expected.turnId || expected.turnId === turn)) {
         return empty('native-captured-input-prefix-mismatch');
       }
       const rawJson = stateGoal ? row.bytes.toString('utf8') : null;
