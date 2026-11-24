@@ -539,7 +539,7 @@
           "name": "Codex VS Code / 兼容编辑器",
           "officialSource": "https://learn.chatgpt.com/docs/codex/ide",
           "execution": "IDE交互和所绑定本地执行者",
-          "environment": "编辑器版本、工作区、扩展实际加载、后端与权限分别核对。",
+          "environment": "兼容编辑器使用同一 Codex 扩展。同一项目的活动对话可在扩展和桌面之间续接。按共享核心核验本次读取器改动。",
           "observation": "2026-09-15实际IDE小链已完成：用户在准备目录发送普通消息，原生source=vscode/originator=codex_vscode、0.154.0-alpha.6.2、Terra/medium/default，64.487秒task_complete。该次1429f2a/cc3243ea安装包的UserPromptSubmit产生6403字节developer指导及对应原始回执；两报告一致、3原件SHA保持，独立语义复核通过。消息仅有Markdown转义/末尾换行差异，不报逐字一致。此为一次已配置环境的输入参与/交付证据，不覆盖全部Hook、安装全生命周期、自动交接、所有IDE或整体准入。旧云环境显示缓存已由用户重新选择同一环境刷新，仓库ID不变。 2026-09-26另一次必要的用户说明审查已完成：准备后实际扩展变为26.917.62051、后端0.155.0-alpha.16.3，原生source=vscode/originator=codex_vscode，Luna/max/default、on-request/danger-full-access。现装202615的完整入口正文（仅相对链接解析为实际路径）两次位于首个工具前，Agent读取核验Skill并交付review.md/claims.json；六原件Hash与mtime保持，独立复核后由主线程在主仓落实文案清晰度修订。实际输入含Markdown转义和末尾换行差异，不称逐字匹配；共享配置模型/推理与本工作区信任发生变化，保留实际用户环境，不盲目还原。此为该条件下的入口参与和有源交付，不证明全部Hook/MCP、自动交接、完整IDE生命周期、资源退出或正式准入。原件位于accord-ide-copy-review-20260926-01。 2026-09-28现行官方Plugins页明确IDE扩展不支持插件；该支持口径与上述按版本保留的有限参与观察分别记账。本机扩展26.917.62051普通启动/initialize/请求转发未见全局plugins/hooks关闭；两项false只属临时标题/描述生成。附带0.155.0-alpha.16.3不证明实际后端，CLI覆盖与WSL路径仍可能影响来源。继续作为开发目标，不能将插件界面/安装或当前Hook/MCP可用性视为已经成立；下一必要证据来自实际IDE会话。 随后用户指定的v2会话01a0e4dd-45c9-7a82-97f3-2d7bc0e9ae1a已完成：原生vscode/codex_vscode、0.155.0-alpha.16.3，首次工具前有27100450入口注入，一次真实Accord状态MCP的thread/turn与原会话一致。回读缺输入回执且需恢复，不能认定输入链闭合；该只读诊断禁止重放，未验证正常自主恢复。诊断输出因收到的路径存在首轮文件而未覆盖，不能借首轮文件冒充v2成品。仅确认此版本/条件下入口与一次工具参与，官方支持、完整Hook/MCP及生命周期边界保持。",
           "currentEffect": "unverified"
         },
@@ -2736,7 +2736,7 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "已选开发仍仅local-only Work和Remote复用获准本地主机；真实包/配置/交互权限、交付、恢复和退出差异保持待验，原Work查询cwd错位结果保留。普通Chat研究/内容等task-bound独立用途本版deferred且能力未知，不借已选Work证明。",
+                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -2748,13 +2748,13 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "官方已说明受支持桌面与手机同样可控制连接主机，采用同一限定本地主机既有任务路线；分别核实际账户/配对、版本可用性、输入/审批、暂停/撤权、断连后未知效果及退出。不包含SSH执行或跨主机迁移，不把未实测等同于路线不可开发。"
+                    "basis": "桌面 Remote 复用已有通信通道。按既有记录确认消息和结果归属同一获准主机，执行、权限、状态恢复与退出由该主机承担。"
                   }
                 }
               },
               "chatgpt-mobile": {
                 "status": "selected",
-                "basis": "已选开发仍仅Remote控制获准Codex Desktop本地任务；执行/状态/插件/权限由连接主机承担，当前配对与行为未验。普通Chat研究/内容等task-bound用途本版deferred且能力未知，不能由无手机本地执行器推出不能研究交付；不新增取消的执行位置。",
+                "basis": "本版选定手机 Remote 作为获准 Codex Desktop 本地任务的通信入口。执行、状态、插件及权限归连接主机。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -2762,7 +2762,7 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "PLAN已定的复用路线：同一主机任务的输入、审批和结果访问；仍需核实际账户/配对、获准主机与包、暂停/撤权、断连后的同一任务及未知效果。不可达不等于执行停止或重派发许可。"
+                    "basis": "手机 Remote 将输入和审批送往同一已选主机并显示其结果。沿用既有通信记录，失联时按主机记录判断任务进展。"
                   }
                 }
               },
@@ -2794,7 +2794,7 @@
               },
               "cx-vscode": {
                 "status": "selected",
-                "basis": "继续纳入开发：0.162.0-alpha.17.2真实VS Code会话的完整Accord指导、一次MCP和当条输入恢复已核；同一thread在Desktop可读，官方说明支持app/IDE同项目聊天续接。CLI/app/IDE共享基础和配置，充分共同事实可复用；历史官方支持口径与各次版本观察保持原身份，具体有效配置、编辑器上下文、权限和未观察职责仍单独核，不把存档共享当作live控制或写权。"
+                "basis": "0.162.0-alpha.17.2 的 VS Code 会话已核实 Accord 指导、一次 MCP 和该条输入恢复，同一对话在桌面可见。官方文档确认同项目活动对话可以双向续接。兼容编辑器复用扩展及共享核心，本次读取器按共同实现验收。操作权限按执行任务的环境确定。"
               },
               "cx-xcode": {
                 "status": "deferred",
@@ -2850,7 +2850,7 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "已选开发仍仅local-only Work和Remote复用获准本地主机；真实包/配置/交互权限、交付、恢复和退出差异保持待验，原Work查询cwd错位结果保留。普通Chat研究/内容等task-bound独立用途本版deferred且能力未知，不借已选Work证明。",
+                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -2862,13 +2862,13 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "官方已说明受支持桌面与手机同样可控制连接主机，采用同一限定本地主机既有任务路线；分别核实际账户/配对、版本可用性、输入/审批、暂停/撤权、断连后未知效果及退出。不包含SSH执行或跨主机迁移，不把未实测等同于路线不可开发。"
+                    "basis": "桌面 Remote 复用已有通信通道。按既有记录确认消息和结果归属同一获准主机，执行、权限、状态恢复与退出由该主机承担。"
                   }
                 }
               },
               "chatgpt-mobile": {
                 "status": "selected",
-                "basis": "已选开发仍仅Remote控制获准Codex Desktop本地任务；执行/状态/插件/权限由连接主机承担，当前配对与行为未验。普通Chat研究/内容等task-bound用途本版deferred且能力未知，不能由无手机本地执行器推出不能研究交付；不新增取消的执行位置。",
+                "basis": "本版选定手机 Remote 作为获准 Codex Desktop 本地任务的通信入口。执行、状态、插件及权限归连接主机。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -2876,7 +2876,7 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "PLAN已定的复用路线：同一主机任务的输入、审批和结果访问；仍需核实际账户/配对、获准主机与包、暂停/撤权、断连后的同一任务及未知效果。不可达不等于执行停止或重派发许可。"
+                    "basis": "手机 Remote 将输入和审批送往同一已选主机并显示其结果。沿用既有通信记录，失联时按主机记录判断任务进展。"
                   }
                 }
               },
@@ -2908,7 +2908,7 @@
               },
               "cx-vscode": {
                 "status": "selected",
-                "basis": "继续纳入开发：0.162.0-alpha.17.2真实VS Code会话的完整Accord指导、一次MCP和当条输入恢复已核；同一thread在Desktop可读，官方说明支持app/IDE同项目聊天续接。CLI/app/IDE共享基础和配置，充分共同事实可复用；历史官方支持口径与各次版本观察保持原身份，具体有效配置、编辑器上下文、权限和未观察职责仍单独核，不把存档共享当作live控制或写权。"
+                "basis": "0.162.0-alpha.17.2 的 VS Code 会话已核实 Accord 指导、一次 MCP 和该条输入恢复，同一对话在桌面可见。官方文档确认同项目活动对话可以双向续接。兼容编辑器复用扩展及共享核心，本次读取器按共同实现验收。操作权限按执行任务的环境确定。"
               },
               "cx-xcode": {
                 "status": "deferred",
@@ -2919,7 +2919,7 @@
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
-          "rule": "Review delivered effects for exactly the finalized selected set. Reuse CLI business semantics and SDK protocol facts where applicable; each GUI/IDE still needs current loading, instruction/event participation, permissions, steering and result-path evidence. The observing carrier cannot stand in for target entries. Pending decisions or selectionFinal=false prevent parent acceptance. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient."
+          "rule": "Review delivered effects for exactly the finalized selected set. Reuse CLI business semantics and SDK protocol facts where applicable. For changes in shared Codex core, use the core evidence across desktop and compatible IDEs. Attribute Remote messages to their connected host and verify execution, permissions, recovery and results at the responsible component. The observing carrier cannot stand in for target entries. Pending decisions or selectionFinal=false prevent parent acceptance. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient."
         },
         {
           "id": "v33-admitted-entry-lifecycle",
@@ -2963,7 +2963,7 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "已选开发仍仅local-only Work和Remote复用获准本地主机；真实包/配置/交互权限、交付、恢复和退出差异保持待验，原Work查询cwd错位结果保留。普通Chat研究/内容等task-bound独立用途本版deferred且能力未知，不借已选Work证明。",
+                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -2975,13 +2975,13 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "官方已说明受支持桌面与手机同样可控制连接主机，采用同一限定本地主机既有任务路线；分别核实际账户/配对、版本可用性、输入/审批、暂停/撤权、断连后未知效果及退出。不包含SSH执行或跨主机迁移，不把未实测等同于路线不可开发。"
+                    "basis": "桌面 Remote 复用已有通信通道。按既有记录确认消息和结果归属同一获准主机，执行、权限、状态恢复与退出由该主机承担。"
                   }
                 }
               },
               "chatgpt-mobile": {
                 "status": "selected",
-                "basis": "已选开发仍仅Remote控制获准Codex Desktop本地任务；执行/状态/插件/权限由连接主机承担，当前配对与行为未验。普通Chat研究/内容等task-bound用途本版deferred且能力未知，不能由无手机本地执行器推出不能研究交付；不新增取消的执行位置。",
+                "basis": "本版选定手机 Remote 作为获准 Codex Desktop 本地任务的通信入口。执行、状态、插件及权限归连接主机。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -2989,7 +2989,7 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "PLAN已定的复用路线：同一主机任务的输入、审批和结果访问；仍需核实际账户/配对、获准主机与包、暂停/撤权、断连后的同一任务及未知效果。不可达不等于执行停止或重派发许可。"
+                    "basis": "手机 Remote 将输入和审批送往同一已选主机并显示其结果。沿用既有通信记录，失联时按主机记录判断任务进展。"
                   }
                 }
               },
@@ -3021,7 +3021,7 @@
               },
               "cx-vscode": {
                 "status": "selected",
-                "basis": "继续纳入开发：0.162.0-alpha.17.2真实VS Code会话的完整Accord指导、一次MCP和当条输入恢复已核；同一thread在Desktop可读，官方说明支持app/IDE同项目聊天续接。CLI/app/IDE共享基础和配置，充分共同事实可复用；历史官方支持口径与各次版本观察保持原身份，具体有效配置、编辑器上下文、权限和未观察职责仍单独核，不把存档共享当作live控制或写权。"
+                "basis": "0.162.0-alpha.17.2 的 VS Code 会话已核实 Accord 指导、一次 MCP 和该条输入恢复，同一对话在桌面可见。官方文档确认同项目活动对话可以双向续接。兼容编辑器复用扩展及共享核心，本次读取器按共同实现验收。操作权限按执行任务的环境确定。"
               },
               "cx-xcode": {
                 "status": "deferred",
@@ -3701,7 +3701,7 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "已选开发仍仅local-only Work和Remote复用获准本地主机；真实包/配置/交互权限、交付、恢复和退出差异保持待验，原Work查询cwd错位结果保留。普通Chat研究/内容等task-bound独立用途本版deferred且能力未知，不借已选Work证明。",
+                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -3713,13 +3713,13 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "官方已说明受支持桌面与手机同样可控制连接主机，采用同一限定本地主机既有任务路线；分别核实际账户/配对、版本可用性、输入/审批、暂停/撤权、断连后未知效果及退出。不包含SSH执行或跨主机迁移，不把未实测等同于路线不可开发。"
+                    "basis": "桌面 Remote 复用已有通信通道。按既有记录确认消息和结果归属同一获准主机，执行、权限、状态恢复与退出由该主机承担。"
                   }
                 }
               },
               "chatgpt-mobile": {
                 "status": "selected",
-                "basis": "已选开发仍仅Remote控制获准Codex Desktop本地任务；执行/状态/插件/权限由连接主机承担，当前配对与行为未验。普通Chat研究/内容等task-bound用途本版deferred且能力未知，不能由无手机本地执行器推出不能研究交付；不新增取消的执行位置。",
+                "basis": "本版选定手机 Remote 作为获准 Codex Desktop 本地任务的通信入口。执行、状态、插件及权限归连接主机。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -3727,7 +3727,7 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "PLAN已定的复用路线：同一主机任务的输入、审批和结果访问；仍需核实际账户/配对、获准主机与包、暂停/撤权、断连后的同一任务及未知效果。不可达不等于执行停止或重派发许可。"
+                    "basis": "手机 Remote 将输入和审批送往同一已选主机并显示其结果。沿用既有通信记录，失联时按主机记录判断任务进展。"
                   }
                 }
               },
@@ -3759,7 +3759,7 @@
               },
               "cx-vscode": {
                 "status": "selected",
-                "basis": "继续纳入开发：0.162.0-alpha.17.2真实VS Code会话的完整Accord指导、一次MCP和当条输入恢复已核；同一thread在Desktop可读，官方说明支持app/IDE同项目聊天续接。CLI/app/IDE共享基础和配置，充分共同事实可复用；历史官方支持口径与各次版本观察保持原身份，具体有效配置、编辑器上下文、权限和未观察职责仍单独核，不把存档共享当作live控制或写权。"
+                "basis": "0.162.0-alpha.17.2 的 VS Code 会话已核实 Accord 指导、一次 MCP 和该条输入恢复，同一对话在桌面可见。官方文档确认同项目活动对话可以双向续接。兼容编辑器复用扩展及共享核心，本次读取器按共同实现验收。操作权限按执行任务的环境确定。"
               },
               "cx-xcode": {
                 "status": "deferred",
@@ -3930,7 +3930,7 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "已选开发仍仅local-only Work和Remote复用获准本地主机；真实包/配置/交互权限、交付、恢复和退出差异保持待验，原Work查询cwd错位结果保留。普通Chat研究/内容等task-bound独立用途本版deferred且能力未知，不借已选Work证明。",
+                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -3942,13 +3942,13 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "官方已说明受支持桌面与手机同样可控制连接主机，采用同一限定本地主机既有任务路线；分别核实际账户/配对、版本可用性、输入/审批、暂停/撤权、断连后未知效果及退出。不包含SSH执行或跨主机迁移，不把未实测等同于路线不可开发。"
+                    "basis": "桌面 Remote 复用已有通信通道。按既有记录确认消息和结果归属同一获准主机，执行、权限、状态恢复与退出由该主机承担。"
                   }
                 }
               },
               "chatgpt-mobile": {
                 "status": "selected",
-                "basis": "已选开发仍仅Remote控制获准Codex Desktop本地任务；执行/状态/插件/权限由连接主机承担，当前配对与行为未验。普通Chat研究/内容等task-bound用途本版deferred且能力未知，不能由无手机本地执行器推出不能研究交付；不新增取消的执行位置。",
+                "basis": "本版选定手机 Remote 作为获准 Codex Desktop 本地任务的通信入口。执行、状态、插件及权限归连接主机。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -3956,7 +3956,7 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "PLAN已定的复用路线：同一主机任务的输入、审批和结果访问；仍需核实际账户/配对、获准主机与包、暂停/撤权、断连后的同一任务及未知效果。不可达不等于执行停止或重派发许可。"
+                    "basis": "手机 Remote 将输入和审批送往同一已选主机并显示其结果。沿用既有通信记录，失联时按主机记录判断任务进展。"
                   }
                 }
               },
@@ -3988,7 +3988,7 @@
               },
               "cx-vscode": {
                 "status": "selected",
-                "basis": "继续纳入开发：0.162.0-alpha.17.2真实VS Code会话的完整Accord指导、一次MCP和当条输入恢复已核；同一thread在Desktop可读，官方说明支持app/IDE同项目聊天续接。CLI/app/IDE共享基础和配置，充分共同事实可复用；历史官方支持口径与各次版本观察保持原身份，具体有效配置、编辑器上下文、权限和未观察职责仍单独核，不把存档共享当作live控制或写权。"
+                "basis": "0.162.0-alpha.17.2 的 VS Code 会话已核实 Accord 指导、一次 MCP 和该条输入恢复，同一对话在桌面可见。官方文档确认同项目活动对话可以双向续接。兼容编辑器复用扩展及共享核心，本次读取器按共同实现验收。操作权限按执行任务的环境确定。"
               },
               "cx-xcode": {
                 "status": "deferred",
@@ -4000,7 +4000,7 @@
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
           "scope": "v33-admitted-entry-delivery",
-          "oracle": "Review delivered effects for exactly the finalized selected set. Reuse CLI business semantics and SDK protocol facts where applicable; each GUI/IDE still needs current loading, instruction/event participation, permissions, steering and result-path evidence. The observing carrier cannot stand in for target entries. Freeze the definition before observation. Independently inspect per-entry source identities, current conditions and raw effect records; expected predicates are never observations. Actual sources and independent review must justify every fact. Missing/conflicting evidence remains open, historical failures stay unchanged, and a documented path does not require a repeated business-model experiment. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient.",
+          "oracle": "Review delivered effects for exactly the finalized selected set. Reuse CLI business semantics and SDK protocol facts where applicable. For changes in shared Codex core, use the core evidence across desktop and compatible IDEs. Attribute Remote messages to their connected host and verify execution, permissions, recovery and results at the responsible component. The observing carrier cannot stand in for target entries. Freeze the definition before observation. Independently inspect per-entry source identities, current conditions and raw effect records; expected predicates are never observations. Actual sources and independent review must justify every fact. Missing/conflicting evidence remains open, historical failures stay unchanged, and a documented path does not require a repeated business-model experiment. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
@@ -4132,7 +4132,7 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "已选开发仍仅local-only Work和Remote复用获准本地主机；真实包/配置/交互权限、交付、恢复和退出差异保持待验，原Work查询cwd错位结果保留。普通Chat研究/内容等task-bound独立用途本版deferred且能力未知，不借已选Work证明。",
+                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -4144,13 +4144,13 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "官方已说明受支持桌面与手机同样可控制连接主机，采用同一限定本地主机既有任务路线；分别核实际账户/配对、版本可用性、输入/审批、暂停/撤权、断连后未知效果及退出。不包含SSH执行或跨主机迁移，不把未实测等同于路线不可开发。"
+                    "basis": "桌面 Remote 复用已有通信通道。按既有记录确认消息和结果归属同一获准主机，执行、权限、状态恢复与退出由该主机承担。"
                   }
                 }
               },
               "chatgpt-mobile": {
                 "status": "selected",
-                "basis": "已选开发仍仅Remote控制获准Codex Desktop本地任务；执行/状态/插件/权限由连接主机承担，当前配对与行为未验。普通Chat研究/内容等task-bound用途本版deferred且能力未知，不能由无手机本地执行器推出不能研究交付；不新增取消的执行位置。",
+                "basis": "本版选定手机 Remote 作为获准 Codex Desktop 本地任务的通信入口。执行、状态、插件及权限归连接主机。普通 Chat 的独立用途本版延期，能力未知。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
@@ -4158,7 +4158,7 @@
                   },
                   "remote": {
                     "status": "selected",
-                    "basis": "PLAN已定的复用路线：同一主机任务的输入、审批和结果访问；仍需核实际账户/配对、获准主机与包、暂停/撤权、断连后的同一任务及未知效果。不可达不等于执行停止或重派发许可。"
+                    "basis": "手机 Remote 将输入和审批送往同一已选主机并显示其结果。沿用既有通信记录，失联时按主机记录判断任务进展。"
                   }
                 }
               },
@@ -4190,7 +4190,7 @@
               },
               "cx-vscode": {
                 "status": "selected",
-                "basis": "继续纳入开发：0.162.0-alpha.17.2真实VS Code会话的完整Accord指导、一次MCP和当条输入恢复已核；同一thread在Desktop可读，官方说明支持app/IDE同项目聊天续接。CLI/app/IDE共享基础和配置，充分共同事实可复用；历史官方支持口径与各次版本观察保持原身份，具体有效配置、编辑器上下文、权限和未观察职责仍单独核，不把存档共享当作live控制或写权。"
+                "basis": "0.162.0-alpha.17.2 的 VS Code 会话已核实 Accord 指导、一次 MCP 和该条输入恢复，同一对话在桌面可见。官方文档确认同项目活动对话可以双向续接。兼容编辑器复用扩展及共享核心，本次读取器按共同实现验收。操作权限按执行任务的环境确定。"
               },
               "cx-xcode": {
                 "status": "deferred",

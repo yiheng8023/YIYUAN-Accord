@@ -15,13 +15,13 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 | 入口 | 当前使用说明 |
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
-| VS Code 中的 Codex 扩展 | 保留为当前已选适配路线，已有具体版本的原生指导送达、Accord MCP 响应及输入恢复记录。核对实际扩展／后端、配置、信任与加载条件；编辑器终端中的 CLI 是另一条路线，不能替代扩展自身的观察。 |
+| VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Windsurf 等兼容编辑器使用同一扩展。 |
 | ChatGPT 桌面中的本地 Work | 属于当前已选适配路线，使用支持所需插件、Hook/MCP 的本地编排与执行模式；仅能本地执行工具不代表编排也在本地。 |
 | 云端编排的 Work、Synced Work | 当前官方文档不支持插件 Hook；Synced Work 的管理员 MCP Hook 不等同于本包的本机命令 Hook，不作为本包的替代安装路线。 |
-| Remote 桌面或手机 | 可作为已选本地宿主的交互控制通道；须核主机实际参与及控制端差异，手机不是独立运行本包的环境。 |
+| Remote 桌面或手机 | 可向连接的主机发送提示和审批、查看结果。Accord 随执行任务的主机运行。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
 
-2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。要在 VS Code 中使用，请助手从扩展自身核对当前版本和实际加载结果。首次安装可直接从桌面或 CLI 开始。[官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
+2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。首次安装请从桌面或 CLI 开始。已配置的项目可以在兼容 IDE 与桌面之间继续对话。[对话同步说明](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
 当前[Work说明](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices)中的“Local computer access with Work Cloud”由云端协调并连接本机执行；能访问本地文件不表示它等同本地Work。安装执行者应先识别具体模式及Hook支持，旧任务也不会仅因启用同步而自动变更模式。
 
@@ -167,13 +167,13 @@ The following entry conditions were checked on **2026-11-14** using the official
 | Entry | Current use |
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
-| Codex extension in VS Code | Remains a selected adaptation path, with version-bound native guidance delivery, Accord MCP responses and input recovery observations. Check the actual extension/backend, configuration, trust and loading. CLI in an editor terminal is a separate route and cannot replace observations of the extension itself. |
+| Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. VS Code, Cursor and Windsurf are among the compatible editors that use this extension. |
 | Local Work in the ChatGPT desktop app | A selected adaptation path: use local orchestration and execution with the required plugin Hooks/MCP. Local tool execution alone does not establish local orchestration. |
 | Cloud-orchestrated Work and Synced Work | Plugin Hooks are not supported in the current official documentation. Administrator MCP Hooks in Synced Work do not replace this package's local command Hooks. |
-| Remote desktop or mobile | May control a selected local host, subject to actual host participation and material client differences. Mobile is not an independent environment running this package. |
+| Remote desktop or mobile | Send prompts and approvals to the connected host and view its results. Accord runs on the host that executes the task. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
 
-On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. If you use VS Code, ask the assistant to verify your build and actual loading from the extension itself. For a first installation, start in the desktop app or CLI. [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
+On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. Install through the desktop app or CLI. You can then continue a project chat across the desktop app and a compatible IDE. [IDE chat sync](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
 The current [Work guide](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) says Local computer access with Work Cloud uses cloud coordination and a connected computer for local execution. Local file access does not make it local Work. Check the actual mode and Hook support; enabling sync does not automatically convert existing tasks.
 
