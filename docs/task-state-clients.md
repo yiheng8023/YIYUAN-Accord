@@ -30,7 +30,7 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 自 3.3.2 起，原生轮次核验成功后，bind 会将 `nativeInputOriginProof` 与检查点一同保存，绑定当时的回执、输入基准、epoch、会话和工作区。只有运行时可写入这项定位依据。普通查找最多读取 16 MiB。已有证明可定位原锚点，从锚点到当前末尾最多核验 32 MiB。判读锚点处的用量时，读取器从文件头或剩余额度内核对相邻记录。若其中有本会话、本回合已开始的压缩，须等到同一事件完成才能报告可用窗口。只读检查保留原锚点、回执和暂停。旧输入基准、来源漂移或超出核验范围时，依赖它的操作须等原件核清后再判断。
 
-若完整核验超出 32 MiB，使用 `inspect_task_state` 并传 `includeNativeInputs: true`。在有可核当前收据的桌面聊天中，`nativeInputEvidence.recentCapturedInput` 可给出一条近期用户输入的原件位置与 SHA-256。读取 `read_task_input` 时，用它的 `inputIndex` 作 `index`、`receiptEpoch` 作 `expectedReceiptEpoch`，按页读完并核对 `promptSha256`。助手能据此确认这条消息的原文。先前和随后输入仍未完整复核。结合原检查点、暂停、宿主原件、已有授权与写者核清具体工作依赖，继续已有足够依据的工作，保留其余待办及源端恢复。
+若完整核验超出常规的 32 MiB，使用 `inspect_task_state` 并传 `includeNativeInputs: true`。先查看返回的证据状态与覆盖范围。若完整核验仍不可用，在有可核当前收据的桌面聊天中，`nativeInputEvidence.recentCapturedInput` 可给出一条近期用户输入的原件位置与 SHA-256。读取 `read_task_input` 时，用它的 `inputIndex` 作 `index`、`receiptEpoch` 作 `expectedReceiptEpoch`，按页读完并核对 `promptSha256`。该项能确认这条消息的原文，先前和随后输入仍待复核。结合原检查点、暂停、宿主原件、已有授权与写者核清具体工作依赖，继续已有足够依据的工作，保留其余待办及源端恢复。
 
 桌面输入距离文件末尾较远时，读取器会用本任务收据的修改时间在同一个原生文件里寻址。它最多读取 64 KiB 的文件头和 32 个 64 KiB 数据页。只有同一轮的原生用户正文、相邻完成事件、当前时期和真实工作区的 Hook 收据全部匹配，才返回定位。收据曾被恢复、时间倒退或记录过长，都可能使定位保持未知。
 
@@ -170,6 +170,8 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 3.3.20 开发候选在原生来源可核时，会用已绑定合同的历史锚点核对同一任务的多轮输入。停用或重装期间漏收的消息可能因此出现在 `pendingInputs`。用原件对账后重新核对原合同。对账本身不解除暂停或丢弃未决效果。跨普通轮次完整核验并成功绑定后，运行时可在检查点保存下一轮用的锚点。同轮核验仍沿用当时的锚点。锚点或字节覆盖无法核验时，保留未决并沿原恢复路径处理。[重装实测](operations/PLAN-v3.3.md#r182-work) · [跨轮核验](operations/PLAN-v3.3.md#r183-work)
 
 3.3.20 开发候选对已有合同和有效输入回执提供同一原生轮次的长输入核验。`bind` 可在可取消的 15 秒请求中流式核验自原始锚点起最多 96 MiB，保留原目标、输入、输出、`canContinue`、暂停及既有未决项。普通检查仍可能报告未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。该路径限当轮及返回的审阅范围。
+
+从开发候选 r191 起，如果当前普通输入已经保存到检查点，读取起点仍在较早轮次，根聊天可以显式查询 `includeNativeInputs: true`。核对会话、工作区以及当前轮次和模型后，助手能沿原起点流式复核输入，并用 `read_task_input` 的 `sourcePart` 重读已审附件。记录与收据保持匹配时，`bind` 可继续保存原合同。MCP 摘要超过 128 KiB 时，原样使用返回的 `detailRead.request`；该只读请求绑定运行时版本、检查点摘要和原件游标，完整详情的返回上限为 8 MiB。超时、超出读取范围或原件已变时，保留相应未决项。[跨轮核验记录](operations/PLAN-v3.3.md#r191-work)
 
 `read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`；必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。受支持的单个 inline PNG 可作为临时图像内容返回，受既有 8 MiB 输入字节预算约束；不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断，不产生回执写入或解除隔离。[读取 schema 与 guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs)。
 

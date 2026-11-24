@@ -667,6 +667,12 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     ? {epoch: last.epoch, promptSha256: last.promptSha256, inputIndex: entries.length - 1,
       mtimeMs: request.receiptMtimeMs} : null;
   const retained = retainedOriginCursor(input, request, state);
+  const checkpointCursor = recover ? checkpointOriginProof(input, request, state)?.cursor : null;
+  const execution = checkpointCursor && (['bind', 'status'].includes(request.op) ||
+    request.op === 'read-native-input' && request.sourcePart) &&
+    input.inputSource === 'native-input-event' && !input.nativeControlRecovery && !input.nativeInputReconciliation &&
+    last?.source === 'native-input-event' && last.epoch === input.epoch && last.turnId === input.turnId &&
+    last.promptSha256 === input.promptSha256 && basis.source.turnId !== input.turnId ? retryBinding(input, request) : null;
   const extension = retained ? null : checkpointExtension(input, request, state, basis, entries.slice(start));
   const next = advance && input.inputSource === 'native-input-event' &&
     !input.nativeControlRecovery && !input.nativeInputReconciliation ? capturedInputBasis(input) : null;
@@ -680,7 +686,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
         ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})})),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: retained ?? extension?.cursor ?? historical?.cursor, checkpointExtension: extension,
-    ...(recover ? {checkpointCursor: checkpointOriginProof(input, request, state)?.cursor} : {}),
+    ...(checkpointCursor ? {checkpointCursor} : {}),
+    ...(execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
     coverage: reviewedRecords(input), readPart, nextBasis});
 }
@@ -1227,7 +1234,8 @@ async function recoverLongInput(request, check, publishing) {
   const where = location(request.session_id, request.cwd);
   const paging = request.op === 'review-long-media-page';
   const reading = paging || request.op === 'read-native-input', reconciling = request.op === 'reconcile-native-input';
-  if (!where || !reading && !reconciling && request.op !== 'bind') fail('native-input-recovery-basis-required');
+  const inspecting = request.op === 'status';
+  if (!where || !reading && !reconciling && !inspecting && request.op !== 'bind') fail('native-input-recovery-basis-required');
   const {input, state: prior, inputHash, stateHash} = recoveryBasis(where);
   validateRecoveryIdentity(request, where, input, prior);
   if (!prior || !input || needsInput(input) || input.interrupted ||
@@ -1236,6 +1244,8 @@ async function recoverLongInput(request, check, publishing) {
       request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
     fail('native-input-recovery-basis-required');
   }
+  if (inspecting && (request.checkpointSha256 !== stateHash || !checkpointOriginProof(input, request, prior) ||
+      inputBasis(input).source.turnId === input.turnId)) fail('native-input-recovery-range-exceeded');
   // Reverify an existing contract. Only a separately reviewed disposition may
   // replace a result, remove an unknown effect, or lift a pause.
   if (request.op === 'bind' && (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
@@ -1255,13 +1265,21 @@ async function recoverLongInput(request, check, publishing) {
       verifyPrefix();
       if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
     };
+    if (inspecting) {
+      return recoveryBasis(where, basis => {
+        if (basis.stateHash !== stateHash || basis.inputHash !== inputHash) fail('recovery-source-changed');
+        recheck();
+        return projectInputEvidence(evidence);
+      });
+    }
     if (reading || request.op === 'bind' && evidence.enrichments.length) {
       if (reading && !paging) {
         const record = evidence.selectedPart?.record;
+        const covered = record && reviewedRecords(input)?.some(item => item.recordOffset === record.recordOffset &&
+          item.recordSha256 === record.recordSha256 && item.sourceRef === record.sourceRef &&
+          canonical(item.parts) === canonical(record.parts));
         if (!record?.supported || !record.captured || !record.parts.some(part => part.type === 'image') ||
-            !evidence.enrichments.includes(record) && !reviewedRecords(input)?.some(item =>
-              item.recordOffset === record.recordOffset && item.recordSha256 === record.recordSha256 &&
-              item.sourceRef === record.sourceRef && canonical(item.parts) === canonical(record.parts))) {
+            !covered && (inputBasis(input).source.turnId !== input.turnId || !evidence.enrichments.includes(record))) {
           fail('native-source-record-unavailable');
         }
       }
@@ -1989,6 +2007,21 @@ const HELP = {
   inputFailure: 'Loss latches outside the input lock and invalidates freshness in the caller workspace. Recover per session. Hold continuation if the failure mark cannot persist.',
   limits: 'Reference checks use observed file bytes and a stability recheck. External writers are not locked. Caller owns intent, source trust, authority and acceptance. Context observations read bounded source metadata without another model call.',
 };
+async function readBoundedNativeInputDetails(request) {
+  const deadline = performance.now() + 15000;
+  const check = () => { if (performance.now() >= deadline) fail('native-input-recovery-expired'); };
+  const manifest = readJson(path.join(__dirname, '..', '.codex-plugin', 'plugin.json'));
+  if (!request.evidenceCursor || !text(request.runtimeVersion) || request.runtimeVersion !== manifest.version) {
+    fail('native-input-detail-basis-changed');
+  }
+  const snapshot = operate({...request, nativeInputEvidence: false});
+  if (snapshot.epoch !== request.epoch || snapshot.revision !== request.expectedRevision ||
+      snapshot.checkpointSource?.sha256 !== request.checkpointSha256) fail('native-input-detail-basis-changed');
+  const nativeInputEvidence = await recoverLongInput(request, check);
+  check();
+  return {...snapshot, nativeInputEvidence};
+}
+
 function main(entryFile = __filename) {
   if (process.argv.includes('--help')) process.stdout.write(JSON.stringify(HELP) + '\n');
   else {
@@ -2032,7 +2065,7 @@ function main(entryFile = __filename) {
       try { input += decoder.decode(chunk, {stream: true}); }
       catch (_) { transportFailure('invalid-utf8-input'); process.stdin.destroy(); }
     });
-    process.stdin.on('end', () => {
+    process.stdin.on('end', async () => {
       inputEnded = true;
       if (transportFailed) return;
       try { input += decoder.decode(); }
@@ -2047,8 +2080,14 @@ function main(entryFile = __filename) {
         catch (_) { transportFailure('unbound-native-input'); return; }
       }
       try {
-        process.stdout.write(JSON.stringify(process.argv.includes('--context-signals') ? observeContext(request)
-          : process.argv.includes('--hook') ? hook(request, entryFile) : operate(request)) + '\n');
+        const details = hookIndex === -1 && !process.argv.includes('--context-signals') &&
+          request?.op === 'status' && request.nativeInputEvidence === true && Object.hasOwn(request, 'evidenceCursor');
+        const result = details ? await readBoundedNativeInputDetails(request)
+          : process.argv.includes('--context-signals') ? observeContext(request)
+            : hookIndex !== -1 ? hook(request, entryFile) : operate(request);
+        const output = JSON.stringify(result) + '\n';
+        if (details && Buffer.byteLength(output) > INPUT_RECEIPT_LIMIT) fail('bounded-native-input-detail-exceeded');
+        process.stdout.write(output);
       } catch (error) {
         process.stderr.write(`YIYUAN Accord task checkpoint unavailable: ${error.code || error.message}.\n`);
         const diagnostic = nativeInputDiagnostic(error);

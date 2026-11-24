@@ -794,6 +794,10 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         fallback = evidence['detailRead']
         self.assertEqual(fallback['request']['op'], 'status')
         self.assertTrue(fallback['request']['nativeInputEvidence'])
+        self.assertEqual(fallback['request']['session_id'], self.turn_metadata['session_id'])
+        self.assertEqual(fallback['request']['cwd'], str(self.work))
+        self.assertEqual(fallback['request']['currentHost']['turnId'], self.turn_metadata['turn_id'])
+        self.assertEqual(fallback['request']['currentHost']['model'], self.turn_metadata['model'])
         self.assertEqual(fallback['expected']['storage'], snapshot['storage'])
         self.assertEqual(snapshot['mode'], 'paused' if paused else 'unbound')
         if paused:
@@ -5180,6 +5184,147 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.append_rollout(transcript, {'type': 'response_item', 'payload': {**photo, 'id': 'new-image'}})
         self.submit_native_prompt('See attached', transcript, self.turn_metadata)
         self.assertEqual([r['itemId'] for r in self.input_evidence()['enrichments']], ['new-image'])
+
+    def test_long_bind_uses_current_ordinary_turn_with_reviewed_attachment(self):
+        self.check_long_ordinary_turn_with_reviewed_attachment()
+
+    def test_long_ordinary_turn_returns_a_readable_bounded_detail_locator(self):
+        self.check_long_ordinary_turn_with_reviewed_attachment(bounded=True)
+
+    def check_long_ordinary_turn_with_reviewed_attachment(self, *, bounded=False):
+        session, initial, contract = self.app_message_contract(unresolved=['Await confirmation'])
+        self.assertFalse(self.manage(action='pause', epoch=initial['epoch'], expectedRevision=1, reason='Wait')['isError'])
+        transcript = self.rollout_path()
+        photo = self.wrapped_png(self.png_fixture(), 'See attached', 'photo')
+        photo_offset = transcript.stat().st_size
+        self.append_rollout(transcript, {'type': 'response_item', 'payload': photo})
+        self.submit_native_prompt('See attached', transcript, self.turn_metadata)
+        pending = self.native_input_preview()
+        self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
+        padding = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+                                                                  'content': 'x' * (512 * 1024)}}).encode() + b'\n'
+        with transcript.open('ab') as stream:
+            for _ in range(62):
+                stream.write(padding)
+        old_turn = self.turn_metadata['turn_id']
+        self.append_unproved_composer('next-human-turn')
+        self.append_native_message(text='Continue editing the report.')
+        self.submit_native_prompt('Continue editing the report.', transcript, self.turn_metadata)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt['nativeInputBasis']['source']['turnId'], old_turn)
+        self.assertEqual(receipt['turnId'], 'next-human-turn')
+        self.assertFalse(self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=2, **contract)['isError'])
+        state = read_fixture_json(self.checkpoint_path())
+        self.assertEqual((state['epoch'], state['revision']), (receipt['epoch'], 3))
+        with transcript.open('ab') as stream:
+            for _ in range(5):
+                stream.write(padding)
+        self.assertGreater(transcript.stat().st_size, 32 * 1024 * 1024)
+
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+
+        def call(name, call_args, *, params=None, cancel=False):
+            ident = send('tools/call', {**(params or self.params), 'name': name,
+                                        'arguments': dict(cwd=str(self.work), **call_args)})
+            if cancel:
+                send('notifications/cancelled', {'requestId': ident}, notification=True)
+            frame = responses.get(timeout=20)
+            self.assertEqual(frame['id'], ident)
+            return frame['result']
+
+        def inspect_input(**options):
+            result = call('inspect_task_state', {'includeNativeInputs': True}, **options)
+            self.assertFalse(result['isError'], result)
+            return result['structuredContent']['checkpoint']['snapshot']
+
+        if bounded:
+            entry = self.configuration_control()
+            entry['timestamp'] = datetime.now(timezone.utc).isoformat()
+            with transcript.open('ab') as stream:
+                stream.write((json.dumps(entry).encode() + b'\n') * 600)
+        before = self.state_snapshot()
+        current = inspect_input()
+        evidence = current['nativeInputEvidence']
+        if bounded:
+            self.assertEqual((evidence['state'], evidence['details']), ('observed', 'omitted-bounded-result'))
+            self.assertEqual(evidence['counts'], {'records': 3, 'pendingInputs': 0, 'enrichments': 0, 'controls': 600})
+            locator = evidence['detailRead']
+            result = self.run_node_json([locator['helperPath']], locator['request'])
+            full = self.json_output(result)
+            self.assertEqual((full['epoch'], full['revision'], full['storage']),
+                             (current['epoch'], current['revision'], current['storage']))
+            details = full['nativeInputEvidence']
+            self.assertEqual(details['state'], 'observed', details)
+            self.assertTrue(details['latestNativeInputsComplete'])
+            self.assertFalse(details['sourceReleaseAllowed'])
+            self.assertEqual((len(details['records']), len(details['controls'])), (3, 600))
+            self.assertEqual(details['cursor'], locator['request']['evidenceCursor'])
+            self.assertTrue(details['sourceRef'].endswith(transcript.name))
+            stale = {**locator['request'], 'expectedRevision': current['revision'] + 1}
+            self.assertNotEqual(self.run_node_json([locator['helperPath']], stale).returncode, 0)
+            wrong_version = {**locator['request'], 'runtimeVersion': 'different-version'}
+            self.assertNotEqual(self.run_node_json([locator['helperPath']], wrong_version).returncode, 0)
+            wrong = {**locator['request'], 'evidenceCursor': {**details['cursor'], 'prefixSha256': '0' * 64}}
+            self.assertNotEqual(self.run_node_json([locator['helperPath']], wrong).returncode, 0)
+            self.assertEqual(self.state_snapshot(), before)
+            return
+        self.assertEqual((current['epoch'], current['revision'], current['mode']), (receipt['epoch'], 3, 'paused'))
+        self.assertEqual(evidence['state'], 'observed', evidence)
+        self.assertTrue(evidence['latestInputReconciled'])
+        self.assertTrue(evidence['latestNativeInputsComplete'])
+        self.assertFalse(evidence['sourceReleaseAllowed'])
+        self.assertEqual(evidence['currentTurnId'], 'next-human-turn')
+        image_record = next(row for row in evidence['records'] if row['itemId'] == 'photo')
+        self.assertEqual(len(image_record['parts']), 4)
+        selector = source_part(evidence, image_record, 2)
+        image_read = call('read_task_input', {'expectedReceiptEpoch': receipt['epoch'], 'sourcePart': selector})
+        self.assertFalse(image_read['isError'], image_read)
+        image, = [block for block in image_read['content'] if block['type'] == 'image']
+        self.assertEqual((image['mimeType'], base64.b64decode(image['data'])), ('image/png', self.png_fixture()))
+        stale_image = call('read_task_input', {'expectedReceiptEpoch': initial['epoch'], 'sourcePart': selector})
+        self.assertTrue(stale_image['isError'], stale_image)
+        cancelled = inspect_input(cancel=True)
+        self.assertEqual(cancelled['nativeInputEvidence']['reason'], 'native-input-recovery-cancelled')
+        self.assertEqual(self.state_snapshot(), before)
+        for field in ('model', 'turn_id'):
+            wrong = json.loads(json.dumps(self.params))
+            wrong['_meta']['x-codex-turn-metadata'][field] = 'different-' + field
+            held = inspect_input(params=wrong)['nativeInputEvidence']
+            self.assertEqual(held['state'], 'unknown', held)
+        self.assertEqual(self.state_snapshot(), before)
+
+        args = dict(action='bind', epoch=receipt['epoch'], expectedRevision=3, **contract)
+        stale = call('manage_task_state', {**args, 'epoch': initial['epoch']})
+        self.assertTrue(stale['isError'], stale)
+        paused = call('manage_task_state', {**args, 'resumeReason': 'Unsupported resume'})
+        self.assertTrue(paused['isError'], paused)
+        self.assertEqual(self.state_snapshot(), before)
+        with transcript.open('r+b') as stream:
+            stream.seek(photo_offset)
+            row = stream.readline()
+            altered = photo_offset + row.index(base64.b64encode(self.png_fixture())) + 24
+            stream.seek(altered)
+            byte = stream.read(1)
+            stream.seek(altered)
+            stream.write(b'B' if byte == b'A' else b'A')
+        changed = inspect_input()['nativeInputEvidence']
+        self.assertEqual((changed['state'], changed['reason']), ('unknown', 'native-input-evidence-changed'))
+        self.assertTrue(call('read_task_input', {'expectedReceiptEpoch': receipt['epoch'], 'sourcePart': selector})['isError'])
+        self.assertTrue(call('manage_task_state', args)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        with transcript.open('r+b') as stream:
+            stream.seek(altered)
+            stream.write(byte)
+
+        result = call('manage_task_state', args)
+        self.assertFalse(result['isError'], result)
+        saved = self.stored_status(session)
+        self.assertEqual((saved['epoch'], saved['revision'], saved['mode']), (receipt['epoch'], 4, 'paused'))
+        self.assertEqual(saved['checkpoint']['outputs'], contract['outputs'])
+        self.assertEqual(saved['checkpoint']['unresolved'], contract['unresolved'])
+        self.assertEqual(self.read_receipt(), receipt)
+        self.assertEqual(inspect_input()['nativeInputEvidence']['state'], 'observed')
+
 
     def test_native_png_source_selector_and_malformed_media_never_fetch_paths_or_urls(self):
         for kind in ('remote', 'invalid-base64', 'wrong-signature', 'over-budget', 'extra-human-text'):

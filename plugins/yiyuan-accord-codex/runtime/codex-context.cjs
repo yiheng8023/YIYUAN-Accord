@@ -1191,7 +1191,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       new Set(resumes.map(item => item.turnId)).size !== resumes.length) return empty('native-input-evidence-changed');
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
-  const extension = scan.checkpointExtension;
+  const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding;
   const sameTurnFrom = stream || extension ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
@@ -1216,8 +1216,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (event === 'task_started') taskStart = line;
     const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
-        (line.type === 'turn_context' && (payload?.turn_id !== binding.turnId || payload?.model !== binding.model) ||
-         event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== binding.turnId ||
+        (line.type === 'turn_context' && (payload?.turn_id !== suffix.turnId || payload?.model !== suffix.model) ||
+         event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== suffix.turnId ||
          extension && (event === 'task_started' || event === 'task_complete'))) {
       return empty('native-input-current-turn-conflict');
     }
@@ -1479,7 +1479,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       ? 'structured-text-png-records' : 'text-records'};
 }
 
-// Explicit same-turn recovery of an existing binding. Keep one checked descriptor through publication.
+// Recover the current bound execution. Keep one checked descriptor through readback or publication.
 async function verifyLongInput(source, publish) {
   const {size, tailOffset, binding, scan, identity, headHash, sourceRef, transcriptPath, sourceUnchanged} = source;
   const fd = fs.openSync(transcriptPath, 'r');
@@ -1543,7 +1543,7 @@ async function verifyLongInput(source, publish) {
       const extra = readSlice(fd, size, growth);
       for (let start = 0; start < growth;) {
         const newline = extra.indexOf(10, start);
-        if (newline < 0 || !retryNonControlAppend({bytes: extra.subarray(start, newline)}, binding, 'token_usage_record')) {
+        if (newline < 0 || !retryNonControlAppend({bytes: extra.subarray(start, newline)}, scan.recoveryExecution ?? binding, 'token_usage_record')) {
           throw new Error('native-input-evidence-changed');
         }
         start = newline + 1;
@@ -1891,9 +1891,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       }
     }
     if (retained) {
+      // Keep the retained origin for bytes and attachments. Only an already
+      // bound checkpoint can supply a different current execution for its tail.
+      const execution = inputScan?.recoveryExecution ?? binding;
       longRecovery = inputScan?.recover && size - retained.anchorOffset > MAX_RETAINED_BYTES &&
-        size - retained.anchorOffset <= MAX_LONG_BYTES && inputScan.expectedTurnId === binding.turnId &&
-        currentHost(binding, {currentHost: inputScan.host}).host;
+        size - retained.anchorOffset <= MAX_LONG_BYTES && inputScan.expectedTurnId === execution.turnId &&
+        currentHost(execution, {currentHost: inputScan.host}).host;
       if (!longRecovery && size - retained.anchorOffset > MAX_RETAINED_BYTES) {
         if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
           return empty('native-input-recovery-range-exceeded');

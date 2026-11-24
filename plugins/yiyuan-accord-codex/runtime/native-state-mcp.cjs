@@ -190,7 +190,7 @@ function nativeCallSource(params) {
     hostVersion: text(native.codex_version, 100) ? native.codex_version : null};
 }
 
-function inspectNativeState(params, serverVersion = null) {
+function inspectNativeState(params, serverVersion = null, recover = null) {
   if (!record(params) || params.name !== TOOL.name || !record(params.arguments)
       || Object.keys(params.arguments).some(key => !['cwd', 'includeContext', 'includeNativeInputs', 'contextMaxAgeMs', 'contextAssessment'].includes(key))
       || !own(params.arguments, 'cwd')
@@ -271,6 +271,23 @@ function inspectNativeState(params, serverVersion = null) {
       }
     }
   }
+  const snapshot = checkpoint.snapshot;
+  if (recover && currentHost && params.arguments.includeNativeInputs === true && snapshot?.currentInputReconciled &&
+      snapshot.checkpointSource && snapshot.nativeInputEvidence?.reason === 'native-input-recovery-range-exceeded') {
+    // Explicit root-only readback can reuse the existing bounded recovery scan.
+    return recover({op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd, currentHost,
+      nativeTurnId: source.turnId, epoch: snapshot.epoch, expectedRevision: snapshot.revision,
+      checkpointSha256: snapshot.checkpointSource.sha256}).then(evidence => {
+      snapshot.nativeInputEvidence = evidence;
+      return projectNativeInspection(value, currentHost, true);
+    }, error => {
+      snapshot.nativeInputEvidence = {state: 'unknown', reason: inspectionReason(error), sourceReleaseAllowed: false};
+      return projectNativeInspection(value, currentHost);
+    });
+  }
+  return projectNativeInspection(value, currentHost);
+}
+function projectNativeInspection(value, currentHost, recovered = false) {
   if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) {
     const snapshot = value.checkpoint.snapshot;
     const saved = snapshot?.checkpoint;
@@ -297,6 +314,7 @@ function inspectNativeState(params, serverVersion = null) {
     }
     const evidence = snapshot?.nativeInputEvidence;
     if (evidence && Array.isArray(evidence.records)) {
+      const {source, workspace} = value;
       // Keep the observation and all recovery gates; missing detail is not an
       // empty input set. The existing helper can read the complete evidence.
       const {records, pendingInputs, enrichments, controls, cursor, ...summary} = evidence;
@@ -306,7 +324,10 @@ function inspectNativeState(params, serverVersion = null) {
           enrichments: enrichments?.length ?? 0, ...(controls?.length ? {controls: controls.length} : {})},
         detailRead: {helperPath: path.join(__dirname, 'task-checkpoint.cjs'),
           request: {op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd,
-            nativeInputEvidence: true, ...(currentHost ? {currentHost} : {})},
+            nativeInputEvidence: true, ...(currentHost ? {currentHost} : {}),
+            ...(recovered ? {epoch: snapshot.epoch, expectedRevision: snapshot.revision,
+              nativeTurnId: source.turnId, checkpointSha256: locator.sha256,
+              evidenceCursor: cursor, runtimeVersion: value.runtime.serverVersion} : {})},
           expected: {epoch: snapshot.epoch, revision: snapshot.revision, storage: snapshot.storage},
           rule: 'Use an available compatible helper with the same storage selection and host environment. '
             + 'This status request is read-only; inspect its complete evidence and source parts before reconciliation. '
@@ -631,7 +652,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         result(id, {isError: inspected.isError, structuredContent: inspected.value,
           content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
       const recover = (request, publishing) => ownRecovery(id, request, publishing);
-      const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version)
+      const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version, recover)
         : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params, recover) : manageTaskState(request.params, recover);
       const respond = inspected => {
         execution.observe(request.params);
