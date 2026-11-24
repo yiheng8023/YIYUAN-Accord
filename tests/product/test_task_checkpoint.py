@@ -4477,7 +4477,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 directory_at = context_at + timedelta(milliseconds=4)
                 delta = {**self.approved_prefix_directory(), 'timestamp': directory_at.isoformat()}
                 prompt = 'Review the updated source in this same turn.'
-                self._resume_control_append_rows([delta, {
+                self.append_timed_rows([delta, {
                     'timestamp': ((directory_at + timedelta(milliseconds=offset)).isoformat()
                         if offset is not None else None),
                     'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
@@ -4507,7 +4507,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
             nextAction='Wait for the user', canContinue=False)['isError'])
         self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1,
             reason='User pause')['isError'])
-        transcript = self._resume_control_append_rows([self.approved_prefix_directory()])
+        transcript = self.append_timed_rows([self.approved_prefix_directory()])
         raw = transcript.read_bytes().splitlines()[-1]
         before = self.files()
         preview = self.native_input_preview()
@@ -4532,7 +4532,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
 
         meta = self.turn_metadata
         prompt = 'Keep the pause while reviewing the source.'
-        self._resume_control_append_rows([{'type': 'response_item', 'payload': {
+        self.append_timed_rows([{'type': 'response_item', 'payload': {
             'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': prompt}]}}])
         self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt,
             'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
@@ -4548,7 +4548,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         prompt = 'Review the same task in a new turn.'
         message = {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
             'content': [{'type': 'input_text', 'text': prompt}]}}
-        self._resume_control_append_rows([
+        self.append_timed_rows([
             {'type': 'event_msg', 'payload': {'type': 'task_complete',
                 'turn_id': old_turn, 'root_turn_id': old_turn, 'error': None}},
             {'type': 'turn_context', 'payload': {'turn_id': 'missed', 'model': meta['model'], 'cwd': str(self.work)}},
@@ -4573,7 +4573,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         _, initial, contract = self.app_message_contract()
         receipt = self.receipt_path()
         original_input = receipt.read_bytes()
-        self._resume_control_append_rows([self.approved_prefix_directory()])
+        self.append_timed_rows([self.approved_prefix_directory()])
         self.automatic_capacity_retry()
         self.append_context_usage(4500)
         preview = self.native_input_preview()
@@ -4591,7 +4591,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         current = self.goal_preview()
         self.assertEqual((current['mode'], current['revision']), ('paused', 2))
         self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
-        self._resume_control_append_rows([self.approved_prefix_directory()])
+        self.append_timed_rows([self.approved_prefix_directory()])
         current = self.goal_preview()
         evidence = current['nativeInputEvidence']
         self.assertEqual((evidence['state'], evidence['reason']),
@@ -4612,7 +4612,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
             with self.subTest(state=state):
                 self.setUp()
                 self.native_context()
-                self._resume_control_append_rows([{'ordinal': 42, 'type': 'world_state',
+                self.append_timed_rows([{'ordinal': 42, 'type': 'world_state',
                     'payload': {'full': False, 'state': state}}])
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((evidence['state'], evidence['reason']),
@@ -4626,7 +4626,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
             with self.subTest(alter=alter):
                 self.setUp()
                 self.native_context()
-                self._resume_control_append_rows([{'ordinal': 42, 'type': 'world_state',
+                self.append_timed_rows([{'ordinal': 42, 'type': 'world_state',
                     'payload': {'full': False, 'state': {'permissions': prefixes}}, **alter}])
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((evidence['state'], evidence['reason']),
@@ -4642,7 +4642,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         transcript.write_text(base, encoding='utf-8')
         delta = self.approved_prefix_directory()
         delta['timestamp'] = (context_at + timedelta(milliseconds=1)).isoformat()
-        self._resume_control_append_rows([delta])
+        self.append_timed_rows([delta])
         evidence = self.native_input_preview()['nativeInputEvidence']
         self.assertEqual((evidence['state'], evidence['reason']),
             ('unknown', 'native-input-control-unrecognized'))
@@ -4650,7 +4650,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         transcript.write_text(base, encoding='utf-8')
         delta['timestamp'] = (context_at + timedelta(milliseconds=3)).isoformat()
         turn = rows[1]['payload']['turn_id']
-        self._resume_control_append_rows([delta, {
+        self.append_timed_rows([delta, {
             'type': 'event_msg', 'timestamp': rows[2]['timestamp'], 'payload': {
                 'type': 'task_complete', 'turn_id': turn, 'root_turn_id': turn, 'error': None}}])
         evidence = self.native_input_preview()['nativeInputEvidence']
@@ -4670,7 +4670,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 if position != 'completed':
                     boundary.append({'type': 'event_msg', 'payload': {'type': 'task_started',
                         'turn_id': 'next-turn', 'root_turn_id': 'next-turn'}})
-                self._resume_control_append_rows([*boundary, self.approved_prefix_directory()])
+                self.append_timed_rows([*boundary, self.approved_prefix_directory()])
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((evidence['state'], evidence['reason']),
                     ('unknown', 'native-input-control-unrecognized'))
@@ -4678,7 +4678,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         self.setUp()
         self.native_context()
         meta = self.turn_metadata
-        self._resume_control_append_rows([
+        self.append_timed_rows([
             {'type': 'turn_context', 'payload': {'turn_id': 'unproved-turn', 'model': meta['model'],
                 'cwd': str(self.work)}},
             {'ordinal': 42, 'type': 'world_state', 'payload': {'full': False, 'state': {'permissions': prefixes}}},
@@ -4723,7 +4723,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         meta['turn_id'] = turn
         prompt = 'Keep the task paused while reviewing.'
         row = self.empty_selection_record()
-        transcript = self._resume_control_append_rows([
+        transcript = self.append_timed_rows([
             {'type': 'event_msg', 'payload': {'type': 'task_complete',
                 'turn_id': old_turn, 'root_turn_id': old_turn, 'error': None}},
             {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}},
@@ -4814,7 +4814,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
 
         transcript.write_bytes(prefix + suffix)
         turn = self.turn_metadata['turn_id']
-        self._resume_control_append_rows([
+        self.append_timed_rows([
             {'type': 'event_msg', 'payload': {'type': 'task_complete',
                 'turn_id': turn, 'root_turn_id': turn, 'error': None}},
             self.empty_selection_record(),
@@ -4853,7 +4853,7 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                     {'type': 'response_item', 'payload': self.wrapped_png(png)}]
                 env = self.environment_context_payload(self.turn_metadata['turn_id'])
                 rows.insert(position - 1, {'type': 'response_item', 'payload': env})
-                self._resume_control_append_rows(rows)
+                self.append_timed_rows(rows)
                 self.submit_native_prompt('Continue this work.', transcript, self.turn_metadata)
                 receipt = self.receipt_path(); old = json.loads(receipt.read_bytes())
                 cur = self.native_input_preview(); ev = cur['nativeInputEvidence']

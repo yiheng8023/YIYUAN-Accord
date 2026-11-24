@@ -574,7 +574,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         self.assertFalse(self.manage(action='bind', epoch=first['epoch'], expectedRevision=0, **contract)['isError'])
         (self.work / 'report.txt').write_text('verified original result', encoding='utf-8')
         control = self.sequenced_control()
-        self._resume_control_append_rows([control])
+        self.append_timed_rows([control])
         retired = self.manage(action='retire', epoch=first['epoch'], expectedRevision=1)
         self.assertFalse(retired['isError'], retired)
         self.assertFalse(any(self.state.glob('*.state.json')))
@@ -583,7 +583,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         old_turn = meta['turn_id']
         meta['turn_id'] = 'new-human-turn'
         prompt = 'Inspect a different result; keep the previous report.'
-        transcript = self._resume_control_append_rows([
+        transcript = self.append_timed_rows([
             {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': old_turn,
                                             'root_turn_id': old_turn, 'error': None}},
             {'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'],
