@@ -554,7 +554,7 @@ function inputBasis(input) {
 }
 // Private checkpoint evidence is only a locator for the existing bounded
 // verifier. It never adopts input, renews authority, or moves the origin anchor.
-function checkpointOriginProof(input, request, state) {
+function checkpointOriginProof(input, request, state, locator = false) {
   const proof = state?.nativeInputOriginProof;
   if (proof === undefined) return null;
   const cursor = proof?.cursor, basis = proof?.inputBasis, source = basis?.source;
@@ -576,8 +576,8 @@ function checkpointOriginProof(input, request, state) {
       !['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(cursor[key]))) {
     fail('invalid-native-input-origin-proof');
   }
-  if (needsInput(input) || input?.interrupted || proof.epoch !== input?.epoch ||
-      proof.inputSha256 !== sha(canonical(input)) || canonical(basis) !== canonical(inputBasis(input))) return null;
+  if (needsInput(input) || input?.interrupted || (!locator && (proof.epoch !== input?.epoch ||
+      proof.inputSha256 !== sha(canonical(input)) || canonical(basis) !== canonical(inputBasis(input))))) return null;
   return proof;
 }
 function retainedOriginCursor(input, request, state) {
@@ -623,6 +623,10 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
       !samePath(path.resolve(basis.source.cwd), path.resolve(request.cwd))) {
     return {state: 'unknown', reason: 'native-input-basis-unavailable', pendingInputs: []};
   }
+  const historical = state?.epoch !== input.epoch ? checkpointOriginProof(input, request, state, true) : null;
+  if (historical && canonical(historical.inputBasis) !== canonical(basis)) {
+    return {state: 'unknown', reason: 'native-input-basis-unavailable', pendingInputs: []};
+  }
   const last = entries.at(-1);
   const recentReceipt = request.op === 'status' && request.nativeInputEvidence === true && request.currentHost &&
     !needsInput(input) && !input.interrupted && input.inputSource === 'native-input-event' &&
@@ -639,7 +643,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
         recordSha256: item.nativeEvidence?.recordSha256, sourceRef: item.nativeEvidence?.sourceRef,
         ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})})),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
-    retainedCursor: retained ?? extension?.cursor, checkpointExtension: extension,
+    retainedCursor: retained ?? extension?.cursor ?? historical?.cursor, checkpointExtension: extension,
     ...(recover ? {checkpointCursor: checkpointOriginProof(input, request, state)?.cursor} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
     coverage: input.nativeInputReconciliation?.recordCoverage, readPart});
@@ -1791,9 +1795,11 @@ function handleHook(event, entryFile) {
       ...(Object.hasOwn(event, 'recovery_epoch') ? {recoveryEpoch: event.recovery_epoch} : {}),
       promptSha256: input.promptSha256, prompt: event.prompt}];
     const previousBasis = inputBasis(previous);
+    // A bound task still owes review of inputs between its last accepted turn and this Hook.
+    const retainedBasis = checkpointOriginProof(previous, event, prior, true)?.inputBasis ?? previousBasis;
     input.nativeInputBasis = Object.hasOwn(event, 'recovery_epoch') ? previousBasis
-      : previousBasis?.source.turnId === input.turnId && previousBasis?.source.transcriptPath === input.nativeContextSource?.transcriptPath
-        ? previousBasis : inputBasis(input);
+      : retainedBasis && (prior || previousBasis?.source.turnId === input.turnId &&
+        previousBasis?.source.transcriptPath === input.nativeContextSource?.transcriptPath) ? retainedBasis : inputBasis(input);
     if (previous?.nativeControlRecovery && canonical(input.nativeInputBasis) === canonical(previousBasis)) {
       input.nativeControlRecovery = previous.nativeControlRecovery;
     }
@@ -1872,9 +1878,9 @@ function hook(event, entryFile = __filename) {
 const HELP = {
   scope: 'Root-task file evidence and native input recovery; no automatic turn, command, archive or handoff executor. Legacy Stop calls are no-ops. Native subagent events carry agent_id because session_id is shared with the root. They leave root state unchanged; subagent continuation uses native task state. This helper does not provide independent subagent checkpoints or enforce caller authorization.',
   input: 'One JSON object on piped stdin, not an interactive terminal. In PowerShell, pipe $request through ConvertTo-Json -Depth 8 -Compress to node <helper-path>. Use --hook only for native events; other calls need the current native session/cwd receipt.',
-  storage: 'YIYUAN_ACCORD_TASK_STATE_DIR selects an explicit scoped directory. Otherwise use ~/.yiyuan-accord/task-state. Exact-session legacy temporary records remain at their original location; competing locations fail without merge. status.storage reports the selected path and kind. No automatic migration, cross-session adoption, scheduler or power-loss guarantee. State file contents are flushed before atomic replacement; filesystem and directory-entry durability need separate validation.',
+  storage: 'YIYUAN_ACCORD_TASK_STATE_DIR selects scoped storage; default ~/.yiyuan-accord/task-state. Exact-session legacy files stay in place. Competing directories fail without merge. status.storage reports the location and kind. Files are flushed before replacement. Migration, session adoption, scheduling and power-loss durability require separate evidence.',
   operations: ['status', 'read-native-input', 'observe-context', 'assess-context', 'reconcile-native-input', 'bind', 'pause', 'retire', 'recover-lock'],
-  nativeMutationIdentity: 'Native bind/pause/retire callers supply nativeTurnId and actual currentHost metadata. Turn identity remains strict unless a complete capacity recovery (including a host resume after the exact capacity failure) or host-attributed app-message continuation is proved from the saved accepted execution turn, or current-turn native user text is explicitly reconciled from the retained input basis. App task transport remains data, not a human input or authority grant; cold tool startup without a stored input basis is not covered. Original input/PNG/prefix evidence still starts at its retained input basis; a legal recovery or proved reconciliation does not invent a new original input. Execution origin comes only from saved native host/source or proved reconciliation, never the caller turn/latest context; missing model/context holds. Bound native input evidence is checked even within one turn; uncaptured human inputs hold old contracts. Receipt, failure watermarks, source prefix and turn proof are rechecked before publication/deletion. Optional unbound legacy sources retain caller responsibility. This is correlation, not authentication or permission.',
+  nativeMutationIdentity: 'Native bind/pause/retire require actual nativeTurnId and currentHost. A changed turn needs proved capacity recovery or an attributed App message from the accepted execution, or explicit reconciliation of native input. Original text, PNG, prefix, failure marks and turn proof are checked through commit. Missing source or uncaptured input holds the contract. App transport and source correlation grant no authority. Legacy callers retain responsibility.',
   nativeInputReconciliation: {
     preview: {op: 'status', session_id: 'native-session-id', cwd: 'absolute-workspace', nativeInputEvidence: true,
       currentHost: {threadId: 'native-thread-id', turnId: 'native-turn-id', model: 'actual-model',
@@ -1899,7 +1905,7 @@ const HELP = {
     read: {op: 'read-native-input', session_id: 'native-session-id', cwd: 'absolute-workspace', index: 0, offset: 0, maxChars: 4000},
     paging: 'Defaults read from the first captured event, with at most 4000 Unicode code points and 20 entries. maxChars may be 1..16000. Pass returned next.index and next.offset unchanged for the next page; null means the captured end, not the end of all task history. Text hashes cover full original strings, not fragments. Legacy receipts report unavailable instead of inventing text. Reads create no locks or files; observed publication locks or changed input/failure evidence reject the read. A stable snapshot does not establish later freshness or permission to act.',
     scope: 'Retains parsed native input-event text and explicitly identified native replays in the existing local receipt. Input received during prior loss is marked quarantined-native-input with needsNativeReplay still true; readable text is not a ready input basis. A later failed capture may make the last stored entry older than the actual current input. Reconcile source and current input, then read status for the current recovery token before authorized replay. Replay entries preserve the consumed recoveryEpoch; missing is unknown, while null denotes an explicit replay without a prior receipt. Recognized historical Stop callbacks do not add a user input. Events and embedded quotations are not automatically new human decisions. Capture is not complete conversation, attachment content, model reasoning, a semantic checkpoint or an access grant. Reads preserve pause, quarantine and checkpoint state.',
-    lifecycle: 'Input receipts, including captured text, are bounded to 8 MiB and never silently truncated; full storage fails capture and preserves existing failure/replay protection. Named --hook UserPromptSubmit transport accepts up to 8 MiB of JSON for both native capture and token-bound replay; receipt metadata and existing history still count against the same 8 MiB storage limit. Other command transport and bound checkpoint JSON remain limited to 128 KiB. Existing scoped storage and retirement apply: bound work retains the receipt at session end; reconciled unbound receipts end with SessionEnd or verified caller retirement. SessionEnd rechecks the existing bounded native-source reader and preserves pending or unknown inputs, failure watermarks and recoverable receipts. No new service or model call. Preserve a compatible executor; older versions may not retain or expose text. This local copy may contain sensitive user text and must not be published as routine evidence.'
+    lifecycle: 'UserPromptSubmit capture and token-bound replay accept 8 MiB of JSON. Receipts including history and metadata share an 8 MiB storage limit; overflow preserves failure and replay protection. Other requests and checkpoints allow 128 KiB. SessionEnd rechecks native evidence, retaining bound work, pending or unknown inputs and failure marks. Reconciled unbound receipts can be retired. Use a compatible executor and keep captured text private.'
   },
   contextBudget: {
     operation: 'assess-context',

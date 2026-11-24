@@ -499,6 +499,7 @@ function directoryDelta(line) {
     if (section === 'tools') return value === null || object(value) &&
       Object.values(value).every(item => item === null || typeof item === 'string');
     if (section === 'environments') return Object.keys(state).length > 1 && object(value);
+    if (section === 'host_skills' && fields(value, {body: item => typeof item === 'string'})) return true;
     return ['skills', 'cloud_skills', 'host_skills'].includes(section) && catalog(value);
   });
 }
@@ -1323,7 +1324,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       if (sourceMatch) matchedSources.add(sourceIndex);
       else if (hookMatch) inputIndex++;
-      else if (expected && !hostContext) return empty('native-captured-input-prefix-mismatch');
+      else if (expected && !hostContext && (!expected.turnId || expected.turnId === turn)) {
+        return empty('native-captured-input-prefix-mismatch');
+      }
       const rawJson = stateGoal ? row.bytes.toString('utf8') : null;
       const content = stateGoal ? {supported: true, prompt: rawJson, parts: [{partIndex: 0, type: 'text',
         format: 'control-json', textChars: [...rawJson].length, sha256: digest}]} :

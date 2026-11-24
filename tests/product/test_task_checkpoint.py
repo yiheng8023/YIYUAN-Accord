@@ -4451,21 +4451,27 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         old_turn = meta['turn_id']
         meta['turn_id'] = 'ordinary-new-turn'
         prompt = 'Review the same task in a new turn.'
+        message = {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+            'content': [{'type': 'input_text', 'text': prompt}]}}
         self._resume_control_append_rows([
             {'type': 'event_msg', 'payload': {'type': 'task_complete',
                 'turn_id': old_turn, 'root_turn_id': old_turn, 'error': None}},
+            {'type': 'turn_context', 'payload': {'turn_id': 'missed', 'model': meta['model'], 'cwd': str(self.work)}},
+            message,
             {'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'], 'model': meta['model'],
                 'cwd': str(self.work)}},
+            message,
         ])
-        self.append_native_message(text=prompt)
         self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt,
             'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
             session=meta['session_id'], hook='UserPromptSubmit')
         new_turn = self.native_input_preview()
         evidence = new_turn['nativeInputEvidence']
-        self.assertTrue(evidence['latestNativeInputsComplete'], evidence)
+        self.assertFalse(evidence['latestNativeInputsComplete'], evidence)
         self.assertEqual(evidence['currentTurnId'], meta['turn_id'])
-        self.assertEqual(evidence['controls'], [])
+        self.assertEqual(evidence['controls'], [control])
+        missed, = evidence['pendingInputs']
+        self.assertEqual(missed['turnId'], 'missed')
         self.assertEqual((new_turn['revision'], new_turn['mode']), (2, 'paused'))
 
     def test_approved_prefix_directory_preserves_capacity_and_goal_association(self):
@@ -4643,7 +4649,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         pending, = evidence['pendingInputs']
         self.assertEqual((pending['itemId'], pending['recordSha256']), ('host-selection', hashlib.sha256(raw).hexdigest()))
         human = [r['promptSha256'] for r in evidence['records'] if r['captured']]
-        self.assertEqual(human, [original_input['promptSha256']])
+        self.assertEqual(human, [row['promptSha256'] for row in original_input['nativeInputs']])
         read = self.read_input(expectedReceiptEpoch=epoch, sourcePart={'evidenceCursor': evidence['cursor'],
             'recordOffset': pending['recordOffset'], 'recordSha256': pending['recordSha256'], 'partIndex': 0})
         self.assertFalse(read['isError'], read)
@@ -4746,12 +4752,14 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                     reason='Explicit user pause')['isError'])
                 state = self.checkpoint_path(); bound = state.read_bytes()
                 self.turn_metadata['turn_id'] = 'environment-turn'
-                png = self.png_fixture(); transcript = self.replace_anchor_png(png)
-                rows = self.read_rollout(transcript)
+                png = self.png_fixture(); transcript = self.rollout_path()
+                rows = [{'type': 'turn_context', 'payload': {'turn_id': 'environment-turn',
+                    'model': self.turn_metadata['model'], 'cwd': str(self.work)}},
+                    {'type': 'response_item', 'payload': self.wrapped_png(png)}]
                 env = self.environment_context_payload(self.turn_metadata['turn_id'])
-                rows.insert(position, {'type': 'response_item', 'payload': env})
-                text = ''.join(json.dumps(x)+'\n' for x in rows)
-                transcript.write_text(text, encoding='utf-8')
+                rows.insert(position - 1, {'type': 'response_item', 'payload': env})
+                self._resume_control_append_rows(rows)
+                self.submit_native_prompt('Continue this work.', transcript, self.turn_metadata)
                 receipt = self.receipt_path(); old = json.loads(receipt.read_bytes())
                 cur = self.native_input_preview(); ev = cur['nativeInputEvidence']
                 self.assertEqual(ev['state'], 'observed', ev)
