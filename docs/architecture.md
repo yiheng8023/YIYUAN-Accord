@@ -872,6 +872,8 @@ authorized host entry to act and verify its effects.
 | Acceptance, package and publication | Evidence scoped to the evaluated subject, package identity and verified publication records | What does this result support for this candidate and its operating conditions? |
 
 Use the existing stable identifiers to derive relationships during import.
+A node can stand alone and stay addressable by its identifier and source.
+Create a typed edge when an owning source supports the relationship.
 Keep each fact and edge attributable to an owning source, its location,
 revision or effective time, and its applicable scope. Keep the graph as a
 rebuildable projection of authorized data. When prose leaves a relationship
