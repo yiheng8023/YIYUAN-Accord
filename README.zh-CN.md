@@ -78,7 +78,9 @@ flowchart TD
     Q -. 收到决定 .-> A
 ```
 
-你把目标交给正在使用的助手。它可以直接用宿主工具，第三方 Skill 和管理工具都是可选的。你只需说目标。遇到通常要点名的工作流，助手可以替你选用。3.3.19 按作者提供的原文和调用策略准备显式调用，助手还需要通过支持的入口送达全文，并核实其中的方法用在了成品上。安装扩展或需要新授权时由你决定。需求变化或工作中断后，助手还要核对哪些要求和成果依然有效。[3.3.19 的调用条件](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+你只需把目标告诉助手。它可以直接用宿主工具，第三方 Skill 和管理工具都是可选的。有些已启用的 Skill，宿主本来就能根据任务自动选用。
+
+遇到通常需要点名的 Skill，如果你已把选择交给助手，Accord 3.3.19 可以按作者原文和策略为它准备显式调用。助手还要通过支持这种调用的入口送达全文，并核实其中的方法用在了成品上。安装扩展或需要新授权时由你决定。需求变化或工作中断后，助手还要核对哪些要求和成果依然有效。[3.3.19 的调用条件](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 
 ## 它要解决什么问题
 

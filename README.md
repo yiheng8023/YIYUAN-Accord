@@ -78,7 +78,9 @@ flowchart TD
     Q -. Decision received .-> A
 ```
 
-Give your goal to the assistant you already use. It can work with the host's tools alone. Third-party Skills and their managers are optional. You can describe the goal and let the assistant select an enabled workflow, including one that usually has to be named. Version 3.3.19 prepares an explicit invocation using the author’s original instructions and policy. The assistant still needs a supported way to deliver those instructions and verify how the method contributed to the result. You decide on installations and new permissions. After a change or interruption, the assistant checks which requirements and results still apply. [Workflow invocation in 3.3.19](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+Tell the assistant what you want to achieve. It can use the host's tools alone. Third-party Skills and their managers are optional. The host can already select some enabled Skills automatically when they fit the task.
+
+For a Skill that usually needs to be named, you can delegate that choice to the assistant. Accord 3.3.19 can then prepare an explicit invocation using the author’s original instructions and policy. The assistant still needs to deliver those instructions through a supported entry point and verify how the method contributed to the result. You decide on installations and new permissions. After a change or interruption, the assistant checks which requirements and results still apply. [Workflow invocation in 3.3.19](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
 ## What problem it addresses
 
