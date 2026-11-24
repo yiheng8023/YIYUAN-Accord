@@ -1173,6 +1173,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const start = stream ? 0 : retryOrigin(rows, binding, scan.anchorHash);
   if (start < 0) return empty('native-input-origin-unavailable');
   const anchorOffset = stream ? tailOffset : rows[start].offset;
+  const reviewed = new Map((scan.coverage ?? []).filter(item => item.recordOffset >= anchorOffset && item.parts?.length > 1)
+    .map(item => [item.recordOffset, item]));
   let turn = binding.turnId, model = null, originModel = null, inputIndex = 0;
   const signals = [], fullOffsets = new Set(), pendingInputs = [], records = [], enrichments = [], controls = [];
   let contextAt = null, activeContextAt = null, hookAt = null, lastPrefixAt = null;
@@ -1368,11 +1370,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       records.push(record);
       if (userGoal || stateGoal) controls.push({...record, type: stateGoal ? event : 'user_goal_update'});
       if (record.captured) {
-        if (!record.supported || (content.parts.length > 1) && !scan.coverage?.some(item =>
-            item.recordOffset === row.offset && item.recordSha256 === digest && item.sourceRef === record.sourceRef &&
-            canonical(item.parts) === canonical(content.parts))) {
-          enrichments.push(record);
-        }
+        const prior = reviewed.get(row.offset);
+        if (prior && (prior.recordSha256 !== digest || prior.sourceRef !== record.sourceRef ||
+            canonical(prior.parts) !== canonical(content.parts))) return empty('native-input-evidence-changed');
+        if (!record.supported || content.parts.length > 1 && !prior) enrichments.push(record);
+        reviewed.delete(row.offset);
       } else {
         pendingInputs.push({...record,
           ...(record.supported ? {prompt: content.prompt, promptSha256: promptHash} : {})});
@@ -1456,6 +1458,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
   }
   if (scan.readPart && !selectedPart) return empty('native-source-record-unavailable');
+  if (reviewed.size) return empty('native-input-evidence-changed');
   const supported = records.every(record => record.supported);
   const complete = pendingInputs.length === 0 && enrichments.length === 0 && supported;
   const next = scan.nextBasis;

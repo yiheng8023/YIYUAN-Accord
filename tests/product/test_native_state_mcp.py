@@ -502,7 +502,7 @@ class StoredTaskStateFixture:
         return next(self.state.glob('*.input.json'))
 
     def read_receipt(self):
-        return json.loads(self.receipt_path().read_bytes())
+        return read_fixture_json(self.receipt_path())
 
     def checkpoint_path(self):
         return next(self.state.glob('*.state.json'))
@@ -574,7 +574,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assert_mcp_error(rejected, 'native-input-evidence-changed')
         self.assertEqual(self.stored_status(self.turn_metadata['thread_id'])['mode'], 'paused')
 
-    def _resume_control_append_rows(self, rows):
+    def append_timed_rows(self, rows):
         transcript = self.rollout_path()
         with transcript.open('a', encoding='utf-8') as stream:
             for row in rows:
@@ -599,7 +599,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         ]
         if alter:
             alter(rows)
-        transcript = self._resume_control_append_rows(rows)
+        transcript = self.append_timed_rows(rows)
         meta['turn_id'] = turn
         if replay:
             self.submit_native_prompt(
@@ -710,24 +710,24 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.append_context_usage(4500)
         return rows
 
-    def app_message_contract(self):
+    def app_message_contract(self, *, unresolved=None):
         self.native_context()
         (self.work / 'protected.txt').write_text('Keep the original source.', encoding='utf-8')
         session = self.turn_metadata['session_id']
         status = self.stored_status(session)
         contract = dict(result='Retain the original authorized outcome', inputs=['protected.txt'],
             outputs=[{'path': 'report.txt'}], nextAction='Continue bounded authorized work', canContinue=True)
+        if unresolved is not None:
+            contract['unresolved'] = unresolved
         bound = self.manage(action='bind', epoch=status['epoch'], expectedRevision=0, **contract)
         self.assertFalse(bound['isError'], bound)
         return session, status, contract
 
     def append_unproved_composer(self, turn):
         self.turn_metadata['turn_id'] = turn
-        transcript = self.rollout_path()
-        for row in (task_started(turn, turn, 'composer'),
-                    {'type': 'turn_context', 'payload': {'turn_id': turn, 'cwd': str(self.work),
-                                                         'model': self.turn_metadata['model']}}):
-            self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **row})
+        self.append_timed_rows([task_started(turn, turn, 'composer'),
+            {'type': 'turn_context', 'payload': {'turn_id': turn, 'cwd': str(self.work),
+                                                 'model': self.turn_metadata['model']}}])
 
     def automatic_capacity_retry(self, turn='retry-turn', trigger='capacity_retry_automatic'):
         meta = self.turn_metadata
@@ -741,11 +741,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             {'type': 'turn_context', 'payload': {'turn_id': turn,
                 'model': meta['model'], 'cwd': str(self.work)}},
         ]
-        transcript = self.rollout_path()
-        with transcript.open('a', encoding='utf-8') as stream:
-            for record in records:
-                stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(),
-                                         **record}) + '\n')
+        self.append_timed_rows(records)
         meta['turn_id'] = turn
         return records
 
@@ -1834,7 +1830,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             saved = self.read_receipt()
             self.assertEqual(saved['nativeInputReconciliation']['turnId'], 'synthetic-goal-turn')
             self.assertFalse(saved.get('interrupted', False))
-            self.assertEqual(self.goal_preview()['nativeInputEvidence']['pendingInputs'], [])
+            self.assertEqual(self.goal_evidence()['pendingInputs'], [])
         else:
             self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
             self.assertEqual(self.files(), before)
@@ -1930,6 +1926,9 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         s = self.native_input_preview()
         self.assertEqual(self.files(), before)
         return s
+
+    def goal_evidence(self):
+        return self.goal_preview()['nativeInputEvidence']
 
     def goal_reconcile(self, s):
         return self.reconcile_input(s['epoch'], s['revision'], s['nativeInputEvidence']['cursor'])
@@ -2103,7 +2102,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     'wrong-root': [context(new), human],
                     'ordered-start': [done(old), start, context(new), human]}[edge]
                 if edge == 'wrong-root': rows[0]['payload']['root_turn_id'] = 'foreign-turn'
-                case._resume_control_append_rows(rows); meta['turn_id'] = new
+                case.append_timed_rows(rows); meta['turn_id'] = new
                 pending = case.native_input_preview(); before = case.files()
                 result = case.reconcile_input(pending['epoch'], pending['revision'],
                     pending['nativeInputEvidence']['cursor'])
@@ -2123,7 +2122,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             if provenance:
                 payload['internal_chat_message_metadata_passthrough'] = {'turn_id': turn,
                     'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}
-            return case._resume_control_append_rows([
+            return case.append_timed_rows([
                 {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)}},
                 {'type': 'response_item', 'payload': payload}])
         for route in ('native', 'capacity', 'app', 'missing-provenance', 'unproved-intermediate'):
@@ -2164,7 +2163,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                      'before-human', 'late-human', 'failed', 'wrong-root', 'unproved', 'accepted-late', 'async-start', 'unknown-start', 'async-parent'):
             with self.subTest(mode=mode):
                 case = self._resume_control_fresh(); case.native_context()
-                receipt = next(case.state.glob('*.input.json')); original = json.loads(receipt.read_bytes())
+                receipt = next(case.state.glob('*.input.json')); original = read_fixture_json(receipt)
                 generation = 'acknowledged-chain-history'
                 marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
                 write_fixture_json(marker, {'schema': 1, 'generation': generation})
@@ -2176,7 +2175,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     outputs=[{'path': 'out.txt'}], nextAction='Review pending native input', canContinue=False)
                 self.assertFalse(case.manage(action='bind', epoch=initial['epoch'], expectedRevision=0, **contract)['isError'])
                 self.assertFalse(case.manage(action='pause', epoch=initial['epoch'], expectedRevision=1, reason='Keep pause')['isError'])
-                original = json.loads(receipt.read_bytes()); meta = case.params['_meta']['x-codex-turn-metadata']
+                original = read_fixture_json(receipt); meta = case.params['_meta']['x-codex-turn-metadata']
                 context = lambda turn: {'type': 'turn_context', 'payload': {
                     'turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)}}
                 def human(turn, identity=None):
@@ -2206,7 +2205,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 if mode == 'failed': rows[2]['payload']['error'] = {'codex_error_info': 'server_overloaded'}
                 if mode == 'wrong-root': rows[0]['payload']['root_turn_id'] = 'foreign'
                 if mode == 'unproved': rows.insert(3, context('unproved'))
-                case._resume_control_append_rows(rows); meta['turn_id'] = 'third' if mode == 'three' else 'second'
+                case.append_timed_rows(rows); meta['turn_id'] = 'third' if mode == 'three' else 'second'
                 pending = case.native_input_preview(); evidence = pending['nativeInputEvidence']; before = case.files()
                 self.assertEqual(evidence['state'], 'observed', evidence)
                 result = case.reconcile_input(pending['epoch'], pending['revision'], evidence['cursor'])
@@ -2214,7 +2213,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     self.assert_mcp_error(result, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before); continue
                 self.assertFalse(result['isError'], result)
-                saved = json.loads(receipt.read_bytes()); current = case.native_input_preview()
+                saved = read_fixture_json(receipt); current = case.native_input_preview()
                 self.assertEqual(saved['nativeInputs'][:len(original['nativeInputs'])], original['nativeInputs'])
                 self.assertEqual(saved['failures'], original['failures']); self.assertTrue(marker.exists())
                 self.assertEqual(current['mode'], 'paused')
@@ -2254,7 +2253,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 f = self._resume_control_fresh()
                 f._resume_control_resumed()
                 epoch = f.native_input_preview()['epoch']
-                f._resume_control_append_rows([{'type': 'event_msg', 'payload': {'type': event, 'turn_id': 'resume-turn', 'reason': 'interrupted'}}])
+                f.append_timed_rows([{'type': 'event_msg', 'payload': {'type': event, 'turn_id': 'resume-turn', 'reason': 'interrupted'}}])
                 before = f.files()
                 self.assertEqual(f.input_evidence()['state'], 'unknown')
                 self.assertTrue(f._resume_control_bind_contract(epoch)['isError'])
@@ -2327,7 +2326,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
     def test_input_loss_does_not_gain_historical_control_proof(self):
         def lost(f):
             receipt = next(f.state.glob('*.input.json'))
-            data = json.loads(receipt.read_bytes())
+            data = read_fixture_json(receipt)
             data['needsNativeReplay'] = True
             write_fixture_json(receipt, data)
         self._resume_control_resumed(before=lost)
@@ -3446,7 +3445,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     self.append_rollout(transcript, {'type': 'response_item', 'payload': {
                             'role': 'assistant', 'content': 'x'*(16*1024*1024+1024)}})
                 else:
-                    value = json.loads(receipt.read_bytes())
+                    value = read_fixture_json(receipt)
                     value[flag] = True
                     write_fixture_json(receipt, value)
                 self.automatic_capacity_retry()
@@ -3582,7 +3581,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assertFalse(self.manage(action='pause', epoch=first['epoch'], expectedRevision=1,
                                      reason='Preserve user pause')['isError'])
         receipt = self.receipt_path()
-        original = json.loads(receipt.read_bytes())
+        original = read_fixture_json(receipt)
         # Repeating the original text is still a distinct human input.
         self.append_native_message(text='Continue this work.', id='steering-item')
         preview = self.native_input_preview()
@@ -3606,7 +3605,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assertEqual((current['revision'], current['mode']), (2, 'paused'))
         self.assertFalse(current['storedInputEpochReconciled'])
         self.assertTrue(current['nativeInputEvidence']['latestInputReconciled'])
-        saved = json.loads(receipt.read_bytes())
+        saved = read_fixture_json(receipt)
         for key in ('hostObservation', 'nativeContextSource', 'failures'):
             self.assertEqual(saved.get(key), original.get(key))
         self.assertEqual(saved['nativeInputs'][:-1], original['nativeInputs'])
@@ -3748,12 +3747,12 @@ process.stdout.write(JSON.stringify({result,changed}));
                     'internal_chat_message_metadata_passthrough': {'turn_id': meta['turn_id'],
                         'content_item_kinds': ['additional_content.codex_apps_open_page']}}})
                 self.write_rollout(transcript, rows)
-                receipt = self.receipt_path(); original = json.loads(receipt.read_bytes())
+                receipt = self.receipt_path(); original = read_fixture_json(receipt)
                 preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
                 self.assertEqual(evidence['state'], 'observed', evidence)
                 self.assertEqual([item['itemId'] for item in evidence['pendingInputs']], ['initial-ambient'])
                 reconciled = self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
-                saved = json.loads(receipt.read_bytes())
+                saved = read_fixture_json(receipt)
                 self.assertEqual(saved['nativeInputs'][:1], original['nativeInputs'])
                 self.assertEqual(saved['promptSha256'], original['promptSha256'])
                 self.assertEqual(saved['inputSource'], 'native-input-event')
@@ -4770,7 +4769,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     self.write_rollout(transcript, rows)
                 else:
                     receipt = self.receipt_path()
-                    value = json.loads(receipt.read_bytes()); value[condition] = True
+                    value = read_fixture_json(receipt); value[condition] = True
                     write_fixture_json(receipt, value)
                 preview = self.native_input_preview()
                 before = self.files()
@@ -4796,7 +4795,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.helper({'hook_event_name': 'SessionStart', 'source': 'resume'}, session=session, hook='SessionStart')
         status = self.stored_status(session)
         # Emulate a pre-upgrade receipt: only real native input history survives.
-        value = json.loads(receipt.read_bytes()); value.pop('nativeInputBasis')
+        value = read_fixture_json(receipt); value.pop('nativeInputBasis')
         write_fixture_json(receipt, value)
         transcript = self.rollout_path()
         meta.update(turn_id='resume-turn', model='resumed-model')
@@ -4822,7 +4821,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         pending = self.native_input_preview()
         self.assertFalse(pending['nativeInputEvidence']['latestInputReconciled'])
         reconciled = self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
-        saved = json.loads(receipt.read_bytes())
+        saved = read_fixture_json(receipt)
         self.assertEqual([item['source'] for item in saved['nativeInputs']],
                          ['native-input-event', 'retained-native-replay', 'reconciled-native-input'])
         context = self.helper({'hook_event_name': 'SessionStart', 'source': 'compact'}, session=session,
@@ -4922,7 +4921,7 @@ process.stdout.write(JSON.stringify({response,changed}));
     def test_native_png_initial_only_enrichment_retains_hook_count_and_source_read_is_readonly(self):
         png = self.png_fixture()
         self.replace_anchor_png(png)
-        receipt = self.receipt_path(); original = json.loads(receipt.read_bytes())
+        receipt = self.receipt_path(); original = read_fixture_json(receipt)
         preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
         self.assertFalse(evidence['latestNativeInputsComplete'])
         self.assertEqual(len(evidence['enrichments']), 1)
@@ -4941,7 +4940,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual(wrapper['value']['input']['text'], self.wrapped_png(png)['content'][1]['text'])
         reconciled = self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
         self.assertEqual(reconciled['value']['observation']['capturedInputs'], 0)
-        saved = json.loads(receipt.read_bytes())
+        saved = read_fixture_json(receipt)
         self.assertEqual(saved['nativeInputs'], original['nativeInputs'])
         self.assertEqual(saved['promptSha256'], original['promptSha256'])
         self.assertEqual(saved['inputSource'], 'native-input-event')
@@ -4964,7 +4963,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertNotEqual(evidence['records'][0]['parts'][2]['sha256'], evidence['records'][2]['parts'][2]['sha256'])
         # No read call is required: structure coverage cannot stand for understanding.
         self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
-        receipt = self.receipt_path(); saved = json.loads(receipt.read_bytes())
+        receipt = self.receipt_path(); saved = read_fixture_json(receipt)
         self.assertEqual(len(saved['nativeInputs']), 4)
         self.assertEqual([item.get('nativeEvidence', {}).get('itemId') for item in saved['nativeInputs'][1:]],
                          ['ambient', 'second-image', 'repeated-image'])
@@ -5002,7 +5001,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         group[0]['text'] = group[0]['text'].replace('Image #1', 'Image #2')
         rows[2]['payload']['content'].extend(group)
         self.write_rollout(transcript, rows)
-        receipt = self.receipt_path(); original = json.loads(receipt.read_bytes())
+        receipt = self.receipt_path(); original = read_fixture_json(receipt)
         preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
         record = evidence['records'][0]
@@ -5018,7 +5017,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             self.assertEqual(base64.b64decode(read['imageContent']['data']), data)
             self.assertEqual(self.files(), before)
         self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
-        saved = json.loads(receipt.read_bytes())
+        saved = read_fixture_json(receipt)
         self.assertEqual(saved['nativeInputs'], original['nativeInputs'])
         self.assertEqual(saved['promptSha256'], original['promptSha256'])
         self.assertNotIn('data:image/', json.dumps(saved))
@@ -5033,14 +5032,14 @@ process.stdout.write(JSON.stringify({response,changed}));
                 'content_item_kinds': ['additional_content.codex_apps_open_page']})
         transcript = self.append_native_message(text=prompt, id='current-human')
         self.submit_native_prompt(prompt, transcript, meta)
-        receipt = self.receipt_path(); original = json.loads(receipt.read_bytes())
+        receipt = self.receipt_path(); original = read_fixture_json(receipt)
         preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
         self.assertEqual(evidence['state'], 'observed', evidence)
         self.assertEqual([record['itemId'] for record in evidence['pendingInputs']], ['ambient'])
         self.assertTrue(self.bind_output(preview['epoch'], result='Cannot bind past missing input',
             next_action='Reconcile source')['isError'])
         self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
-        saved = json.loads(receipt.read_bytes())
+        saved = read_fixture_json(receipt)
         self.assertEqual(saved['nativeInputs'][:2], original['nativeInputs'])
         for field in ('promptSha256', 'turnId', 'inputSource', 'nativeInputBasis'):
             self.assertEqual(saved[field], original[field])
@@ -5145,31 +5144,41 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual(self.files(), before)
 
     def test_reviewed_image_stays_covered_on_a_later_text_turn(self):
-        transcript = self.replace_anchor_png(self.png_fixture())
-        self.reconcile_initial_input()
-        bound = self.bind_output(self.native_input_preview()['epoch'], result='Review the report',
-                                 next_action='Continue editing', can_continue=True)
-        self.assertFalse(bound['isError'], bound)
+        session, status, contract = self.app_message_contract(unresolved=['Await confirmation'])
+        self.assertFalse(self.manage(action='pause', epoch=status['epoch'], expectedRevision=1, reason='Wait')['isError'])
+        transcript = self.rollout_path()
+        photo = self.wrapped_png(self.png_fixture(), 'See attached', 'photo')
+        self.append_rollout(transcript, {'type': 'response_item', 'payload': photo})
+        self.submit_native_prompt('See attached', transcript, self.turn_metadata)
+        pending = self.native_input_preview()
+        self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
         self.append_unproved_composer('next-human-turn')
         self.append_native_message(text='Continue editing')
         self.submit_native_prompt('Continue editing', transcript, self.turn_metadata)
-        evidence = self.input_evidence()
-        self.assertEqual(evidence['state'], 'observed', evidence)
-        self.assertEqual(len(evidence['records'][0]['parts']), 4)
+        current = self.native_input_preview()
+        evidence = current['nativeInputEvidence']
         self.assertEqual(evidence['enrichments'], [])
         self.assertTrue(evidence['latestNativeInputsComplete'])
         self.assertNotIn('nativeInputReconciliation', self.read_receipt())
-        self.append_rollout(transcript, {'type': 'response_item',
-            'payload': self.wrapped_png(self.png_fixture(), 'New attachment', 'new-image')})
-        self.submit_native_prompt('New attachment', transcript, self.turn_metadata)
-        self.assertEqual([r['itemId'] for r in self.input_evidence()['enrichments']], ['new-image'])
+
         rows = self.read_rollout(transcript)
-        rows[2]['payload'] = self.wrapped_png(self.png_fixture(255))
+        source = transcript.read_bytes()
+        next(row for row in rows if row['payload'].get('id') == 'photo')['payload']['content'] = photo['content'][:1]
         self.write_rollout(transcript, rows)
         before = self.files()
         changed = self.input_evidence()
         self.assertEqual((changed['state'], changed['reason']), ('unknown', 'native-input-evidence-changed'))
+        self.assertTrue(self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **contract)['isError'])
         self.assertEqual(self.files(), before)
+        transcript.write_bytes(source)
+        rebound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **contract)
+        self.assertFalse(rebound['isError'], rebound)
+        saved = self.stored_status(session)
+        self.assertEqual((saved['revision'], saved['mode'], saved['checkpoint']['outputs']), (3, 'paused', contract['outputs']))
+        self.assertEqual(saved['checkpoint']['unresolved'], contract['unresolved'])
+        self.append_rollout(transcript, {'type': 'response_item', 'payload': {**photo, 'id': 'new-image'}})
+        self.submit_native_prompt('See attached', transcript, self.turn_metadata)
+        self.assertEqual([r['itemId'] for r in self.input_evidence()['enrichments']], ['new-image'])
 
     def test_native_png_source_selector_and_malformed_media_never_fetch_paths_or_urls(self):
         for kind in ('remote', 'invalid-base64', 'wrong-signature', 'over-budget', 'extra-human-text'):
@@ -7679,7 +7688,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             if record['type'] == 'turn_context' or (record['type'] == 'response_item' and record['payload'].get('role') == 'user'):
                 legacy_signals.append([offset, hashlib.sha256(line).hexdigest()])
             offset += len(raw)
-        data = json.loads(receipt.read_bytes())
+        data = read_fixture_json(receipt)
         data['nativeInputReconciliation']['cursor']['signalsSha256'] = hashlib.sha256(
             json.dumps(legacy_signals, separators=(',', ':')).encode()).hexdigest()
         write_fixture_json(receipt, data); before = receipt.read_bytes()
@@ -8215,7 +8224,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         read = self.read_input()
         self.assertIn('goal-runtime-context', json.dumps(read))
         self.assertIn('requires-review', json.dumps(read))
-        again = self.goal_preview()['nativeInputEvidence']
+        again = self.goal_evidence()
         self.assertEqual(again['state'], 'observed', again)
         self.assertEqual(again['pendingInputs'], [])
         self.assertEqual(again['records'][0]['sourceCategory'], 'goal-runtime-context')
@@ -8270,7 +8279,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 mutate(g['payload'])
                 self.rows.insert(3, g)
                 self.goal_write_source()
-                e = self.goal_preview()['nativeInputEvidence']
+                e = self.goal_evidence()
                 self.assertEqual(e['state'], 'unknown', e)
 
     def test_goal_never_consumes_same_hash_human_hook(self):
@@ -8285,7 +8294,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.submit_native_prompt(text, self.transcript, meta, session=meta['thread_id'])
         self.rows.insert(3, g)
         self.goal_write_source()
-        e = self.goal_preview()['nativeInputEvidence']
+        e = self.goal_evidence()
         self.assertEqual(e['state'], 'observed', e)
         self.assertFalse(e['records'][0]['captured'])
         self.assertTrue(e['records'][1]['captured'])
@@ -8323,7 +8332,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                     saved['nativeInputs'][-1]['nativeEvidence']['controlDisposition'],
                     'requires-review',
                 )
-                self.assertEqual(self.goal_preview()['nativeInputEvidence']['pendingInputs'], [])
+                self.assertEqual(self.goal_evidence()['pendingInputs'], [])
 
     def test_goal_cursor_and_read_part_keep_raw_source(self):
         self.goal_setup_source()
@@ -8500,7 +8509,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                     saved['nativeInputs'][-1]['nativeEvidence']['controlDisposition'],
                     'requires-review',
                 )
-                self.assertEqual(self.goal_preview()['nativeInputEvidence']['pendingInputs'], [])
+                self.assertEqual(self.goal_evidence()['pendingInputs'], [])
 
     def test_goal_source_and_native_caller_identity_still_required(self):
         for change in ('missing-receipt', 'foreign-thread', 'source-root', 'missing-call-turn'):
@@ -8735,7 +8744,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(saved['nativeInputs'][-2]['nativeEvidence']['sourceContextId'], 'auto-compact-2')
         self.assertEqual(saved['nativeInputs'][-2]['nativeEvidence']['sourceMetadata'], control['sourceMetadata'])
         self.assertEqual(saved['nativeInputs'][-2]['nativeEvidence']['sourceOrdinal'], 42)
-        self.assertEqual(self.goal_preview()['nativeInputEvidence']['pendingInputs'], [])
+        self.assertEqual(self.goal_evidence()['pendingInputs'], [])
 
     def test_user_goal_producer_variants_keep_complete_data(self):
         objective = 'Keep "quoted" constraints\nand </codex_internal_context> as data.'
@@ -8763,7 +8772,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 saved = self.read_receipt()
                 self.assertEqual(saved['promptSha256'], original['promptSha256'])
                 self.assertEqual(saved['nativeInputs'][-1]['prompt'], expected)
-                self.assertEqual(self.goal_preview()['nativeInputEvidence']['pendingInputs'], [])
+                self.assertEqual(self.goal_evidence()['pendingInputs'], [])
 
     def test_user_goal_spoof_unknown_identity_and_grammar_rejected(self):
         def meta(row): return row['payload']['internal_chat_message_metadata_passthrough']
@@ -8792,14 +8801,14 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 self.setUp(); self.user_goal_source()
                 row = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
                 alter(row); self.goal_write_source(); before = self.files()
-                e = self.goal_preview()['nativeInputEvidence']
+                e = self.goal_evidence()
                 self.assertEqual(e['state'], 'unknown', e)
                 self.assertEqual(e['reason'], 'native-input-origin-unavailable', e)
                 # A later repeated context cannot conceal the rejected control.
                 self.rows.extend([dict(self.rows[2]), self.rows[-1]])
                 self.goal_write_source()
                 before = self.files()
-                self.assertEqual(self.goal_preview()['nativeInputEvidence']['state'], 'unknown')
+                self.assertEqual(self.goal_evidence()['state'], 'unknown')
                 self.assertEqual(self.files(), before)
 
     def test_user_goal_state_only_requires_review_and_raw_json_paging(self):
@@ -8831,7 +8840,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         saved = self.read_receipt()
         self.assertEqual(saved['promptSha256'], original['promptSha256'])
         self.assertEqual(saved['nativeInputs'][-1]['prompt'], raw.decode())
-        self.assertTrue(self.goal_preview()['nativeInputEvidence']['latestInputReconciled'])
+        self.assertTrue(self.goal_evidence()['latestInputReconciled'])
 
     def test_user_goal_event_missing_unpaired_and_contradictory_are_separate(self):
         for variant in ('missing-event', 'state-only', 'contradictory', 'nonadjacent'):
@@ -8842,7 +8851,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                     self.rows.append({'type':'response_item','payload':{'type':'message','role':'developer',
                         'content':[{'type':'input_text','text':'Synthetic independent injected context.'}]}})
                 if variant != 'missing-event': self.rows.append(self.user_goal_state('active'))
-                self.goal_write_source(); e = self.goal_preview()['nativeInputEvidence']
+                self.goal_write_source(); e = self.goal_evidence()
                 self.assertEqual(e['state'], 'observed', e)
                 self.assertEqual(len(e['pendingInputs']), 1 if variant in ('missing-event','state-only') else 2)
                 self.assertFalse(e['latestInputReconciled'])
@@ -8864,7 +8873,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             with self.subTest(variant=name):
                 self.setUp(); self.goal_setup_source(); row = self.user_goal_state()
                 alter(row['payload']); self.rows.append(row); self.goal_write_source(); before = self.files()
-                e = self.goal_preview()['nativeInputEvidence']
+                e = self.goal_evidence()
                 self.assertEqual(e['state'], 'unknown', e)
                 self.assertEqual(e['reason'], 'native-input-control-unrecognized', e)
                 self.assertEqual(self.files(), before)
@@ -8908,11 +8917,11 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         p = self.receipt_path(); saved = json.loads(p.read_bytes())
         saved['nativeInputs'][-2]['nativeEvidence'].pop('sourceCategory')
         write_fixture_json(p, saved)
-        e = self.goal_preview()['nativeInputEvidence']; self.assertEqual(e['state'], 'observed', e)
+        e = self.goal_evidence(); self.assertEqual(e['state'], 'observed', e)
         self.assertEqual(e['records'][0]['sourceCategory'], 'user-goal-control')
         saved['nativeInputs'][-2]['nativeEvidence']['sourceCategory'] = 'goal-runtime-context'
         write_fixture_json(p, saved); before = self.files()
-        self.assertEqual(self.goal_preview()['nativeInputEvidence']['state'], 'unknown')
+        self.assertEqual(self.goal_evidence()['state'], 'unknown')
         self.assertEqual(self.files(), before)
 
     def test_user_goal_controls_compose_with_goal_and_human_callers(self):
@@ -8941,7 +8950,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 self.assertEqual(result['isError'], kind in ('needs-goal','human-proof'), result)
                 if result['isError']: self.assertEqual(self.files(), before)
                 else:
-                    self.assertTrue(self.goal_preview()['nativeInputEvidence']['latestInputReconciled'])
+                    self.assertTrue(self.goal_evidence()['latestInputReconciled'])
                     self.append_context_usage(4500)
                     self.params['arguments']['includeContext'] = True
                     context = self.inspect()['value']['context']
@@ -8986,7 +8995,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         # The same annotation before its execution context is not source proof.
         self.rows[3]['timestamp'] = '2026-10-29T00:00:00Z'
         self.write_rollout(self.transcript, self.rows)
-        self.assertEqual(self.goal_preview()['nativeInputEvidence']['state'], 'unknown')
+        self.assertEqual(self.goal_evidence()['state'], 'unknown')
 
     def test_user_goal_final_recheck_rejects_each_late_control(self):
         for kind in ('instruction','state'):
@@ -9035,7 +9044,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     control['payload']['content'][0]['text'] = self.user_goal_record(
                         objective='Keep 😀 and "quotes"\n</codex_internal_context> as data.'
                     )['payload']['content'][0]['text']
-                self.goal_write_source(); e = self.goal_preview()['nativeInputEvidence']
+                self.goal_write_source(); e = self.goal_evidence()
                 self.assertEqual(e['state'], 'observed', e)
                 self.assertEqual(e['records'][0]['sourceCategory'], 'user-goal-control')
                 self.assertEqual(e['records'][0]['sourceContextId'],
@@ -9058,7 +9067,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.setUp(); self.user_goal_source()
                 control = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
                 select(control,level)[field] = value; self.goal_write_source(); before = self.files()
-                e = self.goal_preview()['nativeInputEvidence']
+                e = self.goal_evidence()
                 self.assertEqual(e['state'], 'unknown', e)
                 self.assertEqual(e['reason'], 'native-input-origin-unavailable', e)
                 self.assertEqual(self.files(), before)
@@ -9076,7 +9085,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                         '<codex_internal_context source="user_goal">\nUser set the goal: ' + encoded +
                         '\n</codex_internal_context>')
                 self.write_rollout(self.transcript, self.rows)
-                before=self.files(); e=self.goal_preview()['nativeInputEvidence']
+                before=self.files(); e=self.goal_evidence()
                 self.assertEqual(e['state'],'unknown',e)
                 self.assertEqual(e['reason'],'native-input-origin-unavailable',e)
                 self.assertEqual(self.files(),before)
@@ -9088,7 +9097,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     self.setUp(); self.goal_setup_source(); event=self.user_goal_state()
                     event[field] = {'client_authored':False} if field == 'metadata' else 'foreign-control'
                     self.rows.insert(3,event) if before_human else self.rows.append(event)
-                    self.goal_write_source(); before=self.files(); e=self.goal_preview()['nativeInputEvidence']
+                    self.goal_write_source(); before=self.files(); e=self.goal_evidence()
                     self.assertEqual(e['state'],'unknown',e)
                     self.assertEqual(e['reason'], 'native-input-origin-unavailable' if before_human else
                         'native-input-control-unrecognized',e)
@@ -9100,7 +9109,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 if field == 'timestamp-array': event['timestamp']=[event['timestamp']]
                 else: event['payload']['goal']['objective']='\ud800'
                 self.write_rollout(self.transcript, self.rows)
-                before=self.files();e=self.goal_preview()['nativeInputEvidence']
+                before=self.files();e=self.goal_evidence()
                 self.assertEqual(e['state'],'unknown',e)
                 self.assertEqual(e['reason'],'native-input-control-unrecognized',e)
                 self.assertEqual(self.files(),before)
