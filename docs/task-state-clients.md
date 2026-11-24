@@ -173,6 +173,8 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 `read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`；必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。受支持的单个 inline PNG 可作为临时图像内容返回，受既有 8 MiB 输入字节预算约束；不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断，不产生回执写入或解除隔离。[读取 schema 与 guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs)。
 
+从开发版 r190 起，普通文字轮次沿用同一输入起点和会话原件时，已核过的附件可以直接复用。运行时按来源、记录偏移、原始摘要和各部件核对。若整份观察为 `observed` 且 `latestNativeInputsComplete` 为真，客户端可按当前 epoch 和 revision 续绑已有合同。同一张图作为新消息再次发送时，按新记录核对。旧附件从有效核验范围内消失或内容改变时，依赖它的续绑须等待原件核清。暂停和未决事项随原合同保留。[跨轮续绑的回归和桌面实测](operations/PLAN-v3.3.md#r190-work)
+
 下列参数模板使用普通 `inspect_task_state` 返回的游标。同轮长输入使用上段的绑定或媒体审阅游标。
 
 ```js
