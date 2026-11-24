@@ -66,8 +66,11 @@ _Avoid_: current verified product scope
 
 **Human-Agent product scope**:
 The product's scope for people working with tool-using Agents through host
-adaptations. Actual implementation and evaluation are bounded by their evidence.
-_Source_: `product/constitution.json#/domainModel/currentProductScope`
+adaptations. People express goals and review results. Agents and host
+components consume scoped task state through supported interfaces.
+Implementation and evaluation follow the evidence for each host and task.
+_Source_: `product/constitution.json#/domainModel/currentProductScope`,
+[task state clients](docs/task-state-clients.md)
 _Avoid_: universal human-AI coverage
 
 **Adaptive collaboration system**:
