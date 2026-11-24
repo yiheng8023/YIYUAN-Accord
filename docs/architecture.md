@@ -874,6 +874,12 @@ authorized host entry to act and verify its effects.
 Use the existing stable identifiers to derive relationships during import.
 A node can stand alone and stay addressable by its identifier and source.
 Create a typed edge when an owning source supports the relationship.
+One node can carry several labels, including several values for the same
+dimension. Use labels for selection, with dimensions such as entry, claim and
+duty. Use typed properties for values that need interpretation or comparison,
+such as an effective time or a result. Projections retain the node's identity
+as its labels change. Interpret permissions and outcome status against their
+own source, scope and revision.
 Keep each fact and edge attributable to an owning source, its location,
 revision or effective time, and its applicable scope. Keep the graph as a
 rebuildable projection of authorized data. When prose leaves a relationship
@@ -882,7 +888,9 @@ there before importing it as fact. A correction submitted through a graph
 client goes through that source's authorized write path, then refreshes the view.
 
 Refresh the affected relationships from their sources. An update notification
-can schedule refresh. On startup, after a notification gap or on a source
+can schedule refresh asynchronously. Each query uses an identified set of
+source versions and can synchronously verify those versions before returning.
+On startup, after a notification gap or on a source
 mismatch, reconcile against the sources to catch changes, renames and
 deletions. Refreshing the same verified source set should produce the same view.
 Historical views resolve the original revisions and observations. To reconcile
@@ -899,6 +907,26 @@ tables, dependency views and task summaries from queries when they cover
 actual readers. Account for lookup time, context, manual synchronization,
 refresh, fault recovery and upkeep before retiring a repeated view. Keep
 decisions, rationale and the evidence behind them at their owning sources.
+
+<a id="async-coordination"></a>
+
+### Synchronization and asynchronous work
+
+Independent work, such as checks and reviews against a frozen candidate, can
+proceed asynchronously. Carry the operation identity, owner, scope, input
+revision and observable outcome so a later reply or resumed task can recover
+its meaning. Treat notification and completion events as prompts to reconcile
+the actual effect. Duplicate or out-of-order replies keep their original
+identity and revision. If the effect is unknown, inspect the target before
+retrying, compensating or releasing its resources.
+
+Synchronize at dependent decisions. Confirm each action's necessary conditions
+when it proceeds. A transfer of write responsibility checks the current sole
+writer, the receiver's acceptance and any pending effects. A publication
+rechecks the exact candidate, acceptance and the authority that covers it.
+Use the owning source's version precondition when it supports one. When a
+source changes or an effect remains unknown, hold dependent work and let
+independent work continue. Earlier evidence carries its original identity.
 
 ### Environment, topology and failure
 

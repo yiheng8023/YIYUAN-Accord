@@ -438,6 +438,12 @@ from the owning sources.
 _Source_: [Current plan](docs/operations/PLAN-v3.3.md#dynamic-graph-work),
 [architecture](docs/architecture.md#dynamic-relation-graph)
 
+**Graph label**:
+A source-backed value in a named dimension used to find a graph node. One
+node may have multiple label values, while its identifier continues to
+refer to that node.
+_Source_: [Architecture](docs/architecture.md#dynamic-relation-graph)
+
 The predecessor's dynamic index, H/A views and graph vocabulary are
 [historical design terms](https://github.com/yiheng8023/YIYUAN-Accord/blob/1e5ef9635b41c576edd622001fd477f391944b59/CONTEXT.md#human-and-agent-roles).
 Git retains the [self-contained graph demonstration](https://github.com/yiheng8023/YIYUAN-Accord/blob/1e5ef9635b41c576edd622001fd477f391944b59/research/PROTOTYPE-dynamic-relation-graph.html)
