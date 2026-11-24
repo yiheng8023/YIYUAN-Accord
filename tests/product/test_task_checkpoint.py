@@ -2273,24 +2273,23 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertLessEqual(json.loads(metrics.read_text())['bytes'], 65536)
         self.assertEqual(receipt.read_bytes(), before_receipt)
 
+    def followup_origin_turn(self, turn_id, capture=True):
+        prompt = f'Review {turn_id} and keep the pause.'
+        self.append_native('turn_context', dict(turn_id=turn_id, cwd=str(self.work), model='fixture-model'))
+        if capture:
+            self.event('UserPromptSubmit', prompt=prompt, turn_id=turn_id,
+                       model='fixture-model', transcript_path=str(self.transcript))
+        self.append_native('response_item', {'type': 'message', 'role': 'user',
+            'content': [{'type': 'input_text', 'text': prompt}]})
+        return dict(self.native_host, turnId=turn_id)
+
     def test_verified_new_turn_advances_origin_without_losing_a_later_gap(self):
         checkpoint, receipt = self.origin_bound_task()
         pending = ['Check the existing acknowledgement.']
         self.bind(nativeTurnId='native-turn', currentHost=self.native_host, unresolved=pending)
         self.pause()
-
-        def turn(turn_id, capture=True):
-            prompt = f'Review {turn_id} and keep the pause.'
-            self.append_native('turn_context', dict(turn_id=turn_id, cwd=str(self.work), model='fixture-model'))
-            if capture:
-                self.event('UserPromptSubmit', prompt=prompt, turn_id=turn_id,
-                           model='fixture-model', transcript_path=str(self.transcript))
-            self.append_native('response_item', {'type': 'message', 'role': 'user',
-                'content': [{'type': 'input_text', 'text': prompt}]})
-            return dict(self.native_host, turnId=turn_id)
-
         self.append_origin_padding(16*1024*1024)
-        second = turn('second')
+        second = self.followup_origin_turn('second')
         before = receipt.read_bytes()
         view = self.invoke(dict(op='status', nativeInputEvidence=True, currentHost=second))
         self.assertTrue(view['nativeInputEvidence']['latestNativeInputsComplete'])
@@ -2318,8 +2317,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                            saved['nativeInputOriginProof']['cursor']['anchorOffset'])
 
         self.append_origin_padding(17*1024*1024)
-        turn('uncaptured', capture=False)
-        third = turn('third')
+        self.followup_origin_turn('uncaptured', capture=False)
+        third = self.followup_origin_turn('third')
         view = self.invoke(dict(op='status', nativeInputEvidence=True, currentHost=third))
         evidence = view['nativeInputEvidence']
         self.assertEqual([item['turnId'] for item in evidence['pendingInputs']], ['uncaptured'])
@@ -2332,6 +2331,26 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             nativeTurnId='third', currentHost=third, evidenceCursor=evidence['cursor']))
         self.assertEqual(self.bind(nativeTurnId='third', currentHost=third)['mode'], 'paused')
         self.assertEqual(self.status()['checkpoint']['unresolved'], pending)
+
+    def test_pause_keeps_the_latest_verified_source_prefix(self):
+        checkpoint, _ = self.origin_bound_task()
+        second = self.followup_origin_turn('second')
+        self.bind(nativeTurnId='second', currentHost=second)
+        offset = self.transcript.stat().st_size
+        self.append_native('world_state', {'full': True, 'state': {'fixture': 'original'}})
+        status = self.status()
+        self.invoke(dict(op='pause', epoch=status['epoch'], expectedRevision=status['revision'],
+                         nativeTurnId='second', currentHost=second, reason='Preserve the actual pause.'))
+        paused = checkpoint.read_bytes()
+        with self.transcript.open('r+b') as stream:
+            stream.seek(offset)
+            changed = stream.read().replace(b'original', b'modified')
+            stream.seek(offset)
+            stream.write(changed)
+        third = self.followup_origin_turn('third')
+        evidence = self.invoke(dict(op='status', nativeInputEvidence=True, currentHost=third))['nativeInputEvidence']
+        self.assertEqual(evidence['reason'], 'native-input-evidence-changed')
+        self.assertEqual(checkpoint.read_bytes(), paused)
 
     def transcript_request(self, observation):
         request = self.context_request()

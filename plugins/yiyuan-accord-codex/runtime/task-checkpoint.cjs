@@ -88,7 +88,8 @@ function jsonObject(bytes) {
 }
 const readJson = (file, limit = 128 * 1024) => jsonObject(regular(file, limit));
 
-function atomic(file, value, limit = 128 * 1024, beforeRename = null) {
+const STATE_LIMIT = 128 * 1024;
+function atomic(file, value, limit = STATE_LIMIT, beforeRename = null) {
   const encoded = Buffer.isBuffer(value) ? value : JSON.stringify(value);
   if (Buffer.byteLength(encoded) > limit) fail('oversize-state-object');
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
@@ -584,7 +585,9 @@ function checkpointOriginProof(input, request, state, locator = false, proof = s
 function historicalOriginProof(input, request, state, nextSource = null) {
   let proof = state?.nativeInputOriginProof;
   const next = state?.nextNativeInputOrigin;
-  if (proof && next && (canonical(inputBasis(input)) === canonical(next.inputBasis) ||
+  const sameSnapshot = proof?.cursor && next?.cursor &&
+    ['sourceId', 'headSha256', 'endOffset'].every(key => next.cursor[key] === proof.cursor[key]);
+  if (sameSnapshot && (canonical(inputBasis(input)) === canonical(next.inputBasis) ||
       nextSource && nextSource.turnId !== input?.turnId && proof.epoch === input?.epoch &&
       proof.inputSha256 === sha(canonical(input)) && canonical(inputBasis(input, false)) === canonical(next.inputBasis) &&
       sameTranscript(nextSource.transcriptPath, next.inputBasis?.source?.transcriptPath))) {
@@ -1413,8 +1416,10 @@ function operate(request) {
     if (request.op === 'bind') {
       const {state, observation} = prepareBinding(request, where, prior, currentInput);
       return inputLocked(where, () => {
-        atomic(where.state, {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root),
-          ...(nativeEvidence?.nextOrigin ? {nextNativeInputOrigin: nativeEvidence.nextOrigin} : {})}, undefined,
+        const bound = {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root)};
+        const next = nativeEvidence?.nextOrigin;
+        const extended = next && Buffer.from(JSON.stringify({...bound, nextNativeInputOrigin: next}));
+        atomic(where.state, extended && extended.length <= STATE_LIMIT ? extended : bound, STATE_LIMIT,
           () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior));
         return observation;
       });
@@ -1902,11 +1907,11 @@ function hook(event, entryFile = __filename) {
 }
 
 const HELP = {
-  scope: 'Root-task file evidence and native input recovery; no automatic turn, command, archive or handoff executor. Legacy Stop calls are no-ops. Native subagent events carry agent_id because session_id is shared with the root. They leave root state unchanged; subagent continuation uses native task state. This helper does not provide independent subagent checkpoints or enforce caller authorization.',
+  scope: 'Root-task evidence and input recovery. Legacy Stop and subagent Hook events do not drive root work. The host owns execution, subagent state, authority and transfer.',
   input: 'One JSON object on piped stdin, not an interactive terminal. In PowerShell, pipe $request through ConvertTo-Json -Depth 8 -Compress to node <helper-path>. Use --hook only for native events; other calls need the current native session/cwd receipt.',
-  storage: 'YIYUAN_ACCORD_TASK_STATE_DIR selects scoped storage; default ~/.yiyuan-accord/task-state. Exact-session legacy files stay in place. Competing directories fail without merge. status.storage reports the location and kind. Files are flushed before replacement. Migration, session adoption, scheduling and power-loss durability require separate evidence.',
+  storage: 'YIYUAN_ACCORD_TASK_STATE_DIR selects local storage, default ~/.yiyuan-accord/task-state. Exact-session legacy files stay in place; competing roots fail. status.storage shows the location. Files are flushed before replacement. Migration and durability require separate evidence.',
   operations: ['status', 'read-native-input', 'observe-context', 'assess-context', 'reconcile-native-input', 'bind', 'pause', 'retire', 'recover-lock'],
-  nativeMutationIdentity: 'Native bind/pause/retire require actual nativeTurnId and currentHost. A changed turn needs proved capacity recovery or an attributed App message from the accepted execution, or explicit reconciliation of native input. Original text, PNG, prefix, failure marks and turn proof are checked through commit. Missing source or uncaptured input holds the contract. App transport and source correlation grant no authority. Legacy callers retain responsibility.',
+  nativeMutationIdentity: 'Native bind/pause/retire need actual nativeTurnId and currentHost. A changed turn needs proved host recovery, attributed App input or explicit reconciliation. Source, input and failure marks are checked at commit. Unverified input holds the binding; transport grants no authority.',
   nativeInputReconciliation: {
     preview: {op: 'status', session_id: 'native-session-id', cwd: 'absolute-workspace', nativeInputEvidence: true,
       currentHost: {threadId: 'native-thread-id', turnId: 'native-turn-id', model: 'actual-model',
@@ -1954,16 +1959,16 @@ const HELP = {
     result: 'Deliver the verified summary and details within the authorized scope', inputs: ['source.json'],
     outputs: [{path: 'summary.json', json: {'/total': 60}}, {path: 'details.csv'}],
     nextAction: 'finish and verify both affected files', canContinue: true},
-  result: 'bind.result is the intended authorized outcome and scope, not the latest completed work span. Preserve it across progress updates; put progress in nextAction, necessary unresolved conditions and sourced results. Reconcile actual authorized scope changes. The helper stores this text without judging its meaning or authority.',
-  revisions: {op: 'bind', rules: 'bind rechecks inputs; changed output checks require revisionReason. Changed or removed existing inputs additionally require inputRevisions, one {path, observed, reason} per affected input. observed must exactly match its current status.inspection.inputs[].current fingerprint; for a removed reference it may be {present:false}. No extra or duplicate dispositions; each reason is nonempty and at most 2048 characters. Initial binding and added protections need no inputRevisions. Explicit dispositions are caller claims, not human authorization: check the actual user decision and affected scope first. The latest accepted dispositions, including prior fingerprints and their input epoch, remain in status.checkpoint.inputRevisions; this is not full revision history. Failed or drifting revisions preserve the prior checkpoint. Older helpers may silently rebaseline inputs. Pause and its reason survive rebinding unless an authorized resumeReason (nonempty, at most 2048 characters) explicitly lifts it. bind returns mode; status.checkpoint exposes resumeReason, not proof of authority. Inspect the installed interface.'},
+  result: 'bind.result records the authorized outcome. Put progress in nextAction and unresolved work in unresolved. Revise the result only for an authorized scope change.',
+  revisions: {op: 'bind', rules: 'Changed outputs need revisionReason. Changed or removed inputs need one inputRevisions item {path, observed, reason} each. Match observed to status.inspection.inputs[].current, allowing {present:false} for a removal. Reasons are nonempty, up to 2048 characters. No extras; new inputs need none. Read back accepted dispositions in status.checkpoint.inputRevisions. Drift preserves the prior state. Rebinding lifts a real pause only with authorized resumeReason, also nonempty and up to 2048 characters. Check affected sources and authority with the current executor.'},
   unresolved: 'bind.unresolved accepts up to 32 distinct nonempty strings of at most 2048 characters. Omit to inherit. Removing or rewording a condition requires revisionReason and observed evidence or authority. Any unresolved condition holds verified-local and retirement. canContinue:false records a necessary wait. A pause records an actual user decision. Older helpers may not enforce unresolved work; keep a compatible route.',
   pause: 'op=pause with current epoch/revision and reason; preserve pending work without continuation.',
-  retire: 'op=retire requires verified local predicates and a resolved pause, or explicit user-cancelled disposition plus reason. Without a checkpoint, use current epoch, expectedRevision=0 and reason to retire only the receipt, including after verified exit without an end Hook. Removes only this task\'s checkpoint and input-receipt files; failure watermarks remain. A session-scoped, text-free acknowledgment of confirmed generations may remain until the next input is published. It does not prove task completion.',
+  retire: 'Retire with verified-local and resolved pause, or explicit user-cancelled plus reason. Without a checkpoint, use current epoch, expectedRevision=0 and reason to remove the receipt only. Failure watermarks remain. A text-free acknowledgement may remain until the next input and gives no completion verdict.',
   recovery: 'recover-lock with lock=state or input requires proof the owner is dead. For input recovery, persist invalidation or a watermark before releasing the lock, then replay the actual retained native input. Preserve uncertain owners. Cooperating recovery callers share .lock.recovery; recovering a leftover gate requires quiescence and bounded authority. Ordinary operations do not take that gate.',
-  resume: 'SessionStart/resume sets needsResumeReconciliation without changing the contract or pause state. New native user input enters normally; absent new input, the native caller may replay actual current retained input with recovery_epoch. Neither route resumes paused work or reconciles the saved binding automatically. Existing needsNativeReplay quarantine from real input loss remains strict. Inspect current authority, effects and writer ownership before binding. No cross-task adoption, writer lock or host permission enforcement.',
+  resume: 'SessionStart/resume sets needsResumeReconciliation and preserves the contract and pause. Use new native input or replay the actual retained input with recovery_epoch. Neither clears the pause, reconciles the contract or clears input loss by itself. Verify authority, effects and sole writer before binding.',
   replay: 'After input loss or recovery, replay the actual current UserPromptSubmit with its status recovery_epoch. Use null only without any prior receipt or failure watermark. New loss invalidates old tokens. Replay keeps the pause. Interrupted recovery verifies the original input, exact native interruption and root resume and context sequence. Unknown actions or effects remain pending. Never reconstruct user intent.',
-  inputFailure: 'Input loss is conservatively latched outside the input lock. Unidentified input transport failure invalidates helper freshness only in the native caller working directory. Recovery acknowledges it per session. Small failure watermarks remain until the owning state directory is safely retired. If the watermark itself cannot persist, cross-process protection is unknown and the native caller must hold continuation; this helper is not a host permission barrier.',
-  limits: 'Existence checks prove only existence; JSON pointers and hashes share observed file bytes, followed by a stability recheck. External writers are not locked: this is local evidence, not an atomic workspace transaction. Caller owns goal, source trust, authority, predicate adequacy and external acceptance. Native context reads only bounded metadata from the Hook-bound transcript and returns no conversation text; no extra model call.',
+  inputFailure: 'Loss latches outside the input lock. Unidentified transport loss invalidates freshness in the caller workspace; recover per session. If a failure mark cannot be persisted, hold continuation. Failure marks require safe scoped retirement.',
+  limits: 'Reference checks use observed file bytes and a stability recheck. External writers are not locked. Caller owns intent, source trust, authority and acceptance. Context observations read bounded source metadata without another model call.',
 };
 function main(entryFile = __filename) {
   if (process.argv.includes('--help')) process.stdout.write(JSON.stringify(HELP) + '\n');

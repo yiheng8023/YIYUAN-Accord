@@ -1447,7 +1447,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const next = scan.nextBasis;
   const nextIndex = !stream && complete && !resumes.length && next?.source.turnId === turn && next.source.model === model
     ? retryOrigin(rows, next.source, next.promptSha256) : -1;
-  const nextOffset = nextIndex > start ? rows[nextIndex].offset : null;
+  // The future reader starts at this context and cannot use older attribution.
+  const nextOffset = nextIndex > start && retryOrigin(rows.slice(nextIndex), next.source, next.promptSha256) === 0
+    ? rows[nextIndex].offset : null;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
     ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
       cursor: cursorAt(nextOffset, signals.filter(([offset]) => offset >= nextOffset))}} : {}),
