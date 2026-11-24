@@ -7623,6 +7623,130 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.setUp()
         self.check_paused_world_state_change(valid[0])
 
+    def test_native_composer_model_transition_binds_only_the_next_root(self):
+        for change in ('valid', 'valid-explicit-ids', 'foreign-parent', 'bad-budget', 'extra-section',
+                       'unmatched-context', 'gap-before-context', 'hook-authored-instruction',
+                       'settings-foreign-turn', 'settings-foreign-session', 'client-authored',
+                       'contradictory-instruction-turn', 'negative-ordinal', 'duplicate-close', 'duplicate-start',
+                       'foreign-context', 'foreign-close', 'foreign-start', 'context-source', 'old-context-root',
+                       'reused-earlier-turn'):
+            with self.subTest(change=change):
+                self.setUp()
+                self.native_context(v2=True)
+                transcript = self.rollout_path()
+                rows = self.read_rollout(transcript)
+                old_turn, old_model = self.turn_metadata['turn_id'], self.turn_metadata['model']
+                new_turn, new_model = 'composer-followup', 'switched-native-model'
+                if change == 'reused-earlier-turn':
+                    new_turn, old_turn = old_turn, 'intervening-root'
+                for index, row in enumerate(rows):
+                    row['ordinal'] = index
+                    if row['type'] == 'turn_context':
+                        row['payload']['collaboration_mode'] = {'mode': 'default', 'settings': {'model': old_model}}
+                        if change == 'old-context-root':
+                            row['payload']['root_turn_id'] = 'foreign-root'
+                self.write_rollout(transcript, rows)
+                prior = self.native_input_preview()
+                if change != 'reused-earlier-turn':
+                    self.assertFalse(self.bind_output(prior['epoch'], result='Keep the task',
+                        next_action='Verify the next legitimate input')['isError'])
+                start = task_started(new_turn, new_turn, 'composer')
+                start['payload'].update(started_at=2, collaboration_mode_kind='default')
+
+                def instruction(kind):
+                    metadata = {'turn_id': new_turn, 'create_time': 1.0, 'content_item_kinds': [kind],
+                                'content_item_metadata': [{'provenance': {'type': 'harness', 'hook': False}}]}
+                    row = rollout_item('message', role='developer', id='composer-' + kind,
+                        content=[{'type': 'input_text', 'text': 'Host instruction fixture'}],
+                        internal_chat_message_metadata_passthrough=metadata)
+                    row['metadata'] = {'client_authored': False, 'history_sequence': 2,
+                                       'sampled_through_sequence': 1, 'model_search_state': 'unused'}
+                    return row
+
+                state = {'cloud_skills': {'allocation': {'totalBudget': {'tokens': 700}, 'cloudLimit': 400}},
+                         'collaboration_mode': {'model': new_model},
+                         'model': {'model': new_model, 'instructions': 'a' * 40}}
+                context = {'turn_id': new_turn, 'root_turn_id': new_turn, 'model': new_model,
+                           'cwd': str(self.work), 'collaboration_mode': {'mode': 'default', 'settings': {'model': new_model}}}
+                delta = rollout_record('world_state', {'full': False, 'state': state})
+                before_model = instruction('model.instructions')
+                events = [rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1),
+                          rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],
+                                        thread_settings={'model': new_model, 'cwd': str(self.work)}),
+                          start, before_model, instruction('collaboration_mode.instructions'),
+                          delta, rollout_record('turn_context', context)]
+                if change == 'reused-earlier-turn':
+                    events.insert(0, rollout_record('turn_context', {'turn_id': old_turn, 'root_turn_id': old_turn,
+                        'model': old_model, 'cwd': str(self.work),
+                        'collaboration_mode': {'mode': 'default', 'settings': {'model': old_model}}}))
+                if change == 'foreign-parent':
+                    start['payload']['turn_attribution']['parent_turn_id'] = old_turn
+                if change == 'bad-budget':
+                    state['cloud_skills']['allocation']['totalBudget']['tokens'] = -1
+                if change == 'extra-section':
+                    state['permissions'] = {}
+                if change == 'unmatched-context':
+                    context['collaboration_mode']['settings']['model'] = old_model
+                if change == 'gap-before-context':
+                    events.insert(-1, instruction('unrelated.instructions'))
+                if change == 'hook-authored-instruction':
+                    before_model['payload']['internal_chat_message_metadata_passthrough'][
+                        'content_item_metadata'][0]['provenance']['hook'] = True
+                if change in ('settings-foreign-turn', 'settings-foreign-session'):
+                    key = 'turn_id' if change == 'settings-foreign-turn' else 'session_id'
+                    events[1]['payload'][key] = 'foreign-identity'
+                if change == 'client-authored':
+                    before_model['metadata']['client_authored'] = True
+                if change == 'contradictory-instruction-turn':
+                    before_model['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = old_turn
+                if change == 'foreign-context':
+                    context['session_id'] = 'foreign-session'
+                if change == 'foreign-close':
+                    events[0]['payload']['thread_id'] = 'foreign-thread'
+                if change == 'foreign-start':
+                    start['payload']['session_id'] = 'foreign-session'
+                if change == 'context-source':
+                    context['source'] = 'unproved'
+                if change == 'valid-explicit-ids':
+                    for payload in (events[0]['payload'], start['payload'], context):
+                        payload.update(thread_id=self.turn_metadata['thread_id'], session_id=self.turn_metadata['session_id'])
+                if change == 'duplicate-close':
+                    events.insert(1, deepcopy(events[0]))
+                if change == 'duplicate-start':
+                    events.insert(3, deepcopy(start))
+                stamp = datetime.now(timezone.utc).isoformat()
+                for offset, event in enumerate(events, len(rows)):
+                    event.update(timestamp=stamp, ordinal=-1 if event is delta and change == 'negative-ordinal' else offset)
+                    self.append_rollout(transcript, event)
+                self.turn_metadata.update(turn_id=new_turn, model=new_model)
+                self.submit_native_text('Current human input.')
+                snapshot = self.state_snapshot()
+                evidence = self.input_evidence()
+                self.assertEqual(self.state_snapshot(), snapshot)
+                if change not in ('valid', 'valid-explicit-ids'):
+                    self.assert_unknown(evidence, 'native-input-control-unrecognized')
+                    if change == 'foreign-context':
+                        rejected = self.bind_output(self.read_receipt()['epoch'], revision=1, result='Keep the task',
+                            next_action='Verify the next legitimate input')
+                        self.assertTrue(rejected['isError'], rejected)
+                        self.assertEqual(self.state_snapshot(), snapshot)
+                    continue
+                self.assertEqual(evidence['state'], 'observed', evidence)
+                self.assertTrue(evidence['latestInputReconciled'], evidence)
+                self.assertTrue(evidence['latestNativeInputsComplete'], evidence)
+                control, = [item for item in evidence['controls'] if item['section'] == 'composer-model-transition']
+                raw = json.dumps(delta).encode()
+                self.assertEqual((control['turnId'], control['recordSha256'], control['fromModel'], control['toModel'],
+                    control['controlDisposition']), (new_turn, hashlib.sha256(raw).hexdigest(), old_model, new_model,
+                    'host-control-not-human-or-permission'))
+                if change == 'valid':
+                    epoch = self.read_receipt()['epoch']
+                    accepted = self.bind_output(epoch, revision=1, result='Keep the task',
+                        next_action='Verify the next legitimate input')
+                    self.assertFalse(accepted['isError'], accepted)
+                    saved = self.read_checkpoint()
+                    self.assertEqual((saved['epoch'], saved['revision']), (epoch, 2))
+
     def test_skill_directory_goal_association_and_guards(self):
         ident = json.dumps(['authority', 'package', 'skill'])
         for section in ('skills', 'cloud_skills', 'host_skills'):

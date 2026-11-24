@@ -43,9 +43,17 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         (self.work / "keep.txt").write_bytes(b"user-owned input\n")
         self.event("UserPromptSubmit", prompt="Deliver both files from the source and preserve the input.")
 
+    def run_node(self, arguments, *, input_data=None, encoding="utf-8", timeout=10):
+        return subprocess.run([self.node, *arguments], input=input_data, encoding=encoding,
+                              capture_output=True, env=self.environment, cwd=self.work, timeout=timeout)
+
+    def write_preload(self, name, script):
+        self.preload = self.root / name
+        self.preload.write_text(script, encoding="utf-8")
+
     def submit_with_preload(self, preload):
-        return subprocess.run([self.node, '--require', str(preload), str(RUNTIME), '--hook', 'UserPromptSubmit'],
-            input='{}', encoding='utf-8', capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+        return self.run_node(['--require', str(preload), str(RUNTIME), '--hook', 'UserPromptSubmit'],
+            input_data='{}')
 
     def workspace_failure_marker(self):
         key = str(self.work).lower() if os.name == 'nt' else str(self.work)
@@ -54,9 +62,8 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
     def invoke(self, request, *, hook=False, success=True):
         request = {"session_id": getattr(self, 'session', 'test-session'), "cwd": str(self.work), **request}
         preload = ['--require', str(self.preload)] if hasattr(self, 'preload') else []
-        result = subprocess.run([self.node, *preload, str(RUNTIME), *(["--hook", request['hook_event_name']] if hook else [])],
-                                input=json.dumps(request), text=True, encoding="utf-8",
-                                capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+        result = self.run_node([*preload, str(RUNTIME), *(["--hook", request['hook_event_name']] if hook else [])],
+            input_data=json.dumps(request))
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
@@ -240,9 +247,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.bind()
         self.pause('Another task is still paused.')
         old_files = self.state_snapshot()
-        lost = subprocess.run([self.node, str(RUNTIME), '--hook', 'UserPromptSubmit'],
-            input='{', text=True, encoding='utf-8', capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        lost = self.run_node([str(RUNTIME), '--hook', 'UserPromptSubmit'], input_data='{')
         self.assertNotEqual(lost.returncode, 0)
         self.assertIn('invalid-json-input', lost.stderr)
         marker = next(self.state.glob('*.workspace-input-failure.json'))
@@ -250,12 +255,10 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         old_status = self.status()
         self.assertTrue(old_status['needsNativeReplay'])
         target = 'pending-startup-task'
-        startup = subprocess.run([self.node, str(RUNTIME.with_name('accord-hook.cjs'))],
-            input=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup',
-                              'session_id': target, 'cwd': str(self.work),
-                              'model': 'test-model', 'turn_id': 'later-turn'}),
-            text=True, encoding='utf-8', capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        startup = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
+            input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup',
+                'session_id': target, 'cwd': str(self.work),
+                'model': 'test-model', 'turn_id': 'later-turn'}))
         self.assertEqual(startup.returncode, 0, startup.stderr)
         self.assertIn('Accord task entry:', json.loads(startup.stdout)['hookSpecificOutput']['additionalContext'])
         self.assertEqual(self.state_snapshot(),
@@ -294,8 +297,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 '''
         event = {'hook_event_name': 'UserPromptSubmit', 'session_id': 'test-session',
                  'cwd': str(self.work), 'prompt': 'Retain this, but later loss remains unknown.'}
-        result = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(event), str(marker)],
-            env=self.environment, cwd=self.work, text=True, encoding='utf-8', capture_output=True, timeout=10)
+        result = self.run_node(['-e', script, str(RUNTIME), json.dumps(event), str(marker)])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)['injected'])
         captured = read_fixture_json(receipt)
@@ -342,9 +344,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertNotIn('epoch', locator, 'a capture-time token may already be stale')
         # Build only documented helper operations from the emitted native locator.
         def fallback(operation):
-            result = subprocess.run([self.node, str(RUNTIME)],
-                input=json.dumps({**locator, **operation}), text=True, encoding='utf-8',
-                capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+            result = self.run_node([str(RUNTIME)], input_data=json.dumps({**locator, **operation}))
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
         observed = fallback({'op': 'status'})
@@ -361,12 +361,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.pause('Keep the user pause.')
         before = self.status()
         files = self.state_snapshot()
-        self.preload = self.root / 'deny-writes.cjs'
-        self.preload.write_text("const fs=require('node:fs'),open=fs.openSync;"
+        self.write_preload('deny-writes.cjs',
+            "const fs=require('node:fs'),open=fs.openSync;"
             "const denied=()=>{throw Object.assign(Error('read-only-state'),{code:'EACCES'})};"
             "fs.openSync=(p,f,...a)=>f==='r'?open(p,f,...a):denied();"
-            "for(const k of ['mkdirSync','writeFileSync','appendFileSync','renameSync','unlinkSync','writeSync','fsyncSync'])fs[k]=denied;",
-            encoding='utf-8')
+            "for(const k of ['mkdirSync','writeFileSync','appendFileSync','renameSync','unlinkSync','writeSync','fsyncSync'])fs[k]=denied;")
         self.assertEqual(self.status(), before)
         self.assertEqual(self.state_snapshot(), files)
 
@@ -403,11 +402,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.bind()
         checkpoint = self.checkpoint_path()
         before = checkpoint.read_bytes()
-        self.preload = self.root / 'unreadable-checkpoint.cjs'
-        self.preload.write_text("const fs=require('node:fs'),stat=fs.lstatSync,exists=fs.existsSync;"
+        self.write_preload('unreadable-checkpoint.cjs',
+            "const fs=require('node:fs'),stat=fs.lstatSync,exists=fs.existsSync;"
             "fs.existsSync=p=>String(p).endsWith('.state.json')?false:exists(p);"
             "fs.lstatSync=(p,...a)=>{if(String(p).endsWith('.state.json'))"
-            "throw Object.assign(Error('unreadable-checkpoint'),{code:'EACCES'});return stat(p,...a)};", encoding='utf-8')
+            "throw Object.assign(Error('unreadable-checkpoint'),{code:'EACCES'});return stat(p,...a)};")
         self.assertIn('recovery-source-unavailable:checkpoint:EACCES', self.invoke({'op': 'status'}, success=False))
         self.assertEqual(checkpoint.read_bytes(), before)
 
@@ -416,13 +415,13 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.write_outputs()
         revision = self.status()['revision']
         checkpoint = self.checkpoint_path()
-        self.preload = self.root / 'change-during-inspection.cjs'
-        self.preload.write_text("const fs=require('node:fs'),read=fs.readFileSync;let changed=false;"
+        self.write_preload('change-during-inspection.cjs',
+            "const fs=require('node:fs'),read=fs.readFileSync;let changed=false;"
             "fs.readFileSync=(p,...a)=>{const value=read(p,...a);"
             "if(!changed&&String(p).endsWith('summary.json')){changed=true;"
             f"const file={json.dumps(str(checkpoint))};const state=JSON.parse(read(file,'utf8'));"
             "state.mode='paused';state.reason='Later user pause.';"
-            "fs.writeFileSync(file,JSON.stringify(state));}return value;};", encoding='utf-8')
+            "fs.writeFileSync(file,JSON.stringify(state));}return value;};")
         self.assertIn('recovery-source-changed', self.invoke({'op': 'status'}, success=False))
         del self.preload
         self.assertEqual(self.status()['mode'], 'paused')
@@ -507,12 +506,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 
     def test_status_reports_inaccessible_state_directory_without_calling_it_missing(self):
         self.bind()
-        self.preload = self.root / 'inaccessible-directory.cjs'
-        self.preload.write_text("const fs=require('node:fs'),stat=fs.lstatSync,exists=fs.existsSync;"
+        self.write_preload('inaccessible-directory.cjs',
+            "const fs=require('node:fs'),stat=fs.lstatSync,exists=fs.existsSync;"
             f"const target={json.dumps(str(self.state))};"
             "fs.existsSync=p=>String(p)===target?false:exists(p);"
-            "fs.lstatSync=(p,...a)=>{if(String(p)===target)throw Object.assign(Error('denied'),{code:'EACCES'});return stat(p,...a)};",
-            encoding='utf-8')
+            "fs.lstatSync=(p,...a)=>{if(String(p)===target)throw Object.assign(Error('denied'),{code:'EACCES'});return stat(p,...a)};")
         error = self.invoke({'op': 'status'}, success=False)
         self.assertIn('EACCES', error)
         self.assertNotIn('receipt-missing', error)
@@ -526,12 +524,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 lock = self.state / (prefix + suffix)
                 write_fixture_json(lock, {'pid': os.getpid()})
                 before = self.state_snapshot()
-                self.preload = self.root / 'unreadable-lock.cjs'
-                self.preload.write_text("const fs=require('node:fs'),stat=fs.lstatSync,exists=fs.existsSync;"
+                self.write_preload('unreadable-lock.cjs',
+                    "const fs=require('node:fs'),stat=fs.lstatSync,exists=fs.existsSync;"
                     f"const target={json.dumps(str(lock))};"
                     "fs.existsSync=p=>String(p)===target?false:exists(p);"
-                    "fs.lstatSync=(p,...a)=>{if(String(p)===target)throw Object.assign(Error('denied'),{code:'EACCES'});return stat(p,...a)};",
-                    encoding='utf-8')
+                    "fs.lstatSync=(p,...a)=>{if(String(p)===target)throw Object.assign(Error('denied'),{code:'EACCES'});return stat(p,...a)};")
                 try:
                     self.assertIn('EACCES', self.invoke({'op': 'status'}, success=False))
                     self.assertEqual(self.state_snapshot(), before)
@@ -555,10 +552,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         (self.work / "details.csv").write_text(f"id,units\nA,{total}\n", encoding="utf-8")
 
     def startup_guidance(self, source):
-        result = subprocess.run([self.node, str(RUNTIME.with_name('accord-hook.cjs'))],
-            input=json.dumps({'hook_event_name': 'SessionStart', 'source': source}),
-            text=True, encoding='utf-8', capture_output=True, env=self.environment,
-            cwd=self.work, timeout=10)
+        result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
+            input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': source}))
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
 
@@ -656,8 +651,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                                 'model': 'm' * 256, 'permission_mode': 'p' * 256}
                                if source else {'hook_event_name': 'SubagentStart',
                                                'agent_id': 'child', 'agent_type': 'reviewer'})
-                    return subprocess.run([self.node, str(hook)], input=json.dumps(request).encode(),
-                        capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+                    return self.run_node([str(hook)],
+                        input_data=json.dumps(request).encode(), encoding=None)
                 for event in ('startup', 'clear', 'resume', 'compact', 'fork', None):
                     result = invoke(event)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -736,9 +731,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             event = ({'hook_event_name': 'SubagentStart', 'agent_id': 'child', 'agent_type': 'reviewer'}
                      if source == 'subagent' else {'hook_event_name': 'SessionStart', 'source': source,
                                                    'model': 'm' * 256, 'permission_mode': 'p' * 256})
-            result = subprocess.run([self.node, str(package / 'runtime/accord-hook.cjs')],
-                                    input=json.dumps(event).encode(), env=self.environment,
-                                    cwd=self.work, capture_output=True, timeout=10)
+            result = self.run_node([str(package / 'runtime/accord-hook.cjs')],
+                input_data=json.dumps(event).encode(), encoding=None)
             self.assertEqual(result.returncode, 0, result.stderr)
             context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
             self.assertIn(str(entry), context)
@@ -786,10 +780,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
     def test_prompt_notice_preserves_receipts_without_repeating_entry_guidance(self):
         original = (RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex/skills/'
                     'deliver-demand-driven-outcome/references/meta-guidance.md').read_bytes().decode('utf-8')
-        startup = subprocess.run([self.node, str(RUNTIME.with_name('accord-hook.cjs'))],
-            input=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}),
-            text=True, encoding='utf-8', capture_output=True, env=self.environment,
-            cwd=self.work, timeout=10)
+        startup = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
+            input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
         self.assertEqual(startup.returncode, 0, startup.stderr)
         entry = json.loads(startup.stdout)['hookSpecificOutput']['additionalContext']
         self.assertEqual(entry.count(original), 1)
@@ -814,20 +806,16 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 foundation.unlink()
             else:
                 foundation.write_bytes(b'invalid foundation')
-            result = subprocess.run([self.node, str(module), '--hook', 'UserPromptSubmit'],
-                input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'session_id': 'test-session',
-                    'cwd': str(self.work), 'prompt': 'Preserve this actual input.'}),
-                text=True, encoding='utf-8', capture_output=True, env=self.environment,
-                cwd=self.work, timeout=10)
+            result = self.run_node([str(module), '--hook', 'UserPromptSubmit'],
+                input_data=json.dumps({'hook_event_name': 'UserPromptSubmit', 'session_id': 'test-session',
+                    'cwd': str(self.work), 'prompt': 'Preserve this actual input.'}))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('does not establish', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
             observed = self.status()
             self.assertFalse(observed['needsNativeReplay'])
             self.assertEqual(self.invoke({'op': 'read-native-input'})['entries'][-1]['text'], 'Preserve this actual input.')
-            entry = subprocess.run([self.node, str(package / 'runtime/accord-hook.cjs')],
-                input=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}),
-                text=True, encoding='utf-8', capture_output=True, env=self.environment,
-                cwd=self.work, timeout=10)
+            entry = self.run_node([str(package / 'runtime/accord-hook.cjs')],
+                input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
             self.assertNotEqual(entry.returncode, 0)
 
     def test_brief_quarantine_notice_preserves_pause_and_replay_requirements(self):
@@ -858,9 +846,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                          {'agent_id':'','agent_type':'worker'}, {'agent_type':'worker'}):
             event = {'hook_event_name':'SubagentStart','session_id':'test-session',
                      'cwd':str(self.work), **identity}
-            result = subprocess.run([self.node, str(RUNTIME.with_name('accord-hook.cjs'))],
-                input=json.dumps(event), text=True, encoding='utf-8', capture_output=True,
-                env=self.environment, cwd=self.work, timeout=10)
+            result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
+                input_data=json.dumps(event))
             if identity.get('agent_id'):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 output = json.loads(result.stdout)['hookSpecificOutput']
@@ -873,9 +860,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         blocked = self.root / 'not-state-storage'
         blocked.write_bytes(b'original unrelated file')
         self.environment['YIYUAN_ACCORD_TASK_STATE_DIR'] = str(blocked)
-        result = subprocess.run([self.node, str(RUNTIME.with_name('accord-hook.cjs'))],
-            input=json.dumps({'hook_event_name':'SubagentStart','agent_id':'synthetic-child','agent_type':'worker'}),
-            text=True, encoding='utf-8', capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+        result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
+            input_data=json.dumps({'hook_event_name':'SubagentStart','agent_id':'synthetic-child','agent_type':'worker'}))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(blocked.read_bytes(), b'original unrelated file')
 
@@ -911,22 +897,20 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.bind()
         self.pause('User paused.')
         before_checkpoint = self.status()['checkpoint']
-        self.preload = self.root / 'fail-input.cjs'
-        self.preload.write_text("const fs=require('node:fs'), rename=fs.renameSync; "
-            "fs.renameSync=(a,b)=>{if(b.endsWith('.input.json'))throw Error('input-write-failed');return rename(a,b)};",
-            encoding='utf-8')
+        self.write_preload('fail-input.cjs',
+            "const fs=require('node:fs'), rename=fs.renameSync; "
+            "fs.renameSync=(a,b)=>{if(b.endsWith('.input.json'))throw Error('input-write-failed');return rename(a,b)};")
         self.assertIn('input-write-failed', self.invoke(
             {'hook_event_name': 'UserPromptSubmit', 'prompt': 'Changed request.'},
             hook=True, success=False))
         del self.preload
         before = self.state_snapshot()
         # Deterministic permission fault avoids administrator/root bypass of chmod.
-        self.preload = self.root / 'deny-state.cjs'
-        self.preload.write_text("const fs=require('node:fs'); "
+        self.write_preload('deny-state.cjs',
+            "const fs=require('node:fs'); "
             "for(const k of ['realpathSync','statSync','lstatSync','mkdirSync','readFileSync','openSync']) "
             "{const original=fs[k];fs[k]=(...args)=>{if(String(args[0]).startsWith(process.env.YIYUAN_ACCORD_TASK_STATE_DIR)) "
-            "throw Object.assign(Error('denied-state-access'),{code:'EACCES'});return original(...args)}};",
-            encoding='utf-8')
+            "throw Object.assign(Error('denied-state-access'),{code:'EACCES'});return original(...args)}};")
         for source in ['startup', 'clear']:
             result = subprocess.run([self.node, '--require', str(self.preload),
                 str(RUNTIME.with_name('accord-hook.cjs'))],
@@ -998,9 +982,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         before = self.state_snapshot()
         for invalid in (b'\xff', b'\xc0\xaf', b'\xe4\xb8'):
             with self.subTest(invalid=invalid):
-                result = subprocess.run([self.node, str(RUNTIME)],
-                    input=encoded.replace(b'BYTE-MARKER', invalid), capture_output=True,
-                    env=self.environment, cwd=self.work, timeout=10)
+                result = self.run_node([str(RUNTIME)],
+                    input_data=encoded.replace(b'BYTE-MARKER', invalid), encoding=None)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b'')
                 self.assertIn(b'invalid-utf8-input', result.stderr)
@@ -1013,9 +996,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         before_state, before_input = checkpoint.read_bytes(), receipt.read_bytes()
         event = {'session_id': 'test-session', 'cwd': str(self.work),
                  'hook_event_name': 'UserPromptSubmit', 'prompt': 'BYTE-MARKER'}
-        result = subprocess.run([self.node, str(RUNTIME), '--hook', 'UserPromptSubmit'],
-            input=json.dumps(event).encode('utf-8').replace(b'BYTE-MARKER', b'\xff'),
-            capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+        result = self.run_node([str(RUNTIME), '--hook', 'UserPromptSubmit'],
+            input_data=json.dumps(event).encode('utf-8').replace(b'BYTE-MARKER', b'\xff'), encoding=None)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b'')
         self.assertIn(b'invalid-utf8-input', result.stderr)
@@ -1026,9 +1008,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
     def test_entry_hook_rejects_malformed_utf8_without_guidance_or_state_write(self):
         before = self.state_snapshot()
         event = {'hook_event_name': 'SessionStart', 'source': 'startup', 'cwd': 'BYTE-MARKER'}
-        result = subprocess.run([self.node, str(RUNTIME.with_name('accord-hook.cjs'))],
-            input=json.dumps(event).encode('utf-8').replace(b'BYTE-MARKER', b'\xff'),
-            capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+        result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
+            input_data=json.dumps(event).encode('utf-8').replace(b'BYTE-MARKER', b'\xff'), encoding=None)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b'')
         self.assertIn(b'invalid entry hook input', result.stderr)
@@ -1057,9 +1038,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         prompt = '保留用户字面字符\ufffd与中文🧭。'
         event = {'session_id': 'test-session', 'cwd': str(self.work),
                  'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}
-        result = subprocess.run([self.node, str(RUNTIME), '--hook', 'UserPromptSubmit'],
-            input=json.dumps(event, ensure_ascii=False).encode('utf-8'), capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        result = self.run_node([str(RUNTIME), '--hook', 'UserPromptSubmit'],
+            input_data=json.dumps(event, ensure_ascii=False).encode('utf-8'), encoding=None)
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = self.read_receipt()
         self.assertEqual(receipt['nativeInputs'][-1]['prompt'], prompt)
@@ -1098,9 +1078,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 payload = "new Error('private-transport-detail')" if error else ''
                 preload.write_text(f"process.nextTick(() => process.stdin.destroy({payload}));",
                                    encoding='utf-8')
-                result = subprocess.run([self.node, '--require', str(preload), str(RUNTIME)],
-                    input='{}', text=True, encoding='utf-8', capture_output=True,
-                    env=self.environment, cwd=self.work, timeout=10)
+                result = self.run_node(['--require', str(preload), str(RUNTIME)], input_data='{}')
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn('private-transport-detail', result.stderr)
                 self.assertEqual(self.state_snapshot(), before)
@@ -1141,8 +1119,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 process.kill()
                 process.communicate()
         self.assertEqual(self.state_snapshot(), before)
-        help_result = subprocess.run([self.node, '--require', str(preload), str(RUNTIME), '--help'],
-            capture_output=True, text=True, encoding='utf-8', timeout=3, cwd=self.work, env=self.environment)
+        help_result = self.run_node(['--require', str(preload), str(RUNTIME), '--help'], timeout=3)
         self.assertEqual(help_result.returncode, 0)
         self.assertIn('status', json.loads(help_result.stdout))
         self.assertEqual(self.status()['mode'], 'unbound')
@@ -1170,12 +1147,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.pause()
         self.event('SessionStart', source='compact')
         before = self.state_snapshot()
-        self.preload = self.root / 'deny-writes.cjs'
-        self.preload.write_text("const fs=require('node:fs'),open=fs.openSync;"
+        self.write_preload('deny-writes.cjs',
+            "const fs=require('node:fs'),open=fs.openSync;"
             "const deny=()=>{throw Object.assign(new Error('read-only filesystem'),{code:'EROFS'});};"
             "fs.openSync=(p,f,...a)=>f==='r'?open(p,f,...a):deny();"
-            "for(const k of ['writeSync','writeFileSync','mkdirSync','renameSync','unlinkSync'])fs[k]=deny;",
-            encoding='utf-8')
+            "for(const k of ['writeSync','writeFileSync','mkdirSync','renameSync','unlinkSync'])fs[k]=deny;")
         page = self.invoke({'op': 'read-native-input'})
         self.assertTrue(page['available'])
         self.assertEqual(page['entries'][0]['text'],
@@ -1198,14 +1174,14 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         failure = receipt_sibling(receipt, '.input-failure.json')
         for change in ['receipt', 'failure']:
             with self.subTest(change=change):
-                self.preload = self.root / 'concurrent-input.cjs'
-                self.preload.write_text("const fs=require('node:fs'),read=fs.readFileSync;let n=0;"
+                self.write_preload('concurrent-input.cjs',
+                    "const fs=require('node:fs'),read=fs.readFileSync;let n=0;"
                     f"const target={json.dumps(str(receipt))},failure={json.dumps(str(failure))};"
                     "fs.readFileSync=(p,...a)=>{let b=read(p,...a);if(String(p)===target&&++n===2){"
                     + ("let v=JSON.parse(b);v.epoch='concurrent-input';b=Buffer.from(JSON.stringify(v));"
                        if change == 'receipt' else
                        "fs.writeFileSync(failure,JSON.stringify({schema:1,generation:'concurrent-failure'}));")
-                    + "}return b;};", encoding='utf-8')
+                    + "}return b;};")
                 self.assertIn('input-changed-during-read',
                               self.invoke({'op': 'read-native-input'}, success=False))
         del self.preload
@@ -1215,11 +1191,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
     def test_native_text_read_rejects_publication_started_during_read(self):
         receipt = self.receipt_path()
         lock = receipt.with_name(receipt.name + '.lock')
-        self.preload = self.root / 'publication-start.cjs'
-        self.preload.write_text("const fs=require('node:fs'),read=fs.readFileSync;"
+        self.write_preload('publication-start.cjs',
+            "const fs=require('node:fs'),read=fs.readFileSync;"
             f"const target={json.dumps(str(receipt))},lock={json.dumps(str(lock))};"
             "fs.readFileSync=(p,...a)=>{const b=read(p,...a);if(String(p)===target)"
-            "fs.writeFileSync(lock,JSON.stringify({pid:process.pid}));return b;};", encoding='utf-8')
+            "fs.writeFileSync(lock,JSON.stringify({pid:process.pid}));return b;};")
         self.assertIn('input-read-busy', self.invoke({'op': 'read-native-input'}, success=False))
         self.assertTrue(lock.exists())
 
@@ -1295,9 +1271,9 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         path = self.receipt_path()
         self.assertGreater(path.stat().st_size, 128 * 1024)
         before = path.read_bytes()
-        self.preload = self.root / 'fail-input-write.cjs'
-        self.preload.write_text("const fs=require('node:fs');const rename=fs.renameSync;"
-            "fs.renameSync=(a,b)=>{if(String(b).endsWith('.input.json'))throw Error('receipt-write-failed');return rename(a,b)};", encoding='utf-8')
+        self.write_preload('fail-input-write.cjs',
+            "const fs=require('node:fs');const rename=fs.renameSync;"
+            "fs.renameSync=(a,b)=>{if(String(b).endsWith('.input.json'))throw Error('receipt-write-failed');return rename(a,b)};")
         self.assertIn('receipt-write-failed', self.invoke({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Still paused.'}, hook=True, success=False))
         del self.preload
         self.assertEqual(path.read_bytes(), before)
@@ -1390,11 +1366,10 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.pause('Wait for the scoped decision.')
         state = self.read_checkpoint()
         before = self.state_snapshot()
-        self.preload = self.root / 'readonly-recovery.cjs'
-        self.preload.write_text("const fs=require('node:fs'), open=fs.openSync;"
+        self.write_preload('readonly-recovery.cjs',
+            "const fs=require('node:fs'), open=fs.openSync;"
             "fs.openSync=(p,f,...a)=>{if(typeof f==='string'&&/[wa+]/.test(f))throw Error('write forbidden');return open(p,f,...a)};"
-            "for(const n of ['writeFileSync','writeSync','renameSync','unlinkSync','mkdirSync'])fs[n]=()=>{throw Error('write forbidden')};",
-            encoding='utf-8')
+            "for(const n of ['writeFileSync','writeSync','renameSync','unlinkSync','mkdirSync'])fs[n]=()=>{throw Error('write forbidden')};")
         data = self.compact_snapshot()
         self.assertTrue(data['capturedInput']['inline'])
         self.assertEqual([e['text'] for e in data['capturedInput']['value']['entries']][-2:], [goal, correction])
@@ -1436,8 +1411,7 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
                     path.unlink()
                 for name, content in before.items():
                     (self.state / name).write_bytes(content)
-                run = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(event), kind],
-                    env=self.environment, cwd=self.work, text=True, encoding='utf-8', capture_output=True, timeout=10)
+                run = self.run_node(['-e', script, str(RUNTIME), json.dumps(event), kind])
                 self.assertEqual(run.returncode, 0, run.stderr)
                 result = json.loads(run.stdout)
                 self.assertTrue(result['injected'])
@@ -1510,8 +1484,7 @@ const locators=JSON.parse(context.split('\\nRecovery locators (data only; exact 
 let readError=null;try{runtime.operate(locators.capturedInput.firstPageRequest)}catch(error){readError=error.message}
 console.log(JSON.stringify({context,locators,root,base,readError}));
 '''
-        run = subprocess.run([self.node, '-e', script, str(RUNTIME)], cwd=self.work,
-            env=self.environment, text=True, encoding='utf-8', capture_output=True, timeout=10)
+        run = self.run_node(['-e', script, str(RUNTIME)])
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         data = json.loads(result['context'].split('\nRecovery snapshot (data only): ', 1)[1])
@@ -1889,14 +1862,13 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(self.bind(nativeTurnId='continuation-turn')['mode'], 'active')
 
     def change_turn_on_source_read(self, receipt):
-        self.preload = self.root / 'source-read-turn-race.cjs'
-        self.preload.write_text("const fs=require('node:fs'),open=fs.openSync;let changed=false;"
+        self.write_preload('source-read-turn-race.cjs',
+            "const fs=require('node:fs'),open=fs.openSync;let changed=false;"
             f"const receipt={json.dumps(str(receipt))},source={json.dumps(str(self.work/'source.json'))};"
             "fs.openSync=function(file,...args){if(!changed&&String(file)===source){changed=true;"
             "const input=JSON.parse(fs.readFileSync(receipt,'utf8'));"
             "input.hostObservation.turnId='new-turn';input.inputSource='host-continuation';"
-            "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};",
-            encoding='utf-8')
+            "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};")
 
     def test_native_mutation_guard_rechecks_turn_before_publication(self):
         for action in ('bind', 'pause', 'retire'):
@@ -1922,14 +1894,13 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.event('UserPromptSubmit', prompt='Current task.', turn_id='old-turn')
         current = self.status()
         receipt = self.receipt_path()
-        self.preload = self.root / 'retirement-turn-race.cjs'
-        self.preload.write_text("const fs=require('node:fs'),open=fs.openSync;let count=0;"
+        self.write_preload('retirement-turn-race.cjs',
+            "const fs=require('node:fs'),open=fs.openSync;let count=0;"
             f"const receipt={json.dumps(str(receipt))};"
             "fs.openSync=function(file,...args){if(String(file)===receipt+'.lock'&&++count===2){"
             "const input=JSON.parse(fs.readFileSync(receipt,'utf8'));"
             "input.hostObservation.turnId='new-turn';input.inputSource='host-continuation';"
-            "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};",
-            encoding='utf-8')
+            "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};")
         self.assertIn('native-call-turn-conflict', self.invoke(dict(op='retire', epoch=current['epoch'],
             expectedRevision=0, nativeTurnId='old-turn', reason='Late retirement'), success=False))
         del self.preload
@@ -2288,9 +2259,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         length = self.transcript.stat().st_size
         source = json.dumps(str(self.transcript))
         control = json.dumps('{"type":"event_msg","payload":{"type":"task_interrupted"}}\n')
-        self.preload = self.root/'late-control.cjs'
-        self.preload.write_text("const fs=require('node:fs'), flush=fs.fsyncSync;"
-            f"fs.fsyncSync=fd=>{{flush(fd);fs.appendFileSync({source},{control});}};", encoding='utf-8')
+        self.write_preload('late-control.cjs',
+            "const fs=require('node:fs'), flush=fs.fsyncSync;"
+            f"fs.fsyncSync=fd=>{{flush(fd);fs.appendFileSync({source},{control});}};")
         try:
             with self.assertRaisesRegex(AssertionError, 'native-input-evidence-unavailable'):
                 self.bind(nativeTurnId='second', currentHost=second)
@@ -2561,9 +2532,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                                 "last": {"totalTokens": 4000}}}})])
 
     def signals(self, request):
-        result = subprocess.run([self.node, str(RUNTIME), "--context-signals"], input=json.dumps(request),
-                                text=True, encoding="utf-8", capture_output=True, timeout=10,
-                                env=self.environment, cwd=self.work)
+        result = self.run_node([str(RUNTIME), "--context-signals"], input_data=json.dumps(request))
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -2888,9 +2857,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(self.invoke(request)["decision"], "reassess")
 
     def default_storage_fixture(self):
-        self.preload = self.root / 'isolated-os.cjs'
-        self.preload.write_text("const os=require('node:os'); os.homedir=()=>process.env.ACCORD_TEST_HOME; "
-                                "os.tmpdir=()=>process.env.ACCORD_TEST_TEMP;", encoding='utf-8')
+        self.write_preload('isolated-os.cjs',
+            "const os=require('node:os'); os.homedir=()=>process.env.ACCORD_TEST_HOME; "
+                                "os.tmpdir=()=>process.env.ACCORD_TEST_TEMP;")
         self.environment.pop('YIYUAN_ACCORD_TASK_STATE_DIR', None)
         self.environment.update(ACCORD_TEST_HOME=str(self.root / 'home'), ACCORD_TEST_TEMP=str(self.root / 'temp-a'))
         return self.root / 'home/.yiyuan-accord/task-state'
@@ -2912,8 +2881,8 @@ fs.writeFileSync(process.argv[3], JSON.stringify(bound));
 process.kill(process.pid, 'SIGKILL');
 """
         ack = self.root / 'before-process-death.json'
-        killed = subprocess.run([self.node,'--require',str(self.preload),'-e',script,str(RUNTIME),json.dumps(request),str(ack)],
-                                cwd=self.work, env=self.environment, capture_output=True, timeout=10)
+        killed = self.run_node(['--require',str(self.preload),'-e',script,str(RUNTIME),json.dumps(request),str(ack)],
+            encoding=None)
         self.assertNotEqual(killed.returncode, 0)
         self.assertEqual(json.loads(ack.read_text())['revision'], 1)
         self.assertTrue(list(stable.glob('*.state.json')))
@@ -3034,10 +3003,9 @@ process.kill(process.pid, 'SIGKILL');
     def test_failed_resume_publication_cannot_leave_old_input_usable(self):
         self.bind()
         before = self.status()['checkpoint']
-        self.preload = self.root / 'fail-resume.cjs'
-        self.preload.write_text("const fs=require('node:fs'), rename=fs.renameSync; "
-            "fs.renameSync=(a,b)=>{if(b.endsWith('.input.json'))throw Error('resume-write-failed');return rename(a,b)};",
-            encoding='utf-8')
+        self.write_preload('fail-resume.cjs',
+            "const fs=require('node:fs'), rename=fs.renameSync; "
+            "fs.renameSync=(a,b)=>{if(b.endsWith('.input.json'))throw Error('resume-write-failed');return rename(a,b)};")
         self.assertIn('resume-write-failed', self.invoke({'hook_event_name':'SessionStart','source':'resume'},
                                                        hook=True, success=False))
         del self.preload
@@ -3118,18 +3086,16 @@ catch(e){process.stdout.write(e.message);}
         foundation.write_bytes((RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md').read_bytes())
         request = {'hook_event_name': 'UserPromptSubmit', 'session_id': 'no-skill',
                    'cwd': str(self.work), 'prompt': 'What can I do with these orders?'}
-        run = subprocess.run([self.node, str(isolated), '--hook', 'UserPromptSubmit'],
-            input=json.dumps(request), text=True, encoding='utf-8', capture_output=True,
-            env=self.environment, cwd=self.work, timeout=10)
+        run = self.run_node([str(isolated), '--hook', 'UserPromptSubmit'],
+            input_data=json.dumps(request))
         self.assertEqual(run.returncode, 0, run.stderr)
         output = json.loads(run.stdout)
         self.assertEqual(set(output), {'hookSpecificOutput'})
         context = output['hookSpecificOutput']['additionalContext']
         self.assertTrue(isinstance(context, str) and context.strip())
         self.assertEqual(output['hookSpecificOutput']['hookEventName'], 'UserPromptSubmit')
-        status = subprocess.run([self.node, str(isolated)],
-            input=json.dumps({'op': 'status', 'session_id': 'no-skill', 'cwd': str(self.work)}),
-            text=True, encoding='utf-8', capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+        status = self.run_node([str(isolated)],
+            input_data=json.dumps({'op': 'status', 'session_id': 'no-skill', 'cwd': str(self.work)}))
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertEqual(json.loads(status.stdout)['mode'], 'unbound')
         self.assertIsNone(json.loads(status.stdout)['checkpoint'])
@@ -3333,11 +3299,11 @@ catch(e){process.stdout.write(e.message);}
             'path':'keep.txt','observed':current['inspection']['inputs'][1]['current'],
             'reason':'Bounded removal after inspected state.'}])
         request['inputs'] = ['source.json']
-        self.preload = self.root/'change-removed-input.cjs'
-        self.preload.write_text("const fs=require('node:fs'),path=require('node:path'),open=fs.openSync;let changed=false;"
+        self.write_preload('change-removed-input.cjs',
+            "const fs=require('node:fs'),path=require('node:path'),open=fs.openSync;let changed=false;"
             "fs.openSync=(p,f,...args)=>{if(f==='r'&&path.basename(String(p))==='summary.json'&&!changed){"
             "changed=true;fs.writeFileSync(path.join(path.dirname(String(p)),'keep.txt'),'external change');}"
-            "return open(p,f,...args);};", encoding='utf-8')
+            "return open(p,f,...args);};")
         before = self.state_snapshot()
         try:
             self.assertIn('input-revision-unstable', self.invoke(request, success=False))
@@ -3601,8 +3567,7 @@ catch(e){process.stdout.write(e.message);}
             request['padding'] = 'x' * (size - len(json.dumps(request).encode()))
             raw = json.dumps(request).encode()
             self.assertEqual(len(raw), size)
-            return subprocess.run([self.node, str(RUNTIME), *args], input=raw,
-                capture_output=True, env=self.environment, cwd=self.work, timeout=10)
+            return self.run_node([str(RUNTIME), *args], input_data=raw, encoding=None)
 
         request = {'hook_event_name':'UserPromptSubmit', 'prompt':'Exact bounded input.'}
         allowed = invoke_raw(request, ['--hook','UserPromptSubmit'], 8 * 1024 * 1024)
@@ -3699,8 +3664,7 @@ fs.renameSync = function(from, to) {
 helper.hook(event);
 process.stdout.write(JSON.stringify({injected}));
 '''
-        result = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(request)],
-            env=self.environment, cwd=self.work, text=True, encoding='utf-8', capture_output=True, timeout=10)
+        result = self.run_node(['-e', script, str(RUNTIME), json.dumps(request)])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)['injected'])
         after = self.status()
@@ -3716,9 +3680,8 @@ process.stdout.write(JSON.stringify({injected}));
                          'hook_event_name': 'UserPromptSubmit', 'prompt': 'Stop.'}
                 del event[missing]
                 before = self.status()['epoch']
-                result = subprocess.run([self.node, str(RUNTIME), '--hook', 'UserPromptSubmit'],
-                    input=json.dumps(event), env=self.environment, cwd=self.work,
-                    text=True, encoding='utf-8', capture_output=True, timeout=10)
+                result = self.run_node([str(RUNTIME), '--hook', 'UserPromptSubmit'],
+                    input_data=json.dumps(event))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('unbound-native-input', result.stderr)
                 self.assertTrue(self.status()['needsNativeReplay'])
@@ -3744,8 +3707,7 @@ fs.renameSync = function(from, to) {
 const output = helper.hook({session_id: 'test-session', cwd, hook_event_name: 'Stop'});
 process.stdout.write(JSON.stringify({injected, output}));
 '''
-        result = subprocess.run([self.node, '-e', script, str(RUNTIME), str(self.work)],
-            env=self.environment, cwd=self.work, text=True, encoding='utf-8', capture_output=True, timeout=10)
+        result = self.run_node(['-e', script, str(RUNTIME), str(self.work)])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {'injected': False, 'output': {}})
         self.assertFalse(self.status()['needsNativeReplay'])
@@ -3764,10 +3726,9 @@ fs.renameSync = function(from, to) {
 };
 ''', encoding='utf-8')
         try:
-            result = subprocess.run([self.node, '-r', str(fault), str(RUNTIME), '--hook', 'UserPromptSubmit'],
-                input=json.dumps({'session_id': 'test-session', 'cwd': str(self.work),
-                                  'hook_event_name': 'UserPromptSubmit', 'prompt': 'Stop.'}),
-                env=self.environment, cwd=self.work, text=True, encoding='utf-8', capture_output=True, timeout=10)
+            result = self.run_node(['-r', str(fault), str(RUNTIME), '--hook', 'UserPromptSubmit'],
+                input_data=json.dumps({'session_id': 'test-session', 'cwd': str(self.work),
+                    'hook_event_name': 'UserPromptSubmit', 'prompt': 'Stop.'}))
         finally:
             lock.unlink()
         self.assertNotEqual(result.returncode, 0)
@@ -4330,8 +4291,8 @@ fs.renameSync = function(from, to) {
     def test_failure_arriving_during_fresh_capture_is_not_acknowledged(self):
         receipt, marker, current = self.seed_retirement_failure()
         self.invoke({'op': 'retire', 'epoch': current['epoch'], 'expectedRevision': 0, 'reason': 'fixture'})
-        self.preload = self.root / 'capture-race.cjs'
-        self.preload.write_text("""
+        self.write_preload('capture-race.cjs',
+            """
 const fs=require('fs'), read=fs.readFileSync; let changed=false;
 fs.readFileSync=function(file,...args) {
  const value=read.call(this,file,...args);
@@ -4339,7 +4300,7 @@ fs.readFileSync=function(file,...args) {
   changed=true; fs.writeFileSync(process.env.TEST_MARKER, '{"schema":1,"generation":"new"}');
  } return value;
 };
-""", encoding='utf-8')
+""")
         self.environment['TEST_MARKER'] = str(marker)
         self.event('UserPromptSubmit', prompt='fresh')
         del self.preload
@@ -4348,14 +4309,14 @@ fs.readFileSync=function(file,...args) {
     def test_retirement_ack_write_failure_restores_receipt(self):
         receipt, marker, current = self.seed_retirement_failure()
         before = receipt.read_bytes()
-        self.preload = self.root / 'ack-failure.cjs'
-        self.preload.write_text("""
+        self.write_preload('ack-failure.cjs',
+            """
 const fs=require('fs'), rename=fs.renameSync;
 fs.renameSync=function(a,b) {
  if (String(b).endsWith('.retired-input-ack.json')) throw Error('injected-ack-failure');
  return rename.apply(this,arguments);
 };
-""", encoding='utf-8')
+""")
         self.assertIn('injected-ack-failure', self.invoke({'op': 'retire', 'epoch': current['epoch'],
             'expectedRevision': 0, 'reason': 'fixture'}, success=False))
         del self.preload
@@ -4367,8 +4328,8 @@ fs.renameSync=function(a,b) {
     def retirement_fault_fixture(self, mode):
         receipt, marker, current = self.seed_retirement_failure()
         ack = receipt_sibling(receipt, '.retired-input-ack.json')
-        self.preload = self.root / 'retire-fault.cjs'
-        self.preload.write_text("""
+        self.write_preload('retire-fault.cjs',
+            """
 const fs = require('fs'), rename = fs.renameSync, read = fs.readFileSync, unlink = fs.unlinkSync; let wrote = false, failed = false;
 fs.unlinkSync = function(file) {
   if (wrote && process.env.FAIL_ACK === '1' && String(file).endsWith('.retired-input-ack.json')) throw new Error('ack-unlink-failure');
@@ -4386,7 +4347,7 @@ fs.readFileSync = function(file, ...args) {
   }
   return read.call(this, file, ...args);
 };
-""", encoding='utf-8')
+""")
         self.environment.update(FAIL_RESTORE='1' if mode else '0', FAIL_MARKER='1' if mode >= 2 else '0',
                                 FAIL_ACK='1' if mode == 3 else '0', FAIL_RECOVERY='0')
         return receipt, marker, ack, current

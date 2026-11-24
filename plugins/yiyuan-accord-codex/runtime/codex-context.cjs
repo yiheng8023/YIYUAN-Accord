@@ -160,6 +160,13 @@ function claimedPageSelection(payload) {
     .some(kind => typeof kind === 'string' && kind.startsWith(PAGE_SELECTION_PART));
 }
 
+function isNonHookHostAttribution(attribution) {
+  if (!Array.isArray(attribution) || attribution.length !== 1 ||
+      !producerKeys(attribution[0], ['provenance']) ||
+      canonical(attribution[0]?.provenance) !== canonical({type: 'harness', hook: false})) return false;
+  return true;
+}
+
 function typedAmbient(line, turnId, activeContextAt) {
   const payload = line?.type === 'response_item' ? line.payload : null;
   const metadata = payload?.internal_chat_message_metadata_passthrough;
@@ -173,9 +180,7 @@ function typedAmbient(line, turnId, activeContextAt) {
     if (Object.keys(payload).sort().join(',') !== 'content,id,internal_chat_message_metadata_passthrough,role,type' ||
         payload.type !== 'message' || payload.role !== 'user' || !boundedText(payload.id, 200) ||
         Object.keys(metadata).sort().join(',') !== 'content_item_kinds,content_item_metadata,create_time,turn_id' ||
-        !Number.isFinite(metadata.create_time) || !Array.isArray(attribution) || attribution.length !== 1 ||
-        Object.keys(attribution[0] || {}).join(',') !== 'provenance' ||
-        canonical(attribution[0]?.provenance) !== canonical({type: 'harness', hook: false}) ||
+        !Number.isFinite(metadata.create_time) || !isNonHookHostAttribution(attribution) ||
         !Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'input_text' ||
         Object.keys(content[0]).sort().join(',') !== 'text,type' || !goalUtf8Text(content[0].text)) return false;
     const value = content[0].text;
@@ -526,6 +531,91 @@ function approvedPrefixDirectoryDelta(line) {
   const prefixes = permissions.approved_command_prefixes;
   return Array.isArray(prefixes) && prefixes.length > 0 && prefixes.every(prefix =>
     Array.isArray(prefix) && prefix.length > 0 && prefix.every(text));
+}
+
+// A composer can declare its next model in a partial world record before the
+// new turn context. Keep this distinct from directories and global metadata.
+function composerModelDelta(line) {
+  const p = line?.payload, state = p?.state, model = state?.model;
+  const allocation = state?.cloud_skills?.allocation;
+  return line?.type === 'world_state' && producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
+    producerKeys(p, ['full', 'state']) && p.full === false &&
+    producerKeys(state, ['cloud_skills', 'collaboration_mode', 'model']) &&
+    producerKeys(state.cloud_skills, ['allocation']) &&
+    producerKeys(allocation, ['totalBudget', 'cloudLimit']) &&
+    producerKeys(allocation.totalBudget, ['tokens']) &&
+    integer(allocation.totalBudget.tokens) && integer(allocation.cloudLimit) &&
+    producerKeys(model, ['model', 'instructions']) && boundedText(model.model, 200) &&
+    typeof model.instructions === 'string' && /^[a-f0-9]{40}$/u.test(model.instructions) &&
+    producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model
+    ? model.model : null;
+}
+
+function composerModelInstruction(line, turnId, kind) {
+  const value = line?.payload, metadata = value?.internal_chat_message_metadata_passthrough, source = line?.metadata;
+  return line.type === 'response_item' &&
+    producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload', 'metadata']) &&
+    producerKeys(source, ['client_authored', 'history_sequence', 'sampled_through_sequence', 'model_search_state']) &&
+    source.client_authored === false && integer(source.history_sequence) && integer(source.sampled_through_sequence) &&
+    source.model_search_state === 'unused' &&
+    producerKeys(value, ['type', 'id', 'role', 'content', 'internal_chat_message_metadata_passthrough']) &&
+    value.type === 'message' && value.role === 'developer' && boundedText(value.id, 200) &&
+    producerKeys(metadata, ['turn_id', 'create_time', 'content_item_kinds', 'content_item_metadata']) &&
+    metadata.turn_id === turnId && Number.isFinite(metadata.create_time) && metadata.create_time > 0 &&
+    canonical(metadata.content_item_kinds) === canonical([kind]) &&
+    isNonHookHostAttribution(metadata.content_item_metadata) &&
+    Array.isArray(value.content) && value.content.length === 1 && producerKeys(value.content[0], ['type', 'text']) &&
+    value.content[0].type === 'input_text' && typeof value.content[0].text === 'string';
+}
+
+function composerModelBoundary(prior, line, event, binding, turn, model, mode) {
+  if (!prior && event !== 'task_complete') return null;
+  const p = line?.payload, at = rolloutUtcTime(line.timestamp);
+  if (event === 'task_complete') {
+    return at && integer(line.ordinal) && producerKeys(p, ['type', 'turn_id', 'root_turn_id', 'completed_at'],
+      ['error', 'last_agent_message', 'started_at', 'duration_ms', 'time_to_first_token_ms', 'thread_id', 'session_id']) &&
+      executionIdsMatch(p, binding.sessionId, turn, turn) && p.error == null && integer(p.completed_at) &&
+      boundedText(model, 200) && text(mode)
+      ? {ordinal: line.ordinal, at, closedTurn: turn, fromModel: model, mode} : null;
+  }
+  if (!prior || !at || at < prior.at || !integer(line.ordinal) || line.ordinal !== prior.ordinal + 1) return null;
+  const next = {...prior, ordinal: line.ordinal, at};
+  if (!prior.turnId && event === 'thread_settings_applied') {
+    const settings = p.thread_settings;
+    return producerKeys(p, ['type', 'thread_id', 'thread_settings']) && p.thread_id === binding.sessionId &&
+      boundedText(settings?.model, 200) && text(settings.cwd) && samePath(settings.cwd, binding.cwd)
+      ? {...next, candidateModel: settings.model} : null;
+  }
+  if (!prior.turnId && event === 'task_started') {
+    const a = p.turn_attribution;
+    return producerKeys(p, ['type', 'turn_id', 'root_turn_id', 'turn_attribution', 'started_at',
+      'collaboration_mode_kind'], ['model_context_window', 'thread_id', 'session_id']) &&
+      executionIdsMatch(p, binding.sessionId, p.turn_id, p.turn_id) && prior.candidateModel && prior.candidateModel !== prior.fromModel &&
+      boundedText(p.turn_id, 200) && p.turn_id !== prior.closedTurn && p.root_turn_id === p.turn_id &&
+      integer(p.started_at) && p.collaboration_mode_kind === prior.mode &&
+      producerKeys(a, ['turn_id', 'root_turn_id', 'turn_trigger', 'parent_turn_id', 'initiating_agent_path']) &&
+      a.turn_id === p.turn_id && a.root_turn_id === p.turn_id && a.turn_trigger === 'composer' &&
+      a.parent_turn_id === null && a.initiating_agent_path === null ? {...next, turnId: p.turn_id, instructions: 0} : null;
+  }
+  if (!prior.turnId) return null;
+  if (prior.instructions < 2) {
+    const kind = ['model.instructions', 'collaboration_mode.instructions'][prior.instructions];
+    return composerModelInstruction(line, prior.turnId, kind) ? {...next, instructions: prior.instructions + 1} : null;
+  }
+  const changed = composerModelDelta(line);
+  return changed === prior.candidateModel ? {...next, changed} : null;
+}
+
+function composerModelContext(boundary, line, binding) {
+  const p = line?.payload, at = rolloutUtcTime(line.timestamp);
+  return line.type === 'turn_context' && producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) &&
+    line.ordinal === boundary.ordinal + 1 && at && at >= boundary.at &&
+    producerKeys(p, ['turn_id', 'root_turn_id', 'cwd', 'model', 'collaboration_mode'],
+      ['disabled_plugin_ids', 'approval_policy', 'approvals_reviewer', 'permission_profile', 'comp_hash',
+        'multi_agent_version', 'realtime_active', 'effort', 'summary', 'sandbox_policy', 'thread_id', 'session_id']) &&
+    executionIdsMatch(p, binding.sessionId, boundary.turnId, boundary.turnId) &&
+    text(p.cwd) && samePath(p.cwd, binding.cwd) && p.model === boundary.changed &&
+    p.collaboration_mode?.mode === boundary.mode && p.collaboration_mode.settings?.model === boundary.changed;
 }
 
 function rolloutUtcTime(value) {
@@ -1196,6 +1286,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const sameTurnFrom = extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
+  let turnMode = null, composerBoundary = null, lastComposerClosure = null;
+  const seenTurnContexts = new Set([turn]);
   let index = stream ? start - 1 : -1;
   for (const row of stream ? stream.rows() : rows) {
     if (row === null) { yield; continue; } // Yield to native cancellation between bounded reads.
@@ -1216,6 +1308,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const event = line.type === 'event_msg' ? payload?.type : null;
     if (event === 'task_started') taskStart = line;
     const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
+    if (composerBoundary?.changed) {
+      if (!composerModelContext(composerBoundary, line, binding)) return empty('native-input-control-unrecognized');
+      composerBoundary = null;
+    } else if (event === 'task_complete' && payload.turn_id === turn) {
+      composerBoundary = lastComposerClosure === turn ? null :
+        composerModelBoundary(null, line, event, binding, turn, model, turnMode);
+      lastComposerClosure = turn;
+    } else if (event === 'task_started' && seenTurnContexts.has(payload.turn_id)) {
+      composerBoundary = null;
+    } else {
+      composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
+    }
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
         (line.type === 'turn_context' && (payload?.turn_id !== suffix.turnId || payload?.model !== suffix.model) ||
          event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== suffix.turnId ||
@@ -1245,6 +1349,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       if (payload.turn_id !== turn) {
         turn = payload.turn_id;
+        seenTurnContexts.add(turn);
         hookAt = null;
         const hook = hooks[inputIndex];
         if (hook && (!hook.turnId || hook.turnId === turn)) {
@@ -1253,6 +1358,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         }
       }
       model = payload.model; contextAt = Date.parse(line.timestamp);
+      turnMode = executionIdsMatch(payload, binding.sessionId, turn, turn) ? payload.collaboration_mode?.mode : null;
       activeContextAt = rolloutUtcTime(line.timestamp);
       if (index === start) originModel = model;
       signals.push([row.offset, digest]);
@@ -1269,6 +1375,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       // Full snapshots change the reviewed bytes without proving permission.
       if (payload?.full === true) {
         signals.push([row.offset, digest]); fullOffsets.add(row.offset);
+        continue;
+      }
+      if (composerBoundary?.changed) {
+        signals.push([row.offset, digest]);
+        controls.push({turnId: composerBoundary.turnId, sourceRef: `${sourceRef}#byte=${row.offset}`,
+          recordOffset: row.offset, recordSha256: digest, type: 'world_state', section: 'composer-model-transition',
+          fromModel: composerBoundary.fromModel, toModel: composerBoundary.changed,
+          controlDisposition: 'host-control-not-human-or-permission'});
         continue;
       }
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
@@ -1434,6 +1548,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
     }
   }
+  if (composerBoundary?.changed) return empty('native-input-control-unrecognized');
   if (matchOrigin) return empty('native-input-origin-unavailable');
   if (pendingResume || resumeIndex !== resumes.length || scan.resumeControl &&
       (turn !== scan.resumeControl.turnId || model !== scan.resumeControl.model)) {
