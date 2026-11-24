@@ -1,6 +1,6 @@
 {
   "name": "yiyuan-accord-codex",
-  "version": "3.3.20-dev.36+r182",
+  "version": "3.3.20-dev.37+r183",
   "description": "Helps agents pursue user outcomes by assessing feasibility, coordinating capabilities, correcting work and verifying results within the user's authority.",
   "author": {
     "name": "yiheng8023",

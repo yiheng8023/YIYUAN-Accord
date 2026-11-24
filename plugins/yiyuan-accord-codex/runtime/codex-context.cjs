@@ -622,11 +622,11 @@ function originMatcher(line, prior, binding, promptHash) {
 }
 
 function retryOrigin(rows, binding, promptHash) {
+  let prior = null;
   for (let index = 0; index + 1 < rows.length; index++) {
     const line = parseRow(rows[index]);
+    if (line?.type === 'event_msg' && line.payload?.type === 'task_started' && line.payload.turn_id === binding.turnId) prior = line;
     if (line?.type !== 'turn_context' || line.payload?.turn_id !== binding.turnId) continue;
-    const prior = rows.slice(0, index).map(parseRow).findLast(item =>
-      item?.type === 'event_msg' && item.payload?.type === 'task_started' && item.payload.turn_id === binding.turnId);
     const match = originMatcher(line, prior, binding, promptHash);
     for (let next = index + 1; next < rows.length; next++) {
       const result = match(rows[next], parseRow(rows[next]));
@@ -1422,9 +1422,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     return empty('native-input-current-host-conflict');
   }
   if (scan.expectedTurnId && scan.expectedTurnId !== turn) return empty('native-input-current-turn-conflict');
-  const cursor = {sourceId: `${identity.dev}:${identity.ino}`, headSha256: headHash, anchorOffset,
+  const cursorAt = (offset, scoped) => ({sourceId: `${identity.dev}:${identity.ino}`, headSha256: headHash, anchorOffset: offset,
     endOffset: tailOffset + tail.length, prefixSha256: stream ? stream.hashAt(tailOffset + tail.length) : crypto.createHash('sha256')
-      .update(tail.subarray(anchorOffset - tailOffset)).digest('hex'), signalsSha256: sha(signals)};
+      .update(tail.subarray(offset - tailOffset)).digest('hex'), signalsSha256: sha(scoped)});
+  const cursor = cursorAt(anchorOffset, signals);
   for (const expected of [scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
     const prefix = stream ? null : tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
     const retained = expected !== scan.expectedCursor;
@@ -1442,11 +1443,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   }
   if (scan.readPart && !selectedPart) return empty('native-source-record-unavailable');
   const supported = records.every(record => record.supported);
+  const complete = pendingInputs.length === 0 && enrichments.length === 0 && supported;
+  const next = scan.nextBasis;
+  const nextIndex = !stream && complete && !resumes.length && next?.source.turnId === turn && next.source.model === model
+    ? retryOrigin(rows, next.source, next.promptSha256) : -1;
+  const nextOffset = nextIndex > start ? rows[nextIndex].offset : null;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
+    ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
+      cursor: cursorAt(nextOffset, signals.filter(([offset]) => offset >= nextOffset))}} : {}),
     ...(resumes.length ? {recoveredControl: {resumes, cursor}, recoveredInterruptOffsets} : {}),
     ...(selectedPart ? {selectedPart} : {}),
     capturedPrefixMatched: true, latestInputReconciled: pendingInputs.length === 0,
-    latestNativeInputsComplete: pendingInputs.length === 0 && enrichments.length === 0 && supported,
+    latestNativeInputsComplete: complete,
     currentTurnId: turn, currentModel: model, originModel, sourceRef, sourceReleaseAllowed: false,
     contentCoverage: !supported ? 'unsupported-native-content' : records.some(record => record.parts.some(part => part.type === 'image'))
       ? 'structured-text-png-records' : 'text-records'};

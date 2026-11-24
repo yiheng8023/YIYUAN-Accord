@@ -2273,6 +2273,66 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertLessEqual(json.loads(metrics.read_text())['bytes'], 65536)
         self.assertEqual(receipt.read_bytes(), before_receipt)
 
+    def test_verified_new_turn_advances_origin_without_losing_a_later_gap(self):
+        checkpoint, receipt = self.origin_bound_task()
+        pending = ['Check the existing acknowledgement.']
+        self.bind(nativeTurnId='native-turn', currentHost=self.native_host, unresolved=pending)
+        self.pause()
+
+        def turn(turn_id, capture=True):
+            prompt = f'Review {turn_id} and keep the pause.'
+            self.append_native('turn_context', dict(turn_id=turn_id, cwd=str(self.work), model='fixture-model'))
+            if capture:
+                self.event('UserPromptSubmit', prompt=prompt, turn_id=turn_id,
+                           model='fixture-model', transcript_path=str(self.transcript))
+            self.append_native('response_item', {'type': 'message', 'role': 'user',
+                'content': [{'type': 'input_text', 'text': prompt}]})
+            return dict(self.native_host, turnId=turn_id)
+
+        self.append_origin_padding(16*1024*1024)
+        second = turn('second')
+        before = receipt.read_bytes()
+        view = self.invoke(dict(op='status', nativeInputEvidence=True, currentHost=second))
+        self.assertTrue(view['nativeInputEvidence']['latestNativeInputsComplete'])
+        paused = checkpoint.read_bytes()
+        self.assertNotIn('nextNativeInputOrigin', json.loads(paused))
+        length = self.transcript.stat().st_size
+        source = json.dumps(str(self.transcript))
+        control = json.dumps('{"type":"event_msg","payload":{"type":"task_interrupted"}}\n')
+        self.preload = self.root/'late-control.cjs'
+        self.preload.write_text("const fs=require('node:fs'), flush=fs.fsyncSync;"
+            f"fs.fsyncSync=fd=>{{flush(fd);fs.appendFileSync({source},{control});}};", encoding='utf-8')
+        try:
+            with self.assertRaisesRegex(AssertionError, 'native-input-evidence-unavailable'):
+                self.bind(nativeTurnId='second', currentHost=second)
+        finally:
+            del self.preload
+        self.assertEqual((checkpoint.read_bytes(), receipt.read_bytes()), (paused, before))
+        with self.transcript.open('r+b') as stream:
+            self.assertGreater(stream.seek(0, os.SEEK_END), length)
+            stream.truncate(length)
+        self.bind(nativeTurnId='second', currentHost=second)
+        saved = read_fixture_json(checkpoint)
+        self.assertEqual(receipt.read_bytes(), before)
+        self.assertGreater(saved['nextNativeInputOrigin']['cursor']['anchorOffset'],
+                           saved['nativeInputOriginProof']['cursor']['anchorOffset'])
+
+        self.append_origin_padding(17*1024*1024)
+        turn('uncaptured', capture=False)
+        third = turn('third')
+        view = self.invoke(dict(op='status', nativeInputEvidence=True, currentHost=third))
+        evidence = view['nativeInputEvidence']
+        self.assertEqual([item['turnId'] for item in evidence['pendingInputs']], ['uncaptured'])
+        self.assertEqual(evidence['cursor']['anchorOffset'], saved['nextNativeInputOrigin']['cursor']['anchorOffset'])
+        before = self.state_snapshot()
+        with self.assertRaisesRegex(AssertionError, 'native-input-reconciliation-required'):
+            self.bind(nativeTurnId='third', currentHost=third, resumeReason='Attempt to resume before review.')
+        self.assertEqual(self.state_snapshot(), before)
+        self.invoke(dict(op='reconcile-native-input', epoch=view['epoch'], expectedRevision=view['revision'],
+            nativeTurnId='third', currentHost=third, evidenceCursor=evidence['cursor']))
+        self.assertEqual(self.bind(nativeTurnId='third', currentHost=third)['mode'], 'paused')
+        self.assertEqual(self.status()['checkpoint']['unresolved'], pending)
+
     def transcript_request(self, observation):
         request = self.context_request()
         request.update(nativeContext=True, currentHost=self.native_host, conditions=observation['conditions'])
