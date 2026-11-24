@@ -908,6 +908,24 @@ actual readers. Account for lookup time, context, manual synchronization,
 refresh, fault recovery and upkeep before retiring a repeated view. Keep
 decisions, rationale and the evidence behind them at their owning sources.
 
+##### Development and application graph boundaries
+
+Keep the meaning of nodes, typed relationships and provenance portable.
+Maintain a separate source set, index, access policy and resource lifecycle
+for each side.
+
+| Boundary | Development and maintenance | Application |
+| --- | --- | --- |
+| Facts and readers | Authorized project sources, candidate packages, cases and maintenance evidence | The owning host's current task, workspace, effective authority, relevant inputs and effects |
+| Queries and state | Impact analysis, evidence joins and release maintenance on pinned revisions | Task-scoped plans and recovery from a bound read of current host state |
+| Access and failure | Maintainers read the sources needed for that review and can re-derive the index | The host enforces task access. A missing or stale view falls back to owning sources, with affected actions held until their facts are known |
+
+Use an explicit, versioned contract for shared definitions or logic that
+ships through the normal release path. Observations from application work
+reach maintenance through an authorized evidence submission with only the
+needed facts and provenance. Review that submission on its own scope before
+using it for acceptance. Each side derives and retires its own index.
+
 <a id="async-coordination"></a>
 
 ### Synchronization and asynchronous work
