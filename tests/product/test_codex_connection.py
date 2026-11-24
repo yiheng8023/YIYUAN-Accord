@@ -410,6 +410,13 @@ class CodexConnectionTests(unittest.TestCase):
 
 
 class NativeStateMcpTransportTests(NativeStateMcpFixture, unittest.TestCase):
+
+    def test_repository_entry_preserves_version_paths_and_transport_failure(self):
+        self.wire_entry = ROOT / 'runtime/native-state-mcp.cjs'
+        self.test_invalid_utf8_oversize_and_truncated_input_have_no_state_effect()
+        self.test_real_stdio_negotiation_zero_id_unknown_method_and_eof()
+        self.test_relative_state_override_keeps_its_startup_directory_base()
+
     def test_transport_backpressure_bounds_synchronous_and_invalid_responses(self):
         script = """
 const {Readable,Writable}=require('node:stream');

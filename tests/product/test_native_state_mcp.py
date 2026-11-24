@@ -519,6 +519,7 @@ class StoredTaskStateFixture:
 
 
 class NativeStateMcpFixture(StoredTaskStateFixture):
+    wire_entry = BRIDGE
 
     @property
     def turn_metadata(self):
@@ -985,7 +986,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.append_rollout(transcript, record)
 
     def run_wire(self, data):
-        return subprocess.run([self.node, str(BRIDGE)], input=data, capture_output=True,
+        return subprocess.run([self.node, str(self.wire_entry)], input=data, capture_output=True,
             env=self.env, cwd=self.work, timeout=10)
 
     def start_execution_wire(self, capability_cli=None, direct=False, peer_mode=None, state_delay_ms=None, contain=False):
@@ -5522,18 +5523,6 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertEqual(json.loads(result['content'][0]['text']), value)
                 self.assertEqual(value['effect'], 'not-requested')
         self.assertFalse(self.state.exists())
-
-    def test_repository_entry_preserves_version_paths_and_transport_failure(self):
-        original = BRIDGE
-        try:
-            # Reuse the original full protocol, relative-env and bad-frame cases
-            # through the repository entry as well as the packaged entry.
-            globals()['BRIDGE'] = ROOT / 'runtime/native-state-mcp.cjs'
-            self.test_invalid_utf8_oversize_and_truncated_input_have_no_state_effect()
-            self.test_real_stdio_negotiation_zero_id_unknown_method_and_eof()
-            self.test_relative_state_override_keeps_its_startup_directory_base()
-        finally:
-            globals()['BRIDGE'] = original
 
     def test_shared_entries_keep_distinct_version_sources_and_failed_start_exit(self):
         repo = self.root / 'repo'
