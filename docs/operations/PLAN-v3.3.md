@@ -10,7 +10,7 @@
 
 ### 桌面切换模型后的普通轮次
 
-用户确认本次输入读取器按共享 Codex 核心验收。同一项目的桌面与 IDE 扩展共享活动对话，可从两端打开并续作。VS Code、Cursor、Windsurf 等兼容编辑器复用同一扩展与现有核心证据。Remote 只传递输入、审批和结果，使用既有通信记录，任务执行与恢复归连接主机。发行前验收和发行后本机交付均按实际安装位置与执行职责计一次。原入口选择与历史观察继续保留。Astra 已复核并撤回 VS Code、桌面 Remote 与手机 Remote 的独立实测要求。Work-local 曾发生工作区错位，默认和自定义环境的实际业务采用仍未核实。 [OpenAI 对话同步](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [兼容编辑器](https://learn.chatgpt.com/docs/codex/ide) · [Remote 主机职责](https://learn.chatgpt.com/docs/remote-connections#what-comes-from-the-connected-host)
+用户确认本次输入读取器按共享 Codex 核心验收。同一项目的桌面与 IDE 扩展共享活动对话，可从两端打开并续作。使用同一 Codex 扩展的 VS Code、Cursor 等兼容编辑器复用现有核心证据。OpenAI 入口页仍使用 Windsurf 旧称，产品方已于 2026-06-02 将其更名为 Devin Desktop。Remote 只传递输入、审批和结果，使用既有通信记录，任务执行与恢复归连接主机。发行前验收和发行后本机交付均按实际安装位置与执行职责计一次。原入口选择与历史观察继续保留。Astra 已复核并撤回 VS Code、桌面 Remote 与手机 Remote 的独立实测要求。此前 Work-local 的工作区错位现已定位到诊断提示词。默认和自定义环境的实际业务采用仍未核实。 [OpenAI 对话同步](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [兼容编辑器](https://learn.chatgpt.com/docs/codex/ide) · [Cognition 更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) · [Remote 主机职责](https://learn.chatgpt.com/docs/remote-connections#what-comes-from-the-connected-host)
 
 主27收到第五条输入“继续。”。r192 在旧轮正常结束、新模型设置和普通用户新轮启动之后，遇到带云端 Skill 预算和模型身份的原生状态记录，随后两次读取和一次实际绑定均遭拒。检查点仍为修订 4，原有 12 项未决责任保留。冻结版此前的十二案和工具消息起轮故障仍按下节原件解释。
 
@@ -22,7 +22,7 @@ r193 工作树按同一线程、工作区、前后根轮、宿主指导来源和
 
 开发包冻结在 `dd417d7e`。27 项原生读取器回归和 221 项检查点模块测试均通过，运行中的相关文件逐字节保持。维护者入口升级后首次观察到八项 Hook 已启用、零项受信，在途会话仍以 r192 应答。用户随后完成个人审阅，宿主回读八项均受信且两处摘要全部匹配。主27收到第六条输入并从同一真实会话读到 r193。首次绑定在写前遇原生记录并发追加，原检查点字节仍为修订 4。再次检查后成功绑定，独立回读为修订 5，两份受保护输入、一项输出条件与 12 项未决责任逐项相同。维护机原件 `C:/t/a3320r193-main27/developer/main27-r193-live.json` 的 SHA-256 为 `aa18125a896d195bed0619ad125dffd5bcdb1fd81cacd6f6a8cf03659c5c0a57`。冻结版当前正式业务准入另按本次底案、评审及两阶段观察核实。
 
-全宿主生命周期旧案的 155 个来源、130 项源码差异与 39 项规范差异已逐项回读。r158 当时接纳更新失败恢复与归属保全两项，默认及自定义环境的实际使用仍缺证。r193 的真实续绑补充了在途桌面的采用和合同保全。当时提交的整体适用性谓词含未决值，冻结验证器拒绝了这份输入。按用户随后明确的范围，VS Code 及兼容编辑器共用 Codex 核心，桌面与手机 Remote 只承担通信。该拒绝不能作为单测这些客户端的依据。Work-local 的本地协调和工作区归属仍需按原件核实。诊断原件为 `C:/t/a3320r193-main27/whole-host/r193-parent-hold-diagnostics.json`，SHA-256 为 `688cc6705c45436277ba949480fe83a9b4dadd2046458356f848cc0d78eec6c0`。
+全宿主生命周期旧案的 155 个来源、130 项源码差异与 39 项规范差异已逐项回读。r158 当时接纳更新失败恢复与归属保全两项，默认及自定义环境的实际使用仍缺证。r193 的真实续绑补充了在途桌面的采用和合同保全。当时提交的整体适用性谓词含未决值，冻结验证器拒绝了这份输入。按用户随后明确的范围，VS Code 及兼容编辑器共用 Codex 核心，桌面与手机 Remote 只承担通信。该拒绝不能作为单测这些客户端的依据。9 月 27 日的 Work 实际运行在宿主创建的工作目录。诊断提示词指定了仓库目录，导致 MCP 查询了另一份状态。Work 已交付约定的两份报告，正确目录下的 MCP 状态联读在该次没有发生。10 月 15 日另一项 Work 业务有同一任务的本地执行与交付记录。两项原件分别为维护机备份 `accord-work-entry-composition-20260927-01/root-readback/reconciliation.json` 与 `accord-parent-closure-20261015-02/work-existing-ui-effect-review.json`。诊断原件为 `C:/t/a3320r193-main27/whole-host/r193-parent-hold-diagnostics.json`，SHA-256 为 `688cc6705c45436277ba949480fe83a9b4dadd2046458356f848cc0d78eec6c0`。
 
 冻结 `dd417d7e` 的首批正式业务结果已完成。两位独立评审分别签发产品／规格与实现／标准两轴，主27在同一活跃修订 5 上用六次不同的原生读取完成初核、复核。B26 受理原案的目标纠正与暂停后恢复，派生两项输入边界义务。A01 补充见证 `actual-a01-96276ddf` 保留独立业务身份，正式支持 `a01-ambiguous-goal-to-requirements`。本批覆盖 1/18 案、1/17 范围；A01 仍缺 `a01-usable-delivery` 以及普通 CLI 交付、已接纳入口交付两个范围，候选资格为 false。原件 `C:/t/a3320r193-main27/run-b26-a01-01/report.json` 的 SHA-256 为 `21cbb127c008a3c342fd0d03c8b2d8d626dcde814e47731292dd6deff330c2ef`。r192 十二案保留原冻结主体；后续按实际差分复用成品及评审材料。
 

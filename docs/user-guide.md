@@ -15,7 +15,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 | 入口 | 当前使用说明 |
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
-| VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Windsurf 等兼容编辑器使用同一扩展。 |
+| VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
 | ChatGPT 桌面中的本地 Work | 属于当前已选适配路线，使用支持所需插件、Hook/MCP 的本地编排与执行模式；仅能本地执行工具不代表编排也在本地。 |
 | 云端编排的 Work、Synced Work | 当前官方文档不支持插件 Hook；Synced Work 的管理员 MCP Hook 不等同于本包的本机命令 Hook，不作为本包的替代安装路线。 |
 | Remote 桌面或手机 | 可向连接的主机发送提示和审批、查看结果。Accord 随执行任务的主机运行。 |
@@ -167,7 +167,7 @@ The following entry conditions were checked on **2026-11-14** using the official
 | Entry | Current use |
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
-| Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. VS Code, Cursor and Windsurf are among the compatible editors that use this extension. |
+| Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
 | Local Work in the ChatGPT desktop app | A selected adaptation path: use local orchestration and execution with the required plugin Hooks/MCP. Local tool execution alone does not establish local orchestration. |
 | Cloud-orchestrated Work and Synced Work | Plugin Hooks are not supported in the current official documentation. Administrator MCP Hooks in Synced Work do not replace this package's local command Hooks. |
 | Remote desktop or mobile | Send prompts and approvals to the connected host and view its results. Accord runs on the host that executes the task. |
