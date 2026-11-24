@@ -23,6 +23,7 @@ if str(_MCP_FIXTURE_ROOT) not in sys.path:
     sys.path.insert(0, str(_MCP_FIXTURE_ROOT))
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, source_part, write_fixture_json,
+    rollout_event, rollout_item, rollout_record,
 )
 
 
@@ -4532,8 +4533,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
 
         meta = self.turn_metadata
         prompt = 'Keep the pause while reviewing the source.'
-        self.append_timed_rows([{'type': 'response_item', 'payload': {
-            'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': prompt}]}}])
+        self.append_timed_rows([rollout_item('message', role='user', content=[{'type': 'input_text', 'text': prompt}])])
         self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt,
             'turn_id': meta['turn_id'], 'model': meta['model'], 'transcript_path': str(transcript)},
             session=meta['session_id'], hook='UserPromptSubmit')
@@ -4546,15 +4546,15 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         old_turn = meta['turn_id']
         meta['turn_id'] = 'ordinary-new-turn'
         prompt = 'Review the same task in a new turn.'
-        message = {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-            'content': [{'type': 'input_text', 'text': prompt}]}}
+        message = rollout_item('message', role='user',
+            content=[{'type': 'input_text', 'text': prompt}])
         self.append_timed_rows([
-            {'type': 'event_msg', 'payload': {'type': 'task_complete',
-                'turn_id': old_turn, 'root_turn_id': old_turn, 'error': None}},
-            {'type': 'turn_context', 'payload': {'turn_id': 'missed', 'model': meta['model'], 'cwd': str(self.work)}},
+            rollout_event('task_complete',
+                turn_id=old_turn, root_turn_id=old_turn, error=None),
+            rollout_record('turn_context', {'turn_id': 'missed', 'model': meta['model'], 'cwd': str(self.work)}),
             message,
-            {'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'], 'model': meta['model'],
-                'cwd': str(self.work)}},
+            rollout_record('turn_context', {'turn_id': meta['turn_id'], 'model': meta['model'],
+                'cwd': str(self.work)}),
             message,
         ])
         self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt,
@@ -4665,11 +4665,11 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 turn = meta['turn_id']
                 boundary = []
                 if position != 'next-started':
-                    boundary.append({'type': 'event_msg', 'payload': {'type': 'task_complete',
-                        'turn_id': turn, 'root_turn_id': turn, 'error': None}})
+                    boundary.append(rollout_event('task_complete',
+                        turn_id=turn, root_turn_id=turn, error=None))
                 if position != 'completed':
-                    boundary.append({'type': 'event_msg', 'payload': {'type': 'task_started',
-                        'turn_id': 'next-turn', 'root_turn_id': 'next-turn'}})
+                    boundary.append(rollout_event('task_started',
+                        turn_id='next-turn', root_turn_id='next-turn'))
                 self.append_timed_rows([*boundary, self.approved_prefix_directory()])
                 evidence = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((evidence['state'], evidence['reason']),
@@ -4679,8 +4679,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         self.native_context()
         meta = self.turn_metadata
         self.append_timed_rows([
-            {'type': 'turn_context', 'payload': {'turn_id': 'unproved-turn', 'model': meta['model'],
-                'cwd': str(self.work)}},
+            rollout_record('turn_context', {'turn_id': 'unproved-turn', 'model': meta['model'],
+                'cwd': str(self.work)}),
             {'ordinal': 42, 'type': 'world_state', 'payload': {'full': False, 'state': {'permissions': prefixes}}},
         ])
         evidence = self.native_input_preview()['nativeInputEvidence']
@@ -4724,12 +4724,12 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         prompt = 'Keep the task paused while reviewing.'
         row = self.empty_selection_record()
         transcript = self.append_timed_rows([
-            {'type': 'event_msg', 'payload': {'type': 'task_complete',
-                'turn_id': old_turn, 'root_turn_id': old_turn, 'error': None}},
-            {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}},
+            rollout_event('task_complete',
+                turn_id=old_turn, root_turn_id=old_turn, error=None),
+            rollout_record('turn_context', {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}),
             row,
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                'content': [{'type': 'input_text', 'text': prompt}]}},
+            rollout_item('message', role='user',
+                content=[{'type': 'input_text', 'text': prompt}]),
         ])
         raw = transcript.read_bytes().splitlines()[-2]
         self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt, 'turn_id': turn,
@@ -4815,8 +4815,8 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         transcript.write_bytes(prefix + suffix)
         turn = self.turn_metadata['turn_id']
         self.append_timed_rows([
-            {'type': 'event_msg', 'payload': {'type': 'task_complete',
-                'turn_id': turn, 'root_turn_id': turn, 'error': None}},
+            rollout_event('task_complete',
+                turn_id=turn, root_turn_id=turn, error=None),
             self.empty_selection_record(),
         ])
         evidence = self.native_input_preview()['nativeInputEvidence']
@@ -4848,11 +4848,11 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 state = self.checkpoint_path(); bound = state.read_bytes()
                 self.turn_metadata['turn_id'] = 'environment-turn'
                 png = self.png_fixture(); transcript = self.rollout_path()
-                rows = [{'type': 'turn_context', 'payload': {'turn_id': 'environment-turn',
-                    'model': self.turn_metadata['model'], 'cwd': str(self.work)}},
-                    {'type': 'response_item', 'payload': self.wrapped_png(png)}]
+                rows = [rollout_record('turn_context', {'turn_id': 'environment-turn',
+                    'model': self.turn_metadata['model'], 'cwd': str(self.work)}),
+                    rollout_record('response_item', self.wrapped_png(png))]
                 env = self.environment_context_payload(self.turn_metadata['turn_id'])
-                rows.insert(position - 1, {'type': 'response_item', 'payload': env})
+                rows.insert(position - 1, rollout_record('response_item', env))
                 self.append_timed_rows(rows)
                 self.submit_native_prompt('Continue this work.', transcript, self.turn_metadata)
                 receipt = self.receipt_path(); old = json.loads(receipt.read_bytes())
@@ -4910,7 +4910,7 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 owner, key = field.split('.')
                 {'p': payload, 'm': m, 'a': m['content_item_metadata'][0],
                  'o': m['content_item_metadata'][0]['provenance'], 'c': payload['content'][0]}[owner][key] = value
-                rows.insert(2, {'type': 'response_item', 'payload': payload})
+                rows.insert(2, rollout_record('response_item', payload))
                 self.write_rollout(transcript, rows)
                 before = self.files(); ev = self.native_input_preview()['nativeInputEvidence']
                 self.assertEqual((ev['state'], ev['reason']), ('unknown', 'native-input-origin-unavailable'))
@@ -4933,12 +4933,12 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         payload = self.wrapped_png(png, text='Review the screenshot without lifting the pause.')
         self.submit_native_prompt(payload['content'][0]['text'], transcript, self.turn_metadata)
         media_offset = transcript.stat().st_size
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': payload})
+        self.append_rollout(transcript, rollout_record('response_item', payload))
         prior = self.native_input_preview()
         epoch = prior['epoch']
         self.assertEqual(len(prior['nativeInputEvidence']['enrichments']), 1)
-        padding = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
-            'content': 'x' * (256 * 1024)}}).encode() + b'\n'
+        padding = json.dumps(rollout_item('message', role='assistant',
+            content='x' * (256 * 1024))).encode() + b'\n'
         with transcript.open('ab') as stream:
             for _ in range(132):
                 stream.write(padding)
@@ -4979,8 +4979,8 @@ fs.fsyncSync = function(fd) {
         self.assertEqual(record['recordOffset'], media_offset)
         self.assertEqual(record['parts'], prior['nativeInputEvidence']['enrichments'][0]['parts'])
         # Native tool chatter may extend the transcript between review steps.
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': {'type': 'function_call_output',
-            'call_id': 'observed', 'output': 'Bounded observation'}})
+        self.append_rollout(transcript, rollout_item('function_call_output',
+            call_id='observed', output='Bounded observation'))
         for index, item in enumerate(payload['content']):
             result = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
             self.assertFalse(result['isError'], result)
@@ -5022,8 +5022,8 @@ fs.fsyncSync = function(fd) {
         # turn even if the source switches back to the expected ID afterwards.
         meta = self.turn_metadata
         for turn in ('unexpected-retry', meta['turn_id']):
-            self.append_rollout(transcript, {'type': 'turn_context', 'payload': {'turn_id': turn,
-                'cwd': str(self.work), 'model': meta['model']}})
+            self.append_rollout(transcript, rollout_record('turn_context', {'turn_id': turn,
+                'cwd': str(self.work), 'model': meta['model']}))
         self.assertTrue(bind(epoch)['isError'])
         self.assertTrue(reconcile(evidence['cursor'])['isError'])
         with transcript.open('r+b') as stream:
@@ -5063,8 +5063,8 @@ fs.fsyncSync = function(fd) {
         self.assertEqual(saved['nativeInputs'], json.loads(original[self.receipt_path().name])['nativeInputs'])
         length = transcript.stat().st_size
         for turn in ('unexpected-retry', meta['turn_id']):
-            self.append_rollout(transcript, {'type': 'turn_context', 'payload': {'turn_id': turn,
-                'cwd': str(self.work), 'model': meta['model']}})
+            self.append_rollout(transcript, rollout_record('turn_context', {'turn_id': turn,
+                'cwd': str(self.work), 'model': meta['model']}))
         before_retry = self.state_snapshot()
         self.assertTrue(bind(observed['epoch'])['isError'])
         self.assertEqual(before_retry, self.state_snapshot())
@@ -5098,11 +5098,11 @@ fs.fsyncSync = function(fd) {
         png = self.png_fixture()
         photo = self.wrapped_png(png, text='Keep the attachment and pending effect.')
         self.submit_native_prompt(photo['content'][0]['text'], transcript, meta)
-        self.append_rollout(transcript, {'type':'response_item', 'payload':photo})
+        self.append_rollout(transcript, rollout_record('response_item', photo))
         epoch = read_fixture_json(self.receipt_path())['epoch']
         original = self.state_snapshot()
-        padding = json.dumps({'type':'response_item','payload':{'type':'message','role':'assistant',
-                                                                'content':'x'*(256*1024)}}).encode()+b'\n'
+        padding = json.dumps(rollout_item('message',role='assistant',
+                                                                content='x'*(256*1024))).encode()+b'\n'
         with transcript.open('ab') as stream:
             offset = stream.tell() + padding.index(b'xxx')
             for _ in range(134):
@@ -5150,9 +5150,9 @@ fs.readSync = function(fd, data, pos, count, offset) {
         initial_size = transcript.stat().st_size
         foreign = copy.deepcopy(usage)
         foreign['payload']['turn_id'] = 'foreign'
-        for row, extra in [(foreign,{}),({'type':'response_item','payload':self.wrapped_png(png)},{}),
-                          ({'type':'event_msg','payload':{'type':'turn_aborted'}},{}),
-                          ({'type':'response_item','payload':{'type':'reasoning','summary':[]}},{}),
+        for row, extra in [(foreign,{}),(rollout_record('response_item', self.wrapped_png(png)),{}),
+                          (rollout_event('turn_aborted'),{}),
+                          (rollout_item('reasoning',summary=[]),{}),
                           ('unfinished',{}),
                           ('\n'+json.dumps(usage)+'\n',{}),(usage,{'rewrite':True}),
                           (usage,{'second':dict(text=json.dumps(usage)+'\n',chunk=1024*1024)})]:
@@ -5228,10 +5228,10 @@ fs.readSync = function(fd, data, pos, count, offset) {
             message['content'][0]['text'] = prompt
             self.submit_native_prompt(prompt, transcript, meta)
             expected[transcript.stat().st_size] = len(message['content'])
-            self.append_rollout(transcript, {'type': 'response_item', 'payload': message})
+            self.append_rollout(transcript, rollout_record('response_item', message))
         epoch = read_fixture_json(self.receipt_path())['epoch']
-        padding = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
-                              'content': 'x' * (256 * 1024)}}).encode() + b'\n'
+        padding = json.dumps(rollout_item('message', role='assistant',
+                              content='x' * (256 * 1024))).encode() + b'\n'
         with transcript.open('ab') as stream:
             for _ in range(132):
                 stream.write(padding)

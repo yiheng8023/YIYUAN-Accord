@@ -1,8 +1,15 @@
+"""Codex native connection and task-state MCP transport."""
+from copy import deepcopy
 import json
+import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
+import threading
 import unittest
+
+from tests.product.test_native_state_mcp import BRIDGE, NativeStateMcpFixture, read_fixture_json
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -398,3 +405,360 @@ class CodexConnectionTests(unittest.TestCase):
         result = self.run_case('context-tool-namespace')
         self.assertEqual(result['sent'], 0)
         self.assertIn('exact owned context request', result['error'])
+
+
+class NativeStateMcpTransportTests(NativeStateMcpFixture, unittest.TestCase):
+    def test_transport_backpressure_bounds_synchronous_and_invalid_responses(self):
+        script = """
+const {Readable,Writable}=require('node:stream');
+const bridge=require(process.argv[1]);
+(async()=>{
+  const results=[];
+  for(const invalid of [false,true]){
+    let pulls=0,writes=0,release;
+    const input=Readable.from((async function*(){
+      for(let id=0;id<200;id++){
+        pulls++;yield Buffer.from(invalid?'null!\\n':JSON.stringify({jsonrpc:'2.0',id,method:'ping'})+'\\n');
+      }
+    })());
+    const output=new Writable({highWaterMark:1,write(chunk,encoding,done){
+      writes++;if(writes===1)release=done;else done();
+    }});
+    const running=bridge.serve(input,output,'fixed-backpressure');
+    await new Promise(resolve=>setTimeout(resolve,30));
+    const blocked=pulls;release();await running;
+    results.push({blocked,writes});
+  }
+  console.log(JSON.stringify(results));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        run = subprocess.run([self.node, '-e', script, str(BRIDGE)], capture_output=True,
+                             env=self.env, cwd=self.work, timeout=10)
+        for result in self.json_output(run):
+            self.assertLessEqual(result['blocked'], 2)
+            self.assertEqual(result['writes'], 200)
+
+    def test_execution_handler_preserves_numeric_and_string_request_ids_for_cancellation(self):
+        script = r"""
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const [mcpFile,executionFile]=process.argv.slice(-2);
+if(path.basename(mcpFile)!=='native-state-mcp.cjs'||path.basename(executionFile)!=='native-task-execution.cjs')throw Error('Explicit actual module paths required');
+const memory=new Map(),cancelled=[];
+const stat=(f=false)=>({isDirectory:()=>!f,isFile:()=>f,isSymbolicLink:()=>false,nlink:1,size:0,ino:1n,dev:1n});
+const memfs={existsSync:p=>memory.has(p)||!(/\.(json|sqlite|tmp)$/.test(p)),realpathSync:p=>path.resolve(p),lstatSync:p=>({...stat(memory.has(p)),size:memory.get(p)?.length||0}),mkdirSync(){},writeFileSync(p,v){memory.set(p,Buffer.from(v));},readFileSync:p=>memory.get(p),openSync:p=>p,fsyncSync(){},closeSync(){},renameSync(a,b){memory.set(b,memory.get(a));memory.delete(a);},unlinkSync:p=>memory.delete(p),rmdirSync(){}};
+let nativeExports;
+const fakeEngine=()=>{let s={phase:'new',busy:false,writer:'source',sourceRecovery:'retained',turnStarts:0},done,id;return{inspect:()=>s,prepare(p){id=p.transferId;s={...s,phase:'awaiting-review',busy:true};return new Promise(r=>done=r);},async cancel(){cancelled.push(id);s={...s,phase:'cancelled-held',busy:false};done?.();}}};
+const forbid=()=>{throw Error('REAL_PROCESS_OR_NATIVE_FORBIDDEN');};
+const fakeRequire=n=>n==='node:fs'?memfs:n==='node:child_process'?{spawn:forbid,spawnSync:forbid}:n==='./task-checkpoint.cjs'?{}:n==='./codex-capabilities.cjs'?{}:n==='./external-handoff.cjs'?{createExternalHandoff:fakeEngine}:n==='./native-task-execution.cjs'?nativeExports:n==='./carrier-recorder.cjs'?{openCarrierRecorder:()=>({readScope(){throw Object.assign(Error('SCOPE_NOT_FOUND'),{code:'SCOPE_NOT_FOUND'});},read:forbid,close(){}})}:require(n);
+function load(file){const raw=fs.readFileSync(file,'utf8'),box={module:{exports:{}},exports:{},require:fakeRequire,process:{platform:process.platform,env:{},pid:999},Buffer,TextDecoder,Date,Map,Set,setTimeout,clearTimeout,__filename:file,__dirname:path.dirname(file)};vm.runInNewContext(raw,box,{filename:file});return {exports:box.module.exports,sha256:crypto.createHash('sha256').update(raw).digest('hex')};}
+const native=load(executionFile);nativeExports=native.exports;const bridge=load(mcpFile);
+const cwd=path.resolve('mock-request-id-work'),snapshot={epoch:'epoch',revision:1,mode:'active',checkpoint:{canContinue:true},inputReceipt:{present:true},hostObservationCurrent:true,currentInputReconciled:true,nativeInputEvidence:{state:'observed',latestInputReconciled:true,latestNativeInputsComplete:true,pendingInputs:[]},checkpointSource:{sha256:'a'.repeat(64)},inspection:{inputs:[{path:'q.json',current:{present:true,sha256:'a'.repeat(64)},unchanged:true,stable:true}]}};
+const h=bridge.exports.createHandler('controlled-in-memory',{readState:()=>snapshot,storageRoot:path.resolve('mock-request-id-store'),nativeFactory:forbid});
+h({jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'memory-proof',version:'1'}}});h({jsonrpc:'2.0',method:'notifications/initialized'});
+const params=(scope,callId)=>({name:'coordinate_task_execution',_meta:{callId,'x-codex-turn-metadata':{thread_id:'root',session_id:'root',turn_id:'turn',model:'model',codex_version:'host'}},arguments:{action:'prepare',cwd,epoch:'epoch',expectedRevision:1,scopeRef:scope,model:'model',intake:'read',continuation:'continue',postRelease:'finish',deadlineMs:Date.now()+10000,authoritySourceRef:'authority',quiescenceSourceRef:'q.json'}});
+const cancel=async id=>{h({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:id}});await new Promise(setImmediate);};
+(async()=>{let result;try{const a=await h({jsonrpc:'2.0',id:1,method:'tools/call',params:params('scopeA','callA')}),b=await h({jsonrpc:'2.0',id:'1',method:'tools/call',params:params('scopeB','callB')});if(a.result.isError||b.result.isError)throw Error(JSON.stringify({a,b}));const A=a.result.structuredContent.operationId,B=b.result.structuredContent.operationId;await cancel(1);const afterNumeric=cancelled.slice();await cancel('1');const afterString=cancelled.slice();await cancel(1);await cancel('1');result={kind:'actual-MCP-handler-and-task-execution-in-memory',mcpSourceSha256:bridge.sha256,executionSourceSha256:native.sha256,responseIds:[a.id,b.id],responseIdTypes:[typeof a.id,typeof b.id],numericOperation:A,stringOperation:B,afterNumeric,afterString,afterRepeated:cancelled.slice(),numericCancellationCorrect:afterNumeric.length===1&&afterNumeric[0]===A,stringCancellationCorrect:afterString.length===2&&afterString[0]===A&&afterString[1]===B,cleanupRemovedRequestAssociations:cancelled.length===2,noNativeOrModel:true,noRealFsWrites:true};}finally{await h.close();}console.log(JSON.stringify(result));})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+
+"""
+        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
+                              str(BRIDGE.with_name('native-task-execution.cjs'))],
+                             capture_output=True, text=True, encoding='utf-8',
+                             env=self.env, cwd=self.work, timeout=10)
+        result = self.json_output(run)
+        self.assertEqual(result['responseIds'], [1, '1'])
+        self.assertEqual(result['responseIdTypes'], ['number', 'string'])
+        self.assertNotEqual(result['numericOperation'], result['stringOperation'])
+        self.assertEqual(result['afterNumeric'], [result['numericOperation']])
+        self.assertEqual(result['afterString'], [result['numericOperation'], result['stringOperation']])
+        self.assertEqual(result['afterRepeated'], result['afterString'])
+        self.assertTrue(result['noNativeOrModel'])
+        self.assertTrue(result['noRealFsWrites'])
+
+    def run_native_execution_script(self, script):
+        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
+                              str(BRIDGE.with_name('native-task-execution.cjs'))],
+                             capture_output=True, env=self.env, cwd=self.work, timeout=10)
+        return self.json_output(run)
+
+    def test_transport_limit_keeps_cancel_ping_and_invalid_input_responsive(self):
+        script = """
+const {Readable,Writable}=require('node:stream');
+const execution=require(process.argv[2]);
+let cancelled=0,closed=0,pending=[];
+execution.createNativeTaskExecution=()=>({observe(){},
+  call(){return new Promise(resolve=>pending.push(resolve));},
+  async cancelRequest(){cancelled++;},
+  async close(){closed++;pending.forEach(resolve=>resolve({isError:false,value:{fixture:true}}));}
+});
+const bridge=require(process.argv[1]);
+const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
+  {jsonrpc:'2.0',method:'notifications/initialized'}];
+for(let id=1;id<=64;id++)frames.push({jsonrpc:'2.0',id,method:'tools/call',params:{name:'coordinate_task_execution'}});
+frames.push({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:1}},
+  {jsonrpc:'2.0',id:100,method:'ping'},null,
+  {jsonrpc:'2.0',id:101,method:'tools/call',params:{name:'coordinate_task_execution'}});
+const rows=[];
+const output=new Writable({write(chunk,encoding,done){rows.push(JSON.parse(chunk));done();}});
+bridge.serve(Readable.from([Buffer.from(frames.map(x=>JSON.stringify(x)).join('\\n')+'\\n')]),output,'fixed-overload')
+  .then(()=>console.log(JSON.stringify({cancelled,closed,rows})))
+  .catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = self.run_native_execution_script(script)
+        self.assertEqual((result['cancelled'], result['closed']), (1, 1))
+        rows = {row['id']: row for row in result['rows']}
+        self.assertEqual(len(rows), 68)
+        self.assertEqual(rows[100]['result'], {})
+        self.assertEqual(rows[101]['error']['code'], -32001)
+        self.assertEqual(rows[None]['error']['code'], -32600)
+        self.assertTrue(all(rows[i]['result']['structuredContent']['fixture'] for i in range(1, 65)))
+
+    def test_closed_transport_releases_owned_work_during_backpressure_or_idle_read(self):
+        script = """
+const {PassThrough,Writable}=require('node:stream');
+const execution=require(process.argv[2]);
+let closed=0,resolve;
+execution.createNativeTaskExecution=()=>({observe(){},
+  call(){return new Promise(done=>{resolve=done;});},async cancelRequest(){},
+  async close(){closed++;resolve?.({isError:false,value:{fixture:true}});}
+});
+const bridge=require(process.argv[1]);
+(async()=>{
+  const reports=[];
+  for(const mode of ['blocked-output','idle-output','blocked-input']){
+    const input=new PassThrough();let writes=0;
+    const output=new Writable({highWaterMark:mode==='idle-output'?16384:1,
+      write(chunk,encoding,done){writes++;if(writes===1||mode==='idle-output')done();}
+    });
+    const done=bridge.serve(input,output,'fixed-close').then(()=>false,()=>true);
+    const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
+      {jsonrpc:'2.0',method:'notifications/initialized'},
+      {jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'coordinate_task_execution'}},
+      {jsonrpc:'2.0',id:2,method:'ping'}];
+    input.write(frames.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
+    await new Promise(done=>setTimeout(done,30));
+    if(mode==='blocked-input')input.destroy();else output.destroy();
+    reports.push({failed:await done,closed,writes});
+    input.destroy();output.destroy();
+  }
+  console.log(JSON.stringify(reports));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = self.run_native_execution_script(script)
+        self.assertEqual([row['closed'] for row in result], [1, 2, 3])
+        self.assertTrue(all(row['failed'] for row in result))
+        self.assertTrue(all(row['writes'] <= 2 for row in result))
+
+    def test_failed_response_is_handled_while_owned_cleanup_is_pending(self):
+        script = """
+const {PassThrough,Writable}=require('node:stream');
+const execution=require(process.argv[2]);
+let closeStarted=0,finishClose,writes=0;
+execution.createNativeTaskExecution=()=>({observe(){},
+  async call(){return {isError:false,value:{fixture:true}};},async cancelRequest(){},
+  async close(){closeStarted++;await new Promise(done=>{finishClose=done;});}
+});
+const bridge=require(process.argv[1]),input=new PassThrough(),unhandled=[];
+const onRejection=error=>unhandled.push(error.message);
+process.on('unhandledRejection',onRejection);
+const output=new Writable({write(chunk,encoding,done){writes++;done(writes===2?new Error('fixed-output-failure'):undefined);}});
+const running=bridge.serve(input,output,'fixed-slow-cleanup').then(()=>false,()=>true);
+const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
+  {jsonrpc:'2.0',method:'notifications/initialized'},
+  {jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'coordinate_task_execution'}}];
+(async()=>{
+  input.write(frames.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
+  await new Promise(done=>setTimeout(done,40));
+  if(!finishClose)throw new Error('cleanup did not start');
+  finishClose();const failed=await running;
+  await new Promise(done=>setImmediate(done));
+  process.removeListener('unhandledRejection',onRejection);
+  console.log(JSON.stringify({closeStarted,failed,unhandled}));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = self.run_native_execution_script(script)
+        self.assertEqual(result, {'closeStarted': 1, 'failed': True, 'unhandled': []})
+
+    def test_real_stdio_negotiation_zero_id_unknown_method_and_eof(self):
+        messages = [
+            {'jsonrpc': '2.0', 'id': 0, 'method': 'tools/list'},
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
+            {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': self.params},
+            {'jsonrpc': '2.0', 'id': 4, 'method': 'retire'},
+            {'jsonrpc': '2.0', 'id': 5, 'method': 'tools/call',
+             'params': {**self.params, 'name': 'read_task_input'}},
+            {'jsonrpc': '2.0', 'id': 6, 'method': 'tools/call', 'params': {
+                **self.params, 'name': 'manage_task_state', 'arguments': {'cwd': str(self.work),
+                    'action': 'pause', 'epoch': 'unobserved-epoch', 'expectedRevision': 0,
+                    'reason': 'No receipt exists for this request.'}}},
+        ]
+        p = self.run_wire(('\n'.join(map(json.dumps, messages))+'\n').encode())
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual([row['id'] for row in rows], [0, 1, 2, 3, 4, 5, 6])
+        self.assertEqual(rows[0]['error']['code'], -32002)
+        self.assertEqual(rows[1]['result']['protocolVersion'], '2025-06-18')
+        package_version = read_fixture_json(ROOT/'plugins/yiyuan-accord-codex/.codex-plugin/plugin.json')['version']
+        self.assertEqual(rows[1]['result']['serverInfo']['version'], package_version)
+        tools = rows[2]['result']['tools']
+        for tool in tools[:3]:
+            self.assertFalse(tool['annotations']['readOnlyHint'], tool['name'])
+            self.assertTrue(tool['annotations']['destructiveHint'], tool['name'])
+        self.assertIn('contextAssessment', tools[0]['inputSchema']['properties'])
+        self.assertEqual([tool['name'] for tool in tools[:3]],
+                         ['inspect_task_state', 'read_task_input', 'manage_task_state'])
+        self.assertEqual(tools[3]['name'], 'coordinate_task_execution')
+        catalog = tools[4]
+        self.assertEqual(catalog['name'], 'search_skill_catalog')
+        self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
+                                                 'idempotentHint': True, 'openWorldHint': False})
+        shared = tools[3]['inputSchema']['properties']
+        props = {key: deepcopy(shared[key]) for key in ('cwd', 'skillQuery', 'skillRequest')}
+        props['skillRequest']['properties']['selection']['required'].extend(['expectedSha256', 'expectedPolicySha256'])
+        self.assertEqual(catalog['inputSchema'], {
+            'type': 'object', 'required': ['cwd'], 'additionalProperties': False, 'minProperties': 2, 'maxProperties': 2,
+            'properties': props,
+        })
+        manage_tool = tools[2]
+        fields = manage_tool['inputSchema']['properties']
+        self.assertEqual(fields['action']['enum'], ['bind', 'pause', 'retire', 'reconcile-input'])
+        self.assertIn('For bind, explicitly provide result, inputs, outputs, nextAction and canContinue',
+                      manage_tool['description'])
+        for field in ('result', 'inputs', 'outputs', 'nextAction', 'canContinue'):
+            self.assertIn('Required for bind', fields[field]['description'])
+        feasibility = fields['canContinue']['description']
+        self.assertIn('never requests a turn or drives automatic execution', feasibility)
+        self.assertNotIn('additional automatic continuation', feasibility)
+        self.assertIn('no protected inputs', fields['inputs']['description'])
+        self.assertIn('not inherited', fields['outputs']['description'])
+        self.assertEqual(rows[3]['result']['structuredContent']['source']['threadId'], 'current-thread')
+        self.assertEqual(rows[4]['error']['code'], -32601)
+        self.assertTrue(rows[5]['result']['isError'])
+        self.assertEqual(rows[5]['result']['structuredContent']['reason'], 'native-user-input-receipt-missing')
+        self.assertTrue(rows[6]['result']['isError'])
+        self.assertEqual(rows[6]['result']['structuredContent']['reason'], 'native-user-input-receipt-missing')
+        self.assertFalse(self.state.exists())
+
+    def test_invalid_utf8_oversize_and_truncated_input_have_no_state_effect(self):
+        bad_utf8 = self.run_wire(b'\xff\n')
+        self.assertEqual(json.loads(bad_utf8.stdout)['error']['code'], -32700)
+        for raw in (b'x' * (128*1024+1), b'{"jsonrpc":"2.0"}'):
+            p = self.run_wire(raw)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertFalse(p.stdout)
+        self.assertFalse(self.state.exists())
+
+    def test_transport_failure_after_valid_write_requires_poststate_check(self):
+        status = self.receive_current_input('Bind this state before the transport closes.')
+        manage = {**self.params, 'name': 'manage_task_state', 'arguments': {
+            'cwd': str(self.work), 'action': 'bind', 'epoch': status['epoch'],
+            'expectedRevision': status['revision'], 'result': 'Preserve the applied binding',
+            'inputs': [], 'outputs': [{'path': 'report.txt'}],
+            'nextAction': 'Create and verify report.txt', 'canContinue': True}}
+        messages = [
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-06-18', 'capabilities': {},
+                'clientInfo': {'name': 'poststate-test', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': manage},
+        ]
+        raw = ('\n'.join(map(json.dumps, messages)) + '\n{').encode()
+        process = self.run_wire(raw)
+        self.assertNotEqual(process.returncode, 0)
+        rows = [json.loads(line) for line in process.stdout.splitlines()]
+        self.assertFalse(rows[-1]['result']['isError'], rows[-1])
+        self.assertNotIn(b'no state mutation was requested', process.stderr)
+        self.assertIn(b'inspect task state for prior operation effects before retrying', process.stderr)
+        saved = self.stored_status()
+        self.assertEqual(saved['checkpoint']['result'], 'Preserve the applied binding')
+
+    def test_incomplete_initialize_does_not_activate_tools(self):
+        messages = [
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': self.params},
+        ]
+        p = self.run_wire(('\n'.join(map(json.dumps, messages))+'\n').encode())
+        rows = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual([row['error']['code'] for row in rows], [-32602, -32002])
+        self.assertFalse(self.state.exists())
+
+    def test_package_registers_exact_source_without_an_account_or_network_endpoint(self):
+        package = ROOT / 'plugins/yiyuan-accord-codex'
+        config = read_fixture_json(package / '.mcp.json')
+        self.assertEqual(config, {'mcpServers': {'accord-state': {'command': 'node',
+            'args': ['runtime/native-state-mcp.cjs'], 'cwd': '.',
+            'env_vars': ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH', 'CODEX_APP_RUNTIME_CLI_PATH'],
+            'startup_timeout_sec': 10, 'tool_timeout_sec': 30}}})
+        adapter = read_fixture_json(package / 'adapter.json')
+        self.assertTrue(adapter['persistentProcessAdded'])
+        self.assertEqual(adapter['nativeTaskStateMcp']['storage'],
+                         'existing-task-checkpoint-plus-task-owned-operation-evidence-and-sqlite')
+        script = "const a=require(process.argv[1]),b=require(process.argv[2]);process.stdout.write(JSON.stringify(['inspectNativeState','readTaskInput','manageTaskState','main','runtimeVersion'].every(k=>a[k]===b[k])));"
+        process = subprocess.run([self.node, '-e', script, str(ROOT / 'runtime/native-state-mcp.cjs'),
+            str(BRIDGE)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout, 'true')
+
+    def test_running_stdio_server_does_not_pin_plugin_cache_directory(self):
+        cache = self.root / 'cache'
+        package = cache / 'version'
+        shutil.copytree(ROOT / 'plugins/yiyuan-accord-codex', package)
+        readers = []
+        process = subprocess.Popen([self.node, 'runtime/native-state-mcp.cjs'], cwd=package,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env)
+        def exchange(request):
+            process.stdin.write((json.dumps(request) + '\n').encode())
+            process.stdin.flush()
+            output = queue.Queue()
+            reader = threading.Thread(target=lambda: output.put(process.stdout.readline()), daemon=True)
+            readers.append(reader)
+            reader.start()
+            return json.loads(output.get(timeout=5))
+        try:
+            initialized = exchange({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-06-18', 'capabilities': {},
+                'clientInfo': {'name': 'cache-lifecycle-test', 'version': '1'}}})
+            self.assertIn('serverInfo', initialized['result'])
+            cache.rename(self.root / 'cache-backup')
+            self.assertEqual(exchange({'jsonrpc': '2.0', 'id': 2, 'method': 'ping'})['result'], {})
+        finally:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+            for reader in readers:
+                reader.join(timeout=5)
+            process.stdout.close()
+            process.stderr.close()
+        self.assertEqual(process.returncode, 0)
+        self.assertTrue(all(not reader.is_alive() for reader in readers))
+
+    def test_relative_state_override_keeps_its_startup_directory_base(self):
+        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Current input.'}, hook='UserPromptSubmit')
+        expected = self.stored_status()
+        profile = self.root / 'native-home/profile'
+        profile.mkdir(parents=True)
+        self.env.update(HOME=str(profile), USERPROFILE=str(profile),
+            YIYUAN_ACCORD_TASK_STATE_DIR=os.path.relpath(self.state, self.work))
+        before = self.files()
+        messages = [
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-06-18', 'capabilities': {},
+                'clientInfo': {'name': 'relative-state-test', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': self.params},
+        ]
+        p = self.run_wire(('\n'.join(map(json.dumps, messages))+'\n').encode())
+        self.assertEqual(p.returncode, 0, p.stderr)
+        result = json.loads(p.stdout.splitlines()[-1])['result']['structuredContent']
+        self.assertEqual(result['checkpoint'], {'state': 'observed', 'snapshot': expected})
+        self.assertEqual(self.files(), before)

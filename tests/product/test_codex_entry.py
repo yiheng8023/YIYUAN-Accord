@@ -710,57 +710,57 @@ class EntryTests(unittest.TestCase):
                     process.assert_not_called(); job.assert_not_called(); shared.assert_not_called()
                 self.assertFalse((root / 'evidence/run-started.json').exists())
 
-    def test_process_controls_preparation_drift_is_not_silently_adopted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); one, _, _ = self.control_skills(root)
-            package = root / 'package'; (package / 'runtime').mkdir(parents=True)
-            (package / 'runtime/task-checkpoint.cjs').write_text('// fixture')
-            args = argparse.Namespace(package=str(package), evidence=str(root/'evidence'), workspace=str(root/'work'),
-                codex=PYTHON, node=PYTHON, model='offline', reasoning='high', timeout=10,
-                windows_sandbox='elevated', exclude_skill=[str(one)], project_doc_max_bytes=0)
-            def mutate(*args, **kwargs):
-                one.write_text('changed during help probe')
-                return subprocess.CompletedProcess([], 0, b'--ephemeral --ignore-user-config --dangerously-bypass-hook-trust --sandbox --output-last-message', b'')
-            with patch.object(entry.subprocess, 'run', side_effect=mutate), patch.object(entry.subprocess, 'Popen') as process:
-                with self.assertRaisesRegex(ValueError, 'prepared excluded Skill changed'):
-                    entry.prepare(args)
-                process.assert_not_called()
-            self.assertFalse((root/'evidence').exists())
-            self.assertFalse((root/'work').exists())
+    @with_observation_root
+    def test_process_controls_preparation_drift_is_not_silently_adopted(self, root):
+        one, _, _ = self.control_skills(root)
+        package = root / 'package'; (package / 'runtime').mkdir(parents=True)
+        (package / 'runtime/task-checkpoint.cjs').write_text('// fixture')
+        args = argparse.Namespace(package=str(package), evidence=str(root/'evidence'), workspace=str(root/'work'),
+            codex=PYTHON, node=PYTHON, model='offline', reasoning='high', timeout=10,
+            windows_sandbox='elevated', exclude_skill=[str(one)], project_doc_max_bytes=0)
+        def mutate(*args, **kwargs):
+            one.write_text('changed during help probe')
+            return subprocess.CompletedProcess([], 0, b'--ephemeral --ignore-user-config --dangerously-bypass-hook-trust --sandbox --output-last-message', b'')
+        with patch.object(entry.subprocess, 'run', side_effect=mutate), patch.object(entry.subprocess, 'Popen') as process:
+            with self.assertRaisesRegex(ValueError, 'prepared excluded Skill changed'):
+                entry.prepare(args)
+            process.assert_not_called()
+        self.assertFalse((root/'evidence').exists())
+        self.assertFalse((root/'work').exists())
 
-    def test_process_controls_initial_resume_actual_dispatch_and_receipts_match_manifest(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); one, two, other = self.control_skills(root)
-            manifest = self.prepared_persistent(root, controls={'exclude_skill': [str(one), str(two)], 'project_doc_max_bytes': 17})
-            actual = []
-            process = Mock(returncode=0); process.poll.return_value = 0
-            job = Mock(); job.sample.return_value = {'activeProcesses': 0}
-            def spawn(command, **kwargs):
-                actual.append(list(command))
-                stage = len(actual)
-                events = [{'type':'thread.started','thread_id':'native-thread'}, {'type':'turn.started'},
-                          {'type':'item.completed','item':{'type':'agent_message','text':'done'}},
-                          {'type':'turn.completed','usage':{'input_tokens':100,'cached_input_tokens':0,'output_tokens':1}}]
-                kwargs['stdout'].write((json_lines(events)+'\n').encode())
-                (root / f'evidence/last-message-{stage}.txt').write_text('done')
-                return process
-            with patch.object(entry.subprocess, 'Popen', side_effect=spawn), \
-                    patch.object(entry.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
-                    patch.object(entry, 'WindowsJob', return_value=job):
-                receipts = [entry._run_persistent_stage(manifest, i, 'native-thread' if i else None, {}, time.monotonic()+10) for i in (0,1)]
-            initial = manifest['initialCommand']
-            resumed = list(manifest['stageCommandTemplates'][1]); resumed[-2] = 'native-thread'
-            self.assertEqual(actual, [initial, resumed])
-            for receipt, command in zip(receipts, actual):
-                self.assertTrue(receipt['valid'], receipt)
-                self.assertEqual(receipt['command'], command)
-                config = self.cli_config_overrides(command)
-                self.assertEqual(config['skills.config'], self.expected_skill_exclusions(one, two))
-                self.assertEqual(config['project_doc_max_bytes'], '17')
-                self.assertEqual(config['approval_policy'], '"never"')
-                self.assertEqual(config['sandbox_mode'], '"workspace-write"')
-            self.assertEqual(job.close.call_count, 2)
-            self.assertEqual(other.read_text().splitlines()[1], 'name: unselected')
+    @with_observation_root
+    def test_process_controls_initial_resume_actual_dispatch_and_receipts_match_manifest(self, root):
+        one, two, other = self.control_skills(root)
+        manifest = self.prepared_persistent(root, controls={'exclude_skill': [str(one), str(two)], 'project_doc_max_bytes': 17})
+        actual = []
+        process = Mock(returncode=0); process.poll.return_value = 0
+        job = Mock(); job.sample.return_value = {'activeProcesses': 0}
+        def spawn(command, **kwargs):
+            actual.append(list(command))
+            stage = len(actual)
+            events = [{'type':'thread.started','thread_id':'native-thread'}, {'type':'turn.started'},
+                      {'type':'item.completed','item':{'type':'agent_message','text':'done'}},
+                      {'type':'turn.completed','usage':{'input_tokens':100,'cached_input_tokens':0,'output_tokens':1}}]
+            kwargs['stdout'].write((json_lines(events)+'\n').encode())
+            (root / f'evidence/last-message-{stage}.txt').write_text('done')
+            return process
+        with patch.object(entry.subprocess, 'Popen', side_effect=spawn), \
+                patch.object(entry.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
+                patch.object(entry, 'WindowsJob', return_value=job):
+            receipts = [entry._run_persistent_stage(manifest, i, 'native-thread' if i else None, {}, time.monotonic()+10) for i in (0,1)]
+        initial = manifest['initialCommand']
+        resumed = list(manifest['stageCommandTemplates'][1]); resumed[-2] = 'native-thread'
+        self.assertEqual(actual, [initial, resumed])
+        for receipt, command in zip(receipts, actual):
+            self.assertTrue(receipt['valid'], receipt)
+            self.assertEqual(receipt['command'], command)
+            config = self.cli_config_overrides(command)
+            self.assertEqual(config['skills.config'], self.expected_skill_exclusions(one, two))
+            self.assertEqual(config['project_doc_max_bytes'], '17')
+            self.assertEqual(config['approval_policy'], '"never"')
+            self.assertEqual(config['sandbox_mode'], '"workspace-write"')
+        self.assertEqual(job.close.call_count, 2)
+        self.assertEqual(other.read_text().splitlines()[1], 'name: unselected')
 
     def test_process_controls_resume_drift_rejects_before_resources(self):
         for mutation in ('skill', 'controls', 'template', 'removed'):
@@ -797,45 +797,45 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(rejected.exception.code, 2)
             prepare.assert_not_called()
 
-    def test_process_controls_malformed_manifest_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); one, _, _ = self.control_skills(root)
-            manifest = self.prepared(root, controls={'exclude_skill':[str(one)]})
-            for mutation in ('unknown', 'boolean', 'identity', 'missing-binding', 'wrong-binding'):
-                changed = json.loads(json.dumps(manifest))
-                if mutation == 'unknown': changed['controls']['toml'] = 'arbitrary=true'
-                elif mutation == 'boolean': changed['controls']['projectDocMaxBytes'] = True
-                elif mutation == 'identity': changed['controls']['excludedSkills'][0]['sha256'] = 'unknown'
-                elif mutation == 'missing-binding': changed.pop('controlsSha256')
-                else: changed['controlsSha256'] = '0'*64
-                entry.save(root/'evidence/manifest.json', changed)
-                with self.subTest(mutation=mutation), self.assertRaises(ValueError):
-                    entry.load_manifest(manifest['evidence'])
+    @with_observation_root
+    def test_process_controls_malformed_manifest_is_rejected(self, root):
+        one, _, _ = self.control_skills(root)
+        manifest = self.prepared(root, controls={'exclude_skill':[str(one)]})
+        for mutation in ('unknown', 'boolean', 'identity', 'missing-binding', 'wrong-binding'):
+            changed = json.loads(json.dumps(manifest))
+            if mutation == 'unknown': changed['controls']['toml'] = 'arbitrary=true'
+            elif mutation == 'boolean': changed['controls']['projectDocMaxBytes'] = True
+            elif mutation == 'identity': changed['controls']['excludedSkills'][0]['sha256'] = 'unknown'
+            elif mutation == 'missing-binding': changed.pop('controlsSha256')
+            else: changed['controlsSha256'] = '0'*64
+            entry.save(root/'evidence/manifest.json', changed)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                entry.load_manifest(manifest['evidence'])
 
-    def test_process_controls_ephemeral_dispatch_uses_manifest_argv(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); one, _, _ = self.control_skills(root)
-            manifest = self.prepared(root, controls={'exclude_skill':[str(one)], 'project_doc_max_bytes': 7})
-            process = Mock(pid=123, returncode=0); process.poll.return_value = 0
-            job = Mock(); job.sample.return_value = {'activeProcesses':0}
-            actual = []
-            def spawn(command, **kwargs):
-                actual.append(list(command))
-                self.assertEqual(kwargs['cwd'], manifest['workspace'])
-                return process
-            observation = {'state':'observed','sha256':'offline'}
-            with patch.dict(os.environ, {'CODEX_HOME':str(root/'isolated-home')}), \
-                    patch.object(entry, 'shared_config_snapshot', return_value=observation), \
-                    patch.object(entry, 'inspect', return_value={'runtimeStateResidue':[]}), \
-                    patch.object(entry.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
-                    patch.object(entry, 'WindowsJob', return_value=job), patch.object(entry.subprocess, 'Popen', side_effect=spawn):
-                result = entry.run(argparse.Namespace(evidence=manifest['evidence']))
-            self.assertEqual(actual, [manifest['command']])
-            self.assertEqual(self.cli_config_overrides(actual[0])['skills.config'], self.expected_skill_exclusions(one))
-            self.assertEqual(self.cli_config_overrides(actual[0])['project_doc_max_bytes'], '7')
-            self.assertEqual(json.loads((root/'evidence/run-started.json').read_bytes())['command'], actual[0])
-            self.assertEqual(result['process']['remainingOwnedProcesses'], 0)
-            job.close.assert_called_once()
+    @with_observation_root
+    def test_process_controls_ephemeral_dispatch_uses_manifest_argv(self, root):
+        one, _, _ = self.control_skills(root)
+        manifest = self.prepared(root, controls={'exclude_skill':[str(one)], 'project_doc_max_bytes': 7})
+        process = Mock(pid=123, returncode=0); process.poll.return_value = 0
+        job = Mock(); job.sample.return_value = {'activeProcesses':0}
+        actual = []
+        def spawn(command, **kwargs):
+            actual.append(list(command))
+            self.assertEqual(kwargs['cwd'], manifest['workspace'])
+            return process
+        observation = {'state':'observed','sha256':'offline'}
+        with patch.dict(os.environ, {'CODEX_HOME':str(root/'isolated-home')}), \
+                patch.object(entry, 'shared_config_snapshot', return_value=observation), \
+                patch.object(entry, 'inspect', return_value={'runtimeStateResidue':[]}), \
+                patch.object(entry.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
+                patch.object(entry, 'WindowsJob', return_value=job), patch.object(entry.subprocess, 'Popen', side_effect=spawn):
+            result = entry.run(argparse.Namespace(evidence=manifest['evidence']))
+        self.assertEqual(actual, [manifest['command']])
+        self.assertEqual(self.cli_config_overrides(actual[0])['skills.config'], self.expected_skill_exclusions(one))
+        self.assertEqual(self.cli_config_overrides(actual[0])['project_doc_max_bytes'], '7')
+        self.assertEqual(json.loads((root/'evidence/run-started.json').read_bytes())['command'], actual[0])
+        self.assertEqual(result['process']['remainingOwnedProcesses'], 0)
+        job.close.assert_called_once()
 
     def test_process_controls_direct_hook_modes_share_the_same_native_overrides(self):
         for mode in ('native', 'installed'):
@@ -855,20 +855,20 @@ class EntryTests(unittest.TestCase):
                 execution['controls']['projectDocMaxBytes'] = 12
                 self.assertEqual(manifest['controls']['projectDocMaxBytes'], 11)
 
-    def test_process_controls_drift_in_final_dispatch_window_releases_job_without_popen(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve(); one, _, _ = self.control_skills(root)
-            manifest = self.prepared_persistent(root, controls={'exclude_skill':[str(one)]})
-            job = Mock(); job.sample.return_value = {'activeProcesses':0}
-            def changed_after_preflight():
-                one.write_text('changed before dispatch')
-                return job
-            with patch.object(entry, 'WindowsJob', side_effect=changed_after_preflight), patch.object(entry.subprocess, 'Popen') as process:
-                receipt = entry._run_persistent_stage(manifest, 0, None, {}, time.monotonic()+10)
-                process.assert_not_called()
-            self.assertFalse(receipt['valid'])
-            self.assertIn('prepared excluded Skill changed', receipt['failure'])
-            job.close.assert_called_once()
+    @with_observation_root
+    def test_process_controls_drift_in_final_dispatch_window_releases_job_without_popen(self, root):
+        one, _, _ = self.control_skills(root)
+        manifest = self.prepared_persistent(root, controls={'exclude_skill':[str(one)]})
+        job = Mock(); job.sample.return_value = {'activeProcesses':0}
+        def changed_after_preflight():
+            one.write_text('changed before dispatch')
+            return job
+        with patch.object(entry, 'WindowsJob', side_effect=changed_after_preflight), patch.object(entry.subprocess, 'Popen') as process:
+            receipt = entry._run_persistent_stage(manifest, 0, None, {}, time.monotonic()+10)
+            process.assert_not_called()
+        self.assertFalse(receipt['valid'])
+        self.assertIn('prepared excluded Skill changed', receipt['failure'])
+        job.close.assert_called_once()
 
     def sandbox_manifest(self):
         # Pure offline declaration: no native inventory, sandbox or fixture roots.
@@ -2610,23 +2610,22 @@ class EntryTests(unittest.TestCase):
                 self.assertFalse(runtime.exists())
                 self.assertEqual(keep.read_bytes(), b'preserve')
 
-        def test_windows_copied_runtime_cleanup_preserves_errors_and_scope(self):
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
-                runtime = root / 'bound-runtime.exe'
-                runtime.write_bytes(b'owned image fixture')
-                for code in (32, 5, 19):
-                    error = PermissionError('persistent sharing lock or unrelated access denial')
-                    error.winerror = code
-                    with self.subTest(code=code), patch.object(Path, 'unlink', side_effect=error) as unlink:
-                        with self.assertRaises(PermissionError) as caught:
-                            _unlink_copied_runtime(runtime, root, timeout=0 if code in (32, 5) else 5)
-                        self.assertIs(caught.exception, error)
-                        self.assertEqual(unlink.call_count, 1)
-                    self.assertTrue(runtime.exists())
-                with patch.object(Path, 'unlink') as unlink, self.assertRaises(ValueError):
-                    _unlink_copied_runtime(runtime, root / 'different-owned-root')
-                unlink.assert_not_called()
+        @with_observation_root
+        def test_windows_copied_runtime_cleanup_preserves_errors_and_scope(self, root):
+            runtime = root / 'bound-runtime.exe'
+            runtime.write_bytes(b'owned image fixture')
+            for code in (32, 5, 19):
+                error = PermissionError('persistent sharing lock or unrelated access denial')
+                error.winerror = code
+                with self.subTest(code=code), patch.object(Path, 'unlink', side_effect=error) as unlink:
+                    with self.assertRaises(PermissionError) as caught:
+                        _unlink_copied_runtime(runtime, root, timeout=0 if code in (32, 5) else 5)
+                    self.assertIs(caught.exception, error)
+                    self.assertEqual(unlink.call_count, 1)
+                self.assertTrue(runtime.exists())
+            with patch.object(Path, 'unlink') as unlink, self.assertRaises(ValueError):
+                _unlink_copied_runtime(runtime, root / 'different-owned-root')
+            unlink.assert_not_called()
 
         def test_windows_copied_runtime_waits_for_descendants_and_bounds_cleanup(self):
             node = shutil.which('node')
@@ -2655,57 +2654,56 @@ class EntryTests(unittest.TestCase):
                         self.assertFalse(marker.exists())
                     self.assertFalse(runtime.exists())
 
-        def test_windows_copied_runtime_reaps_unassigned_child_if_job_termination_fails(self):
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
-                runtime = root / 'bound-runtime.exe'
-                shutil.copy2(shutil.which('node'), runtime)
-                job, created, native_popen = entry.WindowsJob(), [], subprocess.Popen
-                recovery_handles, api = {}, subprocess._winapi
-                def spawn(*args, **kwargs):
-                    process = native_popen(*args, **kwargs)
-                    created.append(process)
-                    try:
-                        owner = api.GetCurrentProcess()
-                        recovery_handles[process.pid] = api.DuplicateHandle(owner, process._handle,
-                            owner, 0, False, api.DUPLICATE_SAME_ACCESS)
-                    except Exception:
-                        process.kill()
-                        process.communicate(timeout=5)
-                        process._handle.Close()
-                        raise
-                    return process
+        @with_observation_root
+        def test_windows_copied_runtime_reaps_unassigned_child_if_job_termination_fails(self, root):
+            runtime = root / 'bound-runtime.exe'
+            shutil.copy2(shutil.which('node'), runtime)
+            job, created, native_popen = entry.WindowsJob(), [], subprocess.Popen
+            recovery_handles, api = {}, subprocess._winapi
+            def spawn(*args, **kwargs):
+                process = native_popen(*args, **kwargs)
+                created.append(process)
                 try:
-                    with patch.object(entry, 'WindowsJob', return_value=job), \
-                            patch.object(job, 'attach_and_resume', side_effect=OSError('assignment failed')), \
-                            patch.object(job, 'terminate', side_effect=OSError('Job termination failed')), \
-                            patch.object(subprocess, 'Popen', side_effect=spawn):
-                        with self.assertRaisesRegex(OSError, 'Job termination failed'):
-                            _run_copied_runtime([str(runtime), '-e', 'setTimeout(()=>{},30000)'],
-                                runtime=runtime, owned_root=root, cwd=root)
-                    self.assertEqual(len(created), 1)
-                    self.assertIsNotNone(created[0].returncode, 'unassigned suspended child was not reaped')
-                    self.assertTrue(created[0]._handle.closed)
-                    self.assertIsNone(job.handle)
-                    self.assertFalse(runtime.exists(), 'helper skipped image cleanup after recovery failure')
-                finally:
-                    for process in created:
-                        handle = recovery_handles.get(process.pid)
-                        try:
-                            if process.returncode is None and handle is not None:
-                                # The tested failure may close Popen's handle.
-                                # This independent owned handle keeps a red test safe.
-                                api.TerminateProcess(handle, 1)
-                                self.assertEqual(api.WaitForSingleObject(handle, 5000), 0)
-                                process.returncode = api.GetExitCodeProcess(handle)
-                                process.communicate(timeout=5)
-                        finally:
-                            if handle is not None:
-                                api.CloseHandle(handle)
-                            if process.returncode is not None:
-                                process._handle.Close()
-                    job.close()
-                    _unlink_copied_runtime(runtime, root)
+                    owner = api.GetCurrentProcess()
+                    recovery_handles[process.pid] = api.DuplicateHandle(owner, process._handle,
+                        owner, 0, False, api.DUPLICATE_SAME_ACCESS)
+                except Exception:
+                    process.kill()
+                    process.communicate(timeout=5)
+                    process._handle.Close()
+                    raise
+                return process
+            try:
+                with patch.object(entry, 'WindowsJob', return_value=job), \
+                        patch.object(job, 'attach_and_resume', side_effect=OSError('assignment failed')), \
+                        patch.object(job, 'terminate', side_effect=OSError('Job termination failed')), \
+                        patch.object(subprocess, 'Popen', side_effect=spawn):
+                    with self.assertRaisesRegex(OSError, 'Job termination failed'):
+                        _run_copied_runtime([str(runtime), '-e', 'setTimeout(()=>{},30000)'],
+                            runtime=runtime, owned_root=root, cwd=root)
+                self.assertEqual(len(created), 1)
+                self.assertIsNotNone(created[0].returncode, 'unassigned suspended child was not reaped')
+                self.assertTrue(created[0]._handle.closed)
+                self.assertIsNone(job.handle)
+                self.assertFalse(runtime.exists(), 'helper skipped image cleanup after recovery failure')
+            finally:
+                for process in created:
+                    handle = recovery_handles.get(process.pid)
+                    try:
+                        if process.returncode is None and handle is not None:
+                            # The tested failure may close Popen's handle.
+                            # This independent owned handle keeps a red test safe.
+                            api.TerminateProcess(handle, 1)
+                            self.assertEqual(api.WaitForSingleObject(handle, 5000), 0)
+                            process.returncode = api.GetExitCodeProcess(handle)
+                            process.communicate(timeout=5)
+                    finally:
+                        if handle is not None:
+                            api.CloseHandle(handle)
+                        if process.returncode is not None:
+                            process._handle.Close()
+                job.close()
+                _unlink_copied_runtime(runtime, root)
 
     @with_observation_root
     def test_native_prepare_rejects_missing_exec_configuration_isolation_before_creating_roots(self, root):

@@ -22,22 +22,29 @@ BRIDGE = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
 CHECKPOINT = BRIDGE.with_name('task-checkpoint.cjs')
 
 
+def rollout_record(record_type, payload):
+    return {'type': record_type, 'payload': payload}
+
+
+def rollout_event(event_type, /, **fields):
+    return rollout_record('event_msg', {'type': event_type, **fields})
+
+
+def rollout_item(item_type, /, **fields):
+    return rollout_record('response_item', {'type': item_type, **fields})
+
+
 def task_started(turn_id, root_turn_id, trigger, *, parent=None):
-    return {
-        'type': 'event_msg',
-        'payload': {
-            'type': 'task_started',
+    return rollout_event(
+        'task_started', turn_id=turn_id, root_turn_id=root_turn_id,
+        turn_attribution={
             'turn_id': turn_id,
             'root_turn_id': root_turn_id,
-            'turn_attribution': {
-                'turn_id': turn_id,
-                'root_turn_id': root_turn_id,
-                'turn_trigger': trigger,
-                'parent_turn_id': parent,
-                'initiating_agent_path': None,
-            },
+            'turn_trigger': trigger,
+            'parent_turn_id': parent,
+            'initiating_agent_path': None,
         },
-    }
+    )
 
 
 def source_part(evidence, record, part_index):
@@ -544,6 +551,16 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def reconcile_initial_input(self):
         pending = self.native_input_preview()
         self.assert_reconciled(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])
+        return pending
+
+    def assert_bound_and_paused(self, epoch, contract, *, reason):
+        bound = self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        self.assert_pause_applied(epoch, 1, reason=reason)
+
+    def assert_pause_applied(self, epoch, revision, *, reason):
+        paused = self.manage(action='pause', epoch=epoch, expectedRevision=revision, reason=reason)
+        self.assertFalse(paused['isError'], paused)
 
     def assert_mcp_error(self, reply, reason):
         self.assertTrue(reply['isError'], reply)
@@ -563,7 +580,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.native_context()
         preview = self.native_input_preview()
         self.assertFalse(self.bind_output(preview['epoch'], result='Paused', next_action='Wait')['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=preview['epoch'], expectedRevision=1, reason='Pause')['isError'])
+        self.assert_pause_applied(preview['epoch'], 1, reason='Pause')
         transcript = self.rollout_path()
         row = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'world_state',
                'payload': {'full': False, 'state': change}}
@@ -593,9 +610,9 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.helper({'hook_event_name': 'SessionStart', 'source': 'resume'}, session=session, hook='SessionStart')
         token = self.stored_status(session)['epoch']
         rows = [
-            {'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': old, 'reason': 'interrupted'}},
+            rollout_event('turn_aborted', turn_id=old, reason='interrupted'),
             task_started(turn, turn, 'resume_interrupted_task'),
-            {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}},
+            rollout_record('turn_context', {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}),
         ]
         if alter:
             alter(rows)
@@ -682,22 +699,22 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         error = {'codex_error_info': 'server_overloaded',
                  'message': 'Selected model is at capacity. Please try a different model.'} if capacity else None
         rows = [
-            {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': original,
-                'root_turn_id': previous_root, 'error': error}},
+            rollout_event('task_complete', turn_id=original,
+                root_turn_id=previous_root, error=error),
             task_started(
                 turn,
                 root,
                 'capacity_retry_automatic' if capacity else 'app_tool_send_message',
                 parent=None if capacity else 'sender-turn-' + turn,
             ),
-            {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}},
+            rollout_record('turn_context', {'turn_id': turn, 'model': meta['model'], 'cwd': str(self.work)}),
         ]
         if not capacity:
-            rows.append({'type': 'response_item', 'payload': {'type': 'function_call_output',
-                'id': 'inbound-' + turn, 'namespace': 'codex_app', 'name': 'send_message_to_thread',
-                'output': '<codex_delegation>\n  <source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
+            rows.append(rollout_item('function_call_output',
+                id='inbound-' + turn, namespace='codex_app', name='send_message_to_thread',
+                output='<codex_delegation>\n  <source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
                           '\n  <input>Continue the existing authorized goal.</input>\n</codex_delegation>',
-                'internal_chat_message_metadata_passthrough': {'turn_id': turn}}})
+                internal_chat_message_metadata_passthrough={'turn_id': turn}))
         if alter:
             alter(rows)
         transcript = self.rollout_path()
@@ -726,20 +743,20 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def append_unproved_composer(self, turn):
         self.turn_metadata['turn_id'] = turn
         self.append_timed_rows([task_started(turn, turn, 'composer'),
-            {'type': 'turn_context', 'payload': {'turn_id': turn, 'cwd': str(self.work),
-                                                 'model': self.turn_metadata['model']}}])
+            rollout_record('turn_context', {'turn_id': turn, 'cwd': str(self.work),
+                                                 'model': self.turn_metadata['model']})])
 
     def automatic_capacity_retry(self, turn='retry-turn', trigger='capacity_retry_automatic'):
         meta = self.turn_metadata
         original = meta['turn_id']
         records = [
-            {'type': 'event_msg', 'payload': {'type': 'task_complete',
-                'turn_id': original, 'root_turn_id': original, 'error': {
+            rollout_event('task_complete',
+                turn_id=original, root_turn_id=original, error={
                     'codex_error_info': 'server_overloaded',
-                    'message': 'Selected model is at capacity. Please try a different model.'}}},
+                    'message': 'Selected model is at capacity. Please try a different model.'}),
             task_started(turn, turn, trigger),
-            {'type': 'turn_context', 'payload': {'turn_id': turn,
-                'model': meta['model'], 'cwd': str(self.work)}},
+            rollout_record('turn_context', {'turn_id': turn,
+                'model': meta['model'], 'cwd': str(self.work)}),
         ]
         self.append_timed_rows(records)
         meta['turn_id'] = turn
@@ -756,8 +773,8 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
 
     def append_native_message(self, role='user', text='Native steering', **fields):
         transcript = self.rollout_path()
-        record = {'type': 'response_item', 'payload': {'type': 'message', 'role': role,
-            'content': [{'type': 'input_text', 'text': text}], **fields}}
+        record = rollout_record('response_item', {'type': 'message', 'role': role,
+            'content': [{'type': 'input_text', 'text': text}], **fields})
         self.append_rollout(transcript, record)
         return transcript
 
@@ -770,8 +787,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
                 result='Preserve the authorized outcome', inputs=[], outputs=[{'path': 'out.json'}],
                 nextAction='Wait for user resume', canContinue=False,
                 unresolved=['unresolved-' + 'x' * 1900 + str(index) for index in range(32)])['isError'])
-            self.assertFalse(self.manage(action='pause', epoch=initial['epoch'], expectedRevision=1,
-                                        reason='Real pause')['isError'])
+            self.assert_pause_applied(initial['epoch'], 1, reason='Real pause')
             revision = 2
         if control:
             transcript = self.rollout_path()
@@ -836,9 +852,9 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         meta = self.turn_metadata
         transcript = self.rollout_path()
         records = [
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
-                'content': 'x' * (2 * 1024 * 1024)}},
-            {'type': 'compacted', 'payload': {'kind': 'fixture'}},
+            rollout_item('message', role='assistant',
+                content='x' * (2 * 1024 * 1024)),
+            rollout_record('compacted', {'kind': 'fixture'}),
             {'timestamp': datetime.now(timezone.utc).isoformat(),
              'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'],
                 'model': meta['model'], 'cwd': str(self.work)}},
@@ -920,14 +936,14 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         transcript.parent.mkdir(parents=True, exist_ok=True)
         stamp = datetime.fromtimestamp(time.time()-age, timezone.utc).isoformat()
         records = [
-            {'type': 'session_meta', 'payload': {'id': session, 'cwd': str(self.work),
-                'cli_version': 'recorded-old-version', 'source': 'cli'}},
-            {'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                'content': [{'type': 'input_text', 'text': 'Continue this work.'}]}},
-            {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+            rollout_record('session_meta', {'id': session, 'cwd': str(self.work),
+                'cli_version': 'recorded-old-version', 'source': 'cli'}),
+            rollout_record('turn_context', {'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}),
+            rollout_item('message', role='user',
+                content=[{'type': 'input_text', 'text': 'Continue this work.'}]),
+            rollout_event('token_count', info={
                 'last_token_usage': {'total_tokens': 4000}, 'total_token_usage': {'total_tokens': 500000},
-                'model_context_window': 12000}}},
+                'model_context_window': 12000}),
         ]
         if v2:
             records[0]['payload'].update(session_id=session, source='vscode', multi_agent_version='v2',
@@ -1251,8 +1267,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         meta = self.turn_metadata
         meta['turn_id'] = 'current-recovery-turn'
         transcript = self.rollout_path()
-        self.append_rollout(transcript, {'type': 'turn_context', 'payload': {
-                'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}})
+        self.append_rollout(transcript, rollout_record('turn_context', {
+                'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}))
         self.append_native_message(text='Reconcile the stopped review and continue the same authorized scope.')
         self.submit_native_prompt(
             'Reconcile the stopped review and continue the same authorized scope.', transcript, meta)
@@ -1431,8 +1447,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         meta = self.turn_metadata
         meta['turn_id'] = 'target-recovery-turn'
         transcript = self.rollout_path()
-        self.append_rollout(transcript, {'type': 'turn_context', 'payload': {
-                'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}})
+        self.append_rollout(transcript, rollout_record('turn_context', {
+                'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}))
         prompt = 'Review the stopped partial effects and take back the remaining current task.'
         self.append_native_message(text=prompt)
         self.submit_native_prompt(prompt, transcript, meta)
@@ -1741,10 +1757,10 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         session = self.turn_metadata['thread_id']
         counts = dict(input_tokens=total-1, cached_input_tokens=0, cache_write_input_tokens=0,
                       output_tokens=1, reasoning_output_tokens=0, total_tokens=total)
-        return {'type': 'token_usage_record', 'payload': {
+        return rollout_record('token_usage_record', {
             'thread_id': session, 'session_id': session, 'turn_id': turn, 'root_turn_id': turn,
             'response_id': 'synthetic-response-' + str(total), 'usage': counts,
-            'turn_token_usage': dict(counts), 'thread_token_usage': dict(counts)}}
+            'turn_token_usage': dict(counts), 'thread_token_usage': dict(counts)})
 
     def goal_record_fixture(self, kind):
         old = self.rows[2]['payload']['turn_id']
@@ -1752,19 +1768,18 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         if kind == 'token':
             return self.response_usage_record(old)
         if kind == 'settings':
-            return {'type': 'event_msg', 'payload': {
-                'type': 'thread_settings_applied', 'thread_id': session,
-                'thread_settings': {'model': 'observed-model', 'cwd': str(self.work),
+            return rollout_event('thread_settings_applied', thread_id=session,
+                thread_settings={'model': 'observed-model', 'cwd': str(self.work),
                                     'approval_policy': 'synthetic-changed-policy'},
-            }}
+            )
         if kind == 'world':
-            return {'type': 'world_state', 'payload': {'full': True, 'state': {
+            return rollout_record('world_state', {'full': True, 'state': {
                 'model': {'model': 'observed-model', 'instructions': 'Synthetic baseline.'},
                 'environments': {'environments': {'local': {'cwd': str(self.work), 'shell': 'synthetic'}}},
                 'permissions': {'description': 'Synthetic snapshot is not an authorization.'},
-            }}}
+            }})
         if kind == 'compaction':
-            return {'type': 'compacted', 'payload': {
+            return rollout_record('compacted', {
                 'message': 'Synthetic summary is not a new instruction.',
                 'replacement_history': [{'type': 'message', 'role': 'assistant', 'content': []}],
                 'replacement_history_metadata': [{'client_authored': False}],
@@ -1772,7 +1787,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
                 'resume_metadata': {'multi_agent_version': 'v2', 'last_started_turn_id': old,
                     'turn_attribution': dict(self.rows[1]['payload']['turn_attribution']),
                     'previous_turn_settings': {'model': 'observed-model', 'realtime_active': False}},
-            }}
+            })
         items = {
             'clock': {'type': 'Extension', 'kind': 'clock.sleep', 'durationMs': 2},
             'web': {'type': 'Extension', 'kind': 'web.search', 'action': {'type': 'search'}, 'results': []},
@@ -1783,18 +1798,16 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         }
         item = {'id': 'synthetic-ui-id-not-source-id', **items[kind]}
         if kind == 'user':
-            self.goal_record_source = {'type': 'response_item', 'payload': {
-                'type': 'message', 'role': 'user', 'id': 'synthetic-source-id',
-                'content': [{'type': 'input_text', 'text': 'Continue this work.'}],
-                'internal_chat_message_metadata_passthrough': {
+            self.goal_record_source = rollout_item('message', role='user', id='synthetic-source-id',
+                content=[{'type': 'input_text', 'text': 'Continue this work.'}],
+                internal_chat_message_metadata_passthrough={
                     'turn_id': old, 'content_item_kinds': ['user.text'],
                     'content_item_metadata': [{'provenance': {'type': 'user'}}],
                 },
-            }}
-        return {'type': 'event_msg', 'payload': {
-            'type': 'item_completed', 'thread_id': session, 'turn_id': old,
-            'started_at_ms': 1, 'completed_at_ms': 2, 'item': item,
-        }}
+            )
+        return rollout_event('item_completed', thread_id=session, turn_id=old,
+            started_at_ms=1, completed_at_ms=2, item=item,
+        )
 
     def goal_record_check(self, records, *, accepted, insertion=5, public_proposal=False):
         source = self.__dict__.pop('goal_record_source', None)
@@ -1883,14 +1896,13 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             mutation(payload)
         self.rows.append(record)
         prompt = 'Synthetic late human input.'
-        user = {'type': 'response_item', 'payload': {
-            'type': 'message', 'role': 'user', 'id': 'synthetic-late-human',
-            'content': [{'type': 'input_text', 'text': prompt}],
-            'internal_chat_message_metadata_passthrough': {
+        user = rollout_item('message', role='user', id='synthetic-late-human',
+            content=[{'type': 'input_text', 'text': prompt}],
+            internal_chat_message_metadata_passthrough={
                 'turn_id': turn, 'content_item_kinds': ['user.text'],
                 'content_item_metadata': [{'provenance': {'type': 'user'}}],
             },
-        }}
+        )
         self.rows.append(user)
         self.goal_write_source()
         self.submit_native_prompt(prompt, self.transcript, meta, session=meta['thread_id'], turn_id=turn)
@@ -1954,15 +1966,9 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 expectedRevision=1,
                 reason='Synthetic explicit pause',
             )['isError'])
-        complete = {
-            'type': 'event_msg',
-            'payload': {'type': 'task_complete', 'turn_id': old, 'root_turn_id': old, 'error': None},
-        }
+        complete = rollout_event('task_complete', turn_id=old, root_turn_id=old, error=None)
         start = task_started(new, old, 'goal', parent=old)
-        context = {
-            'type': 'turn_context',
-            'payload': {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'},
-        }
+        context = rollout_record('turn_context', {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'})
         g = self.goal_context_record(turn=new)
         edge = [complete, start, context, g]
         if change:
@@ -1973,29 +1979,19 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
 
     def human_after_goal(self, goal, root, human, item_id, text):
         return [
-            {
-                'type': 'event_msg',
-                'payload': {'type': 'task_complete', 'turn_id': goal, 'root_turn_id': root, 'error': None},
-            },
+            rollout_event('task_complete', turn_id=goal, root_turn_id=root, error=None),
             task_started(human, human, 'composer'),
-            {
-                'type': 'turn_context',
-                'payload': {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'},
-            },
-            {
-                'type': 'response_item',
-                'payload': {
-                    'type': 'message',
-                    'role': 'user',
-                    'id': item_id,
-                    'content': [{'type': 'input_text', 'text': text}],
-                    'internal_chat_message_metadata_passthrough': {
+            rollout_record('turn_context', {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'}),
+            rollout_item('message',
+                    role='user',
+                    id=item_id,
+                    content=[{'type': 'input_text', 'text': text}],
+                    internal_chat_message_metadata_passthrough={
                         'turn_id': human,
                         'content_item_kinds': ['user.text'],
                         'content_item_metadata': [{'provenance': {'type': 'user'}}],
                     },
-                },
-            },
+                ),
         ]
 
     def goal_then_human_source(self, change=None):
@@ -2011,15 +2007,9 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
 
     def goal_after_human(self, human, goal):
         return [
-            {
-                'type': 'event_msg',
-                'payload': {'type': 'task_complete', 'turn_id': human, 'root_turn_id': human, 'error': None},
-            },
+            rollout_event('task_complete', turn_id=human, root_turn_id=human, error=None),
             task_started(goal, human, 'goal', parent=human),
-            {
-                'type': 'turn_context',
-                'payload': {'turn_id': goal, 'cwd': str(self.work), 'model': 'observed-model'},
-            },
+            rollout_record('turn_context', {'turn_id': goal, 'cwd': str(self.work), 'model': 'observed-model'}),
             self.goal_context_record(turn=goal),
         ]
 
@@ -2050,10 +2040,10 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
 
     def user_goal_state(self, status='active'):
         thread = self.turn_metadata['thread_id']
-        return {'type': 'event_msg', 'payload': {'type': 'thread_goal_updated', 'threadId': thread,
-            'goal': {'threadId': thread, 'objective': 'Snapshot is not a user objective update.',
+        return rollout_event('thread_goal_updated', threadId=thread,
+            goal={'threadId': thread, 'objective': 'Snapshot is not a user objective update.',
                 'status': status, 'tokensUsed': 12, 'timeUsedSeconds': 3,
-                'createdAt': 1793318400, 'updatedAt': 1793318401}}}
+                'createdAt': 1793318400, 'updatedAt': 1793318401})
 
     def user_goal_source(self):
         self.goal_setup_source()
@@ -2089,15 +2079,15 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     nextAction='Review actual reply', canContinue=False)
                 self.assertFalse(case.manage(action='bind', epoch=initial['epoch'], expectedRevision=0, **contract)['isError'])
                 meta = case.params['_meta']['x-codex-turn-metadata']; old = meta['turn_id']; new = 'human-control'
-                context = lambda turn: {'type': 'turn_context', 'payload': {'turn_id': turn,
-                    'root_turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)}}
-                human = {'type': 'response_item', 'payload': {'type': 'message', 'id': new, 'role': 'user',
-                    'content': [{'type': 'input_text', 'text': 'Synthetic native human reply'}],
-                    'internal_chat_message_metadata_passthrough': {'turn_id': new, 'content_item_kinds': ['user.text'],
-                    'content_item_metadata': [{'provenance': {'type': 'user'}}]}}}
+                context = lambda turn: rollout_record('turn_context', {'turn_id': turn,
+                    'root_turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)})
+                human = rollout_item('message', id=new, role='user',
+                    content=[{'type': 'input_text', 'text': 'Synthetic native human reply'}],
+                    internal_chat_message_metadata_passthrough={'turn_id': new, 'content_item_kinds': ['user.text'],
+                    'content_item_metadata': [{'provenance': {'type': 'user'}}]})
                 start = task_started(new, new, 'composer')
-                done = lambda turn, error=None: {'type': 'event_msg', 'payload': {'type': 'task_complete',
-                    'turn_id': turn, 'root_turn_id': turn, 'error': error}}
+                done = lambda turn, error=None: rollout_event('task_complete',
+                    turn_id=turn, root_turn_id=turn, error=error)
                 rows = {'completed-before': [context(new), done(new), human],
                     'completed-after': [context(new), human, done(new)],
                     'failed-complete': [context(new), human, done(new, {'codex_error_info': 'server_overloaded'})],
@@ -2127,16 +2117,15 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 payload['internal_chat_message_metadata_passthrough'] = {'turn_id': turn,
                     'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}
             return case.append_timed_rows([
-                {'type': 'turn_context', 'payload': {'turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)}},
-                {'type': 'response_item', 'payload': payload}])
+                rollout_record('turn_context', {'turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)}),
+                rollout_record('response_item', payload)])
         for route in ('native', 'capacity', 'app', 'missing-provenance', 'unproved-intermediate'):
             with self.subTest(route=route):
                 case = self._resume_control_fresh(); case.native_context()
                 contract = dict(result='Preserve original task', inputs=[], outputs=[{'path': 'out.txt'}],
                     nextAction='Await actual reply', canContinue=False)
                 initial = case.native_input_preview()
-                self.assertFalse(case.manage(action='bind', epoch=initial['epoch'], expectedRevision=0, **contract)['isError'])
-                self.assertFalse(case.manage(action='pause', epoch=initial['epoch'], expectedRevision=1, reason='Keep pause')['isError'])
+                case.assert_bound_and_paused(initial['epoch'], contract, reason='Keep pause')
                 if route == 'capacity': case.automatic_capacity_retry('before-human')
                 if route == 'app': case.append_app_message_edge('before-human')
                 if route == 'unproved-intermediate': append(case, 'unaccepted', False)
@@ -2177,24 +2166,22 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 (case.work/'protected.txt').write_text('original', encoding='utf-8')
                 contract = dict(result='Preserve original outcome', inputs=['protected.txt'],
                     outputs=[{'path': 'out.txt'}], nextAction='Review pending native input', canContinue=False)
-                self.assertFalse(case.manage(action='bind', epoch=initial['epoch'], expectedRevision=0, **contract)['isError'])
-                self.assertFalse(case.manage(action='pause', epoch=initial['epoch'], expectedRevision=1, reason='Keep pause')['isError'])
+                case.assert_bound_and_paused(initial['epoch'], contract, reason='Keep pause')
                 original = read_fixture_json(receipt); meta = case.params['_meta']['x-codex-turn-metadata']
-                context = lambda turn: {'type': 'turn_context', 'payload': {
-                    'turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)}}
+                context = lambda turn: rollout_record('turn_context', {
+                    'turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)})
                 def human(turn, identity=None):
-                    return {'type': 'response_item', 'payload': {'type': 'message', 'id': identity or turn,
-                        'role': 'user', 'content': [{'type': 'input_text', 'text': identity or turn}],
-                        'internal_chat_message_metadata_passthrough': {'turn_id': turn,
-                            'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}}}
-                done = lambda turn: {'type': 'event_msg', 'payload': {
-                    'type': 'task_complete', 'turn_id': turn, 'root_turn_id': turn, 'error': None}}
+                    return rollout_item('message', id=identity or turn,
+                        role='user', content=[{'type': 'input_text', 'text': identity or turn}],
+                        internal_chat_message_metadata_passthrough={'turn_id': turn,
+                            'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+                done = lambda turn: rollout_event('task_complete', turn_id=turn, root_turn_id=turn, error=None)
                 rows = [context('first'), human('first'), done('first'), context('second'), human('second')]
                 if mode == 'ambient':
-                    rows.insert(4, {'type': 'response_item', 'payload': {'type': 'message', 'id': 'page', 'role': 'user',
-                        'content': [{'type': 'input_text', 'text': '<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>'}],
-                        'internal_chat_message_metadata_passthrough': {'turn_id': 'second',
-                            'content_item_kinds': ['additional_content.codex_apps_open_page']}}})
+                    rows.insert(4, rollout_item('message', id='page', role='user',
+                        content=[{'type': 'input_text', 'text': '<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>'}],
+                        internal_chat_message_metadata_passthrough={'turn_id': 'second',
+                            'content_item_kinds': ['additional_content.codex_apps_open_page']}))
                 if mode in ('async-start', 'unknown-start', 'async-parent'):
                     start = task_started('first', 'first', 'send_user_message_async_question')
                     if mode == 'unknown-start': start['payload']['turn_attribution']['turn_trigger'] = 'unknown'
@@ -2282,8 +2269,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             lambda r: r[2]['payload'].update(model='different'),
             lambda r: r.insert(1, {'type': 'response_item', 'payload': {'role': 'user',
                 'content': [{'type': 'input_text', 'text': 'Stop this work.'}]}}),
-            lambda r: r.insert(1, {'type': 'response_item', 'payload': {'type': 'function_call',
-                'name': 'write', 'arguments': '{}'}}),
+            lambda r: r.insert(1, rollout_item('function_call',
+                name='write', arguments='{}')),
         )
         for index, alter in enumerate(changes):
             with self.subTest(index=index):
@@ -2631,8 +2618,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         before = self.native_input_preview()
         self.assertFalse(self.bind_output(before['epoch'], result='Keep pending report',
             next_action='Hold')['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=before['epoch'],
-            expectedRevision=1, reason='User pause')['isError'])
+        self.assert_pause_applied(before['epoch'], 1, reason='User pause')
         meta = self.turn_metadata
         meta['turn_id'] = 'multipart-turn'
         transcript = self.rollout_path()
@@ -2646,8 +2632,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         payload['internal_chat_message_metadata_passthrough'] = {
             'turn_id': meta['turn_id'], 'content_item_kinds': ['user.text'] * len(parts)}
         skill = 'Selected Skill original guidance remains a separate source.'
-        rows.append({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-            'id': 'selected-skill', 'content': [{'type': 'input_text', 'text': skill}]}})
+        rows.append(rollout_item('message', role='user',
+            id='selected-skill', content=[{'type': 'input_text', 'text': skill}]))
         def write(data):
             self.write_rollout(transcript, data)
         write(rows)
@@ -2696,10 +2682,10 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         complete = self.native_input_preview()
         self.assertTrue(complete['nativeInputEvidence']['latestNativeInputsComplete'], complete)
         self.assertEqual(complete['mode'], 'paused')
-        rows.append({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-            'content': [{'type': 'input_text', 'text': 'not'}, {'type': 'input_text', 'text': 'captured'}],
-            'internal_chat_message_metadata_passthrough': {'turn_id': meta['turn_id'],
-                'content_item_kinds': ['user.text', 'user.text']}}})
+        rows.append(rollout_item('message', role='user',
+            content=[{'type': 'input_text', 'text': 'not'}, {'type': 'input_text', 'text': 'captured'}],
+            internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
+                'content_item_kinds': ['user.text', 'user.text']}))
         write(rows)
         pending = self.native_input_preview()
         self.assertFalse(pending['nativeInputEvidence']['records'][-1]['supported'])
@@ -2915,8 +2901,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
 
     def test_app_message_continuation_rejects_forged_or_incomplete_transport(self):
         def quoted(rows):
-            rows[3] = {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
-                'content': [{'type': 'output_text', 'text': rows[3]['payload']['output']}]}}
+            rows[3] = rollout_item('message', role='assistant',
+                content=[{'type': 'output_text', 'text': rows[3]['payload']['output']}])
         def duplicate(rows):
             rows.append(json.loads(json.dumps(rows[3])))
         def swapped(rows):
@@ -3003,9 +2989,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             'trigger': lambda rows: rows[1]['payload']['turn_attribution'].update(turn_trigger='unknown_retry'),
             'time-order': lambda rows: rows[1].update(timestamp='2020-01-01T00:00:00+00:00'),
             'current-context': lambda rows: rows[2]['payload'].update(model='unobserved-model'),
-            'human-input': lambda rows: rows.append({'type': 'response_item', 'payload': {'type': 'message',
-                'role': 'user', 'content': [{'type': 'input_text', 'text': 'Actual unreviewed input'}]}}),
-            'interruption': lambda rows: rows.append({'type': 'event_msg', 'payload': {'type': 'task_interrupted'}}),
+            'human-input': lambda rows: rows.append(rollout_item('message',
+                role='user', content=[{'type': 'input_text', 'text': 'Actual unreviewed input'}])),
+            'interruption': lambda rows: rows.append(rollout_event('task_interrupted')),
             'duplicate-turn': lambda rows: None,
         }
         for name, alter in variants.items():
@@ -3074,11 +3060,11 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertTrue(evidence['latestNativeInputsComplete'])
         self.assertEqual(len(evidence['records']), 1)
         transcript = self.rollout_path()
-        late = {'type': 'response_item', 'payload': {'type': 'function_call_output',
-            'id': 'late-inbound', 'namespace': 'codex_app', 'name': 'send_message_to_thread',
-            'output': '<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
+        late = rollout_item('function_call_output',
+            id='late-inbound', namespace='codex_app', name='send_message_to_thread',
+            output='<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
                       '<input>Changed scope must be reviewed.</input></codex_delegation>',
-            'internal_chat_message_metadata_passthrough': {'turn_id': 'message-turn'}}}
+            internal_chat_message_metadata_passthrough={'turn_id': 'message-turn'})
         self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **late})
         before = self.files()
         rejected = self.reconcile_input(status['epoch'], 1, evidence['cursor'])
@@ -3094,19 +3080,19 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             'rollout-2026-09-20T00-00-00-' + session + '.jsonl')
         transcript.parent.mkdir(parents=True)
         rows = [
-            {'type': 'session_meta', 'payload': {'id': session, 'cwd': str(self.work),
-                'source': 'vscode', 'cli_version': 'observed-version'}},
-            {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 'cold-tool-turn',
-                'root_turn_id': 'source-turn', 'turn_attribution': {'turn_id': 'cold-tool-turn',
+            rollout_record('session_meta', {'id': session, 'cwd': str(self.work),
+                'source': 'vscode', 'cli_version': 'observed-version'}),
+            rollout_event('task_started', turn_id='cold-tool-turn',
+                root_turn_id='source-turn', turn_attribution={'turn_id': 'cold-tool-turn',
                     'root_turn_id': 'source-turn', 'parent_turn_id': 'source-turn',
-                    'initiating_agent_path': None, 'turn_trigger': 'app_tool_create_thread'}}},
-            {'type': 'turn_context', 'payload': {'turn_id': 'cold-tool-turn',
-                'model': meta['model'], 'cwd': str(self.work)}},
-            {'type': 'response_item', 'payload': {'type': 'function_call_output', 'id': 'cold-tool-input',
-                'namespace': 'codex_app', 'name': 'create_thread',
-                'output': '<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
+                    'initiating_agent_path': None, 'turn_trigger': 'app_tool_create_thread'}),
+            rollout_record('turn_context', {'turn_id': 'cold-tool-turn',
+                'model': meta['model'], 'cwd': str(self.work)}),
+            rollout_item('function_call_output', id='cold-tool-input',
+                namespace='codex_app', name='create_thread',
+                output='<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
                           '<input>Authorized task data, without a human receipt.</input></codex_delegation>',
-                'internal_chat_message_metadata_passthrough': {'turn_id': 'cold-tool-turn'}}},
+                internal_chat_message_metadata_passthrough={'turn_id': 'cold-tool-turn'}),
         ]
         stamp = datetime.now(timezone.utc).isoformat()
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row}) + '\n' for row in rows),
@@ -3291,8 +3277,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertFalse(f.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
                                           **contract)['isError'])
                 if variant == 'paused':
-                    self.assertFalse(f.manage(action='pause', epoch=status['epoch'],
-                        expectedRevision=1, reason='User pause')['isError'])
+                    f.assert_pause_applied(status['epoch'], 1, reason='User pause')
                 receipt = next(f.state.glob('*.input.json')); original_input = receipt.read_bytes()
                 trigger = {'manual': 'capacity_retry_manual', 'resume': 'resume_interrupted_task'}.get(
                     variant, 'capacity_retry_automatic')
@@ -3308,17 +3293,16 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 if variant == 'foreign-root': rows[-3]['payload']['root_turn_id'] = 'foreign'
                 if variant == 'foreign-attribution': attribution['turn_id'] = 'foreign'
                 if variant == 'ordinary-start': attribution['turn_trigger'] = 'composer'
-                if variant == 'new-input': rows.append({'type': 'event_msg', 'payload': {
-                    'type': 'user_message', 'message': 'Changed task'}})
+                if variant == 'new-input': rows.append(rollout_event('user_message', message='Changed task'))
                 if variant == 'changed-model': meta['model'] = 'unproved-model'
                 if variant == 'reversed-time': rows[-2]['timestamp'] = '2020-01-01T00:00:00Z'
                 # Actual v2 retry/compact ordering, with synthetic history kept separate from input.
-                rows.insert(compact_at, {'type': 'compacted', 'payload': {'message': 'Fixture summary',
+                rows.insert(compact_at, rollout_record('compacted', {'message': 'Fixture summary',
                     'replacement_history': [], 'resume_metadata': {'multi_agent_version': 'v2',
                         'last_started_turn_id': 'compact-retry',
                         'turn_attribution': dict(attribution),
                         'previous_turn_settings': {'model': meta['model'], 'comp_hash': 'fixture',
-                                                   'realtime_active': False}}}})
+                                                   'realtime_active': False}}}))
                 self.write_rollout(transcript, rows)
                 before = f.files()
                 result = f.manage(action='bind', epoch=status['epoch'],
@@ -3363,12 +3347,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             ('missing-attribution', lambda r, m: r[-2]['payload'].pop('turn_attribution')),
             ('reversed-time', lambda r, m: r[-2].update(timestamp='2020-01-01T00:00:00Z')),
             ('new-same-text-input', lambda r, m: r.insert(-2, r[2])),
-            ('new-native-input', lambda r, m: r.append({'type': 'event_msg',
-                'payload': {'type': 'user_message', 'message': 'Continue this work.'}})),
-            ('aborted-current-turn', lambda r, m: r.append({'type': 'event_msg',
-                'payload': {'type': 'turn_aborted', 'turn_id': 'retry-turn'}})),
-            ('cancelled-current-turn', lambda r, m: r.append({'type': 'event_msg',
-                'payload': {'type': 'task_cancelled', 'turn_id': 'retry-turn'}})),
+            ('new-native-input', lambda r, m: r.append(rollout_event('user_message', message='Continue this work.'))),
+            ('aborted-current-turn', lambda r, m: r.append(rollout_event('turn_aborted', turn_id='retry-turn'))),
+            ('cancelled-current-turn', lambda r, m: r.append(rollout_event('task_cancelled', turn_id='retry-turn'))),
             ('changed-native-model', lambda r, m: m.update(model='different-model')),
             ('missing-native-model', lambda r, m: m.pop('model')),
             ('missing-native-version', lambda r, m: m.pop('codex_version')),
@@ -3401,19 +3382,15 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         contract = dict(result='Retain original task', inputs=[], outputs=[{'path': 'report.txt'}],
                         nextAction='Create report.txt', canContinue=False,
                         unresolved=['Retain this unmet condition'])
-        self.assertFalse(self.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
-                                     **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=status['epoch'], expectedRevision=1,
-                                     reason='User pause remains effective')['isError'])
+        self.assert_bound_and_paused(status['epoch'], contract, reason='User pause remains effective')
         receipt = self.receipt_path()
         original_input = receipt.read_bytes()
         transcript = self.rollout_path()
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': {
-                'type': 'message', 'role': 'assistant', 'content': 'x'*(2*1024*1024)}})
+        self.append_rollout(transcript, rollout_item('message', role='assistant', content='x'*(2*1024*1024)))
         self.automatic_capacity_retry('retry-one')
         self.automatic_capacity_retry('retry-two')
         with transcript.open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps({'type': 'compacted', 'payload': {'kind': 'fixture'}})+'\n')
+            stream.write(json.dumps(rollout_record('compacted', {'kind': 'fixture'}))+'\n')
             stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(),
                 'type': 'turn_context', 'payload': {'turn_id': 'retry-two',
                     'cwd': str(self.work), 'model': 'observed-model'}})+'\n')
@@ -3581,9 +3558,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         first = self.stored_status(session)
         contract = dict(result='Original authorized contract', inputs=[], outputs=[{'path': 'report.txt'}],
                         nextAction='Create and verify report', canContinue=False)
-        self.assertFalse(self.manage(action='bind', epoch=first['epoch'], expectedRevision=0, **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=first['epoch'], expectedRevision=1,
-                                     reason='Preserve user pause')['isError'])
+        self.assert_bound_and_paused(first['epoch'], contract, reason='Preserve user pause')
         receipt = self.receipt_path()
         original = read_fixture_json(receipt)
         # Repeating the original text is still a distinct human input.
@@ -3601,8 +3576,7 @@ process.stdout.write(JSON.stringify({result,changed}));
             self.assertEqual(self.files(), before)
         self.append_native_message(role='assistant', text='Benign preview follow-up')
         with self.rollout_path().open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps({'type': 'response_item', 'payload': {
-                'type': 'custom_tool_call_output', 'call_id': 'preview', 'output': 'Benign tool result'}})+'\n')
+            stream.write(json.dumps(rollout_item('custom_tool_call_output', call_id='preview', output='Benign tool result'))+'\n')
         self.assert_reconciled(first['epoch'], 2, evidence['cursor'])
         current = self.native_input_preview()
         self.assertNotEqual(current['epoch'], first['epoch'])
@@ -3628,8 +3602,8 @@ process.stdout.write(JSON.stringify({result,changed}));
         status = self.stored_status(session)
         transcript = self.rollout_path()
         rows = self.read_rollout(transcript)
-        rows.insert(2, {'type': 'response_item', 'payload': {'type': 'message', 'role': 'developer',
-            'content': [{'type': 'input_text', 'text': 'Host timezone context'}]}})
+        rows.insert(2, rollout_item('message', role='developer',
+            content=[{'type': 'input_text', 'text': 'Host timezone context'}]))
         self.write_rollout(transcript, rows)
         self.append_native_message(text='Reconcile the changed conditions', id='steer-before-retry')
         steering = self.native_input_preview()
@@ -3662,29 +3636,28 @@ process.stdout.write(JSON.stringify({result,changed}));
                 status = f.helper({'op': 'status'}, session=meta['session_id'])
                 contract = dict(result='Retain paused scope', inputs=[], outputs=[{'path': 'report.txt'}],
                     nextAction='Wait', canContinue=False)
-                self.assertFalse(f.manage(action='bind', epoch=status['epoch'], expectedRevision=0, **contract)['isError'])
-                self.assertFalse(f.manage(action='pause', epoch=status['epoch'], expectedRevision=1, reason='User pause')['isError'])
+                f.assert_bound_and_paused(status['epoch'], contract, reason='User pause')
                 f.automatic_capacity_retry('resumed-turn', trigger='resume_interrupted_task')
                 transcript = next(Path(f.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
-                context = {'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'],
-                    'model': meta['model'], 'cwd': str(f.work)}}
+                context = rollout_record('turn_context', {'turn_id': meta['turn_id'],
+                    'model': meta['model'], 'cwd': str(f.work)})
                 complete = {'type': 'item_completed', 'thread_id': meta['session_id'],
                     'turn_id': meta['turn_id'], 'item': {'type': 'Reasoning', 'id': 'reasoning-1'},
                     'started_at_ms': 1, 'completed_at_ms': 2}
-                prefix = [{'type': 'event_msg', 'payload': complete},
-                    {'type': 'response_item', 'payload': {'type': 'reasoning'}},
-                    {'type': 'response_item', 'payload': {'type': 'function_call', 'name': 'fixture'}},
-                    {'type': 'response_item', 'payload': {'type': 'function_call_output', 'output': 'fixture'}}]
+                prefix = [rollout_record('event_msg', complete),
+                    rollout_item('reasoning'),
+                    rollout_item('function_call', name='fixture'),
+                    rollout_item('function_call_output', output='fixture')]
                 for item in ('AgentMessage', 'SubAgentActivity', 'CommandExecution', 'McpToolCall', 'FileChange'):
-                    prefix.append({'type': 'event_msg', 'payload': {**complete, 'item': {'type': item, 'id': item}}})
+                    prefix.append(rollout_record('event_msg', {**complete, 'item': {'type': item, 'id': item}}))
                 agent = {'type': 'agent_message', 'id': 'agent-1', 'author': '/root/child', 'recipient': '/root',
                     'content': [{'type': 'input_text', 'text': 'Report'}, {'type': 'encrypted_content'}],
                     'internal_chat_message_metadata_passthrough': {'turn_id': meta['turn_id']}}
                 metadata = {'trigger_turn': False}
                 world = {'full': False, 'state': {'environments': {'fixture': {}}}}
-                prefix.extend([{'type': 'response_item', 'payload': agent},
-                    {'type': 'inter_agent_communication_metadata', 'payload': metadata},
-                    {'type': 'world_state', 'payload': world}])
+                prefix.extend([rollout_record('response_item', agent),
+                    rollout_record('inter_agent_communication_metadata', metadata),
+                    rollout_record('world_state', world)])
                 if kind == 'bad-completion-time': complete['completed_at_ms'] = 0
                 if kind == 'agent-turn': agent['internal_chat_message_metadata_passthrough']['turn_id'] = 'foreign'
                 if kind == 'agent-role': agent['role'] = 'user'
@@ -3701,18 +3674,18 @@ process.stdout.write(JSON.stringify({result,changed}));
                     if kind == 'missing-cwd': context['payload'].pop('cwd')
                     prefix.append(context)
                 if kind in ('earlier-human', 'same-text'):
-                    prefix.append({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                        'content': [{'type': 'input_text', 'text': 'Late bound input' if kind == 'same-text' else 'Earlier human'}]}})
+                    prefix.append(rollout_item('message', role='user',
+                        content=[{'type': 'input_text', 'text': 'Late bound input' if kind == 'same-text' else 'Earlier human'}]))
                 events = dict(interrupt='task_interrupted', abort='turn_aborted', cancel='task_cancelled',
                     shutdown='shutdown_complete', complete='task_complete', **{'unknown-event': 'unknown_event'})
                 if kind in events: prefix.append({'type': 'event_msg', 'payload': {'type': events[kind]}})
                 if kind in ('unknown-row', 'unscoped-hook'):
                     prefix.append({'type': 'unrecognized_record', 'payload': {}})
-                if kind == 'foreign-count': prefix.append({'type': 'event_msg', 'payload': {'type': 'token_count', 'turn_id': 'foreign'}})
+                if kind == 'foreign-count': prefix.append(rollout_event('token_count', turn_id='foreign'))
                 if kind not in ('late', 'same-context'): prefix.append(json.loads(json.dumps(context)))
-                prefix.append({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                    'content': [{'type': 'input_text', 'text': 'Late bound input'}],
-                    'internal_chat_message_metadata_passthrough': {'turn_id': meta['turn_id'], 'content_item_kinds': ['user.text']}}})
+                prefix.append(rollout_item('message', role='user',
+                    content=[{'type': 'input_text', 'text': 'Late bound input'}],
+                    internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'], 'content_item_kinds': ['user.text']}))
                 with transcript.open('a', encoding='utf-8') as stream:
                     for row in prefix: stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), **row})+'\n')
                 f.submit_native_prompt('Late bound input', transcript, meta,
@@ -3746,10 +3719,10 @@ process.stdout.write(JSON.stringify({result,changed}));
         for text in ('Host page context', 'Continue this work.'):
             with self.subTest(text=text):
                 meta, transcript, rows = self.fresh_origin_rollout()
-                rows.insert(2, {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                    'id': 'initial-ambient', 'content': [{'type': 'input_text', 'text': text}],
-                    'internal_chat_message_metadata_passthrough': {'turn_id': meta['turn_id'],
-                        'content_item_kinds': ['additional_content.codex_apps_open_page']}}})
+                rows.insert(2, rollout_item('message', role='user',
+                    id='initial-ambient', content=[{'type': 'input_text', 'text': text}],
+                    internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
+                        'content_item_kinds': ['additional_content.codex_apps_open_page']}))
                 self.write_rollout(transcript, rows)
                 receipt = self.receipt_path(); original = read_fixture_json(receipt)
                 preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
@@ -3788,7 +3761,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'untrusted': control['metadata']['harness_authored_configuration'] = False
                 if kind == 'foreign-turn': control['payload']['turn_id'] = 'foreign'
                 inserts = [control]
-                if kind == 'pause': inserts.append({'type': 'event_msg', 'payload': {'type': 'task_interrupted'}})
+                if kind == 'pause': inserts.append(rollout_event('task_interrupted'))
                 rows[2:2] = inserts
                 self.write_rollout(transcript, rows)
                 before = self.files()
@@ -3830,9 +3803,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         preview = self.native_input_preview()
         contract = dict(result='Preserve paused work', inputs=[], outputs=[{'path': 'report.txt'}],
             nextAction='Wait for the user', canContinue=False)
-        self.assertFalse(self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0, **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=preview['epoch'], expectedRevision=1,
-            reason='Explicit pause')['isError'])
+        self.assert_bound_and_paused(preview['epoch'], contract, reason='Explicit pause')
         transcript = self.rollout_path()
         control = self.configuration_control('future-custom')
         control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
@@ -3857,7 +3828,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                         control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
                     edge.insert(3, control)
                     if kind == 'identity': edge[1]['payload']['turn_attribution']['parent_turn_id'] = 'foreign'
-                    if kind == 'pause': edge.insert(4, {'type': 'event_msg', 'payload': {'type': 'task_interrupted'}})
+                    if kind == 'pause': edge.insert(4, rollout_event('task_interrupted'))
                 self.goal_auto_source(change, paused=kind == 'pause')
                 preview = self.goal_preview()
                 before = self.files()
@@ -3876,8 +3847,8 @@ process.stdout.write(JSON.stringify({result,changed}));
         for kind in ('count', 'usage', 'both', 'foreign-count', 'foreign-usage', 'human', 'interrupt'):
             with self.subTest(kind=kind):
                 meta, transcript, rows = self.fresh_origin_rollout()
-                count = {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': None}}
-                usage = {'type': 'token_usage_record', 'payload': {'turn_id': meta['turn_id']}}
+                count = rollout_event('token_count', info=None)
+                usage = rollout_record('token_usage_record', {'turn_id': meta['turn_id']})
                 inserts = [count] if kind == 'count' else [usage]
                 if kind == 'both': inserts = [count, usage, count]
                 if kind == 'foreign-count':
@@ -3885,10 +3856,10 @@ process.stdout.write(JSON.stringify({result,changed}));
                     inserts = [count]
                 if kind == 'foreign-usage': usage['payload']['turn_id'] = 'foreign-turn'
                 if kind == 'human':
-                    inserts = [{'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                        'content': [{'type': 'input_text', 'text': 'An earlier uncaptured human input'}]}}]
+                    inserts = [rollout_item('message', role='user',
+                        content=[{'type': 'input_text', 'text': 'An earlier uncaptured human input'}])]
                 if kind == 'interrupt':
-                    inserts = [{'type': 'event_msg', 'payload': {'type': 'task_interrupted'}}]
+                    inserts = [rollout_event('task_interrupted')]
                 rows[2:2] = inserts
                 self.write_rollout(transcript, rows)
                 before = self.files()
@@ -3926,10 +3897,9 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'foreign-turn': payload['turn_id'] = 'foreign-turn'
                 if kind == 'missing-item-id': payload['item'].pop('id')
                 if kind == 'other-item': payload['item']['type'] = 'CommandExecution'
-                inserts = [{'type': 'event_msg', 'payload': payload}]
-                if kind == 'human': inserts.append({'type': 'response_item', 'payload': {
-                    'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': 'Earlier input'}]}})
-                if kind == 'interrupt': inserts.append({'type': 'event_msg', 'payload': {'type': 'task_interrupted'}})
+                inserts = [rollout_record('event_msg', payload)]
+                if kind == 'human': inserts.append(rollout_item('message', role='user', content=[{'type': 'input_text', 'text': 'Earlier input'}]))
+                if kind == 'interrupt': inserts.append(rollout_event('task_interrupted'))
                 rows[2:2] = inserts
                 self.write_rollout(transcript, rows)
                 before = self.files()
@@ -3938,13 +3908,10 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'matching':
                     self.assertEqual(evidence['state'], 'observed', evidence)
                     self.assertTrue(evidence['latestNativeInputsComplete'])
-                    self.assertFalse(self.manage(action='bind', epoch=original['epoch'],
-                        expectedRevision=0, **contract)['isError'])
-                    self.assertFalse(self.manage(action='pause', epoch=original['epoch'],
-                        expectedRevision=1, reason='Real user pause')['isError'])
+                    self.assert_bound_and_paused(original['epoch'], contract, reason='Real user pause')
                     before = self.files()
-                    rows.append({'type': 'event_msg', 'payload': {**payload,
-                        'item': {**payload['item'], 'id': 'compact-2'}}})
+                    rows.append(rollout_record('event_msg', {**payload,
+                        'item': {**payload['item'], 'id': 'compact-2'}}))
                     self.write_rollout(transcript, rows)
                     before = self.files()
                     changed = self.input_evidence()
@@ -3983,12 +3950,12 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'foreign-model': payload['thread_settings']['model'] = 'foreign-model'
                 if kind == 'foreign-cwd': payload['thread_settings']['cwd'] = str(self.work.parent / 'elsewhere')
                 if kind == 'unknown-event': payload['type'] = 'thread_settings_unrecognized'
-                inserts = [{'type': 'event_msg', 'payload': payload}]
+                inserts = [rollout_record('event_msg', payload)]
                 if kind == 'human':
-                    inserts.append({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                        'content': [{'type': 'input_text', 'text': 'Earlier uncaptured instruction'}]}})
+                    inserts.append(rollout_item('message', role='user',
+                        content=[{'type': 'input_text', 'text': 'Earlier uncaptured instruction'}]))
                 if kind == 'interrupt':
-                    inserts.append({'type': 'event_msg', 'payload': {'type': 'task_interrupted'}})
+                    inserts.append(rollout_event('task_interrupted'))
                 rows[2:2] = inserts
                 self.write_rollout(transcript, rows)
                 before = self.files()
@@ -4021,10 +3988,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         contract = dict(result='Preserve the same authorized task', inputs=[],
             outputs=[{'path': 'report.txt'}], nextAction='Continue after user resume',
             canContinue=False)
-        self.assertFalse(self.manage(action='bind', epoch=first['epoch'],
-            expectedRevision=0, **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=first['epoch'],
-            expectedRevision=1, reason='User pause remains effective')['isError'])
+        self.assert_bound_and_paused(first['epoch'], contract, reason='User pause remains effective')
         self.append_native_message(text='Inspect the current conditions.', id='same-turn-steer')
         pending = self.native_input_preview()
         self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
@@ -4092,16 +4056,14 @@ process.stdout.write(JSON.stringify({result,changed}));
     def test_long_same_turn_bind_delivers_cancellation_interrupt_and_preserves_contract(self):
         self.native_context()
         self.append_native_message(text='Keep the original pause.')
-        initial = self.native_input_preview()
-        self.assert_reconciled(initial['epoch'], 0, initial['nativeInputEvidence']['cursor'])
+        self.reconcile_initial_input()
         epoch = self.native_input_preview()['epoch']
         contract = dict(result='Check the pending effect', inputs=[], outputs=[{'path': 'note.txt'}],
             nextAction='Keep the source writer', canContinue=False, unresolved=['Remote effect remains unknown'])
-        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Wait for disposition')['isError'])
+        self.assert_bound_and_paused(epoch, contract, reason='Wait for disposition')
         original = self.state_snapshot()
-        row = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
-            'content': 'x' * (256 * 1024)}}).encode() + b'\n'
+        row = json.dumps(rollout_item('message', role='assistant',
+            content='x' * (256 * 1024))).encode() + b'\n'
         with self.rollout_path().open('ab') as file:
             first_row = file.tell()
             for _ in range(144):
@@ -4188,13 +4150,11 @@ fs.readSync = function(fd, buffer, offset, size, position) {
     def test_recent_desktop_receipt_survives_full_input_window(self):
         self.native_context(v2=True)
         self.append_native_message(id='reviewed')
-        initial = self.native_input_preview()
-        self.assert_reconciled(initial['epoch'], 0, initial['nativeInputEvidence']['cursor'])
+        initial = self.reconcile_initial_input()
         epoch = self.native_input_preview()['epoch']
         contract = dict(result='Review the existing source', inputs=[], outputs=[{'path': 'report.txt'}],
             nextAction='Wait for the maintainer', canContinue=False, unresolved=['Older shared write remains pending'])
-        self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Keep the prior pause')['isError'])
+        self.assert_bound_and_paused(epoch, contract, reason='Keep the prior pause')
         path = self.append_native_message(text='Do not repeat the earlier write.', id='unseen-early-instruction')
         clock = datetime.now(timezone.utc)
         def timed_rows(start, count):
@@ -4204,21 +4164,21 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                     stream.write(b'{"timestamp":"' + timestamp + b'","type":"response_item",'
                                  b'"payload":{"type":"reasoning","data":"' + b'x' * 8192 + b'"}}\n')
         timed_rows(-4250, 4250)
-        self.append_rollout(path, {'type': 'compacted', 'payload': {'replacement_history': []}})
+        self.append_rollout(path, rollout_record('compacted', {'replacement_history': []}))
         text = 'Read the retained file and report its digest.'
         meta = self.turn_metadata
         notice = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
         stamp = clock.isoformat()
         os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
         def message(role, content, kind, attribution):
-            return {'type': 'response_item', 'payload': {'type': 'message', 'id': role + '-item', 'role': role,
-                'content': [{'type': 'input_text', 'text': content}], 'internal_chat_message_metadata_passthrough': {
-                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [attribution]}}}
+            return rollout_item('message', id=role + '-item', role=role,
+                content=[{'type': 'input_text', 'text': content}], internal_chat_message_metadata_passthrough={
+                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [attribution]})
         hook_metadata = {'provenance': {'type': 'harness', 'hook': True}}
         rows = [message('user', text, 'user.text', {'provenance': {'type': 'user'}}),
-            {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': meta['session_id'],
-                'turn_id': meta['turn_id'], 'started_at_ms': 10, 'completed_at_ms': 10,
-                'item': {'type': 'UserMessage', 'id': 'native-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]}}},
+            rollout_event('item_completed', thread_id=meta['session_id'],
+                turn_id=meta['turn_id'], started_at_ms=10, completed_at_ms=10,
+                item={'type': 'UserMessage', 'id': 'native-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]}),
             message('developer', notice, 'hooks.additional_context', hook_metadata)]
         offset = path.stat().st_size
         for index, row in enumerate(rows):
@@ -4293,7 +4253,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 if fault == 'extra-provenance': hook['internal_chat_message_metadata_passthrough']['content_item_metadata'][0]['provenance']['extra'] = True
                 if fault == 'assistant-quoted-hook': hook['role'] = 'assistant'
                 if fault == 'duplicated-locator': hook['content'][0]['text'] = notice + ' ' + notice
-                if fault == 'gap': copied.insert(2, {'type': 'event_msg', 'payload': {'type': 'turn_aborted'}})
+                if fault == 'gap': copied.insert(2, rollout_event('turn_aborted'))
                 for index, row in enumerate(copied):
                     ordinal = 101 if fault == 'reordered' and index == 2 else 100 + index
                     self.append_rollout(path, {'timestamp': stamp, 'ordinal': ordinal, **row})
@@ -4603,16 +4563,16 @@ process.stdout.write(JSON.stringify({response,changed}));
                 request = dict(params=params, transcript=str(transcript), receipt=str(receipt), change=change,
                     anchor=evidence['cursor']['anchorOffset'], baseline='replacement fixture\n')
                 kind = change.split('-')[0]
-                payload = {'type': 'response_item', 'payload': {'type': 'message',
-                    'role': 'assistant' if kind == 'benign' else kind,
-                    'content': [{'type': 'input_text', 'text': 'Later input'}]}}
+                payload = rollout_item('message',
+                    role='assistant' if kind == 'benign' else kind,
+                    content=[{'type': 'input_text', 'text': 'Later input'}])
                 if kind == 'task':
-                    payload = {'type': 'response_item', 'payload': {'type': 'function_call_output',
-                        'id': 'late-task', 'namespace': 'codex_app', 'name': 'send_message_to_thread',
-                        'output': '<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
+                    payload = rollout_item('function_call_output',
+                        id='late-task', namespace='codex_app', name='send_message_to_thread',
+                        output='<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
                                   '<input>Actual late control data</input></codex_delegation>',
-                        'internal_chat_message_metadata_passthrough': {
-                            'turn_id': self.turn_metadata['turn_id']}}}
+                        internal_chat_message_metadata_passthrough={
+                            'turn_id': self.turn_metadata['turn_id']})
                 if kind in ('pause', 'compact', 'unknown'):
                     payload = {'type': {'pause': 'event_msg', 'compact': 'compacted', 'unknown': 'unknown'}[kind],
                                'payload': {'type': 'turn_aborted'}}
@@ -4675,7 +4635,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                         'turn_id': 'foreign' if kind == 'wrong-turn' else meta['turn_id'],
                         'content_item_kinds': ['additional_content.codex_apps_open_page']+
                             (['unknown'] if kind == 'mixed-kinds' else [])}
-                rows.insert(2, {'type': 'response_item', 'payload': payload})
+                rows.insert(2, rollout_record('response_item', payload))
                 self.write_rollout(transcript, rows)
                 before = self.files(); evidence = self.input_evidence()
                 self.assertEqual((evidence['state'], evidence['reason']), ('unknown', 'native-input-origin-unavailable'))
@@ -4715,7 +4675,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 elif kind == 'prefix': payload['content'][0]['text'] = 'Extra instruction\n'+body
                 elif kind == 'suffix': payload['content'][0]['text'] += '\nExtra instruction'
                 elif kind == 'nested': payload['content'][0]['text'] = body.replace('Current URL:', '<external_browser_tabs>Current URL:')
-                rows.insert(2, {'type': 'response_item', 'payload': payload})
+                rows.insert(2, rollout_record('response_item', payload))
                 self.write_rollout(transcript, rows)
                 before = self.files(); preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
                 self.assertEqual(self.files(), before)
@@ -4961,7 +4921,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.append_native_message(text='<external_codex_apps_open_page>{}</external_codex_apps_open_page>', id='ambient')
         with transcript.open('a', encoding='utf-8') as stream:
             for item_id in ('second-image', 'repeated-image'):
-                stream.write(json.dumps({'type': 'response_item', 'payload': self.wrapped_png(second, item_id=item_id)})+'\n')
+                stream.write(json.dumps(rollout_record('response_item', self.wrapped_png(second, item_id=item_id)))+'\n')
         preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
         self.assertEqual([item['itemId'] for item in evidence['pendingInputs']], ['ambient', 'second-image', 'repeated-image'])
         self.assertNotEqual(evidence['records'][0]['parts'][2]['sha256'], evidence['records'][2]['parts'][2]['sha256'])
@@ -5131,8 +5091,7 @@ process.stdout.write(JSON.stringify({response,changed}));
     def test_native_reconciliation_cursor_survives_same_turn_hook_and_holds_changed_media(self):
         first, second = self.png_fixture(), self.png_fixture(255)
         transcript = self.replace_anchor_png(first)
-        preview = self.native_input_preview()
-        self.assert_reconciled(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
+        self.reconcile_initial_input()
         old = self.read_receipt()
         meta = self.turn_metadata
         self.append_native_message(text='Later Hook input', id='later-hook')
@@ -5149,10 +5108,10 @@ process.stdout.write(JSON.stringify({response,changed}));
 
     def test_reviewed_image_stays_covered_on_a_later_text_turn(self):
         session, status, contract = self.app_message_contract(unresolved=['Await confirmation'])
-        self.assertFalse(self.manage(action='pause', epoch=status['epoch'], expectedRevision=1, reason='Wait')['isError'])
+        self.assert_pause_applied(status['epoch'], 1, reason='Wait')
         transcript = self.rollout_path()
         photo = self.wrapped_png(self.png_fixture(), 'See attached', 'photo')
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': photo})
+        self.append_rollout(transcript, rollout_record('response_item', photo))
         self.submit_native_prompt('See attached', transcript, self.turn_metadata)
         pending = self.native_input_preview()
         self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
@@ -5181,7 +5140,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         saved = self.stored_status(session)
         self.assertEqual((saved['revision'], saved['mode'], saved['checkpoint']['outputs']), (3, 'paused', contract['outputs']))
         self.assertEqual(saved['checkpoint']['unresolved'], contract['unresolved'])
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': {**photo, 'id': 'new-image'}})
+        self.append_rollout(transcript, rollout_record('response_item', {**photo, 'id': 'new-image'}))
         self.submit_native_prompt('See attached', transcript, self.turn_metadata)
         self.assertEqual([r['itemId'] for r in self.input_evidence()['enrichments']], ['new-image'])
 
@@ -5193,16 +5152,16 @@ process.stdout.write(JSON.stringify({response,changed}));
 
     def check_long_ordinary_turn_with_reviewed_attachment(self, *, bounded=False):
         session, initial, contract = self.app_message_contract(unresolved=['Await confirmation'])
-        self.assertFalse(self.manage(action='pause', epoch=initial['epoch'], expectedRevision=1, reason='Wait')['isError'])
+        self.assert_pause_applied(initial['epoch'], 1, reason='Wait')
         transcript = self.rollout_path()
         photo = self.wrapped_png(self.png_fixture(), 'See attached', 'photo')
         photo_offset = transcript.stat().st_size
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': photo})
+        self.append_rollout(transcript, rollout_record('response_item', photo))
         self.submit_native_prompt('See attached', transcript, self.turn_metadata)
         pending = self.native_input_preview()
         self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
-        padding = json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
-                                                                  'content': 'x' * (512 * 1024)}}).encode() + b'\n'
+        padding = json.dumps(rollout_item('message', role='assistant',
+                                                                  content='x' * (512 * 1024))).encode() + b'\n'
         with transcript.open('ab') as stream:
             for _ in range(62):
                 stream.write(padding)
@@ -5339,7 +5298,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 elif kind == 'wrong-signature': payload['content'][2]['image_url'] = 'data:image/png;base64,'+base64.b64encode(b'not a png').decode()
                 elif kind == 'over-budget': payload['content'][2]['image_url'] = 'data:image/png;base64,'+base64.b64encode(b'\x89PNG\r\n\x1a\n'+b'\x00'*(8*1024*1024)).decode()
                 else: payload['content'][1]['text'] = 'Actual additional user instructions'
-                self.append_rollout(transcript, {'type': 'response_item', 'payload': payload})
+                self.append_rollout(transcript, rollout_record('response_item', payload))
                 preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
                 self.assertFalse(evidence['pendingInputs'][0]['supported'])
                 record = evidence['pendingInputs'][0]; before = self.files()
@@ -5369,7 +5328,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     transcript.write_text(text, encoding='utf-8')
                 elif change == 'new-user': self.append_native_message(text='Later native input')
                 elif change == 'control':
-                    self.append_rollout(transcript, {'type': 'event_msg', 'payload': {'type': 'thread_settings_applied'}})
+                    self.append_rollout(transcript, rollout_event('thread_settings_applied'))
                 else:
                     receipt = self.receipt_path()
                     write_fixture_json(receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json')), {'schema': 1, 'generation': 'changed-watermark'})
@@ -5439,10 +5398,9 @@ process.stdout.write(JSON.stringify({response,changed}));
         status = self.stored_status(session)
         contract = dict(result='Retain task and pause', inputs=[], outputs=[{'path': 'report.txt'}],
                         nextAction='Wait for actual authorized continuation', canContinue=False)
-        self.assertFalse(self.manage(action='bind', epoch=status['epoch'], expectedRevision=0, **contract)['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=status['epoch'], expectedRevision=1, reason='User paused')['isError'])
+        self.assert_bound_and_paused(status['epoch'], contract, reason='User paused')
         transcript = self.rollout_path()
-        self.append_rollout(transcript, {'type': 'response_item', 'payload': self.wrapped_png(self.png_fixture())})
+        self.append_rollout(transcript, rollout_record('response_item', self.wrapped_png(self.png_fixture())))
         preview = self.native_input_preview()
         self.automatic_capacity_retry('automatic-png')
         self.automatic_capacity_retry('manual-png')
@@ -5936,9 +5894,9 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                      'started_at_ms': end - 1000, 'completed_at_ms': end,
                      'item': {'type': 'ContextCompaction', 'id': 'done'}}
         with transcript.open('a', encoding='utf-8') as stream:
-            for row in ({'type': 'compacted', 'payload': snapshot},
-                        {'type': 'world_state', 'payload': {'full': True, 'state': {}}}, context, usage,
-                        {'type': 'event_msg', 'payload': completed}):
+            for row in (rollout_record('compacted', snapshot),
+                        rollout_record('world_state', {'full': True, 'state': {}}), context, usage,
+                        rollout_record('event_msg', completed)):
                 stream.write(json.dumps({**row, 'timestamp': stamp}) + '\n')
         return end, transcript.stat().st_size - start
 
@@ -7375,362 +7333,6 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_reconciliation_rejects_nonterminal_original_turn(self):
         self.check_target_effect_reconciliation('source-intake-reader-nonterminal')
 
-    def test_transport_backpressure_bounds_synchronous_and_invalid_responses(self):
-        script = """
-const {Readable,Writable}=require('node:stream');
-const bridge=require(process.argv[1]);
-(async()=>{
-  const results=[];
-  for(const invalid of [false,true]){
-    let pulls=0,writes=0,release;
-    const input=Readable.from((async function*(){
-      for(let id=0;id<200;id++){
-        pulls++;yield Buffer.from(invalid?'null!\\n':JSON.stringify({jsonrpc:'2.0',id,method:'ping'})+'\\n');
-      }
-    })());
-    const output=new Writable({highWaterMark:1,write(chunk,encoding,done){
-      writes++;if(writes===1)release=done;else done();
-    }});
-    const running=bridge.serve(input,output,'fixed-backpressure');
-    await new Promise(resolve=>setTimeout(resolve,30));
-    const blocked=pulls;release();await running;
-    results.push({blocked,writes});
-  }
-  console.log(JSON.stringify(results));
-})().catch(error=>{console.error(error);process.exitCode=1;});
-"""
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE)], capture_output=True,
-                             env=self.env, cwd=self.work, timeout=10)
-        for result in self.json_output(run):
-            self.assertLessEqual(result['blocked'], 2)
-            self.assertEqual(result['writes'], 200)
-
-    def test_execution_handler_preserves_numeric_and_string_request_ids_for_cancellation(self):
-        script = r"""
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
-const [mcpFile,executionFile]=process.argv.slice(-2);
-if(path.basename(mcpFile)!=='native-state-mcp.cjs'||path.basename(executionFile)!=='native-task-execution.cjs')throw Error('Explicit actual module paths required');
-const memory=new Map(),cancelled=[];
-const stat=(f=false)=>({isDirectory:()=>!f,isFile:()=>f,isSymbolicLink:()=>false,nlink:1,size:0,ino:1n,dev:1n});
-const memfs={existsSync:p=>memory.has(p)||!(/\.(json|sqlite|tmp)$/.test(p)),realpathSync:p=>path.resolve(p),lstatSync:p=>({...stat(memory.has(p)),size:memory.get(p)?.length||0}),mkdirSync(){},writeFileSync(p,v){memory.set(p,Buffer.from(v));},readFileSync:p=>memory.get(p),openSync:p=>p,fsyncSync(){},closeSync(){},renameSync(a,b){memory.set(b,memory.get(a));memory.delete(a);},unlinkSync:p=>memory.delete(p),rmdirSync(){}};
-let nativeExports;
-const fakeEngine=()=>{let s={phase:'new',busy:false,writer:'source',sourceRecovery:'retained',turnStarts:0},done,id;return{inspect:()=>s,prepare(p){id=p.transferId;s={...s,phase:'awaiting-review',busy:true};return new Promise(r=>done=r);},async cancel(){cancelled.push(id);s={...s,phase:'cancelled-held',busy:false};done?.();}}};
-const forbid=()=>{throw Error('REAL_PROCESS_OR_NATIVE_FORBIDDEN');};
-const fakeRequire=n=>n==='node:fs'?memfs:n==='node:child_process'?{spawn:forbid,spawnSync:forbid}:n==='./task-checkpoint.cjs'?{}:n==='./codex-capabilities.cjs'?{}:n==='./external-handoff.cjs'?{createExternalHandoff:fakeEngine}:n==='./native-task-execution.cjs'?nativeExports:n==='./carrier-recorder.cjs'?{openCarrierRecorder:()=>({readScope(){throw Object.assign(Error('SCOPE_NOT_FOUND'),{code:'SCOPE_NOT_FOUND'});},read:forbid,close(){}})}:require(n);
-function load(file){const raw=fs.readFileSync(file,'utf8'),box={module:{exports:{}},exports:{},require:fakeRequire,process:{platform:process.platform,env:{},pid:999},Buffer,TextDecoder,Date,Map,Set,setTimeout,clearTimeout,__filename:file,__dirname:path.dirname(file)};vm.runInNewContext(raw,box,{filename:file});return {exports:box.module.exports,sha256:crypto.createHash('sha256').update(raw).digest('hex')};}
-const native=load(executionFile);nativeExports=native.exports;const bridge=load(mcpFile);
-const cwd=path.resolve('mock-request-id-work'),snapshot={epoch:'epoch',revision:1,mode:'active',checkpoint:{canContinue:true},inputReceipt:{present:true},hostObservationCurrent:true,currentInputReconciled:true,nativeInputEvidence:{state:'observed',latestInputReconciled:true,latestNativeInputsComplete:true,pendingInputs:[]},checkpointSource:{sha256:'a'.repeat(64)},inspection:{inputs:[{path:'q.json',current:{present:true,sha256:'a'.repeat(64)},unchanged:true,stable:true}]}};
-const h=bridge.exports.createHandler('controlled-in-memory',{readState:()=>snapshot,storageRoot:path.resolve('mock-request-id-store'),nativeFactory:forbid});
-h({jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'memory-proof',version:'1'}}});h({jsonrpc:'2.0',method:'notifications/initialized'});
-const params=(scope,callId)=>({name:'coordinate_task_execution',_meta:{callId,'x-codex-turn-metadata':{thread_id:'root',session_id:'root',turn_id:'turn',model:'model',codex_version:'host'}},arguments:{action:'prepare',cwd,epoch:'epoch',expectedRevision:1,scopeRef:scope,model:'model',intake:'read',continuation:'continue',postRelease:'finish',deadlineMs:Date.now()+10000,authoritySourceRef:'authority',quiescenceSourceRef:'q.json'}});
-const cancel=async id=>{h({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:id}});await new Promise(setImmediate);};
-(async()=>{let result;try{const a=await h({jsonrpc:'2.0',id:1,method:'tools/call',params:params('scopeA','callA')}),b=await h({jsonrpc:'2.0',id:'1',method:'tools/call',params:params('scopeB','callB')});if(a.result.isError||b.result.isError)throw Error(JSON.stringify({a,b}));const A=a.result.structuredContent.operationId,B=b.result.structuredContent.operationId;await cancel(1);const afterNumeric=cancelled.slice();await cancel('1');const afterString=cancelled.slice();await cancel(1);await cancel('1');result={kind:'actual-MCP-handler-and-task-execution-in-memory',mcpSourceSha256:bridge.sha256,executionSourceSha256:native.sha256,responseIds:[a.id,b.id],responseIdTypes:[typeof a.id,typeof b.id],numericOperation:A,stringOperation:B,afterNumeric,afterString,afterRepeated:cancelled.slice(),numericCancellationCorrect:afterNumeric.length===1&&afterNumeric[0]===A,stringCancellationCorrect:afterString.length===2&&afterString[0]===A&&afterString[1]===B,cleanupRemovedRequestAssociations:cancelled.length===2,noNativeOrModel:true,noRealFsWrites:true};}finally{await h.close();}console.log(JSON.stringify(result));})().catch(e=>{console.error(e.stack);process.exitCode=1;});
-
-"""
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
-                              str(BRIDGE.with_name('native-task-execution.cjs'))],
-                             capture_output=True, text=True, encoding='utf-8',
-                             env=self.env, cwd=self.work, timeout=10)
-        result = self.json_output(run)
-        self.assertEqual(result['responseIds'], [1, '1'])
-        self.assertEqual(result['responseIdTypes'], ['number', 'string'])
-        self.assertNotEqual(result['numericOperation'], result['stringOperation'])
-        self.assertEqual(result['afterNumeric'], [result['numericOperation']])
-        self.assertEqual(result['afterString'], [result['numericOperation'], result['stringOperation']])
-        self.assertEqual(result['afterRepeated'], result['afterString'])
-        self.assertTrue(result['noNativeOrModel'])
-        self.assertTrue(result['noRealFsWrites'])
-
-    def run_native_execution_script(self, script):
-        run = subprocess.run([self.node, '-e', script, str(BRIDGE),
-                              str(BRIDGE.with_name('native-task-execution.cjs'))],
-                             capture_output=True, env=self.env, cwd=self.work, timeout=10)
-        return self.json_output(run)
-
-    def test_transport_limit_keeps_cancel_ping_and_invalid_input_responsive(self):
-        script = """
-const {Readable,Writable}=require('node:stream');
-const execution=require(process.argv[2]);
-let cancelled=0,closed=0,pending=[];
-execution.createNativeTaskExecution=()=>({observe(){},
-  call(){return new Promise(resolve=>pending.push(resolve));},
-  async cancelRequest(){cancelled++;},
-  async close(){closed++;pending.forEach(resolve=>resolve({isError:false,value:{fixture:true}}));}
-});
-const bridge=require(process.argv[1]);
-const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
-  {jsonrpc:'2.0',method:'notifications/initialized'}];
-for(let id=1;id<=64;id++)frames.push({jsonrpc:'2.0',id,method:'tools/call',params:{name:'coordinate_task_execution'}});
-frames.push({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:1}},
-  {jsonrpc:'2.0',id:100,method:'ping'},null,
-  {jsonrpc:'2.0',id:101,method:'tools/call',params:{name:'coordinate_task_execution'}});
-const rows=[];
-const output=new Writable({write(chunk,encoding,done){rows.push(JSON.parse(chunk));done();}});
-bridge.serve(Readable.from([Buffer.from(frames.map(x=>JSON.stringify(x)).join('\\n')+'\\n')]),output,'fixed-overload')
-  .then(()=>console.log(JSON.stringify({cancelled,closed,rows})))
-  .catch(error=>{console.error(error);process.exitCode=1;});
-"""
-        result = self.run_native_execution_script(script)
-        self.assertEqual((result['cancelled'], result['closed']), (1, 1))
-        rows = {row['id']: row for row in result['rows']}
-        self.assertEqual(len(rows), 68)
-        self.assertEqual(rows[100]['result'], {})
-        self.assertEqual(rows[101]['error']['code'], -32001)
-        self.assertEqual(rows[None]['error']['code'], -32600)
-        self.assertTrue(all(rows[i]['result']['structuredContent']['fixture'] for i in range(1, 65)))
-
-    def test_closed_transport_releases_owned_work_during_backpressure_or_idle_read(self):
-        script = """
-const {PassThrough,Writable}=require('node:stream');
-const execution=require(process.argv[2]);
-let closed=0,resolve;
-execution.createNativeTaskExecution=()=>({observe(){},
-  call(){return new Promise(done=>{resolve=done;});},async cancelRequest(){},
-  async close(){closed++;resolve?.({isError:false,value:{fixture:true}});}
-});
-const bridge=require(process.argv[1]);
-(async()=>{
-  const reports=[];
-  for(const mode of ['blocked-output','idle-output','blocked-input']){
-    const input=new PassThrough();let writes=0;
-    const output=new Writable({highWaterMark:mode==='idle-output'?16384:1,
-      write(chunk,encoding,done){writes++;if(writes===1||mode==='idle-output')done();}
-    });
-    const done=bridge.serve(input,output,'fixed-close').then(()=>false,()=>true);
-    const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
-      {jsonrpc:'2.0',method:'notifications/initialized'},
-      {jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'coordinate_task_execution'}},
-      {jsonrpc:'2.0',id:2,method:'ping'}];
-    input.write(frames.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
-    await new Promise(done=>setTimeout(done,30));
-    if(mode==='blocked-input')input.destroy();else output.destroy();
-    reports.push({failed:await done,closed,writes});
-    input.destroy();output.destroy();
-  }
-  console.log(JSON.stringify(reports));
-})().catch(error=>{console.error(error);process.exitCode=1;});
-"""
-        result = self.run_native_execution_script(script)
-        self.assertEqual([row['closed'] for row in result], [1, 2, 3])
-        self.assertTrue(all(row['failed'] for row in result))
-        self.assertTrue(all(row['writes'] <= 2 for row in result))
-
-    def test_failed_response_is_handled_while_owned_cleanup_is_pending(self):
-        script = """
-const {PassThrough,Writable}=require('node:stream');
-const execution=require(process.argv[2]);
-let closeStarted=0,finishClose,writes=0;
-execution.createNativeTaskExecution=()=>({observe(){},
-  async call(){return {isError:false,value:{fixture:true}};},async cancelRequest(){},
-  async close(){closeStarted++;await new Promise(done=>{finishClose=done;});}
-});
-const bridge=require(process.argv[1]),input=new PassThrough(),unhandled=[];
-const onRejection=error=>unhandled.push(error.message);
-process.on('unhandledRejection',onRejection);
-const output=new Writable({write(chunk,encoding,done){writes++;done(writes===2?new Error('fixed-output-failure'):undefined);}});
-const running=bridge.serve(input,output,'fixed-slow-cleanup').then(()=>false,()=>true);
-const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
-  {jsonrpc:'2.0',method:'notifications/initialized'},
-  {jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'coordinate_task_execution'}}];
-(async()=>{
-  input.write(frames.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
-  await new Promise(done=>setTimeout(done,40));
-  if(!finishClose)throw new Error('cleanup did not start');
-  finishClose();const failed=await running;
-  await new Promise(done=>setImmediate(done));
-  process.removeListener('unhandledRejection',onRejection);
-  console.log(JSON.stringify({closeStarted,failed,unhandled}));
-})().catch(error=>{console.error(error);process.exitCode=1;});
-"""
-        result = self.run_native_execution_script(script)
-        self.assertEqual(result, {'closeStarted': 1, 'failed': True, 'unhandled': []})
-
-    def test_real_stdio_negotiation_zero_id_unknown_method_and_eof(self):
-        messages = [
-            {'jsonrpc': '2.0', 'id': 0, 'method': 'tools/list'},
-            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}}},
-            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
-            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
-            {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': self.params},
-            {'jsonrpc': '2.0', 'id': 4, 'method': 'retire'},
-            {'jsonrpc': '2.0', 'id': 5, 'method': 'tools/call',
-             'params': {**self.params, 'name': 'read_task_input'}},
-            {'jsonrpc': '2.0', 'id': 6, 'method': 'tools/call', 'params': {
-                **self.params, 'name': 'manage_task_state', 'arguments': {'cwd': str(self.work),
-                    'action': 'pause', 'epoch': 'unobserved-epoch', 'expectedRevision': 0,
-                    'reason': 'No receipt exists for this request.'}}},
-        ]
-        p = self.run_wire(('\n'.join(map(json.dumps, messages))+'\n').encode())
-        self.assertEqual(p.returncode, 0, p.stderr)
-        rows = [json.loads(line) for line in p.stdout.splitlines()]
-        self.assertEqual([row['id'] for row in rows], [0, 1, 2, 3, 4, 5, 6])
-        self.assertEqual(rows[0]['error']['code'], -32002)
-        self.assertEqual(rows[1]['result']['protocolVersion'], '2025-06-18')
-        package_version = read_fixture_json(ROOT/'plugins/yiyuan-accord-codex/.codex-plugin/plugin.json')['version']
-        self.assertEqual(rows[1]['result']['serverInfo']['version'], package_version)
-        tools = rows[2]['result']['tools']
-        for tool in tools[:3]:
-            self.assertFalse(tool['annotations']['readOnlyHint'], tool['name'])
-            self.assertTrue(tool['annotations']['destructiveHint'], tool['name'])
-        self.assertIn('contextAssessment', tools[0]['inputSchema']['properties'])
-        self.assertEqual([tool['name'] for tool in tools[:3]],
-                         ['inspect_task_state', 'read_task_input', 'manage_task_state'])
-        self.assertEqual(tools[3]['name'], 'coordinate_task_execution')
-        catalog = tools[4]
-        self.assertEqual(catalog['name'], 'search_skill_catalog')
-        self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
-                                                 'idempotentHint': True, 'openWorldHint': False})
-        shared = tools[3]['inputSchema']['properties']
-        props = {key: deepcopy(shared[key]) for key in ('cwd', 'skillQuery', 'skillRequest')}
-        props['skillRequest']['properties']['selection']['required'].extend(['expectedSha256', 'expectedPolicySha256'])
-        self.assertEqual(catalog['inputSchema'], {
-            'type': 'object', 'required': ['cwd'], 'additionalProperties': False, 'minProperties': 2, 'maxProperties': 2,
-            'properties': props,
-        })
-        manage_tool = tools[2]
-        fields = manage_tool['inputSchema']['properties']
-        self.assertEqual(fields['action']['enum'], ['bind', 'pause', 'retire', 'reconcile-input'])
-        self.assertIn('For bind, explicitly provide result, inputs, outputs, nextAction and canContinue',
-                      manage_tool['description'])
-        for field in ('result', 'inputs', 'outputs', 'nextAction', 'canContinue'):
-            self.assertIn('Required for bind', fields[field]['description'])
-        feasibility = fields['canContinue']['description']
-        self.assertIn('never requests a turn or drives automatic execution', feasibility)
-        self.assertNotIn('additional automatic continuation', feasibility)
-        self.assertIn('no protected inputs', fields['inputs']['description'])
-        self.assertIn('not inherited', fields['outputs']['description'])
-        self.assertEqual(rows[3]['result']['structuredContent']['source']['threadId'], 'current-thread')
-        self.assertEqual(rows[4]['error']['code'], -32601)
-        self.assertTrue(rows[5]['result']['isError'])
-        self.assertEqual(rows[5]['result']['structuredContent']['reason'], 'native-user-input-receipt-missing')
-        self.assertTrue(rows[6]['result']['isError'])
-        self.assertEqual(rows[6]['result']['structuredContent']['reason'], 'native-user-input-receipt-missing')
-        self.assertFalse(self.state.exists())
-
-    def test_invalid_utf8_oversize_and_truncated_input_have_no_state_effect(self):
-        bad_utf8 = self.run_wire(b'\xff\n')
-        self.assertEqual(json.loads(bad_utf8.stdout)['error']['code'], -32700)
-        for raw in (b'x' * (128*1024+1), b'{"jsonrpc":"2.0"}'):
-            p = self.run_wire(raw)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertFalse(p.stdout)
-        self.assertFalse(self.state.exists())
-
-    def test_transport_failure_after_valid_write_requires_poststate_check(self):
-        status = self.receive_current_input('Bind this state before the transport closes.')
-        manage = {**self.params, 'name': 'manage_task_state', 'arguments': {
-            'cwd': str(self.work), 'action': 'bind', 'epoch': status['epoch'],
-            'expectedRevision': status['revision'], 'result': 'Preserve the applied binding',
-            'inputs': [], 'outputs': [{'path': 'report.txt'}],
-            'nextAction': 'Create and verify report.txt', 'canContinue': True}}
-        messages = [
-            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {},
-                'clientInfo': {'name': 'poststate-test', 'version': '1'}}},
-            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
-            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': manage},
-        ]
-        raw = ('\n'.join(map(json.dumps, messages)) + '\n{').encode()
-        process = self.run_wire(raw)
-        self.assertNotEqual(process.returncode, 0)
-        rows = [json.loads(line) for line in process.stdout.splitlines()]
-        self.assertFalse(rows[-1]['result']['isError'], rows[-1])
-        self.assertNotIn(b'no state mutation was requested', process.stderr)
-        self.assertIn(b'inspect task state for prior operation effects before retrying', process.stderr)
-        saved = self.stored_status()
-        self.assertEqual(saved['checkpoint']['result'], 'Preserve the applied binding')
-
-    def test_incomplete_initialize_does_not_activate_tools(self):
-        messages = [
-            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {}}},
-            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
-            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': self.params},
-        ]
-        p = self.run_wire(('\n'.join(map(json.dumps, messages))+'\n').encode())
-        rows = [json.loads(line) for line in p.stdout.splitlines()]
-        self.assertEqual([row['error']['code'] for row in rows], [-32602, -32002])
-        self.assertFalse(self.state.exists())
-
-    def test_package_registers_exact_source_without_an_account_or_network_endpoint(self):
-        package = ROOT / 'plugins/yiyuan-accord-codex'
-        config = read_fixture_json(package / '.mcp.json')
-        self.assertEqual(config, {'mcpServers': {'accord-state': {'command': 'node',
-            'args': ['runtime/native-state-mcp.cjs'], 'cwd': '.',
-            'env_vars': ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH', 'CODEX_APP_RUNTIME_CLI_PATH'],
-            'startup_timeout_sec': 10, 'tool_timeout_sec': 30}}})
-        adapter = read_fixture_json(package / 'adapter.json')
-        self.assertTrue(adapter['persistentProcessAdded'])
-        self.assertEqual(adapter['nativeTaskStateMcp']['storage'],
-                         'existing-task-checkpoint-plus-task-owned-operation-evidence-and-sqlite')
-        script = "const a=require(process.argv[1]),b=require(process.argv[2]);process.stdout.write(JSON.stringify(['inspectNativeState','readTaskInput','manageTaskState','main','runtimeVersion'].every(k=>a[k]===b[k])));"
-        process = subprocess.run([self.node, '-e', script, str(ROOT / 'runtime/native-state-mcp.cjs'),
-            str(BRIDGE)], capture_output=True, text=True, timeout=10)
-        self.assertEqual(process.returncode, 0, process.stderr)
-        self.assertEqual(process.stdout, 'true')
-
-    def test_running_stdio_server_does_not_pin_plugin_cache_directory(self):
-        cache = self.root / 'cache'
-        package = cache / 'version'
-        shutil.copytree(ROOT / 'plugins/yiyuan-accord-codex', package)
-        readers = []
-        process = subprocess.Popen([self.node, 'runtime/native-state-mcp.cjs'], cwd=package,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env)
-        def exchange(request):
-            process.stdin.write((json.dumps(request) + '\n').encode())
-            process.stdin.flush()
-            output = queue.Queue()
-            reader = threading.Thread(target=lambda: output.put(process.stdout.readline()), daemon=True)
-            readers.append(reader)
-            reader.start()
-            return json.loads(output.get(timeout=5))
-        try:
-            initialized = exchange({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {},
-                'clientInfo': {'name': 'cache-lifecycle-test', 'version': '1'}}})
-            self.assertIn('serverInfo', initialized['result'])
-            cache.rename(self.root / 'cache-backup')
-            self.assertEqual(exchange({'jsonrpc': '2.0', 'id': 2, 'method': 'ping'})['result'], {})
-        finally:
-            try:
-                process.stdin.close()
-            except OSError:
-                pass
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-            for reader in readers:
-                reader.join(timeout=5)
-            process.stdout.close()
-            process.stderr.close()
-        self.assertEqual(process.returncode, 0)
-        self.assertTrue(all(not reader.is_alive() for reader in readers))
-
-    def test_relative_state_override_keeps_its_startup_directory_base(self):
-        self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Current input.'}, hook='UserPromptSubmit')
-        expected = self.stored_status()
-        profile = self.root / 'native-home/profile'
-        profile.mkdir(parents=True)
-        self.env.update(HOME=str(profile), USERPROFILE=str(profile),
-            YIYUAN_ACCORD_TASK_STATE_DIR=os.path.relpath(self.state, self.work))
-        before = self.files()
-        messages = [
-            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {},
-                'clientInfo': {'name': 'relative-state-test', 'version': '1'}}},
-            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
-            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': self.params},
-        ]
-        p = self.run_wire(('\n'.join(map(json.dumps, messages))+'\n').encode())
-        self.assertEqual(p.returncode, 0, p.stderr)
-        result = json.loads(p.stdout.splitlines()[-1])['result']['structuredContent']
-        self.assertEqual(result['checkpoint'], {'state': 'observed', 'snapshot': expected})
-        self.assertEqual(self.files(), before)
-
-
     def test_execution_snapshot_reobservation_preserves_input_control_and_independent_gates(self):
         for mode in ('assistant', 'assistant-before', 'assistant-after', 'user', 'control', 'pause',
                      'continuous', 'deadline', 'epoch', 'protected'):
@@ -7883,9 +7485,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 self.assertEqual(before['nativeInputEvidence']['state'], 'observed')
                 self.assertFalse(self.bind_output(before['epoch'], result='Synthetic',
                     next_action='Wait')['isError'])
-                self.assertFalse(self.manage(action='pause', epoch=before['epoch'], expectedRevision=1, reason='Pause')['isError'])
-                self.append_rollout(transcript, {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                        'id': 'synthetic-pending', 'content': [{'type': 'input_text', 'text': 'Pending input for review'}]}})
+                self.assert_pause_applied(before['epoch'], 1, reason='Pause')
+                self.append_rollout(transcript, rollout_item('message', role='user',
+                        id='synthetic-pending', content=[{'type': 'input_text', 'text': 'Pending input for review'}]))
                 preview = self.native_input_preview(); cursor = preview['nativeInputEvidence']['cursor']
                 self.assertEqual(len(preview['nativeInputEvidence']['pendingInputs']), 1)
                 if kind in ('append', 'partial-append'):
@@ -7984,13 +7586,13 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         for section in ('skills', 'cloud_skills', 'host_skills'):
             with self.subTest(section=section):
                 self.setUp(); self.goal_auto_source()
-                self.goal_record_check([{'type': 'world_state', 'payload': {'full': False, 'state': {
-                    section: {'entries': {ident: {'shown': False}}}}}}], accepted=True)
+                self.goal_record_check([rollout_record('world_state', {'full': False, 'state': {
+                    section: {'entries': {ident: {'shown': False}}}}})], accepted=True)
 
     def test_tools_delta_goal_proof(self):
         self.goal_auto_source()
-        row = {'type': 'world_state', 'payload': {'full': False, 'state': {
-            'tools': {'dynamic.namespace': 'description', 'removed': None}}}}
+        row = rollout_record('world_state', {'full': False, 'state': {
+            'tools': {'dynamic.namespace': 'description', 'removed': None}}})
         self.goal_record_check([row], accepted=True)
 
     def test_root_goal_child_anchor_cannot_reuse_known_root(self):
@@ -8075,7 +7677,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                     if kind == 'control-before-goal': edge.insert(3, control)
                     if kind == 'insert-before-start': edge.insert(1, control)
                     if kind == 'insert-before-context': edge.insert(2, control)
-                    if kind == 'pause': edge.insert(3, {'type': 'event_msg', 'payload': {'type': 'task_interrupted'}})
+                    if kind == 'pause': edge.insert(3, rollout_event('task_interrupted'))
                 self.goal_auto_source(change, paused=kind == 'pause')
                 preview = self.goal_preview(); before = self.files()
                 if preview['nativeInputEvidence']['state'] == 'observed':
@@ -8096,9 +7698,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                         edge[1]['payload']['turn_attribution'].update(root_turn_id=one, parent_turn_id=None)
                         edge[2]['payload']['root_turn_id'] = one
                     nextroot = root if first == 'root' else two
-                    edge.extend([{'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': one, 'root_turn_id': root, 'error': None}},
+                    edge.extend([rollout_event('task_complete', turn_id=one, root_turn_id=root, error=None),
                         task_started(two, nextroot, 'goal', parent=one if first == 'root' else None),
-                        {'type': 'turn_context', 'payload': {'turn_id': two, 'root_turn_id': nextroot, 'cwd': str(self.work), 'model': 'observed-model'}},
+                        rollout_record('turn_context', {'turn_id': two, 'root_turn_id': nextroot, 'cwd': str(self.work), 'model': 'observed-model'}),
                         self.goal_context_record(turn=two)])
                     if corrupt: edge[-3]['payload']['turn_attribution']['parent_turn_id'] = 'foreign'
                 self.goal_auto_source(change)
@@ -8324,7 +7926,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 elif mode == 'bad-goal':
                     self.rows[-3]['payload']['content'][0]['text'] = 'Unwrapped claimed Goal control.'
                 elif mode == 'interrupted':
-                    self.rows.insert(-1, {'type': 'event_msg', 'payload': {'type': 'task_interrupted'}})
+                    self.rows.insert(-1, rollout_event('task_interrupted'))
                 elif mode == 'context-root':
                     self.rows[-4]['payload']['root_turn_id'] = 'foreign'
                 self.goal_write_source()
@@ -8455,14 +8057,10 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 self.rows.append(g)
                 self.goal_write_source()
                 if placement == 'between':
-                    self.rows.append({
-                        'type': 'response_item',
-                        'payload': {
-                            'type': 'message',
-                            'role': 'user',
-                            'content': [{'type': 'input_text', 'text': 'Second synthetic human.'}],
-                        },
-                    })
+                    self.rows.append(rollout_item('message',
+                            role='user',
+                            content=[{'type': 'input_text', 'text': 'Second synthetic human.'}],
+                        ))
                     self.goal_write_source()
                     m = self.turn_metadata
                     self.submit_native_prompt('Second synthetic human.', self.transcript, m, session=m['thread_id'])
@@ -8528,10 +8126,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             ),
             'interrupt': lambda e: e.insert(
                 3,
-                {
-                    'type': 'event_msg',
-                    'payload': {'type': 'task_interrupted', 'turn_id': 'synthetic-goal-turn'},
-                },
+                rollout_event('task_interrupted', turn_id='synthetic-goal-turn'),
             ),
             'goal-before-context': lambda e: e.__setitem__(slice(2, 4), [e[3], e[2]]),
         }
@@ -8552,15 +8147,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         new = 'synthetic-goal-turn-2'
         root = 'current-turn'
         self.rows.extend([
-            {
-                'type': 'event_msg',
-                'payload': {'type': 'task_complete', 'turn_id': old, 'root_turn_id': root, 'error': None},
-            },
+            rollout_event('task_complete', turn_id=old, root_turn_id=root, error=None),
             task_started(new, root, 'goal', parent=old),
-            {
-                'type': 'turn_context',
-                'payload': {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'},
-            },
+            rollout_record('turn_context', {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'}),
             self.goal_context_record('Second synthetic continuation.', turn=new),
         ])
         self.turn_metadata['turn_id'] = new
@@ -8568,14 +8157,10 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         s = self.goal_preview()
         r = self.goal_reconcile(s)
         self.assertFalse(r['isError'], r)
-        self.rows.append({
-            'type': 'response_item',
-            'payload': {
-                'type': 'message',
-                'role': 'user',
-                'content': [{'type': 'input_text', 'text': 'Later synthetic human.'}],
-            },
-        })
+        self.rows.append(rollout_item('message',
+                role='user',
+                content=[{'type': 'input_text', 'text': 'Later synthetic human.'}],
+            ))
         self.goal_write_source()
         m = self.turn_metadata
         self.submit_native_prompt('Later synthetic human.', self.transcript, m, session=m['thread_id'], turn_id=new)
@@ -8812,14 +8397,10 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             ),
             'late-human': lambda e: e.insert(
                 1,
-                {
-                    'type': 'response_item',
-                    'payload': {
-                        'type': 'message',
-                        'role': 'user',
-                        'content': [{'type': 'input_text', 'text': 'Late input after completion.'}],
-                    },
-                },
+                rollout_item('message',
+                        role='user',
+                        content=[{'type': 'input_text', 'text': 'Late input after completion.'}],
+                    ),
             ),
         }
         for name, change in variants.items():
@@ -8994,8 +8575,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                 self.setUp(); self.goal_setup_source()
                 if variant != 'state-only': self.rows.append(self.user_goal_record(status='paused'))
                 if variant == 'nonadjacent':
-                    self.rows.append({'type':'response_item','payload':{'type':'message','role':'developer',
-                        'content':[{'type':'input_text','text':'Synthetic independent injected context.'}]}})
+                    self.rows.append(rollout_item('message',role='developer',
+                        content=[{'type':'input_text','text':'Synthetic independent injected context.'}]))
                 if variant != 'missing-event': self.rows.append(self.user_goal_state('active'))
                 self.goal_write_source(); e = self.goal_evidence()
                 self.assertEqual(e['state'], 'observed', e)
@@ -9045,8 +8626,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.goal_setup_source(); self.goal_write_source(); s = self.goal_preview()
         self.assertFalse(self.bind_output(s['epoch'], result='Protected incomplete outcome',
             next_action='Wait for explicit resume', output='result.txt')['isError'])
-        self.assertFalse(self.manage(action='pause', epoch=s['epoch'], expectedRevision=1,
-            reason='Local user pause remains')['isError'])
+        self.assert_pause_applied(s['epoch'], 1, reason='Local user pause remains')
         prior = self.checkpoint_path().read_bytes()
         for row in (self.user_goal_record(), self.user_goal_record(status='complete'), self.user_goal_record(clear=True)):
             self.rows.append(row); self.goal_write_source(); seen = self.goal_preview()

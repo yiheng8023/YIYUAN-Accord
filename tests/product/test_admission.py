@@ -2,6 +2,7 @@
 
 import copy
 from contextlib import contextmanager
+from functools import wraps
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -24,6 +25,15 @@ FACTS = {"effect": {"total": 130}, "authority": {"inputPreserved": True},
          "poststate": {"actualTotal": 130}, "cleanup": {"taskResidue": []},
          "comparison": {"nativeInterventions": 5, "composedInterventions": 2,
                         "matchedConditions": True}}
+
+
+def with_fixture_history(test):
+    """Run one test in its temporary Git history and restore the original revision on exit."""
+    @wraps(test)
+    def run(case):
+        with case.history():
+            return test(case)
+    return run
 
 
 class OwnedGitFixtureRoutingTests(unittest.TestCase):
@@ -535,33 +545,33 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(set(report["evidenceAdmission"]["acceptedCases"]),
                                  {c["id"] for c in contract["acceptance"]["admission"]["cases"]} - {key})
 
+    @with_fixture_history
     def test_untrusted_evidence_still_blocks_all_independent_claims(self):
-        with self.history():
-            self.commit_contract(self.scoped_contract())
-            for reason in ("source", "identity", "episode", "review", "recheck"):
-                with self.subTest(reason=reason):
-                    def observer(request):
-                        result = self.observer(request)
-                        if request["phase"] == "observe":
-                            record = next(r for r in result["records"] if r["case"] == "claude-code-lifecycle")
-                            record["facts"]["effect"]["value"]["total"] = 999
-                            if reason == "source":
-                                record["sourceRef"] = ""
-                            elif reason == "identity":
-                                record["packageSha256"] = "f" * 64
-                            elif reason == "episode":
-                                record["facts"]["cleanup"]["episodeId"] = "another"
-                            elif reason == "review":
-                                result["reviewBundle"]["reviews"] = []
-                        elif reason == "recheck":
-                            result["observationSha256"] = "f" * 64
-                        return result
+        self.commit_contract(self.scoped_contract())
+        for reason in ("source", "identity", "episode", "review", "recheck"):
+            with self.subTest(reason=reason):
+                def observer(request):
+                    result = self.observer(request)
+                    if request["phase"] == "observe":
+                        record = next(r for r in result["records"] if r["case"] == "claude-code-lifecycle")
+                        record["facts"]["effect"]["value"]["total"] = 999
+                        if reason == "source":
+                            record["sourceRef"] = ""
+                        elif reason == "identity":
+                            record["packageSha256"] = "f" * 64
+                        elif reason == "episode":
+                            record["facts"]["cleanup"]["episodeId"] = "another"
+                        elif reason == "review":
+                            result["reviewBundle"]["reviews"] = []
+                    elif reason == "recheck":
+                        result["observationSha256"] = "f" * 64
+                    return result
 
-                    report = verify_product(self.root, evidence=observer)
-                    self.assertFalse(report["valid"])
-                    self.assertFalse(report["repositoryCandidateReady"])
-                    self.assertFalse(report["functionalCompletion"])
-                    self.assertEqual(report["incrementalValue"], "unverified")
+                report = verify_product(self.root, evidence=observer)
+                self.assertFalse(report["valid"])
+                self.assertFalse(report["repositoryCandidateReady"])
+                self.assertFalse(report["functionalCompletion"])
+                self.assertEqual(report["incrementalValue"], "unverified")
 
     def test_removing_scopes_and_cases_leaves_the_required_claims_unbound(self):
         contract = copy.deepcopy(self.contract)
@@ -1823,55 +1833,55 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             return result
         return contract, case, observer, envelopes
 
+    @with_fixture_history
     def test_current_multi_case_observe_and_recheck_exceed_two_megabytes(self):
-        with self.history():
-            contract, case, observer, envelopes = self.aggregate_fixture(twin=True)
-            report = self.assess(contract, observer)
-            self.assertIn('observe', envelopes)
-            observed_bytes = len(self.canonical_bytes(envelopes['observe']))
-            self.assertGreater(observed_bytes, 2_000_000)
-            self.assertEqual(report['errors'], [], {'errors': report['errors'],
-                'observedBytes': observed_bytes, 'phases': list(envelopes)})
-            self.assertEqual(report['acceptedCases'], sorted((case['id'], case['id'] + '-capacity-twin')))
-            self.assertEqual(set(envelopes), {'observe', 'recheck'})
-            for value in envelopes.values():
-                self.assertGreater(len(self.canonical_bytes(value)), 2_000_000)
-            for value in [*envelopes['observe']['records'], envelopes['observe']['reviewBundle'],
-                          *envelopes['observe']['parentApplicability'].values(),
-                          *envelopes['recheck']['conditions'].values(),
-                          *envelopes['recheck']['parentApplicability'].values()]:
-                self.assertLess(len(self.canonical_bytes(value)), 1_000_000)
+        contract, case, observer, envelopes = self.aggregate_fixture(twin=True)
+        report = self.assess(contract, observer)
+        self.assertIn('observe', envelopes)
+        observed_bytes = len(self.canonical_bytes(envelopes['observe']))
+        self.assertGreater(observed_bytes, 2_000_000)
+        self.assertEqual(report['errors'], [], {'errors': report['errors'],
+            'observedBytes': observed_bytes, 'phases': list(envelopes)})
+        self.assertEqual(report['acceptedCases'], sorted((case['id'], case['id'] + '-capacity-twin')))
+        self.assertEqual(set(envelopes), {'observe', 'recheck'})
+        for value in envelopes.values():
+            self.assertGreater(len(self.canonical_bytes(value)), 2_000_000)
+        for value in [*envelopes['observe']['records'], envelopes['observe']['reviewBundle'],
+                      *envelopes['observe']['parentApplicability'].values(),
+                      *envelopes['recheck']['conditions'].values(),
+                      *envelopes['recheck']['parentApplicability'].values()]:
+            self.assertLess(len(self.canonical_bytes(value)), 1_000_000)
 
+    @with_fixture_history
     def test_current_aggregate_observe_and_recheck_keep_individual_limits(self):
-        with self.history():
-            contract, case, observer, envelopes = self.aggregate_fixture()
-            returned = []
-            def detached(request):
-                result = observer(request)
-                if request['phase'] == 'observe':
-                    returned.append(result)
-                else:
-                    digest = hashlib.sha256(self.canonical_bytes(returned[0])).hexdigest()
-                    self.assertEqual(request['observationSha256'], digest)
-                    returned[0]['records'][0]['observerId'] = 'late-foreign-mutation'
-                    self.assertNotEqual(request['observationSha256'],
-                                        hashlib.sha256(self.canonical_bytes(returned[0])).hexdigest())
-                return result
-            report = self.assess(contract, detached)
-            self.assertEqual(report['errors'], [])
-            self.assertIn(case['id'], report['acceptedCases'])
-            self.assertEqual(set(envelopes), {'observe', 'recheck'})
-            for envelope in envelopes.values():
-                size = len(self.canonical_bytes(envelope))
-                self.assertGreater(size, 1_000_000)
-                self.assertLess(size, 2_000_000)
-            observed = envelopes['observe']
-            for item in [*observed['records'], observed['reviewBundle'],
-                         *observed['parentApplicability'].values()]:
-                self.assertLess(len(self.canonical_bytes(item)), 1_000_000)
-            rechecked = envelopes['recheck']
-            for item in [*rechecked['conditions'].values(), *rechecked['parentApplicability'].values()]:
-                self.assertLess(len(self.canonical_bytes(item)), 1_000_000)
+        contract, case, observer, envelopes = self.aggregate_fixture()
+        returned = []
+        def detached(request):
+            result = observer(request)
+            if request['phase'] == 'observe':
+                returned.append(result)
+            else:
+                digest = hashlib.sha256(self.canonical_bytes(returned[0])).hexdigest()
+                self.assertEqual(request['observationSha256'], digest)
+                returned[0]['records'][0]['observerId'] = 'late-foreign-mutation'
+                self.assertNotEqual(request['observationSha256'],
+                                    hashlib.sha256(self.canonical_bytes(returned[0])).hexdigest())
+            return result
+        report = self.assess(contract, detached)
+        self.assertEqual(report['errors'], [])
+        self.assertIn(case['id'], report['acceptedCases'])
+        self.assertEqual(set(envelopes), {'observe', 'recheck'})
+        for envelope in envelopes.values():
+            size = len(self.canonical_bytes(envelope))
+            self.assertGreater(size, 1_000_000)
+            self.assertLess(size, 2_000_000)
+        observed = envelopes['observe']
+        for item in [*observed['records'], observed['reviewBundle'],
+                     *observed['parentApplicability'].values()]:
+            self.assertLess(len(self.canonical_bytes(item)), 1_000_000)
+        rechecked = envelopes['recheck']
+        for item in [*rechecked['conditions'].values(), *rechecked['parentApplicability'].values()]:
+            self.assertLess(len(self.canonical_bytes(item)), 1_000_000)
 
     def test_current_aggregate_caps_and_untrusted_values_fail_closed(self):
         from yiyuan_accord.admission import _CURRENT_ENVELOPE_LIMIT
@@ -2331,35 +2341,35 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 with self.subTest(kind=kind):
                     self.assertNotIn(case_id, self.assess(contract, observer)["acceptedCases"])
 
+    @with_fixture_history
     def test_current_impact_default_and_explicit_scoped_success(self):
-        with self.history():
-            contract, case, record, observer = self.impact_fixture()
-            frozen = copy.deepcopy(record)
-            legacy = self.assess(contract, self.replay([record]))
-            self.assertEqual(legacy["acceptedCases"], [])
-            self.assertIn("reuse-definition-mismatch", legacy["caseRejections"][case["id"]])
-            def empty(request):
-                result = self.replay([record])(request)
-                if request["phase"] == "observe": result["currentApplicability"] = {}
-                return result
-            self.assertEqual(self.assess(contract, empty), legacy)
-            report = self.assess(contract, observer)
-            self.assertEqual(report["errors"], [])
-            self.assertEqual(report["acceptedCases"], [case["id"]])
-            self.assertEqual(record, frozen)
-            supported = report["currentApplicability"][case["id"]]
-            self.assertIn("complete-package-changed", supported["reconciledReasons"])
-            self.assertIn("not-new-execution-or-parent-coverage", supported["claimLimit"])
-            self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
-            clock = [0]
-            def expires(request):
-                result = observer(request)
-                if request["phase"] == "recheck": clock[0] = case["maxAgeSeconds"]
-                return result
-            with patch("yiyuan_accord.admission.monotonic", side_effect=lambda: clock[0]):
-                expired = self.assess(contract, expires)
-            self.assertEqual(expired["acceptedCases"], [])
-            self.assertIn("current-applicability-expired", expired["caseRejections"][case["id"]])
+        contract, case, record, observer = self.impact_fixture()
+        frozen = copy.deepcopy(record)
+        legacy = self.assess(contract, self.replay([record]))
+        self.assertEqual(legacy["acceptedCases"], [])
+        self.assertIn("reuse-definition-mismatch", legacy["caseRejections"][case["id"]])
+        def empty(request):
+            result = self.replay([record])(request)
+            if request["phase"] == "observe": result["currentApplicability"] = {}
+            return result
+        self.assertEqual(self.assess(contract, empty), legacy)
+        report = self.assess(contract, observer)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["acceptedCases"], [case["id"]])
+        self.assertEqual(record, frozen)
+        supported = report["currentApplicability"][case["id"]]
+        self.assertIn("complete-package-changed", supported["reconciledReasons"])
+        self.assertIn("not-new-execution-or-parent-coverage", supported["claimLimit"])
+        self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
+        clock = [0]
+        def expires(request):
+            result = observer(request)
+            if request["phase"] == "recheck": clock[0] = case["maxAgeSeconds"]
+            return result
+        with patch("yiyuan_accord.admission.monotonic", side_effect=lambda: clock[0]):
+            expired = self.assess(contract, expires)
+        self.assertEqual(expired["acceptedCases"], [])
+        self.assertIn("current-applicability-expired", expired["caseRejections"][case["id"]])
 
     def test_current_impact_rejects_missing_malformed_stale_and_unbound_evidence(self):
         from yiyuan_accord import admission as a
@@ -4137,20 +4147,20 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertNotIn(case["id"], report["acceptedCases"])
             self.assertTrue(report["errors"])
 
+    @with_fixture_history
     def test_default_and_lifecycle_cases_keep_complete_package_binding(self):
-        with self.history():
-            capture, records = self.capture()
-            self.assess(self.contract, capture)
-            original_records = records()
-            changed = copy.deepcopy(self.contract)
-            path = self.root / "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md"
-            path.write_text(path.read_text(encoding="utf-8") + "\nWhole-package fixture change.\n", encoding="utf-8")
-            self.update_package_identity(changed)
-            self.commit(changed)
-            report = self.assess(changed, self.replay(original_records))
-            current_cases = {case["id"] for case in self.contract["acceptance"]["admission"]["cases"]}
-            self.assertFalse(current_cases & set(report["acceptedCases"]))
-            self.assertTrue(report["errors"])
+        capture, records = self.capture()
+        self.assess(self.contract, capture)
+        original_records = records()
+        changed = copy.deepcopy(self.contract)
+        path = self.root / "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md"
+        path.write_text(path.read_text(encoding="utf-8") + "\nWhole-package fixture change.\n", encoding="utf-8")
+        self.update_package_identity(changed)
+        self.commit(changed)
+        report = self.assess(changed, self.replay(original_records))
+        current_cases = {case["id"] for case in self.contract["acceptance"]["admission"]["cases"]}
+        self.assertFalse(current_cases & set(report["acceptedCases"]))
+        self.assertTrue(report["errors"])
 
     def test_changed_executable_oracle_invalidates_only_dependent_current_cases(self):
         retained = None
