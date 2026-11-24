@@ -21,7 +21,9 @@ Pi 首次观察在宿主退出码已经返回时终止了仍登记在 Job 中的
 
 #### Antigravity Orchestrator 的配置边界（2026-11-24）
 
-Google 现行文档给出 App 本地会话的角色配置。符合条件的 Pro 或 Ultra 用户可在模型设置里分别选规划和执行模型与相应推理档，也可对单个会话覆盖规划模型。CLI 的 Orchestrator 模型项按所选规划模型搭配 Gemini 4 Hydrogen，推理档固定，使用 `--model` 选择。复核时本机桌面正在运行 2.35.0，CLI 实际应答 1.5.15，本机帮助提供会话级 `--model` 入口。[官方 Orchestrator 说明](https://antigravity.google/docs/models#orchestrator)
+Google 现行文档给出 App 本地会话的角色配置。符合条件的 Pro 或 Ultra 用户可在模型设置里分别选规划和执行模型与相应推理档，也可对单个会话覆盖规划模型。CLI 的 Orchestrator 模型项按所选规划模型搭配 Gemini 4 Hydrogen，推理档固定，使用 `--model` 选择。首轮复核时，本机桌面正在运行 2.35.0，CLI 实际应答 1.5.15。[官方 Orchestrator 说明](https://antigravity.google/docs/models#orchestrator)
+
+同日 CLI 更新后实际应答 1.5.16，仍提供 `--model`、`models` 和 ACP 标准输入输出入口。同一预览包在新版 ACP 的空白工作区和仅放入包的工作区均成功建会话，分别列出 13 和 18 项命令，增加的五项与包内 Accord Skill 逐一相符。两组模型请求均为零，正常退出后所属进程及三份临时目录已归还。该次观察绑定 CLI 1.5.16 的实际二进制和原预览包，原件在维护机 `C:/t/a3320r187/antigravity-cli-1.5.16/`。[官方 ACP 入口](https://antigravity.google/docs/cli/acp)
 
 适配优先通过宿主支持的会话选型复用原生编排。跨会话的授权、暂停、恢复及结果核验沿用 Accord 的共享机制。App 逐角色配置仍待本机实测，适配器能否读取或设置这些参数仍待公开接口证据。交付范围以当前计划为准。
 

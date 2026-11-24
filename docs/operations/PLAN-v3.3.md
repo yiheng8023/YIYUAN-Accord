@@ -14,7 +14,9 @@
 
 三个方法单独复现了同一组失败。用原冻结源码逐版对照，r181 三项通过，r182、r183、r185 均重现 16 条。r182 保留较早起点后，同一扫描仍须在后续可匹配人类输入的轮次上复查首条输入之前的控制。r187 复用首条输入的校验规则逐轮检查。多部件夹具改为追加新轮次，原输入保护、各部件及暂停断言继续核验。工作版本通过三个原失败方法和 36 项受影响用例。独立复现和对照留在维护机 `C:/t/a3320r186/post-full/`。
 
-本机 Antigravity 桌面 2.35.0 和 CLI 1.5.15 已读回。公开入口优先复用宿主 Orchestrator 的任务内编排，App 角色设置的适配接口仍待证据。 [适配边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options)
+冻结提交 `852ef91a` 的三项静态检查通过，包的 30 个成员摘要为 `6ea83c7744a7c3d2486065d1628c8fc0ac074629829bcb6f1c4abc265b1d9da6`。真实 Codex CLI 0.172.0 经五轮固定响应，15 项重装和暂停续接断言通过。Ubuntu Python 3.14.4 与 Node 26.13.1 复验同一冻结源码，36 项全过，独立检出已清除。原件 `C:/t/a3320r187/cli-172/` 与 `C:/t/a3320r187/ubuntu-exact.log`。
+
+Antigravity 桌面 2.35.0 已读回。CLI 从 1.5.15 更新到 1.5.16 后，隔离 ACP 复验保留了原有五个 Skill 的工作区发现。公开入口优先复用宿主 Orchestrator 的任务内编排，App 角色设置的适配接口仍待证据。 [适配边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options)
 
 <a id="r186-work"></a>
 
