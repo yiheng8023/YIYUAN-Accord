@@ -7755,7 +7755,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
                                'cloudCatalogFingerprint': [4] * 32}}},
             {'skills': {'allocation': None}},
             {'environments': {'environments': {'local': {'cwd': 'synthetic'}}},
-                'host_skills': {'entries': {ident: {'shown': True}}}, 'tools': {'x': 'description'}},
+                'host_skills': {'entries': {ident: {'shown': True}}}, 'tools': {'x': 'description'},
+                'top_level_tools': {'mcp__fixture': None, 'mcp__fixture.tool': None}},
             {'cloud_skills': {'version': 1, 'entries': {ident: {'fingerprint': 'c' * 64, 'shown': True}},
                 'roots': {}, 'usage': {'tokens': 1, 'characters': 2}, 'instructionsSent': True,
                 'omitDescriptions': False, 'allocation': {'totalBudget': {'tokens': 20},
@@ -7783,6 +7784,8 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
             {'host_skills': {'entries': {}}, 'permissions': {}},
             {'host_skills': {'entries': {}}, 'model': {}},
             {'host_skills': {'entries': {}}, 'tools': {'bad': 1}},
+            {'top_level_tools': {'tool': {'permission': 'allow'}}},
+            {'top_level_tools': ['tool']},
         ]
         for placement in ('early', 'late'):
             for state, allowed in [(v, True) for v in valid] + [(v, False) for v in invalid]:
