@@ -1192,7 +1192,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
   const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding;
-  const sameTurnFrom = stream || extension ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
+  let prefixTurnMatched = false;
+  const sameTurnFrom = extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
   let index = stream ? start - 1 : -1;
@@ -1331,9 +1332,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const promptHash = stateGoal ? digest : inputHash(line, {...binding, turnId: turn}, capturedHash);
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
-      if (extension && hookMatch &&
-          (inputIndex < extension.prefixInputs) !== (row.offset < scan.retainedCursor.endOffset)) {
-        return empty('native-captured-input-prefix-mismatch');
+      if (extension && hookMatch) {
+        const inPrefix = row.offset < extension.cursor.endOffset;
+        const current = turn === suffix.turnId && model === suffix.model;
+        if (inPrefix) prefixTurnMatched = current;
+        if (!inPrefix && (!prefixTurnMatched || !current) ||
+            extension.prefixInputs !== null && (inputIndex < extension.prefixInputs) !== inPrefix) {
+          return empty('native-captured-input-prefix-mismatch');
+        }
       }
       if (sourceMatch) matchedSources.add(sourceIndex);
       else if (hookMatch) {
@@ -1433,7 +1439,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       (turn !== scan.resumeControl.turnId || model !== scan.resumeControl.model)) {
     return empty('native-input-control-needs-reconciliation');
   }
-  if (inputIndex !== hooks.length || matchedSources.size !== sourced.length) return empty('native-captured-input-prefix-incomplete');
+  if (extension && !prefixTurnMatched || inputIndex !== hooks.length || matchedSources.size !== sourced.length) return empty('native-captured-input-prefix-incomplete');
   if (scan.host && (scan.host.threadId !== binding.sessionId || scan.host.turnId !== turn || scan.host.model !== model)) {
     return empty('native-input-current-host-conflict');
   }

@@ -22,8 +22,8 @@ _MCP_FIXTURE_ROOT = Path(__file__).resolve().parents[2]
 if str(_MCP_FIXTURE_ROOT) not in sys.path:
     sys.path.insert(0, str(_MCP_FIXTURE_ROOT))
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, source_part, write_fixture_json,
-    rollout_event, rollout_item, rollout_record,
+    NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
+    append_assistant_padding, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
 )
 
 
@@ -87,7 +87,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
             for fields in ({}, {'stop_hook_active': True}, {'turn_id': 'a-different-turn'}):
                 self.assertEqual(self.event('Stop', **fields), {})
             self.assertEqual(self.state_snapshot(), before)
-        receipt = read_fixture_json(self.receipt_path())
+        receipt = self.read_receipt()
         self.assertNotIn('stopBudget', receipt)
         self.assertNotIn('stopContinuationHistory', receipt)
         self.assertNotIn('continuation', self.status()['checkpoint'])
@@ -122,7 +122,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
 
     def test_status_distinguishes_missing_stored_receipt_from_failure_watermarks(self):
         receipt = self.receipt_path()
-        session_marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
+        session_marker = receipt_sibling(receipt, '.input-failure.json')
         workspace_marker = self.workspace_failure_marker()
         receipt.unlink()  # No native input was captured for this task.
         for scopes in (('session',), ('workspace',), ('session', 'workspace')):
@@ -154,8 +154,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.assertEqual(legacy['inputSource'], 'unspecified-legacy-receipt')
         self.assertEqual(legacy['inputReceipt'], {'present': True, 'failureWatermarkScopes': []})
         self.assertFalse(legacy['recoveryInputs']['available'])
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema': 1, 'generation': 'private-failure'})
+        marker = write_failure_marker(receipt, 'private-failure')
         invalidated = self.status()
         self.assertEqual(invalidated['inputReceipt'], {'present': True, 'failureWatermarkScopes': ['session']})
         self.assertTrue(invalidated['needsNativeReplay'])
@@ -214,8 +213,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.event('SessionStart', source='resume')
         self.event('Interrupt')
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema': 1, 'generation': 'lost-native-input'})
+        marker = write_failure_marker(receipt, 'lost-native-input')
         before = self.status()
         state_file = self.checkpoint_path()
         checkpoint_bytes = state_file.read_bytes()
@@ -279,8 +277,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
 
     def test_failure_during_quarantined_capture_obsoletes_the_capture_epoch(self):
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema': 1, 'generation': 'initial-loss'})
+        marker = write_failure_marker(receipt, 'initial-loss')
         previous = self.status()
         script = r'''
 const fs=require('node:fs'), helper=require(process.argv[1]);
@@ -314,8 +311,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 
     def test_quarantined_capture_keeps_invalid_retained_evidence(self):
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema': 1, 'generation': 'initial-loss'})
+        marker = write_failure_marker(receipt, 'initial-loss')
         original = read_fixture_json(receipt)
         for field, value in [('schema', 9), ('epoch', 42), ('epoch', None),
                              ('needsNativeReplay', 'unknown'), ('interrupted', 'unknown'),
@@ -379,8 +375,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.pause('Keep the user pause.')
         receipt = self.receipt_path()
         checkpoint = self.checkpoint_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema': 1, 'generation': 'synthetic-failure'})
+        marker = write_failure_marker(receipt, 'synthetic-failure')
         for source, label in ((receipt, 'input'), (checkpoint, 'checkpoint'), (marker, 'input-failure')):
             with self.subTest(source=label):
                 original = source.read_bytes()
@@ -583,8 +578,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.pause()
         self.event('Interrupt')
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema':1, 'generation':'unreconciled-source'})
+        marker = write_failure_marker(receipt, 'unreconciled-source')
         before = self.state_snapshot()
         context = self.startup_guidance('fork')
         self.assertIn('Coordinate the current task', context)
@@ -1067,7 +1061,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             input=json.dumps(event, ensure_ascii=False).encode('utf-8'), capture_output=True,
             env=self.environment, cwd=self.work, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        receipt = read_fixture_json(self.receipt_path())
+        receipt = self.read_receipt()
         self.assertEqual(receipt['nativeInputs'][-1]['prompt'], prompt)
 
     def test_native_hook_stream_error_preserves_input_loss_quarantine(self):
@@ -1191,7 +1185,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
     def test_native_text_read_preserves_existing_publication_locks(self):
         receipt = self.receipt_path()
         for lock in [receipt.with_name(receipt.name + '.lock'),
-                     receipt.with_name(receipt.name.replace('.input.json', '.lock'))]:
+                     receipt_sibling(receipt, '.lock')]:
             with self.subTest(lock=lock.name):
                 write_fixture_json(lock, {'pid': os.getpid()})
                 before = self.state_snapshot()
@@ -1201,7 +1195,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 
     def test_native_text_read_rejects_changed_receipt_or_failure_evidence(self):
         receipt = self.receipt_path()
-        failure = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
+        failure = receipt_sibling(receipt, '.input-failure.json')
         for change in ['receipt', 'failure']:
             with self.subTest(change=change):
                 self.preload = self.root / 'concurrent-input.cjs'
@@ -1394,7 +1388,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.bind(canContinue=False, unresolved=['Confirm the remaining scope.'],
                   nextAction='Read the saved checked-unit notes before the next source span.')
         self.pause('Wait for the scoped decision.')
-        state = read_fixture_json(self.checkpoint_path())
+        state = self.read_checkpoint()
         before = self.state_snapshot()
         self.preload = self.root / 'readonly-recovery.cjs'
         self.preload.write_text("const fs=require('node:fs'), open=fs.openSync;"
@@ -1894,6 +1888,16 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             nativeTurnId='user-turn', reason='Late old-turn request'), success=False))
         self.assertEqual(self.bind(nativeTurnId='continuation-turn')['mode'], 'active')
 
+    def change_turn_on_source_read(self, receipt):
+        self.preload = self.root / 'source-read-turn-race.cjs'
+        self.preload.write_text("const fs=require('node:fs'),open=fs.openSync;let changed=false;"
+            f"const receipt={json.dumps(str(receipt))},source={json.dumps(str(self.work/'source.json'))};"
+            "fs.openSync=function(file,...args){if(!changed&&String(file)===source){changed=true;"
+            "const input=JSON.parse(fs.readFileSync(receipt,'utf8'));"
+            "input.hostObservation.turnId='new-turn';input.inputSource='host-continuation';"
+            "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};",
+            encoding='utf-8')
+
     def test_native_mutation_guard_rechecks_turn_before_publication(self):
         for action in ('bind', 'pause', 'retire'):
             with self.subTest(action=action):
@@ -1903,14 +1907,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 current = self.status()
                 receipt = self.receipt_path()
                 before = {p.name:p.read_bytes() for p in self.state.iterdir() if p != receipt}
-                self.preload = self.root / 'mutation-turn-race.cjs'
-                self.preload.write_text("const fs=require('node:fs'),open=fs.openSync;let changed=false;"
-                    f"const receipt={json.dumps(str(receipt))},source={json.dumps(str(self.work/'source.json'))};"
-                    "fs.openSync=function(file,...args){if(!changed&&String(file)===source){changed=true;"
-                    "const input=JSON.parse(fs.readFileSync(receipt,'utf8'));"
-                    "input.hostObservation.turnId='new-turn';input.inputSource='host-continuation';"
-                    "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};",
-                    encoding='utf-8')
+                self.change_turn_on_source_read(receipt)
                 fields = dict(result='Local files', inputs=['source.json', 'keep.txt'],
                     outputs=[{'path':'summary.json', 'json':{'/total':60}}, {'path':'details.csv'}],
                     nextAction='Review', canContinue=True, revisionReason='New checks') if action == 'bind' else {'reason':'Current decision'}
@@ -1944,15 +1941,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.bind()
         receipt = self.receipt_path()
         before = {p.name: p.read_bytes() for p in self.state.iterdir() if p != receipt}
-        self.preload = self.root / 'concurrent-execution-turn.cjs'
-        self.preload.write_text(
-            "const fs=require('node:fs'),open=fs.openSync;let changed=false;"
-            f"const receipt={json.dumps(str(receipt))},source={json.dumps(str(self.work / 'source.json'))};"
-            "fs.openSync=function(file,...args){if(!changed&&String(file)===source){changed=true;"
-            "const input=JSON.parse(fs.readFileSync(receipt,'utf8'));"
-            "input.hostObservation.turnId='new-turn';input.inputSource='host-continuation';"
-            "fs.writeFileSync(receipt,JSON.stringify(input));}return open.call(this,file,...args);};",
-            encoding='utf-8')
+        self.change_turn_on_source_read(receipt)
         self.assertEqual(self.event('Stop', turn_id='old-turn'), {})
         del self.preload
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.state.iterdir() if p != receipt})
@@ -2192,7 +2181,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             with self.subTest(kind=kind):
                 receipt.write_bytes(original)
                 value = json.loads(original)
-                marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
+                marker = receipt_sibling(receipt, '.input-failure.json')
                 if marker.exists(): marker.unlink()
                 if kind == 'epoch':
                     value['epoch'] = 'new-unbound-fixture-epoch'
@@ -3544,8 +3533,7 @@ catch(e){process.stdout.write(e.message);}
         self.bind()
         self.pause()
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
-        write_fixture_json(marker, {'schema': 1, 'generation': 'retained-large-input-loss'})
+        marker = write_failure_marker(receipt, 'retained-large-input-loss')
         current = self.status()
         prompt = '保留原文，不恢复执行。🧭\n' * 7000
         self.assertGreater(len(prompt.encode('utf-8')), 128 * 1024)
@@ -3603,7 +3591,7 @@ catch(e){process.stdout.write(e.message);}
             if process.poll() is None:
                 process.kill()
                 process.communicate(timeout=10)
-        receipt = json.loads(self.receipt_path().read_text('utf-8'))
+        receipt = self.read_receipt()
         self.assertEqual(receipt['nativeInputs'][-1]['prompt'], prompt)
         self.assertEqual(receipt['nativeInputs'][-1]['promptSha256'], hashlib.sha256(prompt.encode()).hexdigest())
 
@@ -3893,7 +3881,7 @@ fs.renameSync = function(from, to) {
         self.assertEqual(self.event('Stop'), {})
         self.assertIn('latest-user-input', self.invoke({'op': 'retire', 'epoch': paused['epoch'],
                       'expectedRevision': paused['revision']}, success=False))
-        state = read_fixture_json(self.checkpoint_path())
+        state = self.read_checkpoint()
         self.assertEqual(state['epoch'], earlier['epoch'])
         self.assertFalse((self.work / 'audit.json').exists())
 
@@ -3971,7 +3959,7 @@ fs.renameSync = function(from, to) {
 
     def test_recovery_keeps_live_locks_and_removes_only_dead_owned_lock(self):
         input_path = self.receipt_path()
-        state_lock = input_path.with_name(input_path.name.replace('.input.json', '.lock'))
+        state_lock = receipt_sibling(input_path, '.lock')
         write_fixture_json(state_lock, {'pid': os.getpid()})
         self.assertIn('still-running', self.invoke({'op': 'recover-lock'}, success=False))
         self.assertTrue(state_lock.exists())
@@ -3988,7 +3976,7 @@ fs.renameSync = function(from, to) {
 
     def test_dead_lock_recovery_serializes_recoverers(self):
         receipt = self.receipt_path()
-        lock = receipt.with_name(receipt.name.replace('.input.json', '.lock'))
+        lock = receipt_sibling(receipt, '.lock')
         dead = subprocess.check_output([self.node, '-e', 'console.log(process.pid)'], text=True, timeout=10)
         write_fixture_json(lock, {'pid': int(dead)})
         script = '''
@@ -4017,7 +4005,7 @@ console.log(JSON.stringify({result,error,child:child&&{status:child.status,stder
 
     def test_recovery_guard_is_not_automatically_reclaimed(self):
         receipt = self.receipt_path()
-        lock = receipt.with_name(receipt.name.replace('.input.json', '.lock'))
+        lock = receipt_sibling(receipt, '.lock')
         dead = subprocess.check_output([self.node, '-e', 'console.log(process.pid)'], text=True, timeout=10)
         write_fixture_json(lock, {'pid': int(dead)})
         guard = Path(str(lock) + '.recovery')
@@ -4030,7 +4018,7 @@ console.log(JSON.stringify({result,error,child:child&&{status:child.status,stder
 
     def test_both_dead_locks_can_be_recovered_without_lock_order_cycle(self):
         receipt = self.receipt_path()
-        state_lock = receipt.with_name(receipt.name.replace('.input.json', '.lock'))
+        state_lock = receipt_sibling(receipt, '.lock')
         input_lock = Path(str(receipt) + '.lock')
         dead = subprocess.check_output([self.node, '-e', 'console.log(process.pid)'], text=True, timeout=10)
         for lock in [state_lock, input_lock]:
@@ -4295,7 +4283,7 @@ fs.renameSync = function(from, to) {
 
     def seed_retirement_failure(self):
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
+        marker = receipt_sibling(receipt, '.input-failure.json')
         marker.write_text('{"schema":1,"generation":"old"}', encoding='utf-8')
         self.event('UserPromptSubmit', prompt='recover', recovery_epoch=self.status()['epoch'])
         return receipt, marker, self.status()
@@ -4329,10 +4317,10 @@ fs.renameSync = function(from, to) {
 
     def test_invalid_retired_ack_fails_closed(self):
         receipt = self.receipt_path()
-        marker = receipt.with_name(receipt.name.replace('.input.json', '.input-failure.json'))
+        marker = receipt_sibling(receipt, '.input-failure.json')
         receipt.unlink()
         write_fixture_json(marker, {'schema': 1, 'generation': 'actual-loss'})
-        ack = receipt.with_name(receipt.name.replace('.input.json', '.retired-input-ack.json'))
+        ack = receipt_sibling(receipt, '.retired-input-ack.json')
         write_fixture_json(ack, {'schema': 1, 'failures': {'workspace': 5}})
         self.assertIn('invalid-retired-input-ack', self.invoke({'op': 'status'}, success=False))
         ack.unlink()
@@ -4378,7 +4366,7 @@ fs.renameSync=function(a,b) {
 
     def retirement_fault_fixture(self, mode):
         receipt, marker, current = self.seed_retirement_failure()
-        ack = receipt.with_name(receipt.name.replace('.input.json', '.retired-input-ack.json'))
+        ack = receipt_sibling(receipt, '.retired-input-ack.json')
         self.preload = self.root / 'retire-fault.cjs'
         self.preload.write_text("""
 const fs = require('fs'), rename = fs.renameSync, read = fs.readFileSync, unlink = fs.unlinkSync; let wrote = false, failed = false;
@@ -4488,10 +4476,9 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                     self.helper({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt,
                         'turn_id': meta['turn_id'], 'model': meta['model'],
                         'transcript_path': str(transcript)}, session=meta['session_id'], hook='UserPromptSubmit')
-                evidence = self.native_input_preview()['nativeInputEvidence']
+                evidence = self.input_evidence()
                 if offset is None or offset < 0:
-                    self.assertEqual((evidence['state'], evidence['reason']),
-                        ('unknown', 'native-input-control-unrecognized'))
+                    self.assert_unknown(evidence, 'native-input-control-unrecognized')
                 else:
                     self.assertEqual(evidence['state'], 'observed', evidence)
                     if captured:
@@ -4594,8 +4581,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         self.append_timed_rows([self.approved_prefix_directory()])
         current = self.goal_preview()
         evidence = current['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']),
-            ('unknown', 'native-input-control-unrecognized'))
+        self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
     def test_approved_prefix_directory_rejects_unproved_controls(self):
         prefixes = {'approved_command_prefixes': [['example-command']]}
@@ -4614,9 +4600,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 self.native_context()
                 self.append_timed_rows([{'ordinal': 42, 'type': 'world_state',
                     'payload': {'full': False, 'state': state}}])
-                evidence = self.native_input_preview()['nativeInputEvidence']
-                self.assertEqual((evidence['state'], evidence['reason']),
-                    ('unknown', 'native-input-control-unrecognized'))
+                evidence = self.input_evidence()
+                self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         for alter in (
             {'timestamp': '2000-01-01T00:00:00Z'}, {'timestamp': 9999},
@@ -4628,9 +4613,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 self.native_context()
                 self.append_timed_rows([{'ordinal': 42, 'type': 'world_state',
                     'payload': {'full': False, 'state': {'permissions': prefixes}}, **alter}])
-                evidence = self.native_input_preview()['nativeInputEvidence']
-                self.assertEqual((evidence['state'], evidence['reason']),
-                    ('unknown', 'native-input-control-unrecognized'))
+                evidence = self.input_evidence()
+                self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         self.setUp()
         self.native_context()
@@ -4643,9 +4627,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         delta = self.approved_prefix_directory()
         delta['timestamp'] = (context_at + timedelta(milliseconds=1)).isoformat()
         self.append_timed_rows([delta])
-        evidence = self.native_input_preview()['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']),
-            ('unknown', 'native-input-control-unrecognized'))
+        evidence = self.input_evidence()
+        self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         transcript.write_text(base, encoding='utf-8')
         delta['timestamp'] = (context_at + timedelta(milliseconds=3)).isoformat()
@@ -4653,9 +4636,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         self.append_timed_rows([delta, {
             'type': 'event_msg', 'timestamp': rows[2]['timestamp'], 'payload': {
                 'type': 'task_complete', 'turn_id': turn, 'root_turn_id': turn, 'error': None}}])
-        evidence = self.native_input_preview()['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']),
-            ('unknown', 'native-input-control-unrecognized'))
+        evidence = self.input_evidence()
+        self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         for position in ('completed', 'next-started', 'both'):
             with self.subTest(position=position):
@@ -4671,9 +4653,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                     boundary.append(rollout_event('task_started',
                         turn_id='next-turn', root_turn_id='next-turn'))
                 self.append_timed_rows([*boundary, self.approved_prefix_directory()])
-                evidence = self.native_input_preview()['nativeInputEvidence']
-                self.assertEqual((evidence['state'], evidence['reason']),
-                    ('unknown', 'native-input-control-unrecognized'))
+                evidence = self.input_evidence()
+                self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         self.setUp()
         self.native_context()
@@ -4683,9 +4664,8 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 'cwd': str(self.work)}),
             {'ordinal': 42, 'type': 'world_state', 'payload': {'full': False, 'state': {'permissions': prefixes}}},
         ])
-        evidence = self.native_input_preview()['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']),
-            ('unknown', 'native-input-control-unrecognized'))
+        evidence = self.input_evidence()
+        self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
 
 class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
@@ -4713,8 +4693,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         self.native_context(v2=True)
         initial = self.native_input_preview()
         epoch = initial['epoch']
-        contract = dict(result='Preserve the task', inputs=[], outputs=[{'path': 'report.txt'}],
-            nextAction='Wait for the user', canContinue=False)
+        contract = output_contract('Preserve the task', 'Wait for the user')
         self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
         self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='User pause')['isError'])
         state = self.checkpoint_path(); original_state = state.read_bytes()
@@ -4737,7 +4716,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         receipt = self.receipt_path(); original_input = json.loads(receipt.read_bytes())
         epoch = original_input['epoch']
         before = self.files()
-        evidence = self.native_input_preview()['nativeInputEvidence']
+        evidence = self.input_evidence()
         self.assertEqual(evidence['state'], 'observed', evidence)
         self.assertFalse(evidence['latestNativeInputsComplete'])
         self.assertEqual(evidence['controls'], [])
@@ -4804,13 +4783,12 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 targets[owner][field] = value
                 raw = json.dumps(variant).encode() + b'\n'
                 transcript.write_bytes(prefix + raw + suffix)
-                evidence = self.native_input_preview()['nativeInputEvidence']
-                self.assertEqual((evidence['state'], evidence['reason']), ('unknown', 'native-input-origin-unavailable'))
+                evidence = self.input_evidence()
+                self.assert_unknown(evidence, 'native-input-origin-unavailable')
                 if meta['content_item_kinds'] != ['user.text']:
                     transcript.write_bytes(prefix + suffix + raw)
-                    evidence = self.native_input_preview()['nativeInputEvidence']
-                    self.assertEqual((evidence['state'], evidence['reason']),
-                        ('unknown', 'native-input-control-unrecognized'))
+                    evidence = self.input_evidence()
+                    self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         transcript.write_bytes(prefix + suffix)
         turn = self.turn_metadata['turn_id']
@@ -4819,9 +4797,8 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 turn_id=turn, root_turn_id=turn, error=None),
             self.empty_selection_record(),
         ])
-        evidence = self.native_input_preview()['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']),
-            ('unknown', 'native-input-control-unrecognized'))
+        evidence = self.input_evidence()
+        self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
         transcript.write_bytes(prefix + suffix)
         bound = self.native_input_preview()
@@ -4829,8 +4806,8 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
             result='Preserve original source', inputs=[], outputs=[{'path': 'report.txt'}],
             nextAction='Review', canContinue=True)['isError'])
         transcript.write_bytes(prefix + json.dumps(row).encode() + b'\n' + suffix)
-        evidence = self.native_input_preview()['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']), ('unknown', 'native-input-evidence-changed'))
+        evidence = self.input_evidence()
+        self.assert_unknown(evidence, 'native-input-evidence-changed')
 
 
 class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
@@ -4912,13 +4889,19 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                  'o': m['content_item_metadata'][0]['provenance'], 'c': payload['content'][0]}[owner][key] = value
                 rows.insert(2, rollout_record('response_item', payload))
                 self.write_rollout(transcript, rows)
-                before = self.files(); ev = self.native_input_preview()['nativeInputEvidence']
-                self.assertEqual((ev['state'], ev['reason']), ('unknown', 'native-input-origin-unavailable'))
+                before = self.files(); ev = self.input_evidence()
+                self.assert_unknown(ev, 'native-input-origin-unavailable')
                 self.assertEqual(self.files(), before)
 
 
 class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
     def test_long_captured_png_review_reconcile_and_rebind_over_stdio(self):
+        self.check_new_long_attachment(cross_turn=False)
+
+    def test_long_new_current_turn_attachment_after_earlier_origin(self):
+        self.check_new_long_attachment(cross_turn=True)
+
+    def check_new_long_attachment(self, *, cross_turn):
         self.native_context(v2=True)
         bound_epoch = epoch = self.native_input_preview()['epoch']
         note = self.work / 'note.txt'
@@ -4930,6 +4913,16 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Wait for the owner')['isError'])
         png = self.png_fixture(255)
         transcript = self.rollout_path()
+        revision = 2
+        if cross_turn:
+            self.turn_metadata['model'] = 'new-model'
+            self.append_unproved_composer('later-human-turn', finish_previous=True)
+            prompt = 'Continue in this turn.'
+            self.submit_native_text(prompt)
+            receipt = self.read_receipt()
+            self.assertNotEqual(receipt['turnId'], receipt['nativeInputBasis']['source']['turnId'])
+            self.assertFalse(self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=revision, **contract)['isError'])
+            revision += 1
         payload = self.wrapped_png(png, text='Review the screenshot without lifting the pause.')
         self.submit_native_prompt(payload['content'][0]['text'], transcript, self.turn_metadata)
         media_offset = transcript.stat().st_size
@@ -4937,11 +4930,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         prior = self.native_input_preview()
         epoch = prior['epoch']
         self.assertEqual(len(prior['nativeInputEvidence']['enrichments']), 1)
-        padding = json.dumps(rollout_item('message', role='assistant',
-            content='x' * (256 * 1024))).encode() + b'\n'
-        with transcript.open('ab') as stream:
-            for _ in range(132):
-                stream.write(padding)
+        append_assistant_padding(transcript, 132)
         original = self.state_snapshot()
         # A new user instruction written while syncing the receipt must prevent
         # its rename and leave both the original receipt and its locks usable.
@@ -4960,14 +4949,9 @@ fs.fsyncSync = function(fd) {
 };""", encoding='utf-8')
         self.env.update(APPEND_AT_SYNC=str(trigger), TEST_SOURCE=str(transcript),
                         NODE_OPTIONS='--require "' + preload.as_posix() + '"')
-        _, responses, send, _ = self.start_execution_wire(direct=True)
-        def call(name, **args):
-            ident = send('tools/call', {**self.params, 'name': name, 'arguments': dict(cwd=str(self.work), **args)})
-            frame = responses.get(timeout=15)
-            self.assertEqual(frame['id'], ident)
-            return frame['result']
+        call = self.direct_state_caller()
         def bind(receipt_epoch):
-            return call('manage_task_state', action='bind', epoch=receipt_epoch, expectedRevision=2, **contract)
+            return call('manage_task_state', action='bind', epoch=receipt_epoch, expectedRevision=revision, **contract)
         self.assertTrue(bind(bound_epoch)['isError'])
         self.assertEqual(original, self.state_snapshot())
         held = bind(epoch)
@@ -4978,6 +4962,9 @@ fs.fsyncSync = function(fd) {
         record, = evidence['enrichments']
         self.assertEqual(record['recordOffset'], media_offset)
         self.assertEqual(record['parts'], prior['nativeInputEvidence']['enrichments'][0]['parts'])
+        page = call('read_task_input', reviewPage={'evidenceCursor': evidence['cursor'], 'recordIndex': 0},
+                    expectedReceiptEpoch=epoch)
+        self.assertEqual(page['structuredContent']['input']['mediaReview']['enrichments'], evidence['enrichments'])
         # Native tool chatter may extend the transcript between review steps.
         self.append_rollout(transcript, rollout_item('function_call_output',
             call_id='observed', output='Bounded observation'))
@@ -4991,7 +4978,7 @@ fs.fsyncSync = function(fd) {
                 self.assertEqual(result['structuredContent']['input']['text'], item['text'])
         self.assertEqual(original, self.state_snapshot())
         def reconcile(cursor):
-            return call('manage_task_state', action='reconcile-input', epoch=epoch, expectedRevision=2, evidenceCursor=cursor)
+            return call('manage_task_state', action='reconcile-input', epoch=epoch, expectedRevision=revision, evidenceCursor=cursor)
         forged = {**evidence['cursor'], 'prefixSha256': '0' * 64}
         self.assertTrue(reconcile(forged)['isError'])
         selector = source_part(evidence, record, 2)
@@ -5006,6 +4993,15 @@ fs.fsyncSync = function(fd) {
             stream.write(b'B' if byte == b'A' else b'A')
         self.assertTrue(call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=selector)['isError'])
         self.assertTrue(reconcile(evidence['cursor'])['isError'])
+        with transcript.open('r+b') as stream:
+            stream.seek(at)
+            stream.write(b'!')
+        unknown = bind(epoch)['structuredContent']
+        self.assertEqual(unknown['reason'], 'native-input-content-coverage-unknown')
+        self.assertNotIn('nativeInputEvidence', unknown)
+        self.assertNotIn('recoveryHint', unknown)
+        self.assertTrue(reconcile(evidence['cursor'])['isError'])
+        self.assertEqual(original, self.state_snapshot())
         with transcript.open('r+b') as stream:
             stream.seek(at)
             stream.write(byte)
@@ -5039,7 +5035,7 @@ fs.fsyncSync = function(fd) {
         self.assertEqual(original, self.state_snapshot())
         # Separate servers sampling the same epoch can only publish once.
         _, peer_responses, peer_send, _ = self.start_execution_wire(direct=True)
-        args = dict(cwd=str(self.work), action='reconcile-input', epoch=epoch, expectedRevision=2,
+        args = dict(cwd=str(self.work), action='reconcile-input', epoch=epoch, expectedRevision=revision,
                     evidenceCursor=evidence['cursor'])
         peer_id = peer_send('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': args})
         result = reconcile(evidence['cursor'])
@@ -5051,14 +5047,14 @@ fs.fsyncSync = function(fd) {
         self.assertFalse(result['isError'], result)
         observed = result['structuredContent']['observation']
         self.assertEqual((observed['mode'], observed['revision'], observed['enrichedRecords'], observed['capturedInputs']),
-                         ('paused', 2, 1, 0))
+                         ('paused', revision, 1, 0))
         self.assertTrue(reconcile(evidence['cursor'])['isError'])
         replay = call('read_task_input', sourcePart=selector, expectedReceiptEpoch=observed['epoch'])
         self.assertFalse(replay['isError'], replay)
         self.assertEqual(base64.b64decode(replay['content'][1]['data']), png)
         self.assertTrue(call('read_task_input', sourcePart=selector, expectedReceiptEpoch=epoch)['isError'])
         self.assertTrue(bind(epoch)['isError'])
-        saved = read_fixture_json(self.receipt_path())
+        saved = self.read_receipt()
         self.assertNotIn(base64.b64encode(png).decode(), json.dumps(saved))
         self.assertEqual(saved['nativeInputs'], json.loads(original[self.receipt_path().name])['nativeInputs'])
         length = transcript.stat().st_size
@@ -5075,11 +5071,11 @@ fs.fsyncSync = function(fd) {
         inspected = committed['structuredContent']['observation']['inspection']
         self.assertEqual(inspected['status'], 'unresolved')
         self.assertTrue(inspected['outputs'][0]['matched'])
-        state = read_fixture_json(self.checkpoint_path())
+        state = self.read_checkpoint()
         self.assertEqual((state['result'], state['outputs'], state['nextAction'], state['canContinue']),
                          (contract['result'], outputs, contract['nextAction'], False))
         self.assertEqual((state['revision'], state['mode'], state['reason'], state['unresolved']),
-                         (3, 'paused', 'Wait for the owner', contract['unresolved']))
+                         (revision + 1, 'paused', 'Wait for the owner', contract['unresolved']))
         final = self.state_snapshot()
         with transcript.open('r+b') as stream:
             stream.seek(at)
@@ -5091,22 +5087,18 @@ fs.fsyncSync = function(fd) {
         self.native_context()
         transcript, meta = self.rollout_path(), self.turn_metadata
         epoch = self.native_input_preview()['epoch']
-        contract = dict(result='Review the retained image', inputs=[], outputs=[{'path': 'result.txt'}],
-                        canContinue=False, nextAction='Preserve the source writer', unresolved=['Earlier write remains unknown'])
+        contract = output_contract(
+            'Review the retained image', 'Preserve the source writer',
+            output='result.txt', unresolved=['Earlier write remains unknown'])
         self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
         self.assertFalse(self.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Wait')['isError'])
         png = self.png_fixture()
         photo = self.wrapped_png(png, text='Keep the attachment and pending effect.')
         self.submit_native_prompt(photo['content'][0]['text'], transcript, meta)
         self.append_rollout(transcript, rollout_record('response_item', photo))
-        epoch = read_fixture_json(self.receipt_path())['epoch']
+        epoch = self.read_receipt()['epoch']
         original = self.state_snapshot()
-        padding = json.dumps(rollout_item('message',role='assistant',
-                                                                content='x'*(256*1024))).encode()+b'\n'
-        with transcript.open('ab') as stream:
-            offset = stream.tell() + padding.index(b'xxx')
-            for _ in range(134):
-                stream.write(padding)
+        offset = append_assistant_padding(transcript, 134)
         trigger = self.root/'append-on-read.json'
         script = self.root/'append-on-read.cjs'
         script.write_text(r"""
@@ -5129,12 +5121,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
 """,encoding='utf-8')
         self.env.update(NODE_OPTIONS='--require "'+script.as_posix()+'"', GROW_EVENT=str(trigger),
                         GROW_SOURCE=str(transcript), GROW_OFFSET=str(offset))
-        _, responses, send, _ = self.start_execution_wire(direct=True)
-        def call(name, **args):
-            ident = send('tools/call', {**self.params,'name':name,'arguments':dict(cwd=str(self.work),**args)})
-            frame = responses.get(timeout=15)
-            self.assertEqual(frame['id'], ident)
-            return frame['result']
+        call = self.direct_state_caller()
         def bind(current):
             return call('manage_task_state', action='bind', epoch=current, expectedRevision=2, **contract)
         counts = dict.fromkeys(('input_tokens','cached_input_tokens','cache_write_input_tokens','output_tokens',
@@ -5182,13 +5169,13 @@ fs.readSync = function(fd, data, pos, count, offset) {
         reviewed = call('manage_task_state', action='reconcile-input',epoch=epoch,expectedRevision=2,evidenceCursor=evidence['cursor'])
         self.assertFalse(reviewed['isError'],reviewed)
         current = reviewed['structuredContent']['observation']['epoch']
-        stored = read_fixture_json(self.receipt_path())['nativeInputReconciliation']['cursor']
+        stored = self.read_receipt()['nativeInputReconciliation']['cursor']
         self.assertEqual(stored['endOffset'],transcript.stat().st_size)
         self.assertTrue(bind(epoch)['isError'])
         append(usage)
         rebound = bind(current)
         self.assertFalse(rebound['isError'],rebound)
-        state = read_fixture_json(self.checkpoint_path())
+        state = self.read_checkpoint()
         self.assertEqual((state['mode'],state['revision'],state['unresolved']),('paused',3,contract['unresolved']))
         self.assertEqual(state['nativeInputOriginProof']['cursor']['endOffset'],transcript.stat().st_size)
 
@@ -5215,9 +5202,10 @@ fs.readSync = function(fd, data, pos, count, offset) {
         original = self.helper(dict(op='status', nativeInputEvidence=True, **args), session=meta['session_id'])
         cur = original['nativeInputEvidence']['cursor']
         self.assertFalse(self.reconcile_input(original['epoch'], 0, cur)['isError'])
-        epoch = read_fixture_json(self.receipt_path())['epoch']
-        contract = dict(result='Inspect original attachments', inputs=[], outputs=[{'path': 'output'}],
-            nextAction='Keep the source owner', canContinue=False, unresolved=['Unknown shared effect'])
+        epoch = self.read_receipt()['epoch']
+        contract = output_contract(
+            'Inspect original attachments', 'Keep the source owner',
+            output='output', unresolved=['Unknown shared effect'])
         self.assertFalse(self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)['isError'])
         # The first new message also has 400 PNGs. Smaller captured messages
         # make a second locator page; both pages are read under one epoch.
@@ -5229,19 +5217,9 @@ fs.readSync = function(fd, data, pos, count, offset) {
             self.submit_native_prompt(prompt, transcript, meta)
             expected[transcript.stat().st_size] = len(message['content'])
             self.append_rollout(transcript, rollout_record('response_item', message))
-        epoch = read_fixture_json(self.receipt_path())['epoch']
-        padding = json.dumps(rollout_item('message', role='assistant',
-                              content='x' * (256 * 1024))).encode() + b'\n'
-        with transcript.open('ab') as stream:
-            for _ in range(132):
-                stream.write(padding)
-        _, responses, send, _ = self.start_execution_wire(direct=True)
-        def call(name, **args):
-            ident = send('tools/call', {**self.params, 'name': name, 'arguments': dict(cwd=str(self.work), **args)})
-            frame = responses.get(timeout=20)
-            self.assertEqual(frame['id'], ident)
-            self.assertLess(len(frame['result']['content'][0]['text'].encode()), 128 * 1024)
-            return frame['result']
+        epoch = self.read_receipt()['epoch']
+        append_assistant_padding(transcript, 132)
+        call = self.direct_state_caller(timeout=20, max_bytes=128 * 1024)
         held = call('manage_task_state', action='bind', expectedRevision=1, epoch=epoch, **contract)
         self.assertEqual(held['structuredContent']['reason'], 'native-input-content-coverage-unknown')
         page = held['structuredContent']['nativeInputEvidence']
@@ -5281,7 +5259,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         self.assertEqual(base64.b64decode(again['content'][1]['data']), png)
         rebound = call('manage_task_state', action='bind', expectedRevision=1, epoch=observation['epoch'], **contract)
         self.assertFalse(rebound['isError'], rebound)
-        self.assertEqual(read_fixture_json(self.checkpoint_path())['unresolved'], contract['unresolved'])
+        self.assertEqual(self.read_checkpoint()['unresolved'], contract['unresolved'])
 
 
 if __name__ == "__main__":

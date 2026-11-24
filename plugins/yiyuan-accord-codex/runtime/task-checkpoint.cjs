@@ -614,19 +614,29 @@ function retainedOriginCursor(input, request, state) {
 // appended to this receipt. Verify the old and new Hook sequences on opposite
 // sides of its cursor; the old epoch never becomes current write authority.
 function checkpointExtension(input, request, state, basis, entries) {
-  const proof = state?.nativeInputOriginProof, turn = basis.source.turnId;
+  const proof = state?.nativeInputOriginProof, source = input.nativeContextSource;
+  const crossTurn = basis.source.turnId !== input.turnId;
   if (!proof || proof.epoch === input.epoch || needsInput(input) || input.interrupted ||
-      !['bind', 'read-native-input', 'reconcile-native-input', 'review-long-media-page'].includes(request.op) ||
+      !['status', 'bind', 'read-native-input', 'reconcile-native-input', 'review-long-media-page'].includes(request.op) ||
       (request.epoch ?? request.expectedReceiptEpoch) !== input.epoch ||
-      request.currentHost?.threadId !== request.session_id || request.currentHost.turnId !== turn ||
-      request.currentHost.model !== basis.source.model || input.turnId !== turn ||
+      !source || request.currentHost?.threadId !== request.session_id || source.sessionId !== request.session_id ||
+      request.currentHost.turnId !== input.turnId || source.turnId !== input.turnId ||
+      request.currentHost.model !== source.model || !sameTranscript(source.transcriptPath, basis.source.transcriptPath) ||
       input.inputSource !== 'native-input-event' || input.nativeControlRecovery ||
-      canonical(proof.inputBasis) !== canonical(basis) || canonical(input.nativeContextSource) !== canonical(basis.source)) return null;
-  const last = entries.at(-1), boundary = entries.findIndex(item => item.epoch === proof.epoch);
-  if (boundary < 0 || boundary >= entries.length - 1 || last.epoch !== input.epoch || last.promptSha256 !== input.promptSha256 ||
-      entries.some(item => item.source !== 'native-input-event' || item.turnId !== turn) ||
+      !crossTurn && canonical(source) !== canonical(basis.source) || canonical(proof.inputBasis) !== canonical(basis)) return null;
+  const last = entries.at(-1), review = input.nativeInputReconciliation;
+  const boundary = entries.findIndex(item => item.epoch === proof.epoch);
+  // A media-only reconciliation creates a receipt epoch, not a human input.
+  // Its retained cursor and the checkpoint prefix are both verified by the reader.
+  const from = boundary < 0 && crossTurn && review ? entries.findIndex(item => item.epoch === review.previousEpoch) : boundary;
+  if (from < 0 || boundary === entries.length - 1 ||
+      last.epoch !== input.epoch && last.epoch !== review?.previousEpoch || last.promptSha256 !== input.promptSha256 ||
+      entries.slice(crossTurn ? from : 0).some(item => item.source !== 'native-input-event' ||
+        item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
-  return {cursor: proof.cursor, prefixInputs: boundary + 1};
+  const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
+    item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
+  return {cursor: proof.cursor, prefixInputs};
 }
 function originProofForCommit(input, request, cursor, prior, cwd) {
   if (!cursor) {
@@ -668,12 +678,14 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
       mtimeMs: request.receiptMtimeMs} : null;
   const retained = retainedOriginCursor(input, request, state);
   const checkpointCursor = recover ? checkpointOriginProof(input, request, state)?.cursor : null;
-  const execution = checkpointCursor && (['bind', 'status'].includes(request.op) ||
-    request.op === 'read-native-input' && request.sourcePart) &&
-    input.inputSource === 'native-input-event' && !input.nativeControlRecovery && !input.nativeInputReconciliation &&
-    last?.source === 'native-input-event' && last.epoch === input.epoch && last.turnId === input.turnId &&
-    last.promptSha256 === input.promptSha256 && basis.source.turnId !== input.turnId ? retryBinding(input, request) : null;
-  const extension = retained ? null : checkpointExtension(input, request, state, basis, entries.slice(start));
+  const crossTurn = basis.source.turnId !== input.turnId, review = input.nativeInputReconciliation;
+  const extension = (crossTurn ? recover : !retained)
+    ? checkpointExtension(input, request, state, basis, entries.slice(start)) : null;
+  const execution = recover && crossTurn && (checkpointCursor || extension) &&
+    input.inputSource === 'native-input-event' && !input.nativeControlRecovery &&
+    (!review || review.turnId === input.turnId && review.model === input.nativeContextSource?.model) &&
+    last?.source === 'native-input-event' && (last.epoch === input.epoch || last.epoch === review?.previousEpoch) &&
+    last.turnId === input.turnId && last.promptSha256 === input.promptSha256 ? retryBinding(input, request) : null;
   const next = advance && input.inputSource === 'native-input-event' &&
     !input.nativeControlRecovery && !input.nativeInputReconciliation ? capturedInputBasis(input) : null;
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === input.epoch &&
@@ -685,8 +697,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
         recordSha256: item.nativeEvidence?.recordSha256, sourceRef: item.nativeEvidence?.sourceRef,
         ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})})),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
-    retainedCursor: retained ?? extension?.cursor ?? historical?.cursor, checkpointExtension: extension,
-    ...(checkpointCursor ? {checkpointCursor} : {}),
+    retainedCursor: extension?.cursor ?? retained ?? historical?.cursor, checkpointExtension: extension,
+    checkpointCursor: checkpointCursor ?? (extension && retained),
     ...(execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
     coverage: reviewedRecords(input), readPart, nextBasis});
@@ -1244,7 +1256,7 @@ async function recoverLongInput(request, check, publishing) {
       request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
     fail('native-input-recovery-basis-required');
   }
-  if (inspecting && (request.checkpointSha256 !== stateHash || !checkpointOriginProof(input, request, prior) ||
+  if (inspecting && (request.checkpointSha256 !== stateHash || !inputBasis(input) ||
       inputBasis(input).source.turnId === input.turnId)) fail('native-input-recovery-range-exceeded');
   // Reverify an existing contract. Only a separately reviewed disposition may
   // replace a result, remove an unknown effect, or lift a pause.
@@ -1265,6 +1277,7 @@ async function recoverLongInput(request, check, publishing) {
       verifyPrefix();
       if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
     };
+    if (evidence.enrichments.some(record => record.turnId !== input.turnId)) fail('native-input-content-coverage-unknown');
     if (inspecting) {
       return recoveryBasis(where, basis => {
         if (basis.stateHash !== stateHash || basis.inputHash !== inputHash) fail('recovery-source-changed');
@@ -1279,7 +1292,7 @@ async function recoverLongInput(request, check, publishing) {
           item.recordSha256 === record.recordSha256 && item.sourceRef === record.sourceRef &&
           canonical(item.parts) === canonical(record.parts));
         if (!record?.supported || !record.captured || !record.parts.some(part => part.type === 'image') ||
-            !covered && (inputBasis(input).source.turnId !== input.turnId || !evidence.enrichments.includes(record))) {
+            !covered && (record.turnId !== input.turnId || !evidence.enrichments.includes(record))) {
           fail('native-source-record-unavailable');
         }
       }

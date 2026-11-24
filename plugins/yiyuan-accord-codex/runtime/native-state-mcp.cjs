@@ -272,7 +272,7 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
     }
   }
   const snapshot = checkpoint.snapshot;
-  if (recover && currentHost && params.arguments.includeNativeInputs === true && snapshot?.currentInputReconciled &&
+  if (recover && currentHost && params.arguments.includeNativeInputs === true && snapshot?.nativeContextSourceAvailable &&
       snapshot.checkpointSource && snapshot.nativeInputEvidence?.reason === 'native-input-recovery-range-exceeded') {
     // Explicit root-only readback can reuse the existing bounded recovery scan.
     return recover({op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd, currentHost,
@@ -281,7 +281,10 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
       snapshot.nativeInputEvidence = evidence;
       return projectNativeInspection(value, currentHost, true);
     }, error => {
-      snapshot.nativeInputEvidence = {state: 'unknown', reason: inspectionReason(error), sourceReleaseAllowed: false};
+      const reason = nativeInputDiagnostic(error)?.readerReason ?? inspectionReason(error);
+      if (reason !== snapshot.nativeInputEvidence.reason) {
+        snapshot.nativeInputEvidence = {state: 'unknown', reason, sourceReleaseAllowed: false};
+      }
       return projectNativeInspection(value, currentHost);
     });
   }
