@@ -6,13 +6,15 @@ from pathlib import Path
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import unittest
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 from tests.product.test_native_state_mcp import BRIDGE, NativeStateMcpFixture, read_fixture_json
 
-
-ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / 'runtime' / 'codex-connection.cjs'
 
 
