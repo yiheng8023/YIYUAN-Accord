@@ -605,6 +605,8 @@ function historicalOriginProof(input, request, state, nextSource = null) {
   return checkpointOriginProof(input, request, state, {historical: true, proof});
 }
 
+const reviewedRecords = input => input?.nativeInputReconciliation?.recordCoverage ?? input?.reviewedMultipartRecords;
+
 function retainedOriginCursor(input, request, state) {
   return input.nativeInputReconciliation?.cursor ?? input.nativeControlRecovery?.cursor ?? checkpointOriginProof(input, request, state)?.cursor;
 }
@@ -680,7 +682,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     retainedCursor: retained ?? extension?.cursor ?? historical?.cursor, checkpointExtension: extension,
     ...(recover ? {checkpointCursor: checkpointOriginProof(input, request, state)?.cursor} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
-    coverage: input.nativeInputReconciliation?.recordCoverage, readPart, nextBasis});
+    coverage: reviewedRecords(input), readPart, nextBasis});
 }
 function projectInputEvidence(evidence) {
   let remaining = 4000;
@@ -717,7 +719,7 @@ function turnProofBasis(input, request, evidence, state = null) {
     sourceScan: {anchorHash: basis.promptSha256, expectedCursor: evidence.cursor,
       retainedCursor: retainedOriginCursor(input, request, state),
       recoveredControl: input.nativeControlRecovery,
-      coverage: input.nativeInputReconciliation?.recordCoverage,
+      coverage: reviewedRecords(input),
        captured: evidence.records.map(({promptSha256, turnId, recordSha256, sourceRef, sourceCategory, hookMatched}) =>
          ({promptSha256, turnId, recordSha256, sourceRef, ...(sourceCategory ? {sourceCategory} : {}),
            ...(hookMatched ? {hookMatched: true} : {})}))},
@@ -1188,6 +1190,7 @@ function reconciledReceipt(raw, input, checked) {
           ...(Number.isSafeInteger(item.sourceOrdinal) ? {sourceOrdinal: item.sourceOrdinal} : {}),
           ...(item.goalControl ? {goalControl: item.goalControl} : {}),
           ...(item.goalState ? {goalState: item.goalState} : {})} : {})}}))]};
+  delete receipt.reviewedMultipartRecords;
   for (const flag of ['needsNativeReplay', 'needsResumeReconciliation', 'interrupted']) {
     if (input[flag] === true) receipt[flag] = true;
   }
@@ -1256,7 +1259,7 @@ async function recoverLongInput(request, check, publishing) {
       if (reading && !paging) {
         const record = evidence.selectedPart?.record;
         if (!record?.supported || !record.captured || !record.parts.some(part => part.type === 'image') ||
-            !evidence.enrichments.includes(record) && !input.nativeInputReconciliation?.recordCoverage?.some(item =>
+            !evidence.enrichments.includes(record) && !reviewedRecords(input)?.some(item =>
               item.recordOffset === record.recordOffset && item.recordSha256 === record.recordSha256 &&
               item.sourceRef === record.sourceRef && canonical(item.parts) === canonical(record.parts))) {
           fail('native-source-record-unavailable');
@@ -1842,7 +1845,8 @@ function handleHook(event, entryFile) {
     input.nativeInputBasis = Object.hasOwn(event, 'recovery_epoch') ? previousBasis
       : retainedBasis && (prior || previousBasis?.source.turnId === input.turnId &&
         previousBasis?.source.transcriptPath === input.nativeContextSource?.transcriptPath) ? retainedBasis : inputBasis(input);
-    if (previous?.nativeControlRecovery && canonical(input.nativeInputBasis) === canonical(previousBasis)) {
+    const sameBasis = canonical(input.nativeInputBasis) === canonical(previousBasis);
+    if (previous?.nativeControlRecovery && sameBasis) {
       input.nativeControlRecovery = previous.nativeControlRecovery;
     }
     if (Object.hasOwn(event, 'recovery_epoch') && previous?.interrupted && previous.needsResumeReconciliation &&
@@ -1856,10 +1860,14 @@ function handleHook(event, entryFile) {
           !evidence.recoveredControl) fail('native-replay-control-unproven');
       input.nativeControlRecovery = evidence.recoveredControl;
     }
-    if (previous?.nativeInputReconciliation && canonical(input.nativeInputBasis) === canonical(previousBasis) &&
+    if (previous?.nativeInputReconciliation && sameBasis &&
         previous.nativeInputReconciliation.turnId === input.turnId && input.nativeContextSource) {
       input.nativeInputReconciliation = {...previous.nativeInputReconciliation,
         turnId: input.turnId, model: input.nativeContextSource.model};
+    } else if (sameBasis && nextSource && sameTranscript(nextSource.transcriptPath, previousBasis?.source.transcriptPath)) {
+      // Keep exact reviewed records across ordinary turns without transferring the old turn or cursor.
+      const media = reviewedRecords(previous)?.filter(record => record.parts?.length > 1);
+      if (media?.length) input.reviewedMultipartRecords = media;
     }
     publishInput(where, input);
     return hint(event, where, input, prior, entryFile);

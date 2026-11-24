@@ -1369,7 +1369,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (userGoal || stateGoal) controls.push({...record, type: stateGoal ? event : 'user_goal_update'});
       if (record.captured) {
         if (!record.supported || (content.parts.length > 1) && !scan.coverage?.some(item =>
-            item.recordOffset === row.offset && item.recordSha256 === digest && canonical(item.parts) === canonical(content.parts))) {
+            item.recordOffset === row.offset && item.recordSha256 === digest && item.sourceRef === record.sourceRef &&
+            canonical(item.parts) === canonical(content.parts))) {
           enrichments.push(record);
         }
       } else {
