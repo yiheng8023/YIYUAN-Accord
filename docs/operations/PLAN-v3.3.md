@@ -22,6 +22,10 @@ r192 复用原流式读取验证已保存的前缀，再按原生记录顺序核
 
 冻结树的 61 份 Markdown 共核对 966 处本地引用，其中 665 处带有 Markdown 锚点，13 处共享 Skill 源文引用在渲染后的插件目录中解析。双语首页的 Antigravity 行指向 CLI 更新前后的工作区记录，并单列实际安装说明审阅。工作区发现的五个 Skill 及两份审阅稿各有独立原件。[宿主版本与工作区记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options) · [审阅稿和维护者采纳](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
 
+<a id="r192-review-context"></a>
+
+主26为产品与规格、实现与标准分别派发了一份独立简报，两次原生参数均为 `fork_turns=none`。两名评审者首次答复前各收到两条较早的交接工具消息。逐条比对，两条内容分别与父聊天第 14、319 行完全相同。核验保留了派发选择和实际带入的历史内容，评审者仅负责各自的审阅原件，主26继续独写主仓。此项观察限定于这两个桌面子聊天。维护机原件为 `C:/t/a3320r192-root/delegation-context.json`。
+
 <a id="r191-work"></a>
 
 ### 长聊天中继续核实较早轮次的输入
