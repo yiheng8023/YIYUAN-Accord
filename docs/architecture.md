@@ -57,11 +57,24 @@ trust, privacy and actual entry conditions. ChatGPT desktop Codex, local Work,
 Codex CLI and the selected VS Code extension path reuse applicable common
 mechanisms. General upstream IDE plugin restrictions and version-bound native IDE
 observations must be reconciled by build and function; neither erases the other.
-Cloud-orchestrated Work lacks the package's local command Hook route. Entry
-conditions do not change the portable duties or past evidence.
+The package's command Hooks and MCP Hooks use local orchestration. Eligible
+cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
+Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
-The portable outcome and authority contracts do not require Codex events or
-protocols. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter.
+The portable outcome and authority contracts require evidence of the user input,
+execution identity, effects and their final state where the task depends on
+them. A host adapter can supply this evidence through supported trusted Hooks or
+through an authorized controller that owns the relevant operations and observes
+their native events. For example, an App Server client can submit and steer
+turns, observe tool results and read the final status after an interruption.
+Coverage and cleanup follow the operations and resources the controller owns.
+[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+Explicit Skill and MCP calls can support bounded work using the sources they
+can observe. Claims about recovery, ownership transfer and closure require
+evidence of the corresponding state transitions. When a necessary observation
+is unavailable, the graph and task state retain that gap and affected operations
+wait for it. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter.
 The checkout's `runtime/task-checkpoint.cjs` forwards CLI, Hook and library calls to
 the package implementation. The maintainer verifier checks the source digest in
 the checkout facade. Guidance identifies the helper the caller actually invoked.

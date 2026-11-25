@@ -60,11 +60,19 @@ A05 复核独立重算了两端交权和主27首项实际维护。源端发起�
 
 11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。当天本机包版本为 `26.1120.5083.0`。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
 
-OpenAI 的 Tibo 已宣布，自北京时 11 月 25 日起向少量 Pro 用户灰度合并体验，后续根据反馈扩大。合并后的本机执行入口、路由方式、插件加载及当前账号可达时间仍待验证。官方现行兼容范围按实际编排和执行判定。两者均在本机时，支持已有本机 Hook。云端编排即使连接本机执行工具，也无法运行插件命令 Hook。符合条件的组织可以单独配置全局 MCP Hook，托管 Work 可以使用适用的远程 MCP。 [灰度公告](https://x.com/thsottiaux/status/2125284868414394550) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
+OpenAI 的 Tibo 已宣布，自北京时 11 月 25 日起向少量 Pro 用户灰度合并体验，后续根据反馈扩大。合并后的本机执行入口、路由方式、插件加载及当前账号可达时间仍待验证。官方现行兼容范围按实际编排和执行判定。两者均在本机时，支持已有本机 Hook。Accord 插件附带的命令 Hook 和 MCP Hook 都要求本地编排，即使工具能在连接设备上执行。符合条件的组织可以单独配置全局 MCP Hook，托管 Work 可以使用适用的远程 MCP。 [灰度公告](https://x.com/thsottiaux/status/2125284868414394550) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
 
 沿用现有入口定义和本机插件，按每个实际任务核对界面版本、编排位置、执行主机和业务目录、插件版本、Hook 信任及回执、`accord-state` 实际应答、结果与后态。项目标签及打开本机文件只提供环境线索。宿主确实提供合并版纯本机路径时，用一次有实际交付的任务核对复用。云端形态的可用能力按公开接口和实际加载核验，存量本机任务按原身份和状态保全。证据用于入图并复用同一执行机制。用户原生观察与官方来源在 `C:/t/a3320r195-unified-work-01/verified-sources.json`，SHA-256 为 `2d84da495ddea16aecf48a8cf7d4712b841251ac747500d7dcdb8afe82e633ab`。
 
 入口适用性案复核了 48 份历史原件、433 个片段及 59 项已有判断。本轮用主27实际修订 50 的原生回读和所属 Windows 核验进程的退出终态补齐其余两项。两位评审者独立核实四轴及已选入口的证据边界。主27以第 62 条原生输入和修订 50 完成正式初核与复核。精确 r195 `cb480308` 的三案合并为 **3/18 案、3/17 范围、1/52 项义务、0/8 完整功能**。发版图已读回入口适用性通过，候选资格为 false。这个案例确认入口适用性，Work Local、普通 CLI 的同轮实际加载与交付仍需各自证据。报告 `C:/t/a3320r195-entry-admit-01/report.json` 的 SHA-256 为 `22d1ac10740a0317b6fefba658c2353fa060a0f58433d37d91948578c687c27f`，回读为 `96bc33e8c7ee989f8a0ee270f636c5d156a87f10b7832f31cc083ebc8bb8f1fc`，发版图回读为 `7fc23c773f58f9cbe84fbddfc5535ca010d07c9d8dab42619a8acbeba0b4147e`。
+
+### Hook 与云端链路
+
+冻结 r195 的八项注册包括六项命令 Hook 和两项 MCP Hook。命令 Hook 提供启动与子任务指导、用户输入收据、压缩与恢复提示、中断失效标记和结束时的收据核对。两项 MCP Hook 分别在 Bash 调用后、Bash 或 MCP 调用前检查故障线索。受控 SDK 回合中，仅禁用 `SessionEnd` 的一组在结束时保留一条未绑定输入收据，启用组清理了对应收据。原件仍按该回合归属。目录可见、信任、事件送达、实际动作和后态各有自己的证据。 [Hook 注册](../../plugins/yiyuan-accord-codex/hooks/hooks.json) · [Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
+
+云端可先使用显式 Skill 或适用的远程 MCP 完成可独立核验的有限任务，例如用获准的原件做整理和只读检查。完整链路依赖可信来源的用户输入、控制事件、效果与退出回执。支持这些事件的宿主 Hook，或拥有相关运行职责并读到原生事件的 App Server 控制者，可以为相应范围取证。缺少必要的事件或后态时，图和检查点保留未决，受影响的续作、转交与收尾等候对账。个人 Work Cloud 的插件入口与组织管理员的全局 MCP Hook 各按官方支持范围评估。 [运行职责](../architecture.md) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
+
+Work 界面纠偏的原生输入、效应前修订 50、两次文档改动及落盘已逐一核回，本轮也校准了 r194 旧段的时间边界。前绑及原行索引 `C:/t/a3320r195-a04-work-origins-01/pre-effect-native-readback.json` 的 SHA-256 为 `a374823dd7c045542c8b19442c860fd1c82b02435c483ee190e08354f12a1c06`。冻结 `cb480308` 的 A04 守卫要求来源版本为候选祖先，实际文档前态、修正和采用提交均在该冻结之后。本轮保留真实纠偏，待合适候选核完闭包、资源后态与独立审阅后再判定准入。现有三案正式结果沿原报告。
 
 <a id="r194-work"></a>
 
@@ -130,7 +138,7 @@ A05 剩余三项的旧材料已用 r194 冻结守卫重新复算。主动察觉�
 
 ### Work-local 实机可见性、接续与生命周期
 
-现机统一 ChatGPT 桌面应用为 `26.1120.5083.0`，实际安装包有 Work Local 的本地角色及权限分支。官方路径为同一应用的 ChatGPT → Work → Local。会话接口将 9 月 27 日已由原始记录证实的 Work 会话和当前 Codex 会话均归为 `codex`，都没有执行模式字段。冻结后项目索引的 11 条相关记录也只有通用标签。现有观察支持本机入口与执行机制的存在，当期账号入口可用性和 r194 在真实 Work-local 业务中的效果仍待核实。需使用桌面选中的真实任务，把模式、业务目录、Hook 回执、必要 MCP 作用、结果和后态归到同一原生会话。安装及现行来源回读 `C:/t/a3320r194-main27/work-live-capability-01/readback.json` 的 SHA-256 为 `4016a5cb157de8334879a07fc63be754466dfbac42536049ceec263c3de796ec`。 [OpenAI 桌面入口与权限](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+r194 阶段读取的统一 ChatGPT 桌面应用为 `26.1120.5083.0`，实际安装包有 Work Local 的本地角色及权限分支。官方文档给出的路径适用于界面提供 Local 选择的账号。当时的会话接口将 9 月 27 日已由原始记录证实的 Work 会话和 Codex 会话均归为 `codex`，都没有执行模式字段。冻结后项目索引的 11 条相关记录也只有通用标签。这些观察支持当时的入口机制。账号入口可达性见上方 r195 的合并适配，实际效果须在同一原生会话中核对模式、业务目录、Hook、MCP、结果和后态。r194 安装及来源回读 `C:/t/a3320r194-main27/work-live-capability-01/readback.json` 的 SHA-256 为 `4016a5cb157de8334879a07fc63be754466dfbac42536049ceec263c3de796ec`。 [OpenAI 桌面入口与权限](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
 
 真实 Work 任务「确认r194卡点」已完成，索引将该会话归入同名 ChatGPT 项目。本机仓库项目有独立的项目标识与路径。该任务对 `38ff136a` 中本文件第 79、83、91、95 行的引用均与原文相符，答复明确记录本轮未收到 Accord Hook 回执。会话的工作目录为空，现有回读缺执行模式及 MCP 调用回执，按原题和会话标识查询本机 Codex 记录也无匹配。本次任务未观察到 Accord Hook 或状态 MCP 的生效，Work-local 模式及本机仓库挂载仍待从有明确本地执行身份的任务核验。同名文件夹标签曾被当作本机路径依据，现按实际项目标识归属。回读 `C:/t/a3320r194-main27/work-actual-01/readback.json` 的 SHA-256 为 `efde9c5c1b75c06107345415fe3284b19d640a6cce2ec02b193098623169e28a`。
 
