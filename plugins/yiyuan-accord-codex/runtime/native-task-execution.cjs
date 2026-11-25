@@ -133,6 +133,7 @@ async function launcherVersion(launch, cwd, signal) {
   return output.trim();
 }
 const string = {type: 'string', minLength: 1, maxLength: 4096};
+const semanticOffset = {type: 'integer', minimum: 0, maximum: 4095};
 const skillQuery = {anyOf: [{...string, maxLength: 160},
   {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
   description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
@@ -160,7 +161,7 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
-    skillQuery,
+    skillQuery, semanticOffset,
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
@@ -183,11 +184,14 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
   }, required: ['action', 'cwd']},
 });
 
+const catalogSkillRequest = skillRequestSchema('expectedSha256', 'expectedPolicySha256');
+catalogSkillRequest.properties.useInCurrentTask = {type: 'boolean',
+  description: 'Return the verified source in this response for application in the current task. Requires the same enabled source, pinned policy and invocation review as the native Skill item.'};
 const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
-  description: 'Supply cwd and exactly one of skillQuery or skillRequest. Use skillQuery to find enabled Skills. Use skillRequest with both reviewed hashes to prepare a typed Skill item for an authorized native turn. The destination host controls loading.',
+  description: 'Supply cwd and exactly one of skillQuery or skillRequest. Discover enabled Skills by task. Compare candidate descriptions by meaning after a word-search miss or with semanticOffset to browse. Use a reviewed skillRequest to apply the source in this task or prepare a native item for an authorized turn.',
   annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-  inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'], minProperties: 2, maxProperties: 2,
-    properties: {cwd: string, skillQuery, skillRequest: skillRequestSchema('expectedSha256', 'expectedPolicySha256')}},
+  inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'], minProperties: 2, maxProperties: 3,
+    properties: {cwd: string, skillQuery, semanticOffset, skillRequest: catalogSkillRequest}},
 });
 
 function createNativeTaskExecution(options) {
@@ -620,7 +624,7 @@ function createNativeTaskExecution(options) {
   }
   function validate(args) {
     const common = ['action', 'cwd'], fields = {
-      inventory: ['skillQuery'], 'prepare-skill': ['skillRequest'],
+      inventory: ['skillQuery', 'semanticOffset'], 'prepare-skill': ['skillRequest'],
       prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'],
       inspect: ['operationId'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
       commit: ['operationId'], release: ['operationId'],
@@ -751,15 +755,18 @@ function createNativeTaskExecution(options) {
     return {isError: true, value: {schema: root ? 'yiyuan-accord-capability-inventory/v1' : 'yiyuan-accord-task-execution/v1', state: 'unavailable',
       reason: root ? 'native-workspace-unavailable' : 'shared-session-scope-requires-reconciliation',
       inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
-        args: ['inventory', '--cwd', root ? '.' : args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase])]},
+        args: ['inventory', '--cwd', root ? '.' : args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase]),
+          ...(Object.hasOwn(args, 'semanticOffset') ? ['--semantic-offset', String(args.semanticOffset)] : [])]},
       claimLimit: 'Use Node in the current task executor and its authorized workspace. If unavailable, keep inventory unknown.'}};
   }
-  async function queryCapabilities(args, prepareSkill = false) {
+  async function queryCapabilities(args, prepareSkill = false, useInCurrentTask = false) {
     if (capabilitiesPending.size >= 2) fail('capability-query-busy');
     // Keep the helper's measured default query/cleanup windows. A host's
     // tool timeout is configured separately; never shorten healthy cleanup.
     const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
     if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
+    if (Object.hasOwn(args, 'semanticOffset')) query.semanticOffset = args.semanticOffset;
+    if (useInCurrentTask) query.useInCurrentTask = true;
     const pending = prepareSkill ? capability.prepare(args.skillRequest, query) : capability.inventory(query);
     capabilitiesPending.add(pending);
     try { return await pending; } finally { capabilitiesPending.delete(pending); }
@@ -769,13 +776,16 @@ function createNativeTaskExecution(options) {
       if (closing) fail('execution-transport-closing');
       const args = params.arguments;
       if (!args || typeof args !== 'object' || Array.isArray(args) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
-          Object.keys(args).length !== 2 || (!Object.hasOwn(args, 'skillQuery') && !Object.hasOwn(args, 'skillRequest'))) {
+          Object.hasOwn(args, 'skillQuery') === Object.hasOwn(args, 'skillRequest') ||
+          Object.keys(args).some(k => !['cwd', 'skillQuery', 'skillRequest', 'semanticOffset'].includes(k)) ||
+          (Object.hasOwn(args, 'semanticOffset') && !Object.hasOwn(args, 'skillQuery'))) {
         fail('explicit-workspace-and-skill-query-required');
       }
       if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(args.cwd)) fail('local-workspace-required');
       const source = sourceOf(params);
       const preparing = Object.hasOwn(args, 'skillRequest');
       if (!preparing) {
+        if (Object.hasOwn(args, 'semanticOffset')) capabilities.semanticOffset(args.semanticOffset);
         const fallback = inventoryFallback(args, source, capabilities.queryPhrases(args.skillQuery), !nativeWorkspace);
         if (fallback) return fallback;
       }
@@ -788,13 +798,19 @@ function createNativeTaskExecution(options) {
       if (!selection || !Object.hasOwn(selection, 'expectedSha256') || !Object.hasOwn(selection, 'expectedPolicySha256')) {
         fail('reviewed-skill-hashes-required');
       }
-      const prepared = await queryCapabilities(args, true);
+      const useInCurrentTask = Object.hasOwn(args.skillRequest, 'useInCurrentTask') ? args.skillRequest.useInCurrentTask : false;
+      if (typeof useInCurrentTask !== 'boolean') fail('invalid-task-execution-request');
+      const prepared = await queryCapabilities(args, true, useInCurrentTask);
       const {origin, source: reviewed, nativeInput, status, process: processState} = prepared;
+      if (useInCurrentTask && typeof prepared.reviewedSource?.text !== 'string') fail('reviewed-skill-source-unavailable');
       return {isError: false, value: capabilities.boundResult({
         schema: 'yiyuan-accord-reviewed-skill-item/v1', status, skillItem: nativeInput[1],
         firstSelection: origin.firstSelection, originalMentionsSkill: origin.originalMentionsSkill,
         sha256: reviewed.sha256, policySha256: reviewed.policySha256, process: processState,
-        nextStep: 'Check the target still enables this exact Skill and permits its effects. Send the item with the authorized task on its next native input. Verify the original in the receiving turn and its use in the work.',
+        ...(useInCurrentTask ? {reviewedSource: prepared.reviewedSource} : {}),
+        nextStep: useInCurrentTask ?
+          'Apply the reviewed original to the current authorized task and verify its practical result.' :
+          'Check that the destination enables this exact Skill. At the start of its next supported turn, attach the Skill item alongside the original business request. Verify source delivery and its use in the result.',
       })};
     } catch (error) {
       return {isError: true, value: {schema: 'yiyuan-accord-capability-inventory/v1', state: 'unavailable',
@@ -814,6 +830,10 @@ function createNativeTaskExecution(options) {
         catch (_) { fail('invalid-task-execution-request'); }
       }
       if (args.action === 'inventory') {
+        if (Object.hasOwn(args, 'semanticOffset')) {
+          if (!phrases.length) fail('invalid-task-execution-request');
+          capabilities.semanticOffset(args.semanticOffset);
+        }
         const fallback = inventoryFallback(args, source, phrases);
         if (fallback) return fallback;
       }

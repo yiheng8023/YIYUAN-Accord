@@ -32,8 +32,10 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   descriptive text, including its display name and short descriptions.
   Exact names lead the preview. The remaining places are shared across the
   supplied phrases in native order. Use `totalMatches` to refine broad queries.
-  If there are no matches but `enabledSkillCount` is positive, use one bounded
-  lookup with other relevant words when the result could change the work.
+  A word-search miss can return `semanticCandidates` descriptions. Use
+  `semanticOffset: 0` to browse when the matches have no fit. Let the host
+  compare descriptions with the original task across languages. Request more
+  with `semanticOffset: nextOffset` or query a selected exact name for its path.
   A zero enabled count with no load errors means this native list has no enabled
   entries in the returned snapshot. A positive `loadErrorCount` leaves coverage
   incomplete. A fresh host can report its local list before installed plugin
@@ -59,6 +61,18 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   full source in the model request and its effect on the work. A tool receipt
   can contain more text than the model receives. If the source, enabled state
   or delegation is uncertain, use an available permitted method.
+
+- To apply the reviewed original in the current task, set
+  `skillRequest.useInCurrentTask` on `search_skill_catalog`. The same workspace,
+  enabled-source, pinned-hash and invocation-policy checks apply. Use the returned
+  `reviewedSource` in the current task, then verify its effect on the work. A long
+  source can be read through the existing permitted exact-source route. Use the
+  typed `skillItem` for a separate native turn that needs a Skill input.
+
+- Start a receiving turn with both the original task text and its typed Skill
+  items. Use a host interface that can carry both. During adapter validation,
+  verify the original request and Skill body in the receiving turn's first
+  model request, then verify how the delivered work used the method.
 
 - For a necessary, already authorized dispatch, `coordinate_task_execution`
   action `prepare-skill` takes `skillRequest` containing `originalRequest`,

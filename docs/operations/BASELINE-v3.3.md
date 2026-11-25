@@ -4,9 +4,9 @@
 
 当前公开基线为[3.3.19](PLAN-v3.3.md#release-3.3.19)。既有 F01–F08 和质量底线继续适用，历史发行和对照保留各自的版本、条件和结果。
 
-F02、F06、F08 适用于只有宿主和 Accord 的初装环境。第三方 Skill 和 CC Switch 均为可选项。宿主能力足以完成时直接使用。若需要一种新能力或比较能影响交付，可以在已有授权内查宿主市场和公开来源。安装、启用或连接按具体效果取得或复用用户授权。原生能力接替时，先在同一需求上核实结果，再沿原管理入口冻结或退出冗余能力，保留共享资产的归属和恢复途径。
+F02、F06、F08 适用于只有宿主和 Accord 的初装环境。第三方 Skill 和 CC Switch 均为可选项。初装沿可用宿主能力完成任务。开发维护中有已启用且适合当前工序的工作流时，先复用其方法，再用宿主工具完成所需动作。若新的能力或比较能影响交付，可以在已有授权内查宿主市场和公开来源。安装、启用或连接按具体效果取得或复用用户授权。原生能力接替时，先在同一需求上核实结果，再沿原管理入口冻结或退出冗余能力，保留共享资产的归属和恢复途径。
 
-用户用自己的话提出目标。对允许模型选用的方法，助手按需采用。对默认显式工作流，协调者核实际委托、来源和本次效果，走宿主支持的显式入口。Matt 将 `retro`、`implement` 列为用户发起的工作流，`diagnosing-bugs`、`tdd` 和 `code-review` 列为模型可选的方法。Codex 的显式输入可以同时保留原用户需求、受托选择者和 Skill 身份。有效的委托可复用；来源明确要求本人实施的动作仍交由本人决定。用户无需记名、复习命令或掌握调用时机。[Codex 调用规则](https://learn.chatgpt.com/docs/build-skills#optional-metadata) · [Matt 的分类与调用说明](https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/README.md#reference)
+用户用自己的语言提出目标，宿主按任务语义发现并采用适合的已启用 Skill。词面检索遗漏时，按来源描述继续选用。对于默认显式工作流，协调者在已有委托内核实际来源和本次效果，在当前任务应用经复核的原文，或在需要派发时经宿主支持的入口加载 Skill。原始需求、受托选择者、实际装载与成果均可核对。来源明确要求本人实施的动作交由本人决定。 [Codex 调用规则](https://learn.chatgpt.com/docs/build-skills#optional-metadata) · [Matt 的分类与调用说明](https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/README.md#reference)
 
 四条首用安装命令均指向已核验的 3.3.19 公开标签。ChatGPT/Codex 的桌面和 CLI 指引由各自入口承担。Claude Code 的开发候选、实机观察和当前范围见[当前工作](PLAN-v3.3.md#current-work)。
 

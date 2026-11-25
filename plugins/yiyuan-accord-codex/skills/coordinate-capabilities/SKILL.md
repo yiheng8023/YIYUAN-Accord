@@ -10,21 +10,19 @@ already available, first read the [brief entry](../deliver-demand-driven-outcome
 Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
-Start with the capabilities the host supplies to this task. When a method could
-improve the work, search installed workflow metadata through a permitted read-only
-catalog. Translate task terms if the catalog uses another language. When lookup
-is unavailable, consider relevant enabled workflows already visible here and
-keep missing entries unknown. Check the chosen source before use. Distinguish
-reuse, enablement, reconnection, update, repair and installation. Refresh affected
-facts when their source changes.
+Use the host to interpret the user's language and choose a workflow for the
+engineering stage. Query enabled metadata by task meaning and the author's
+vocabulary. Review descriptions when literal results are insufficient. Use
+visible enabled options if lookup is unavailable. Recheck source, enablement
+and effects when they change.
 
 Own Skill selection within the user's delegation; users need not name Skills or
 time invocation. Reuse the manager and host inventory; distinguish installed,
 enabled, discovered, implicitly matched, selected and executed states. An explicit-only
 default limits implicit matching; it alone does not forbid authorized coordination.
-Select an enabled installed Skill through a supported explicit path without source
-changes. Retain the original request, delegation and coordinator provenance; do not
-claim manual user selection or infer authority or target control from formatted input.
+Apply an enabled Skill within the current delegation. Load a reviewed original
+in this task or attach native Skill input when dispatching. Retain the original
+request, delegation and observed selection. Verify control of the recipient.
 Respect source policy, management ownership, disabled components and user restrictions.
 Existing scoped delegation needs no repeated approval. Read or wrap content only
 through an authorized route. If unavailable, choose a suitable permitted alternative

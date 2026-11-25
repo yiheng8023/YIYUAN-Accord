@@ -624,10 +624,12 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
                                                  'idempotentHint': True, 'openWorldHint': False})
         shared = tools[3]['inputSchema']['properties']
-        props = {key: deepcopy(shared[key]) for key in ('cwd', 'skillQuery', 'skillRequest')}
+        props = {key: deepcopy(shared[key]) for key in ('cwd', 'skillQuery', 'semanticOffset', 'skillRequest')}
         props['skillRequest']['properties']['selection']['required'].extend(['expectedSha256', 'expectedPolicySha256'])
+        props['skillRequest']['properties']['useInCurrentTask'] = {'type': 'boolean',
+            'description': 'Return the verified source in this response for application in the current task. Requires the same enabled source, pinned policy and invocation review as the native Skill item.'}
         self.assertEqual(catalog['inputSchema'], {
-            'type': 'object', 'required': ['cwd'], 'additionalProperties': False, 'minProperties': 2, 'maxProperties': 2,
+            'type': 'object', 'required': ['cwd'], 'additionalProperties': False, 'minProperties': 2, 'maxProperties': 3,
             'properties': props,
         })
         manage_tool = tools[2]

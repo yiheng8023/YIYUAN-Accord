@@ -170,12 +170,14 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
             .replace('LATE_MS', str(late_ms)).replace('LATE', json.dumps(late_skills)), encoding='utf-8')
         return fixture
 
-    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, cleanup_ms=5000, query=None):
+    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, cleanup_ms=5000, query=None, semantic_offset=None):
         command = [shutil.which('node'), str(MODULE), op, '--cwd', str(self.root),
                    '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', str(cleanup_ms)]
         if query is not None:
             for phrase in query if isinstance(query, list) else [query]:
                 command.extend(['--skill-query', phrase])
+        if semantic_offset is not None:
+            command.extend(['--semantic-offset', str(semantic_offset)])
         result = owned_run(command, input='' if request is None else json.dumps(request),
                                 text=True, encoding='utf-8', timeout=25)
         self.assertNotIn('secret-', result.stdout)
@@ -302,6 +304,45 @@ catch (error) { console.log(error.code); }"""
                 self.assertEqual((result['enabledSkillCount'], result['loadErrorCount']),
                                  (int(enabled), int(load_error)))
                 self.assertIn(advice, result['nextStep'])
+
+    def test_semantic_candidates_expose_enabled_descriptions_on_cross_language_miss(self):
+        description = 'Ask which skill or flow fits your situation. A router over the skills in this repo.'
+        candidate = {'name': 'ask-matt', 'scope': 'user', 'enabled': True,
+                     'path': str(self.root / 'ask-matt' / 'SKILL.md'), 'description': description}
+        fixture = self.fixture(extra_skills=[candidate, {**candidate, 'name': 'disabled', 'enabled': False}])
+        code, value = self.call('inventory', fixture=fixture, query='任务该用哪种工作流')
+        self.assertEqual((code, value['skills'], value['totalMatches']), (0, [], 0))
+        items = value['semanticCandidates']['items']
+        self.assertEqual(next(row['description'] for row in items if row['name'] == 'ask-matt'), description)
+        self.assertNotIn('disabled', [row['name'] for row in items])
+        self.assertIsNone(value['semanticCandidates']['nextOffset'])
+        code, exact = self.call('inventory', fixture=fixture, query='ask-matt')
+        self.assertEqual((code, exact['totalMatches'], exact['skills'][0]['name']), (0, 1, 'ask-matt'))
+        self.assertNotIn('semanticCandidates', exact)
+        code, browse = self.call('inventory', fixture=fixture, query='sample', semantic_offset=0)
+        self.assertEqual((code, [row['name'] for row in browse['skills']]), (0, ['sample']))
+        self.assertIn('ask-matt', [row['name'] for row in browse['semanticCandidates']['items']])
+
+    def test_semantic_page_continues_through_large_catalog_and_bounds_descriptions(self):
+        rows = [{'name': f'workflow-{index:02}', 'scope': 'system', 'enabled': True,
+                 'path': str(self.root / f'workflow-{index}' / 'SKILL.md'), 'description': 'x' * 500}
+                for index in reversed(range(30))]
+        fixture = self.fixture(extra_skills=rows, load_error=False)
+        code, first = self.call('inventory', fixture=fixture, query='任务拆分')
+        self.assertEqual(code, 0, first)
+        page = first['semanticCandidates']
+        self.assertEqual((len(page['items']), page['totalCandidates'], page['nextOffset']), (24, 31, 24))
+        self.assertEqual(page['items'][0]['name'], 'sample')
+        code, last = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=page['nextOffset'])
+        self.assertEqual(code, 0, last)
+        rest = last['semanticCandidates']
+        self.assertIsNone(rest['nextOffset'])
+        items = page['items'] + rest['items']
+        self.assertEqual(len({row['name'] for row in items}), 31)
+        self.assertTrue(all(len(row['description']) <= 192 for row in items))
+        code, invalid = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=-1)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(invalid['error']['code'], 'INVALID_INPUT')
 
     def installed_skill(self):
         return {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
@@ -926,6 +967,30 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(search(args)['structuredContent']['reason'], 'SOURCE_CHANGED')
         del selection['expectedPolicySha256']
         self.assertEqual(search(args)['structuredContent']['reason'], 'reviewed-skill-hashes-required')
+
+    def test_default_explicit_skill_can_supply_verified_instructions_to_the_current_task(self):
+        fixture, request = self.execution_skill()
+        request['originalRequest'] = '继续核对发布候选的实际变更。'
+        request['useInCurrentTask'] = True
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        self.catalog_workspace(send, responses)
+        search = partial(self.search_catalog, send, responses)
+        args = {'cwd': str(self.work), 'skillRequest': request}
+
+        reply = search(args)
+        self.assertFalse(reply['isError'], reply)
+        value = reply['structuredContent']
+        path = request['selection']['path']
+        self.assertEqual(value['reviewedSource'], {'path': path, 'text': Path(path).read_bytes().decode('utf-8')})
+        self.assertEqual(value['skillItem'], {'type': 'skill', 'name': 'sample', 'path': path})
+        self.assertFalse(value['originalMentionsSkill'])
+        self.assertFalse(self.state.exists())
+
+        request['selection']['invocationReview']['disposition'] = 'personal-action-required'
+        unavailable = search(args)
+        self.assertTrue(unavailable['isError'], unavailable)
+        self.assertEqual(unavailable['structuredContent']['reason'], 'SKILL_INVOCATION_RESTRICTED')
+        self.assertNotIn('reviewedSource', unavailable['structuredContent'])
 
     def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
         fixture, _ = self.execution_skill()
