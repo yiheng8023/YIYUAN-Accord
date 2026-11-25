@@ -324,21 +324,24 @@ catch (error) { console.log(error.code); }"""
         self.assertIn('ask-matt', [row['name'] for row in browse['semanticCandidates']['items']])
 
     def test_semantic_page_continues_through_large_catalog_and_bounds_descriptions(self):
-        rows = [{'name': f'workflow-{index:02}', 'scope': 'system', 'enabled': True,
+        rows = [{'name': f'catalog:workflow-{index:02}', 'scope': 'user', 'enabled': True,
                  'path': str(self.root / f'workflow-{index}' / 'SKILL.md'), 'description': 'x' * 500}
                 for index in reversed(range(30))]
+        rows.append({'name': 'base-workflow', 'scope': 'system', 'enabled': True,
+                     'path': str(self.root / 'base-workflow' / 'SKILL.md'), 'description': 'Base workflow'})
         fixture = self.fixture(extra_skills=rows, load_error=False)
         code, first = self.call('inventory', fixture=fixture, query='任务拆分')
         self.assertEqual(code, 0, first)
         page = first['semanticCandidates']
-        self.assertEqual((len(page['items']), page['totalCandidates'], page['nextOffset']), (24, 31, 24))
+        self.assertEqual((len(page['items']), page['totalCandidates'], page['nextOffset']), (24, 32, 24))
         self.assertEqual(page['items'][0]['name'], 'sample')
         code, last = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=page['nextOffset'])
         self.assertEqual(code, 0, last)
         rest = last['semanticCandidates']
         self.assertIsNone(rest['nextOffset'])
         items = page['items'] + rest['items']
-        self.assertEqual(len({row['name'] for row in items}), 31)
+        self.assertEqual(len({row['name'] for row in items}), 32)
+        self.assertEqual(items[-1]['name'], 'base-workflow')
         self.assertTrue(all(len(row['description']) <= 192 for row in items))
         code, invalid = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=-1)
         self.assertNotEqual(code, 0)

@@ -367,7 +367,10 @@ the existing inventory can search the native names and descriptive text with
 `skillQuery`. On desktop the installed helper can use the bundled Codex executable when PATH has no CLI. The root MCP forwards the host-supplied path. An entry that prohibits approval may decline the mixed read/write coordination tool before the plugin sees the request. Use an available native inventory or the installed metadata helper only within the current executor’s permissions.
 A single native inventory supports up to three alternative phrases and returns
 up to eight enabled word matches. A miss also returns up to 24 enabled
-descriptions for the host model to compare by meaning. If the word matches do
+descriptions for the host model to compare by meaning. The browsing order
+brings standalone workflows from the user scope forward, including when a
+plugin's qualified workflows share that scope. The model still compares
+the descriptions for the current task. If the word matches do
 not fit the work, set `semanticOffset: 0` and use its `nextOffset` to continue
 browsing as needed.
 
@@ -973,6 +976,14 @@ two endpoints remain in the view. Query results can include isolated nodes.
   the mapped host interfaces and their source references. The design review
   records its proposed probe. Task-time availability and candidate acceptance
   need observations from their respective owners.
+  To review a changed file, pass its exact repository-relative path to
+  `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
+  or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
+  at the requested Git revision. Cases name their oracle files and any
+  explicitly declared package files. Obligations name their criterion file
+  and document anchor. Case duties and obligations in the same declared
+  scope supply further review context. An absent file mapping leaves its
+  behavioral impact unknown.
   The command reads committed definitions and package bytes. Omit the focus
   to see all nodes. Repeat `--label DIMENSION=VALUE` to match all the given
   labels on each selected node. To add an acceptance observation, provide

@@ -970,6 +970,12 @@ def _release_relations(contract, admission, readback):
         edges.append({"from": source, "type": relation, "to": target, "sourceRefs": refs,
                       "properties": properties or {}})
 
+    def file_ref(filename, pointer):
+        file_id = f"file:{filename}"
+        if file_id not in nodes:
+            node("file", filename, {}, pointer, {"path": filename, "state": "declared"})
+        return file_id
+
     def report_ref(pointer):
         return {"source": "report", "pointer": "/evidenceAdmission/" + pointer}
 
@@ -1033,6 +1039,11 @@ def _release_relations(contract, admission, readback):
                 refs.append(report_ref(f"{section}/{key}"))
         case_id = node("case", key, case, pointer, props, *refs)
         edge(case_id, "case-in-scope", f"scope:{case['scope']}", pointer + "/scope")
+        for field, relation in (("oracleFiles", "uses-oracle-file"),
+                                ("packageFiles", "declares-package-file")):
+            for offset, filename in enumerate(case.get(field, [])):
+                ref = f"{pointer}/{field}/{offset}"
+                edge(case_id, relation, file_ref(filename, ref), ref)
         if duties:
             for offset, duty_id in enumerate(case.get("duties", [])):
                 edge(case_id, "case-tests-duty", f"duty:{duty_id}", f"{pointer}/duties/{offset}")
@@ -1077,6 +1088,11 @@ def _release_relations(contract, admission, readback):
             if item_id in missing:
                 properties["reason"] = reasons[item_id]
             obligation = node("obligation", item_id, {"claims": [item["claim"]]}, item_ref, properties, *refs)
+            if "source" in item:
+                criterion = item["source"]
+                criterion_file = file_ref(criterion["path"], item_ref + "/source/path")
+                edge(obligation, "has-criterion-in-file", criterion_file, item_ref + "/source",
+                     {"anchor": criterion["anchor"]})
             edge(requirement, "has-obligation", obligation, item_ref)
             edge(obligation, "obligation-in-scope", f"scope:{item['scope']}", item_ref + "/scope")
         for dependency in verdict.get("blockedBy", []):
@@ -1149,9 +1165,30 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                     selected.add(rel["to"])
                 if focal == rel["to"]:
                     selected.add(rel["from"])
-            scope_ids = {key for key in selected if nodes[key]["kind"] == "scope"}
-            selected.update(rel["from"] for rel in edges
-                            if rel["type"] == "case-in-scope" and rel["to"] in scope_ids)
+            if nodes[focal]["kind"] == "file":
+                # A file identifies review candidates. The case contract owns the
+                # duty and scope links, and only the criterion owns its anchor.
+                case_ids = {key for key in selected if nodes[key]["kind"] == "case"}
+                selected.update(rel["to"] for rel in edges if rel["from"] in case_ids
+                                and rel["type"] in {"case-tests-duty", "case-in-scope"})
+                scopes = {rel["to"] for rel in edges if rel["from"] in case_ids
+                          and rel["type"] == "case-in-scope"}
+                selected.update(rel["from"] for rel in edges if rel["to"] in scopes
+                                and rel["type"] == "obligation-in-scope")
+                filename = nodes[focal]["key"]
+                locator = f"{subject['revision']}:{filename}"
+                entry = _git(root, "ls-tree", "-z", subject["revision"], "--", filename)
+                metadata, _, entry_path = entry.partition(b"\t")
+                if (entry_path != filename.encode() + b"\0"
+                        or metadata.split()[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"])):
+                    raise ValueError("focused file must be a regular Git blob at the selected revision")
+                raw = _git(root, "cat-file", "blob", locator)
+                sources["focusedFile"] = {"locator": locator, "sha256": sha256(raw).hexdigest()}
+                nodes[focal]["sourceRefs"].append({"source": "focusedFile", "pointer": ""})
+            else:
+                scope_ids = {key for key in selected if nodes[key]["kind"] == "scope"}
+                selected.update(rel["from"] for rel in edges
+                                if rel["type"] == "case-in-scope" and rel["to"] in scope_ids)
         selected = {key for key in selected if all(
             value in nodes[key]["labels"].get(dimension, ()) for dimension, value in selections)}
         if run is not None:

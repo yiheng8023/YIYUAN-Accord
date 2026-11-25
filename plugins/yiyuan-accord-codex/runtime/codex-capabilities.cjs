@@ -206,8 +206,10 @@ function semanticPage(skills, offset) {
       .find(value => text(value, 4096));
     if (description) described.push({row, description});
   }
-  // User-installed workflows remain discoverable in hosts with large bundled catalogs.
-  described.sort((a, b) => Number(b.row.scope === 'user') - Number(a.row.scope === 'user') ||
+  // Native scope can be "user" for a whole plugin catalog. Keep its many
+  // qualified entries from filling the first page before standalone workflows.
+  const priority = row => row.scope === 'user' ? Number(QUALIFIED_SKILL.test(row.name)) : 2;
+  described.sort((a, b) => priority(a.row) - priority(b.row) ||
     a.row.name.localeCompare(b.row.name) || a.row.path.localeCompare(b.row.path));
   const items = described.slice(offset, offset + 24).map(({row, description}) => ({
     name: row.name, scope: row.scope, description: Array.from(description).slice(0, 192).join(''),

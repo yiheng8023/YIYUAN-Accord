@@ -1238,6 +1238,35 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertEqual(value, nodes[edge["to"]]["key"])
         self.assertEqual(nodes["native-capability:cx-extensions"]["properties"]["state"], "declared")
 
+    def test_file_focus_separates_case_dependencies_from_document_criteria(self):
+        source = "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs"
+        view = query_release_graph(ROOT, focus=source)
+        self.assertTrue(view["valid"], view.get("error"))
+        revision = view["subject"]["revision"]
+        raw = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{source}"])
+        self.assertEqual(view["sources"]["focusedFile"], {
+            "locator": f"{revision}:{source}", "sha256": hashlib.sha256(raw).hexdigest()})
+        policy = json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"{revision}:{DEVELOPMENT_FILE}"]))["acceptance"]["admission"]
+        declared = {row["id"] for row in policy["cases"] if source in row.get("packageFiles", [])}
+        direct = [edge for edge in view["edges"] if edge["to"] == "file:" + source]
+        self.assertEqual({(edge["from"], edge["type"]) for edge in direct},
+                         {("case:" + name, "declares-package-file") for name in declared})
+        self.assertTrue(any(node["kind"] == "duty" for node in view["nodes"]))
+        self.assertTrue(any(node["kind"] == "obligation" for node in view["nodes"]))
+
+        document = "docs/operations/ACCEPTANCE-v3.3.md"
+        docs = query_release_graph(ROOT, revision=revision, focus=document)
+        self.assertTrue(docs["valid"], docs.get("error"))
+        actual = {edge["from"]: edge["properties"]["anchor"] for edge in docs["edges"]
+                  if edge["type"] == "has-criterion-in-file" and edge["to"] == "file:" + document}
+        expected = {"obligation:" + item["id"]: item["source"]["anchor"]
+                    for rule in policy["acceptanceRequirements"] for item in rule["outcomeObligations"]
+                    if item["source"]["path"] == document}
+        self.assertEqual(actual, expected)
+        self.assertEqual({edge["from"] for edge in docs["edges"] if edge["type"] == "uses-oracle-file"},
+                         {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
+
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
         from yiyuan_accord import development
 
