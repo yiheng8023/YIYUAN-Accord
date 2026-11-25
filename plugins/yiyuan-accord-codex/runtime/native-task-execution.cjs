@@ -480,7 +480,6 @@ function createNativeTaskExecution(options) {
     const memo = {};
     const currentObserved = await currentState(source, slot.cwd, args, 'recovery-entry', {memo, signal});
     checkSourceRead(args.deadlineMs, signal);
-    if (JSON.stringify(stoppedRecord(slot, target).basis) !== JSON.stringify(original.basis)) fail('stopped-record-basis-changed');
     if (!slots.has(slot.id) && slots.size >= 16) reclaimFinishedSlots();
     if (!slots.has(slot.id) && slots.size >= 16) fail('execution-operation-limit');
     const current = currentObserved.facts;
@@ -495,7 +494,7 @@ function createNativeTaskExecution(options) {
         .reduce((sum, name) => sum + readFile(path.join(slot.dir, name)).length, 0),
       recorder: openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite')})};
     const checkCaller = () => {
-      if (recovery.cancelled) fail('reconciliation-cancelled');
+      if (recovery.cancelled) fail(fresh.failure || 'reconciliation-cancelled');
       if (!sameHost(fresh.caller, source)) fail('source-host-or-turn-changed');
     };
     fresh.current = (stage, {monitor = false, signal: requestSignal} = {}) => {
@@ -516,6 +515,8 @@ function createNativeTaskExecution(options) {
     // old slot unchanged; no timer or native reader starts before the handoff.
     let registered = false;
     try {
+      const rechecked = stoppedRecord({...slot, recorder: fresh.recorder, recorderClosed: false}, target);
+      if (JSON.stringify(rechecked.basis) !== JSON.stringify(original.basis)) fail('stopped-record-basis-changed');
       if (target) {
         recovery.material = targetMaterial(fresh, currentObserved);
         recovery.materialSha256 = hash(JSON.stringify(recovery.material));
@@ -532,7 +533,8 @@ function createNativeTaskExecution(options) {
       recovery.timer = setTimeout(() => stop(fresh, target ? 'Target reconciliation expired' : 'Reconciliation review expired').catch(() => {}), args.deadlineMs - Date.now());
       if (target) fresh.running = prepareTargetReview(fresh).catch(async error => {
         retainSourceFailure(fresh, error);
-        fresh.failure ||= safeCode(error); recovery.view = original.record.state;
+        fresh.failure ||= recovery.cancelled && safeCode(error) === 'CANCELLED' ? 'reconciliation-cancelled' : safeCode(error);
+        recovery.view = original.record.state;
         if (!recovery.reader) fresh.targetRecoveryResource = {state: 'unverified',
           startupFailure: clone(error.startupFailure || null), process: error.processState || null};
         try { await closeTargetReader(fresh); } finally { fresh.recorder.close(); fresh.recorderClosed = true; }

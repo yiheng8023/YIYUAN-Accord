@@ -6545,7 +6545,7 @@ for(const mode of ['open','scope','engine','close','scope-close','nonempty','rem
   mkdirSync:p=>{mkdir++;if(created)throw boom('EEXIST');created=true;},
   rmdirSync:(p,options)=>{if(!isOwned(p)||options!==undefined)throw boom('UNSAFE_REMOVAL');if(nonempty)throw boom('ENOTEMPTY');if(mode==='remove')throw boom('EACCES');removed++;created=false;}};
  const recorder={readScope(){throw boom(mode.startsWith('scope')?'SCOPE_BUSY':'SCOPE_NOT_FOUND');},close(){closed++;if(mode==='close'||mode==='scope-close')throw boom('CLOSE_FAILED');}};
- const sandbox={module:{exports:{}},process,Buffer,console,setTimeout,clearTimeout,
+ const sandbox={module:{exports:{}},process,Buffer,console,AbortController,AbortSignal,setTimeout,clearTimeout,
  require:name=>name==='node:fs'?fakefs:name==='node:crypto'?{...require(name),randomUUID:()=>id}:
  name==='./carrier-recorder.cjs'?{openCarrierRecorder(){opened++;if(mode==='open')throw boom('DB_OPEN_FAILED');return recorder;}}:
  name==='./external-handoff.cjs'?{createExternalHandoff(){nonempty=mode==='nonempty';changed=mode==='changed';throw boom('ENGINE_FAILED');}}:realRequire(name)};
