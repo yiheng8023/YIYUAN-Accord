@@ -2,11 +2,11 @@
 
 ## 开发中（3.3.20 本地候选）
 
-此候选计划发行 ChatGPT/Codex 插件。下方 Pi 和 Claude Code 条目记录各自的开发适配。 [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
+此候选计划发行 ChatGPT/Codex 插件。依赖本地命令 Hook 的功能适用于编排和执行都在本机的 Codex 与 ChatGPT Work 任务。下方 Pi 和 Claude Code 条目记录各自的开发适配。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
 
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 
-- 冷接收可在同一目标按已核缺口继续只读补交。图显示补交的原生入站项。停止操作可在同一控制器或重连后复核长输入、已有效果和当前写者。
+- 冷接收可在同一目标按已核缺口继续只读补交。图显示补交的原生入站项。停止操作可在同一控制器或重连后复核长输入、已有效果和当前写者。补交、交权和目标文件写入已在使用固定模型响应的 Windows App Server 中贯通。 [开发原件](docs/operations/PLAN-v3.3.md#current-work)
 
 - 普通软件工程任务可按用户的语言发现并采用已启用的 Skill。语义浏览优先展示本机已启用的独立工作流，有用的工作流进入选择范围后由宿主按实际任务判断。默认显式工作流核验后可在当前任务取得原文，委托时可提交原生 Skill 项。 [当前功能与原件](docs/operations/PLAN-v3.3.md#r197-skill-adoption)
 

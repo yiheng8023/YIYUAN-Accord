@@ -18,6 +18,8 @@ r201 的 Windows 隔离生命周期核到精确 30 个包成员、原生加载�
 
 OpenAI 现行资料说明，旧 Work 任务保留创建时的模式，Enterprise 保留本地／云端选择。插件命令 Hook 用于编排与执行都在本机的路径。连接本机的 Work Cloud 仍由云端编排。此前同名项目及文件夹选取的记录按原执行证据保留，本机 Work 实例须按实际原生作用确认。 [Work 入口](https://learn.chatgpt.com/docs/get-started-with-work) · [Hook 范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
+正式版投影的实际文案审阅发现，预演将四条登记命令更新到 v3.3.20 时遗漏了相邻的版本说明。已在投影中同步处理具体版本显示、安装说明和命令，当前公开入口继续指向已发行版本。普通 CLI 起轮后超时，改用原生只读 App Server 与普通模型完成同一项审阅，原进程均已归还。旧 Work 两条已知聊天的原生索引和保留转录已核回，只能确认当时的入口及执行效果。 [文案审阅](C:/t/accord-r201-owned-check/public-copy-native/review.md) · [旧 Work 入口核对](C:/t/accord-r201-spec/work-old-entry.json)
+
 ### 受控原生接管
 
 11 月 26 日用户明确优先做通长输入、冷接收方绑定和交权，图及配套同步，其余工作后置。主27依据本次原生输入重绑至修订 79，保留原保护文件、现有职责和唯一写者。
