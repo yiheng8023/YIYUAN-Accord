@@ -110,6 +110,16 @@ A05 剩余三项的旧材料已用 r194 冻结守卫重新复算。主动察觉�
 
 回读核实了 35 个去重直接来源、两案各 139 处源码差分和 41 项规范差分，以及旧四条派生链的 31 个节点。3.3.19 归档正式裁定保留原主体。旧链保有原始结果和限度，r194 四项精确结果谓词均缺值，也没有当期充分取证的解释。r194 现行计划的范围声明已与精确包、联合报告和公开发行后态核对。当前 A04 仍缺系统组合范围，A08 两范围及四项义务均待验证。最新正式联合仍为 12/18 案、8/17 范围、28/52 项义务。回读 `C:/t/a3320r194-main27/system-case-applicability-01/readback.json` 的 SHA-256 为 `9544210485a6210161e4dd34524e7ed6c50013b542ae287bb359bd95c5d608b7`。
 
+### 3.3.20 正式发版准备
+
+用户指定以正式发行为主线。Astra 已独立预审本轮精确 r194 联合报告及系统原案复核，确认当前候选仍待补六案及相应义务。最终候选须以同一提交、包、正式验收结果完成发版前独审与托管验证。验证工作流覆盖七组系统与 Python 组合并有原生生命周期检查，执行时绑定最终提交。当前公开安装来源为 v3.3.19 的 `f9eae894`。 [托管验证](../../.github/workflows/validate.yml) · [公开发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19)
+
+在隔离检出预演正式版 `3.3.20` 的版本投影。同步插件清单、机器声明及三份文档中的四个安装示例。30 个包成员中只改清单版本，预演摘要为 `54155866e8f084d06cfea880f58f964fbe270debcced9122485ec8e5cf729b26`。开发、产品、Codex 静态检查与四项安装用例通过，正式资格仍为 false。隔离检出已归还。精确预演记录 `C:/t/a3320r194-main27/ship-projection-01/projection.json` 的 SHA-256 为 `a352c52680c7b35e9cb673fb6ab5d8442571a7553760cd92efcb57751ef18e2d`。发布后的本机切换清单已据实际来源、信任和回退职责准备。 [Windows 切换清单](C:/t/a3320r194-main27/ship-projection-01/windows-cutover.zh-CN.md)
+
+用户实机确认 Windows 顶栏「文件 → 打开文件夹」进入项目根选择器，也确认可先选「不在项目中工作」再绑定本机目录。切到 Codex 视图并悬停，可看到该版本侧栏的会话类型。旧「确认r194卡点」经用户从归档界面确认属云端。新任务「检查发版证据缺口」已交付与当前联合结果一致的诊断，原生索引仍归同名 ChatGPT 项目且工作目录为空。按该任务精确标识核对本机索引、转录、仓库状态键，均无匹配。悬停弹层在本次显示「工作」，纯本地编排及 Accord 同轮作用仍待原生回执。本机回读 `C:/t/a3320r194-main27/ship-work-local-01/new-work-task-local-readback.json` 的 SHA-256 为 `21115ec4e911b473b9b95ec458d6d661f455cc8fd4f55b857d829e59d13aa7b1`。 [桌面工作入口](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex#start-on-desktop) · [Work 环境选择器](https://learn.chatgpt.com/docs/get-started-with-work) · [本机访问与 Hook](https://learn.chatgpt.com/docs/enterprise/cloud-local-access#check-hooks-and-network-compatibility)
+
+默认配置取证沿现有授权和实装，以进程级过滤启动独立 Codex CLI `0.172.0`，在仓库做真实的发版后切换清单任务。已核原生输入捕获及实际调用 Accord 技能目录。目录读取通过独立 App Server 返回 79 个已启用 Skill，当前证据对清洁默认环境的隔离不足。运行在 210 秒超时，交付、最终用量和自然退出未建立。受管 Job 已强制归零，共享配置和检出均核回。主27据已核源码另完成切换清单。尝试回读 `C:/t/a3320r194-main27/ship-cli-real-01/attempt-readback.json` 的 SHA-256 为 `f550e31a6b1ed5d89900b076c487a95ec703c323e3d3e888048099a243d8074e`。r194 联合正式结果仍以 12/18、8/17、28/52 的原报告为准，3.3.20 发版暂缓。
+
 <a id="r193-work"></a>
 
 ### 桌面切换模型后的普通轮次
