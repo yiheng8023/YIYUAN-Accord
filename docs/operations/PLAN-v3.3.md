@@ -36,6 +36,12 @@ r195 的 30 个包成员在隔离 stdio 复放主27的实际原生读回，主27
 
 在同一 Windows Codex CLI `0.171.0-alpha.13.2`，r195 隔离常规生命周期及独立回读通过。实际核到包加载、暂停保护、无效更新后获准重试、卸载移除和未完成状态保留。结果 `C:/t/a3320r195-lifecycle-default-01/inspection.json` 的 SHA-256 为 `3c61b3266c47e5ad8deaf36ebd0affde4f0a58d27a7c2499aafb43073c2061bb`。同宿主的 r194 和 r195 热重载对照均停在升级后的首轮。已有会话仍使用原包的入口、轮次、时期和暂停合同。两次已归还所属进程及工作目录，保留失败原件 `C:/t/a3320r194-lifecycle-control-01/result.json` 和 `C:/t/a3320r195-native-lifecycle-01/result.json`。维护者实机试装后应另用新会话回读加载版本与实际任务效果。
 
+用户已授权本机现有 Codex 维护入口试装 r195。持久安装源、原生清单、启用状态及全部 30 个安装成员均与冻结包相符，r194 回退源和主27检查点修订 44 已逐字节核回。更新后的首次新控制器回读列出 r195 的 8 项 Hook，均已启用并待用户亲自信任。在途主27的状态工具仍由 r194 应答。普通任务采用与整版发行继续按原判据验证。原件在 `C:/t/a3320r195-main27/developer/`，安装回读 `developer-install.json` 的 SHA-256 为 `b7f6cff2bbe61f6bf75207bd7e0bfbce62793a8e9d1ad2c0a3cc0d98a1692f45`，首次 Hook 回读 `hooks-after.json` 为 `7d51b58438c45a66321dd3df9a76477c57c46dbd7d5aa575d11f3b9282294573`。
+
+用户审阅并允许后，宿主独立回读 8 项 Hook 全部启用且受信，两处摘要逐项匹配。主27实载状态工具已应答 r195，读取新输入后续绑至修订 45。真实维护任务查询应用图，目标、13 项未决及接续动作与检查点逐项相同，两项受保护输入及输出判据保留。实载函数指纹和安装成员相符，查询前后检查点字节一致。另从同一桌面原生程序启动临时新会话，验证 r195 的状态 MCP 已连接并列出应用图参数，随后取消订阅，所属进程归零。原件 `hooks-trust-readback.json`、`main27-r195-live-graph.json` 和 `fresh-r195-mcp.json` 分别为 `ca4cb01477a388ec5826e697ccdee63e547bc82498c3b8972daaf0dfb0b2752a`、`acba86ed643a9a636499559e0bf6e97ebc17e76bdb236bde1af47b15bf4461cd` 和 `de56b5bf391fa3228dc9e1ed9f55975fefe8dc8e5fc7be4f8cb85ed2cedc759f`。
+
+A06 维护入口实机观察 `a06-r195-maintainer-observation.json` 的 SHA-256 为 `807a83d11b8e624aa0acdf65ca1dab82d1e7051d1abd309d1ea8dac1562d9d67`。它绑定已选本机开发市场、主27真实任务及冻结 r195 的隔离恢复原件，供两个 Desktop 生命周期案复核。正式准入仍须核对范围与原案适用性，并取得其他已选入口及相应回退、移除与退出的效果证据。
+
 <a id="r194-work"></a>
 
 ### 线程消息起轮后接收用户输入
