@@ -106,15 +106,33 @@ Windows Codex CLI `0.172.0` 沿原用户配置和工作区失效标记运行同�
 
 在隔离检出完成 r196 的正式版 `3.3.20` 版本预演。四条安装示例、开发、产品及宿主静态检查通过。30 个包成员仅清单版本发生变化，隔离检出已归还。远端回读确认 v3.3.19 标签，v3.3.20 标签仍未发布。预演回读 `C:/t/a3320r196-r69-version-projection/projection.json` 的 SHA-256 为 `2343307fb743c47a8d163be151482a8eec2f760d9b7d29a4d5b3288d0155d679`。
 
+<a id="r196-current-admission-results"></a>
+
+### r196 正式准入、SDK 生命周期与系统组合复核
+
+同一冻结主体 `63959eea` 新增接纳动态择路、同任务续作、SDK 作用域三案。逐案保留原始业务及对当前主体适用的部分，候选与逐案四轴评审均披露了宿主实际传递的上下文。主27用实载 r196、修订 65 和第 70 条原生输入完成正式初核、复核及末尾来源检查。发版图核回 **6/18 案、4/17 范围、16/52 项义务、0/8 完整功能**，候选资格为 false。动态择路新增两项义务，同任务续作新增三项，SDK 作用域新增 A06 的受控启用、复用、禁用和退出。动态择路仍缺实际生态取舍，同任务续作仍缺主动察觉、必要独立接管及交权后有效推进。两案对应范围仍待验全。
+
+正式报告 `C:/t/a3320r196-r70-batch-exact/report.json` 的 SHA-256 为 `aed6fe703b3a9d1696bfc0718f9c5b941e36f53c9cba8865b4dd3e520e4b4d20`，同目录 `readback.json` 为 `00f5361519a983905c243228afbd075b3c9c79a22dcf2898c3091c7a0a0fc512`，`maintenance-graph.json` 为 `d7293a2944858781f58ddefea8dcc465c8e6f6e320783c0dfb58ed7e0d1ef5a5`。本机验收器改用按原始偏移流式核验归档行和长行。首次正式调用因 Windows 工作目录的斜杠形式与原锚点不符停止于初核，保留原报告 `C:/t/a3320r196-r70-batch/report.json`，SHA-256 为 `973e3a5db100909299d7e2b34f9f8241ade7ffcbc37921f0d5dd50f50faf1103`。重试用原锚点目录及四个新原生调用，通过全部 393 处双阶段来源核对。各次临时检出均已归还。
+
+Windows SDK `0.154.0` 装载实有 r196 包。三次所属进程分别核对基线目录、临时作用域禁用、退出后的恢复与移除，均列出 5 项 Accord Skill。用户配置字节一致，三个 Windows Job 终态归零。本次观察为能力目录与作用域实测，模型及提供方调用均为零。原业务效果来自单独核回的 r195 SDK 案。r196 实测 `C:/t/a3320r196-r70-sdk-exposure/readback.json` 的 SHA-256 为 `97e32ff93e56ac0a3ab5e0eb2bb21bf7a67356a4de78be7c409fa64cbb5eacfa`。
+
+同一冻结主体随即用 `CodexPrimaryRuntime 26.1123.915.0` 所带 Node，在隔离的 Windows/base SDK `0.154.0` 预绑生命周期和作用域两案并实测。独立检查器读回精确安装、信任生效、中断和恢复时保留暂停、拒绝坏候选后健康重试、原生移除及未完成状态保留。四次请求使用固定回环响应，实际模型调用为零。25 个 Windows Job 终态均归零，其中中断组在宽限期后强制回收 6 个成员。五个运行目录已归还，用户配置字节一致，直案冻结源仍供原件核对。执行终态 `C:/t/a3320r196-r70-sdk-native/terminal.json` 的 SHA-256 为 `db5862cf55b16255b106a340a32f04d6925a407b919a175a8c7428ff4c24a57f`，直案覆盖 `direct-records/coverage.json` 为 `f800a7ba9823809b0cebf5e99596b9824f0a45b52063a5af5c3cae7b6accad29`。
+
+两位独立评审者对保留的六案及新增 SDK 生命周期直案签发四轴意见。主27以修订 65 的另外四个原生调用正式初核、复核，并重查 102 个直案源文件。发版图核回当前 **7/18 案、5/17 范围、16/52 项义务、0/8 完整功能**，候选资格为 false。新增范围为 Windows/base SDK 生命周期，A06 已有的两项义务证据继续有效。正式报告 `C:/t/a3320r196-r70-seven/report.json` 的 SHA-256 为 `4d243c1b489d813d43c6cc1595e4675833b9c7cba5ae037e2e39aca729af2c14`，同目录 `readback.json` 为 `01b06f99e21876562c5f12df5c128277b032761b6a30d116ce81b350f806b10a`，`maintenance-graph.json` 为 `5f8456c3920366b1e1eef3992cc5218880e1f6c82641d5076228ded655a1bbd8`。正式准入的临时检出已归还。远端标签回读确认 `v3.3.19`，`v3.3.20` 未发布。
+
+A04 四项义务已支持，整项仍缺 `v33-system-integration`。原 `6c309013` 同一业务的纠偏、续作及资源归还已从原件复核，35 项系统组合基础判据中 26 项有依据。全受影响文档及消费方的纠偏闭环、包生命周期、常规入口集成等 9 项仍待实证。r194 十二案正式批次未纳入系统组合案。A08 的异常恢复效果、人工时间、真实费用与因果净收益继续保留未知。系统组合复核 `C:/t/a3320r196-r70-system-audit/system-integration-r196-causal-readback.json` 的 SHA-256 为 `248da8de92d327a31ca8072f544733faf42bb507c676e91c84ee916ffd6a7f3a`。独立终端默认入口、Work Local、整版 Astra 独审、托管验证和发行后本机各适用入口仍按原职责推进。
+
 ### Chat 与 Work 合并后的入口适配
 
-11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。当天本机包版本为 `26.1120.5083.0`。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
+11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。该次观察对应 `26.1120.5083.0`。稍后核到本机注册及带窗口的运行进程均为 `26.1120.6357.0`，新版的 Work Local 选择器、账号灰度和本机编排仍待观察。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。版本回读 `C:/t/a3320r196-r70-current-root/windows-app-carrier-readback.json` 的 SHA-256 为 `a240aa145fe679a152cef24a017d8f2bc9efad8df5d02af703c6537769c3895b`。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
 
 OpenAI 的 Tibo 已宣布，自北京时 11 月 25 日起向少量 Pro 用户灰度合并体验，后续根据反馈扩大。合并后的本机执行入口、路由方式、插件加载及当前账号可达时间仍待验证。官方现行兼容范围按实际编排和执行判定。两者均在本机时，支持已有本机 Hook。Accord 插件附带的命令 Hook 和 MCP Hook 都要求本地编排，即使工具能在连接设备上执行。符合条件的组织可以单独配置全局 MCP Hook，托管 Work 可以使用适用的远程 MCP。 [灰度公告](https://x.com/thsottiaux/status/2125284868414394550) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
 
 沿用现有入口定义和本机插件，按每个实际任务核对界面版本、编排位置、执行主机和业务目录、插件版本、Hook 信任及回执、`accord-state` 实际应答、结果与后态。项目标签及打开本机文件只提供环境线索。宿主确实提供合并版纯本机路径时，用一次有实际交付的任务核对复用。云端形态的可用能力按公开接口和实际加载核验，存量本机任务按原身份和状态保全。证据用于入图并复用同一执行机制。用户原生观察与官方来源在 `C:/t/a3320r195-unified-work-01/verified-sources.json`，SHA-256 为 `2d84da495ddea16aecf48a8cf7d4712b841251ac747500d7dcdb8afe82e633ab`。
 
 入口适用性案复核了 48 份历史原件、433 个片段及 59 项已有判断。本轮用主27实际修订 50 的原生回读和所属 Windows 核验进程的退出终态补齐其余两项。两位评审者独立核实四轴及已选入口的证据边界。主27以第 62 条原生输入和修订 50 完成正式初核与复核。精确 r195 `cb480308` 的三案合并为 **3/18 案、3/17 范围、1/52 项义务、0/8 完整功能**。发版图已读回入口适用性通过，候选资格为 false。这个案例确认入口适用性，Work Local、普通 CLI 的同轮实际加载与交付仍需各自证据。报告 `C:/t/a3320r195-entry-admit-01/report.json` 的 SHA-256 为 `22d1ac10740a0317b6fefba658c2353fa060a0f58433d37d91948578c687c27f`，回读为 `96bc33e8c7ee989f8a0ee270f636c5d156a87f10b7832f31cc083ebc8bb8f1fc`，发版图回读为 `7fc23c773f58f9cbe84fbddfc5535ca010d07c9d8dab42619a8acbeba0b4147e`。
+
+r196 的入口目录、模式选择、案例和范围定义与 r195 相同。独立回读核到 61 项原案结果。对该聚合范围，冻结验收器要求当前主体的直接观察，已核旧原件可供该观察复用。旧 Work 会话目前仍无可归因的业务目录或模式字段。旧案的适用性、当期入口选择及实际交付分别按其源条件核验。读取差分和直接复核所需原件见 `C:/t/a3320r196-r70-entry-remaining/readback.json`，SHA-256 为 `b4655950062bcdc26f2ee3b7cfd06b6a6077db41c59412612377025f7fcacef8`。
 
 ### Hook 与云端链路
 
