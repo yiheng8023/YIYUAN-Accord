@@ -146,6 +146,16 @@ B26 复核四条原输入，暂停期间仅执行一次只读操作，两份成�
 
 剩余正式案为已选入口交付、已选入口生命周期、Codex 入口覆盖、系统影响评估及全宿主生命周期。入口交付与 ChatGPT 桌面聚合职责仍缺现行 Work Local 实际编排和目录、必要的 Hook/MCP 回执、真实成品与同任务终态。A08 仍受 A01、A02、A03、A05、A06 的前置约束。继续并行推进可核的现行依赖及长期启用与关闭对照。补齐资格后完成精确正式版 Astra 独审和托管验证，正式发行并核对公开后态后，交付本机各适用入口。
 
+<a id="r196-matt-skill-adoption"></a>
+
+### Matt Skills 的现行选择与默认 CLI 诊断
+
+11 月 25 日，用户指出维护中反复见到少数 Matt Skills。在同一工作目录对照 CC Switch 登记和 Codex 原生目录，39 项均启用且源路径匹配，目录加载错误为零。按本机原文及宿主策略，24 项默认显式，15 项可按任务隐式匹配。初始提示显示 16 项，其中 `software-factory` 的作者原文要求显式调用。同一个原生目录用「工作流选择、架构审查、任务拆分」返回零匹配，改用原文中的英文描述找到了 `ask-matt`、`codebase-design`、`to-tickets` 和 `improve-codebase-architecture`。`ask-matt` 按这次原始反馈与已核正文、策略摘要成功准备了原生显式项。目录回读 `C:/t/a3320r196-r73-skills/inventory.json` 的 SHA-256 为 `67a03b01397a14e30855b9de66ed1126d57cf1978d1232566812ada3e67e0a02`，查询对照 `native-discovery-comparison.json` 为 `ce7e6d99e715e5a89603190fd3a024d1b6bd8097e1464ba86cd778ca4a6ca269`。 [作者的调用分类](https://github.com/mattpocock/skills#reference) · [Codex 技能元数据](https://learn.chatgpt.com/docs/build-skills#optional-metadata)
+
+主27原生记录从 11 月 24 日 19:38 到第 73 条输入前，完整读过 `diagnosing-bugs`、`research`、`writing-for-agents`、`domain-modeling` 和 `codebase-design` 五种正文。另有一次 `diagnosing-bugs` 限定读取。`code-review` 在该段有搜索记录。先前另有 `handoff` 的原生正文送达及实际接续采用，以及 `retro` 与 `writing-for-agents` 的真实调用及维护纠偏。继续按任务语义查询目录，中文需求可用对应原文术语检索，同时核显式工作流的适用范围、授权及实际作用。当前用 `diagnosing-bugs` 缩小默认 CLI 故障。适合进入实现的缺口用可失败的反馈闭环，进入候选审阅时按固定差分做规格与标准复核。具体工作流按当时的前置和可观察效用选用。 独立回读 `C:/t/a3320r196-r73-matt-independent/matt-use-readback.json` 的 SHA-256 为 `9736308bedec7219fe96e5231edeac84060fc2f3744f0dff988f70e6a1f344f6`。 [原生可选与受托代选的维护原件](#r190-work)
+
+在当前桌面派生的 npm Codex `0.172.0` 上，保留受管配置及只读权限，用标记命令两次和实际 README 一次复现默认沙箱预配置失败。仅为同一命令选择官方 MXC 实现后，标记命令成功，README 字节全等。五次任务所属 Job 均归零，句柄均关闭，用户配置、README 和已观察的 Core 登记状态保持。本轮把差异定位到该入口的受保护 Core 预配置，具体 IPC 分支、独立终端的默认启动及 Work Local 的实际采用仍待各自原件。对照和显式准备回读 `C:/t/a3320r196-r73-skills/selection-and-cli-diagnosis.json` 的 SHA-256 为 `d8a324753b5ee51c6bdecfc616ebdeaef2645c71aed356218c01ad605396b497`。 [官方 MXC 兼容性检查](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility)
+
 ### Chat 与 Work 合并后的入口适配
 
 11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。该次观察对应 `26.1120.5083.0`。稍后核到本机注册及带窗口的运行进程均为 `26.1120.6357.0`，新版的 Work Local 选择器、账号灰度和本机编排仍待观察。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。版本回读 `C:/t/a3320r196-r70-current-root/windows-app-carrier-readback.json` 的 SHA-256 为 `a240aa145fe679a152cef24a017d8f2bc9efad8df5d02af703c6537769c3895b`。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
