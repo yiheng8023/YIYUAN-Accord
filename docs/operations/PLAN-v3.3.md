@@ -66,6 +66,10 @@ A05 复核独立重算了两端交权和主27首项实际维护。源端发起�
 
 普通 Codex CLI `0.172.0` 用现有用户配置列出已启用的 r195。一次只读 README 语义核对实际读回 r195 状态和该会话的原生输入，随后四次文件读取均因宿主的 App Runtime Provisioning 服务不可用而未启动。监控在 150 秒后结束该回合，所属进程归零，配置、检出及四份文件保持原样。输入收据隔离保留，检查点未绑定，CLI 交付仍待证。主27另直接核回中英文 README 对人和机器、结构化任务信息及本地执行入口的表述，旧语义判定按有实质影响的内容重审。入口回读 `C:/t/a3320r195-default-cli-readme-01/readback.json` 的 SHA-256 为 `980fb3cb9a4b5a3a68ca5a8cbe0384067ecb6bbb8126d35ba5234f3cbf06ff55`。
 
+本机复核见到 Windows 沙箱服务正在运行，`RegisteredCore` 注册节点未出现。Codex 上游公开问题记录了相同的文件命令启动报错。本机具体根因和有效修复仍待核实。诊断回读 `C:/t/a3320r195-default-cli-readme-01/windows-runtime-readback.json` 的 SHA-256 为 `aa649827211679cd3d50f3247d59b128911457bf0d1d146b5641c6fd2c167a6f`。 [官方 Windows 沙箱说明](https://learn.chatgpt.com/docs/windows/windows-sandbox) · [Codex 上游问题](https://github.com/openai/codex/issues/63716)
+
+A05 沿用 `6c309013` 同一维护业务中经核实的同任务续作、核对效果后避免重放及继承与恢复成本评估三项结果。两次历史验证分别按原调用标识配对，沿同一测试会话核回 9 项检查通过。r195 的修订 53→54 原生接续及当前正式验收用于佐证现行机制。原有超时、附加成本和未知仍保留。主动察觉接续需要、必要独立接管和源端交权后有效续作三项仍缺同一业务证据。首次七案联合复核因本地执行器误用单份材料大小上限而失败，保留失败回读，改用正式协议上限后由两位评审者复核，并以新原生调用完成两阶段核验。当前精确 r195 `cb480308` 为 **7/18 案、5/17 范围、12/52 项义务、0/8 完整功能**，候选资格为 false。正式报告 `C:/t/a3320r195-a05-admit-02/report.json` 的 SHA-256 为 `7d1a96061844f09792dca8be4080be45a7aaf8edfaf0792b579dba48cc55b7a4`，回读 `C:/t/a3320r195-a05-admit-02/readback.json` 为 `d2680b75b031621c82fa19a8b69efbbef3a5d04dd96090cc174b270fdade5f56`。
+
 ### Chat 与 Work 合并后的入口适配
 
 11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。当天本机包版本为 `26.1120.5083.0`。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
