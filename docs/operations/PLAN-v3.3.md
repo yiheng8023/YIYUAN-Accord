@@ -70,6 +70,16 @@ A05 复核独立重算了两端交权和主27首项实际维护。源端发起�
 
 A05 沿用 `6c309013` 同一维护业务中经核实的同任务续作、核对效果后避免重放及继承与恢复成本评估三项结果。两次历史验证分别按原调用标识配对，沿同一测试会话核回 9 项检查通过。r195 的修订 53→54 原生接续及当前正式验收用于佐证现行机制。原有超时、附加成本和未知仍保留。主动察觉接续需要、必要独立接管和源端交权后有效续作三项仍缺同一业务证据。首次七案联合复核因本地执行器误用单份材料大小上限而失败，保留失败回读，改用正式协议上限后由两位评审者复核，并以新原生调用完成两阶段核验。当前精确 r195 `cb480308` 为 **7/18 案、5/17 范围、12/52 项义务、0/8 完整功能**，候选资格为 false。正式报告 `C:/t/a3320r195-a05-admit-02/report.json` 的 SHA-256 为 `7d1a96061844f09792dca8be4080be45a7aaf8edfaf0792b579dba48cc55b7a4`，回读 `C:/t/a3320r195-a05-admit-02/readback.json` 为 `d2680b75b031621c82fa19a8b69efbbef3a5d04dd96090cc174b270fdade5f56`。
 
+<a id="r195-copy-and-cli-pair"></a>
+
+### 发行文案与 CLI 实测
+
+独立中英文审稿后，`dd433e49` 在更新日志补齐两类只读图查询和各自的证据边界，明确 ChatGPT/Codex 的候选发行范围，并把历史复核的链接标成验收要求。双语 README 将本地 Work 的本机编排、本机执行和实际加载条件前置。以该提交做隔离切版预演，四条安装示例、开发、产品及 Codex 适配检查通过，临时克隆已归还。预演回读 `C:/t/a3320r195-release-projection-docs-65/projection.json` 的 SHA-256 为 `182e174599f1afa206064b31f855128bb7a80cdd10370afe425649f521780a46`。
+
+本机 Windows PowerShell 包装器的实测标准输入出现中文转码丢失。直接调用同一 npm 安装中的 CLI 程序后，长稿的 27,468 字节与宿主原生记录逐字节一致，启用组仍在 165 秒内未交付。长稿输入与终态回读 `C:/t/a3320r195-release-copy-std-65-03/readback.json` 的 SHA-256 为 `4e06d8251d4ede0f6d39398e5fdb980082387b1f3a2f0de9a89c5b1128c56c47`。
+
+同一短稿做了顺序对照。启用组超时，进程内禁用组交付可用审稿。启用组的新会话沿用早于本轮的工作区输入失效标记，完整读取原生输入后仍报告需要回放。该标记的来源与归属，以及超时的具体原因，继续待核。两组进程均已退出，默认配置哈希和实载插件启用状态已回读。配对原件 `C:/t/a3320r195-release-copy-std-65-control/pair-readback.json` 的 SHA-256 为 `a089f5fba7b3b21a1e2ae05239f35e3a08ec128f1a17b1ef9d5c12efa300b330`，失效标记回读 `C:/t/a3320r195-release-copy-std-65-control/workspace-watermark-readback.json` 的 SHA-256 为 `1cb5c905865881363fe1d74b9367dccd125646cc16fea2d9ac8dc82077aa00c9`。普通 CLI 实际文件读取和现行正式准入照各自原判据继续核实。 [持续对照](../../research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+
 ### Chat 与 Work 合并后的入口适配
 
 11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。当天本机包版本为 `26.1120.5083.0`。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
