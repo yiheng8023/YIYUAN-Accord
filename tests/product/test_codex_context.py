@@ -673,6 +673,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         _, listing, reply = [json.loads(line)['result'] for line in process.stdout.splitlines()]
         tool = next(tool for tool in listing['tools'] if tool['name'] == 'inspect_task_state')
         self.assertIn('applicationGraph', tool['inputSchema']['properties'])
+        self.assertIn('applicationGraphFocus', tool['inputSchema']['properties'])
         self.assertFalse(reply['isError'], reply)
         value = reply['structuredContent']
         graph = value['applicationGraph']
@@ -683,7 +684,20 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(graph['sources']['checkpoint']['sha256'],
                          hashlib.sha256(Path(graph['sources']['checkpoint']['locator']).read_bytes()).hexdigest())
         self.assertEqual([edge['type'] for edge in graph['edges']],
-                         ['has-goal', 'has-open-item', 'has-open-item', 'has-next-action'])
+                         ['has-goal', 'has-open-item', 'has-open-item', 'has-next-action',
+                          'uses-protected-input', 'requires-output'])
+        file_checks = {}
+        for node in graph['nodes']:
+            for ref in node['sourceRefs']:
+                if ref['source'] != 'native':
+                    continue
+                observed = value
+                for key in ref['pointer'].split('/')[1:]:
+                    observed = observed[key]
+                if 'path' in node['properties'] and ref['pointer'].startswith('/applicationGraph/'):
+                    file_checks[node['properties']['path']] = observed
+        self.assertEqual({name: check['current']['present'] for name, check in file_checks.items()},
+                         {'source.txt': True, 'report.txt': False})
         self.assertNotIn('applicationGraph', self.inspect()['value'])
         self.assertEqual(self.state_snapshot(), before)
         self.assertEqual(self.graph(cwd=str(self.root))['state'], 'unavailable')
@@ -704,8 +718,62 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         paused_before = self.state_snapshot()
         paused = self.graph()
         self.assertEqual(paused['nodes'][0]['properties']['state'], 'paused')
-        self.assertEqual([edge['type'] for edge in paused['edges']], ['has-goal', 'has-open-item', 'has-open-item'])
+        self.assertEqual([edge['type'] for edge in paused['edges']],
+                         ['has-goal', 'has-open-item', 'has-open-item', 'uses-protected-input', 'requires-output'])
         self.assertEqual(self.state_snapshot(), paused_before)
+
+    def test_focus_traces_output_predicates_to_the_task_input_basis(self):
+        self.native_context()
+        snapshot = self.native_input_preview()
+        source = self.work / 'requirements.md'
+        source.write_text('first', encoding='utf-8')
+        (self.work / 'facts.md').write_text('facts', encoding='utf-8')
+        (self.work / 'report.json').write_text('{"status":"ready"}', encoding='utf-8')
+        contract = output_contract('Deliver the revision', 'Review after delivery', can_continue=True,
+                                   unresolved=['Review stakeholder feedback'])
+        contract['inputs'] = [source.name, 'facts.md']
+        contract['outputs'] = [{'path': 'report.json', 'json': {'/status': 'ready'}},
+                               {'path': 'summary.txt'}]
+        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        before = self.state_snapshot()
+
+        def files(graph):
+            return {node['properties']['path']: node for node in graph['nodes']
+                    if node['kind'] in ('protected-input', 'required-output')}
+
+        initial = files(self.graph(applicationGraphFocus=source.name))
+        self.assertEqual(set(initial), {source.name, 'report.json', 'summary.txt'})
+        self.assertEqual(initial[source.name]['properties']['state'], 'current')
+        self.assertEqual(initial['report.json']['properties']['state'], 'matched')
+        self.assertEqual(initial['summary.txt']['properties']['state'], 'missing')
+        self.assertEqual(initial['report.json']['properties']['inputBasis'], 'current')
+        self.assertNotIn('json', initial['report.json']['properties'])
+        self.assertTrue(any(ref['pointer'].endswith('/fileChecks/inputs/0')
+                            for ref in initial[source.name]['sourceRefs']))
+
+        source.write_text('revised', encoding='utf-8')
+        held = self.graph(applicationGraphFocus=source.name)
+        affected = files(held)
+        self.assertEqual(held['nodes'][0]['properties']['state'], 'held')
+        self.assertNotIn('has-next-action', [edge['type'] for edge in held['edges']])
+        self.assertEqual(affected[source.name]['properties']['state'], 'changed')
+        self.assertEqual(affected[source.name]['id'], initial[source.name]['id'])
+        self.assertNotEqual(affected[source.name]['properties']['baseline'], affected[source.name]['properties']['current'])
+        self.assertEqual(affected['report.json']['properties']['state'], 'matched')
+        self.assertEqual(affected['report.json']['properties']['inputBasis'], 'review-required')
+        self.assertEqual(set(files(self.graph(applicationGraphFocus='report.json'))),
+                         {source.name, 'facts.md', 'report.json'})
+        self.assertEqual(self.graph(applicationGraphFocus='unbound.md')['reason'], 'application-graph-path-not-bound')
+        self.assertEqual(self.state_snapshot(), before)
+
+        source.unlink()
+        source.mkdir()
+        unreadable = files(self.graph(applicationGraphFocus=source.name))
+        self.assertEqual(unreadable[source.name]['properties']['state'], 'unknown')
+        self.assertNotIn('current', unreadable[source.name]['properties'])
+        self.assertEqual(unreadable['report.json']['properties']['inputBasis'], 'unknown')
+        self.assertEqual(self.state_snapshot(), before)
 
     def test_application_graph_reports_large_detail_without_losing_checkpoint(self):
         self.native_context()
@@ -717,8 +785,35 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         before = self.state_snapshot()
         graph = self.graph()
         self.assertEqual((graph['reason'], graph['nodes']), ('application-graph-result-exceeded', []))
+        focused = self.graph(applicationGraphFocus='report.txt')
+        self.assertEqual(focused['state'], 'observed')
+        self.assertIn('requires-output', [edge['type'] for edge in focused['edges']])
         self.assertEqual(self.inspect()['value']['checkpoint']['snapshot']['checkpoint']['unresolved'],
                          contract['unresolved'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_large_file_contract_keeps_task_and_focused_file_queries_available(self):
+        self.native_context()
+        snapshot = self.native_input_preview()
+        contract = output_contract('Review the multi-file result', 'Verify the affected output', can_continue=True,
+                                   unresolved=['Review actual results separately'])
+        contract['inputs'] = ['input-' + str(index) + '.txt' for index in range(49)]
+        contract['outputs'] = [{'path': 'output-' + str(index) + '.txt'} for index in range(50)]
+        for name in contract['inputs']:
+            (self.work / name).write_text('protected', encoding='utf-8')
+        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        before = self.state_snapshot()
+
+        full = self.graph()
+        self.assertEqual(full['state'], 'observed')
+        self.assertEqual(full['fileDetails'], {'state': 'omitted-bounded-result', 'omitted': 99})
+        self.assertEqual([node['kind'] for node in full['nodes']], ['task', 'goal', 'open-item', 'next-action'])
+        focused = self.graph(applicationGraphFocus='output-15.txt')
+        self.assertEqual(focused['state'], 'observed')
+        self.assertEqual(focused['nodes'][-1]['properties']['path'], 'output-15.txt')
+        self.assertEqual(focused['fileDetails'], {'state': 'omitted-bounded-result', 'omitted': 49})
+        self.assertEqual(set(focused['sources']['native']['fileChecks']['outputs']), {'15'})
         self.assertEqual(self.state_snapshot(), before)
 
     def test_graph_refreshes_business_file_inspection_after_long_input_recovery(self):

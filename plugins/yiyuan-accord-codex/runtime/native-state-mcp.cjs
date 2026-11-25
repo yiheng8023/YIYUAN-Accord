@@ -13,6 +13,7 @@ const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution} = require(
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
 const MAX_RESULT = 128 * 1024;
+const MAX_BIND_RECOVERY_SCOPES = 64;
 const MAX_GRAPH_RESULT = 32 * 1024;
 const TOKEN_BOUND = {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
 const CURSOR_SCHEMA = {type: 'object', properties: {
@@ -68,7 +69,8 @@ const TOOL = Object.freeze({
     description: 'Absolute existing workspace directory. Reconcile the cwd in the native Hook receipt or recovery locators: it keys task state and is the base for checkpoint file references, which may differ from the directory containing business files. Caller-selected scope, not host-attested current cwd; do not silently substitute another scope.'},
     includeContext: {type: 'boolean', description: 'Also read current Hook-bound context counters. Defaults to false. At the input read limit, capacityObservation may contain a response-boundary sample for recovery planning while the outer observation remains unknown.'},
     includeNativeInputs: {type: 'boolean', description: 'Read bounded source evidence for captured-input coverage and pending native inputs; no receipt mutation.'},
-    applicationGraph: {type: 'boolean', description: 'Project the current root task goal, open items and next action from a checked checkpoint and fully reconciled native input. Use the ordinary inspection for full contract details. Defaults to false.'},
+    applicationGraph: {type: 'boolean', description: 'Project the checked root task goal, protected inputs, required outputs, open items and applicable next action from reconciled native input. Use ordinary inspection for the full contract. Defaults to false.'},
+    applicationGraphFocus: {type: 'string', minLength: 1, maxLength: 4096, description: 'With applicationGraph, trace an exact workspace-relative path from the saved checkpoint to the other side of the task input/output contract.'},
     contextMaxAgeMs: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
       description: 'Requires includeContext or contextAssessment. Caller-selected age limit for the native response boundary; defaults to 30000 ms and does not extend caller evidence.'},
     contextAssessment: CONTEXT_ASSESSMENT},
@@ -192,7 +194,7 @@ function nativeCallSource(params) {
     hostVersion: text(native.codex_version, 100) ? native.codex_version : null};
 }
 
-function taskRelationGraph(value, refreshError) {
+function taskRelationGraph(value, refreshError, focus) {
   const graph = {schema: 'yiyuan-accord-relation-graph/v1', domain: 'application',
     state: 'unavailable', subject: null, sources: {}, nodes: [], edges: []};
   if (refreshError) return {...graph, reason: refreshError};
@@ -203,6 +205,7 @@ function taskRelationGraph(value, refreshError) {
   if (!saved || !locator || !path.isAbsolute(locator.path) || !/^[a-f0-9]{64}$/.test(locator.sha256)
       || !['active', 'paused'].includes(snapshot.mode) || typeof saved.result !== 'string'
       || typeof saved.nextAction !== 'string' || typeof saved.canContinue !== 'boolean'
+      || !Array.isArray(saved.inputs) || !Array.isArray(saved.outputs)
       || !Array.isArray(saved.unresolved) || !saved.unresolved.every(item => typeof item === 'string')) {
     return {...graph, reason: 'checkpoint-unavailable'};
   }
@@ -221,9 +224,10 @@ function taskRelationGraph(value, refreshError) {
   const state = snapshot.mode === 'paused' ? 'paused' : nextApplicable ? 'active' : 'held';
   const task = 'task:' + source.threadId;
   const checkpointRef = pointer => ({source: 'checkpoint', pointer});
+  const nativeRef = pointer => ({source: 'native', pointer: '/checkpoint/snapshot/inspection' + pointer});
   const nodes = [{id: task, kind: 'task', labels: {kind: ['task'], state: [state]},
     properties: {state, mode: snapshot.mode, inspection: inspected}, sourceRefs: [
-      checkpointRef('/mode'), checkpointRef('/canContinue'), {source: 'native', pointer: '/checkpoint/snapshot/inspection/status'},
+      checkpointRef('/mode'), checkpointRef('/canContinue'), nativeRef('/status'),
     ]}];
   const edges = [];
   const connect = (kind, key, type, text, pointer, label) => {
@@ -233,17 +237,75 @@ function taskRelationGraph(value, refreshError) {
     edges.push({from: task, type, to: id, properties: {}, sourceRefs});
   };
   connect('goal', '', 'has-goal', saved.result, '/result', 'bound');
-  for (const [index, item] of saved.unresolved.entries()) {
-    const key = ':' + crypto.createHash('sha256').update(item.trim()).digest('hex');
-    connect('open-item', key, 'has-open-item', item, '/unresolved/' + index, 'open');
+  if (focus === undefined) {
+    for (const [index, item] of saved.unresolved.entries()) {
+      const key = ':' + crypto.createHash('sha256').update(item.trim()).digest('hex');
+      connect('open-item', key, 'has-open-item', item, '/unresolved/' + index, 'open');
+    }
   }
   if (nextApplicable) connect('next-action', '', 'has-next-action', saved.nextAction, '/nextAction', 'saved');
-  const observed = {...graph, state: 'observed', subject: {threadId: source.threadId, turnId: source.turnId,
-    workspace: workspace.cwd, epoch: snapshot.epoch, revision: snapshot.revision},
-    sources: {checkpoint: {locator: locator.path, sha256: locator.sha256},
-      native: {locator: 'codex-mcp-call:' + source.callId}}, nodes, edges};
-  return Buffer.byteLength(JSON.stringify(observed)) <= MAX_GRAPH_RESULT ? observed
-    : {...graph, reason: 'application-graph-result-exceeded', subject: observed.subject, sources: observed.sources};
+  const subject = {threadId: source.threadId, turnId: source.turnId,
+    workspace: workspace.cwd, epoch: snapshot.epoch, revision: snapshot.revision};
+  const sources = {checkpoint: {locator: locator.path, sha256: locator.sha256},
+    native: {locator: 'codex-mcp-call:' + source.callId}};
+  const focusSide = focus === undefined ? null : ['inputs', 'outputs'].find(side =>
+    saved[side].some(file => file.path === focus));
+  if (focus !== undefined && !focusSide) {
+    return {...graph, reason: 'application-graph-path-not-bound', subject, sources};
+  }
+  const inputBasis = inspected === 'stale-inputs' ? 'review-required'
+    : inspected === 'inspection-unavailable' || !inspected ? 'unknown' : 'current';
+  const files = [];
+  for (const [side, kind, relation] of [
+    ['inputs', 'protected-input', 'uses-protected-input'],
+    ['outputs', 'required-output', 'requires-output'],
+  ]) {
+    for (const [index, file] of saved[side].entries()) {
+      if (side === focusSide && file.path !== focus) continue;
+      const id = kind + ':' + source.threadId + ':' + crypto.createHash('sha256').update(file.path).digest('hex');
+      const pointer = '/' + side + '/' + index;
+      const observation = snapshot.inspection?.[side]?.[index];
+      const fileState = taskFileState(side, observation);
+      const declared = checkpointRef(pointer);
+      const properties = {path: file.path, state: fileState,
+        ...(observation?.stable ? {current: observation.current} : {}),
+        ...(side === 'inputs' ? {baseline: file.observed} : {inputBasis})};
+      const sourceRefs = [declared];
+      if (observation) {
+        sourceRefs.push({source: 'native', pointer: '/applicationGraph/sources/native/fileChecks' + pointer});
+      }
+      if (side === 'outputs' || !observation) sourceRefs.push(nativeRef('/status'));
+      files.push({side, index, observation,
+        node: {id, kind, labels: {kind: [kind], state: [fileState]}, properties, sourceRefs},
+        edge: {from: task, type: relation, to: id, properties: {}, sourceRefs: [declared]}});
+    }
+  }
+  const withFiles = (visible, omitted) => {
+    const fileChecks = {inputs: {}, outputs: {}};
+    for (const {side, index, observation} of visible) {
+      if (observation) fileChecks[side][index] = observation;
+    }
+    return {...graph, state: 'observed', subject,
+      sources: {...sources, native: {...sources.native, fileChecks}},
+      nodes: [...nodes, ...visible.map(file => file.node)],
+      edges: [...edges, ...visible.map(file => file.edge)],
+      ...(omitted ? {fileDetails: {state: 'omitted-bounded-result', omitted}} : {})};
+  };
+  const fits = result => Buffer.byteLength(JSON.stringify(result)) <= MAX_GRAPH_RESULT;
+  const observed = withFiles(files, 0);
+  if (fits(observed)) return observed;
+  const selected = focus === undefined ? [] : files.filter(file => file.node.properties.path === focus);
+  const compact = withFiles(selected, files.length - selected.length);
+  if (files.length > selected.length && fits(compact)) return compact;
+  return {...graph, reason: 'application-graph-result-exceeded', subject, sources};
+}
+
+function taskFileState(side, observation) {
+  if (!observation) return 'unknown';
+  if (!observation.stable) return 'unstable';
+  if (!observation.current.present) return 'missing';
+  if (side === 'inputs') return observation.unchanged ? 'current' : 'changed';
+  return observation.matched ? 'matched' : 'mismatch';
 }
 
 function inspectNativeState(params, serverVersion = null, recover = null) {
@@ -253,6 +315,8 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
       || own(params.arguments, 'includeContext') && typeof params.arguments.includeContext !== 'boolean'
       || own(params.arguments, 'includeNativeInputs') && typeof params.arguments.includeNativeInputs !== 'boolean'
       || own(params.arguments, 'applicationGraph') && typeof params.arguments.applicationGraph !== 'boolean'
+      || own(params.arguments, 'applicationGraphFocus')
+        && (params.arguments.applicationGraph !== true || !text(params.arguments.applicationGraphFocus, 4096))
       || own(params.arguments, 'contextAssessment') && !validContextAssessment(params.arguments.contextAssessment)
       || own(params.arguments, 'contextMaxAgeMs') && (params.arguments.includeContext !== true
         && !own(params.arguments, 'contextAssessment')
@@ -335,7 +399,7 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
   const snapshot = checkpoint.snapshot;
   const project = (recovered = false, refreshError = null) => {
     if (wantsGraph) {
-      value.applicationGraph = taskRelationGraph(value, refreshError);
+      value.applicationGraph = taskRelationGraph(value, refreshError, params.arguments.applicationGraphFocus);
       const state = value.checkpoint.snapshot;
       if (!wantsInput && state) delete state.nativeInputEvidence;
       if (graphOnly && state?.checkpoint) {
@@ -429,7 +493,9 @@ function projectNativeInspection(value, currentHost, recovered = false) {
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
     }
     if (value.applicationGraph?.state === 'observed') {
+      const {checkpoint, native} = value.applicationGraph.sources;
       value.applicationGraph = {...value.applicationGraph, state: 'unavailable',
+        sources: {checkpoint, native: {locator: native.locator}},
         reason: 'bounded-state-result-exceeded', nodes: [], edges: []};
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
     }
@@ -631,7 +697,10 @@ function manageTaskState(params, recover = null) {
       return recover(request, () => { publishing = true; }).then(success,
         error => failure(error, publishing ? 'unknown-check-post-state' : 'not-requested'));
     }
-    return failure(error);
+    // A bind's native input proof runs before checkpoint publication.
+    const beforePublish = request.op === 'bind' &&
+      ['initial-validation', 'commit-recheck'].includes(diagnostic?.stage);
+    return failure(error, beforePublish ? 'not-requested' : 'unknown-check-post-state');
   }
 }
 
@@ -647,6 +716,7 @@ function runtimeVersion(root = path.resolve(__dirname, '..')) {
 function createHandler(version = runtimeVersion(), executionOptions = {}) {
   let initialized = false, ready = false, recovery = null;
   const catalogWorkspaces = new Map();
+  const checkpointBindRecovery = new Map();
   const workspaceKey = (sessionId, turnId) => JSON.stringify([sessionId, turnId]);
   const activeIds = new Set();
   const ownRecovery = async (id, request, publishing) => {
@@ -668,6 +738,41 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
   const execution = createNativeTaskExecution({...executionOptions, sourceOf: nativeCallSource});
   const error = (id, code, message) => ({jsonrpc: '2.0', id, error: {code, message}});
   const result = (id, value) => ({jsonrpc: '2.0', id, result: value});
+  function noteCheckpointOutcome(params, {isError, value}) {
+    const source = nativeCallSource(params), args = params.arguments;
+    if (!source || source.threadId !== source.sessionTreeId || !text(args?.cwd, 4096)
+        || !path.isAbsolute(args.cwd)) return null;
+    const absolute = path.resolve(args.cwd);
+    const cwd = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+    const key = JSON.stringify([source.threadId, cwd]);
+    const previous = checkpointBindRecovery.get(key);
+    if (args.action !== 'bind' || !isError || value.reason !== 'native-input-evidence-unavailable'
+        || value.nativeInputDiagnostic?.readerReason !== 'transcript-path-changed-after-read'
+        || !['not-requested', 'unknown-check-post-state'].includes(value.effect)) {
+      checkpointBindRecovery.delete(key);
+      return null;
+    }
+    // Compare the full validated request, including protected inputs, output
+    // predicates and the proposed next action. Object key order is immaterial.
+    const binding = JSON.stringify({...args, cwd}, (_, item) => record(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
+    const signature = crypto.createHash('sha256')
+      .update(JSON.stringify([source.turnId, source.model, source.hostVersion, binding])).digest('hex');
+    const same = previous?.signature === signature;
+    if (same && previous.callId === source.callId) return null;
+    const needsPostState = value.effect === 'unknown-check-post-state' || (same && previous.needsPostState);
+    if (!previous && checkpointBindRecovery.size >= MAX_BIND_RECOVERY_SCOPES) {
+      checkpointBindRecovery.delete(checkpointBindRecovery.keys().next().value);
+    }
+    checkpointBindRecovery.delete(key);
+    checkpointBindRecovery.set(key, {signature, callId: source.callId, needsPostState, advised: same});
+    if (!same || previous.advised) return null;
+    const effect = needsPostState ? 'The effect of at least one bind is unconfirmed.'
+      : 'Both binds stopped before publication.';
+    return 'Repeated checkpoint bind met a changing native input source. ' + effect +
+      ' Use read-only inspect_task_state in the same workspace to verify the saved revision, current input receipt and prior effects.' +
+      ' Rebind only after the current source and prior effects are reconciled. While the affected binding is unresolved, continue independent authorized work.';
+  }
   const handle = request => {
     if (!record(request) || request.jsonrpc !== '2.0' || !text(request.method, 100)) {
       return error(null, -32600, 'Invalid request');
@@ -754,8 +859,11 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params, recover) : manageTaskState(request.params, recover);
       const respond = inspected => {
         execution.observe(request.params);
-        return result(id, {isError: inspected.isError, structuredContent: inspected.value,
-          content: [{type: 'text', text: JSON.stringify(inspected.value)},
+        const recoveryHint = request.params.name === MANAGE_TOOL.name
+          ? noteCheckpointOutcome(request.params, inspected) : null;
+        const value = recoveryHint ? {...inspected.value, recoveryHint} : inspected.value;
+        return result(id, {isError: inspected.isError, structuredContent: value,
+          content: [{type: 'text', text: JSON.stringify(value)},
             ...(inspected.imageContent ? [inspected.imageContent] : [])]});
       };
       return typeof inspected.then === 'function' ? track(id, inspected.then(respond)) : respond(inspected);
@@ -763,6 +871,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
     return error(id, -32601, 'Method not found');
   };
   handle.close = () => {
+    checkpointBindRecovery.clear();
     if (recovery) recovery.cancelled = true;
     return execution.close();
   };

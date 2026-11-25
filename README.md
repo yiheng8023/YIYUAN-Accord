@@ -20,6 +20,8 @@ YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to 
 
 Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
 
+The 3.3.20 development build adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+
 ## Where can I use Accord?
 
 | Your application | What you can use today |

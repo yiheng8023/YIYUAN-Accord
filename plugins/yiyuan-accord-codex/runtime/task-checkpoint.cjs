@@ -650,7 +650,8 @@ function originProofForCommit(input, request, cursor, prior, cwd) {
     epoch: input.epoch, session: request.session_id, cwd, nativeInputOriginProof: proof});
   return {nativeInputOriginProof: proof};
 }
-function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null, recover = null, advance = false) {
+function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null,
+    recover = null, {advance = false, bindAppendRetry = false} = {}) {
   const basis = inputBasis(input);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
@@ -701,7 +702,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     checkpointCursor: checkpointCursor ?? (extension && retained),
     ...(execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
-    coverage: reviewedRecords(input), readPart, nextBasis});
+    coverage: reviewedRecords(input), readPart, nextBasis, bindAppendRetry});
 }
 function projectInputEvidence(evidence) {
   let remaining = 4000;
@@ -763,8 +764,11 @@ function requireNativeTurn(request, input, expectedCursor = null, stage = 'initi
   if (expected !== observed && (request.currentHost?.turnId !== expected || !associateCurrentTurn(input, request, state, stage))) {
     fail('native-call-turn-conflict');
   }
-  const advance = stage === 'initial-validation' && request.op === 'bind';
-  const evidence = inputEvidence(input, request, expectedCursor, null, state, null, null, advance);
+  const bind = request.op === 'bind', host = request.currentHost;
+  const bindAppendRetry = bind && state?.revision > 0 && state.revision === request.expectedRevision &&
+    input?.epoch === request.epoch && host?.turnId === expected && host.threadId === request.session_id;
+  const evidence = inputEvidence(input, request, expectedCursor, null, state, null, null,
+    {advance: bind && stage === 'initial-validation', bindAppendRetry});
   if (evidence.state === 'observed' && !evidence.latestInputReconciled) fail('native-input-reconciliation-required');
   if (evidence.state === 'observed' && !evidence.latestNativeInputsComplete) fail('native-input-content-coverage-unknown');
   if (evidence.state !== 'observed' && evidence.reason !== 'native-input-source-unbound') failNativeInput(stage, evidence.reason);
@@ -1178,7 +1182,9 @@ function prepareBinding(request, where, prior, currentInput) {
     if (canonical(fingerprint(where.root, item.path)) !== canonical(item.observed)) fail('input-revision-unstable');
   }
   const observation = {revision: state.revision, mode: state.mode, inspection};
-  if (prior?.mode === 'active' && prior.result === state.result && prior.nextAction !== state.nextAction &&
+  if (request.inputRevisions?.length) {
+    observation.reviewAffectedWork = 'A protected input revision was recorded. Review the outputs that used the prior input against the new source. Use the application graph or the ordinary task inspection to find the relevant outputs. Preserve any pause and unresolved effects.';
+  } else if (prior?.mode === 'active' && prior.result === state.result && prior.nextAction !== state.nextAction &&
       canonical([...savedUnresolved(prior)].sort()) !== canonical([...state.unresolved].sort())) {
     observation.reviewAffectedWork = 'Before continuing or reporting, check affected active plans and results against verified changes. Correct within authority and retain unknown effects.';
   }

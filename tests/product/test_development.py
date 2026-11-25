@@ -1213,6 +1213,31 @@ class DevelopmentContractTests(unittest.TestCase):
 
 
 class ReleaseGraphTests(unittest.TestCase):
+    def test_duty_focus_traces_design_host_interfaces_and_declared_cases(self):
+        view = query_release_graph(ROOT, focus="duty:research-learning-and-reuse")
+        self.assertTrue(view["valid"], view.get("error"))
+        self.assertEqual((view["domain"], view["state"], view["acceptance"]), ("maintenance", "declared", None))
+        nodes = {node["id"]: node for node in view["nodes"]}
+        duty = nodes["duty:research-learning-and-reuse"]
+        policy = json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", view["subject"]["revision"] + ":" + DEVELOPMENT_FILE]))
+        definition = next(row for row in policy["acceptance"]["duties"] if row["id"] == duty["key"])
+        mapping = next(row for row in policy["capabilityMap"]["accord"] if row["dutyId"] == duty["key"])
+        self.assertEqual(duty["properties"]["failureOracle"], definition["failureOracle"])
+        self.assertEqual(duty["properties"]["designReview"]["nextProbe"], mapping["nextProbe"])
+        edges = view["edges"]
+        self.assertEqual({nodes[e["to"]]["key"] for e in edges if e["type"] == "maps-to-native-capability"},
+                         set(mapping["nativeIds"]))
+        self.assertEqual({nodes[e["from"]]["key"] for e in edges if e["type"] == "case-tests-duty"},
+                         {row["id"] for row in policy["acceptance"]["admission"]["cases"] if duty["key"] in row["duties"]})
+        for edge in edges:
+            ref, = edge["sourceRefs"]
+            value = policy
+            for key in ref["pointer"][1:].split("/"):
+                value = value[int(key)] if isinstance(value, list) else value[key]
+            self.assertEqual(value, nodes[edge["to"]]["key"])
+        self.assertEqual(nodes["native-capability:cx-extensions"]["properties"]["state"], "declared")
+
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
         from yiyuan_accord import development
 

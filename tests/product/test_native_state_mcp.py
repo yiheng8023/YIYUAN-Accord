@@ -4088,6 +4088,67 @@ process.stdout.write(JSON.stringify({result,changed}));
                 revision=1 if trigger == 'capacity_retry_automatic' else 2, can_continue=True)['isError'])
             self.assertEqual(receipt.read_bytes(), original)
 
+    def test_guarded_bind_rechecks_retained_window_after_same_file_append(self):
+        script = r"""
+const fs = require('node:fs');
+const {manageTaskState} = require(process.argv[1]);
+const {params, transcript, row} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const realPath = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync;
+const source = realPath(transcript);
+const {openSync, closeSync} = fs;
+let sourceFd, appended = false;
+fs.openSync = (file, ...args) => {
+  const fd = openSync(file, ...args);
+  if (file === source) sourceFd = fd;
+  return fd;
+};
+fs.closeSync = fd => {
+  closeSync(fd);
+  if (fd === sourceFd && !appended) {
+    appended = true;
+    fs.appendFileSync(source, JSON.stringify(row) + '\n');
+  }
+};
+try {
+  process.stdout.write(JSON.stringify({result: manageTaskState(params), appended}));
+} finally {
+  Object.assign(fs, {openSync, closeSync});
+}
+"""
+        for role, part_type in (('assistant', 'output_text'), ('user', 'input_text')):
+            with self.subTest(role=role), self.app_message_fixture() as case:
+                _, _, contract = case.app_message_contract()
+                transcript = case.rollout_path()
+                append_assistant_padding(transcript, 34, 512 * 1024)
+                source = transcript.stat()
+                anchor = case.read_checkpoint()['nativeInputOriginProof']['cursor']['anchorOffset']
+                self.assertGreater(source.st_size - anchor, 16 * 1024 * 1024)
+                self.assertLess(source.st_size - anchor, 32 * 1024 * 1024)
+                preview = case.native_input_preview()
+                original = case.state_snapshot()
+                params = {**case.params, 'name': 'manage_task_state', 'arguments': {
+                    'cwd': str(case.work), 'action': 'bind', 'epoch': preview['epoch'],
+                    'expectedRevision': 1, **contract, 'nextAction': 'Keep verifying protected work'}}
+                row = rollout_item('message', role=role, content=[{'type': part_type, 'text': 'New record.'}])
+                row['timestamp'] = datetime.now(timezone.utc).isoformat()
+                run = case.run_node_json(['-e', script, str(BRIDGE)],
+                    {'params': params, 'transcript': str(transcript), 'row': row})
+                outcome = case.json_output(run)
+                self.assertTrue(outcome['appended'], outcome)
+                after = transcript.stat()
+                self.assertEqual((after.st_dev, after.st_ino), (source.st_dev, source.st_ino))
+                self.assertGreater(after.st_size, source.st_size)
+                result = outcome['result']
+                if role == 'assistant':
+                    self.assertFalse(result['isError'], result)
+                    self.assertEqual(case.read_checkpoint()['revision'], 2)
+                else:
+                    self.assertTrue(result['isError'], result)
+                    diagnostic = result['value']['nativeInputDiagnostic']
+                    self.assertEqual(diagnostic['stage'], 'initial-validation')
+                    self.assertEqual(diagnostic['readerReason'], 'transcript-path-changed-after-read')
+                    self.assertEqual(case.state_snapshot(), original)
+
     def test_long_same_turn_bind_delivers_cancellation_interrupt_and_preserves_contract(self):
         self.native_context()
         self.append_native_message(text='Keep the original pause.')
@@ -5491,6 +5552,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             inputRevisions=[{'path': 'source.txt', 'observed': observed,
                              'reason': 'The report must follow the inspected source revision.'}], **contract)
         self.assertFalse(accepted['isError'], accepted)
+        self.assertIn('protected input revision', accepted['value']['observation']['reviewAffectedWork'])
         saved = self.stored_status()['checkpoint']['inputRevisions'][0]
         self.assertEqual(saved['disposition'], 'refresh')
         self.assertEqual(saved['observed'], observed)

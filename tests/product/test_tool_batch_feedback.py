@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from tests.product.git_fixture import owned_git_environment
+from tests.product.test_native_state_mcp import NativeStateMcpFixture
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -181,3 +182,122 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             'command': 'node "${CLAUDE_PLUGIN_ROOT}/runtime/accord-hook.cjs"',
             'timeout': 3,
         }]}])
+
+
+class RepeatedCheckpointBindFeedbackTests(NativeStateMcpFixture, unittest.TestCase):
+    def test_exact_bind_retry_after_native_read_race_returns_recovery_hint_once(self):
+        _, _, contract = self.app_message_contract()
+        receipt = self.native_input_preview()
+        checkpoint = self.checkpoint_path()
+        before = checkpoint.read_bytes()
+        runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
+        other_workspace = self.work / 'different-workspace'
+        other_workspace.mkdir()
+        parameters = {'rollout': str(self.rollout_path()), 'checkpoint': str(checkpoint),
+                      'otherWorkspace': str(other_workspace), 'params': {
+            **self.params, 'name': 'manage_task_state', 'arguments': {
+                'cwd': str(self.work), 'action': 'bind', 'epoch': receipt['epoch'], 'expectedRevision': 1,
+                **contract, 'nextAction': 'Review the remaining authorized output'}}}
+        script = r"""
+const fs = require('node:fs'), path = require('node:path');
+const {createHandler} = require(process.argv[1]);
+const assert = require('node:assert/strict');
+const {rollout, checkpoint, otherWorkspace, params} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const originalCheckpoint = fs.readFileSync(checkpoint);
+let nextId = 0;
+function begin() {
+  const handle = createHandler('fixture');
+  handle({jsonrpc: '2.0', id: ++nextId, method: 'initialize', params: {
+    protocolVersion: '2025-06-18', clientInfo: {name: 'fixture', version: '1'}, capabilities: {},
+  }});
+  handle({jsonrpc: '2.0', method: 'notifications/initialized'});
+  return handle;
+}
+async function bind(handle, callId, args, race = true, native = params._meta['x-codex-turn-metadata']) {
+  const helper = {open: fs.openSync, close: fs.closeSync};
+  let descriptor = null, replaced = false;
+  fs.openSync = (file, ...rest) => {
+    const fd = helper.open(file, ...rest);
+    if (typeof file === 'string' && path.basename(file) === path.basename(rollout)) descriptor = fd;
+    return fd;
+  };
+  fs.closeSync = fd => {
+    helper.close(fd);
+    if (!race || replaced || fd !== descriptor) return;
+    fs.copyFileSync(rollout, rollout + '.replacement');
+    fs.renameSync(rollout, rollout + '.original');
+    fs.renameSync(rollout + '.replacement', rollout);
+    replaced = true;
+  };
+  try {
+    const response = await handle({jsonrpc: '2.0', id: ++nextId, method: 'tools/call',
+      params: {...params, arguments: args, _meta: {...params._meta, callId, 'x-codex-turn-metadata': native}}});
+    if (race && !replaced) throw new Error('fixture did not change the native source after reading');
+    const res = response.result;
+    assert.deepEqual(JSON.parse(res.content[0].text), res.structuredContent);
+    return {isError: res.isError, ...res.structuredContent};
+  } finally {
+    fs.openSync = helper.open;
+    fs.closeSync = helper.close;
+    if (replaced) {
+      fs.unlinkSync(rollout);
+      fs.renameSync(rollout + '.original', rollout);
+    }
+  }
+}
+(async () => {
+  const handle = begin(), args = params.arguments;
+  const changed = {...args, nextAction: 'Follow a different authorized step'};
+  const original = await bind(handle, 'same-original', args);
+  const duplicate = await bind(handle, 'same-original', args);
+  const changedPlan = await bind(handle, 'different-plan', changed);
+  const changedRevision = await bind(handle, 'another-revision', {...args, expectedRevision: 2});
+  const differentTurn = await bind(handle, 'another-turn', args, false, {
+    ...params._meta['x-codex-turn-metadata'], turn_id: 'another-turn',
+  });
+  const unmatchedOriginal = await bind(handle, 'return-original', args);
+  const unrelatedWorkspace = await bind(handle, 'another-workspace', {...args, cwd: otherWorkspace}, false);
+  const read = await handle({jsonrpc: '2.0', id: ++nextId, method: 'tools/call',
+    params: {...params, name: 'inspect_task_state', arguments: {cwd: args.cwd},
+      _meta: {...params._meta, callId: 'read-after-failure'}}});
+  assert.equal(read.result.isError, false);
+  const repeated = await bind(handle, 'different-call', Object.fromEntries(Object.entries(args).reverse()));
+  const later = await bind(handle, 'later-call', args);
+  assert.deepEqual(fs.readFileSync(checkpoint), originalCheckpoint);
+  const pendingBeforeRecovery = await bind(handle, 'pending-before-recovery', changed);
+  const recovered = await bind(handle, 'recovered', changed, false);
+  const afterRecovery = await bind(handle, 'after-recovery', changed);
+  await handle.close();
+  console.log(JSON.stringify({original, duplicate, changedPlan, changedRevision, differentTurn, unmatchedOriginal,
+    unrelatedWorkspace, repeated, later, pendingBeforeRecovery, recovered, afterRecovery}));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        observed = self.json_output(self.run_node_json(['-e', script, str(runtime)], parameters))
+        self.assertFalse(observed['recovered']['isError'], observed['recovered'])
+        self.assertEqual(observed['recovered']['observation']['revision'], 2)
+        self.assertNotIn('recoveryHint', observed['recovered'])
+        for name in ('differentTurn', 'unrelatedWorkspace'):
+            self.assertTrue(observed[name]['isError'], observed[name])
+            self.assertNotIn('recoveryHint', observed[name])
+        for name, result in observed.items():
+            if name in ('differentTurn', 'unrelatedWorkspace', 'recovered'):
+                continue
+            with self.subTest(attempt=name):
+                self.assertTrue(result['isError'], result)
+                self.assertEqual(result['reason'], 'native-input-evidence-unavailable')
+                self.assertEqual(result['nativeInputDiagnostic'], {
+                    'stage': 'initial-validation', 'readerReason': 'transcript-path-changed-after-read'})
+                self.assertIn(result['effect'], ('not-requested', 'unknown-check-post-state'))
+                self.assertEqual(result['effect'], observed['original']['effect'])
+                if name != 'repeated':
+                    self.assertNotIn('recoveryHint', result)
+
+        repeated = observed['repeated']
+        self.assertIn('inspect_task_state', repeated.get('recoveryHint', ''))
+        self.assertIn('independent authorized work', repeated['recoveryHint'])
+        if repeated['effect'] == 'unknown-check-post-state':
+            self.assertIn('unconfirmed', repeated['recoveryHint'])
+        else:
+            self.assertIn('before publication', repeated['recoveryHint'])
+        self.assertNotEqual(checkpoint.read_bytes(), before)
+        self.assertEqual(json.loads(checkpoint.read_bytes())['revision'], 2)

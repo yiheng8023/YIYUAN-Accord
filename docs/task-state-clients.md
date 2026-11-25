@@ -24,9 +24,19 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 在工具列出 `applicationGraph` 的 3.3.20 开发包中，可用
 `{cwd: absoluteWorkspace, applicationGraph: true}` 查看当前任务的目标、未决及接续关系。
+工具同时列出 `applicationGraphFocus` 时，可加入检查点中登记的准确工作区相对路径，
+例如 `{cwd: absoluteWorkspace, applicationGraph: true, applicationGraphFocus: "docs/requirements.md"}`。
+输入节点显示基准和当前观察，输出节点显示谓词状态。一个受保护输入变化时，
+同一任务内的输出读数带 `inputBasis: "review-required"`，包括仍匹配原谓词的输出。
+按输入查询可见这一项和要求输出，按输出查询可见这一项和受保护输入。
+当前输入与检查点基准一致时，`inputBasis: "current"`。基准经修订后，逐项核成品是否已响应修订。
+文件观察保留在本次图的原生来源中，完整谓词沿普通检查点调用读取。
+文件明细超出返回上限时，图保留任务关系和选中的文件，并用 `fileDetails.omitted`
+标注剩余文件数量。可逐路径查询，或通过普通状态回读完整合同。
 检查图的原生轮次、工作区、时期、修订和检查点摘要。输入未对账或来源不完整时，
-读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时，图保留未决，
-省略接续关系。只请求图时，回复包含检查点定位，完整合同通过常规状态请求读取。
+读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时省略接续关系。
+未决事项可在完整图或普通状态中读取。只请求图时，回复包含检查点定位，
+完整合同通过常规状态请求读取。
 图的读取沿用共享 MCP 处理器的执行观察。 [图格式与查询](architecture.md#querying-the-local-views)。
 
 ## 输入隔离不等于本轮正文缺失
@@ -48,6 +58,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 `includeNativeInputs:true` 的证据摘要过大时，`nativeInputEvidence.details` 为 `omitted-bounded-result`，保留真实来源、完整性和恢复标志，并给出各列表的 `counts`；列表和对账 cursor 被省略，不表示空输入或已读完。按其 `detailRead` 使用可用、兼容的现有 helper 执行只读 `status` 请求，保持相同的宿主环境和状态存储选择。核对返回的 storage、epoch、revision 及原生来源/宿主，再读取完整证据与需要的源部件；任何变化或不可用仍待核。只有取得并审查完整来源后，才使用其新鲜 cursor 对账。回退不安装组件、不改共享配置、不写状态，也不授予新的权限；helper 路径不可用时保留未决并寻找已获授权的兼容入口。
 
 普通读取后的对账使用 `nativeInputEvidence.state === "observed"` 及完整的返回游标。`unknown` 同时返回空 `pendingInputs` 时保留未决，并暂停依赖该输入的动作。同轮长输入 `bind` 还可返回下文的绑定审阅游标。有限重读仅兼容已核的同身份非控制追加。用量和命令输出只供核对。
+
+已绑定任务以当前收据与匹配修订发起原生 `bind` 时，初核与提交前复核分别可对原锚快照重读一次。每次最多读取锚点起 32 MiB 和 64 KiB 文件头。普通只读重试沿用原累计预算。重读须逐字节核对原已读范围，遇到新输入、控制记录或再次漂移须保留待核状态。
 
 `needsNativeReplay=true` 表示助手的输入基准尚不能用于绑定或续轮，不单独证明本轮正文漏收。先区分 `inputReceipt.present`、`failureWatermarkScopes` 和 `inputSource`，再将捕获文本与实际当前任务的原生输入、身份及轮次核对。完整捕获可以与 `quarantined-native-input` 同时存在；这既不是恢复成功，也不是输入必然缺失。
 
@@ -178,7 +190,10 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 `unresolved` 省略才继承旧未决条件；显式列表替换它们，移除/重述旧条件需 revisionReason 和事实或授权范围变更依据。任何未决条件阻止 verified-local 与成功退役。重绑保留旧 pause；仅在实际恢复授权成立且 prior.mode=paused 时附非空 `resumeReason` 解除。reason 文字不是授权证据。恢复隔离/输入丢失不是 resumeReason 能解决的条件；本管理工具不 replay 或 recover-lock。[未决与恢复规则](../runtime/task-checkpoint.cjs)。
 
-3.3.20 开发候选在同一个活跃目标的 `nextAction` 和未决项集合都发生变化时，成功绑定回执可带 `observation.reviewAffectedWork`，精简成功回执也保留此项。助手据此检查受新进展影响的结果。实际检查、修正及其效果以对应原件核验。
+3.3.20 开发候选接受明确的受保护输入修订后，在成功绑定回执提供
+`observation.reviewAffectedWork`。同一活跃目标的 `nextAction` 与未决项集合同时变化时，
+也会提示复核。精简成功回执保留该提示。查看输入修订、应用图相关输出和具体谓词，
+核对哪些结果实际受影响并按授权修正。暂停和未知效果依原状态处理。
 
 <a id="native-input-reconciliation"></a>
 
@@ -264,7 +279,12 @@ function retireParams(latest, absoluteWorkspace) {
 
 这些信息用于定位被拒边界，不授予重试、恢复、放宽防护或新的权限；仍须核对实际输入、来源和操作后态。已有授权下，可在来源稳定后取得新观察；对效果未知的写入须先核后态，不自动重放。先前失败保留原时点，后来读取成功也不证明其根因。此修正不宣称已找出全部历史失败的触发原因，也不启用日志观察器。`inspect_task_state` 的运行时指纹包含 `manageTaskState` 和 `nativeInputDiagnostic`，可核本次改变的已加载函数；它们仍不覆盖闭包、常量、整个软件包或其它进程。
 
-bind 缺参返回 `invalid-task-state-binding`、requiredFields/missingFields 及 `effect: "not-requested"`：该 guard 在 operate 前拒绝，补齐并重新取得最新观察，不宣称业务已变更。真正进入 operate 后的异常带 `effect: "unknown-check-post-state"`，reason保留对应诊断原因；实际 mutation 后传输失败也可能丢失成功回执。两者先 inspect 后状态并核对保留证据，再决定下一安全动作；已发生或未知效果先对账，不能自动重试，不能一概声称零写入。成功但细节超长返回精简成功回执；回查完整合同。[guard/执行](../runtime/native-state-mcp.cjs)、[传输边界](../runtime/native-state-mcp.cjs)。
+bind 缺参时返回 `invalid-task-state-binding`、requiredFields/missingFields 及
+`effect: "not-requested"`。原生输入守卫认定在检查点发表前拒绝的 bind 也返回这一效果。
+其他执行异常可能返回 `effect: "unknown-check-post-state"`，包括已发表后丢失回执。
+同一原生根任务两次用等价 bind 遇到读取后变化时，第二次拒绝可带 `recoveryHint`。
+先用同一工作区的只读状态检查核输入、修订与实际后态，再决定是否重绑。
+待核的依据只约束相关动作。成功但细节超长时，回读完整合同。[状态接口](../runtime/native-state-mcp.cjs)
 
 宿主拒绝可能发生在 adapter 前；按实际 disposition 保留未完成工作，不能换策略或路线绕过拒绝。App Server 的工具错误有结果，宿主拒绝无结果；其规范化结果不重复原始 MCP isError。管理记录、原生 metadata、工具 annotations、原因文字及本地谓词均不证明 permission、当前意图、写者所有权、接管或外部验收。[架构：调用身份与效果边界](architecture.md#current-candidate-and-scoped-connections)。
 

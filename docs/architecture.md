@@ -38,9 +38,11 @@ In Codex, events such as task startup give Accord an opportunity to supply
 guidance. The host model interprets the user's goal and decides whether a
 workflow would help. The development adapter can search the host's installed
 catalog by words in workflow names and descriptions, including workflows omitted
-from the model's initial list. For an explicit-only workflow, the coordinator
-checks the author's instructions, invocation policy and delegated authority,
-then uses a supported explicit entry. The user can describe the work in their
+from the model's initial list. It can also show enabled descriptions for
+semantic comparison across languages. For an explicit-only workflow, the
+coordinator checks the author's instructions, invocation policy and delegated
+authority, then obtains the reviewed source for the current task or sends the
+native Skill item in an authorized turn. The user can describe the work in their
 own words. Acceptance traces the original request, who selected the method,
 what reached the executor and what changed in the result.
 [Capability lookup and invocation](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare)
@@ -363,10 +365,17 @@ In the Codex development adapter the ordinary entry matches enabled Skills to
 the next substantive operation. When the host shortens a useful description,
 the existing inventory can search the native names and descriptive text with
 `skillQuery`. On desktop the installed helper can use the bundled Codex executable when PATH has no CLI. The root MCP forwards the host-supplied path. An entry that prohibits approval may decline the mixed read/write coordination tool before the plugin sees the request. Use an available native inventory or the installed metadata helper only within the current executor’s permissions.
-A single native inventory supports up to three alternative
-phrases and returns up to eight enabled matches for source review.
-The coordinator checks the selected managed source before preparing native Skill
-input. A source that reserves invocation for the user also binds delegated
+A single native inventory supports up to three alternative phrases and returns
+up to eight enabled word matches. A miss also returns up to 24 enabled
+descriptions for the host model to compare by meaning. If the word matches do
+not fit the work, set `semanticOffset: 0` and use its `nextOffset` to continue
+browsing as needed.
+
+The coordinator checks the selected managed source and policy. With
+`skillRequest.useInCurrentTask: true`, `search_skill_catalog` provides the
+verified original for the current task. For a separate supported turn, attach
+the prepared native Skill item alongside the original task request. A source
+that reserves invocation for the user also binds delegated
 selection. A material capability gap, recurring workaround or likely reduction
 in rework can justify comparing a maintained public alternative under the
 current authority. The acceptance evidence is the choice in the original task
@@ -531,6 +540,12 @@ uses adjacent records from the header or from spare read capacity. A compaction
 start in that prefix stays open until a completion matches its thread, turn and
 item ID. Input verification starts at the original anchor. A coherent retry
 compares all prefix bytes used by the observation.
+For a native bind at the current receipt and an existing matching revision,
+each of the initial and commit proofs may reread its exact retained window once
+after a same-file append. Each scan reads at most 32 MiB from the anchor plus a
+64 KiB header. The ordinary read-only retry budget stays cumulative. A changed
+prefix, new input or control, incomplete record, or another append during the
+retry still holds publication.
 An older or changed basis, pause or unverifiable prefix
 still holds dependent actions; saving a cursor neither rolls its origin forward
 nor establishes unlimited continuity or takeover.
@@ -951,6 +966,13 @@ two endpoints remain in the view. Query results can include isolated nodes.
 
 - From a maintenance checkout, run
   `python -B -m yiyuan_accord release-graph --revision HEAD --focus A06 --json`.
+  To trace how the product should discover a suitable Skill, use
+  `--focus duty:research-learning-and-reuse`. The duty gives its activation
+  condition, required outcome, normal entry and failure criterion. Follow
+  `case-tests-duty` to the declared cases and `maps-to-native-capability` to
+  the mapped host interfaces and their source references. The design review
+  records its proposed probe. Task-time availability and candidate acceptance
+  need observations from their respective owners.
   The command reads committed definitions and package bytes. Omit the focus
   to see all nodes. Repeat `--label DIMENSION=VALUE` to match all the given
   labels on each selected node. To add an acceptance observation, provide
@@ -963,11 +985,20 @@ two endpoints remain in the view. Query results can include isolated nodes.
 - From a bound root Codex task, call Accord `inspect_task_state` with the exact
   task `cwd` and `applicationGraph: true`. An observed graph references the
   native call and the checkpoint at the reconciled input epoch and revision.
-  It includes the saved goal and open items, and includes the saved next
-  action when the task can continue. Paused and held tasks retain their open
-  items. A graph-only request includes a checkpoint locator and omits the full
-  contract. Unavailable graphs carry a reason. Use the ordinary state request
-  and native evidence for full details and recheck them before consequential effects.
+  It includes the goal, open items, protected input files and required output
+  checks. A changed input puts the task's output basis under review even when
+  an individual output still matches its predicate. The task links the inputs
+  and outputs; the checkpoint defines dependencies at that level. When an
+  authorized revision becomes the new input basis, `inputBasis: "current"`
+  means the observed input bytes agree with that basis. Verify that the
+  output actually accounts for the revision. The native source includes the
+  file observations referenced by the graph.
+  With `applicationGraphFocus: "docs/requirements.md"` use an exact path from
+  the saved contract to see one input and the related outputs, or one output
+  and its input basis. The focused view omits open-item details. Paused and
+  held tasks omit the next action from either view. Use ordinary state
+  inspection with the checkpoint locator to see the full predicate details.
+  Unavailable graphs carry a reason. Recheck the current sources before effects.
 
 <a id="async-coordination"></a>
 

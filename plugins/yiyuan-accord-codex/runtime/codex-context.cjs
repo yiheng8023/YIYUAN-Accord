@@ -1887,9 +1887,13 @@ function observeNativeTranscript(binding, options = {}) {
   // Authenticate every byte this read consumed; unobserved history is not claimed.
   if (first.reason !== 'transcript-path-changed-after-read' || !prior.identity ||
       prior.tail.at(-1) !== 0x0a) return first;
-  const remaining = MAX_RETAINED_BYTES - prior.head.length - prior.tail.length;
-  if (remaining <= 0) return first;
-  const next = {maximumBytes: remaining};
+  const retained = options.inputScan?.bindAppendRetry === true && options.inputScan.retainedCursor;
+  // A guarded bind can reread its exact retained window once. Other callers
+  // share the original cumulative budget for the first scan and retry.
+  const maximumBytes = retained && prior.tailOffset === retained.anchorOffset
+    ? MAX_RETAINED_BYTES + HEAD_BYTES : MAX_RETAINED_BYTES - prior.head.length - prior.tail.length;
+  if (maximumBytes <= 0) return first;
+  const next = {maximumBytes};
   const second = readNativeTranscript(binding, options, next);
   if (!next.identity || next.identity.dev !== prior.identity.dev ||
       next.identity.ino !== prior.identity.ino || next.identity.mode !== prior.identity.mode ||

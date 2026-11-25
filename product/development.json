@@ -131,15 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.20-dev.51+r197",
+    "version": "3.3.20-dev.52+r198",
     "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
     "rule": "The developer package is selected separately from the public installation source. Verify installed bytes, actual Hook and MCP generations, unprompted selection and consequential task progress on the relevant entry. Public installation examples keep the published tag until final-candidate freeze.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.20-dev.51+r197",
-        "packageSha256": "c3ab8db20020f6a4ebaa9ffd347435e1a04129302ea4311322b2d236467be33c",
+        "packageVersion": "3.3.20-dev.52+r198",
+        "packageSha256": "0a397a1a32f406824d56208e02dd188a047fffdb5cba90886bf3755874ea1e8a",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -386,10 +386,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5190000,
+      "maxProductCodeAndTestBytes": 5220000,
       "maxTrackedFiles": 243,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The r195 graph allocation and measured 4,917,261 bytes remain recorded at 63959eea8f2eddd1011c9d56411085ee16d9eadc:product/development.json#/changeBoundary/complexityBudget. The first integrated r197 check measured 4,926,688 bytes. Allocate 12,000 additional gross bytes to cross-language Skill discovery, verified current-task source use and their focused regressions. Retain the five percent reserve of 259,500 bytes, the 243-file limit, the 36,000 primary-instruction limit and the functional requirements."
+      "rationale": "The r195 and r197 measurements remain in their tagged source records. The first integrated r197 check measured 4,926,688 bytes. Integrated r198 measured 4,954,769 bytes for the task-file and maintenance-design graph queries, guarded continuation, repeat-failure feedback and their targeted regressions. Allocate 30,000 additional gross bytes to these changes using existing entry points and files. Keep the five percent reserve at 261,000 bytes, also keeping the 243-file limit, 36,000 primary-instruction limit and published functional requirements."
     }
   },
   "source": {
@@ -6494,8 +6494,8 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Verify the developer build at the ordinary entry. Revisit the original missed Skill, external capability choice and prematurely acknowledged takeover against A02/A04/A05, including healthy continuation, source-declared restrictions, actual pending effects and sole writer. An outstanding counterexample keeps its affected obligation open. Use a bounded real maintenance task and its native results to decide each correction. Then freeze the exact candidate, run full local regression and three static checks, review applicable evidence on four axes, complete both qualification passes and verify seven product and two lifecycle jobs, both Python badges and installation instructions on the hosted commit. Publish on the existing authorization once qualified. Pi, DeepSeek, Antigravity and shared-source work retain the scopes and open questions in PLAN.",
-    "requires": "Reuse the completed r101 asset dispositions as the baseline; scope new checks to consequential changes and demonstrated gaps under PLAN current-work. Preserve necessary duties when implementations are replaced or retired; close confirmed in-scope defects with appropriate regression and actual consequence evidence. Unresolved necessary outcomes block dependent completion; other unknowns retain scope, effect and revisit triggers without becoming universal blockers. Reconcile current plans, baseline, acceptance, machine projection and affected user/release text; retain immutable history. Use existing sufficient host/third-party controls and same-host Accord enabled/disabled comparisons for incremental value; single-arm development and human rescue do not prove autonomous improvement. No new complex score, manufactured user task or business replay. The current F/A and quality, capacity and reserve declarations remain the starting requirements; changes need sourced justification, authority and impact review, not relaxed limits to recognize an old result. Before an authorized release require exact candidate/source identity, necessary full regression and statics, applicable independent review/qualification, required pre-release hosted terminals, matched notes and closed preparatory resources. After publication verify release identity, any triggered tag CI, installation, actual adoption and final owned-resource/protocol closure. Keep these subsequent outputs in their actual order rather than making them circular publication prerequisites. Declarations establish neither readiness nor authority."
+    "work": "Implement every agreed functional result through the applicable ordinary entries. Evolve the maintenance and application relation graphs with the functions and derive their facts from owning sources. Accord's real development and maintenance supply work and evidence. Prioritize applicable enabled workflows, productive recovery after a failure, normal continuation and necessary takeover, and impact tracing after a change. Keep the baseline, standards, machine contract and user guidance aligned as real dependencies and behavior change. Verify direct effects and material failure and recovery paths while implementing. Once the needed functions are usable, freeze the exact candidate and apply the current whole-version, comparative, hosted and publication requirements. Pi, DeepSeek, Antigravity and shared-source work retain the scopes and open questions in PLAN.",
+    "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. Use the same-host Accord enabled/disabled comparisons for long-term incremental value as usable compositions become available. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
     "localContractOnly": true,
@@ -6523,7 +6523,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r197",
+    "revision": "r198",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

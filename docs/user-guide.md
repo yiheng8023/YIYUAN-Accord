@@ -59,7 +59,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 先给助手材料，再说清你想拿到什么。例如：“请把这两份记录整理成待办，标明哪些已完成、哪些现在能做、哪些要等。每条注明依据。”也可以直接交代要修改什么，或请助手核对进度后继续未完工作。你无需先选 Skill、工具或检查点格式。
 
-初装只需宿主和 Accord。Matt Skills 等第三方技能包和 CC Switch 都可选。原生工具够用就直接完成。有具体缺口或更合适的方案时，助手应自行在宿主市场或公开网络查找工具，向你说明用途、权限和维护成本。新增安装、启用或信任需要你确认；同一条件下已确认的操作可直接接续。安装后按任务需要选用并核实结果。宿主后来补齐功能时，先验证能否接替，再停止使用多余的任务配置。冻结或卸载共享扩展前要核实归属、其他使用方和恢复办法。
+初装只需宿主和 Accord。已启用的 Matt Skills 等工作流会和宿主能力一起按实际任务选择。先考虑哪种方法能让成品更可靠或少返工。你用日常语言表达目标即可，助手核对并采用适合的工作流，把方法用在成品上。CC Switch 等管理工具按需使用。有实际缺口或可预见的改进时，助手会比较宿主市场或公开来源。新增安装、启用或信任由你确认。替换或退出已用扩展前，先核接替效果、现有使用方和恢复办法。
 
 有时助手能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，助手应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
@@ -213,7 +213,7 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 
 Give the assistant your material and say what you want back. For example, “Turn these two notes into a checklist. Mark what is done, what I can do now, and what has to wait. Name the source for each item.” You can also ask for a change or ask the assistant to verify progress and continue. You need not choose the Skills, tools or checkpoint format.
 
-A fresh installation can use just the host and Accord. Third-party Skill packs such as Matt Skills and managers such as CC Switch are optional. When native tools suffice, the assistant can deliver directly. A gap or a credible improvement should prompt it to look for a tool in the host marketplace or on the public web and explain its purpose, permissions and upkeep. You confirm any new installation, enablement or trust. An existing confirmation can cover the same effect under the same conditions. The assistant should then use the addition when relevant and verify its result. When the host gains an equivalent feature, verify it first and release the redundant task setup. Freezing or removing a shared extension requires checking ownership, dependents and recovery.
+A fresh installation can use just the host and Accord. If you have enabled workflows such as Matt Skills, the assistant considers them alongside host capabilities and selects the ones that improve the result or reduce rework. Describe the goal in your own words. The assistant checks how the author allows the workflow to be used and applies it to the work. Managers such as CC Switch are optional. For a material gap or a worthwhile improvement, the assistant compares tools from the host marketplace or public sources. You confirm new installation, enablement or trust. Before replacing or removing an extension, check that the alternative works and account for existing users and recovery.
 
 Sometimes the assistant can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 

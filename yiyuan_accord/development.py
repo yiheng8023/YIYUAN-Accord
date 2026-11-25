@@ -940,8 +940,9 @@ def _graph_run(run, pins, subject, contract, projection):
     return admission, None if legacy_192 or legacy_193 else readback
 
 
-def _release_relations(policy, admission, readback):
+def _release_relations(contract, admission, readback):
     nodes, edges = {}, []
+    policy = contract["acceptance"]["admission"]
     requirements = policy["acceptanceRequirements"]
     base = "/acceptance/admission"
 
@@ -988,6 +989,34 @@ def _release_relations(policy, admission, readback):
     ):
         raise ValueError("acceptance counts or identifiers disagree with the declaration")
 
+    duties = contract["acceptance"].get("duties", [])
+    for index, duty in enumerate(duties):
+        fields = ("name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle")
+        node("duty", duty["id"], {"duties": [duty["id"]]}, f"/acceptance/duties/{index}",
+             {"state": "declared", **{field: duty[field] for field in fields}})
+
+    # The capability map is a dated design review. Only the admission sources
+    # below may attach acceptance observations to this maintenance view.
+    capability_map = contract.get("capabilityMap", {})
+    for index, native in enumerate(capability_map.get("native", [])):
+        fields = ("name", "surface", "conditions", "officialSource")
+        node("native-capability", native["id"], native, f"/capabilityMap/native/{index}",
+             {"state": "declared", **{field: native[field] for field in fields}})
+    for index, mapping in enumerate(capability_map.get("accord", [])):
+        duty_id = f"duty:{mapping['dutyId']}"
+        pointer = f"/capabilityMap/accord/{index}"
+        if duty_id not in nodes or "designReview" in nodes[duty_id]["properties"]:
+            raise ValueError("capability map must resolve to one declared duty")
+        duty_node = nodes[duty_id]
+        duty_node["properties"]["designReview"] = {
+            "reviewedAt": capability_map["reviewedAt"],
+            **{key: mapping[key] for key in ("role", "nextProbe", "assessment")}}
+        duty_node["sourceRefs"].extend([{"source": "development", "pointer": pointer},
+                                       {"source": "development", "pointer": "/capabilityMap/reviewedAt"}])
+        for offset, capability_id in enumerate(mapping["nativeIds"]):
+            edge(duty_id, "maps-to-native-capability", f"native-capability:{capability_id}",
+                 f"{pointer}/nativeIds/{offset}")
+
     for index, scope in enumerate(policy["scopes"]):
         node("scope", scope["id"], scope, f"{base}/scopes/{index}", {})
     for index, case in enumerate(policy["cases"]):
@@ -1004,6 +1033,9 @@ def _release_relations(policy, admission, readback):
                 refs.append(report_ref(f"{section}/{key}"))
         case_id = node("case", key, case, pointer, props, *refs)
         edge(case_id, "case-in-scope", f"scope:{case['scope']}", pointer + "/scope")
+        if duties:
+            for offset, duty_id in enumerate(case.get("duties", [])):
+                edge(case_id, "case-tests-duty", f"duty:{duty_id}", f"{pointer}/duties/{offset}")
     defined, missing_pairs = set(), set()
     for index, rule in enumerate(requirements):
         key, pointer = rule["id"], f"{base}/acceptanceRequirements/{index}"
@@ -1050,7 +1082,7 @@ def _release_relations(policy, admission, readback):
         for dependency in verdict.get("blockedBy", []):
             edge(requirement, "blocked-by", f"requirement:{dependency}", None, evidence=evidence)
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
-        raise ValueError("graph refers to an undeclared obligation, requirement or scope")
+        raise ValueError("graph refers to an undeclared node")
     if admission:
         required_pairs = {(claim, scope) for claim, scopes in policy["requiredCoverage"].items() for scope in scopes}
         progress = admission["progress"]
@@ -1104,7 +1136,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
             admission, readback = _graph_run(run, pins, subject, contract, projection)
             for name, digest in pins.items():
                 sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
-        nodes, edges = _release_relations(contract["acceptance"]["admission"], admission, readback)
+        nodes, edges = _release_relations(contract, admission, readback)
         selected = set(nodes)
         if focus:
             matches = [node_id for node_id, node in nodes.items() if focus in (node_id, node["key"])]
