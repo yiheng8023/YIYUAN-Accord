@@ -14,7 +14,8 @@ import subprocess
 from urllib.parse import urlsplit
 
 from .identity import _bounded_git_bytes, _bounded_regular_bytes, _strict_json_object
-from .admission import CURRENT_SCHEMA, admission_contract_errors, declaration_case_binding_summary
+from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_package_snapshot,
+                        admission_contract_errors, declaration_case_binding_summary, evidence_subject)
 
 
 DEVELOPMENT_FILE = "product/development.json"
@@ -856,6 +857,288 @@ def _inspect_development(root):
 def verify_development(root):
     """Verify the active development source plus its unchanged predecessor data."""
     return _inspect_development(root)[0]
+
+
+_GRAPH_LABEL_FIELDS = {"host": "host", "entry": "entry", "claim": "claims", "duty": "duties"}
+_GRAPH_EVIDENCE_LIMIT = 16 * 1024 * 1024
+
+
+def _graph_evidence(path, digest):
+    raw, error = _bounded_regular_bytes(path, limit=_GRAPH_EVIDENCE_LIMIT)
+    if error:
+        raise ValueError(f"{path.name}: source is {error}")
+    if sha256(raw).hexdigest() != digest:
+        raise ValueError(f"{path.name}: source digest differs from its pin")
+    return raw
+
+
+def _graph_digest(value, length=64):
+    return isinstance(value, str) and len(value) == length and re.fullmatch(r"[0-9a-f]+", value) is not None
+
+
+def _graph_root_is_bound(receipt, version, legacy_192):
+    if (not _text(receipt.get("epoch")) or type(receipt.get("revision")) is not int or receipt["revision"] < 1
+            or not _graph_digest(receipt.get("checkpointSha256"))):
+        return False
+    if legacy_192:
+        fingerprints = receipt.get("functionSha256")
+        return (all(_text(receipt.get(key)) for key in ("thread", "turn"))
+                and receipt.get("runtimeVersion") == version and isinstance(fingerprints, dict)
+                and bool(fingerprints) and all(_graph_digest(value) for value in fingerprints.values())
+                and isinstance(receipt.get("responsibility"), dict) and bool(receipt["responsibility"]))
+    return (all(_text(receipt.get(key)) for key in ("threadId", "turnId"))
+            and _graph_digest(receipt.get("promptSha256"))
+            and type(receipt.get("inputCount")) is int and receipt["inputCount"] > 0)
+
+
+def _graph_run(run, pins, subject, contract, projection):
+    report, readback = [
+        _strict_json_object(_graph_evidence(run / f"{name}.json", digest).decode("utf-8-sig"))
+        for name, digest in pins.items()
+    ]
+    admission = report["evidenceAdmission"]
+    package_sha = projection["packageSha256"]
+    version = contract["delivery"]["version"]
+    legacy_193 = version == "3.3.20-dev.47+r193"
+    legacy_192 = version == "3.3.20-dev.46+r192"
+    cases_field = "accepted" if legacy_193 else "acceptedCases"
+    phases = readback["phases"]
+    receipt = phases[0]["root"]
+    if (report["valid"] is not True or report["productId"] != contract["productId"]
+            or report["release"] != version
+            or report["hostChecks"][projection["id"]]["identity"]["packageSha256"] != package_sha
+            or readback["subject"] != subject or readback["reportSha256"] != pins["report"]
+            or [phase["phase"] for phase in phases] != ["observe", "recheck"]
+            or receipt != phases[1]["root"] or not _graph_root_is_bound(receipt, version, legacy_192)
+            or any(len({phase[key] for phase in phases}) != 2 or any(
+                not _graph_digest(phase[key]) for phase in phases)
+                for key in ("nativeSha256", "controlSha256"))
+            or admission["acceptedCases"] != readback[cases_field]
+            or type(admission["candidateEligible"]) is not bool
+            or admission["candidateEligible"] is not readback["candidateEligible"]):
+        raise ValueError("report and readback do not bind to the same acceptance subject")
+    if not legacy_193 and (phases[0]["nonce"] == phases[1]["nonce"]
+        or not all(_graph_digest(phase["nonce"], 32) for phase in phases)):
+        raise ValueError("readback stage identity is invalid")
+    if legacy_192:
+        if readback["passed"] is not True:
+            raise ValueError("the historical readback did not pass")
+    elif (admission["progress"] != readback["progress"]
+          or not legacy_193 and readback["projectionMatchesOfficial"] is not True):
+        raise ValueError("readback progress or projection differs from the official report")
+    if not (legacy_192 or legacy_193) and not _graph_digest(readback["scopeSha256"]):
+        raise ValueError("readback intake identity is invalid")
+    if legacy_193 and "requirementA01" in readback and (
+        readback["requirementA01"] != admission["acceptanceRequirements"]["A01"]
+    ):
+        raise ValueError("the historical A01 readback disagrees with the official report")
+    for section in ("currentApplicability", "currentParentApplicability", "obligationEvidence"):
+        for item in admission.get(section, {}).values():
+            current = item["current"]
+            if current["subject"] != subject or current["packageSha256"] != package_sha:
+                raise ValueError("an admitted observation belongs to a different subject or package")
+    return admission, None if legacy_192 or legacy_193 else readback
+
+
+def _release_relations(policy, admission, readback):
+    nodes, edges = {}, []
+    requirements = policy["acceptanceRequirements"]
+    base = "/acceptance/admission"
+
+    def node(kind, key, row, pointer, properties, *evidence):
+        node_id = f"{kind}:{key}"
+        labels = {}
+        for label, field in _GRAPH_LABEL_FIELDS.items():
+            if field in row:
+                values = row[field]
+                labels[label] = [values] if isinstance(values, str) else sorted(set(values))
+        labels.update(kind=[kind])
+        if "state" in properties:
+            labels["state"] = [properties["state"]]
+        if node_id in nodes:
+            raise ValueError("duplicate graph node in development declaration")
+        nodes[node_id] = {"id": node_id, "kind": kind, "key": key, "labels": labels,
+                          "properties": properties,
+                          "sourceRefs": [{"source": "development", "pointer": pointer}, *evidence]}
+        return node_id
+
+    def edge(source, relation, target, pointer, properties=None, evidence=None):
+        refs = [{"source": "development", "pointer": pointer}] if pointer else []
+        if evidence:
+            refs.append(evidence)
+        edges.append({"from": source, "type": relation, "to": target, "sourceRefs": refs,
+                      "properties": properties or {}})
+
+    def report_ref(pointer):
+        return {"source": "report", "pointer": "/evidenceAdmission/" + pointer}
+
+    accepted = set(admission["acceptedCases"]) if admission else set()
+    observed = set(readback["observedObligations"]) if readback else set()
+    verdicts = admission["acceptanceRequirements"] if admission else {}
+    if admission and (
+        verdicts.keys() != {row["id"] for row in requirements}
+        or any(type(verdict["complete"]) is not bool for verdict in verdicts.values())
+        or sum(verdict["complete"] for verdict in verdicts.values()) != admission["progress"]["requirementsComplete"]
+        or ("A08" in verdicts and verdicts["A08"].get("blockedBy") != _integration_blockers(verdicts))
+        or not accepted <= {row["id"] for row in policy["cases"]}
+        or len(admission["acceptedCases"]) != len(accepted)
+        or len(accepted) != admission["progress"]["casesAccepted"]
+        or readback and (len(observed) != len(readback["observedObligations"])
+                         or len(observed) != readback["obligationCount"])
+    ):
+        raise ValueError("acceptance counts or identifiers disagree with the declaration")
+
+    for index, scope in enumerate(policy["scopes"]):
+        node("scope", scope["id"], scope, f"{base}/scopes/{index}", {})
+    for index, case in enumerate(policy["cases"]):
+        key, pointer = case["id"], f"{base}/cases/{index}"
+        state = ("accepted" if key in accepted else "not-admitted") if admission else "unobserved"
+        props = {"state": state}
+        refs = [report_ref("acceptedCases")] if admission else []
+        for section in ("currentApplicability", "currentParentApplicability"):
+            if admission and key in admission.get(section, {}):
+                item = admission[section][key]
+                props[section] = {"originalSubject": item["original"]["subject"],
+                                  "evidenceSha256": item["evidenceSha256"],
+                                  "sourceDelta": item["contemporary"].get("sourceDelta")}
+                refs.append(report_ref(f"{section}/{key}"))
+        case_id = node("case", key, case, pointer, props, *refs)
+        edge(case_id, "case-in-scope", f"scope:{case['scope']}", pointer + "/scope")
+    defined, missing_pairs = set(), set()
+    for index, rule in enumerate(requirements):
+        key, pointer = rule["id"], f"{base}/acceptanceRequirements/{index}"
+        verdict = verdicts.get(key, {})
+        evidence = report_ref(f"acceptanceRequirements/{key}")
+        obligations = {item["id"] for item in rule["outcomeObligations"]}
+        missing = set(verdict["missingObligations"]) if admission and obligations else set()
+        reasons = verdict["missingObligationReasons"] if admission and obligations else {}
+        coverage = rule["requiredCoverage"]
+        gaps = verdict["missingScopes"] if admission else {}
+        if admission and (not missing <= obligations or reasons.keys() != missing
+                          or any(not _text(reason) for reason in reasons.values())
+                          or readback and observed & obligations != obligations - missing
+                          or gaps.keys() != coverage.keys()
+                          or any(item["scope"] not in gaps[item["claim"]]
+                                 for item in rule["outcomeObligations"] if item["id"] in missing)
+                          or verdict["complete"] and (missing or any(gaps.values()) or verdict.get("blockedBy"))):
+            raise ValueError(f"{key}: obligation verdicts disagree with the readback")
+        defined.update(obligations)
+        requirement = node("requirement", key, {}, pointer, {"complete": verdict.get("complete")},
+                           *([evidence] if admission else []))
+        for claim, scopes in coverage.items():
+            missing_scopes = set(gaps[claim]) if admission else set()
+            if not missing_scopes <= set(scopes):
+                raise ValueError(f"{key}: report gap is absent from the declaration")
+            missing_pairs.update((claim, scope) for scope in missing_scopes)
+            for offset, scope in enumerate(scopes):
+                state = ("missing" if scope in missing_scopes else "covered") if admission else "unobserved"
+                edge(requirement, "requires-scope", f"scope:{scope}",
+                     f"{pointer}/requiredCoverage/{claim}/{offset}", {"claim": claim, "state": state},
+                     evidence if admission else None)
+        for offset, item in enumerate(rule["outcomeObligations"]):
+            item_id, item_ref = item["id"], f"{pointer}/outcomeObligations/{offset}"
+            state = ("missing" if item_id in missing else "supported") if admission else "unobserved"
+            refs = [evidence] if admission else []
+            if readback:
+                refs.append({"source": "readback", "pointer": "/observedObligations"})
+            properties = {"state": state}
+            if item_id in missing:
+                properties["reason"] = reasons[item_id]
+            obligation = node("obligation", item_id, {"claims": [item["claim"]]}, item_ref, properties, *refs)
+            edge(requirement, "has-obligation", obligation, item_ref)
+            edge(obligation, "obligation-in-scope", f"scope:{item['scope']}", item_ref + "/scope")
+        for dependency in verdict.get("blockedBy", []):
+            edge(requirement, "blocked-by", f"requirement:{dependency}", None, evidence=evidence)
+    if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
+        raise ValueError("graph refers to an undeclared obligation, requirement or scope")
+    if admission:
+        required_pairs = {(claim, scope) for claim, scopes in policy["requiredCoverage"].items() for scope in scopes}
+        progress = admission["progress"]
+        if (not missing_pairs <= required_pairs or len(required_pairs) != progress["coverageTotal"]
+                or len(required_pairs - missing_pairs) != progress["coverageVerified"]):
+            raise ValueError("scope totals disagree with the report gaps")
+        if admission["candidateEligible"] and (len(accepted) != len(policy["cases"]) or missing_pairs
+                or admission["functionalCompletion"] is not True or admission["errors"]):
+            raise ValueError("candidate eligibility conflicts with recorded acceptance gaps")
+    return nodes, edges
+
+
+def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
+                        readback_sha256=None, focus=None, labels=()):
+    """Derive a read-only maintenance view from one Git subject and optional pinned evidence."""
+    graph = {"schema": "yiyuan-accord-relation-graph/v1", "domain": "maintenance",
+             "valid": False, "state": "unavailable", "subject": None, "sources": {},
+             "nodes": [], "edges": []}
+    try:
+        pins = {"report": report_sha256, "readback": readback_sha256}
+        if run is None and any(value is not None for value in pins.values()):
+            raise ValueError("supply the run directory with both evidence pins")
+        if run is not None and not all(_graph_digest(value) for value in pins.values()):
+            raise ValueError("supply independent SHA-256 pins for both evidence files")
+        selections = []
+        for expression in labels:
+            dimension, equals, value = expression.partition("=")
+            if not equals or not value or dimension not in (*_GRAPH_LABEL_FIELDS, "kind", "state"):
+                raise ValueError("use a host, entry, claim, duty, kind or state label with DIMENSION=VALUE")
+            selections.append((dimension, value))
+        root = Path(root).resolve()
+        subject = evidence_subject(root, revision)
+        locator = f"{subject['revision']}:{DEVELOPMENT_FILE}"
+        raw = _git(root, "show", locator)
+        contract = _strict_json_object(raw.decode("utf-8"))
+        if contract["schema"] != V5_SCHEMA or contract["acceptance"]["admission"]["schema"] != CURRENT_SCHEMA:
+            raise ValueError("the Git subject uses an unsupported development or acceptance format")
+        projection, = contract["delivery"]["hostProjections"]
+        package = Path(projection["manifest"]).parent.parent.as_posix()
+        snapshot = _revision_package_snapshot(root, subject["revision"], package,
+                                              {"calls": 0, "files": 0, "bytes": 0})
+        manifest = _strict_json_object(snapshot["files"][projection["manifest"]].decode("utf-8"))
+        if (snapshot["sha256"] != projection["packageSha256"]
+                or projection["packageVersion"] != manifest["version"]
+                or projection["packageVersion"] != contract["delivery"]["version"]):
+            raise ValueError("Git package contents or version disagree with the development declaration")
+        sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
+        admission = readback = None
+        if run is not None:
+            run = Path(run).absolute()
+            admission, readback = _graph_run(run, pins, subject, contract, projection)
+            for name, digest in pins.items():
+                sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
+        nodes, edges = _release_relations(contract["acceptance"]["admission"], admission, readback)
+        selected = set(nodes)
+        if focus:
+            matches = [node_id for node_id, node in nodes.items() if focus in (node_id, node["key"])]
+            if len(matches) != 1:
+                raise ValueError("focus must resolve to one declared node")
+            focal, = matches
+            selected = {focal}
+            for rel in edges:
+                if focal == rel["from"]:
+                    selected.add(rel["to"])
+                if focal == rel["to"]:
+                    selected.add(rel["from"])
+            scope_ids = {key for key in selected if nodes[key]["kind"] == "scope"}
+            selected.update(rel["from"] for rel in edges
+                            if rel["type"] == "case-in-scope" and rel["to"] in scope_ids)
+        selected = {key for key in selected if all(
+            value in nodes[key]["labels"].get(dimension, ()) for dimension, value in selections)}
+        if run is not None:
+            for name, digest in pins.items():
+                _graph_evidence(run / f"{name}.json", digest)
+        if revision == "HEAD" and evidence_subject(root) != subject:
+            raise ValueError("HEAD changed during graph derivation")
+        graph.update(valid=True, state="observed" if admission else "declared",
+                     subject={**subject, "version": projection["packageVersion"],
+                              "packageSha256": snapshot["sha256"]}, sources=sources,
+                     nodes=[node for key, node in nodes.items() if key in selected],
+                     edges=[rel for rel in edges if rel["from"] in selected and rel["to"] in selected],
+                     acceptance=({**{key: admission[key] for key in ("progress", "candidateEligible")},
+                                  "obligationsRechecked": readback is not None} if admission else None))
+    except ValueError as error:
+        graph["error"] = str(error)
+    except (LookupError, AttributeError, TypeError, OSError, subprocess.SubprocessError):
+        graph["error"] = "a required source, Git object or graph field is unavailable"
+    return graph
 
 
 def _successor_navigation_errors(root, node):

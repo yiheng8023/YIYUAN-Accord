@@ -926,6 +926,36 @@ reach maintenance through an authorized evidence submission with only the
 needed facts and provenance. Review that submission on its own scope before
 using it for acceptance. Each side derives and retires its own index.
 
+##### Querying the local views
+
+Both entry points return `yiyuan-accord-relation-graph/v1`. The envelope names
+its `domain`, observation `state` and exact `subject`. Named `sources` hold
+locators and digests for stored bytes. Each node has an opaque ID, a kind,
+multivalued labels, properties and source references. Each edge has a type,
+two node IDs, properties and source references. A source reference pairs a
+source name with a JSON Pointer. A filtered result includes only edges whose
+two endpoints remain in the view. Query results can include isolated nodes.
+
+- From a maintenance checkout, run
+  `python -B -m yiyuan_accord release-graph --revision HEAD --focus A06 --json`.
+  The command reads committed definitions and package bytes. Omit the focus
+  to see all nodes. Repeat `--label DIMENSION=VALUE` to match all the given
+  labels on each selected node. To add an acceptance observation, provide
+  `--run`, `--report-sha256` and `--readback-sha256` from the owning review.
+  The command matches the Git subject and package against the pinned report
+  and its initial and repeat readback.
+  Older readbacks may leave individual obligation verdicts attributable
+  only to the report.
+  A declaration-only query leaves acceptance unobserved.
+- From a bound root Codex task, call Accord `inspect_task_state` with the exact
+  task `cwd` and `applicationGraph: true`. An observed graph references the
+  native call and the checkpoint at the reconciled input epoch and revision.
+  It includes the saved goal and open items, and includes the saved next
+  action when the task can continue. Paused and held tasks retain their open
+  items. A graph-only request includes a checkpoint locator and omits the full
+  contract. Unavailable graphs carry a reason. Use the ordinary state request
+  and native evidence for full details and recheck them before consequential effects.
+
 <a id="async-coordination"></a>
 
 ### Synchronization and asynchronous work

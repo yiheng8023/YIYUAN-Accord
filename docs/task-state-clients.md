@@ -22,6 +22,13 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 若细节标为 `omitted-bounded-result`，先读 `checkpointSource.path` 的完整字节，对实际解析的同一份字节计算 SHA-256 并比对 checkpointSource.sha256，取得完整合同。保存文件只有基线/谓词；当前业务文件观察需另行检查。依赖动作前再次 inspect 并核对当前输入、epoch、revision、digest、pause 与恢复标志；变化或未知仍未决，不能把省略字段当空值。[超长返回](../runtime/native-state-mcp.cjs)、[架构：完整状态与有界返回](architecture.md#current-candidate-and-scoped-connections)。
 
+在工具列出 `applicationGraph` 的 3.3.20 开发包中，可用
+`{cwd: absoluteWorkspace, applicationGraph: true}` 查看当前任务的目标、未决及接续关系。
+检查图的原生轮次、工作区、时期、修订和检查点摘要。输入未对账或来源不完整时，
+读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时，图保留未决，
+省略接续关系。只请求图时，回复包含检查点定位，完整合同通过常规状态请求读取。
+图的读取沿用共享 MCP 处理器的执行观察。 [图格式与查询](architecture.md#querying-the-local-views)。
+
 ## 输入隔离不等于本轮正文缺失
 
 Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子代理文件则可能没有该后缀。3.3.3 兼容修复（先在 `3.3.2-dev.21` 验证）对带后缀路径要求明确的 v2 元数据，并核对文件名首 UUID、`meta.id`、`meta.session_id` 与绑定线程一致；继续要求根来源字符串白名单，拒绝子代理分类及非空父线程/代理路径。原生调用的 thread/tree 隔离不变，后缀本身不提供身份或权限。

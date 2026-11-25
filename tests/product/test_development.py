@@ -17,7 +17,7 @@ from tests.product.git_fixture import owned_git_environment
 
 from yiyuan_accord.development import (
     DEVELOPMENT_FILE, development_contract_errors, development_is_declared,
-    verify_development,
+    query_release_graph, verify_development,
 )
 
 
@@ -1210,6 +1210,100 @@ class DevelopmentContractTests(unittest.TestCase):
         self.assertEqual(report["scope"], "development-source-conformance-only")
         self.assertFalse(report["functionalCompletion"])
 
+
+
+class ReleaseGraphTests(unittest.TestCase):
+    def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
+        from yiyuan_accord import development
+
+        with tempfile.TemporaryDirectory(prefix="accord-release-graph-") as temporary:
+            root = Path(temporary).resolve()
+            env = owned_git_environment()
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                    env=env, stderr=subprocess.PIPE, timeout=30).decode().strip()
+
+            def write(path, value):
+                source = json.dumps(value).encode()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(source)
+                return hashlib.sha256(source).hexdigest()
+
+            git("init")
+            manifest = "plugins/codex/.codex-plugin/plugin.json"
+            version = "3.3.20-dev.48+r194"
+            manifest_sha = write(root / manifest, {"version": version})
+            package_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(manifest_sha)).hexdigest()
+            declaration = {"schema": development.CURRENT_SCHEMA,
+                "scopes": [{"id": "ordinary", "claims": ["function", "lifecycle"]},
+                           {"id": "isolated", "claims": ["function", "lifecycle"]}],
+                "cases": [{"id": "example", "scope": "ordinary"}],
+                "requiredCoverage": {"function": ["ordinary"]},
+                "acceptanceRequirements": [{"id": "A01", "requiredCoverage": {"function": ["ordinary"]},
+                    "outcomeObligations": [{"id": "result", "scope": "ordinary", "claim": "function"}]}]}
+            write(root / DEVELOPMENT_FILE, {"schema": development.V5_SCHEMA, "productId": "test-accord",
+                "acceptance": {"admission": declaration}, "delivery": {"version": version,
+                    "hostProjections": [{"id": "codex", "manifest": manifest,
+                                         "packageSha256": package_sha, "packageVersion": version}]}})
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "-m", "Declare graph sources")
+            subject = {"revision": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}")}
+            (root / DEVELOPMENT_FILE).write_text("Changed working tree", encoding="utf-8")
+            declared = query_release_graph(root, focus="scope:isolated", labels=["claim=function", "claim=lifecycle"])
+            self.assertEqual((declared["state"], declared["acceptance"], declared["edges"]), ("declared", None, []))
+            self.assertEqual([node["id"] for node in declared["nodes"]], ["scope:isolated"])
+
+            run = root / "run"
+            common = {"acceptedCases": ["example"], "progress": {"casesAccepted": 1, "requirementsComplete": 1,
+                        "coverageTotal": 1, "coverageVerified": 1},
+                      "candidateEligible": True}
+            report_path = run / "report.json"
+            report_sha = write(report_path, {"valid": True, "productId": "test-accord", "release": version,
+                "hostChecks": {"codex": {"identity": {"packageSha256": package_sha}}},
+                "evidenceAdmission": {**common, "functionalCompletion": True, "errors": [],
+                    "acceptanceRequirements": {"A01": {"complete": True, "missingObligations": [],
+                       "missingObligationReasons": {}, "missingScopes": {"function": []}}}}})
+            receipt = {"threadId": "current-thread", "turnId": "current-turn", "inputCount": 1,
+                       "promptSha256": "3" * 64, "epoch": "current-input", "revision": 1, "checkpointSha256": "a" * 64}
+            readback = {**common, "subject": subject, "reportSha256": report_sha, "projectionMatchesOfficial": True,
+                "scopeSha256": "b" * 64, "observedObligations": ["result"],
+                "phases": [{"phase": "observe", "root": receipt, "nonce": "c" * 32,
+                            "nativeSha256": "d" * 64, "controlSha256": "e" * 64},
+                           {"phase": "recheck", "root": receipt, "nonce": "f" * 32,
+                            "nativeSha256": "1" * 64, "controlSha256": "2" * 64}],
+                "obligationCount": 1}
+            readback_path = run / "readback.json"
+            pins = {"report_sha256": report_sha, "readback_sha256": write(readback_path, readback)}
+            observed = query_release_graph(root, run=run, focus="A01", **pins)
+            self.assertTrue(observed["valid"], observed)
+            self.assertEqual(observed["state"], "observed")
+            self.assertEqual({node["id"] for node in observed["nodes"]},
+                {"requirement:A01", "scope:ordinary", "case:example", "obligation:result"})
+            self.assertTrue(observed["acceptance"]["candidateEligible"])
+            self.assertTrue(observed["acceptance"]["obligationsRechecked"])
+
+            altered = write(readback_path, {**readback, "subject": {"threadId": "an-application-task"}})
+            foreign = query_release_graph(root, run=run, **{**pins, "readback_sha256": altered})
+            self.assertEqual(foreign["state"], "unavailable", foreign)
+            self.assertIn("same acceptance subject", foreign["error"])
+            drift = copy.deepcopy(readback)
+            drift["phases"][1]["root"] = {**receipt, "epoch": "different-input"}
+            changed_pin = write(readback_path, drift)
+            self.assertFalse(query_release_graph(root, run=run, **{**pins, "readback_sha256": changed_pin})["valid"])
+            write(readback_path, readback)
+            build = development._release_relations
+
+            def change_during_query(*arguments):
+                relations = build(*arguments)
+                report_path.write_bytes(b"Changed while deriving the graph")
+                return relations
+
+            with patch.object(development, "_release_relations", side_effect=change_during_query):
+                raced = query_release_graph(root, run=run, **pins)
+            self.assertEqual((raced["state"], raced["nodes"]), ("unavailable", []))
+            self.assertIn("differs from its pin", raced["error"])
 
 
 class SuccessorDevelopmentTests(unittest.TestCase):

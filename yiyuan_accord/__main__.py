@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 from .control import host_check, verify_product
-from .development import verify_development
+from .development import query_release_graph, verify_development
 from .guardrails import repository_relative_path
 from .identity import _bounded_regular_bytes, _git_read_environment, _strict_json_object
 
@@ -195,6 +195,7 @@ def main():
         "verify": "Check product sources, preserved predecessor integrity and applicable admission records.",
         "host-check": "Check an adapter declaration for static consistency; does not start or qualify a live host.",
         "verify-development": "Check the current development contract and its machine projections.",
+        "release-graph": "Read a pinned release maintenance graph.",
     }
     for command, description in commands.items():
         child = subparsers.add_parser(command, help=description, description=description)
@@ -205,6 +206,14 @@ def main():
         if command == "host-check":
             child.add_argument("--adapter", required=True,
                                help="Adapter declaration ID, for example codex.")
+        if command == "release-graph":
+            child.add_argument("--revision", default="HEAD", help="HEAD or a Git commit ID.")
+            child.add_argument("--run", type=Path, help="Directory containing report.json and readback.json.")
+            child.add_argument("--report-sha256", help="Independent pin for the official report.")
+            child.add_argument("--readback-sha256", help="Independent pin for the initial and repeat readback.")
+            child.add_argument("--focus", help="Unique node identifier, for example A06 or requirement:A06.")
+            child.add_argument("--label", action="append", default=[], metavar="DIMENSION=VALUE",
+                               help="Match every supplied label on the same node.")
 
     child = subparsers.add_parser('check-snapshot', help='Check current v5 statics on a tracked working-tree snapshot in a new isolated directory.')
     child.add_argument('--root', type=Path, default=Path.cwd())
@@ -224,6 +233,9 @@ def main():
         report = host_check(args.root, args.adapter)
     elif args.command == "verify-development":
         report = verify_development(args.root)
+    elif args.command == "release-graph":
+        report = query_release_graph(args.root, args.revision, run=args.run, report_sha256=args.report_sha256,
+                                     readback_sha256=args.readback_sha256, focus=args.focus, labels=args.label)
     else:
         report = verify_product(args.root)
     output = report

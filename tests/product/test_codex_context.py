@@ -641,6 +641,127 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(self.receipt_path().read_bytes(), before_receipt)
 
 
+class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
+    def graph(self, **arguments):
+        params = {**self.params, 'arguments': {'cwd': str(self.work), 'applicationGraph': True, **arguments}}
+        reply = self.inspect(params)
+        self.assertFalse(reply['isError'], reply)
+        return reply['value']['applicationGraph']
+
+    def test_stdio_graph_uses_current_checkpoint_and_leaves_state_unchanged(self):
+        self.native_context()
+        self.assertEqual(self.graph()['reason'], 'checkpoint-unavailable')
+        snapshot = self.native_input_preview()
+        (self.work / 'source.txt').write_text('protected', encoding='utf-8')
+        contract = output_contract('Deliver the result', 'Finish the report', can_continue=True,
+                                   unresolved=['Await delivery evidence', 'Review the source'])
+        contract['inputs'] = ['source.txt']
+        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        before = self.state_snapshot()
+        messages = [
+            {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
+                'protocolVersion': '2025-06-18', 'capabilities': {},
+                'clientInfo': {'name': 'application-graph-test', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
+                **self.params, 'arguments': {**self.params['arguments'], 'applicationGraph': True}}},
+        ]
+        process = self.run_wire(('\n'.join(map(json.dumps, messages)) + '\n').encode())
+        self.assertEqual(process.returncode, 0, process.stderr)
+        _, listing, reply = [json.loads(line)['result'] for line in process.stdout.splitlines()]
+        tool = next(tool for tool in listing['tools'] if tool['name'] == 'inspect_task_state')
+        self.assertIn('applicationGraph', tool['inputSchema']['properties'])
+        self.assertFalse(reply['isError'], reply)
+        value = reply['structuredContent']
+        graph = value['applicationGraph']
+        self.assertEqual((graph['domain'], graph['state']), ('application', 'observed'), graph)
+        self.assertNotIn('nativeInputEvidence', value['checkpoint']['snapshot'])
+        self.assertEqual(value['checkpoint']['snapshot']['checkpoint']['details'], 'omitted-graph-query')
+        self.assertEqual(graph['subject']['epoch'], snapshot['epoch'])
+        self.assertEqual(graph['sources']['checkpoint']['sha256'],
+                         hashlib.sha256(Path(graph['sources']['checkpoint']['locator']).read_bytes()).hexdigest())
+        self.assertEqual([edge['type'] for edge in graph['edges']],
+                         ['has-goal', 'has-open-item', 'has-open-item', 'has-next-action'])
+        self.assertNotIn('applicationGraph', self.inspect()['value'])
+        self.assertEqual(self.state_snapshot(), before)
+        self.assertEqual(self.graph(cwd=str(self.root))['state'], 'unavailable')
+        self.turn_metadata['thread_id'] = 'different-descendant'
+        self.assertEqual(self.graph()['reason'], 'shared-session-scope-requires-reconciliation')
+        self.turn_metadata['thread_id'] = self.turn_metadata['session_id']
+        self.turn_metadata['turn_id'] = 'unsourced-later-turn'
+        self.assertEqual(self.graph()['state'], 'unavailable')
+        self.turn_metadata['turn_id'] = 'current-turn'
+        self.assertEqual(self.state_snapshot(), before)
+
+        (self.work / 'source.txt').write_text('changed', encoding='utf-8')
+        held = self.graph()
+        self.assertEqual(held['nodes'][0]['properties']['state'], 'held')
+        self.assertNotIn('has-next-action', [edge['type'] for edge in held['edges']])
+        self.assertEqual(self.state_snapshot(), before)
+        self.assert_pause_applied(snapshot['epoch'], 1, reason='Keep the task paused.')
+        paused_before = self.state_snapshot()
+        paused = self.graph()
+        self.assertEqual(paused['nodes'][0]['properties']['state'], 'paused')
+        self.assertEqual([edge['type'] for edge in paused['edges']], ['has-goal', 'has-open-item', 'has-open-item'])
+        self.assertEqual(self.state_snapshot(), paused_before)
+
+    def test_application_graph_reports_large_detail_without_losing_checkpoint(self):
+        self.native_context()
+        snapshot = self.native_input_preview()
+        contract = output_contract('Keep the larger saved task', 'Review unresolved items', can_continue=True,
+            unresolved=[str(index) + 'x' * 1400 for index in range(24)])
+        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        before = self.state_snapshot()
+        graph = self.graph()
+        self.assertEqual((graph['reason'], graph['nodes']), ('application-graph-result-exceeded', []))
+        self.assertEqual(self.inspect()['value']['checkpoint']['snapshot']['checkpoint']['unresolved'],
+                         contract['unresolved'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_graph_refreshes_business_file_inspection_after_long_input_recovery(self):
+        _, _, contract = self.app_message_contract()
+        transcript = self.rollout_path()
+        append_assistant_padding(transcript, 62, 512 * 1024)
+        self.turn_metadata['model'] = 'later-model'
+        self.append_unproved_composer('next-human-turn', finish_previous=True)
+        self.submit_native_text('Continue editing the report.')
+        receipt = self.read_receipt()
+        bound = self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=1, **contract)
+        self.assertFalse(bound['isError'], bound)
+        append_assistant_padding(transcript, 5, 512 * 1024)
+        snapshot = self.native_input_preview()
+        self.assertEqual(snapshot['nativeInputEvidence']['reason'], 'native-input-recovery-range-exceeded')
+        original = self.state_snapshot()
+        params = {**self.params, 'arguments': {'cwd': str(self.work), 'applicationGraph': True,
+                                              'includeNativeInputs': True}}
+        script = """
+const fs = require('node:fs');
+const {inspectNativeState} = require(process.argv[1]);
+const {recoverLongInput} = require(process.argv[2]);
+const params = JSON.parse(fs.readFileSync(0, 'utf8'));
+let recovered = false;
+Promise.resolve(inspectNativeState(params, null, (request) => {
+  recovered = true;
+  fs.writeFileSync(process.argv[3], 'changed during recovery');
+  return recoverLongInput(request, () => {});
+})).then(reply => process.stdout.write(JSON.stringify({recovered, ...reply})));
+"""
+        process = self.run_node_json(['-e', script, str(self.wire_entry),
+            str(ROOT / 'runtime/task-checkpoint.cjs'), str(self.work / 'protected.txt')], params)
+        reply = self.json_output(process)
+        self.assertTrue(reply['recovered'], reply)
+        self.assertFalse(reply['isError'], reply)
+        view = reply['value']['applicationGraph']
+        self.assertEqual(view['state'], 'observed', view)
+        self.assertEqual(view['nodes'][0]['properties']['inspection'], 'stale-inputs')
+        self.assertEqual(view['nodes'][0]['properties']['state'], 'held')
+        self.assertNotIn('has-next-action', [edge['type'] for edge in view['edges']])
+        self.assertEqual(self.state_snapshot(), original)
+
+
 class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase):
     def sequenced_control(self):
         control = self.configuration_control()

@@ -852,9 +852,11 @@ def _selected_package_files_unchanged(original, current, files, manifest):
     return unchanged
 
 
-def evidence_subject(root):
-    """Bind before static reads; resolve the tree from that commit, not another HEAD."""
-    revision = _git(root, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+def evidence_subject(root, revision="HEAD"):
+    """Bind before static reads and resolve the tree from the bound commit."""
+    if revision != "HEAD" and not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+        raise ValueError("use HEAD or a Git commit ID")
+    revision = _git(root, "rev-parse", "--verify", revision + "^{commit}").decode("ascii").strip()
     tree = _git(root, "rev-parse", "--verify", revision + "^{tree}").decode("ascii").strip()
     return {"revision": revision, "tree": tree}
 
@@ -1550,6 +1552,10 @@ def _parent_bindings(material, record, case, refs, require):
                 and sequence[-1] == "poststate")
 
 
+def _integration_blockers(requirements):
+    return sorted(key for key, row in requirements.items() if key != "A08" and not row["complete"])
+
+
 def assess_development_evidence(root, contract, observer, review_bundle=None, *, subject=None):
     """Two bounded, caller-owned queries: observe checked sources, then recheck.
 
@@ -2096,8 +2102,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 row["missingObligationReasons"] = obligation_reasons[requirement["id"]]
                 row["complete"] &= not row["missingObligations"]
         requirements = report["acceptanceRequirements"]
-        requirements["A08"]["blockedBy"] = sorted(key for key, row in requirements.items()
-                                                   if key != "A08" and not row["complete"])
+        requirements["A08"]["blockedBy"] = _integration_blockers(requirements)
         requirements["A08"]["complete"] &= not requirements["A08"]["blockedBy"]
         # Derived counts and coverage expose remaining work without adding a gate.
         required_pairs = {(claim, scope) for claim, ids in policy["requiredCoverage"].items() for scope in ids}

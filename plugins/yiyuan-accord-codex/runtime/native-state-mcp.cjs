@@ -13,6 +13,7 @@ const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution} = require(
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
 const MAX_RESULT = 128 * 1024;
+const MAX_GRAPH_RESULT = 32 * 1024;
 const TOKEN_BOUND = {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
 const CURSOR_SCHEMA = {type: 'object', properties: {
   sourceId: {type: 'string'}, headSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
@@ -67,6 +68,7 @@ const TOOL = Object.freeze({
     description: 'Absolute existing workspace directory. Reconcile the cwd in the native Hook receipt or recovery locators: it keys task state and is the base for checkpoint file references, which may differ from the directory containing business files. Caller-selected scope, not host-attested current cwd; do not silently substitute another scope.'},
     includeContext: {type: 'boolean', description: 'Also read current Hook-bound context counters. Defaults to false. At the input read limit, capacityObservation may contain a response-boundary sample for recovery planning while the outer observation remains unknown.'},
     includeNativeInputs: {type: 'boolean', description: 'Read bounded source evidence for captured-input coverage and pending native inputs; no receipt mutation.'},
+    applicationGraph: {type: 'boolean', description: 'Project the current root task goal, open items and next action from a checked checkpoint and fully reconciled native input. Use the ordinary inspection for full contract details. Defaults to false.'},
     contextMaxAgeMs: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
       description: 'Requires includeContext or contextAssessment. Caller-selected age limit for the native response boundary; defaults to 30000 ms and does not extend caller evidence.'},
     contextAssessment: CONTEXT_ASSESSMENT},
@@ -190,12 +192,67 @@ function nativeCallSource(params) {
     hostVersion: text(native.codex_version, 100) ? native.codex_version : null};
 }
 
+function taskRelationGraph(value, refreshError) {
+  const graph = {schema: 'yiyuan-accord-relation-graph/v1', domain: 'application',
+    state: 'unavailable', subject: null, sources: {}, nodes: [], edges: []};
+  if (refreshError) return {...graph, reason: refreshError};
+  const {source, workspace, checkpoint} = value;
+  if (checkpoint.state !== 'observed') return {...graph, reason: checkpoint.reason};
+  const snapshot = checkpoint.snapshot, saved = snapshot.checkpoint;
+  const locator = snapshot.checkpointSource, evidence = snapshot.nativeInputEvidence;
+  if (!saved || !locator || !path.isAbsolute(locator.path) || !/^[a-f0-9]{64}$/.test(locator.sha256)
+      || !['active', 'paused'].includes(snapshot.mode) || typeof saved.result !== 'string'
+      || typeof saved.nextAction !== 'string' || typeof saved.canContinue !== 'boolean'
+      || !Array.isArray(saved.unresolved) || !saved.unresolved.every(item => typeof item === 'string')) {
+    return {...graph, reason: 'checkpoint-unavailable'};
+  }
+  if (snapshot.inputReceipt?.present !== true || !snapshot.hostObservationCurrent
+      || !snapshot.storedInputEpochReconciled || saved.epoch !== snapshot.epoch
+      || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1
+      || snapshot.needsNativeReplay || snapshot.needsResumeReconciliation
+      || evidence?.state !== 'observed' || !evidence.latestInputReconciled
+      || !evidence.latestNativeInputsComplete || evidence.currentTurnId !== source.turnId
+      || evidence.currentModel !== source.model) {
+    return {...graph, reason: evidence?.state === 'unknown' ? evidence.reason : 'native-input-not-current'};
+  }
+  const inspected = snapshot.inspection?.status;
+  const nextApplicable = snapshot.mode === 'active' && saved.canContinue === true
+    && inspected !== 'stale-inputs' && inspected !== 'inspection-unavailable';
+  const state = snapshot.mode === 'paused' ? 'paused' : nextApplicable ? 'active' : 'held';
+  const task = 'task:' + source.threadId;
+  const checkpointRef = pointer => ({source: 'checkpoint', pointer});
+  const nodes = [{id: task, kind: 'task', labels: {kind: ['task'], state: [state]},
+    properties: {state, mode: snapshot.mode, inspection: inspected}, sourceRefs: [
+      checkpointRef('/mode'), checkpointRef('/canContinue'), {source: 'native', pointer: '/checkpoint/snapshot/inspection/status'},
+    ]}];
+  const edges = [];
+  const connect = (kind, key, type, text, pointer, label) => {
+    const id = kind + ':' + source.threadId + key;
+    const sourceRefs = [checkpointRef(pointer)];
+    nodes.push({id, kind, labels: {kind: [kind], state: [label]}, properties: {text}, sourceRefs});
+    edges.push({from: task, type, to: id, properties: {}, sourceRefs});
+  };
+  connect('goal', '', 'has-goal', saved.result, '/result', 'bound');
+  for (const [index, item] of saved.unresolved.entries()) {
+    const key = ':' + crypto.createHash('sha256').update(item.trim()).digest('hex');
+    connect('open-item', key, 'has-open-item', item, '/unresolved/' + index, 'open');
+  }
+  if (nextApplicable) connect('next-action', '', 'has-next-action', saved.nextAction, '/nextAction', 'saved');
+  const observed = {...graph, state: 'observed', subject: {threadId: source.threadId, turnId: source.turnId,
+    workspace: workspace.cwd, epoch: snapshot.epoch, revision: snapshot.revision},
+    sources: {checkpoint: {locator: locator.path, sha256: locator.sha256},
+      native: {locator: 'codex-mcp-call:' + source.callId}}, nodes, edges};
+  return Buffer.byteLength(JSON.stringify(observed)) <= MAX_GRAPH_RESULT ? observed
+    : {...graph, reason: 'application-graph-result-exceeded', subject: observed.subject, sources: observed.sources};
+}
+
 function inspectNativeState(params, serverVersion = null, recover = null) {
   if (!record(params) || params.name !== TOOL.name || !record(params.arguments)
-      || Object.keys(params.arguments).some(key => !['cwd', 'includeContext', 'includeNativeInputs', 'contextMaxAgeMs', 'contextAssessment'].includes(key))
+      || Object.keys(params.arguments).some(key => !own(TOOL.inputSchema.properties, key))
       || !own(params.arguments, 'cwd')
       || own(params.arguments, 'includeContext') && typeof params.arguments.includeContext !== 'boolean'
       || own(params.arguments, 'includeNativeInputs') && typeof params.arguments.includeNativeInputs !== 'boolean'
+      || own(params.arguments, 'applicationGraph') && typeof params.arguments.applicationGraph !== 'boolean'
       || own(params.arguments, 'contextAssessment') && !validContextAssessment(params.arguments.contextAssessment)
       || own(params.arguments, 'contextMaxAgeMs') && (params.arguments.includeContext !== true
         && !own(params.arguments, 'contextAssessment')
@@ -210,8 +267,14 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
     return {isError: true, value: unavailable('native-call-metadata-unavailable')};
   }
   const workspace = {cwd: params.arguments.cwd, binding: 'caller-selected'};
+  const wantsGraph = params.arguments.applicationGraph === true;
+  const wantsInput = params.arguments.includeNativeInputs === true;
+  const graphOnly = wantsGraph && !wantsInput && params.arguments.includeContext !== true
+    && !own(params.arguments, 'contextAssessment');
   const currentHost = source.model && source.hostVersion ? {threadId: source.threadId, turnId: source.turnId,
     model: source.model, hostVersion: source.hostVersion, sourceRef: `codex-mcp-call:${source.callId}`} : null;
+  const statusRequest = {op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd,
+    ...(currentHost ? {currentHost} : {})};
   let checkpoint;
   if (source.threadId !== source.sessionTreeId) {
     // In the inspected host, Hook session_id is shared by a session tree.
@@ -219,10 +282,8 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
     checkpoint = {state: 'unavailable', reason: 'shared-session-scope-requires-reconciliation'};
   } else {
     try {
-      checkpoint = {state: 'observed', snapshot: operate({op: 'status',
-        session_id: source.sessionTreeId, cwd: params.arguments.cwd,
-        nativeInputEvidence: params.arguments.includeNativeInputs === true,
-        ...(currentHost ? {currentHost} : {})})};
+      checkpoint = {state: 'observed', snapshot: operate({...statusRequest,
+        nativeInputEvidence: wantsInput || wantsGraph})};
     } catch (error) {
       checkpoint = {state: 'unavailable', reason: inspectionReason(error)};
     }
@@ -272,23 +333,52 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
     }
   }
   const snapshot = checkpoint.snapshot;
-  if (recover && currentHost && params.arguments.includeNativeInputs === true && snapshot?.nativeContextSourceAvailable &&
+  const project = (recovered = false, refreshError = null) => {
+    if (wantsGraph) {
+      value.applicationGraph = taskRelationGraph(value, refreshError);
+      const state = value.checkpoint.snapshot;
+      if (!wantsInput && state) delete state.nativeInputEvidence;
+      if (graphOnly && state?.checkpoint) {
+        const {epoch, canContinue} = state.checkpoint;
+        state.checkpoint = {epoch, canContinue, details: 'omitted-graph-query'};
+        if (state.inspection) state.inspection = {status: state.inspection.status};
+        value.detailRead = 'Call inspect_task_state without applicationGraph for the saved contract and its inspection.';
+      }
+    }
+    return projectNativeInspection(value, currentHost, recovered);
+  };
+  if (recover && currentHost && (wantsInput || wantsGraph) && snapshot?.nativeContextSourceAvailable &&
       snapshot.checkpointSource && snapshot.nativeInputEvidence?.reason === 'native-input-recovery-range-exceeded') {
     // Explicit root-only readback can reuse the existing bounded recovery scan.
-    return recover({op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd, currentHost,
+    return recover({...statusRequest,
       nativeTurnId: source.turnId, epoch: snapshot.epoch, expectedRevision: snapshot.revision,
       checkpointSha256: snapshot.checkpointSource.sha256}).then(evidence => {
       snapshot.nativeInputEvidence = evidence;
-      return projectNativeInspection(value, currentHost, true);
+      if (wantsGraph) {
+        try {
+          // The longer native-input scan does not observe business files.
+          const latest = operate(statusRequest);
+          if (latest.epoch !== snapshot.epoch || latest.revision !== snapshot.revision
+              || latest.checkpointSource?.path !== snapshot.checkpointSource.path
+              || latest.checkpointSource.sha256 !== snapshot.checkpointSource.sha256
+              || latest.storage.kind !== snapshot.storage.kind) {
+            return project(true, 'application-graph-source-changed');
+          }
+          checkpoint.snapshot = {...latest, nativeInputEvidence: evidence};
+        } catch (error) {
+          return project(true, inspectionReason(error));
+        }
+      }
+      return project(true);
     }, error => {
       const reason = nativeInputDiagnostic(error)?.readerReason ?? inspectionReason(error);
       if (reason !== snapshot.nativeInputEvidence.reason) {
         snapshot.nativeInputEvidence = {state: 'unknown', reason, sourceReleaseAllowed: false};
       }
-      return projectNativeInspection(value, currentHost);
+      return project();
     });
   }
-  return projectNativeInspection(value, currentHost);
+  return project();
 }
 function projectNativeInspection(value, currentHost, recovered = false) {
   if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) {
@@ -336,6 +426,11 @@ function projectNativeInspection(value, currentHost, recovered = false) {
             + 'This status request is read-only; inspect its complete evidence and source parts before reconciliation. '
             + 'Compare storage, epoch, revision and native source/host; changed or unavailable evidence remains unresolved. '
             + 'Omitted lists are not empty; this reply supplies no reconciliation cursor or new authority.'}};
+      if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
+    }
+    if (value.applicationGraph?.state === 'observed') {
+      value.applicationGraph = {...value.applicationGraph, state: 'unavailable',
+        reason: 'bounded-state-result-exceeded', nodes: [], edges: []};
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
     }
     return {isError: true, value: unavailable('bounded-state-result-exceeded')};
