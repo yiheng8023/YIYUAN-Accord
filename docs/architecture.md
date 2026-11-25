@@ -979,7 +979,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
-  at the requested Git revision. Cases name their oracle files and any
+  at the requested Git revision. A host projection links to its manifest
+  and declared mechanism files in that exact package. A package declaration
+  alone leaves behavioral impact unknown. Cases name their oracle files and any
   explicitly declared package files. Obligations name their criterion file
   and document anchor. Case duties and obligations in the same declared
   scope supply further review context. An absent file mapping leaves its
@@ -1015,7 +1017,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   the exact `operationId` and `applicationGraph: true`. The ledger supplies
   the current writer of that scope and the operation record in one read.
   Its observed cold intake and first continuation refer to their actual target
-  turns. A later transfer can change the scope writer while those historical
+  turns. A source-approved intake supplement points to its own verified user
+  item on that target, with the source writer still retained during intake.
+  A later transfer can change the scope writer while those historical
   observations keep their original identities. Missing observations stay unknown.
   The graph omits full prompts and lease tokens.
 

@@ -84,7 +84,7 @@ and respecting one writer per scope. Independent source work may continue.
    with no automatic permission escalation or credential copying. Transfer also requires
    the runtime's available built-in `node:sqlite` recorder; its absence holds that
    route while sufficient native continuation or other permitted work can proceed.
-3. Retain `operationId`. `prepare`, `commit` and `release` proceed asynchronously;
+3. Retain `operationId`. `prepare`, `supplement-intake`, `commit` and `release` proceed asynchronously;
    use `inspect` for a changed phase or `read-evidence` for the exact hash-bound
    observation and its pagination. For each `reviewRequest`, independently inspect
    original sources and native effects, then call `review` with that `reviewId`,
@@ -96,8 +96,18 @@ and respecting one writer per scope. Independent source work may continue.
    original evidence and current authority to resolve the gap, preserving pauses
    and checking outstanding effects before any further business write. For older
    records without this locator, consult the original source review.
+   If the receiver identifies a specific missing source or effect while
+   awaiting intake review, use `supplement-intake` with the same `operationId`,
+   the needed context in `intake` and the gap's actual `sourceRef`. The same
+   receiver reads it under the original authorization. The source keeps the
+   writer. Check the new `intakeSupplementCount` and read the exact updated
+   evidence before allowing commit. A supplemental request can be at most
+   32,768 characters. Up to four verified rounds fit one operation. The same
+   text and source reference are accepted once. When a round's effect is
+   uncertain, preserve it and use the stopped-operation checks.
    Use `inspect` with `applicationGraph: true` and the same `operationId` to
-   trace the recorded scope writer, cold receiver and first continuation.
+   trace the recorded scope writer, cold receiver, verified supplemental
+   input and first continuation.
    Read the associated evidence for independent judgment.
 4. The optional `sandbox: "workspace-write"` branch requires `writeScope` with a
    protected `authoritySourceRef` and 1–64 `outputs`. Each output names an existing
@@ -201,12 +211,12 @@ and no active transfer, a newly justified `prepare` can use the same scope and
 current basis. Transferred writers, unknown turn dispatch, forced/unverified closure
 and stale review or lease remain held; no prior request is replayed.
 
-After a target turn, use the separate `reconcile-target` effect-review branch,
-not the zero-turn API. This also covers exactly one completed read-only intake
-with the source writer still retained: the original intake request, target,
-turn, connection and natural closure must match, with no pending effect or
-business continuation. That branch permits only `source-current`; reconciliation
-cannot grant a target writer that was never transferred.
+After target input, use the separate `reconcile-target` effect-review branch.
+With the source writer retained, every completed read-only intake turn and
+supplement must match the recorded target and connection, and the peer must
+have closed naturally. This source-retained branch requires a verified effect
+inventory, with no pending request or business continuation. Settle to
+`source-current` after verifying those facts.
 After a stopped workspace-write policy transition, retain the original intake
 receipt on its old connection and verify both peers' natural closure. A known
 resume receipt must bind the replacement connection and original persistent target;
@@ -225,7 +235,10 @@ operation and `recordSha256`, and contain `actorSourceRef`, `authoritySourceRef`
 "partial-effects-reviewed", sourceRef}]` and `unresolved: []`. These are review
 inputs, not proof that effects or other actors are absent.
 
-The current source must be active with complete input. Independently review the
+Both recovery routes require an active source with complete input. They can
+verify the retained source beyond the ordinary read window when the current
+checkpoint basis is established. Reopen the stopped operation by its recorded
+basis in the same controller or after reconnect. Independently review the
 `external-known-stopped-target` request: actual target facts, old actor quiescence,
 original protected inputs, declared outputs, current authority and all consequential
 local or external effects. The owned reader only reads persistent target facts;

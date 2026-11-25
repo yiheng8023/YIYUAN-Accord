@@ -411,15 +411,43 @@ function externalNaturalClose(closed) {
     Number.isSafeInteger(closed.pid) && closed.pid > 0 && closed.recoveryRequired === false && closed.terminationAttempt === null;
 }
 
-function externalIntakeReceipt(state, receipt, connection) {
+function verifiedIntakeTurns(state) {
+  const intake = state.intake, rows = state.intakeSupplements ?? [];
+  if (!state.target?.threadId || !intake || intake.threadId !== state.target.threadId || intake.terminal !== 'completed' ||
+      typeof intake.turnId !== 'string' || !intake.turnId.trim() || !Array.isArray(rows) || rows.length > 4) return null;
+  const cold = intake.coldBinding;
+  let previous = cold?.receipt;
+  const turns = [intake], seen = new Set([intake.turnId]);
+  for (const row of rows) {
+    const binding = row?.supplementBinding, receipt = binding?.receipt;
+    if (cold?.kind !== 'external-target-cold-intake/v1' || !previous?.requestRef || !binding || !receipt ||
+        binding.sequence !== turns.length || binding.scopeRef !== state.scopeRef || binding.intakeBindingSha256 !== stateDigest(cold) ||
+        !isDeepStrictEqual(binding.previousReceipt, previous) || typeof binding.sourceRef !== 'string' || !binding.sourceRef.trim() ||
+        !/^[a-f0-9]{64}$/.test(binding.inputSha256) || !/^[a-f0-9]{64}$/.test(receipt.inputSha256) ||
+        row.threadId !== state.target.threadId || row.terminal !== 'completed' || receipt.threadId !== row.threadId ||
+        typeof row.turnId !== 'string' || !row.turnId.trim() || receipt.turnId !== row.turnId || seen.has(row.turnId) ||
+        typeof receipt.itemId !== 'string' || !receipt.itemId.trim() || receipt.requestRef?.method !== 'turn/start' ||
+        receipt.requestRef.connectionId !== previous.requestRef.connectionId || receipt.requestRef.hostVersion !== previous.requestRef.hostVersion ||
+        !Array.isArray(row.events)) return null;
+    const inputs = row.events.filter(event => event?.itemType === 'userMessage');
+    if (inputs.length !== 1 || inputs[0].method !== 'item/completed' || inputs[0].threadId !== receipt.threadId ||
+        inputs[0].turnId !== receipt.turnId || inputs[0].itemId !== receipt.itemId || inputs[0].inputSha256 !== receipt.inputSha256) return null;
+    turns.push(row); seen.add(row.turnId); previous = receipt;
+  }
+  return turns;
+}
+
+function externalIntakeReceipt(state, receipt, connection, intake) {
   const request = receipt?.request;
+  const observed = intake.supplementBinding?.receipt ?? intake.coldBinding?.receipt;
   return receipt?.method === 'turn/start' && request?.method === 'turn/start' &&
     request.params?.threadId === state.target.threadId &&
     isDeepStrictEqual(request.params.sandboxPolicy, {type: 'readOnly'}) &&
     request.requestRef?.method === 'turn/start' && request.requestRef.connectionId === connection?.connectionId &&
     request.requestRef.hostVersion === connection?.hostVersion &&
     typeof request.requestRef.requestId === 'string' && request.requestRef.requestId.trim() &&
-    receipt.response?.turn?.id === state.intake.turnId;
+    receipt.response?.turn?.id === intake.turnId &&
+    (!observed || isDeepStrictEqual(observed.requestRef, request.requestRef));
 }
 
 function workspaceWriteResumeParams(threadId) {
@@ -429,15 +457,14 @@ function workspaceWriteResumeParams(threadId) {
 }
 
 function externalStoppedIntake(state, lease) {
-  const intake = state.intake;
+  const intakes = verifiedIntakeTurns(state);
   if (!(state.writer === 'source' && state.writerThreadId === state.source.threadId &&
     lease.writerThreadId === state.source.threadId && state.sourceRecovery === 'retained' &&
-    state.turnStarts === 1 && state.pendingEffect === null &&
-    intake?.threadId === state.target.threadId && typeof intake.turnId === 'string' && intake.turnId.trim() &&
-    intake.terminal === 'completed' && !state.stoppedTurn && !state.firstContinuation &&
+    intakes && state.turnStarts === intakes.length && state.pendingEffect === null && !state.stoppedTurn && !state.firstContinuation &&
     !state.postReleaseTurn && !state.release && !state.verification?.commit)) return false;
+  const intake = intakes.at(-1);
   if (['intake-complete', 'awaiting-intake-review'].includes(state.failure?.priorPhase)) {
-    return externalIntakeReceipt(state, state.lastNativeReceipt, state.connection);
+    return externalIntakeReceipt(state, state.lastNativeReceipt, state.connection, intake);
   }
   const prior = state.priorNative, receipt = state.lastNativeReceipt, request = receipt?.request;
   if (state.failure?.priorPhase !== 'write-policy-transition' || state.plan?.sandbox !== 'workspace-write' ||
@@ -445,7 +472,7 @@ function externalStoppedIntake(state, lease) {
       !externalNaturalClose(prior?.closure) || typeof prior?.connection?.connectionId !== 'string' ||
       !prior.connection.connectionId.trim() || prior.connection.connectionId === state.connection?.connectionId ||
       prior.connection.hostVersion !== state.connection?.hostVersion ||
-      !externalIntakeReceipt(state, prior.intakeReceipt, prior.connection)) return false;
+      !externalIntakeReceipt(state, prior.intakeReceipt, prior.connection, intake)) return false;
   if (isDeepStrictEqual(receipt, prior.intakeReceipt)) return !Object.hasOwn(state, 'writePolicy');
   const expectedResume = workspaceWriteResumeParams(state.target.threadId);
   // Older operations used CLI-style dotted keys. Preserve recovery for their exact recorded request.
@@ -945,4 +972,4 @@ function openCarrierRecorder(options) {
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 
-module.exports = {openCarrierRecorder, CarrierRecorderError, workspaceWriteResumeParams};
+module.exports = {openCarrierRecorder, CarrierRecorderError, workspaceWriteResumeParams, verifiedIntakeTurns};

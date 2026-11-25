@@ -970,10 +970,13 @@ def _release_relations(contract, admission, readback):
         edges.append({"from": source, "type": relation, "to": target, "sourceRefs": refs,
                       "properties": properties or {}})
 
-    def file_ref(filename, pointer):
+    def file_ref(filename, pointer, *, package_only=False):
         file_id = f"file:{filename}"
         if file_id not in nodes:
-            node("file", filename, {}, pointer, {"path": filename, "state": "declared"})
+            properties = {"path": filename, "state": "declared"}
+            if package_only:
+                properties["behavioralImpact"] = "unknown"
+            node("file", filename, {}, pointer, properties)
         return file_id
 
     def report_ref(pointer):
@@ -1097,6 +1100,21 @@ def _release_relations(contract, admission, readback):
             edge(obligation, "obligation-in-scope", f"scope:{item['scope']}", item_ref + "/scope")
         for dependency in verdict.get("blockedBy", []):
             edge(requirement, "blocked-by", f"requirement:{dependency}", None, evidence=evidence)
+    # Package declarations add provenance without implying case or obligation links.
+    projection, = contract["delivery"]["hostProjections"]
+    pointer = "/delivery/hostProjections/0"
+    host = projection["id"]
+    host_projection = node("host-projection", host, {"host": host}, pointer, {
+        "state": "declared", "packageVersion": projection["packageVersion"],
+        "packageSha256": projection["packageSha256"],
+    })
+    ref = pointer + "/manifest"
+    edge(host_projection, "declares-package-manifest",
+         file_ref(projection["manifest"], ref, package_only=True), ref)
+    for index, filename in enumerate(projection.get("mechanismFiles", [])):
+        ref = f"{pointer}/mechanismFiles/{index}"
+        edge(host_projection, "declares-package-mechanism-file",
+             file_ref(filename, ref, package_only=True), ref)
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
         raise ValueError("graph refers to an undeclared node")
     if admission:
@@ -1145,6 +1163,10 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                 or projection["packageVersion"] != manifest["version"]
                 or projection["packageVersion"] != contract["delivery"]["version"]):
             raise ValueError("Git package contents or version disagree with the development declaration")
+        mechanisms = projection.get("mechanismFiles", [])
+        if (not isinstance(mechanisms, list)
+                or any(not isinstance(path, str) or path not in snapshot["files"] for path in mechanisms)):
+            raise ValueError("host projection mechanism file is absent from the Git package")
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         admission = readback = None
         if run is not None:

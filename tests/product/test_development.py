@@ -1249,7 +1249,8 @@ class ReleaseGraphTests(unittest.TestCase):
         policy = json.loads(subprocess.check_output(
             ["git", "-C", str(ROOT), "show", f"{revision}:{DEVELOPMENT_FILE}"]))["acceptance"]["admission"]
         declared = {row["id"] for row in policy["cases"] if source in row.get("packageFiles", [])}
-        direct = [edge for edge in view["edges"] if edge["to"] == "file:" + source]
+        direct = [edge for edge in view["edges"]
+                  if edge["to"] == "file:" + source and edge["from"].startswith("case:")]
         self.assertEqual({(edge["from"], edge["type"]) for edge in direct},
                          {("case:" + name, "declares-package-file") for name in declared})
         self.assertTrue(any(node["kind"] == "duty" for node in view["nodes"]))
@@ -1266,6 +1267,28 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual({edge["from"] for edge in docs["edges"] if edge["type"] == "uses-oracle-file"},
                          {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
+
+    def test_package_mechanism_focus_preserves_unknown_behavioral_impact(self):
+        development = json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"HEAD:{DEVELOPMENT_FILE}"]))
+        projection, = development["delivery"]["hostProjections"]
+        host_id = "host-projection:" + projection["id"]
+        for name in ("external-handoff.cjs", "native-task-execution.cjs", "codex-capabilities.cjs"):
+            path = f"plugins/yiyuan-accord-codex/runtime/{name}"
+            with self.subTest(path=path):
+                view = query_release_graph(ROOT, focus=path)
+                self.assertTrue(view["valid"], view.get("error"))
+                self.assertIsNone(view["acceptance"])
+                nodes = {node["id"]: node["properties"] for node in view["nodes"]}
+                file_id = "file:" + path
+                self.assertEqual(nodes.keys(), {host_id, file_id})
+                self.assertEqual(nodes[host_id]["packageSha256"], projection["packageSha256"])
+                self.assertEqual(nodes[file_id]["behavioralImpact"], "unknown")
+                index = projection["mechanismFiles"].index(path)
+                self.assertEqual(view["edges"], [{
+                    "from": host_id, "to": file_id, "type": "declares-package-mechanism-file", "properties": {},
+                    "sourceRefs": [{"source": "development", "pointer": f"/delivery/hostProjections/0/mechanismFiles/{index}"}],
+                }])
 
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
         from yiyuan_accord import development
@@ -1358,6 +1381,16 @@ class ReleaseGraphTests(unittest.TestCase):
                 raced = query_release_graph(root, run=run, **pins)
             self.assertEqual((raced["state"], raced["nodes"]), ("unavailable", []))
             self.assertIn("differs from its pin", raced["error"])
+
+            false_projection = json.loads(git("show", f"HEAD:{DEVELOPMENT_FILE}"))
+            false_projection["delivery"]["hostProjections"][0]["mechanismFiles"] = [DEVELOPMENT_FILE]
+            write(root / DEVELOPMENT_FILE, false_projection)
+            git("add", DEVELOPMENT_FILE)
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "-m", "Declare a mechanism outside the package")
+            invalid_member = query_release_graph(root, focus=DEVELOPMENT_FILE)
+            self.assertEqual((invalid_member["state"], invalid_member["nodes"]), ("unavailable", []))
+            self.assertIn("absent from the Git package", invalid_member["error"])
 
 
 class SuccessorDevelopmentTests(unittest.TestCase):

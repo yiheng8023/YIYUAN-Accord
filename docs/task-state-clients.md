@@ -42,6 +42,8 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
 从同一次 SQLite 回读取得当前作用域写者、这次接管的首次续作和冷接收绑定。
+接收意见指出需补的原件时，可在交权前用 `supplement-intake` 向同一目标补交。
+源端保持写权。图按原生入站项列出有效补交，观察数也随 `inspect` 更新。
 查看图中每项的来源指针，缺证项保持未知。如需核原始接收正文和独立审阅，按同一
 操作的 `read-evidence` 取得对应原件。[接管与核验](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 
@@ -59,6 +61,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 和修订进入专用长读。读证完成后再核原检查点、宿主和受保护输入，然后才允许
 准备作用域。在途监看可复用同一份未变化的证据，派发和写权变化再核长输入。
 发布后应答丢失时，先从操作和作用域同次读回确认写者，再处理其余工作。
+停止操作的两种复核入口也可以按当前检查点核长来源。同一控制器的恢复使用新的
+取消信号和截止时间，复核以原操作和作用域记录为依据。
 
 受限写入交接在冷恢复后检查宿主实际返回的沙箱策略。Windows 宿主若降为只读，
 本次写入交接停在交权前，源端仍是写者。已配置 MXC 的隔离实测允许目标在交权后

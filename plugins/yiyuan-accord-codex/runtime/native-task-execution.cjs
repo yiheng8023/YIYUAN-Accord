@@ -12,9 +12,9 @@ const {performance} = require('node:perf_hooks');
 const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./task-checkpoint.cjs');
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
-const {openCarrierRecorder} = require('./carrier-recorder.cjs');
+const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
-const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
+const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
 const text = (v, n = 4096) => typeof v === 'string' && v.trim() && v.length <= n && !v.includes('\0');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -157,7 +157,7 @@ function skillRequestSchema(...requiredHashes) {
   }, required: ['originalRequest', 'delegation', 'selection']};
 }
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. Read-only intake can return only source-current. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
+  description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
@@ -207,6 +207,7 @@ function createNativeTaskExecution(options) {
   });
   const slots = new Map(), capabilitiesPending = new Set(), requestOperations = new Map();
   const pendingRecorderClosures = new Map(), sourceReads = new Map(), pendingSourceRequests = new Map();
+  const pendingReconciliations = new Map();
   let closing = false;
   function rootSource(source) {
     if (!source) fail('native-call-metadata-unavailable');
@@ -425,6 +426,7 @@ function createNativeTaskExecution(options) {
       workspace: {cwd: slot.cwd, binding: 'caller-selected'},
       target: view?.target || null, writer: view?.writer || 'source',
       sourceRecovery: view?.sourceRecovery || 'retained',
+      intakeSupplementCount: view?.intakeSupplements?.length ?? 0,
       pendingEffect: view?.pendingEffect ? {kind: view.pendingEffect.kind, method: view.pendingEffect.method || null,
         requestRef: view.pendingEffect.requestRef || null} : null,
       nativeClosed: view?.nativeClosed || null, failure: slot.failure || view?.failure?.code || null,
@@ -464,7 +466,7 @@ function createNativeTaskExecution(options) {
     if (!['held', 'cancelled-held', 'awaiting-stopped-review'].includes(phase)) return null;
     try { return stoppedRecord(slot, target).basis; } catch (_) { return null; }
   }
-  function beginReconciliation(slot, args, source, target = false) {
+  async function beginReconciliation(slot, args, source, target, signal) {
     if (slot.transitionCheck || slot.review || slot.engine?.inspect().busy || slot.recovery?.committing || slot.recovery?.reading) fail('operation-busy');
     if (pendingRecorderClosures.has(slot.dir)) fail('recovery-resource-unverified');
     const resource = slot.targetRecoveryResource || slot.saved?.targetRecoveryResource;
@@ -473,24 +475,42 @@ function createNativeTaskExecution(options) {
     const original = stoppedRecord(slot, target);
     for (const key of Object.keys(original.basis)) if (args[key] !== original.basis[key]) fail('stopped-record-basis-changed');
     if (!Number.isSafeInteger(args.deadlineMs) || args.deadlineMs <= Date.now() || args.deadlineMs > Date.now() + 300000) fail('bounded-reconciliation-deadline-required');
-    const currentObserved = currentState(source, slot.cwd, args), current = currentObserved.facts;
     if (target && (!text(args.effectSourceRef) || !['source-current', 'target-retained'].includes(args.writerDisposition))) fail('invalid-target-reconciliation');
     if (target && original.record.state.writer === 'source' && args.writerDisposition !== 'source-current') fail('source-writer-must-remain-current');
+    const memo = {};
+    const currentObserved = await currentState(source, slot.cwd, args, 'recovery-entry', {memo, signal});
+    checkSourceRead(args.deadlineMs, signal);
+    if (JSON.stringify(stoppedRecord(slot, target).basis) !== JSON.stringify(original.basis)) fail('stopped-record-basis-changed');
+    if (!slots.has(slot.id) && slots.size >= 16) reclaimFinishedSlots();
+    if (!slots.has(slot.id) && slots.size >= 16) fail('execution-operation-limit');
+    const current = currentObserved.facts;
     const recovery = {original, current, target, args: clone(args), deadlineMs: args.deadlineMs, startCancellation: new AbortController(),
       view: {...original.record.state, phase: target ? 'reading-stopped-target' : 'awaiting-stopped-review'}};
-    const fresh = {...slot, saved: null, engine: null, source: original.record.state.source,
-      caller: source, recovery, recorderClosed: false, failure: null,
+    const fresh = {id: slot.id, dir: slot.dir, cwd: slot.cwd, source: original.record.state.source,
+      caller: source, recovery, recorderClosed: false, failure: null, guardCancellation: recovery.startCancellation,
+      lastDeniedReview: slot.lastDeniedReview, targetRecoveryResource: resource,
+      sourceFailureEvidence: slot.sourceFailureEvidence || slot.saved?.sourceFailureEvidence,
+      sourceFailureDiagnosticError: slot.sourceFailureDiagnosticError || slot.saved?.sourceFailureDiagnosticError,
       bytes: fs.readdirSync(slot.dir).filter(name => /^[a-f0-9]{64}\.json$/.test(name))
         .reduce((sum, name) => sum + readFile(path.join(slot.dir, name)).length, 0),
       recorder: openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite')})};
-    fresh.current = () => {
+    const checkCaller = () => {
       if (recovery.cancelled) fail('reconciliation-cancelled');
-      if (fresh.caller.turnId !== source.turnId || fresh.caller.model !== source.model || fresh.caller.hostVersion !== source.hostVersion) fail('source-host-or-turn-changed');
-      const observation = currentState(fresh.caller, slot.cwd, args), now = observation.facts;
-      if (hash(JSON.stringify(now)) !== hash(JSON.stringify(current))) fail('reconciliation-source-changed');
-      if (Date.now() >= args.deadlineMs) fail('reconciliation-review-expired');
-      if (target && hash(JSON.stringify(targetMaterial(fresh, observation))) !== recovery.materialSha256) fail('target-effects-or-invariants-changed');
-      return now;
+      if (!sameHost(fresh.caller, source)) fail('source-host-or-turn-changed');
+    };
+    fresh.current = (stage, {monitor = false, signal: requestSignal} = {}) => {
+      checkCaller();
+      const owned = recovery.startCancellation.signal;
+      const gateSignal = requestSignal ? AbortSignal.any([owned, requestSignal]) : owned;
+      const validateSource = observation => {
+        checkCaller();
+        checkSourceRead(args.deadlineMs, gateSignal);
+        if (hash(JSON.stringify(observation.facts)) !== hash(JSON.stringify(current))) fail('reconciliation-source-changed');
+        if (target && hash(JSON.stringify(targetMaterial(fresh, observation))) !== recovery.materialSha256) fail('target-effects-or-invariants-changed');
+        return observation.facts;
+      };
+      const observation = currentState(fresh.caller, slot.cwd, args, stage, {memo, monitor, signal: gateSignal});
+      return observation?.then ? observation.then(validateSource) : validateSource(observation);
     };
     // Until registration succeeds, this frame owns the new recorder. Keep the
     // old slot unchanged; no timer or native reader starts before the handoff.
@@ -584,8 +604,8 @@ function createNativeTaskExecution(options) {
     slot.targetRecoveryResource = {...slot.targetRecoveryResource, state: closed ? 'closed' : 'unverified', closure};
     save(slot); return closure;
   }
-  async function targetFacts(slot) {
-    slot.current();
+  async function targetFacts(slot, signal) {
+    await slot.current('before-target-recovery-read', {signal});
     const recovery = slot.recovery, state = recovery.original.record.state;
     const sameReader = () => ['connectionId', 'hostVersion'].every(key => recovery.reader?.[key] === recovery.nativeReader[key]);
     if (!sameReader()) fail('target-reader-identity-changed');
@@ -597,28 +617,31 @@ function createNativeTaskExecution(options) {
         readRequest = clone(ref); recovery.readRequest = readRequest;
         slot.targetRecoveryResource.lastReadRequest = readRequest; save(slot);
       });
-    slot.current();
+    await slot.current('after-target-recovery-read', {signal});
     if (!readRequest || !sameReader()) fail('target-reader-identity-changed');
     const thread = reply?.thread;
     if (thread?.id !== state.target.threadId || thread.ephemeral !== false ||
         !['idle', 'notLoaded'].includes(thread.status?.type) || !Array.isArray(thread.turns) ||
         thread.turns.length > state.turnStarts || new Set(thread.turns.map(turn => turn.id)).size !== thread.turns.length ||
         thread.turns.some(turn => !text(turn.id) || !['completed', 'interrupted', 'failed'].includes(turn.status))) fail('target-activity-unresolved');
-    for (const turn of [state.intake, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean)) {
+    const intakes = verifiedIntakeTurns(state);
+    if (!intakes) fail('target-terminal-evidence-mismatch');
+    for (const turn of [...intakes, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean)) {
       if (!thread.turns.some(row => row.id === turn.turnId && row.status === turn.terminal)) fail('target-terminal-evidence-mismatch');
     }
-    if (state.writer === 'source' && (thread.turns.length !== 1 ||
-        thread.turns[0].id !== state.intake.turnId || thread.turns[0].status !== 'completed')) fail('target-terminal-evidence-mismatch');
+    if (state.writer === 'source' && (thread.turns.length !== intakes.length || intakes.some(
+      (turn, index) => thread.turns[index].id !== turn.turnId || thread.turns[index].status !== 'completed'))) fail('target-terminal-evidence-mismatch');
     if (state.pendingEffect?.kind === 'native-turn' && !thread.turns.some(row => row.id === state.pendingEffect.turnId)) fail('target-terminal-evidence-mismatch');
     return {id: thread.id, ephemeral: thread.ephemeral, status: thread.status, turns: thread.turns};
   }
   async function prepareTargetReview(slot) {
     const recovery = slot.recovery;
-    slot.current(); slot.targetRecoveryResource = {state: 'starting'}; save(slot);
+    await slot.current('before-target-recovery-start');
+    slot.targetRecoveryResource = {state: 'starting'}; save(slot);
     recovery.reader = await factory({cwd: slot.cwd, source: slot.caller,
       deadlineMs: Math.min(recovery.deadlineMs, Date.now() + 10000), signal: recovery.startCancellation.signal});
     slot.targetRecoveryResource = {state: 'open', connectionId: recovery.reader.connectionId, hostVersion: recovery.reader.hostVersion}; save(slot);
-    slot.current();
+    await slot.current('after-target-recovery-start');
     if (!text(recovery.reader.connectionId) || recovery.reader.connectionId === recovery.original.record.state.connection.connectionId ||
         recovery.reader.connectionId === recovery.original.record.state.priorNative?.connection?.connectionId ||
         !text(recovery.reader.hostVersion)) fail('target-reader-identity-changed');
@@ -634,18 +657,18 @@ function createNativeTaskExecution(options) {
     recovery.view = {...recovery.view, phase: 'awaiting-target-effect-review'};
     slot.review = {id: crypto.randomUUID(), stage: 'external-known-stopped-target', evidence, reject() {}};
   }
-  async function finishTargetReconciliation(slot, args, source, decision, review) {
+  async function finishTargetReconciliation(slot, args, source, decision, review, signal) {
     const recovery = slot.recovery;
     if (recovery.committing) fail('operation-busy');
     recovery.committing = true;
     try {
       if (args.decision !== 'allow') { recovery.view = recovery.original.record.state; return save(slot); }
-      const facts = await targetFacts(slot);
+      const facts = await targetFacts(slot, signal);
       if (hash(JSON.stringify(facts)) !== hash(JSON.stringify(recovery.nativeFacts))) fail('target-facts-changed');
       const readerClosed = await closeTargetReader(slot);
       if (slot.targetRecoveryResource.state !== 'closed') fail('recovery-resource-unverified');
       if (['connectionId', 'hostVersion'].some(key => recovery.reader[key] !== recovery.nativeReader[key])) fail('target-reader-identity-changed');
-      const current = slot.current(), exact = stoppedRecord(slot, true);
+      const current = await slot.current('target-recovery-settlement', {signal}), exact = stoppedRecord(slot, true);
       if (JSON.stringify(exact.basis) !== JSON.stringify(recovery.original.basis)) fail('stopped-record-basis-changed');
       const state = exact.record.state, receipt = {kind: 'external-known-stopped-target', ...exact.basis,
         originalFailure: state.failure, originalDeadlineMs: state.plan.deadlineMs,
@@ -655,7 +678,6 @@ function createNativeTaskExecution(options) {
         decision: args.decision, sourceRef: args.sourceRef, observationSha256: review.evidence.sha256,
         decisionEvidence: decision.sha256, materialSha256: recovery.materialSha256,
         nativeFactsSha256: hash(JSON.stringify(facts)), nativeReader: recovery.nativeReader, nativeReadRequest: recovery.readRequest, readerClosed};
-      slot.current();
       slot.targetSettlementAttempt = {id: crypto.randomUUID(), state: 'outcome-unknown',
         recordRevision: exact.record.revision, leaseSha256: exact.basis.leaseSha256, decisionEvidence: decision.sha256};
       save(slot);
@@ -665,7 +687,7 @@ function createNativeTaskExecution(options) {
       if (seen.revision !== settled.revision || JSON.stringify(scope) !== JSON.stringify(settled.scope) ||
           seen.state.phase !== 'external-target-reconciled' || seen.state.reconciliation.decisionEvidence !== decision.sha256) fail('target-settlement-unknown');
       slot.targetSettlementAttempt.state = 'observed-settled';
-      slot.current(); return save(slot);
+      await slot.current('after-target-recovery-settlement', {signal}); return save(slot);
     } catch (error) {
       slot.failure = safeCode(error);
       try { recovery.view = slot.recorder.read(slot.id, recovery.original.record.state.scopeRef).state; } catch (_) { /* Keep the unknown outcome. */ }
@@ -680,14 +702,14 @@ function createNativeTaskExecution(options) {
       }
     }
   }
-  function finishReconciliation(slot, args, source, decision, review) {
+  async function finishReconciliation(slot, args, source, decision, review, signal) {
     const recovery = slot.recovery;
+    recovery.committing = true;
     clearTimeout(recovery.timer);
     try {
       if (args.decision !== 'allow') { recovery.view = recovery.original.record.state; return save(slot); }
-      const current = slot.current(), exact = stoppedRecord(slot);
+      const current = await slot.current('source-recovery-settlement', {signal}), exact = stoppedRecord(slot);
       if (JSON.stringify(exact.basis) !== JSON.stringify(recovery.original.basis)) fail('stopped-record-basis-changed');
-      slot.current();
       const record = exact.record, receipt = {kind: 'external-known-stopped', ...exact.basis,
         originalPhase: record.state.phase, originalFailure: record.state.failure,
         originalDeadlineMs: record.state.plan.deadlineMs, currentSource: source, currentBasis: current,
@@ -698,11 +720,13 @@ function createNativeTaskExecution(options) {
       recovery.view = observed.state;
       if (observed.revision !== settled.revision || JSON.stringify(scope) !== JSON.stringify(settled.scope) ||
           observed.state.phase !== 'external-source-retained' || JSON.stringify(observed.state.reconciliation) !== JSON.stringify(receipt)) fail('reconciliation-settlement-unknown');
-      slot.current();
+      await slot.current('after-source-recovery-settlement', {signal});
       return save(slot);
     } catch (error) {
       slot.failure = safeCode(error); save(slot); throw error;
-    } finally { slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot); }
+    } finally {
+      recovery.committing = false; slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot); save(slot);
+    }
   }
   function load(source, cwd, id) {
     if (!/^[a-f0-9-]{36}$/.test(id || '')) fail('invalid-operation-id');
@@ -797,6 +821,20 @@ function createNativeTaskExecution(options) {
         edge(transfer, 'has-cold-receiver-binding', node('user-message', receipt.threadId + ':' + receipt.turnId + ':' + receipt.itemId,
           'coldBinding'), 'coldBinding');
       }
+      if (state.intakeSupplements?.length) {
+        const intakes = observation.coldBinding && verifiedIntakeTurns(state);
+        graph.observations.intakeSupplements = intakes ? 'observed' : 'unknown';
+        if (intakes) {
+          observation.intakeSupplements = intakes.slice(1).map(({supplementBinding}) => {
+            const {threadId, turnId, itemId, inputSha256} = supplementBinding.receipt;
+            return {sequence: supplementBinding.sequence, threadId, turnId, itemId, inputSha256};
+          });
+          observation.intakeSupplements.forEach(({threadId, turnId, itemId}, index) => {
+            const field = 'intakeSupplements/' + index;
+            edge(transfer, 'has-verified-intake-supplement', node('user-message', threadId + ':' + turnId + ':' + itemId, field), field);
+          });
+        }
+      }
       graph.state = 'observed';
       return graph;
     } catch (error) {
@@ -808,7 +846,7 @@ function createNativeTaskExecution(options) {
       inventory: ['skillQuery', 'semanticOffset'], 'prepare-skill': ['skillRequest'],
       prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'],
       inspect: ['operationId', 'applicationGraph'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
-      commit: ['operationId'], release: ['operationId'],
+      'supplement-intake': ['operationId', 'intake', 'sourceRef'], commit: ['operationId'], release: ['operationId'],
       review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef'], cancel: ['operationId', 'reason'],
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
@@ -824,9 +862,7 @@ function createNativeTaskExecution(options) {
   function launch(slot, action) {
     if (slot.saved) fail('controller-not-owned');
     if (slot.engine.inspect().busy) fail('operation-busy');
-    let promise;
-    try { promise = action(); } catch (error) { promise = Promise.reject(error); }
-    slot.running = promise.catch(async error => {
+    slot.running = action().catch(async error => {
       slot.failure ||= safeCode(error);
       retainSourceFailure(slot, error);
       const view = slot.engine.inspect();
@@ -859,20 +895,18 @@ function createNativeTaskExecution(options) {
     slot.guardCancellation?.abort();
     if (slot.review) { slot.review.reject(Object.assign(new Error(reason), {code: 'execution-stopped'})); slot.review = null; }
     if (slot.recovery) {
-      clearTimeout(slot.recovery.timer);
-      if (slot.recovery.target) {
-        slot.recovery.cancelled = true;
-        slot.recovery.startCancellation.abort(Object.assign(new Error('reconciliation-cancelled'), {code: 'reconciliation-cancelled'}));
-        await closeTargetReader(slot);
-        if (slot.running) { try { await slot.running; } catch (_) {} }
-        if (slot.recovery.view.phase !== 'external-target-reconciled') slot.recovery.view = slot.recovery.original.record.state;
+      const recovery = slot.recovery;
+      clearTimeout(recovery.timer);
+      recovery.cancelled = true;
+      if (recovery.target) await closeTargetReader(slot);
+      try { await slot.running; } catch (_) { /* Retain the observed or unresolved settlement. */ }
+      if (['awaiting-stopped-review', 'reading-stopped-target', 'awaiting-target-effect-review'].includes(recovery.view.phase)) {
+        recovery.view = recovery.original.record.state;
       }
-      if (slot.recovery.view.phase === 'awaiting-stopped-review') slot.recovery.view = slot.recovery.original.record.state;
-      slot.recorder.close(); slot.recorderClosed = true;
-    } else if (!slot.recorderClosed) await slot.engine.cancel(reason);
-    if (slot.running) {
-      if (slot.recovery?.target) { try { await slot.running; } catch (_) {} }
-      else await slot.running;
+      if (!slot.recorderClosed) { slot.recorder.close(); slot.recorderClosed = true; }
+    } else {
+      if (!slot.recorderClosed) await slot.engine.cancel(reason);
+      if (slot.running) await slot.running;
     }
     if (slot.recorderClosed) releaseRequests(slot);
     return save(slot);
@@ -1173,9 +1207,14 @@ function createNativeTaskExecution(options) {
       }
       const slot = load(source, args.cwd, args.operationId);
       if (args.action === 'reconcile' || args.action === 'reconcile-target') {
-        const value = beginReconciliation(slot, args, source, args.action === 'reconcile-target');
-        if (requestId !== null) requestOperations.set(requestId, slots.get(slot.id));
-        return {isError: false, value};
+        if (pendingReconciliations.has(slot.id)) fail('operation-busy');
+        const signal = sourceSignal(source, args.cwd);
+        pendingReconciliations.set(slot.id, pendingSource.controller);
+        try {
+          const value = await beginReconciliation(slot, args, source, args.action === 'reconcile-target', signal);
+          if (requestId !== null) requestOperations.set(requestId, slots.get(slot.id));
+          return {isError: false, value};
+        } finally { pendingReconciliations.delete(slot.id); }
       }
       if (args.action === 'read-evidence') {
         if (!/^[a-f0-9]{64}$/.test(args.evidenceId || '') || !Number.isSafeInteger(args.offset ?? 0) || (args.offset ?? 0) < 0 ||
@@ -1191,6 +1230,11 @@ function createNativeTaskExecution(options) {
       }
       if (args.action === 'inspect' && args.applicationGraph) return {isError: false,
         value: {operationId: slot.id, applicationGraph: handoffGraph(slot, source)}};
+      if (args.action === 'cancel' && pendingReconciliations.has(slot.id)) {
+        if (!text(args.reason)) fail('cancel-reason-required');
+        pendingReconciliations.get(slot.id).abort();
+        return {isError: false, value: slot.saved || save(slot)};
+      }
       if (slot.saved) return {isError: args.action !== 'inspect', value: {...slot.saved,
         reconciliationBasis: stoppedBasis(slot), targetReconciliationBasis: stoppedBasis(slot, true)}};
       if (args.action === 'inspect') return {isError: false, value: save(slot)};
@@ -1217,18 +1261,23 @@ function createNativeTaskExecution(options) {
           nativeSource: {threadId: source.threadId, turnId: source.turnId, callId: source.callId}});
         if (args.decision === 'deny') slot.lastDeniedReview = decision;
         slot.review = null;
-        if (slot.recovery?.target) {
-          slot.running = finishTargetReconciliation(slot, args, source, decision, review);
+        if (slot.recovery) {
+          if (requestId !== null) requestOperations.set(requestId, slot);
+          slot.running = slot.recovery.target
+            ? finishTargetReconciliation(slot, args, source, decision, review, signal)
+            : finishReconciliation(slot, args, source, decision, review, signal);
           return {isError: false, value: await slot.running};
         }
-        if (slot.recovery) return {isError: false, value: finishReconciliation(slot, args, source, decision, review)};
         review.resolve({decision: args.decision, evidenceRef: decision.sha256});
         return {isError: false, value: save(slot)};
       }
-      if (args.action === 'commit' || args.action === 'release') {
+      if (args.action === 'supplement-intake' || args.action === 'commit' || args.action === 'release') {
         if (slot.recovery) fail('operation-not-executable');
+        const run = args.action === 'supplement-intake' ? () => slot.engine.supplement({input: args.intake, sourceRef: args.sourceRef})
+          : () => slot.engine[args.action]({requestedByCall: source.callId});
+        const value = launch(slot, run);
         if (requestId !== null) requestOperations.set(requestId, slot);
-        return {isError: false, value: launch(slot, () => slot.engine[args.action]({requestedByCall: source.callId}))};
+        return {isError: false, value};
       }
       fail('invalid-task-execution-request');
     } catch (error) { return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable', reason: safeCode(error),
@@ -1246,6 +1295,7 @@ function createNativeTaskExecution(options) {
   async function close() {
     closing = true;
     for (const pending of pendingSourceRequests.values()) pending.controller.abort();
+    for (const controller of pendingReconciliations.values()) controller.abort();
     const results = await Promise.allSettled([...slots.values()].map(async slot => {
       const result = await stop(slot, 'MCP transport closed');
       slot.recorder.close(); slot.recorderClosed = true; return result;

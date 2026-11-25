@@ -128,8 +128,9 @@ function createExternalHandoff(options) {
     if (intent) record({pendingEffect: null});
     return response;
   }
-  async function turn(input, purpose, coldBinding = null) {
-    if (purpose !== 'intake') await prepareSkill();
+  async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
+    const readOnlyIntake = purpose === 'intake' || purpose === 'supplement';
+    if (!readOnlyIntake) await prepareSkill();
     const skillInput = purpose === 'first-continuation'
       ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:
@@ -138,19 +139,22 @@ function createExternalHandoff(options) {
       JSON.stringify(plan.writeScope)}] : [];
     const intakeBinding = purpose === 'first-continuation' ? state.intake.coldBinding : null;
     const continuation = intakeBinding ? {intakeBindingSha256: digest(intakeBinding),
-      intakeReceipt: intakeBinding.receipt, scopeRef: intakeBinding.scopeRef} : null;
+      intakeReceipt: intakeBinding.receipt, scopeRef: intakeBinding.scopeRef,
+      ...(state.intakeSupplements?.length ? {latestSupplementReceipt: state.intakeSupplements.at(-1).supplementBinding.receipt} : {})} : null;
     const bindingInput = coldBinding ? [{type: 'text', text:
       'Read-only continuity intake. The binding gives the provenance of this delegated task. ' +
       'Use the task context and original sources within the supplied scope. Preserve pauses and unresolved effects. ' +
       'Return the first useful verified result and its source for independent review.\n' + JSON.stringify(coldBinding)}]
+      : supplementBinding ? [{type: 'text', text: 'Read-only intake supplement for the same scope. Resolve the identified gap and retain outstanding duties.\n' +
+        JSON.stringify(supplementBinding)}]
       : continuation ? [{type: 'text', text: 'Continuation of the reviewed read-only intake. ' +
         'Follow only the authorized scope and preserve outstanding limits.\n' + JSON.stringify(continuation)}] : [];
     const nativeInput = [...copy(skillInput), ...scopeInput, ...bindingInput, {type: 'text', text: input}];
-    const expectedInputSha256 = coldBinding || continuation ? inputDigest(nativeInput) : null;
-    if ((coldBinding || continuation) && !expectedInputSha256) reject('TARGET_INPUT_UNSUPPORTED');
+    const expectedInputSha256 = coldBinding || supplementBinding || continuation ? inputDigest(nativeInput) : null;
+    if ((coldBinding || supplementBinding || continuation) && !expectedInputSha256) reject('TARGET_INPUT_UNSUPPORTED');
     const started = await request('turn/start', {threadId: state.target.threadId,
       input: nativeInput,
-      sandboxPolicy: purpose === 'intake' ? {type: 'readOnly'} : state.writePolicy?.sandbox || {type: 'readOnly'},
+      sandboxPolicy: readOnlyIntake ? {type: 'readOnly'} : state.writePolicy?.sandbox || {type: 'readOnly'},
       ...(plan.effort ? {effort: plan.effort} : {})}, true);
     if (!text(started?.turn?.id) || seenTurns.has(started.turn.id)) {
       record({pendingEffect: {...state.lastNativeReceipt.request, identityUnknown: true, purpose}}); reject('TURN_IDENTITY_UNKNOWN');
@@ -189,9 +193,14 @@ function createExternalHandoff(options) {
       const receipt = {...activeTurn, itemId: received[0].itemId,
         inputSha256: received[0].inputSha256, requestRef: state.lastNativeReceipt.request.requestRef};
       if (coldBinding) observation.coldBinding = {...coldBinding, receipt};
+      else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
       else observation.intakeContinuation = {...continuation, receipt};
     }
     activeTurn = null;
+    if (supplementBinding) {
+      record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
+      return;
+    }
     record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
   }
   async function prepareSkill() {
@@ -363,6 +372,22 @@ function createExternalHandoff(options) {
       record({phase: 'awaiting-intake-review'});
     });
   }
+  function supplement(args) {
+    if (busy) reject('OPERATION_BUSY');
+    if (state.phase !== 'awaiting-intake-review' || !state.intake?.coldBinding || state.writer !== 'source' ||
+        lease?.writerThreadId !== source.threadId || state.writePolicy) reject('INTAKE_SUPPLEMENT_NOT_READY');
+    if (!args || Object.keys(args).some(key => !['input', 'sourceRef'].includes(key)) ||
+        !text(args.input) || args.input.length > 32768 || !text(args.sourceRef) || args.sourceRef.length > 4096) reject('INVALID_INTAKE_SUPPLEMENT');
+    const {input, sourceRef} = args, prior = state.intakeSupplements || [], inputSha256 = digest(input);
+    if (prior.some(row => row.supplementBinding.sourceRef === sourceRef &&
+        row.supplementBinding.inputSha256 === inputSha256)) reject('INTAKE_SUPPLEMENT_ALREADY_RECEIVED');
+    // Keep bounded room for initial intake, continuation and release in the shared recorder.
+    if (prior.length >= 4) reject('INTAKE_SUPPLEMENT_LIMIT');
+    const intake = state.intake.coldBinding;
+    const binding = {sequence: prior.length + 1, sourceRef, inputSha256, scopeRef: intake.scopeRef,
+      intakeBindingSha256: digest(intake), previousReceipt: prior.at(-1)?.supplementBinding.receipt || intake.receipt};
+    return execute(() => turn(input, 'supplement', null, binding));
+  }
   function commit(supplied) {
     if (state.phase !== 'awaiting-intake-review') return Promise.reject(Object.assign(new Error('INTAKE_REVIEW_NOT_READY'), {code: 'INTAKE_REVIEW_NOT_READY'}));
     return execute(async () => {
@@ -430,7 +455,7 @@ function createExternalHandoff(options) {
     else await hold(Object.assign(new Error('CANCELLED'), {code: 'CANCELLED'}));
     return inspect();
   }
-  return Object.freeze({prepare, commit, release, cancel, inspect});
+  return Object.freeze({prepare, supplement, commit, release, cancel, inspect});
 }
 
 // This process owner is deliberately separate from transfer policy. The passive
