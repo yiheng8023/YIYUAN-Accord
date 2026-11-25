@@ -1248,7 +1248,7 @@ function mediaReviewPage(records, cursor, start = 0) {
     next: next < records.length ? {evidenceCursor: cursor, recordIndex: next} : null};
 }
 
-async function recoverLongInput(request, check, publishing) {
+async function recoverLongInput(request, check, publishing, watchExecutionSource = false) {
   const where = location(request.session_id, request.cwd);
   const paging = request.op === 'review-long-media-page';
   const reading = paging || request.op === 'read-native-input', reconciling = request.op === 'reconcile-native-input';
@@ -1263,7 +1263,7 @@ async function recoverLongInput(request, check, publishing) {
     fail('native-input-recovery-basis-required');
   }
   if (inspecting && (request.checkpointSha256 !== stateHash || !inputBasis(input) ||
-      inputBasis(input).source.turnId === input.turnId)) fail('native-input-recovery-range-exceeded');
+      (!watchExecutionSource && inputBasis(input).source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
   // Reverify an existing contract. Only a separately reviewed disposition may
   // replace a result, remove an unknown effect, or lift a pause.
   if (request.op === 'bind' && (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
@@ -1275,7 +1275,7 @@ async function recoverLongInput(request, check, publishing) {
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check);
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
-  return proof.verify(async (evidence, verifyPrefix) => {
+  return proof.verify(async (evidence, verifyPrefix, sourceUnchanged) => {
     check();
     const recheck = () => {
       if (sha(regular(where.state, 128 * 1024)) !== stateHash) fail('task-revision-conflict');
@@ -1285,11 +1285,22 @@ async function recoverLongInput(request, check, publishing) {
     };
     if (evidence.enrichments.some(record => record.turnId !== input.turnId)) fail('native-input-content-coverage-unknown');
     if (inspecting) {
-      return recoveryBasis(where, basis => {
-        if (basis.stateHash !== stateHash || basis.inputHash !== inputHash) fail('recovery-source-changed');
+      const sameBasis = basis => basis.stateHash === stateHash && basis.inputHash === inputHash &&
+        canonical(basis.input) === canonical(input);
+      const projected = recoveryBasis(where, basis => {
+        if (!sameBasis(basis)) fail('recovery-source-changed');
         recheck();
-        return projectInputEvidence(evidence);
+        if (!watchExecutionSource) return projectInputEvidence(evidence);
+        const {state, reason, latestInputReconciled, latestNativeInputsComplete, pendingInputs} = evidence;
+        return {state, reason, latestInputReconciled, latestNativeInputsComplete, pendingInputs: pendingInputs.map(() => null)};
       });
+      if (!watchExecutionSource) return projected;
+      // A waiting executor can check whether this verified observation became
+      // stale. Any dispatch still requires a new full proof.
+      return {evidence: projected, unchanged: () => {
+        try { return recoveryBasis(where, sameBasis) && sourceUnchanged(); }
+        catch (_) { return false; }
+      }};
     }
     if (reading || request.op === 'bind' && evidence.enrichments.length) {
       if (reading && !paging) {
@@ -1338,6 +1349,11 @@ async function recoverLongInput(request, check, publishing) {
       return observation;
     }, reconciling, false));
   });
+}
+
+function recoverLongExecutionSource(request, check) {
+  if (request.op !== 'status') fail('native-input-recovery-basis-required');
+  return recoverLongInput(request, check, undefined, true);
 }
 
 function operate(request) {
@@ -2122,4 +2138,4 @@ const loadedFunctionSha256 = Object.freeze(Object.fromEntries(
     typeof fn === 'function' ? crypto.createHash('sha256')
       .update(Function.prototype.toString.call(fn)).digest('hex') : null])));
 if (require.main === module) main();
-module.exports = {main, operate, recoverLongInput, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};
+module.exports = {main, operate, recoverLongInput, recoverLongExecutionSource, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice};

@@ -1746,7 +1746,7 @@ async function verifyLongInput(source, publish) {
       digest.update(readSlice(fd, offset, reviewedEnd - offset));
       if (!first || crypto.createHash('sha256').update(first.bytes).digest('hex') !== headHash ||
           digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
-    });
+    }, () => sourceUnchanged(checkedIdentity));
   } finally { fs.closeSync(fd); }
 }
 

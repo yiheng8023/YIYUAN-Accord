@@ -39,6 +39,12 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 完整合同通过常规状态请求读取。
 图的读取沿用共享 MCP 处理器的执行观察。 [图格式与查询](architecture.md#querying-the-local-views)。
 
+接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
+`{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
+从同一次 SQLite 回读取得当前作用域写者、这次接管的首次续作和冷接收绑定。
+查看图中每项的来源指针，缺证项保持未知。如需核原始接收正文和独立审阅，按同一
+操作的 `read-evidence` 取得对应原件。[接管与核验](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
+
 ## 输入隔离不等于本轮正文缺失
 
 Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子代理文件则可能没有该后缀。3.3.3 兼容修复（先在 `3.3.2-dev.21` 验证）对带后缀路径要求明确的 v2 元数据，并核对文件名首 UUID、`meta.id`、`meta.session_id` 与绑定线程一致；继续要求根来源字符串白名单，拒绝子代理分类及非空父线程/代理路径。原生调用的 thread/tree 隔离不变，后缀本身不提供身份或权限。
@@ -48,6 +54,15 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 自 3.3.2 起，原生轮次核验成功后，bind 会将 `nativeInputOriginProof` 与检查点一同保存，绑定当时的回执、输入基准、epoch、会话和工作区。只有运行时可写入这项定位依据。普通查找最多读取 16 MiB。已有证明可定位原锚点，从锚点到当前末尾最多核验 32 MiB。判读锚点处的用量时，读取器从文件头或剩余额度内核对相邻记录。若其中有本会话、本回合已开始的压缩，须等到同一事件完成才能报告可用窗口。只读检查保留原锚点、回执和暂停。旧输入基准、来源漂移或超出核验范围时，依赖它的操作须等原件核清后再判断。
 
 若完整核验超出常规的 32 MiB，使用 `inspect_task_state` 并传 `includeNativeInputs: true`。先查看返回的证据状态与覆盖范围。若完整核验仍不可用，在有可核当前收据的桌面聊天中，`nativeInputEvidence.recentCapturedInput` 可给出一条近期用户输入的原件位置与 SHA-256。读取 `read_task_input` 时，用它的 `inputIndex` 作 `index`、`receiptEpoch` 作 `expectedReceiptEpoch`，按页读完并核对 `promptSha256`。该项能确认这条消息的原文，先前和随后输入仍待复核。结合原检查点、暂停、宿主原件、已有授权与写者核清具体工作依赖，继续已有足够依据的工作，保留其余待办及源端恢复。
+
+有当前有效检查点且只剩读取范围限制时，受控接管的 `prepare` 可按同一 epoch
+和修订进入专用长读。读证完成后再核原检查点、宿主和受保护输入，然后才允许
+准备作用域。在途监看可复用同一份未变化的证据，派发和写权变化再核长输入。
+发布后应答丢失时，先从操作和作用域同次读回确认写者，再处理其余工作。
+
+受限写入交接在冷恢复后检查宿主实际返回的沙箱策略。Windows 宿主若降为只读，
+本次写入交接停在交权前，源端仍是写者。已配置 MXC 的隔离实测允许目标在交权后
+写出指定文件，也保留了禁止网络和额外可写根的约束。
 
 桌面输入距离文件末尾较远时，读取器会用本任务收据的修改时间在同一个原生文件里寻址。它最多读取 64 KiB 的文件头和 32 个 64 KiB 数据页。只有同一轮的原生用户正文、相邻完成事件、当前时期和真实工作区的 Hook 收据全部匹配，才返回定位。收据曾被恢复、时间倒退或记录过长，都可能使定位保持未知。
 

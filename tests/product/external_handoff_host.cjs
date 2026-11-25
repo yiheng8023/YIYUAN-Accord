@@ -48,6 +48,9 @@ rl.on('line', line => {
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
+    send({method: 'item/completed', params: {threadId: 'wire-target', turnId,
+      item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
+        item.type === 'text' ? {...item, text_elements: []} : item)}}});
     const bytes = Buffer.from(JSON.stringify({method: 'item/completed', params: {
       threadId: 'wire-target', turnId, item: {id: 'item-' + turn, type: 'agentMessage', text: '固定协议测试：未调用模型。'}}}) + '\n');
     // Split inside the first Chinese codepoint, across separate stream writes.

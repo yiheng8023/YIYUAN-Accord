@@ -6700,6 +6700,13 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         packet = self.execution_evidence(call, operation_id, review['observationSha256'], maxChars=16000)
         self.assertEqual(packet['state']['plan']['intake'], contract['intake'])
         self.assertEqual(packet['state']['intake']['output'], '固定协议测试：未调用模型。')
+        binding = packet['state']['intake']['coldBinding']
+        self.assertEqual(binding['inputOrigin'], 'controller-delegated')
+        self.assertEqual(binding['requestedScope'], contract['scopeRef'])
+        self.assertEqual(binding['source']['checkpoint'], packet['state']['basis'])
+        self.assertEqual(binding['authorization']['sourceRef'], contract['authoritySourceRef'])
+        self.assertEqual(binding['receipt']['itemId'], 'user-item-1')
+        self.assertEqual(binding['receipt']['turnId'], packet['state']['intake']['turnId'])
         note = self.work / 'intake-review.json'
         write_fixture_json(note, {'authority': contract['authoritySourceRef'],
             'observed': review['observationSha256'], 'release': 'still paused',
@@ -6770,6 +6777,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertFalse(any(row['method']=='thread/inject_items' for row in wire))
         resume = next(row['params'] for row in wire if row['method']=='thread/resume')
         self.assertNotIn('cwd', resume)
+        self.assertEqual(resume['config'], {'sandbox_workspace_write': {'writable_roots': [],
+            'network_access': False, 'exclude_tmpdir_env_var': True, 'exclude_slash_tmp': True}})
 
     def test_execution_workspace_actual_policy_denials_hold_without_writes(self):
         contract = self.execution_write_contract()
@@ -7003,7 +7012,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.execution_at_phase(call, operation_id, 'awaiting-release-review')
         wire = self.execution_wire()
         turns = [row['params'] for row in wire if row['method']=='turn/start']
-        self.assertEqual([item['type'] for item in turns[0]['input']], ['text'])
+        self.assertEqual([item['type'] for item in turns[0]['input']], ['text', 'text'])
+        self.assertEqual(turns[0]['input'][-1]['text'], contract['intake'])
         self.assertIn({'type': 'skill', 'name': 'sample', 'path': request['selection']['path']}, turns[1]['input'])
         self.assertIn('coordinator-dispatched', turns[1]['input'][0]['text'])
         self.assertIn('controller-preselected', turns[1]['input'][0]['text'])
@@ -7037,7 +7047,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.execution_accept(call, operation_id, 'commit')
         self.execution_at_phase(call, operation_id, 'awaiting-release-review')
         turns = [r['params']['input'] for r in self.execution_wire() if r['method']=='turn/start']
-        self.assertEqual([item['type'] for item in turns[0]], ['text'])
+        self.assertEqual([item['type'] for item in turns[0]], ['text', 'text'])
+        self.assertEqual(turns[0][-1]['text'], contract['intake'])
         self.assertEqual([item for item in turns[1] if item['type']=='skill'], [
             {'type': 'skill', 'name': r['selection']['name'], 'path': r['selection']['path']} for r in requests])
         self.assertEqual(turns[1][-1]['text'], contract['continuation'])

@@ -9,7 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawn, spawnSync} = require('node:child_process');
 const {performance} = require('node:perf_hooks');
-const {operate} = require('./task-checkpoint.cjs');
+const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./task-checkpoint.cjs');
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
 const {openCarrierRecorder} = require('./carrier-recorder.cjs');
@@ -171,6 +171,7 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
       outputs: {type: 'array', minItems: 1, maxItems: 64, items: {type: 'object', additionalProperties: false,
         properties: {path: string, expectedSha256: {type: ['string', 'null'], pattern: '^[a-f0-9]{64}$'}, expectedEffect: string},
         required: ['path', 'expectedSha256', 'expectedEffect']}}}, required: ['authoritySourceRef', 'outputs']},
+    applicationGraph: {type: 'boolean', description: 'On inspect, return the scoped recorder relation graph.'},
     operationId: string, reviewId: string, observationSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
     recordRevision: {type: 'integer', minimum: 0}, recordSha256: string, leaseSha256: string,
     effectSourceRef: string, writerDisposition: {type: 'string', enum: ['source-current', 'target-retained']},
@@ -205,7 +206,7 @@ function createNativeTaskExecution(options) {
       hostVersion, signal});
   });
   const slots = new Map(), capabilitiesPending = new Set(), requestOperations = new Map();
-  const pendingRecorderClosures = new Map();
+  const pendingRecorderClosures = new Map(), sourceReads = new Map(), pendingSourceRequests = new Map();
   let closing = false;
   function rootSource(source) {
     if (!source) fail('native-call-metadata-unavailable');
@@ -213,9 +214,54 @@ function createNativeTaskExecution(options) {
     if (!text(source.model) || !text(source.hostVersion)) fail('native-host-metadata-unavailable');
     return source;
   }
-  function currentState(source, cwd, expected, stage = 'source-check') {
+  const cancellationCode = signal => signal?.reason?.code === 'source-host-or-turn-changed'
+    ? 'source-host-or-turn-changed' : 'native-input-recovery-cancelled';
+  function checkSourceRead(deadlineMs, signal) {
+    if (closing || signal?.aborted) fail(cancellationCode(signal));
+    if (Date.now() >= deadlineMs) fail('native-input-recovery-expired');
+  }
+  async function recoverSource(request, deadlineMs, signal) {
+    const deadline = Math.min(deadlineMs, Date.now() + 15000);
+    checkSourceRead(deadline, signal);
+    const host = request.currentHost;
+    const key = JSON.stringify([request.session_id, request.cwd, request.epoch, request.expectedRevision,
+      request.checkpointSha256, host.threadId, host.turnId, host.model, host.hostVersion]);
+    let scan = sourceReads.get(key);
+    if (!scan) {
+      if (sourceReads.size >= 2) fail('native-input-recovery-busy');
+      scan = {waiters: 0};
+      sourceReads.set(key, scan);
+      const scanDeadline = Date.now() + 15000;
+      scan.promise = Promise.resolve().then(() => recoverLongExecutionSource(request, () => {
+        if (!scan.waiters) fail('native-input-recovery-cancelled');
+        checkSourceRead(scanDeadline);
+      })).finally(() => sourceReads.delete(key));
+    }
+    scan.waiters++;
+    let timer, cancel;
+    try {
+      const proof = await new Promise((resolve, reject) => {
+        cancel = () => {
+          const code = cancellationCode(signal);
+          reject(Object.assign(new Error(code), {code}));
+        };
+        timer = setTimeout(() => reject(Object.assign(new Error('native-input-recovery-expired'),
+          {code: 'native-input-recovery-expired'})), Math.max(0, deadline - Date.now()));
+        signal?.addEventListener('abort', cancel, {once: true});
+        if (signal?.aborted) cancel();
+        scan.promise.then(resolve, reject);
+      });
+      checkSourceRead(deadline, signal);
+      return proof;
+    } finally {
+      scan.waiters--;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+  function currentState(source, cwd, expected, stage = 'source-check', {memo, monitor = false, signal} = {}) {
     const request = {op: 'status', session_id: source.sessionTreeId, cwd,
-      nativeInputEvidence: true, currentHost: {threadId: source.threadId, turnId: source.turnId,
+      currentHost: {threadId: source.threadId, turnId: source.turnId,
         model: source.model, hostVersion: source.hostVersion, sourceRef: 'codex-mcp-call:' + source.callId}};
     const checks = snapshot => ({
       active: snapshot.mode === 'active', checkpoint: Boolean(snapshot.checkpoint),
@@ -228,35 +274,85 @@ function createNativeTaskExecution(options) {
       latestInputsComplete: snapshot.nativeInputEvidence?.latestNativeInputsComplete === true,
       noPendingInputs: Array.isArray(snapshot.nativeInputEvidence?.pendingInputs) && snapshot.nativeInputEvidence.pendingInputs.length === 0,
     });
+    const nativeChecks = ['evidenceObserved', 'latestInputReconciled', 'latestInputsComplete', 'noPendingInputs'];
+    const independent = gates => Object.entries(gates).every(([key, value]) => value || nativeChecks.includes(key));
     const sameBasis = snapshot => !expected || snapshot.epoch === expected.epoch && snapshot.revision === expected.expectedRevision;
     const protectedSource = snapshot => Boolean(snapshot.checkpointSource && /^[a-f0-9]{64}$/.test(snapshot.checkpointSource.sha256) &&
       Array.isArray(snapshot.inspection?.inputs) && snapshot.inspection.inputs.every(row => row.unchanged === true && row.stable === true));
+    const savedBasis = snapshot => JSON.stringify([snapshot.epoch, snapshot.revision, snapshot.checkpointSource,
+      snapshot.hostObservation, snapshot.storage]);
     const observations = [];
-    let snapshot;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      snapshot = readState(request);
+    const record = (snapshot, method = null) => {
       const gates = checks(snapshot), evidence = snapshot.nativeInputEvidence;
-      observations.push({attempt, gates, sameBasis: sameBasis(snapshot), protectedSource: protectedSource(snapshot),
+      observations.push({attempt: observations.length + 1, gates, sameBasis: sameBasis(snapshot), protectedSource: protectedSource(snapshot),
+        ...(method ? {method} : {}),
         nativeInputs: {state: ['observed', 'unknown', 'unavailable'].includes(evidence?.state) ? evidence.state : 'unavailable',
           reason: safeCode({code: evidence?.reason}), pendingCount: Array.isArray(evidence?.pendingInputs) ? evidence.pendingInputs.length : null}});
-      const transient = evidence?.state === 'unknown' && ['transcript-changed-before-read',
-        'transcript-changed-during-read', 'transcript-path-changed-after-read'].includes(evidence.reason);
-      const independent = Object.entries(gates).filter(([key]) => !['evidenceObserved', 'latestInputReconciled',
-        'latestInputsComplete', 'noPendingInputs'].includes(key)).every(([, value]) => value);
-      if (attempt === 2 || !transient || !independent || !sameBasis(snapshot) || !protectedSource(snapshot) ||
-          !Number.isSafeInteger(expected?.deadlineMs) || Date.now() >= expected.deadlineMs) break;
-    }
+      return {gates, evidence};
+    };
     const reject = code => { throw Object.assign(new Error(code), {code,
       sourceObservation: {stage, observations}}); };
-    if (Object.values(checks(snapshot)).some(value => !value)) reject('current-source-not-executable');
-    if (!sameBasis(snapshot)) reject('source-basis-changed');
-    if (!protectedSource(snapshot)) reject('protected-source-unavailable');
-    const protectedInputsDigest = hash(JSON.stringify(snapshot.inspection.inputs.map(row => ({path: row.path, current: row.current}))));
-    return {snapshot, facts: {sourceThreadId: source.threadId, sourceTurnId: source.turnId,
-      epoch: snapshot.epoch, revision: snapshot.revision,
-      authorityRef: 'native-input:' + snapshot.epoch + ':checkpoint:' + snapshot.checkpointSource.sha256,
-      snapshotRef: snapshot.checkpointSource.sha256, protectedInputsDigest,
-      inputComplete: true, paused: false, recoveryRequired: false}};
+    const verify = snapshot => {
+      if (Object.values(checks(snapshot)).some(value => !value)) reject('current-source-not-executable');
+      if (!sameBasis(snapshot)) reject('source-basis-changed');
+      if (!protectedSource(snapshot)) reject('protected-source-unavailable');
+      const protectedInputsDigest = hash(JSON.stringify(snapshot.inspection.inputs.map(row => ({path: row.path, current: row.current}))));
+      return {snapshot, facts: {sourceThreadId: source.threadId, sourceTurnId: source.turnId,
+        epoch: snapshot.epoch, revision: snapshot.revision,
+        authorityRef: 'native-input:' + snapshot.epoch + ':checkpoint:' + snapshot.checkpointSource.sha256,
+        snapshotRef: snapshot.checkpointSource.sha256, protectedInputsDigest,
+        inputComplete: true, paused: false, recoveryRequired: false}};
+    };
+    if (memo) {
+      if (closing || signal?.aborted) fail(cancellationCode(signal));
+      if (monitor && memo.proof) {
+        const latest = readState(request);
+        if (savedBasis(latest) !== memo.basis) reject('source-basis-changed');
+        if (memo.proof.unchanged()) {
+          const observed = {...latest, nativeInputEvidence: memo.proof.evidence};
+          record(observed, 'unchanged-long-input-monitor');
+          checkSourceRead(expected.deadlineMs, signal);
+          return verify(observed);
+        }
+      }
+    }
+    let snapshot;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      snapshot = readState({...request, nativeInputEvidence: true});
+      const {gates, evidence} = record(snapshot);
+      const eligible = independent(gates) && sameBasis(snapshot) && protectedSource(snapshot);
+      if (memo && eligible && snapshot.nativeContextSourceAvailable &&
+          evidence?.state === 'unknown' && evidence.reason === 'native-input-recovery-range-exceeded') {
+        const basis = savedBasis(snapshot);
+        return (async () => {
+          let proof;
+          try {
+            proof = await recoverSource({...request, nativeTurnId: source.turnId, epoch: snapshot.epoch,
+              expectedRevision: snapshot.revision, checkpointSha256: snapshot.checkpointSource.sha256}, expected.deadlineMs, signal);
+          } catch (error) {
+            const reason = nativeInputDiagnostic(error)?.readerReason ?? safeCode(error);
+            record({...snapshot, nativeInputEvidence: {state: 'unknown', reason}}, 'long-input-recheck');
+            reject(['source-host-or-turn-changed', 'native-input-recovery-cancelled',
+              'native-input-recovery-expired', 'native-input-recovery-busy']
+              .includes(reason) ? reason : 'current-source-not-executable');
+          }
+          const latest = readState(request);
+          if (savedBasis(latest) !== basis || !proof.unchanged()) reject('source-basis-changed');
+          const observed = {...latest, nativeInputEvidence: proof.evidence};
+          record(observed, 'long-input-recheck');
+          checkSourceRead(expected.deadlineMs, signal);
+          const result = verify(observed);
+          Object.assign(memo, {proof, basis});
+          return result;
+        })();
+      }
+      const transient = evidence?.state === 'unknown' && ['transcript-changed-before-read',
+        'transcript-changed-during-read', 'transcript-path-changed-after-read'].includes(evidence.reason);
+      if (attempt === 2 || !transient || !eligible || !Number.isSafeInteger(expected?.deadlineMs) ||
+          Date.now() >= expected.deadlineMs) break;
+    }
+    if (memo) memo.proof = null;
+    return verify(snapshot);
   }
   function directory(source, cwd, create = false) {
     const base = options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state');
@@ -369,7 +465,7 @@ function createNativeTaskExecution(options) {
     try { return stoppedRecord(slot, target).basis; } catch (_) { return null; }
   }
   function beginReconciliation(slot, args, source, target = false) {
-    if (slot.review || slot.engine?.inspect().busy || slot.recovery?.committing || slot.recovery?.reading) fail('operation-busy');
+    if (slot.transitionCheck || slot.review || slot.engine?.inspect().busy || slot.recovery?.committing || slot.recovery?.reading) fail('operation-busy');
     if (pendingRecorderClosures.has(slot.dir)) fail('recovery-resource-unverified');
     const resource = slot.targetRecoveryResource || slot.saved?.targetRecoveryResource;
     if (resource && resource.state !== 'closed') fail('recovery-resource-unverified');
@@ -622,17 +718,103 @@ function createNativeTaskExecution(options) {
     return {id, dir, cwd, source, lastDeniedReview: summary.lastDeniedReview, saved: {...summary, busy: null, controllerState: 'not-owned-current-process',
       recovery: 'Read retained evidence; no execution, cancellation of an unknown process, or replay is authorized by this record.'}};
   }
+  function handoffGraph(slot, caller) {
+    const subject = {operationId: slot.id, threadId: caller.threadId, workspace: slot.cwd};
+    const graph = {schema: 'yiyuan-accord-relation-graph/v1', domain: 'application',
+      state: 'unavailable', subject, sources: {}, nodes: [], edges: [],
+      observations: {scopeWriter: 'unknown', firstContinuation: 'unknown', coldBinding: 'unknown'}};
+    let opened;
+    try {
+      let view = slot.engine?.inspect() || slot.recovery?.view;
+      if (!view) {
+        const locator = slot.saved?.stateEvidence;
+        if (!/^[a-f0-9]{64}$/.test(locator?.evidenceId || '') || locator.evidenceId !== locator.sha256) fail('scope-evidence-unavailable');
+        const bytes = readFile(path.join(slot.dir, locator.evidenceId + '.json'));
+        if (hash(bytes) !== locator.sha256) fail('scope-evidence-changed');
+        view = JSON.parse(bytes);
+      }
+      const scopeRef = view.scopeRef;
+      if (!/^[a-f0-9]{64}$/.test(scopeRef || '') || view.transferId !== slot.id ||
+          view.source?.threadId !== caller.threadId) fail('scope-binding-unavailable');
+      const recorder = slot.recorder && !slot.recorderClosed ? slot.recorder
+        : (opened = openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite')}));
+      const {revision, settled, state, lease} = recorder.read(slot.id, scopeRef);
+      if (state.kind !== 'external-source-handoff/v1' || state.transferId !== slot.id ||
+          state.scopeRef !== scopeRef || lease.scopeRef !== scopeRef || state.source?.threadId !== caller.threadId ||
+          state.source.sessionTreeId !== caller.threadId || !text(state.plan?.cwd) || !samePath(state.plan.cwd, slot.cwd)) fail('scope-binding-unavailable');
+
+      const {threadId, turnId, terminal} = state.firstContinuation || {};
+      const firstContinuation = text(threadId, 256) && threadId === state.target?.threadId && text(turnId, 256) && terminal === 'completed'
+        ? {threadId, turnId, terminal} : null;
+      const writer = text(lease.writerThreadId, 256) ? lease.writerThreadId : null;
+      const observation = {revision, settled: typeof settled === 'boolean' ? settled : null,
+        transferId: slot.id, phase: state.phase, scopeRef, scopeActiveTransferId: lease.transferId,
+        scopeWriterThreadId: writer, firstContinuation, coldBinding: null};
+      const cold = state.intake?.coldBinding, receipt = cold?.receipt, checkpoint = cold?.source?.checkpoint;
+      if (cold?.kind === 'external-target-cold-intake/v1' && cold.inputOrigin === 'controller-delegated' &&
+          cold.transferId === slot.id && cold.scopeRef === scopeRef && cold.source?.threadId === state.source.threadId &&
+          cold.source.turnId === state.source.turnId && cold.source.callId === state.source.callId &&
+          checkpoint && ['epoch', 'revision', 'snapshotRef', 'authorityRef', 'protectedInputsDigest'].every(
+            key => checkpoint[key] !== undefined && checkpoint[key] === state.basis?.[key]) &&
+          /^[a-f0-9]{64}$/.test(checkpoint.protectedInputsDigest) &&
+          text(cold.target?.threadId, 256) && cold.target.threadId === state.target?.threadId &&
+          text(cold.target.cwd) && samePath(cold.target.cwd, slot.cwd) &&
+          cold.target.sandbox === 'readOnly' && cold.target.approvalPolicy === 'never' &&
+          text(cold.authorization?.sourceRef) && text(cold.authorization.quiescenceEvidenceRef) &&
+          text(cold.authorization.prepareEvidenceRef) && cold.authorization.prepareEvidenceRef === state.verification?.prepare &&
+          text(cold.authorization.targetCreatedEvidenceRef) && cold.authorization.targetCreatedEvidenceRef === state.verification?.targetCreated &&
+          state.intake.terminal === 'completed' && receipt?.threadId === cold.target.threadId &&
+          receipt.threadId === state.intake.threadId && text(receipt.turnId, 256) && receipt.turnId === state.intake.turnId &&
+          text(receipt.itemId, 256) && /^[a-f0-9]{64}$/.test(receipt.inputSha256) && receipt.requestRef?.method === 'turn/start' &&
+          Array.isArray(state.intake.events) && state.intake.events.some(event => event?.method === 'item/completed' &&
+            event.itemType === 'userMessage' && event.threadId === receipt.threadId && event.turnId === receipt.turnId &&
+            event.itemId === receipt.itemId && event.inputSha256 === receipt.inputSha256)) {
+        observation.coldBinding = {inputOrigin: cold.inputOrigin, threadId: receipt.threadId, turnId: receipt.turnId,
+          itemId: receipt.itemId, inputSha256: receipt.inputSha256, protectedInputsDigest: checkpoint.protectedInputsDigest};
+      }
+      graph.sources.recorder = {locator: 'codex-mcp-call:' + caller.callId, observation};
+      const refs = field => [{source: 'recorder', pointer: '/applicationGraph/sources/recorder/observation/' + field}];
+      function node(kind, identity, field) {
+        const id = kind + ':' + identity;
+        graph.nodes.push({id, kind, labels: {kind: [kind]}, properties: {}, sourceRefs: refs(field)});
+        return id;
+      }
+      function edge(from, type, to, field) {
+        graph.edges.push({from, type, to, properties: {}, sourceRefs: refs(field)});
+      }
+      const transfer = node('transfer', slot.id, 'transferId');
+      const scope = node('scope', scopeRef, 'scopeRef');
+      if (writer) {
+        graph.observations.scopeWriter = 'observed';
+        edge(scope, 'has-cooperative-writer', node('thread', writer, 'scopeWriterThreadId'), 'scopeWriterThreadId');
+      }
+      if (firstContinuation) {
+        graph.observations.firstContinuation = 'observed';
+        edge(transfer, 'observed-first-continuation', node('turn', threadId + ':' + turnId, 'firstContinuation'), 'firstContinuation');
+      }
+      if (observation.coldBinding) {
+        graph.observations.coldBinding = 'observed';
+        edge(transfer, 'has-cold-receiver-binding', node('user-message', receipt.threadId + ':' + receipt.turnId + ':' + receipt.itemId,
+          'coldBinding'), 'coldBinding');
+      }
+      graph.state = 'observed';
+      return graph;
+    } catch (error) {
+      return {...graph, reason: safeCode(error)};
+    } finally { if (opened) opened.close(); }
+  }
   function validate(args) {
     const common = ['action', 'cwd'], fields = {
       inventory: ['skillQuery', 'semanticOffset'], 'prepare-skill': ['skillRequest'],
       prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'],
-      inspect: ['operationId'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
+      inspect: ['operationId', 'applicationGraph'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
       commit: ['operationId'], release: ['operationId'],
       review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef'], cancel: ['operationId', 'reason'],
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
     };
     if (!args || !ACTIONS.includes(args.action) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
+        (Object.hasOwn(args, 'applicationGraph') && typeof args.applicationGraph !== 'boolean') ||
         Object.keys(args).some(key => !common.includes(key) && !fields[args.action].includes(key)) ||
         Buffer.byteLength(JSON.stringify(args)) > 128 * 1024) fail('invalid-task-execution-request');
     if (Object.hasOwn(args, 'skillRequests') && (Object.hasOwn(args, 'skillRequest') ||
@@ -663,6 +845,7 @@ function createNativeTaskExecution(options) {
         if (slot.review) { slot.review.reject(Object.assign(new Error('operation-ended'), {code: 'operation-ended'})); slot.review = null; }
         try { save(slot); } finally {
           if (['completed', 'held', 'cancelled-held'].includes(slot.engine.inspect().phase)) {
+            slot.guardCancellation.abort();
             slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot);
           }
         }
@@ -673,6 +856,7 @@ function createNativeTaskExecution(options) {
     return save(slot);
   }
   async function stop(slot, reason) {
+    slot.guardCancellation?.abort();
     if (slot.review) { slot.review.reject(Object.assign(new Error(reason), {code: 'execution-stopped'})); slot.review = null; }
     if (slot.recovery) {
       clearTimeout(slot.recovery.timer);
@@ -729,22 +913,41 @@ function createNativeTaskExecution(options) {
       } catch (_) { /* Uncertain records retain their controller slot. */ }
     }
   }
+  const sameHost = (left, right) => ['turnId', 'model', 'hostVersion'].every(key => left[key] === right[key]);
+  const sameOwner = (owner, source, cwd) => owner.source.threadId === source.threadId && samePath(owner.cwd, cwd);
+  function holdChangedSource(slot, error) {
+    if (slot.recorderClosed || slot.guardCancellation?.signal.aborted) return;
+    slot.failure ||= safeCode(error);
+    retainSourceFailure(slot, error);
+    slot.cancellation ||= stop(slot, 'Source authority or input changed').catch(() => { slot.failure ||= 'source-cancellation-unverified'; });
+  }
   function observe(params) {
     let source; try { source = rootSource(sourceOf(params)); } catch (_) { return; }
     const cwd = params.arguments?.cwd;
     if (!text(cwd) || !path.isAbsolute(cwd)) return;
-    for (const slot of slots.values()) {
-      if (slot.source.threadId !== source.threadId || !samePath(slot.cwd, cwd) || slot.recorderClosed) continue;
-      slot.caller = source;
-      try { slot.current(); }
-      catch (error) {
-        slot.failure ||= safeCode(error);
-        retainSourceFailure(slot, error);
-        slot.cancellation ||= stop(slot, 'Source authority or input changed').catch(() => { slot.failure ||= 'source-cancellation-unverified'; });
+    for (const pending of pendingSourceRequests.values()) {
+      if (sameOwner(pending, source, cwd) && !sameHost(pending.source, source)) {
+        pending.controller.abort(Object.assign(new Error('source-host-or-turn-changed'), {code: 'source-host-or-turn-changed'}));
       }
+    }
+    for (const slot of slots.values()) {
+      if (!sameOwner(slot, source, cwd) || slot.recorderClosed || slot.guardCancellation?.signal.aborted) continue;
+      const previous = slot.caller;
+      slot.caller = source;
+      if (slot.observing && sameHost(previous, source)) continue;
+      try {
+        const observed = slot.current('source-check', {monitor: true});
+        if (observed?.then) {
+          const task = observed.catch(error => holdChangedSource(slot, error)).finally(() => {
+            if (slot.observing === task) slot.observing = null;
+          });
+          slot.observing = task;
+        }
+      } catch (error) { holdChangedSource(slot, error); }
     }
   }
   async function cancelRequest(requestId) {
+    pendingSourceRequests.get(requestId)?.controller.abort();
     const slot = requestOperations.get(requestId);
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
@@ -819,7 +1022,13 @@ function createNativeTaskExecution(options) {
     }
   }
   async function call(params, requestId = null) {
-    let preparation = null;
+    let preparation = null, transitionSlot, pendingSource;
+    const sourceSignal = (source, cwd) => {
+      if (requestId !== null && pendingSourceRequests.has(requestId)) fail('operation-busy');
+      pendingSource = {source, cwd, controller: new AbortController()};
+      if (requestId !== null) pendingSourceRequests.set(requestId, pendingSource);
+      return pendingSource.controller.signal;
+    };
     try {
       if (closing) fail('execution-transport-closing');
       const args = params.arguments; validate(args);
@@ -854,7 +1063,13 @@ function createNativeTaskExecution(options) {
         if (!['epoch', 'scopeRef', 'model', 'intake', 'continuation', 'postRelease', 'authoritySourceRef', 'quiescenceSourceRef'].every(k => text(args[k], k === 'intake' || k === 'continuation' || k === 'postRelease' ? 32768 : 4096)) ||
             args.effort !== undefined && !text(args.effort) ||
             !Number.isSafeInteger(args.expectedRevision) || !Number.isSafeInteger(args.deadlineMs) || args.deadlineMs <= Date.now() || args.deadlineMs > Date.now() + 3600000) fail('invalid-execution-plan');
-        const observed = currentState(source, args.cwd, args, 'prepare-entry');
+        const memo = {};
+        const signal = sourceSignal(source, args.cwd);
+        const checked = currentState(source, args.cwd, args, 'prepare-entry', {memo, signal});
+        const observed = checked?.then ? await checked : checked;
+        if (checked?.then) checkSourceRead(args.deadlineMs, signal);
+        if (slots.size >= 16) reclaimFinishedSlots();
+        if (slots.size >= 16) fail('execution-operation-limit');
         const baseline = writeBaseline(args, observed);
         const quiescence = observed.snapshot.inspection.inputs.find(row => row.path === args.quiescenceSourceRef && row.current.present === true);
         if (!quiescence) fail('quiescence-protected-source-required');
@@ -875,10 +1090,9 @@ function createNativeTaskExecution(options) {
         }
         const slot = {id, dir, cwd: args.cwd, source, caller: source, bytes: 0, recorder,
           expected: {epoch: args.epoch, expectedRevision: args.expectedRevision, deadlineMs: args.deadlineMs},
-          requestedDeadlineMs: args.deadlineMs, failure: null, review: null};
-        const current = stage => {
-          if (slot.caller.turnId !== source.turnId || slot.caller.model !== source.model || slot.caller.hostVersion !== source.hostVersion) fail('source-host-or-turn-changed');
-          const now = currentState(slot.caller, args.cwd, slot.expected, stage);
+          requestedDeadlineMs: args.deadlineMs, failure: null, review: null, guardCancellation: new AbortController()};
+        const useSource = (now, stage) => {
+          if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           const row = now.snapshot.inspection.inputs.find(x => x.path === args.quiescenceSourceRef && x.current.present === true);
           if (!row || row.current.sha256 !== quiescence.current.sha256) fail('quiescence-source-changed');
           for (const skill of slot.skillSources || []) {
@@ -892,12 +1106,20 @@ function createNativeTaskExecution(options) {
           return {...now.facts, quiescence: {noInFlightEffects: true, noOtherWriters: true,
             evidenceRef: 'root-reviewed-protected-source:' + row.path + ':' + row.current.sha256}};
         };
+        const current = (stage, {monitor = false, signal} = {}) => {
+          if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
+          const owned = slot.guardCancellation.signal;
+          const gateSignal = signal ? AbortSignal.any([signal, owned]) : owned;
+          const now = currentState(slot.caller, args.cwd, slot.expected, stage, {memo, monitor, signal: gateSignal});
+          return now?.then ? now.then(observed => useSource(observed, stage)) : useSource(now, stage);
+        };
         slot.current = current;
         if (baseline) slot.baseline = {fingerprints: outputHashes(baseline),
           evidence: putEvidence(slot, {kind: 'selected-write-files', files: baseline})};
         slot.engine = createExternalHandoff({source, recorder, current,
+          authoritySourceRef: args.authoritySourceRef, requestedScope: args.scopeRef,
           async prepareSkill(request) {
-            current();
+            await current('skill-source-prepare');
             if (capabilitiesPending.size >= 2) fail('capability-query-busy');
             const batch = Array.isArray(request);
             const pending = capability[batch ? 'prepareBatch' : 'prepare'](request, {cwd: args.cwd,
@@ -908,7 +1130,7 @@ function createNativeTaskExecution(options) {
             const sources = (batch ? result : [result]).map(item => item.source);
             if (slot.skillSources && hash(JSON.stringify(sources)) !== hash(JSON.stringify(slot.skillSources))) fail('skill-source-changed');
             slot.skillSources = clone(sources);
-            current();
+            await current('skill-source-confirm');
             return result;
           },
           nativeFactory: async opts => {
@@ -919,9 +1141,9 @@ function createNativeTaskExecution(options) {
               throw error;
             }
           },
-          verify(stage, supplied, state) {
+          async verify(stage, supplied, state) {
             if (closing || slot.review) fail('review-state-unavailable');
-            current();
+            await current('review-' + stage);
             let writes = null;
             if (baseline) {
               const files = outputFiles(args.cwd, args.writeScope.outputs), fingerprints = outputHashes(files);
@@ -967,6 +1189,8 @@ function createNativeTaskExecution(options) {
           offset, text: body.slice(offset, end), totalChars: body.length, complete: end === body.length,
           next: end === body.length ? null : {operationId: slot.id, evidenceId: args.evidenceId, offset: end}}};
       }
+      if (args.action === 'inspect' && args.applicationGraph) return {isError: false,
+        value: {operationId: slot.id, applicationGraph: handoffGraph(slot, source)}};
       if (slot.saved) return {isError: args.action !== 'inspect', value: {...slot.saved,
         reconciliationBasis: stoppedBasis(slot), targetReconciliationBasis: stoppedBasis(slot, true)}};
       if (args.action === 'inspect') return {isError: false, value: save(slot)};
@@ -974,7 +1198,13 @@ function createNativeTaskExecution(options) {
         if (!text(args.reason)) fail('cancel-reason-required');
         return {isError: false, value: await stop(slot, args.reason)};
       }
-      slot.current();
+      if (slot.transitionCheck) fail('operation-busy');
+      const signal = sourceSignal(source, args.cwd);
+      slot.transitionCheck = pendingSource;
+      transitionSlot = slot;
+      await slot.current('request-' + args.action, {signal});
+      checkSourceRead(slot.expected?.deadlineMs ?? slot.recovery?.deadlineMs, signal);
+      if (slot.guardCancellation?.signal.aborted || slot.recorderClosed) fail('operation-not-executable');
       if (args.action === 'review') {
         const review = slot.review;
         if (!review || args.reviewId !== review.id || args.observationSha256 !== review.evidence.sha256 ||
@@ -1008,9 +1238,14 @@ function createNativeTaskExecution(options) {
         {state: 'close-unverified', code: safeCode({code: error.recorderCleanup.code})}} : {}),
       ...(error.processState ? {process: Object.fromEntries(['pid', 'started', 'exitObserved', 'closeObserved', 'exitCode', 'signal', 'forced', 'terminationAttempt', 'queryPhase', 'terminationExitCode', 'terminationSignal', 'terminationError', 'terminationElapsedMs', 'terminationScope', 'primaryFallback', 'descendantVerification', 'processGroupId', 'processGroupState', 'groupSample'].filter(key => Object.hasOwn(error.processState, key)).map(key => [key, error.processState[key]]))} : {}),
       claimLimit: 'No new authority or success is implied. Inspect the exact existing operation before retrying an uncertain effect.'}}; }
+    finally {
+      if (pendingSource && pendingSourceRequests.get(requestId) === pendingSource) pendingSourceRequests.delete(requestId);
+      if (transitionSlot && transitionSlot.transitionCheck === pendingSource) transitionSlot.transitionCheck = null;
+    }
   }
   async function close() {
     closing = true;
+    for (const pending of pendingSourceRequests.values()) pending.controller.abort();
     const results = await Promise.allSettled([...slots.values()].map(async slot => {
       const result = await stop(slot, 'MCP transport closed');
       slot.recorder.close(); slot.recorderClosed = true; return result;
@@ -1018,7 +1253,7 @@ function createNativeTaskExecution(options) {
     const recorderResults = await Promise.allSettled([...pendingRecorderClosures].map(async ([dir, recorder]) => {
       recorder.close(); pendingRecorderClosures.delete(dir); return {state: 'preparation-recorder-closed'};
     }));
-    await Promise.allSettled([...capabilitiesPending]);
+    await Promise.allSettled([...capabilitiesPending, ...Array.from(sourceReads.values(), scan => scan.promise)]);
     return [...results, ...recorderResults].map(row => row.status === 'fulfilled' ? row.value : {state: 'cleanup-unverified'});
   }
   return Object.freeze({call, close, observe, cancelRequest, searchCatalog});

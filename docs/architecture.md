@@ -959,7 +959,7 @@ using it for acceptance. Each side derives and retires its own index.
 
 ##### Querying the local views
 
-Both entry points return `yiyuan-accord-relation-graph/v1`. The envelope names
+These entry points return `yiyuan-accord-relation-graph/v1`. The envelope names
 its `domain`, observation `state` and exact `subject`. Named `sources` hold
 locators and digests for stored bytes. Each node has an opaque ID, a kind,
 multivalued labels, properties and source references. Each edge has a type,
@@ -1010,6 +1010,14 @@ two endpoints remain in the view. Query results can include isolated nodes.
   held tasks omit the next action from either view. Use ordinary state
   inspection with the checkpoint locator to see the full predicate details.
   Unavailable graphs carry a reason. Recheck the current sources before effects.
+- To inspect a cooperative handoff owned by the current task, call
+  `coordinate_task_execution` with `action: "inspect"`, the root `cwd`,
+  the exact `operationId` and `applicationGraph: true`. The ledger supplies
+  the current writer of that scope and the operation record in one read.
+  Its observed cold intake and first continuation refer to their actual target
+  turns. A later transfer can change the scope writer while those historical
+  observations keep their original identities. Missing observations stay unknown.
+  The graph omits full prompts and lease tokens.
 
 <a id="async-coordination"></a>
 

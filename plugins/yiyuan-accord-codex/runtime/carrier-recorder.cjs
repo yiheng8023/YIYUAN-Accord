@@ -422,6 +422,12 @@ function externalIntakeReceipt(state, receipt, connection) {
     receipt.response?.turn?.id === state.intake.turnId;
 }
 
+function workspaceWriteResumeParams(threadId) {
+  return {threadId, excludeTurns: true, sandbox: 'workspace-write', approvalPolicy: 'never', config: {
+    sandbox_workspace_write: {writable_roots: [], network_access: false,
+      exclude_tmpdir_env_var: true, exclude_slash_tmp: true}}};
+}
+
 function externalStoppedIntake(state, lease) {
   const intake = state.intake;
   if (!(state.writer === 'source' && state.writerThreadId === state.source.threadId &&
@@ -441,11 +447,12 @@ function externalStoppedIntake(state, lease) {
       prior.connection.hostVersion !== state.connection?.hostVersion ||
       !externalIntakeReceipt(state, prior.intakeReceipt, prior.connection)) return false;
   if (isDeepStrictEqual(receipt, prior.intakeReceipt)) return !Object.hasOwn(state, 'writePolicy');
+  const expectedResume = workspaceWriteResumeParams(state.target.threadId);
+  // Older operations used CLI-style dotted keys. Preserve recovery for their exact recorded request.
+  const legacyResume = {...expectedResume, config: Object.fromEntries(
+    Object.entries(expectedResume.config.sandbox_workspace_write).map(([key, value]) => ['sandbox_workspace_write.' + key, value]))};
   return receipt?.method === 'thread/resume' && request?.method === 'thread/resume' &&
-    isDeepStrictEqual(request.params, {threadId: state.target.threadId, excludeTurns: true,
-      sandbox: 'workspace-write', approvalPolicy: 'never', config: {
-        'sandbox_workspace_write.writable_roots': [], 'sandbox_workspace_write.network_access': false,
-        'sandbox_workspace_write.exclude_tmpdir_env_var': true, 'sandbox_workspace_write.exclude_slash_tmp': true}}) &&
+    (isDeepStrictEqual(request.params, expectedResume) || isDeepStrictEqual(request.params, legacyResume)) &&
     request.requestRef?.method === 'thread/resume' && request.requestRef.connectionId === state.connection?.connectionId &&
     request.requestRef.hostVersion === state.connection?.hostVersion &&
     typeof request.requestRef.requestId === 'string' && request.requestRef.requestId.trim() &&
@@ -685,6 +692,7 @@ function openCarrierRecorder(options) {
       }
       return immutable({
         revision: transfer.revision,
+        settled: transfer.settled === 1,
         state: parseState(transfer.state_json),
         lease: leaseView(scope),
       });
@@ -937,4 +945,4 @@ function openCarrierRecorder(options) {
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 
-module.exports = {openCarrierRecorder, CarrierRecorderError};
+module.exports = {openCarrierRecorder, CarrierRecorderError, workspaceWriteResumeParams};

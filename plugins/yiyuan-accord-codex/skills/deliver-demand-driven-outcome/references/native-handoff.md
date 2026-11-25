@@ -69,6 +69,10 @@ and respecting one writer per scope. Independent source work may continue.
    must be active, current and executable, with stable protected inputs. Inspect
    the transferred scope's actual writers and effects; bind a protected source
    containing the quiescence evidence. A file saying `true` is insufficient.
+   If the only missing observation is `native-input-recovery-range-exceeded`
+   and the current checkpoint and authority are established, use its current
+   epoch and revision for `prepare`. The execution entry verifies the retained
+   source and protected files before it records a scope or starts a target.
 2. Call `prepare` with the inspected `epoch`/`expectedRevision`, bounded `scopeRef`,
    actual `authoritySourceRef` and protected `quiescenceSourceRef`, selected supported
    `model`/optional `effort`, absolute UTC-millisecond `deadlineMs`, and three inputs:
@@ -92,6 +96,9 @@ and respecting one writer per scope. Independent source work may continue.
    original evidence and current authority to resolve the gap, preserving pauses
    and checking outstanding effects before any further business write. For older
    records without this locator, consult the original source review.
+   Use `inspect` with `applicationGraph: true` and the same `operationId` to
+   trace the recorded scope writer, cold receiver and first continuation.
+   Read the associated evidence for independent judgment.
 4. The optional `sandbox: "workspace-write"` branch requires `writeScope` with a
    protected `authoritySourceRef` and 1–64 `outputs`. Each output names an existing
    checkpoint output `path`, its exact `expectedSha256` (or `null` for absent), and
@@ -103,13 +110,19 @@ and respecting one writer per scope. Independent source work may continue.
    operation slot. Keep these records private and share only reviewed findings.
    Verify the applicable native write restrictions and material effects outside
    the selected files independently.
+   Review `intake.coldBinding` before authorizing commit or a write-policy
+   transition. Match the target thread, native input item and digest, source
+   checkpoint, scope and original authorization. The input origin is
+   `controller-delegated`. The first continuation refers to the same cold
+   binding and has its own native input receipt.
    All targets start with read-only intake. After the `write-prepare` review, the
    owned read-only peer must naturally exit and close. A new owned peer cold-resumes
    the same target; reported cwd, model, approval and effective workspace policy
    must match the restricted plan before commit review or business writes. Network,
-   extra writable roots and temporary-directory access remain disabled. An unsupported
-   policy holds the attempt; this route does not set up a sandbox, expand trust or
-   fall back to full access.
+   extra writable roots and temporary-directory access remain disabled. The peer
+   uses the workspace's configured host sandbox. On Windows, a reported downgrade
+   to read-only holds the attempt and retains the source writer. Check the host's
+   sandbox state before preparing another scoped write attempt.
 5. An optional `skillRequest` uses the same exact source, enabled native selection
    and delegation contract as [prepare-skill](../../coordinate-capabilities/references/native-capabilities.md).
    When the work needs a main Skill and companion Skills, supply `skillRequests`
@@ -125,7 +138,10 @@ and respecting one writer per scope. Independent source work may continue.
    writer lease and requests first useful continuation. Only after that work is
    verified, `release` records the source duty release and starts the specified
    post-release work. Inspect and review the actual result and process closure
-   before settlement. Queued requests, intake acknowledgments and source release
+   before settlement. Completion requires the recorder to return the same
+   completed transfer and the final scope writer. If settlement might have
+   applied before the response was lost, reread the recorder and actual effects
+   before any recovery. Queued requests, intake acknowledgments and source release
    alone are insufficient takeover evidence. Normal independent review stages are
    `prepare`, `target-created`, optional `write-prepare`, `commit`, `release`,
    `result` and `closed`; use each actual request rather than inventing a receipt.
@@ -139,6 +155,14 @@ retains only bounded gate diagnostics. Use `sourceFailureEvidence` with
 `read-evidence`; `sourceFailureDiagnosticError` reports a failed diagnostic write
 without replacing the original failure. These observations do not establish a
 historical incident's cause or prove arbitrary host recovery.
+
+For a larger retained source, the execution guard can verify an eligible
+same-turn or cross-turn record asynchronously. It checks the same input receipt,
+checkpoint, current host identity and protected files again before using the
+proof. During a target wait it may reuse an unchanged observation. The native
+dispatch and ownership checkpoints get a fresh proof. Cancellation and deadlines
+apply to pending reads. Incomplete input, an observed pause or changed scope
+holds dependent effects.
 
 Current input/control changes stop dependent dispatch. Read retained evidence and
 actual effects before recovery; `cancel` preserves responsibility and requests
