@@ -126,7 +126,7 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
 
-Accord 不训练模型、不扩大上下文、不越过宿主权限，也不注册 Stop 自动续轮或自动增加对话回合。长程控制由用户选择宿主的相应能力。参考指导、接口可用或人工救援不能代替普通任务中的实际效果；必要条件不足时保留限制和未完事项。
+Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 Stop 后的续作由用户选择的宿主长程控制决定。经授权的受控交接会在接收方发起所需的原生回合。通过普通任务核对实际效果，并保留仍存在的限制和未完事项。
 
 协调可能增加上下文、延迟、计算、指令冲突与维护负担。增量价值需要公平对照并同时考虑质量、自动化程度、人工协调和总成本；合理额外开销不等于失败，“省用量但仍需用户盯着”也不能替代必要自动化。首轮[两对有限试行](../research/evaluations/accord-toggle-v1.md#2026-10-30-首轮有限试行)已完成：两组交付均正确，启用组报告用量和耗时更高；这不构成普遍收益、性能或统计结论。
 
@@ -288,7 +288,7 @@ The table links to the original records or closeout for each version. See the [p
 
 Original failures, versions, environments and conditions retain their identities. Later documentation does not move release tags or validate changed versions through an old PASS. Reuse common-mechanism evidence across CLI, SDK, desktop, IDE, Work or Remote after checking applicability and differences. When general upstream descriptions and specific build observations differ, preserve both and resolve their scope rather than treating either as an automatic override.
 
-Accord does not train models, enlarge context or bypass host permissions. It registers no Stop auto-continuation and adds no conversation turns. Users select the host's long-running controls. Guidance, interface availability or evaluator rescue does not establish ordinary-use outcomes; preserve real limitations and unfinished work when conditions are insufficient.
+Accord uses the host's existing model and context window within its permissions. After Stop, continuation in the source chat follows the host controls the user chooses. An authorized controlled handoff starts the necessary native turns in the receiving chat. Verify outcomes in ordinary tasks and carry forward remaining limitations and unfinished work.
 
 Coordination may add context, latency, compute, instruction conflicts and maintenance. Incremental value needs a fair comparison accounting for quality, automation, human coordination and total cost. Reasonable extra cost is not failure; lower usage that still leaves the user supervising cannot replace necessary automation. The initial [two-pair pilot](../research/evaluations/accord-toggle-v1.md#2026-10-30-首轮有限试行) is complete: both arms produced correct outputs, while the enabled arm used more reported tokens and time. This establishes no general benefit, performance or statistical conclusion.
 

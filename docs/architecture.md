@@ -486,7 +486,7 @@ That retained implementation reuses source-bound record validation for a same-ex
 #### Interfaces in the maintained Codex adapter
 
 Use the manifest and tools exposed by the installed version. The 3.3.19 release
-exposes three state tools and `coordinate_task_execution`. The 3.3.20 development
+exposes three state tools and `coordinate_task_execution`. The 3.3.20
 adapter adds `search_skill_catalog`, the same-turn long-bind review described below
 and a progress-change reminder in binding results.
 
@@ -562,7 +562,7 @@ Missing or misleading times, long records and exhausted probes leave the
 input unlocated unless those original records can be verified.
 Surrounding input coverage stays unknown. Only the complete prefix verifier
 can supply a cursor for reconciliation or a guarded state change.
-In the 3.3.20 development adapter, `bind` on an already bound task can also stream
+In the 3.3.20 adapter, `bind` on an already bound task can also stream
 up to 96 MiB from the original input anchor for the same native turn, in a
 cancellable request bounded to 15 seconds. If the tool returns bound media
 locators, open them through `read_task_input` before `reconcile-input`, then

@@ -14,15 +14,25 @@ if it is not already available. It creates no facts, task state or authority;
 respect the host's instruction hierarchy and the user's applicable choices.
 Repeated delivery of the same guidance is one foundation, not extra authority.
 
-Use native tools. Third-party Skills and managers are optional. The initial list
-can omit explicit-only Skills. When useful, call `search_skill_catalog` with the
-actual workspace `cwd` and `skillQuery`. Translate terms for the catalog as needed.
-On `inventoryRead`, use its helper if permitted. If unavailable, use a host catalog
-if offered or keep coverage unknown. Review source, policy and effects.
-Choose a permitted explicit route within delegated authority. Read here or use
-`spawn_agent.items` or a fresh turn via `send_input.items` when the host offers
-them. A supported text entry accepts a verified unique `$name`. Busy recipients
-may get text alone. Record who chose the method and verify delivery and use.
+Use the host to understand the user's goal in the language they used. During
+substantive requirements, design, implementation, testing, review or maintenance,
+look for a fitting enabled workflow before choosing how to act. Reuse its method
+when it fits the work, including when native tools can perform the underlying
+actions. The user supplies the goal. Workflow selection is the agent's job.
+
+The initial list can omit enabled default-explicit Skills. Call
+`search_skill_catalog` with the actual workspace `cwd` and concepts from the task.
+Use terms from the author's metadata and inspect candidate descriptions when a
+word search misses. On `inventoryRead`, use its helper if permitted, or use the
+host catalog. Review the selected original, policy and effects.
+
+Complete the selection by loading and applying the reviewed workflow. Within
+delegated authority, use `skillRequest.useInCurrentTask` for the verified
+original in this task. For delegation, attach the native Skill item with
+`spawn_agent.items` or to a fresh turn with `send_input.items` when offered. A
+text entry that supports explicit Skill input can use a verified unique `$name`.
+Verify the actual original, its use in the work and who selected it. Continue
+the business task after a successful load.
 
 If a gap or credible improvement remains, search an available host marketplace
 or public web with public terms within network permissions. Check fit and upkeep.

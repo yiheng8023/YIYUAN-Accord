@@ -20,7 +20,7 @@ YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to 
 
 Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
 
-The 3.3.20 development build adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+Version 3.3.20 adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
 ## Where can I use Accord?
 
@@ -111,7 +111,7 @@ The Accord card grouped the installation, enablement, trust and loading checks. 
 ## Before you use it
 
 - Your chosen models, reasoning effort and usage limits remain in force. Accord cannot bypass host permissions or enable features you have disabled, and does not require resetting your environment. Subagents are optional.
-- Accord does not train models, enlarge context windows or add conversation turns automatically. Long-running work still uses host capabilities under your choices.
+- Accord uses the host's existing model and context window. The host controls you choose govern long-running work in the source chat. An authorized handoff may start native turns in the receiving chat.
 - With the input Hook enabled, root-task input is retained locally for recovery and may contain sensitive text; ending a session does not necessarily delete it immediately. See [input retention and privacy](docs/user-guide.md#input-retention-and-privacy).
 - Coordination may add context, latency and compute overhead. Existing qualification and CI have bounded scopes and do not replace a comparison of ordinary-use benefits. See [versions and evidence](docs/user-guide.md#versions-and-evidence).
 

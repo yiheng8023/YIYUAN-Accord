@@ -1707,10 +1707,11 @@ async function reconcileContinuation(rawInput, dependencies) {
     return value;
   }
   function snapshot(value) {
-    exactKeys(value, ['revision', 'state', 'lease'], [], 'recorder snapshot');
+    exactKeys(value, ['revision', 'state', 'lease'], ['settled'], 'recorder snapshot');
     const {state, lease, revision} = value;
-    if (!Number.isSafeInteger(revision) || revision < 0 || !plainObject(state) || !plainObject(lease)) {
-      reject('INVALID_RECOVERY_STATE', 'invalid recorder revision/state/lease');
+    if (!Number.isSafeInteger(revision) || revision < 0 || !plainObject(state) || !plainObject(lease) ||
+        (Object.hasOwn(value, 'settled') && value.settled !== false)) {
+      reject('INVALID_RECOVERY_STATE', 'invalid recorder revision, state or active lease');
     }
     const plan = validatePlan(state.plan, clock.wall, true);
     if (!plainObject(state.connection)) reject('INVALID_RECOVERY_STATE', 'original connection is unavailable');
@@ -1920,10 +1921,11 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     return value;
   }
   function snapshot(value) {
-    exactKeys(value, ['revision', 'state', 'lease'], [], 'finalization snapshot');
+    exactKeys(value, ['revision', 'state', 'lease'], ['settled'], 'finalization snapshot');
     if (!Number.isSafeInteger(value.revision) || value.revision < 0 ||
-        !plainObject(value.state) || !plainObject(value.lease)) {
-      reject('INVALID_FINALIZATION_STATE', 'invalid recorder revision, state or lease');
+        !plainObject(value.state) || !plainObject(value.lease) ||
+        (Object.hasOwn(value, 'settled') && value.settled !== false)) {
+      reject('INVALID_FINALIZATION_STATE', 'invalid recorder revision, state or active lease');
     }
     const plan = validatePlan(value.state.plan, clock.wall, true);
     if (value.state.transferId !== input.transferId ||
