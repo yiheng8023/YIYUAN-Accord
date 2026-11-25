@@ -196,8 +196,15 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.assertEqual(page['entries'][0]['text'], prompt)
         self.assertEqual(page['entries'][0]['promptSha256'], hashlib.sha256(prompt.encode()).hexdigest())
         self.assertEqual(page['entries'][0]['source'], 'native-input-event')
-        self.assertIn('quarantin', hint['hookSpecificOutput']['additionalContext'].lower())
-        self.assertIn('recovery token', hint['hookSpecificOutput']['additionalContext'])
+        notice = hint['hookSpecificOutput']['additionalContext']
+        self.assertIn('quarantin', notice.lower())
+        self.assertIn("the host's current native user input supplies the complete request", notice)
+        self.assertIn('the required materials are available', notice)
+        self.assertIn('verified authority and independence from unresolved state', notice)
+        self.assertLess(notice.index('Complete a self-contained read-only task directly'),
+                        notice.index('When work depends on unresolved input'))
+        self.assertLess(notice.index('hold the dependent steps'), notice.index('inspect_task_state/status'))
+        self.assertIn('recovery token', notice)
         self.assertEqual(self.invoke({'hook_event_name': 'Stop', 'session_id': 'fresh-session'}, hook=True), {})
         self.assertIn('native-replay', self.invoke({'op': 'bind', 'session_id': 'fresh-session',
             'epoch': current['epoch'], 'expectedRevision': 0}, success=False))

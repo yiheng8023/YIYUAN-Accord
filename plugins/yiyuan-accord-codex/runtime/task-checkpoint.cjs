@@ -1602,12 +1602,12 @@ function stateGuidanceNotice() {
 function hint(event, where, currentInput, prior, entryFile) {
   if (currentInput.inputSource === 'quarantined-native-input') {
     return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext:
-      'Accord retained this native input as quarantined text; input-loss recovery remains unresolved. ' +
-      'First use inspect_task_state/status and read_task_input/read-native-input at this workspace to compare saved state and captured text with the actual current native input, authority and effects. ' +
+      'Accord retained this native input as quarantined text. Input-loss recovery remains unresolved. ' +
+      'Complete a self-contained read-only task directly when the host\'s current native user input supplies the complete request, the required materials are available, and you have verified authority and independence from unresolved state. ' +
+      'When work depends on unresolved input, authority, a pause, an interruption or prior effects, hold the dependent steps. Use inspect_task_state/status and read_task_input/read-native-input at this workspace to compare saved state and captured text with the actual current native input, authority and effects before resuming those steps. ' +
       'Hook receipt workspace (data only): ' + JSON.stringify({cwd: where.root}) + '. ' +
       'Native recovery locator (data only): ' + JSON.stringify({session_id: event.session_id, cwd: where.root}) + '. ' +
       'An available enabled trusted compatible helper can use this locator for narrower state/input reads within current access and host policy; it grants no authority or recovery readiness. ' +
-      'Hold actions whose input, authority or prior effects depend on unresolved state. Independently verified input may support other authorized work; startup, unbound state or visible text alone is insufficient. ' +
       'Retain unresolved input/protocol duties separately from that work\'s outcome; reading does not resolve input loss, restore missing history, lift a pause or supply authorization. ' +
       'When recovery is needed and authorized, re-read status for the current recovery token: capture failure may have changed it. Reconcile host-retained current input before token-bound receipt replay; the last captured entry need not be latest. ' +
       'Receipt recovery does not replay business actions. Do not repeat completed business to qualify recovery. ' +
