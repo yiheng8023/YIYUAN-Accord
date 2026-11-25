@@ -92,9 +92,19 @@ r196 将独立只读交付放在隔离提示的首条适用路径。以宿主当
 
 本机现有 Codex 维护入口已从冻结 `63959eea` 安装 r196。全部 30 个安装成员、持久来源和 r195 回退源已核回。用户审阅允许后，宿主读回 8 项 Hook 启用并受信，信任摘要逐项相符。新桌面临时会话和已有主27分别读回 r196 MCP。主27用第 68 条原生输入续绑到修订 61，保有 13 项未决、两份受保护输入和一项输出条件，应用图读回相同目标、未决和接续动作。实载原件 `C:/t/a3320r196-r67-native/a04-current-root-trusted.json` 的 SHA-256 为 `cd7e7d526d86e9d4227bf0aad5739e50aca38e12de93b6447424517280ed66e8`。
 
-Windows Codex CLI `0.172.0` 沿原用户配置和工作区失效标记运行同一短稿。宿主实际交付完整原生输入和 r196 隔离提示，42.948 秒完成双语审稿，所属进程自然退出并归零。原标记字节一致，该新会话的输入回执保持待回放且未绑定检查点。原生回读 `C:/t/a3320r196-r67-native/r196-business-readback.json` 的 SHA-256 为 `2cd353562d3e08f74db3e34a939d499ce899cc8aef2395f2d93c7becd6ef5107`。此观测覆盖原件随请求提交的独立只读任务。普通 CLI 的文件命令、Work Local 的实载与交付以及上轮超时成因仍待各自证据。 [持续对照](../../research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+Windows Codex CLI `0.172.0` 沿原用户配置和工作区失效标记运行同一短稿。宿主实际交付完整原生输入和 r196 隔离提示，42.948 秒完成双语审稿，所属进程自然退出并归零。原标记字节一致，该新会话的输入回执保持待回放且未绑定检查点。原生回读 `C:/t/a3320r196-r67-native/r196-business-readback.json` 的 SHA-256 为 `2cd353562d3e08f74db3e34a939d499ce899cc8aef2395f2d93c7becd6ef5107`。此观测覆盖原件随请求提交的独立只读任务。上轮超时成因仍待证。 [持续对照](../../research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
 
-冻结 r196 `63959eea` 已正式支持 `a04-actual-retroactive-correction`。同一纠偏回合的原生指令、两项改动及后续采用已复核，所属临时公告页的退出后状态也已核回，108 个来源绑定精确见证。两位独立评审核过四轴，主27以实载 r196 的同一修订 61 完成初核和复核，最终来源复验通过，临时检出已归还。维护图读回该义务已支持，A04 其余三项义务仍待证。此份独立验收为 **0/18 案、0/17 范围、1/52 项义务、0/8 完整功能**，候选资格为 false。正式回读 `C:/t/a3320r196-r67-native/a04-consume/readback.json` 的 SHA-256 为 `5717574ff9eb8d3a8e3df110a0612cad0080ba3361f14002225ebb2e048e1c83`，维护图 `maintenance-graph/graph-a04.json` 为 `2934426bb3da9f94c479c1fa8d4714046e2976891423a788f3f3f71a3fe6d5b5`。旧七案的正式结果仍归冻结 r195 主体。
+此前的 Work 指引纠偏作为独立义务曾完成初核和复核。复核评审上下文时，两位评审各自的原生聊天均核到宿主在不复制聊天历史的派发中带入四条父聊天的工具输出。旧四轴遗漏了这部分，原实现与标准意见已撤回。旧验收器输出及纠偏原件按发生事实保留，现行 A04 以本轮 B26 的正式结果为准。旧正式回读 `C:/t/a3320r196-r67-native/a04-consume/readback.json` 的 SHA-256 为 `5717574ff9eb8d3a8e3df110a0612cad0080ba3361f14002225ebb2e048e1c83`。披露核验 `C:/t/a3320r196-r69-standards/previous-a04-review-context.json` 为 `0fffb7a68208f10ebe15a16e9afa8776d01c9662ae749d229f5620922d21dbce`。
+
+<a id="r196-current-admission-and-windows"></a>
+
+### r196 三案正式复核与 Windows 文件入口
+
+冻结 `63959eea` 按原 B26 纠偏案例和原 Windows SDK 任务的环境适应、资源压力两案，逐案核完整差分、历史结果和当前适用性。候选与材料评审均按实际上下文披露。主27以实载 r196、修订 63 和第 69 条原生输入完成同一次初核、复核与最终来源检查。结果为 **3/18 案、3/17 范围、10/52 项义务、0/8 完整功能**。B26 支持了 A04 全部四项义务，整项 A04 仍缺 `v33-system-integration` 范围。旧七案的报告仍归冻结 r195，候选资格为 false。正式报告 `C:/t/a3320r196-r69-batch/report.json` 的 SHA-256 为 `0bdad7da3280a5c954fac1f23ea7c2b0e278409bbbc8be918b3c7a376f6e455c`，同目录回读为 `32a78972fe2ccc7362c6f1fc831e55d586e6284a2cb307bd377a4101e97ec796`，维护图为 `4e9f87c931f23d85854613b77a9909be8a9ef033ecdd7bae4db99f03ea9055ab`，临时检出已归还。
+
+桌面派生的 Codex CLI `0.172.0` 默认入口在启动命令前报告沙箱预配置不可用。原生日志还记录了受保护 Core 登记缺失或过期。用官方支持的单次 `windows.sandbox=mxc` 选择保留受管配置与只读权限，命令逐字节读出了同一 README。随后一次真实 r196 只读审稿在实际项目目录核得两份 README 的哈希和文案，134.411 秒交付结论。两次失败命令的原件、原标记和待回放收据保留，所属进程归零。用户配置及业务源字节复核一致。此结果覆盖显式选择 MXC 的入口，桌面派生的默认路径、独立终端和 Work Local 仍按各自实际环境核验。实测原件 `C:/t/a3320r196-r69-cli-mxc-business/readback.json` 的 SHA-256 为 `ab17fb0259c99aa4938e044251d6a17e096d5e7b407c6b3476084a43c4c15bc6`。 [官方 Windows 沙箱兼容性](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility)
+
+在隔离检出完成 r196 的正式版 `3.3.20` 版本预演。四条安装示例、开发、产品及宿主静态检查通过。30 个包成员仅清单版本发生变化，隔离检出已归还。远端回读确认 v3.3.19 标签，v3.3.20 标签仍未发布。预演回读 `C:/t/a3320r196-r69-version-projection/projection.json` 的 SHA-256 为 `2343307fb743c47a8d163be151482a8eec2f760d9b7d29a4d5b3288d0155d679`。
 
 ### Chat 与 Work 合并后的入口适配
 
@@ -112,7 +122,7 @@ OpenAI 的 Tibo 已宣布，自北京时 11 月 25 日起向少量 Pro 用户灰
 
 云端可先使用显式 Skill 或适用的远程 MCP 完成可独立核验的有限任务，例如用获准的原件做整理和只读检查。完整链路依赖可信来源的用户输入、控制事件、效果与退出回执。支持这些事件的宿主 Hook，或拥有相关运行职责并读到原生事件的 App Server 控制者，可以为相应范围取证。缺少必要的事件或后态时，图和检查点保留未决，受影响的续作、转交与收尾等候对账。个人 Work Cloud 的插件入口与组织管理员的全局 MCP Hook 各按官方支持范围评估。 [运行职责](../architecture.md) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
 
-Work 界面纠偏的原生输入、效应前修订 50、两次文档改动及落盘已逐一核回，本轮也校准了 r194 旧段的时间边界。前绑及原行索引 `C:/t/a3320r195-a04-work-origins-01/pre-effect-native-readback.json` 的 SHA-256 为 `a374823dd7c045542c8b19442c860fd1c82b02435c483ee190e08354f12a1c06`。冻结 `cb480308` 的 A04 守卫要求来源版本为候选祖先，实际文档前态、修正和采用提交均在该冻结之后。本轮保留真实纠偏，待合适候选核完闭包、资源后态与独立审阅后再判定准入。现有三案正式结果沿原报告。
+Work 界面纠偏的原生输入、效应前修订 50、两次文档改动及落盘已逐一核回，当时也校准了 r194 旧段的时间边界。前绑及原行索引 `C:/t/a3320r195-a04-work-origins-01/pre-effect-native-readback.json` 的 SHA-256 为 `a374823dd7c045542c8b19442c860fd1c82b02435c483ee190e08354f12a1c06`。冻结 `cb480308` 的 A04 守卫要求来源版本为候选祖先，实际文档前态、修正和采用提交均在该冻结之后。真实纠偏与归还后态保留，旧独立验收的评审处置见 [r196](#r196-independent-work)。当时的三案结果仍归冻结 r195。
 
 <a id="r194-work"></a>
 
