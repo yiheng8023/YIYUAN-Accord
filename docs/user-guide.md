@@ -23,7 +23,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。首次安装请从桌面或 CLI 开始。已配置的项目可以在兼容 IDE 与桌面之间继续对话。[对话同步说明](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-当前[Work说明](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices)中的“Local computer access with Work Cloud”由云端协调并连接本机执行；能访问本地文件不表示它等同本地Work。安装执行者应先识别具体模式及Hook支持，旧任务也不会仅因启用同步而自动变更模式。
+桌面端能否选择执行环境，取决于实际版本、账号与工作区。Work Cloud 可在云端协调并连接获准的本机工具和文件。使用 Accord 的命令 Hook 或状态 MCP 时，请核对该任务的本地编排、执行和实际加载。Work 的执行环境无法确认时，可在桌面 Codex 中选择已验证的本机项目。启用 Work Cloud 的本机访问后，旧任务仍按原模式核验。 [Work 执行环境](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 当前 Hook 和状态 MCP 通过独立的 `node` 命令运行。安装执行者应确认**实际宿主进程**能找到兼容 Node；另一个终端能运行，或宿主内部自带 Node，都不能替代该核验。
 
@@ -177,7 +177,7 @@ The following entry conditions were checked on **2026-11-14** using the official
 
 On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. Install through the desktop app or CLI. You can then continue a project chat across the desktop app and a compatible IDE. [IDE chat sync](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-The current [Work guide](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) says Local computer access with Work Cloud uses cloud coordination and a connected computer for local execution. Local file access does not make it local Work. Check the actual mode and Hook support; enabling sync does not automatically convert existing tasks.
+The desktop environment controls depend on the app build, account, and workspace. Work Cloud can coordinate a task in the cloud and access approved files and tools on a connected computer. For Accord's command Hooks or state MCP, verify local orchestration, local execution, and actual loading in that task. If you cannot verify the Work environment, use a verified local project in desktop Codex. When enabling local computer access for Work Cloud, verify existing tasks in their original mode. [Work environments](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 The current Hooks and state MCP launch a separate `node` executable. The executor must check that the **actual host process** can find and run compatible Node; another terminal or a host's internal Node installation is insufficient evidence.
 

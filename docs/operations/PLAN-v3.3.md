@@ -54,9 +54,15 @@ Codex CLI `0.172.0` 以独立进程和既有信任运行一次发版字段核对
 
 两版的入口适用性案例、范围和目录定义逐值相同。实机索引最新回读仍将「检查发版证据缺口」归入 ChatGPT 项目，目录为空。主27则归入独立的 Codex 本机仓库项目。Work Local 在正确业务目录下的同轮原生回执、必要 Hook 与 MCP 作用及后态继续待核。回读 `C:/t/a3320r195-entry-delta-01/readback.json` 的 SHA-256 为 `1ebd623fb539ddada72fe22887512622502098707fa99dbae63386789daaeb57`。B29 的原案结果、实际失败和获准恢复可供复核，133 个来源差分中 116 项和上一轮相同，17 项端点变化。补取真实 CLI 有效配置和受保护后态后重审适用性，沿用原目录迁移结果。差分回读 `C:/t/a3320r195-b29-next-01/readback.json` 的 SHA-256 为 `55db8be9bbb9ff17d204f01f2c186cffea5f9987239004aaa09993a981a755b1`。
 
-OpenAI 的桌面指引将 Local 与 Cloud 放在执行环境选择。可访问已授权本机目录的云端任务仍由云端编排，依赖插件命令 Hook 的任务须纯本地运行。本机入口验收以实际任务的本地执行和 Hook 回执为依据。 [OpenAI Work 执行环境](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [本机访问与 Hook 兼容性](https://learn.chatgpt.com/docs/enterprise/cloud-local-access#check-hooks-and-network-compatibility)
-
 A05 复核独立重算了两端交权和主27首项实际维护。源端发起交接建议前最近一次配对请求总量为 85,866 token，容量需求、交权时接收方冷启动绑定和独立接管必要性仍缺证。r195 主27同线程续作已实测保留 13 项未决。A08 原业务观察到压力下正常恢复，异常替代检查未启动实际进程。保留已观测用量以及人工时间、实际收费和因果净收益的未知，四项结果谓词及 A01–A06 前置仍待核。现行回读 `C:/t/a3320r195-continuity-current-agent-01/a05-current-readback.json` 为 `67d90e06dcf91c4f5553738199709a6e5e388dec8c341b899634f3f2de71c10c`，`C:/t/a3320r195-system-current-agent-01/readback.json` 为 `aee0771b005a523b3df03e32684a4300bee9f6306e5ffcdf44189722fe2b8c2e`。启用与关闭的长期对照、整版 Astra 独审、托管验证及发行后本机各入口交付继续保留。
+
+### Chat 与 Work 合并后的入口适配
+
+11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。当天本机包版本为 `26.1120.5083.0`。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
+
+OpenAI 的 Tibo 已宣布，自北京时 11 月 25 日起向少量 Pro 用户灰度合并体验，后续根据反馈扩大。合并后的本机执行入口、路由方式、插件加载及当前账号可达时间仍待验证。官方现行兼容范围按实际编排和执行判定。两者均在本机时，支持已有本机 Hook。云端编排即使连接本机执行工具，也无法运行插件命令 Hook。符合条件的组织可以单独配置全局 MCP Hook，托管 Work 可以使用适用的远程 MCP。 [灰度公告](https://x.com/thsottiaux/status/2125284868414394550) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
+
+沿用现有入口定义和本机插件，按每个实际任务核对界面版本、编排位置、执行主机和业务目录、插件版本、Hook 信任及回执、`accord-state` 实际应答、结果与后态。项目标签及打开本机文件只提供环境线索。宿主确实提供合并版纯本机路径时，用一次有实际交付的任务核对复用。云端形态的可用能力按公开接口和实际加载核验，存量本机任务按原身份和状态保全。证据用于入图并复用同一执行机制。用户原生观察与官方来源在 `C:/t/a3320r195-unified-work-01/verified-sources.json`，SHA-256 为 `2d84da495ddea16aecf48a8cf7d4712b841251ac747500d7dcdb8afe82e633ab`。
 
 <a id="r194-work"></a>
 
