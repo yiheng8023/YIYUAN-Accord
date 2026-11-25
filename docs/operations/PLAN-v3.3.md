@@ -22,6 +22,10 @@ r199 可在维护图按仓库内的实际文件路径反查声明。检查点状
 
 同一 Windows 原生目录当时有 344 个启用候选。旧语义首页的 24 个条目仅 1 个是独立工作流。r199 先展示用户范围的独立工作流，源码实调的首页读到 `code-review`、`codebase-design`、`diagnosing-bugs` 等 24 项。总数、下一页位置和词面查询结果均与原版本相同。正文和作者策略核验仍在选择后进行。[原生目录对照](C:/t/accord-r197-switch/semantic-page-real-comparison.json)
 
+第二页实读另有 16 项独立工作流，包含 `tdd` 和 `writing-for-agents`。同一次维护已实际采用 `diagnosing-bugs` 的故障对照和反例核查。首页和次页说明选择范围，工作流实际使用继续按所做的工作及成品作用确认。[语义次页](C:/t/accord-r197-switch/semantic-native-second-page.json)
+
+自动接管继续处理两处当前边界。Windows 默认受控执行连接能启动、查询及关闭 App Server。主26→主27原接管的首项续作和交权有原件，接收方在人类原生输入前的冷绑定仍未成立。接管准备对超过普通读取窗口的同轮和跨轮输入均在源就绪判断处拒绝。已有异步只读能力能恢复仍有效的跨轮输入，且复核可发现恢复期间变化的保护文件。接管要复用这一读证，贯穿准备、审阅、提交、释放和取消。在真实授权与接手需求成立时核接收方第一项有用续作及唯一写者。[默认连接](C:/t/accord-r197-continuity/r198-f05/default-connection-readback.json) · [长来源入口复现](C:/t/accord-r197-continuity/r198-f05/long-source-readback.json)
+
 <a id="r197-skill-adoption"></a>
 
 ### 普通软件工程任务自动采用已启用 Skill
