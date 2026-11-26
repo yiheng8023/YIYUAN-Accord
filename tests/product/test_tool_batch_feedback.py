@@ -103,7 +103,7 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
                     text=True, capture_output=True, check=True, env={**os.environ, 'CODEX_HOME': folder})
                 return json.loads(observed.stdout)
             positive = observe([receipt('failed')])
-            self.assertEqual(positive['opens'], [str(transcript)])
+            self.assertEqual(positive['opens'], [str(transcript.resolve(strict=True))])
             self.assertEqual(len(positive['sizes']), 2)
             notice = positive['output']['hookSpecificOutput']['additionalContext']
             self.assertIn('reconcile unknown effects', notice)
