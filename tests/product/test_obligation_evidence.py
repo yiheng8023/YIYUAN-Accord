@@ -445,7 +445,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             (dict(host='claude-code'), False),
             (dict(entry='chatgpt-desktop'), False),
             (dict(entry='chatgpt-desktop', profile={'mode': 'chat'}), False),
-            (dict(entry='chatgpt-desktop', profile={'mode': 'work-local'}), True),
+            (dict(entry='chatgpt-desktop', profile={'mode': 'work-local'}), False),
             (dict(entry='chatgpt-mobile', profile={'mode': 'remote'}), True),
         ):
             with self.subTest(changes=changes):

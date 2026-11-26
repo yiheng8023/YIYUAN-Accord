@@ -5,7 +5,7 @@
   "status": "in-development",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "The maintainer selected the 3.3.20 developer build for active local maintenance and authorized public release once the applicable functional and quality acceptance is met. The previous publication applied to 3.3.19.",
+    "basis": "The maintainer selected the 3.3.20 developer build for active local maintenance and authorized public release once the applicable functional and quality acceptance is met. The previous publication applied to 3.3.19. On 2026-11-26 the maintainer selected a Codex-first release and deferred formal Work Local acceptance until its actual local entry can be verified.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -53,7 +53,7 @@
       "codex"
     ],
     "additionalHostAdaptation": "deferred",
-    "scopeRule": "The 3.3.20 maintenance candidate retains the six selected local OpenAI execution/control paths and their selected modes: CLI, Desktop, VS Code, local-only Work/Remote, mobile Remote of selected local hosts and bounded SDK duties. Per the final r38 decision retained in r39, independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations were deferred for that release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
+    "scopeRule": "The 3.3.20 release covers the selected Codex execution and control paths: CLI, Desktop, VS Code, desktop and mobile Remote connections to authorized Codex hosts, and bounded SDK duties. On 2026-11-26 the maintainer chose to defer formal acceptance of local Work until its actual local orchestration and execution can be verified. Independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations remain deferred for this release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
     "sourceDecision": "Public installation uses tag v3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62. A matching Skill exposes its permitted use and partial-delivery paths. R155 follows an observed tool failure across the same turn's reasoning or progress, with a bounded read of the persistent native record. Verify whether the requested work was delivered, who first chose each capability, what happened after failure and whether any shared effects remain. Retain the existing delegated Skill, child settings, takeover and cold-start requirements. Claude, Pi, DeepSeek and Antigravity keep their separate scopes.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
@@ -578,7 +578,7 @@
           "host": "codex",
           "name": "ChatGPT 桌面 Chat / Work",
           "officialSource": "https://learn.chatgpt.com/docs/app",
-          "execution": "已选local-only Work/Remote控制本地主机保持；普通Chat独立研究/分析/内容用途按r38本版deferred，能力unknown。",
+          "execution": "本版验证连接获准本地 Codex 主机的 Remote。Work Local 与普通 Chat 的独立用途本版延期，保留平台能力和实际采用边界。",
           "environment": "Work本地子模式复用同主机现有包与原生持久任务。2026-09-27用户发起的projectless Work会话（codex_work_desktop、0.158.0-alpha.2.1）实际收到Accord入口指导并调用状态MCP一次；同轮原生身份及实际cwd输入回执已独立对账。Root诊断prompt指定的repo cwd与实际cwd不同，原查询未读到回执，不能将事后文件核对冒充正确cwd的MCP联读。 2026-10-04普通Chat独立结果候选按任务所需条件另判，不继承上述Work采用或状态证据。 上述2026-10-04候选判断为历史；r38已将独立Chat用途本版延期，不再等待这一范围决定。",
           "observation": "2026-09-06 复核 https://learn.chatgpt.com/docs/plugins 与 https://learn.chatgpt.com/docs/enterprise/skills：Chat、Work 与 Codex 支持插件并共享公共目录，但本地文件分发、工作区 Skill 和各入口安装/授权仍有边界。本机 26.901.5280.0 的 composer-work-home-plugins-control 与 plugin-picker-menu-content 接入插件选择及宿主路由。 用户随后提供同一客户端的 Chat 与 Work 插件选择器截图，两处均直接显示 YIYUAN Accord for Codex；本机两入口的可发现/可选状态已确认。截图不包含调用后结果，不能单独证明正文加载、Hook 执行或交付效果。 随后客户端更新为 26.901.6511.0，运行路径已核对；共享 Accord 已按后续用户方向卸载，旧截图仅保留历史可发现性。此次未调用 Chat/Work 候选，不把客户端升级或 App Server 诊断当成其当前加载/效果。 2026-09-27按官方Plugins/MCP/Work安全正文及当前26.924.2738.0安装代码复核，确定Work本地子模式复用现包的开发路线；静态源码不当作运行账户或实际采用证据。最小接入核验为同一root Work turn的UserPromptSubmit输入回执、MCP原生thread/session/turn元数据及一致cwd/状态目录；上下文读取另需Hook转录位于该CODEX_HOME/sessions。原件accord-work-entry-composition-20260927-01，未创建Work任务或改设置。 随后用户已在Work本地发出一次只读核验，原生01a0e34c-7118-7621-a149-4142d960438f/turn01a0e34c-879a-7761-b848-a59de3df1e00于200971ms完成。原生历史确认codex_work_desktop、Accord入口/UserPromptSubmit指导和一次inspect调用；保存MCP对象与原生事件一致。Root提示词固定repo cwd，实际新对话位于Documents/Codex生成目录；按session+真实cwd定位的输入回执存在且epoch/turn相符，repo对应键不存在。原报告的missing回执保持，路径归因由Root事后只读核对，不归责用户、不重试、不声称正确cwd工具联读或完整验收。两报告及native-evidence/actual-cwd-input/reconciliation原件保留同私有目录，未改状态、配置或第三方Skill。 2026-10-04用户提供当前桌面Chat选择器截图，显示可选/已提及YIYUAN Accord；用户明确未尝试实际闭环。它只支持该UI可见性，实际加载、适用工具/权限、协调作用及任务闭环仍pending；不从界面标签排除研究或内容交付。",
           "currentEffect": "unverified"
@@ -2736,15 +2736,15 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
+                "basis": "3.3.20 保留连接获准本地 Codex 执行主机的 Remote。通信、权限与执行主机分别有据。Work Local 和普通 Chat 的独立用途本版延期，各保留历史观察与当前核验边界。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
                     "basis": "2026-10-07用户确认本版不承诺该独立Chat模式，能力仍未知；按需求可再评价，非永久排除。"
                   },
                   "work-local": {
-                    "status": "selected",
-                    "basis": "限定local-only Work：协调和工具执行均由本地主机承担。普通交付仍核当前实际采用、Hook绑定cwd、暂停/续作和退出；旧cwd错位不算正确联读。"
+                    "status": "deferred",
+                    "basis": "用户于 2026-11-26 选择本版先面向可验证的 Codex 入口。客户端提供本地 Work 路径，当前账号同一真实会话的本地编排、执行与 Accord 作用未核。延期正式验收，后续可在确认本地编排和执行的入口核原工作目录、实际 Hook/MCP、交付和终态。"
                   },
                   "remote": {
                     "status": "selected",
@@ -2801,7 +2801,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "当前依据为2026-10-07用户确认的r38最终范围，r39保持：六个已选本地执行/控制入口及其已选模式继续；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred且能力unknown，非永久排除。modeCatalog不变，selectionFinal=true；选择不证明采用/交付，已有核心与Work不代证Chat，取消的执行位置不恢复。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -2850,15 +2850,15 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
+                "basis": "3.3.20 保留连接获准本地 Codex 执行主机的 Remote。通信、权限与执行主机分别有据。Work Local 和普通 Chat 的独立用途本版延期，各保留历史观察与当前核验边界。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
                     "basis": "2026-10-07用户确认本版不承诺该独立Chat模式，能力仍未知；按需求可再评价，非永久排除。"
                   },
                   "work-local": {
-                    "status": "selected",
-                    "basis": "限定local-only Work：协调和工具执行均由本地主机承担。普通交付仍核当前实际采用、Hook绑定cwd、暂停/续作和退出；旧cwd错位不算正确联读。"
+                    "status": "deferred",
+                    "basis": "用户于 2026-11-26 选择本版先面向可验证的 Codex 入口。客户端提供本地 Work 路径，当前账号同一真实会话的本地编排、执行与 Accord 作用未核。延期正式验收，后续可在确认本地编排和执行的入口核原工作目录、实际 Hook/MCP、交付和终态。"
                   },
                   "remote": {
                     "status": "selected",
@@ -2915,7 +2915,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "当前依据为2026-10-07用户确认的r38最终范围，r39保持：六个已选本地执行/控制入口及其已选模式继续；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred且能力unknown，非永久排除。modeCatalog不变，selectionFinal=true；选择不证明采用/交付，已有核心与Work不代证Chat，取消的执行位置不恢复。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -2963,15 +2963,15 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
+                "basis": "3.3.20 保留连接获准本地 Codex 执行主机的 Remote。通信、权限与执行主机分别有据。Work Local 和普通 Chat 的独立用途本版延期，各保留历史观察与当前核验边界。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
                     "basis": "2026-10-07用户确认本版不承诺该独立Chat模式，能力仍未知；按需求可再评价，非永久排除。"
                   },
                   "work-local": {
-                    "status": "selected",
-                    "basis": "限定local-only Work：协调和工具执行均由本地主机承担。普通交付仍核当前实际采用、Hook绑定cwd、暂停/续作和退出；旧cwd错位不算正确联读。"
+                    "status": "deferred",
+                    "basis": "用户于 2026-11-26 选择本版先面向可验证的 Codex 入口。客户端提供本地 Work 路径，当前账号同一真实会话的本地编排、执行与 Accord 作用未核。延期正式验收，后续可在确认本地编排和执行的入口核原工作目录、实际 Hook/MCP、交付和终态。"
                   },
                   "remote": {
                     "status": "selected",
@@ -3028,7 +3028,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "当前依据为2026-10-07用户确认的r38最终范围，r39保持：六个已选本地执行/控制入口及其已选模式继续；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred且能力unknown，非永久排除。modeCatalog不变，selectionFinal=true；选择不证明采用/交付，已有核心与Work不代证Chat，取消的执行位置不恢复。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -3701,15 +3701,15 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
+                "basis": "3.3.20 保留连接获准本地 Codex 执行主机的 Remote。通信、权限与执行主机分别有据。Work Local 和普通 Chat 的独立用途本版延期，各保留历史观察与当前核验边界。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
                     "basis": "2026-10-07用户确认本版不承诺该独立Chat模式，能力仍未知；按需求可再评价，非永久排除。"
                   },
                   "work-local": {
-                    "status": "selected",
-                    "basis": "限定local-only Work：协调和工具执行均由本地主机承担。普通交付仍核当前实际采用、Hook绑定cwd、暂停/续作和退出；旧cwd错位不算正确联读。"
+                    "status": "deferred",
+                    "basis": "用户于 2026-11-26 选择本版先面向可验证的 Codex 入口。客户端提供本地 Work 路径，当前账号同一真实会话的本地编排、执行与 Accord 作用未核。延期正式验收，后续可在确认本地编排和执行的入口核原工作目录、实际 Hook/MCP、交付和终态。"
                   },
                   "remote": {
                     "status": "selected",
@@ -3766,7 +3766,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "当前依据为2026-10-07用户确认的r38最终范围，r39保持：六个已选本地执行/控制入口及其已选模式继续；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred且能力unknown，非永久排除。modeCatalog不变，selectionFinal=true；选择不证明采用/交付，已有核心与Work不代证Chat，取消的执行位置不恢复。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -3930,15 +3930,15 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
+                "basis": "3.3.20 保留连接获准本地 Codex 执行主机的 Remote。通信、权限与执行主机分别有据。Work Local 和普通 Chat 的独立用途本版延期，各保留历史观察与当前核验边界。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
                     "basis": "2026-10-07用户确认本版不承诺该独立Chat模式，能力仍未知；按需求可再评价，非永久排除。"
                   },
                   "work-local": {
-                    "status": "selected",
-                    "basis": "限定local-only Work：协调和工具执行均由本地主机承担。普通交付仍核当前实际采用、Hook绑定cwd、暂停/续作和退出；旧cwd错位不算正确联读。"
+                    "status": "deferred",
+                    "basis": "用户于 2026-11-26 选择本版先面向可验证的 Codex 入口。客户端提供本地 Work 路径，当前账号同一真实会话的本地编排、执行与 Accord 作用未核。延期正式验收，后续可在确认本地编排和执行的入口核原工作目录、实际 Hook/MCP、交付和终态。"
                   },
                   "remote": {
                     "status": "selected",
@@ -3995,7 +3995,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "当前依据为2026-10-07用户确认的r38最终范围，r39保持：六个已选本地执行/控制入口及其已选模式继续；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred且能力unknown，非永久排除。modeCatalog不变，selectionFinal=true；选择不证明采用/交付，已有核心与Work不代证Chat，取消的执行位置不恢复。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -4015,13 +4015,6 @@
                   "reusedEvidenceApplicable": true,
                   "unfinishedResponsibilitiesAccounted": true,
                   "modes": {
-                    "work-local": {
-                      "boundResponsibilitiesDelivered": true,
-                      "entryDifferencesVerified": true,
-                      "reusedEvidenceApplicable": true,
-                      "unfinishedResponsibilitiesAccounted": true,
-                      "boundedModeVerified": true
-                    },
                     "remote": {
                       "boundResponsibilitiesDelivered": true,
                       "entryDifferencesVerified": true,
@@ -4132,15 +4125,15 @@
             "entryDispositions": {
               "chatgpt-desktop": {
                 "status": "selected",
-                "basis": "本版选定 local-only Work 和连接获准本地主机的 Remote。Work 的本地协调、执行及工作区按原件核查，保留旧 cwd 错位。Remote 沿用已知通信及主机归属。普通 Chat 的独立用途本版延期，能力未知。",
+                "basis": "3.3.20 保留连接获准本地 Codex 执行主机的 Remote。通信、权限与执行主机分别有据。Work Local 和普通 Chat 的独立用途本版延期，各保留历史观察与当前核验边界。",
                 "modes": {
                   "chat": {
                     "status": "deferred",
                     "basis": "2026-10-07用户确认本版不承诺该独立Chat模式，能力仍未知；按需求可再评价，非永久排除。"
                   },
                   "work-local": {
-                    "status": "selected",
-                    "basis": "限定local-only Work：协调和工具执行均由本地主机承担。普通交付仍核当前实际采用、Hook绑定cwd、暂停/续作和退出；旧cwd错位不算正确联读。"
+                    "status": "deferred",
+                    "basis": "用户于 2026-11-26 选择本版先面向可验证的 Codex 入口。客户端提供本地 Work 路径，当前账号同一真实会话的本地编排、执行与 Accord 作用未核。延期正式验收，后续可在确认本地编排和执行的入口核原工作目录、实际 Hook/MCP、交付和终态。"
                   },
                   "remote": {
                     "status": "selected",
@@ -4197,7 +4190,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "当前依据为2026-10-07用户确认的r38最终范围，r39保持：六个已选本地执行/控制入口及其已选模式继续；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred且能力unknown，非永久排除。modeCatalog不变，selectionFinal=true；选择不证明采用/交付，已有核心与Work不代证Chat，取消的执行位置不恢复。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -4218,14 +4211,6 @@
                   "disableUninstallAndExitVerified": true,
                   "sharedResourcesPreserved": true,
                   "modes": {
-                    "work-local": {
-                      "loadAndSelectionVerified": true,
-                      "updateFailureRecoveryVerified": true,
-                      "pauseAndStatePreserved": true,
-                      "disableUninstallAndExitVerified": true,
-                      "sharedResourcesPreserved": true,
-                      "boundedModeVerified": true
-                    },
                     "remote": {
                       "loadAndSelectionVerified": true,
                       "updateFailureRecoveryVerified": true,
@@ -4346,7 +4331,6 @@
             "selectedSetSource": "v33-openai-entry-applicability; current selected subjects and selected modes only",
             "selectedModes": {
               "chatgpt-desktop": [
-                "work-local",
                 "remote"
               ],
               "chatgpt-mobile": [
@@ -4389,16 +4373,6 @@
                   "unavailableAndSufficientNativeCounterexamplesPreserved": true,
                   "changedUserOrHostStateReconciled": true,
                   "modes": {
-                    "work-local": {
-                      "discoveryDenominatorBound": true,
-                      "officialAndActualSourcesReconciled": true,
-                      "zeroUnexplainedOmissions": true,
-                      "capabilityDispositionsSupported": true,
-                      "necessaryCapabilityUseVerified": true,
-                      "authorityAndExitPathsAccounted": true,
-                      "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                      "changedUserOrHostStateReconciled": true
-                    },
                     "remote": {
                       "discoveryDenominatorBound": true,
                       "officialAndActualSourcesReconciled": true,
@@ -4769,7 +4743,6 @@
             ],
             "selectedModes": {
               "chatgpt-desktop": [
-                "work-local",
                 "remote"
               ],
               "chatgpt-mobile": [
@@ -6138,7 +6111,6 @@
             ],
             "selectedModes": {
               "chatgpt-desktop": [
-                "work-local",
                 "remote"
               ],
               "chatgpt-mobile": [

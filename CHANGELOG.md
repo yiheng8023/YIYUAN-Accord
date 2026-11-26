@@ -2,7 +2,7 @@
 
 ## 开发中（3.3.20 本地候选）
 
-此候选计划发行 ChatGPT/Codex 插件。依赖本地命令 Hook 的功能适用于编排和执行都在本机的 Codex 与 ChatGPT Work 任务。下方 Pi 和 Claude Code 条目记录各自的开发适配。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
+此候选计划发行 ChatGPT/Codex 插件，先面向 Codex 的 CLI、桌面、共享 IDE、桌面和手机 Remote 及限定的 SDK 职责。Work Local 延期正式验收，届时核同一任务的本地编排、执行与 Accord 实际作用。下方 Pi 和 Claude Code 条目记录各自的开发适配。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
 
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 
@@ -33,7 +33,7 @@
 - Codex 的原生 Skill 库存可以按任务词查询完整简介。协调器在准备委托调用时会核对所选 Skill 的来源策略，尊重保留给用户的调用。普通维护入口补充了何时比较外部能力、怎样核实接收方的第一项实际工作及未决效果。[实际观察与验收状态](docs/operations/PLAN-v3.3.md#r149-work)
 - 修复 ChatGPT/Codex 桌面压缩后的用量读取。宿主已给出重建后的用量，随后才通知压缩完成时，Accord 可以在同一任务内核实并沿用该读数。压缩恢复入口会结合已验证进展、下一步工作和验证余量复查是否需要交接。[本轮核查](docs/operations/PLAN-v3.3.md#r148-work)
 - ChatGPT/Codex 安装助手补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
-- 中英文快速安装说明现在将登记市场来源、安装并启用插件分成两步，并说明本地 Work 由本机编排和执行任务。[中文版](README.zh-CN.md#开始使用) · [英文版](README.md#get-started)
+- 中英文快速安装说明将登记市场来源、安装并启用插件分成两步，并链接各入口的运行条件。[中文版](README.zh-CN.md#开始使用) · [英文版](README.md#get-started)
 - 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。主验证工作流在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。双语安装示例的检查现会核对公开标签实际指向的提交。[贡献指南](CONTRIBUTING.md)
 - Pi 开发扩展可按会话加载普通任务指导。一组启用、一组未启用的隔离会话都交付了可用的 Hook 文案改动。[实际对照](research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 - Claude 开发包从共用源码构建，可移开整个 Codex 目录再生成。已有 dev.4 的插件成员和市场清单保持逐字节一致。[构建与入口](docs/architecture.md#local-claude-code-candidate)

@@ -55,10 +55,11 @@ still applies. The component supplies the domain facts. Accord helps the
 assistant decide which earlier assumptions and results need checking.
 
 The [user guide](user-guide.md#english-user-guide) carries installation, Hook
-trust, privacy and actual entry conditions. ChatGPT desktop Codex, local Work,
-Codex CLI and the selected VS Code extension path reuse applicable common
-mechanisms. General upstream IDE plugin restrictions and version-bound native IDE
-observations must be reconciled by build and function; neither erases the other.
+trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
+the selected VS Code extension path reuse applicable common mechanisms. Work
+Local can use these mechanisms when its orchestration and execution are local.
+Its formal acceptance is deferred for 3.3.20. Reconcile upstream IDE plugin
+restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
 Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)

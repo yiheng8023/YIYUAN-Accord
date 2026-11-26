@@ -8,7 +8,7 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发为 **ChatGPT/Codex 适配**，包括下列已选本地入口及其 Remote 路线。Work 是 ChatGPT 的使用模式，不能因技术包名含 Codex 就把本地 Work 排除。本版源码另含可独立构建的 Claude Code dev.4 适配。隔离 CLI 和 Windows Squirrel 版 Desktop Code 的实测均在本机受控网关收到完整启动指导。下方安装命令安装 ChatGPT/Codex 插件。[Claude 实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责及桌面和手机 Remote。源码另含可独立构建的 Claude Code dev.4 适配。隔离 CLI 和 Windows Squirrel 版 Desktop Code 的实测均在本机受控网关收到完整启动指导。下方安装命令安装 ChatGPT/Codex 插件。[Claude 实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
 
 以下入口说明于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
@@ -16,7 +16,7 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
 | VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| ChatGPT 桌面中的本地 Work | 属于当前已选适配路线。编排和执行均在本机时，OpenAI 保留受支持的 Hook。按实际任务核验 Accord 包版本、Hook 信任与状态 MCP。 [OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
+| ChatGPT 桌面中的 Work Local | 3.3.20 延期正式验收。编排和执行均在本机时，OpenAI 保留受支持的 Hook。后续按同一实际任务核实运行位置、工作目录、Hook、状态 MCP、任务结果和退出。 [OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
 | 云端编排的 Work、Synced Work | 云端编排的 Hook 支持限符合条件的组织管理员配置的全局 MCP Hook。Accord 插件附带的命令与 MCP Hook 都要求本地编排。工具在连接设备上执行时，仍按编排位置判断。 [云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | Remote 桌面或手机 | 可向连接的主机发送提示和审批、查看结果。Accord 随执行任务的主机运行。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
@@ -162,7 +162,7 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. The current distribution provides a **ChatGPT/Codex adaptation**, covering the selected local entries and Remote paths below. Work is a ChatGPT mode; the technical package name does not exclude local Work. The source includes a separately buildable Claude Code dev.4 adapter. An isolated CLI and Windows Squirrel Desktop Code both sent the full startup guidance to a controlled local gateway. The installation commands below install the ChatGPT/Codex plugin. [Claude test results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and desktop and mobile Remote connections below. The source includes a separately buildable Claude Code dev.4 adapter. An isolated CLI and Windows Squirrel Desktop Code both sent the full startup guidance to a controlled local gateway. The installation commands below install the ChatGPT/Codex plugin. [Claude test results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
 
 The following entry conditions were checked on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
@@ -170,7 +170,7 @@ The following entry conditions were checked on **2026-11-14** using the official
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
 | Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| Local Work in the ChatGPT desktop app | A selected adaptation path. OpenAI retains supported hooks when orchestration and execution both run locally. Verify the actual Accord package version, hook trust and state MCP in the task. [OpenAI hook support](https://learn.chatgpt.com/docs/hooks) |
+| Work Local in the ChatGPT desktop app | Formal acceptance is deferred for 3.3.20. OpenAI retains supported Hooks when orchestration and execution both run locally. A later review will verify the execution environment, working directory, Hooks, state MCP, task outcome and exit in the same task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
 | Cloud-orchestrated Work and Synced Work | Eligible workspaces can use administrator-configured Global MCP Hooks. Accord's bundled command and MCP Hooks require local orchestration. The orchestration environment determines Hook support when tools run on a connected computer. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | Remote desktop or mobile | Send prompts and approvals to the connected host and view its results. Accord runs on the host that executes the task. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |

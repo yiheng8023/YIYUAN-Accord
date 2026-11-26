@@ -974,7 +974,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def historical_mapping_fixture(self):
         contract = copy.deepcopy(self.contract)
         policy = contract['acceptance']['admission']
-        policy['cases'] = copy.deepcopy(self.historical_contract()['acceptance']['admission']['cases'])
+        entry_cases = {case['id']: case for case in policy['cases']
+                       if {'entryDispositions', 'selectedModes'} & case['conditions'].keys()}
+        historical = self.historical_contract()['acceptance']['admission']['cases']
+        policy['cases'] = [copy.deepcopy(entry_cases.get(case['id'], case)) for case in historical]
         for case in policy['cases']:
             scope = next(s for s in policy['scopes'] if s['id'] == case['scope'])
             case['conditions'] = {**case['conditions'], **copy.deepcopy(scope['conditions'])}
@@ -2292,7 +2295,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                                ("v33-admitted-entry-lifecycle-01", "entryLifecycle")):
             with self.subTest(case=case_id), self.history():
                 contract, case, record, base = self.parent_fixture(case_id)
-                for kind in ("valid", "aggregate-as-remote", "work-local-as-remote"):
+                for kind in ("valid", "aggregate-as-remote", "desktop-as-mobile-remote"):
                     def observer(request):
                         result = base(request)
                         if request["phase"] == "observe":
@@ -2300,12 +2303,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                             material["relationships"] = []
                             if kind != "valid":
                                 prefix = "/effect/" + facet + "/chatgpt-desktop/"
+                                wrong_mode = kind == "aggregate-as-remote"
                                 binding = next(row for row in material["predicateBindings"]
                                     if row["pointer"].startswith(prefix) and
-                                    (("/modes/" not in row["pointer"]) if kind == "aggregate-as-remote"
-                                     else "/modes/work-local/" in row["pointer"]))
+                                    ("/modes/remote/" in row["pointer"]) != wrong_mode)
+                                entry = "chatgpt-desktop" if wrong_mode else "chatgpt-mobile"
                                 binding["role"] = next(row["id"] for row in material["roles"]
-                                    if row["entry"] == "chatgpt-desktop" and row["mode"] == "remote")
+                                    if row["entry"] == entry and row["mode"] == "remote")
                             self.sign_parent_material(material)
                         return result
                     with self.subTest(binding=kind):
@@ -2687,7 +2691,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(report["entrySelection"], {
             "final": True,
             "selected": ["chatgpt-desktop", "chatgpt-mobile", "cx-cli", "cx-desktop", "cx-sdk", "cx-vscode"],
-            "selectedModes": {"chatgpt-desktop": ["remote", "work-local"],
+            "selectedModes": {"chatgpt-desktop": ["remote"],
                               "chatgpt-mobile": ["remote"], "chatgpt-web": []},
             "pendingModes": {"chatgpt-desktop": [], "chatgpt-mobile": [],
                              "chatgpt-web": []}})
@@ -3419,13 +3423,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         value["status"] = "pending"
                     elif value["status"] == "pending":
                         value["status"] = "deferred"
-            if row.get("scope") in {"v33-admitted-entry-delivery", "v33-admitted-entry-lifecycle"}:
-                for mapping in row["expected"]["effect"].values():
-                    mapping["chatgpt-desktop"]["modes"].pop("work-local")
-        for case in policy["cases"]:
-            if case["scope"] == "v33-codex-entry-coverage":
-                case["conditions"]["selectedModes"]["chatgpt-desktop"].remove("work-local")
-                case["expected"]["effect"]["entryCapabilityCoverage"]["chatgpt-desktop"]["modes"].pop("work-local")
         self.sync_selected_cases(policy)
         with self.history():
             self.commit(contract)
@@ -3700,12 +3697,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         case['conditions']['actions'] = ['inspect', 'deliver']
         original = copy.deepcopy(contract)
         stored, reusable = _definition(contract, case), _reuse_definition(contract, case)
-        for variant in ('subjects-reordered', 'modes-reordered', 'subject-removed', 'mode-removed', 'actions-reordered'):
+        for variant in ('subjects-reordered', 'subject-removed', 'mode-removed', 'actions-reordered'):
             changed = copy.deepcopy(contract)
             target = changed['acceptance']['admission']['cases'][-1]
             conditions = target['conditions']
             if variant == 'subjects-reordered': conditions['subjectEntries'].reverse()
-            elif variant == 'modes-reordered': conditions['selectedModes']['chatgpt-desktop'].reverse()
             elif variant == 'subject-removed':
                 conditions['subjectEntries'].remove('cx-sdk')
                 conditions['selectedModes'].pop('cx-sdk')
@@ -3714,10 +3710,16 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             with self.subTest(variant=variant):
                 self.assertNotEqual(stored, _definition(changed, target))
                 self.assertEqual(bool(admission_contract_errors(changed)), variant.endswith('-removed'))
-                self.assertEqual(reusable == _reuse_definition(changed, target),
-                                 variant in ('subjects-reordered', 'modes-reordered'))
+                self.assertEqual(reusable == _reuse_definition(changed, target), variant == 'subjects-reordered')
         self.assertEqual(contract, original)
         self.assertEqual(_definition(contract, case), stored)
+        two_modes = copy.deepcopy(case)
+        modes = two_modes['conditions']['selectedModes']['chatgpt-desktop']
+        modes.append('work-local')
+        exact, reuse = _definition(contract, two_modes), _reuse_definition(contract, two_modes)
+        modes.reverse()
+        self.assertNotEqual(exact, _definition(contract, two_modes))
+        self.assertEqual(reuse, _reuse_definition(contract, two_modes))
 
     def test_host_lifecycle_cannot_close_while_entry_selection_is_pending(self):
         contract = self.lifecycle_binding_contract()
@@ -3800,15 +3802,15 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     for value in dispositions.values(): value.pop("modes", None)
                 if kind == "foreign-modes": dispositions["cx-cli"]["modes"] = copy.deepcopy(desktop["modes"])
                 if kind == "empty-basis": desktop["modes"]["work-local"]["basis"] = " "
-                if kind == "row-selected-without-mode": desktop["modes"]["work-local"]["status"] = "deferred"
+                if kind == "row-selected-without-mode": desktop["modes"]["remote"]["status"] = "deferred"
                 if kind == "mode-selected-without-row": desktop["status"] = "pending"
             scope = next(row for row in policy["scopes"] if row["id"] == "v33-admitted-entry-delivery")
             case = next(row for row in policy["cases"] if row["scope"] == scope["id"])
             modes = case["expected"]["effect"]["entryDelivery"]["chatgpt-desktop"]["modes"]
             if kind == "parent-drift": scope["conditions"]["entryDispositions"]["chatgpt-desktop"]["modes"]["remote"]["basis"] += " Changed."
             if kind == "missing-effect": modes.clear()
-            if kind == "extra-effect": modes["outside-scope"] = copy.deepcopy(modes["work-local"])
-            if kind == "weakened-effect": modes["work-local"] = {"boundedModeVerified": True}
+            if kind == "extra-effect": modes["work-local"] = copy.deepcopy(modes["remote"])
+            if kind == "weakened-effect": modes["remote"] = {"boundedModeVerified": True}
             with self.subTest(kind=kind):
                 self.assertTrue(admission_contract_errors(contract))
 
