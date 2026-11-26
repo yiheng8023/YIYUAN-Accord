@@ -26,7 +26,7 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 | 你使用的应用 | 当前可以怎么用 |
 | --- | --- |
-| **ChatGPT / Codex** | **正式版 3.3.19**。从 ChatGPT 桌面端或 Codex CLI 安装。在桌面 Work 中使用时，会话须由本机编排并执行任务，且插件实际加载。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[各入口的条件](docs/user-guide.md#当前入口与运行条件) |
+| **ChatGPT / Codex** | **正式版 3.3.19**。从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
 | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.331 新开或恢复会话均收到指引，Windows 桌面 Code 也有启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r181-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **源码预览**。可以为一次本地会话加载扩展，已用它试写发行说明。[会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **宿主观察**。已在隔离试验中核对中断后的接续，原生 Skill 注册模块也读到了一个项目级 Accord Skill。Accord 适配仍在评估。[接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [Skill 读取实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r181-host-preview) |

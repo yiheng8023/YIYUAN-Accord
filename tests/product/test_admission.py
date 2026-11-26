@@ -3101,8 +3101,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_execution_fixtures_match_their_bound_source_revisions(self):
         from yiyuan_accord.admission import _definition
-        # These two immutable executions were observed at this exact subject.
-        # New deadline/resource handling in HEAD does not re-execute old work.
+        # Keep the archived execution identity. The active cases were rebound
+        # to CLI 0.172.0 in 15d658b7, with the same predicates and scope.
         revision = 'd855cd0936733960cd107168a3369963a65d874a'
         definitions = {
             'v33-codex-sdk-lifecycle-01': 'd82650fd8449a9501e9eb0c8c4bb5f766233cd220390418bcd9cdd4da1708793',
@@ -3124,6 +3124,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 path = execution['caseFile']
                 prior_pin = execution['caseSha256']
                 self.assertEqual(prior_pin, hashlib.sha256(source_at(revision, path)).hexdigest())
+                expected['conditions']['codexVersion'] = execution['codexVersion'] = '0.172.0'
                 execution['caseSha256'] = hashlib.sha256(source_at('HEAD', path)).hexdigest()
                 self.assertNotEqual(prior_pin, execution['caseSha256'])
                 self.assertEqual(case, expected)
