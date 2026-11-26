@@ -20,6 +20,8 @@ r202 冻结预演 `7798e670` 完整执行 1,610 项，四个方法中共有 14 �
 
 冻结预演 `7e536f9e` 的 Windows 整版回归通过。四组实际执行 1,610 个不同测试，零失败、错误和跳过，耗时 2,323 秒。独立核对五个检出各 243 个跟踪文件，所属进程归零，四个分组临时目录已归还。Astra 预审发现更新日志缺少恢复交权条件、双语首页沿用旧 Skill 入口。`49b61ea5` 修正三份文件，Astra 已验回，干净检出上的产品、开发契约和固定公开标签安装测试均通过。运行包仍对应 r203。上述整版证据归冻结预演；正式资格、终版独审与托管验证按实际发行提交核对。 [整版回读](C:/t/a3320r203p/independent-suite-readback.json) · [分组归还](C:/t/a3320r203p/suite-shards-returned.json) · [文档校验](C:/t/a3320-r203-copy-review-01/copy-verification.json)
 
+同一预演在 WSL2 Linux x86_64 上通过 7 项接管回归，含原四项失败方法、真实标准流子进程关闭、长准备取消及超时。243 个源文件的字节摘要逐一吻合。运行使用按官方摘要核定的临时 Linux Node 24.19.0 和受控 App Server，测试进程组、临时目录与档案均已归还。此结果覆盖 Linux 上的受控路径；已选入口的真实业务与托管按原要求核证。 [Linux 回读](C:/t/a3320r203-linux-recovery-01/result.json) · [资源后态](C:/t/a3320r203-linux-recovery-01/resource-closure.json)
+
 新普通任务的代理首写前置已备齐。同一独立档案会承载源和目标 SQLite，逐项审批，预留在原控制器退出前保存关闭回执的时间。七份实际材料和唯一输出路径已独立核对。此次官方登录未完成，临时登录档案和进程已归还，源回合未启动。现行 Windows 桌面入口复核仍未找到能确认本地编排的当前 Work 会话。 [首写前置回读](C:/t/accord-r203-transfer-independent-01/preflight-readback.json) · [登录收尾](C:/t/accord-r203-isolated-auth-02/unconfirmed-closeout.json) · [Work 入口回读](C:/t/accord-r202-work-path/work-local-path.json)
 
 A08 已复核相同 Windows 更新失败及健康重试的一小段对照，各自原包、未完状态及两次进程后态可核，当前完整业务影响和正式接纳仍待核。真实 Work Local 入口的同会话证据、普通模型的受限写入与交权、正式接纳和精确托管终态仍为发版前未决。 [当期影响适用性](C:/t/accord-r202-impact/r202-applicability-7798/a08-applicability-7798.json)
