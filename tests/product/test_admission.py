@@ -2047,6 +2047,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     original_conditions[pointer] = value
             original_stage_seconds = original_case["conditions"]["currentDecisionBinding"]["limits"][
                 "sameWholeStageWallSeconds"]
+            selection = original_case["conditions"]
+            expected_roles = [(entry, mode) for entry in selection["subjectEntries"]
+                              for mode in [None, *selection["selectedModes"][entry]]]
             def observer(request):
                 result = base(request)
                 if request["phase"] == "observe":
@@ -2055,7 +2058,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     self.assertEqual(len(material["conditionBindings"]), len(original_conditions))
                     self.assertEqual({row["pointer"]: row["originalValue"]
                                       for row in material["conditionBindings"]}, original_conditions)
-                    self.assertEqual(len(material["roles"]), 9)
+                    self.assertCountEqual([(row["entry"], row["mode"]) for row in material["roles"]], expected_roles)
                     self.assertNotEqual(record["packageSha256"], material["current"]["packageSha256"])
                     material["relationships"] = []
                     ended = next(row for row in material["roles"] if row["entry"] == "cx-vscode")
