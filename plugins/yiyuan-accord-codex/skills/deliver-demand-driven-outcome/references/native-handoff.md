@@ -361,6 +361,21 @@ Missing or contrary persistence metadata raises `SOURCE_PERSISTENCE_UNVERIFIED`,
 retaining the created thread ID and receipt for owner reconciliation without
 retrying creation. This confirms the host's declared mode, not crash durability.
 
+Optionally supply `afterSourceTurn(context)` when the connection owner can
+verify the business result independently. The context includes the completed
+native terminal, source thread and turn, scope receipt, deadline and abort
+signal. Return `{decision: 'continue-source', reason, sourceRef}` for an ordinary
+completed turn, or `{decision: 'hold-source', reason, sourceRef}` for a pause,
+scope-wide denial or unsettled effect. A held session rejects further runs.
+Return `{decision: 'handoff', sourceRef, plan}` only with a verified unmet duty,
+current permission to transfer that duty, an eligible receiver and available
+budget. Bind `sourceRef` to the actual decision evidence. Provide the idle
+source thread ID in the plan and omit its completed turn ID. The adapter checks
+the native terminal and writer receipt again and uses the same transfer and
+target adoption paths. Read `record.state.ownerDecision` in the reopened transfer
+record for the initiating owner, source turn and decision evidence reference.
+Without the callback a completed ordinary turn returns to its source as before.
+
 Call `session.run({input, deadlineMs, turn?})` with a nonempty text/native input and
 an absolute Unix millisecond deadline. `turn` carries the owner's explicit native
 turn settings; it cannot replace the source identity or input. The session

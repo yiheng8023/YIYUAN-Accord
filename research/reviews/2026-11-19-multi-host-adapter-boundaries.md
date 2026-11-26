@@ -6,14 +6,14 @@
 
 ## 2026-11-27 本机多宿主复验
 
-用当期共享源码和本机已装版本复验下列入口。Claude 和 Pi 使用本地固定响应。DeepSeek Harness 与 Antigravity 只运行原生发现或读取。各隔离探针均已收尾。
+用当期共享源码和本机已装版本复验下列入口。Claude、Pi 和 DeepSeek Harness 使用本地固定响应。Antigravity 的普通模型读取同一份当时的 GitHub 作业快照。五个 DeepSeek 与 Antigravity 隔离目录已回收，五份原始记录归档后重新校验。 [原件](C:/t/accord-r208-host-live-106/native-sources.zip) · [清理回读](C:/t/accord-r208-host-live-106/cleanup.json)
 
 | 宿主 | 当期观察 | 继续核验 |
 | --- | --- | --- |
 | Claude Code 2.1.332 | `3.3.19-claude-dev.5` 独立构建的 14 文件、插件与市场严格校验通过。新建和同会话恢复各有原生 Hook 回执，完整指引进入请求。 | 实际普通模型采用、本机桌面当前包的加载。 [CLI 原件](C:/t/accord-cross-host-105/claude-native/readback.json) |
 | Pi 1.6.1 | 当期扩展与空白条件各出一次请求，启用时四段共享正文各出现一次，保留任务原文。 | 普通任务采用及跨会话接续。 [配对原件](C:/t/accord-cross-host-105/pi-native-checked/result.json) |
-| DeepSeek Harness 0.2.2-rc.5 | 原生注册表只在隔离工作区发现共享核验 Skill，读回正文逐字节吻合。 | 隔离无头普通任务的采用、结果未知后的接续。 [注册表回读](C:/t/accord-r207-crosshost-spec-01/deepseek-checked/readback.json) |
-| Antigravity CLI 1.5.18 | 现行实验投影 11 个文件和 15 个相对链接已核，空白 11 个命令，启用 16 个，新增五项 Accord Skill。 | 普通任务收到正文后的采用，以及桌面和 VS Code 的实际权限差异。 [隔离发现](C:/t/accord-r207-crosshost-spec-01/verified.json) |
+| DeepSeek Harness 0.2.2-rc.5 | 原生无头会话在启用时调用 Skill 工具。下一次请求中的 10,009 字节正文与宿主日志吻合。对照会话没有该目录条目和调用。 | 普通模型能否自行选用，以及结果未知后的接续。 [请求与对照](C:/t/accord-r208-host-live-106/result.json) |
+| Antigravity CLI 1.5.18 | 启用后发现五项 Skill。严格权限下，普通模型在启用和停用时均核对出 2 项通过、7 项运行，并暂缓放行。启用侧请求含 Skill 描述，未读正文。另一次显式请求找到正文路径，原生读取被拒，该次无业务答复。 | 在宿主允许读取正文的条件下，核验实际采用及桌面和 VS Code 的权限差异。 [发现](C:/t/accord-r207-crosshost-spec-01/verified.json) · [普通模型对照与拒绝记录](C:/t/accord-r208-host-live-106/result.json) |
 
 共用接续职责仍从同一套来源导出。各宿主的运行证据随实际入口和版本保存。应用图继续通过宿主自己的可信任务状态和工作区权限供给节点和关系。 [图的边界](../../docs/architecture.md#dynamic-relation-graph)
 

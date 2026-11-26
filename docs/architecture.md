@@ -1257,6 +1257,16 @@ a nested proposal while a transfer is in progress is refused without queuing.
 This is a same-controller path, not automatic cold recovery or arbitrary thread
 adoption. Project/sidebar association alone establishes none of these bindings.
 
+An SDK connection owner can supply `afterSourceTurn` when it has independent
+evidence about the business outcome. The callback runs after a successful native
+source turn. For example, the owner can check that a required file is absent,
+the write restriction applies to the source role, and one authorized receiver
+is available. It can keep the current source, hold it for reconciliation, or
+request a fresh receiver. The handoff uses the completed source receipt, the
+current writer token and the usual independent checks on authority, effects and
+the target. A denied task, a real pause or an unknown write outcome calls for a
+hold. An owner decision and a model's native tool proposal have distinct origins.
+
 When a caller imposes material time or usage limits, communicate them to the
 executing actor before dispatch and preserve capacity for verification and exit.
 A hidden enforcement cap does not demonstrate autonomous budget management.

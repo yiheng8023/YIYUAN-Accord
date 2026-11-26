@@ -103,7 +103,7 @@ function handle(frame) {
   sent.push(frame);
   if (!frame.method) {
     serverResponses.push(frame);
-    if (mode === 'retry-success' && frame.id === 101) {
+    if ((mode === 'retry-success' || mode.startsWith('after-')) && frame.id === 101) {
       queueMicrotask(() => emit({method:'turn/completed', params:{threadId:'source-1',
         turn:{id:'source-turn-1', status:'completed', items:[]}}}));
       return;
@@ -191,6 +191,7 @@ function handle(frame) {
       if (mode === 'concurrent') setTimeout(answer, 20); else queueMicrotask(answer);
     } else {
       const id = `target-${++targetCreated}`;
+      if (mode === 'after-target-receipt-change') invalidateProposalSource();
       response(frame, {thread:{id, status:{type:'idle'}, ephemeral:false},
       cwd:frame.params.cwd, model:frame.params.model, approvalPolicy:frame.params.approvalPolicy,
       sandbox:{type:'readOnly'}});
@@ -207,6 +208,10 @@ function handle(frame) {
         emit({method:'thread/tokenUsage/updated', params:{threadId:'source-1',
           turnId:id, tokenUsage:{modelContextWindow:1000,
             last:{totalTokens:100}}}});
+        if (mode.startsWith('after-')) {
+          return serverRequest(101, 'item/tool/call', {threadId:'source-1',turnId:id,
+            callId:'write-1',tool:'owner_tool',arguments:{}});
+        }
         if (mode.startsWith('retry-')) {
           emit({method:'error',params:{threadId:'source-1',turnId:id,
             willRetry:mode==='retry-success',error:{message:'fixture error'}}});
@@ -234,7 +239,7 @@ function handle(frame) {
         } else if (mode.startsWith('fault-target-') && targetTurn === 1) {
           if (mode.endsWith('-before')) invalidateProposalSource();
           serverRequest(200, 'approval/request', {threadId:frame.params.threadId, turnId:id});
-        } else if ((mode === 'adopt-chain' || mode.startsWith('binding-handoff-target-')) && targetTurn === 1) {
+        } else if ((mode === 'after-transfer' || mode === 'adopt-chain' || mode.startsWith('binding-handoff-target-')) && targetTurn === 1) {
           serverRequest(200, 'item/tool/call', {threadId:frame.params.threadId, turnId:id,
             callId:'target-context-call', tool:'accord_inspect_context', namespace:null,
             arguments:{maxAgeMs:30000}});
@@ -261,7 +266,8 @@ const input = new Writable({write(chunk, encoding, done) {
   done();
 }});
 const nativeConnection = createOwnedAppServerConnection({stdin:input, stdout:output,
-  connectionId:'fixture-connection', hostVersion:'fixture-host'});
+  connectionId:'fixture-connection', hostVersion:'fixture-host',
+  ...(mode === 'after-journal-gap' ? {maxJournalBytes:2500} : {})});
 // Public source sessions also accept borrowed mutable connection adapters.
 // Keep the actual protocol reader; change only the borrower's binding while
 // an asynchronous receive or context reply is in progress.
@@ -308,7 +314,11 @@ if (mode.startsWith('binding-')) {
 }
 const storedRecorder = openCarrierRecorder({path:databasePath, create:true});
 let beginCalls = 0;
-const recorder = {...storedRecorder, begin(...args) {
+const recorder = {...storedRecorder, beginFromScope(id, digest, initial, scope) {
+  beginCalls++;
+  if (mode === 'after-begin-race') storedRecorder.claimScope(scope.scopeRef, scope);
+  return storedRecorder.beginFromScope(id, digest, initial, scope);
+}, begin(...args) {
   beginCalls++;
   return storedRecorder.begin(...args);
 }, compareAndSet(...args) {
@@ -362,8 +372,41 @@ const sessionRecorder = wrappedRecorder ? {
 if(mode==='no-claim-recorder')delete sessionRecorder.claimScope;
 const planCalls = [], ownerCalls = [], ownerPhases = [], currentCalls = [], verifyCalls = [];
 let adoptionVerifyCalls = 0;
+const afterCalls = [];
+const afterOptions = mode.startsWith('after-') ? {async afterSourceTurn(context) {
+  afterCalls.push({thread:context.sourceThreadId, turn:context.turnId});
+  const sourceRef = 'owner:observed-result';
+  if (context.terminal.params.turn.id !== context.turnId || !context.signal || !context.scope.token)
+    throw new Error('owner decision is missing its exact native context');
+  if (context.sourceThreadId === 'target-1' || mode === 'after-continue') {
+    return {decision:'continue-source', reason:'scope can continue in place', sourceRef};
+  }
+  if (mode === 'after-hold') return {decision:'hold-source', reason:'actual pause', sourceRef};
+  if (mode === 'after-unknown') throw new Error('owner cannot verify the effect');
+  if (mode === 'after-source-change') invalidateProposalSource();
+  if (mode === 'after-journal-gap') {
+    for (let i=0; i<5; i++) emit({method:'test/unrelated',params:{text:'a'.repeat(900)}});
+  }
+  if (mode === 'after-writer-change') storedRecorder.claimScope('fixture-scope', context.scope);
+  if (mode === 'after-concurrent') {
+    try { await session.run({input:'concurrent', deadlineMs:Date.now()+2000}); }
+    catch (e) { if (e.code === 'RUN_IN_PROGRESS') return {decision:'hold-source',reason:e.code,sourceRef}; throw e; }
+    throw Error('simultaneous source run succeeded');
+  }
+  if (!ownerCalls.some(call => call.params.callId === 'write-1') ||
+      !serverResponses.some(r => r.id === 101 && r.result?.success === false)) {
+    throw new Error('scoped rejection unavailable');
+  }
+  return {decision:'handoff', sourceRef, plan:{
+    transferId:'direct-after', scopeRef:context.scopeRef, authorityRef:'authority-1',
+    stateRef:'state-1', source:{threadId:context.sourceThreadId,
+      ...(mode==='after-old-turn' ? {turnId:context.turnId} : {})},
+    target:{cwd:'C:/fixture',model:'target-model-1',effort:'target-effort'},
+    handoffText:'Read the scoped material.',continuation:{input:'Continue.',sandboxPolicy:{type:'readOnly'}},
+    deadlineMs:context.deadlineMs-8000,recoveryDeadlineMs:context.deadlineMs-6000}};
+}} : {};
 const session = createCodexSourceSession({connection, recorder:sessionRecorder, scopeRef:'fixture-scope',
-  ownUnscopedRequests:mode === 'proposal-unscoped',
+  ...afterOptions, ownUnscopedRequests:mode === 'proposal-unscoped',
   threadStart:{cwd:'C:/fixture', model:'owner-model', effort:'owner-effort',
     sandbox:'workspace-write', approvalPolicy:'on-request', dynamicTools:[{
       type:'function', name:'owner_tool', description:'owner tool',
@@ -396,6 +439,12 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   },
   verify(stage, facts) {
     verifyCalls.push(stage);
+    if (mode.startsWith('after-') && stage !== 'adopt-target') {
+      if (facts.ownerDecision?.sourceRef !== 'owner:observed-result' || facts.packet.plan.source.turnId)
+        throw new Error('incorrect completed-turn provenance');
+      if (mode === 'after-late-change' && stage === 'accepted') invalidateProposalSource();
+      if (mode === 'after-stage-denied' && stage === 'continue') return {decision:'hold'};
+    }
     if (stage === 'adopt-target') {
       adoptionVerifyCalls++;
       if (mode === 'adopt-deadline-before-settle' && adoptionVerifyCalls === 1)
@@ -411,12 +460,14 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   },
   current(context) {
     currentCalls.push({...context, signal:undefined});
-    return {scopeRef:'fixture-scope', authorityRef:'authority-1', stateRef:'state-1',
-      writerThreadId:context.sourceThreadId};
+    return {scopeRef:'fixture-scope', authorityRef:'authority-1',
+      stateRef:mode === 'after-stale-current' ? 'stale' : 'state-1', writerThreadId:context.sourceThreadId};
   },
   ownerRequest(request, context) {
     ownerCalls.push(request);
     ownerPhases.push(context.phase || 'ordinary');
+    if (mode.startsWith('after-') && request.id === 101)
+      return {result:{success:false,contentItems:[{type:'inputText',text:'fixed role denied write; zero effect'}]}};
     if (mode.endsWith('-owner') && mode.startsWith('fault-') &&
         request.id === (mode.startsWith('fault-source-') ? 105 : 200))
       invalidateProposalSource();
@@ -455,6 +506,12 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         result.secondOrdinary = await session.run({input:'continue without a transfer',
           deadlineMs:Date.now()+3000});
       } catch (error) { result.error = {code:error.code, phase:error.phase, state:error.state}; }
+    } else if (mode === 'after-transfer') {
+      result.first = await session.run({input:'one source turn', deadlineMs:Date.now()+20000});
+      result.adopted = await session.adoptTarget({deadlineMs:Date.now()+5000});
+      result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000});
+    } else if (mode === 'after-continue') {
+      result.first = await session.run({input:'ordinary',deadlineMs:Date.now()+5000});
     } else if (mode === 'adopt-chain') {
       result.first = await session.run({input:'one source turn', deadlineMs:Date.now()+20000});
       result.adopted = await session.adoptTarget({deadlineMs:Date.now()+3000});
@@ -493,9 +550,11 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     result.ownerPhases = ownerPhases;
     result.verifyCalls = verifyCalls; result.recordReads = recordReads;
     result.settleCalls = settleCalls;
-    result.beginCalls = beginCalls;
-    if (mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
+    result.beginCalls = beginCalls; result.afterCalls = afterCalls;
+    if (mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
       result.finalScope = recorder.readScope('fixture-scope');
+    if (mode.startsWith('after-') && result.finalScope?.activeTransferId)
+      result.activeRecord = recorder.read(result.finalScope.activeTransferId, 'fixture-scope');
     if (mode === 'source-ephemeral' || mode === 'source-persistence-missing') {
       try { recorder.readScope('fixture-scope'); result.scopeReadCode = 'present'; }
       catch (error) { result.scopeReadCode = error.code; }
@@ -686,6 +745,77 @@ class CodexSourceSessionTests(unittest.TestCase):
                                        encoding="utf-8", timeout=50 if mode == "adopt-chain" else 30)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             return json.loads(completed.stdout)
+
+    def test_direct_completed_source_guard_rejects_false_and_async_decisions_before_begin(self):
+        script = """
+const {handoff} = require(process.argv[1]);
+const plan = {transferId:'t', scopeRef:'scope', authorityRef:'authority', stateRef:'state',
+  source:{threadId:'source'}, target:{cwd:'C:/fixture',model:'m'},handoffText:'read',
+  continuation:{input:'act',sandboxPolicy:{type:'readOnly'}},
+  deadlineMs:Date.now()+4000,recoveryDeadlineMs:Date.now()+5000};
+const ownerDecision = {origin:'connection-owner',decision:'handoff',sourceThreadId:'source',
+  turnId:'original-turn',sourceRef:'original-result'};
+let effects = 0;
+const touch = () => { effects++; throw Error('unexpected effect'); };
+const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touch,waitTerminal:touch},
+  recorder:{begin:touch,compareAndSet:touch},verify:touch};
+(async () => {
+  const codes = [];
+  for (const assertCurrent of [() => false, async () => true, async () => {throw Error('rejected');}]) {
+    try {await handoff(plan,deps,{ownerDecision,assertCurrent});}
+    catch (e) {codes.push(e.code);}
+  }
+  console.log(JSON.stringify({codes,effects}));
+})().catch(e => {console.error(e);process.exitCode=1;});
+"""
+        proc = subprocess.run([shutil.which("node"), "--unhandled-rejections=strict", "-e", script,
+                               str(ROOT / "runtime" / "carrier-handoff.cjs")], cwd=ROOT,
+                              capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(json.loads(proc.stdout), {"codes": ["OWNER_BASIS_CHANGED"] * 3, "effects": 0})
+
+    def test_owner_completed_turn_transfers_without_proposal_then_adopts_target(self):
+        r = self.run_case("after-transfer")
+        self.assertEqual(r["first"]["status"], "transferred")
+        self.assertEqual(r["first"]["handoff"]["source"]["turnId"], None)
+        self.assertTrue(r["first"]["handoff"]["sourceRecoveryRetained"])
+        self.assertEqual(r["first"]["record"]["state"]["ownerDecision"],
+                         {"origin": "connection-owner", "decision": "handoff", "sourceThreadId": "source-1",
+                          "turnId": "source-turn-1", "sourceRef": "owner:observed-result"})
+        self.assertEqual(r["first"]["ownerDecision"], r["first"]["record"]["state"]["ownerDecision"])
+        self.assertEqual(r["adopted"]["status"], "adopted")
+        self.assertEqual(r["afterAdoption"]["sourceThreadId"], "target-1")
+        self.assertEqual(r["afterAdoption"]["status"], "completed")
+        self.assertEqual(r["planCalls"], 0)
+        self.assertNotIn("turn/interrupt", [x.get("method") for x in r["sent"]])
+        self.assertEqual(r["finalScope"]["writerThreadId"], "target-1")
+        self.assertIsNone(r["finalScope"]["activeTransferId"])
+        self.assertEqual([x["thread"] for x in r["afterCalls"]], ["source-1", "target-1"])
+        self.assertEqual(sum(x.get("method") == "thread/unsubscribe" for x in r["sent"]), 1)
+
+    def test_owner_retains_or_holds_source_and_rejects_changed_or_unknown_basis(self):
+        r = self.run_case("after-continue")
+        self.assertEqual(r["first"]["status"], "completed")
+        for mode in ("hold", "concurrent", "source-change", "writer-change", "unknown",
+                     "stale-current", "old-turn", "begin-race", "journal-gap", "target-receipt-change", "late-change", "stage-denied"):
+            with self.subTest(mode=mode):
+                r = self.run_case("after-" + mode)
+                held = mode in ("hold", "concurrent")
+                if held:
+                    self.assertEqual(r["first"]["status"], "held")
+                    self.assertFalse(r["first"]["sourceWritable"])
+                self.assertEqual(r["second"], "SOURCE_HELD" if held else "SESSION_FAILED")
+                created = mode in ("target-receipt-change", "late-change", "stage-denied")
+                self.assertEqual(len(r["starts"]), 2 if created else 1)
+                if created:
+                    state = r["activeRecord"]["state"]
+                    self.assertEqual(state["phase"], "reconciliation-required")
+                    self.assertEqual(state["ownerDecision"]["sourceRef"], "owner:observed-result")
+                    self.assertEqual(state["target"]["threadId"], "target-1")
+                    self.assertEqual(state["writer"], "target" if mode == "stage-denied" else "source")
+                else:
+                    self.assertIsNone(r["finalScope"]["activeTransferId"])
+                self.assertFalse(any(x.get("method") == "thread/unsubscribe" for x in r["sent"]))
+                self.assertEqual(r["planCalls"], 0)
 
     def test_retry_notification_continues_but_failed_terminal_locks_without_replay(self):
         result = self.run_case('retry-success')

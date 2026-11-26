@@ -649,7 +649,7 @@ function openCarrierRecorder(options) {
     });
   }
 
-  function begin(transferId, planDigest, initialState) {
+  function begin(transferId, planDigest, initialState, expectedScope) {
     ensureOpen();
     text(transferId, 'transferId');
     text(planDigest, 'planDigest');
@@ -659,6 +659,7 @@ function openCarrierRecorder(options) {
     }
     const scopeRef = text(normalized.scopeRef, 'initialState.scopeRef');
     const writerThreadId = text(normalized.writerThreadId, 'initialState.writerThreadId');
+    const expected = expectedScope === undefined ? null : inactiveScopeSnapshot(expectedScope, scopeRef);
     if (!plainObject(normalized.source) || normalized.source.threadId !== writerThreadId) {
       throw new TypeError('initial state source writer differs');
     }
@@ -666,7 +667,8 @@ function openCarrierRecorder(options) {
       const prior = getTransfer.get(transferId);
       if (prior) return immutable({created: false, revision: prior.revision});
       const scope = getScope.get(scopeRef);
-      if (!scope || scope.active_transfer_id !== null || scope.writer_thread_id !== writerThreadId) {
+      if (!scope || scope.active_transfer_id !== null || scope.writer_thread_id !== writerThreadId ||
+          expected && (expected.writerThreadId !== writerThreadId || expected.token !== scope.fence_token)) {
         return immutable({created: false, revision: 0});
       }
       const fenceToken = token();
@@ -680,6 +682,11 @@ function openCarrierRecorder(options) {
         scopeRef, transferId, token: fenceToken, writerThreadId,
       }});
     });
+  }
+
+  function beginFromScope(transferId, planDigest, initialState, expectedScope) {
+    if (expectedScope === undefined) throw new TypeError('expectedScope is required');
+    return begin(transferId, planDigest, initialState, expectedScope);
   }
 
   function compareAndSet(transferId, revision, nextState, expectedLease) {
@@ -979,7 +986,7 @@ function openCarrierRecorder(options) {
   }
 
   if (readOnly) return Object.freeze({readScope, read, close});
-  return Object.freeze({bindScope, readScope, claimScope, begin, compareAndSet, read, settle, settleFailedTransfer, settleExternal,
+  return Object.freeze({bindScope, readScope, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 

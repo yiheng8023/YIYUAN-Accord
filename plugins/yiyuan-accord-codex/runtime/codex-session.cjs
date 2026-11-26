@@ -12,7 +12,7 @@ const {performance} = require('node:perf_hooks');
 const {
   HANDOFF_PROPOSAL_TOOL,
   validateProposalRequest,
-  runHandoffProposal,
+  runHandoffProposal, handoff,
 } = require('./carrier-handoff.cjs');
 const {CONTEXT_OBSERVATION_TOOL} = require('./codex-connection.cjs');
 
@@ -247,7 +247,7 @@ function validateRestoreInput(raw, scopeRef) {
 function createSession(options, restoreMode = false) {
   if (!plainObject(options)) throw new TypeError('options must be an object');
   const allowed = new Set(['connection', 'recorder', 'scopeRef', 'threadStart', 'planResolver',
-    'verify', 'current', 'ownerRequest', 'ownUnscopedRequests']);
+    'verify', 'current', 'ownerRequest', 'ownUnscopedRequests', 'afterSourceTurn']);
   for (const key of Object.keys(options)) if (!allowed.has(key)) throw new TypeError(`unsupported option: ${key}`);
   const {connection, recorder} = options;
   const scopeRef = text(options.scopeRef, 'scopeRef');
@@ -271,6 +271,11 @@ function createSession(options, restoreMode = false) {
   }
   for (const name of ['planResolver', 'verify', 'current', 'ownerRequest']) {
     if (typeof options[name] !== 'function') throw new TypeError(`${name} callback is required`);
+  }
+  if (Object.hasOwn(options, 'afterSourceTurn') &&
+      (typeof options.afterSourceTurn !== 'function' || typeof connection.completedTurnGuard !== 'function' ||
+       typeof recorder.beginFromScope !== 'function')) {
+    throw new TypeError('afterSourceTurn requires an owner callback, completed turn guard and fenced recorder begin');
   }
   if (Object.hasOwn(options, 'ownUnscopedRequests') && typeof options.ownUnscopedRequests !== 'boolean') {
     throw new TypeError('ownUnscopedRequests must be a boolean');
@@ -306,6 +311,9 @@ function createSession(options, restoreMode = false) {
     settle: recorder.settle,
     claimScope: recorder.claimScope,
     planResolver: options.planResolver,
+    afterSourceTurn: options.afterSourceTurn,
+    completedTurnGuard: connection.completedTurnGuard,
+    beginFromScope: recorder.beginFromScope,
     verify: options.verify,
     current: options.current,
     ownerRequest: options.ownerRequest,
@@ -337,7 +345,9 @@ function createSession(options, restoreMode = false) {
         recorder.begin !== bound.begin || recorder.compareAndSet !== bound.compareAndSet ||
         recorder.read !== bound.readRecord || recorder.settle !== bound.settle ||
         restoreMode && recorder.claimScope !== bound.claimScope ||
-        options.planResolver !== bound.planResolver ||
+        options.planResolver !== bound.planResolver || options.afterSourceTurn !== bound.afterSourceTurn ||
+        bound.afterSourceTurn && (connection.completedTurnGuard !== bound.completedTurnGuard ||
+          recorder.beginFromScope !== bound.beginFromScope) ||
         options.verify !== bound.verify || options.current !== bound.current ||
         options.ownerRequest !== bound.ownerRequest) {
       throw new Error('source session owner binding changed');
@@ -517,8 +527,102 @@ function createSession(options, restoreMode = false) {
     return observed;
   }
 
+  async function finishTransfer(handoff, sourceThreadId, turnId, budget, ownerDecision) {
+    let record;
+    try {
+      record = await boundedOperation(bound.readRecord, [handoff.transferId, scopeRef],
+        budget.monotonicDeadline, 'recorder.read');
+      ensureBindings();
+    } catch (error) {
+      return lockFailure('TRANSFER_RECORD_UNAVAILABLE', 'handoff completed but its recovery record is unavailable', error,
+        {phase: 'transferred-record-unavailable', state: {handoff: immutable(handoff)}});
+    }
+    const targetContinuityToolsRegistered = hasContinuityTools(
+      record?.state?.plan?.target?.dynamicTools);
+    const transferSummary = immutable({transferId: handoff.transferId,
+      sourceThreadId, targetThreadId: handoff.target.threadId,
+      revision: record.revision, settled: false});
+    state = {...state, status: 'transferred', phase: 'transferred', pendingRequest: null,
+      targetThreadId: handoff.target.threadId, handoff: immutable(handoff),
+      record: immutable(record), targetContinuityToolsRegistered,
+      transfers: [...state.transfers, transferSummary]};
+    return immutable({status: 'transferred', scopeRef, sourceThreadId, turnId, ...(ownerDecision ? {ownerDecision} : {}),
+      target: {threadId: handoff.target.threadId, ownedWriter: true,
+        automaticHandoffToolRegistered: targetContinuityToolsRegistered}, handoff, record,
+      sourceWritable: false,
+      claimLimit: 'Verified caller-owned fresh transfer only. The source session is closed to writes; target adoption and another handoff require a separate durable settle and a new run.'});
+  }
+
+  async function afterTerminal(sourceThreadId, turnId, terminal, budget) {
+    const deadline = budget.monotonicDeadline;
+    const scope = state.scope;
+    const evidence = {sourceThreadId, turnId, terminal, scopeRef, scope,
+      deadlineMs: budget.wallDeadlineMs};
+    const nativeGuard = Reflect.apply(bound.completedTurnGuard, undefined, [terminal]);
+    let active = true;
+    const checkCurrent = () => {
+      if (!active) throw new Error('completed-turn decision is closed');
+      ensureBindings();
+      const result = nativeGuard();
+      if (result !== undefined) {
+        if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
+        throw new TypeError('completed turn guard must synchronously throw or return undefined');
+      }
+    };
+    try {
+      checkCurrent();
+      state = {...state, phase: 'completed-turn-decision'};
+      const decision = immutable(await callOwner(bound.afterSourceTurn, [{...evidence}], deadline, 'afterSourceTurn'));
+      await requireWritableScope(sourceThreadId, deadline, 'source-scope-after-owner-decision');
+      checkCurrent();
+      if (!plainObject(decision)) throw new TypeError('afterSourceTurn requires an explicit decision');
+      text(decision.sourceRef, 'afterSourceTurn.sourceRef');
+      const observation = immutable({origin: 'connection-owner', decision: decision.decision, sourceRef: decision.sourceRef,
+        sourceThreadId, turnId});
+      if (decision.decision === 'hold-source' || decision.decision === 'continue-source') {
+        if (Object.keys(decision).sort().join('|') !== 'decision|reason|sourceRef') {
+          throw new TypeError('invalid completed-turn retention decision');
+        }
+        text(decision.reason, 'afterSourceTurn.reason');
+        state = {...state, ownerDecision: {...observation, reason: decision.reason}};
+        if (decision.decision === 'continue-source') return null;
+        state = {...state, status: 'held', phase: 'held', pendingRequest: null};
+        return immutable({status: 'held', scopeRef, sourceThreadId, turnId, terminal,
+          ownerDecision: state.ownerDecision, sourceWritable: false});
+      }
+      if (decision.decision !== 'handoff' || Object.keys(decision).sort().join('|') !== 'decision|plan|sourceRef' ||
+          !plainObject(decision.plan?.source) || Object.hasOwn(decision.plan.source, 'turnId')) {
+        throw new TypeError('completed-turn handoff requires a new plan with an idle source');
+      }
+      const plan = validatePlanForRun(decision.plan, sourceThreadId, undefined, scopeRef, budget.wallDeadlineMs);
+      const current = await callOwner(bound.current, [{...evidence, ownerDecision: observation, deadline}],
+        deadline, 'current');
+      if (!plainObject(current) || current.scopeRef !== scopeRef || current.writerThreadId !== sourceThreadId ||
+          current.authorityRef !== plan.authorityRef || current.stateRef !== plan.stateRef) {
+        throw new Error('current owner authority, state or writer differs from completed-turn plan');
+      }
+      await requireWritableScope(sourceThreadId, deadline, 'source-scope-before-owner-handoff');
+      checkCurrent();
+      state = {...state, ownerDecision: observation, phase: 'owner-handoff-running', transferCount: 1};
+      const transfer = await handoff(plan, {
+        transport: {...handoffTransport, waitTerminal: (thread, turn, until) =>
+          pumpHandoffTerminal(thread, turn, until, 'handoff-target', checkCurrent)},
+        recorder: {begin: (id, digest, initial) =>
+          Reflect.apply(bound.beginFromScope, undefined, [id, digest, initial, scope]),
+          compareAndSet: bound.compareAndSet},
+        verify: (stage, facts, until) =>
+          Reflect.apply(bound.verify, undefined, [stage, immutable({...facts, ownerDecision: observation}), until]),
+      }, {ownerDecision: observation, assertCurrent: checkCurrent});
+      return await finishTransfer(transfer, sourceThreadId, turnId, budget, observation);
+    } finally {
+      active = false;
+    }
+  }
+
   async function run(raw) {
     if (busy) throw new CodexSourceSessionError('RUN_IN_PROGRESS', 'source session already has an active run', {phase: state.phase, state: snapshot()});
+    if (state.status === 'held') throw new CodexSourceSessionError('SOURCE_HELD',
+      'source session is held for owner reconciliation', {phase: state.phase, state: snapshot()});
     if (state.status === 'restore-required') throw new CodexSourceSessionError(
       'RESTORE_REQUIRED', 'restore executor cannot run before successful restoration',
       {phase: state.phase, state: snapshot()});
@@ -574,6 +678,13 @@ function createSession(options, restoreMode = false) {
           state = {...state, lastSafeReceipt: terminal};
           await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
             'source-scope-after-terminal');
+          if (bound.afterSourceTurn) {
+            if (terminal.params?.threadId !== sourceThreadId || terminal.params.turn.id !== turnId) {
+              throw new Error('completed terminal differs from the active source');
+            }
+            const outcome = await afterTerminal(sourceThreadId, turnId, terminal, budget);
+            if (outcome) return outcome;
+          }
           state = {...state, status: 'ready', phase: 'ready', lastSafeReceipt: terminal, pendingRequest: null};
           return immutable({status: 'completed', scopeRef, sourceThreadId, turnId, terminal,
             sourceWritable: true, claimLimit: 'This ordinary source turn completed under the borrowed owner connection and cooperative recorder scope. The owner must keep source writes serialized; no OS lock, handoff or broader acceptance is implied.'});
@@ -661,29 +772,7 @@ function createSession(options, restoreMode = false) {
             const handoff = await runHandoffProposal(plan, {
               transport: handoffTransport, recorder: handoffRecorder, verify: bound.verify,
             }, nativeRequest, channel);
-            let record;
-            try {
-              record = await boundedOperation(bound.readRecord, [handoff.transferId, scopeRef],
-                budget.monotonicDeadline, 'recorder.read');
-              ensureBindings();
-            } catch (error) {
-              return lockFailure('TRANSFER_RECORD_UNAVAILABLE', 'handoff completed but its recovery record is unavailable', error,
-                {phase: 'transferred-record-unavailable', state: {handoff: immutable(handoff)}});
-            }
-            const targetContinuityToolsRegistered = hasContinuityTools(
-              record?.state?.plan?.target?.dynamicTools);
-            const transferSummary = immutable({transferId: handoff.transferId,
-              sourceThreadId, targetThreadId: handoff.target.threadId,
-              revision: record.revision, settled: false});
-            state = {...state, status: 'transferred', phase: 'transferred', pendingRequest: null,
-              targetThreadId: handoff.target.threadId, handoff: immutable(handoff),
-              record: immutable(record), targetContinuityToolsRegistered,
-              transfers: [...state.transfers, transferSummary]};
-            return immutable({status: 'transferred', scopeRef, sourceThreadId, turnId,
-              target: {threadId: handoff.target.threadId, ownedWriter: true,
-                automaticHandoffToolRegistered: targetContinuityToolsRegistered}, handoff, record,
-              sourceWritable: false,
-              claimLimit: 'Verified caller-owned fresh transfer only. The source session is closed to writes; target adoption and another handoff require a separate durable settle and a new run.'});
+            return await finishTransfer(handoff, sourceThreadId, turnId, budget);
           }
           const ownerContext = {threadId: sourceThreadId, turnId, scopeRef,
             deadline: budget.monotonicDeadline};

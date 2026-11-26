@@ -2,6 +2,8 @@
 
 ## 开发中（3.3.20 本地候选）
 
+- Codex SDK 的连接所有者可在普通模型回合完成后核对业务结果。源端确实缺少履职权限、同一任务允许继任时，可以依据原生回执发起冷接管。暂停和效果不明可保留在源端。[连接所有者接口](plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
+
 - 修复 Codex 0.172.0 已确认交权提议后，控制器因完成通知附带可选 token 计数而拒绝继续的问题。 [原生通知与复现](docs/operations/PLAN-v3.3.md#current-work)
 
 - 受控 App Server 的交权工具和连续性 Skill 现向模型说明独占写权的转移入口，以及平行子任务的权限边界。 [实测记录](docs/operations/PLAN-v3.3.md#current-work)

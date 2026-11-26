@@ -437,13 +437,24 @@ function verificationRequirements(stage) {
   return requirements;
 }
 
-function createExecution(rawPlan, rawDependencies) {
+function createExecution(rawPlan, rawDependencies, completedSource) {
   const entryClock = {wallMs: Date.now(), monotonicMs: performance.now()};
   let plan;
-  let dependencies;
+  let dependencies, ownerDecision = null, ownerGuard = null;
   try {
     plan = validatePlan(rawPlan, entryClock.wallMs);
     dependencies = validateInterfaces(rawDependencies);
+    if (completedSource !== undefined) {
+      exactKeys(completedSource, ['ownerDecision', 'assertCurrent'], [], 'completedSource');
+      ownerDecision = immutable(completedSource.ownerDecision);
+      exactKeys(ownerDecision, ['origin', 'decision', 'sourceThreadId', 'turnId', 'sourceRef'], [], 'ownerDecision');
+      if (ownerDecision.origin !== 'connection-owner' || ownerDecision.decision !== 'handoff' ||
+          ownerDecision.sourceThreadId !== plan.source.threadId || Object.hasOwn(plan.source, 'turnId') ||
+          typeof completedSource.assertCurrent !== 'function') throw new TypeError('invalid completed source');
+      text(ownerDecision.turnId, 'ownerDecision.turnId');
+      text(ownerDecision.sourceRef, 'ownerDecision.sourceRef');
+      ownerGuard = completedSource.assertCurrent;
+    }
   } catch (error) {
     if (error instanceof CarrierHandoffError) throw error;
     throw new CarrierHandoffError('INVALID_INPUT', error.message, {
@@ -498,6 +509,23 @@ function createExecution(rawPlan, rawDependencies) {
   let proposalResponse = null;
   let dispatchStarted = false;
   let proposalChannelCheck = null;
+  let ownerFault = null;
+  function checkOwnerBasis(stage) {
+    if (!ownerGuard) return;
+    if (ownerFault) throw ownerFault;
+    try {
+      const result = ownerGuard();
+      if (result !== undefined) {
+        if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
+        throw new TypeError('assertCurrent must synchronously throw or return undefined');
+      }
+    } catch (cause) {
+      ownerFault = new CarrierHandoffError('OWNER_BASIS_CHANGED', 'completed source basis is unavailable', {
+        stage, transferId, reconciliationRequired: nativeMutation, details: {cause: errorData(cause)},
+      });
+      throw ownerFault;
+    }
+  }
   const verificationSourceRefs = {};
   const evidence = {};
 
@@ -541,6 +569,7 @@ function createExecution(rawPlan, rawDependencies) {
     ensureWork('begin');
     const initial = immutable({
       phase: initialPhase,
+      ...(ownerDecision ? {ownerDecision} : {}),
       transferId,
       planDigest,
       scopeRef: plan.scopeRef,
@@ -562,12 +591,14 @@ function createExecution(rawPlan, rawDependencies) {
     let result;
     try {
       ensureBinding('begin');
-      result = await bounded(() => Reflect.apply(callbackBinding.begin, undefined,
-        [transferId, planDigest, initial]),
-        workDeadlineMs, 'recorder.begin');
+      result = await bounded(() => {
+        checkOwnerBasis('begin');
+        return Reflect.apply(callbackBinding.begin, undefined, [transferId, planDigest, initial]);
+      }, workDeadlineMs, 'recorder.begin');
       ensureBinding('begin');
       ensureWork('begin');
     } catch (cause) {
+      if (ownerFault && cause === ownerFault) throw cause;
       recorderCertain = false;
       throw new CarrierHandoffError('RECORDER_BEGIN_UNKNOWN',
         'recorder begin outcome is unknown', {
@@ -622,12 +653,14 @@ function createExecution(rawPlan, rawDependencies) {
     let result;
     try {
       ensureBinding(`record:${next.phase}`);
-      result = await bounded(() => Reflect.apply(callbackBinding.compareAndSet, undefined,
-        [transferId, revision, snap, expectedLease]),
-        deadline, 'recorder.compareAndSet');
+      result = await bounded(() => {
+        if (next.phase === 'writer-transferred') checkOwnerBasis(next.phase);
+        return Reflect.apply(callbackBinding.compareAndSet, undefined, [transferId, revision, snap, expectedLease]);
+      }, deadline, 'recorder.compareAndSet');
       ensureBinding(`record:${next.phase}`);
       before(deadline, `record:${next.phase}`, transferId);
     } catch (cause) {
+      if (ownerFault && cause === ownerFault) throw cause;
       recorderCertain = false;
       throw new CarrierHandoffError('RECORDER_COMMIT_UNKNOWN', 'recorder transition outcome is unknown', {
         stage, transferId, reconciliationRequired: true,
@@ -673,14 +706,20 @@ function createExecution(rawPlan, rawDependencies) {
     }
     const deadline = recovery ? recoveryDeadlineMs : workDeadlineMs;
     before(deadline, effectStage, transferId);
-    if (mutating) nativeMutation = true;
+    if (mutating && !ownerGuard) nativeMutation = true;
     const plannedEffect = mutating ? immutable({method, params}) : null;
-    if (plannedEffect) unresolvedEffect = plannedEffect;
+    if (plannedEffect && !ownerGuard) unresolvedEffect = plannedEffect;
     try {
       ensureBinding(effectStage);
       const value = await bounded(
-        () => Reflect.apply(callbackBinding.request, undefined,
-          [method, immutable(params), deadline]),
+        () => {
+          checkOwnerBasis(effectStage);
+          if (plannedEffect && ownerGuard) {
+            nativeMutation = true;
+            unresolvedEffect = plannedEffect;
+          }
+          return Reflect.apply(callbackBinding.request, undefined, [method, immutable(params), deadline]);
+        },
         deadline, `transport.request:${method}`);
       before(deadline, effectStage, transferId);
       ensureBinding(effectStage);
@@ -688,6 +727,7 @@ function createExecution(rawPlan, rawDependencies) {
       if (plannedEffect) unresolvedEffect = null;
       return result;
     } catch (cause) {
+      if (ownerFault && cause === ownerFault) throw cause;
       const requestRef = nativeRequestReference(cause, method, connectionBinding);
       if (mutating) {
         nativeRequestUnresolved = true;
@@ -729,6 +769,7 @@ function createExecution(rawPlan, rawDependencies) {
 
   async function verifyStage(name, facts) {
     ensureWork(`verify:${name}`);
+    checkOwnerBasis(name);
     let result;
     try {
       ensureBinding(`verify:${name}`);
@@ -737,6 +778,7 @@ function createExecution(rawPlan, rawDependencies) {
           [name, immutable({packet, ledger: recordState, ...facts}), workDeadlineMs]),
         workDeadlineMs, `verify:${name}`));
       ensureWork(`verify:${name}`);
+      checkOwnerBasis(name);
       ensureBinding(`verify:${name}`);
     } catch (cause) {
       if (cause instanceof CarrierHandoffError) throw cause;
@@ -774,6 +816,8 @@ function createExecution(rawPlan, rawDependencies) {
     if (!recorderCertain || !bindingCertain) {
       return {attempted: false, recorderCertain, bindingCertain};
     }
+    try { checkOwnerBasis('recovery:binding'); }
+    catch (_) { return {attempted: false, ownerBasisChanged: true}; }
     try { ensureBinding('recovery:binding'); }
     catch (_) { return {attempted: false, recorderCertain, bindingCertain: false}; }
     if (nativeRequestUnresolved || !targetThreadId || !targetTurnId || targetTurnTerminal ||
@@ -820,7 +864,7 @@ function createExecution(rawPlan, rawDependencies) {
     // entry can later confirm the effect without resending anything. Every
     // other failure stage keeps the reconciliation-required record unchanged.
     const releaseStageFailure = original.stage === 'release:source-unsubscribe' &&
-      writerTransferred;
+      original !== ownerFault && writerTransferred;
     if (recorderCertain && bindingCertain && revision !== null) {
       try {
         await record({...recordState,
@@ -1483,8 +1527,8 @@ function createExecution(rawPlan, rawDependencies) {
   });
 }
 
-async function handoff(rawPlan, rawDependencies) {
-  return createExecution(rawPlan, rawDependencies).runImmediate();
+async function handoff(rawPlan, rawDependencies, completedSource) {
+  return createExecution(rawPlan, rawDependencies, completedSource).runImmediate();
 }
 
 async function prepareHandoff(rawPlan, rawDependencies, nativeRequest) {

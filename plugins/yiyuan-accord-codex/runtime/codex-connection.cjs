@@ -155,6 +155,34 @@ function createOwnedAppServerConnection(options) {
       return () => { const i = waiters.indexOf(waiter); if (i >= 0) waiters.splice(i, 1); listeners.delete(listener); };
     });
   }
+  // A direct owner decision starts at a real completed turn. The source must
+  // remain unchanged while the owner decides and until transfer finishes.
+  function completedTurnGuard(terminal) {
+    assertLive();
+    const {threadId, turn} = terminal?.params || {};
+    if (!text(threadId) || !text(turn?.id) || turn.status !== 'completed' ||
+        terminal.method !== 'turn/completed') throw new Error('completed source turn required');
+    const anchor = journal.find(r => terminalMatches(r.message, threadId, turn.id));
+    if (!anchor || canonical(anchor.message.params) !== canonical(terminal.params)) {
+      throw new Error('completed source receipt is missing or differs');
+    }
+    let cursor = anchor.sequence;
+    return () => {
+      assertLive();
+      if (!journal.length || journal[0].sequence > cursor + 1) {
+        throw new Error('source event history expired during owner decision');
+      }
+      for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
+        const {sequence: n, message} = journal[i];
+        if (message.params?.threadId === threadId &&
+            (Object.hasOwn(message, 'id') || message.method === 'turn/started' ||
+             message.method === 'turn/completed' && canonical(message.params) !== canonical(terminal.params))) {
+          throw new Error('source changed after its completed turn');
+        }
+        cursor = n;
+      }
+    };
+  }
   function serverRequestAnchor(request) {
     if (!request || request.connectionId !== connectionId || request.hostVersion !== hostVersion ||
         !text(request.method) || !Object.hasOwn(request, 'id')) return null;
@@ -225,7 +253,7 @@ function createOwnedAppServerConnection(options) {
     return payload;
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
-  return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}), receiveRequest, receiveTurnActivity, respondRequest, proposalChannel, context, replyContext, close});
+  return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}), receiveRequest, receiveTurnActivity, completedTurnGuard, respondRequest, proposalChannel, context, replyContext, close});
 }
 // The owner supplies an already-connected standard WebSocket. Its implementation
 // owns handshakes, fragmentation and network I/O; this bridge owns only JSON RPC

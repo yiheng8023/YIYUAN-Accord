@@ -1,12 +1,18 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r210 · 2026-11-27。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r211 · 2026-11-27。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
 ## 基于 3.3.19 的当前工作（2026-11-21 至 27 日）
 
 ### 3.3.20 发版主线
+
+r208 托管全量已终结。三组 Ubuntu 全量和两组原生生命周期通过。两组 Windows、两组 macOS 全量均只失败在同一用例的临时路径别名断言。四份日志逐项核对后，同包修订 `c790b6fc` 已在相同矩阵复跑。 [原全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45861719189) · [同包修正全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45866121054)
+
+r210 普通源端独立核完九项 CI，在获准职责内尝试写入、收到角色拒写并确认文件缺失，随后结束回合。此次没有提出交权。同一作用域的连接所有者依据这些原件使用剩余的接收席位。普通冷接收方独立核对九项作业，成为唯一写者后首次写出结果，文件 SHA-256 为 `5a13bbba699640cc8891734376023ecb243d9ba3ddb0c1666bd4de5eb47d8ecf`。首次回合中读取刚写的文件被测试控制器误拒，修订 15 要求核清既有效果。 [原始源回合](C:/t/accord-ci-ordinary-13cda8c2418e-107/outcome.json) · [所有者决定与独写核验](C:/t/accord-ci-ordinary-13cda8c2418e-107/owner-fallback/owner-decision.json) · [与原准入的独立对照](C:/t/accord-r210-a05-a08-107/readback.json)
+
+r211 将这条所有者决策路径接入可选 SDK 源会话。结束回合与源身份必须来自所属连接，账本在同一事务中核定空闲写者及令牌。发起者、源回合与业务依据随交权记录持久化，目标采用沿用现有入口。连接漂移发生在目标创建之后时，保留已经创建的目标供核对。普通源未选提议、所有者按授权调配和模型自己提出交权各保留原发起者。 [接口](../../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder) · [源码静态预验](C:/t/accord-r211-preview-107/result.json)
 
 r209 的新普通源端先在原位核完 CI，实际拒写且确认无文件后，自行选择已登记的交权工具。原生回应成功，源端回合结束，账本仍保留源写权。0.172.0 的原始通知在 `item/completed.params` 附带可空 `contentTokenCount`，旧判据拒绝这个额外字段。独立的零模型调用复现同因。r210 只接纳原生定义的非负整数或空值，继续逐项核对提议、回执、源回合和写者。 [原生拒绝原因](C:/t/accord-ci-ordinary-fe988be40607-107/wire-r209/retained/source-event-proposal-result.json) · [该版通知定义](C:/t/accord-ci-ordinary-fe988be40607-107/native-schema/v2/ItemCompletedNotification.json)
 
@@ -20,7 +26,9 @@ r209 的新普通源端先在原位核完 CI，实际拒写且确认无文件后
 
 范围提交 `76afd1bc` 的 10 项定向回归和三个静态检查通过。独立复核从原字节核对正式版预演的四条安装命令及 30 个包成员。入口适用性重新核回 48 份原件和 433 处片段。六案的实质定义随范围调整。系统集成和全宿主生命周期案仍带原日期、执行者及包身份，须沿原件核查历史范围能否映射，或为当期实际业务前瞻绑定案卷。其它十二案可按当期适用性续审各自原件。 [独立审查](C:/t/accord-r207-76afd1bc-astra-scope/review.json) · [入口原件回读](C:/t/accord-r207-entry-basis-103/readback.json)
 
-11 月 27 日继续并行验证其它宿主。Claude CLI 2.1.332 和 Pi 1.6.1 的新包送达原件已核，DeepSeek Harness 读回当期共享 Skill，Antigravity 1.5.18 发现现行实验投影的五项 Skill。双语主页与用户指南已对齐。r208 排除 Pi 构建中与其无关的 Codex 入口文字，并让重开的交接图通过 SQLite 只读连接观察账本，保留未合并的 WAL。 [多宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [原版交接图反例](C:/t/accord-cross-host-standards-wal-a95672fc-6bf7/baseline-red.json)
+11 月 27 日核实四个其它宿主。Claude CLI 2.1.332 和 Pi 1.6.1 的新包送达原件已核。DeepSeek Harness 0.2.2-rc.5 在受控会话通过原生工具将 10,009 字节 Skill 正文送入下一次请求。Antigravity 1.5.18 的启用和停用两组普通任务均正确判断当时的 CI 状态。启用侧收到 Skill 描述，显式读取正文时严格权限拒绝访问。r208 排除 Pi 构建中与其无关的 Codex 入口文字，并让重开的交接图通过 SQLite 只读连接观察账本，保留未合并的 WAL。 [多宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [原版交接图反例](C:/t/accord-cross-host-standards-wal-a95672fc-6bf7/baseline-red.json)
+
+按第 107 条输入复核项目过程产物。四批历史缓存、可恢复的工具和重复输入、已结束的测试检出及两个字节码目录共回收 120 处、26,349 个文件、4,138,043,163 字节，另回收五个宿主测试目录、4,762,159 字节。回读时这些路径均已消失，153 份封存文件的摘要一致。原始失败、正式验收、对照组、仍被引用的检出与用户安装恢复备份继续保留。一个旧临时检出缺少 Git 树，无法排除独有修改，已保留。 [逐批清单、保留原因与回读](C:/t/accord-r208-cleanup-107/cleanup-readback.json)
 
 `a95672fc` 的七组矩阵在整宿主角色数的旧断言统一失败。`f05fb6fd` 按入口与模式逐项核角色，11 项相同前置回归本地通过。其托管发现代码与测试容量距预留上限差 173 字节。r208 为两项功能修复及对应回归增加 3,000 字节总量，继续保留 5% 容量。 [旧角色前置失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45857586974) · [容量失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45859191430)
 
