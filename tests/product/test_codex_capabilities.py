@@ -357,9 +357,9 @@ catch (error) { console.log(error.code); }"""
     def test_exact_plugin_skill_is_rechecked_in_the_same_native_connection(self):
         remote = self.installed_skill()
         fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[remote])
-        code, value = self.call('inventory', fixture=fixture, query=['unused description', 'catalog:installed'])
+        code, value = self.call('inventory', fixture=fixture, query='catalog:installed')
         self.assertEqual(code, 0, value)
-        self.assertEqual([row['name'] for row in value['skills']], ['catalog:installed', 'sample'])
+        self.assertEqual([row['name'] for row in value['skills']], ['catalog:installed'])
         self.assertEqual(value['catalogCoverage'], {'state': 'native-snapshot', 'reads': 2,
             'requestedExactUnconfirmed': [], 'priorNamespacesMissing': 0, 'firstGeneralLookup': False})
         self.assertEqual(self.native_methods(),
@@ -380,10 +380,42 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
         self.assertEqual(result.returncode, 0, result.stderr)
         first, second, other = json.loads(result.stdout)
         self.assertTrue(first['catalogCoverage']['firstGeneralLookup'])
-        self.assertFalse(second['catalogCoverage']['firstGeneralLookup'])
-        self.assertEqual([value['catalogCoverage']['reads'] for value in (second, other)], [2, 1])
+        self.assertTrue(second['catalogCoverage']['firstGeneralLookup'])
+        self.assertGreaterEqual(second['catalogCoverage']['reads'], 2)
+        self.assertEqual(other['catalogCoverage']['reads'], 1)
         self.assertEqual(first['skills'], second['skills'])
         self.assertEqual([m['name'] for m in other['skills']], ['sample'])
+
+    def test_task_query_discovers_new_plugin_after_earlier_process_checked_startup(self):
+        stage = self.root / 'plugin-enabled'
+        fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[self.installed_skill()])
+        source = fixture.read_text(encoding='utf-8')
+        self.assertIn('if (!added && ready)', source)
+        fixture.write_text(source.replace('if (!added && ready)',
+            f'if (fs.existsSync({json.dumps(str(stage))}) && !added && ready)'), encoding='utf-8')
+        script = """
+const {inventory}=require(process.argv[1]);
+const [cwd,codexPath,stage,query]=process.argv.slice(2);
+const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
+(async()=>{
+  const before=await inventory(options);
+  require('node:fs').writeFileSync(stage,'enabled');
+  console.log(JSON.stringify([before,await inventory(options),await inventory(options)]));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        for query, initial in [('workflow evidence', []),
+                               (['sample', 'workflow evidence'], ['sample'])]:
+            with self.subTest(query=query):
+                stage.unlink(missing_ok=True)
+                result = owned_run([shutil.which('node'), '-e', script, str(MODULE), str(self.root),
+                                    str(fixture), str(stage), json.dumps(query)], text=True, encoding='utf-8')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                before, first, second = json.loads(result.stdout)
+                self.assertEqual([row['name'] for row in before['skills']], initial)
+                for value in (first, second):
+                    self.assertCountEqual([row['name'] for row in value['skills']],
+                                          [*initial, 'catalog:installed'])
+                    self.assertGreaterEqual(value['catalogCoverage']['reads'], 2)
 
     def test_first_task_word_query_rechecks_empty_and_partial_cold_snapshots(self):
         late = self.installed_skill()

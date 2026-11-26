@@ -357,11 +357,10 @@ async function inventory(options, requested = null) {
     snapshot = await read(true);
     snapshotObservedAt = performance.now();
     const reloadBudget = snapshotObservedAt - firstReadStarted + 100;
-    // A fresh process can report the local catalog before installed plugin
-    // families appear. There is no completion notification. Give the first
-    // unqualified lookup a bounded observation even if local candidates exist.
-    const firstGeneralLookup = !!phrases && !prior?.generalChecked && !exactNames.length &&
-      !terms.some(term => snapshot.nativeNames.has(term));
+    // A fresh process can report its local catalog before discovering plugins.
+    // Another process's startup checks do not cover this connection.
+    const firstGeneralLookup = !!phrases && terms.some(term =>
+      !QUALIFIED_SKILL.test(term) && !snapshot.nativeNames.has(term));
     const initialNamespaces = snapshot.namespaces.size;
     let initialStartupCheck = firstGeneralLookup;
     const selectionMissing = selection => QUALIFIED_SKILL.test(selection.name) &&
@@ -479,14 +478,14 @@ async function inventory(options, requested = null) {
   }
   if (pendingFailure) { const error = new Error(pendingFailure.message); error.code = pendingFailure.code; error.processState = processState; throw error; }
   if (closedPostQueryTail) catalogCoverage.backgroundCompletion = 'unconfirmed-after-owned-group-stop';
-  if (!snapshot.loadErrorCount && !catalogCoverage.recheckFailed && !closedPostQueryTail) {
+  // An unresolved namespace gap is not a new baseline for the next process.
+  if (!snapshot.loadErrorCount && !catalogCoverage.recheckFailed && !closedPostQueryTail && !catalogCoverage.priorNamespacesMissing) {
     const latest = recentNamespaces.get(catalogKey);
     const observation = latest && latest.observedAt > snapshotObservedAt ? latest :
       {namespaces: snapshot.namespaces, observedAt: snapshotObservedAt};
     recentNamespaces.delete(catalogKey);
     if (recentNamespaces.size >= 16) recentNamespaces.delete(recentNamespaces.keys().next().value);
-    recentNamespaces.set(catalogKey, {...observation, generalChecked:
-      latest?.generalChecked || prior?.generalChecked || catalogCoverage.firstGeneralLookup && catalogCoverage.reads > 1});
+    recentNamespaces.set(catalogKey, observation);
   }
   const projection = snapshot.projection;
   const result = {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
@@ -507,6 +506,7 @@ async function inventory(options, requested = null) {
   if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
   else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. A native recheck failed, so this is the previous observed snapshot.';
   else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
+  else if (catalogCoverage.firstGeneralLookup && catalogCoverage.reads === 1) coverage = 'Coverage is incomplete. The available query time did not permit a check for later plugin discovery.';
   else if (!projection.skills.length) coverage = projection.enabledSkillCount ?
     'If it could change the work, try one lookup with related catalog terms or another language.' : 'No enabled Skills in this native list.';
   if (closedPostQueryTail) {
