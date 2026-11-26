@@ -18,6 +18,10 @@ r202 冻结预演 `7798e670` 完整执行 1,610 项，四个方法中共有 14 �
 
 精确预演 `7e536f9e` 的 Windows 原生受控超时案，原控制器仍在时记录目标自然退出。重连后读取同一目标的两轮终态，按传输关闭后的最新写权依据结算到修订 24。源仍为唯一写者，活动租约释放，两个控制器的所属进程均归零。本案使用两次本机固定响应，业务文件保持缺席。独立回读确认，上述两项可用于核对继承、防重放和超时后的资源状态，整项业务效果仍须用同一次实际任务的原件核对。 [超时与重连接算](C:/t/a3320r203-expiry-c/expiration-recovery-readback.json) · [独立影响复核](C:/t/accord-r204-history-impact-review/history-and-a08-readback.json)
 
+冻结预演 `7e536f9e` 的 Windows 整版回归通过。四组实际执行 1,610 个不同测试，零失败、错误和跳过，耗时 2,323 秒。独立核对五个检出各 243 个跟踪文件，所属进程归零，四个分组临时目录已归还。Astra 预审发现更新日志缺少恢复交权条件、双语首页沿用旧 Skill 入口。`49b61ea5` 修正三份文件，Astra 已验回，干净检出上的产品、开发契约和固定公开标签安装测试均通过。运行包仍对应 r203。上述整版证据归冻结预演；正式资格、终版独审与托管验证按实际发行提交核对。 [整版回读](C:/t/a3320r203p/independent-suite-readback.json) · [分组归还](C:/t/a3320r203p/suite-shards-returned.json) · [文档校验](C:/t/a3320-r203-copy-review-01/copy-verification.json)
+
+新普通任务的代理首写前置已备齐。同一独立档案会承载源和目标 SQLite，逐项审批，预留在原控制器退出前保存关闭回执的时间。七份实际材料和唯一输出路径已独立核对。此次官方登录未完成，临时登录档案和进程已归还，源回合未启动。现行 Windows 桌面入口复核仍未找到能确认本地编排的当前 Work 会话。 [首写前置回读](C:/t/accord-r203-transfer-independent-01/preflight-readback.json) · [登录收尾](C:/t/accord-r203-isolated-auth-02/unconfirmed-closeout.json) · [Work 入口回读](C:/t/accord-r202-work-path/work-local-path.json)
+
 A08 已复核相同 Windows 更新失败及健康重试的一小段对照，各自原包、未完状态及两次进程后态可核，当前完整业务影响和正式接纳仍待核。真实 Work Local 入口的同会话证据、普通模型的受限写入与交权、正式接纳和精确托管终态仍为发版前未决。 [当期影响适用性](C:/t/accord-r202-impact/r202-applicability-7798/a08-applicability-7798.json)
 
 在隔离预演 `1ecce02e` 启动 1,610 项 Windows 完整回归，已确认两个实际失败。SQLite 记录器新增的 `settled` 触发 SDK 续作核对与交权的旧快照校验，r202 兼容缺省与明确未结算两种有效记录，保留对已结算、异常类型和原绑定不匹配的拒绝。请求取消的隔离 VM 补入宿主 Node 已有的 `AbortController`，请求 ID 类型及重复取消断言仍在。两项原用例在修订后均通过。Astra 复核运行修正和双语文案，用户指南及首页已明确源对话的长程控制、经授权的接收方回合。正式版切换同时更新更新日志。 [SQLite 原失败](C:/t/accord-r202-sqlite-red/single.log) · [预演原始全量](C:/t/a3320r202f/suite)
