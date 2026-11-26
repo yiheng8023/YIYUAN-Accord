@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r203 · 2026-11-26。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r204 · 2026-11-26。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -39,6 +39,12 @@ r202 冻结预演 `7798e670` 完整执行 1,610 项，四个方法中共有 14 �
 同一冻结候选 `7e536f9e` 在实际 Windows App Server 走通正常路径。用 35,134,257 字节的受控长输入及本机固定响应完成冷接收、补交、受限首写、源协作释放与同目标释放后续作。三项收尾签核全部落账，目标自然退出，修订 49 为 `external-completed`。应用图与独立 SQLite 回读均指向同一唯一写者，无活动租约。所属进程归零，四个临时根已归还。普通模型复跑的六份输入、唯一输出和正常终态校验已备，签发的官方设备码约 15 分钟后超时。该次停在登录，独立档案和进程已归还。 [Windows 原生回读](C:/t/accord-r203-normal-verification-94/fixed-provider/writer-12/independent-normal-readback.json) · [原生资源后态](C:/t/accord-r203-normal-verification-94/fixed-provider/writer-12/resource-closeout.json) · [普通模型档案后态](C:/t/accord-r203-normal-device-94/closeout.json)
 
 并行回读原普通模型的 A05/A08 原件，实际首写、同目标单写权及停止态恢复可承接，释放后的普通模型实际续作及自主必要接管仍待核。原操作和两次恢复共有 60 项宿主许可，57 次接受、3 次拒绝。全过程至所属进程归零为 2,008.888 秒。人工耗时、实际费用和因果净影响保持未知。当前 Work Local 缺同一会话的本地编排和实际作用。IDE 可复用已核入口及共用协议，桌面与手机 Remote 可承接通信及同一获准执行主机归属。Astra 另核冻结包和开发包的执行与验证源码，公开最新仍为 v3.3.19。正式资格、终版独审及托管继续绑定实际发行对象。 [A05/A08 独立回读](C:/t/accord-r203-impact-94/r203-a05-a08-readback.json) · [入口回读](C:/t/accord-r203-work-94/readback.json) · [执行与托管差分](C:/t/accord-r203-normal-astra-94/release-condition-delta.json)
+
+<a id="r204-writer-assignment"></a>
+
+第 95 条的官方登录已确认。第一次普通模型实测在只读读取受限后由源端主动暂停，修订 22 仍由源端持写，目标和源自然退出，报告缺席。新作用域的具名读取也被拒绝。无账号对照用相同 App Server 和同一条读取命令核实，直接命令入口两组成功，经实际只读回合的命令工具时，默认组被拒，临时档案显式 MXC 组成功返回正确摘要。两组的原生只读、审批和网络边界一致。恢复临时档案 MXC 后，有一次错误准备参数在派发前被拒，尚未产生操作或输出。随后隔离复跑的普通目标成功直接核对全部六份原件。 [首次暂停](C:/t/accord-r203-normal-astra-95/cancelled-intake-readback.json) · [原生只读对照](C:/t/accord-r203-mxc-read-probe-95/turn-read-probe.json) · [具名读取](C:/t/accord-r203-normal-verification-95d/cold-direct-readback.json)
+
+上述复跑的原生写策略和提交分别获批，r203 的修订 33 指向该目标为唯一写者。目标首次续作收到原冷接收绑定和输出声明，报告缺少已签核写权的依据，保持文件缺席。r204 在实际提交并回读账本后，将 `writerAssignment` 随现有首写绑定投送给同一目标，含操作、作用域、写者、提交修订和两项审批引用。沿用当前租约检查和原生入站摘要复核。定向回归从旧实现缺字段转为通过，Astra 已复核实现作用域。现行正式资格及普通模型的正常全链须在新精确包上核证，旧暂停、失败和写者归属保留各自账本。 [独立缺口回读](C:/t/accord-r203-normal-astra-95/retry/95d/writer-basis-gap.json)
 
 A08 已复核相同 Windows 更新失败及健康重试的一小段对照，各自原包、未完状态及两次进程后态可核，当前完整业务影响和正式接纳仍待核。真实 Work Local 入口的同会话证据、正式接纳和精确托管终态仍为发版前未决。 [当期影响适用性](C:/t/accord-r202-impact/r202-applicability-7798/a08-applicability-7798.json)
 

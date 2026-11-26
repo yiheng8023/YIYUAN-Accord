@@ -134,12 +134,29 @@ function createExternalHandoff(options) {
     const skillInput = purpose === 'first-continuation'
       ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:
-      'Bound task write scope; this metadata grants no additional authority. Intake is read-only. ' +
+      'Bound task write scope. This metadata grants no additional authority. ' +
+      (readOnlyIntake ? 'The current intake is read-only. ' : '') +
       'Workspace sandbox capability does not authorize other effects. Preserve immutable inputs and follow the current reviewed delegation.\n' +
       JSON.stringify(plan.writeScope)}] : [];
     const intakeBinding = purpose === 'first-continuation' ? state.intake.coldBinding : null;
+    let writerAssignment = null;
+    if (intakeBinding && plan.writeScope) {
+      const target = state.target.threadId;
+      const {commit, writePrepare} = state.verification ?? {};
+      if (state.writer !== 'target' || state.writerThreadId !== target ||
+          lease?.writerThreadId !== target || lease.transferId !== plan.transferId ||
+          lease.scopeRef !== plan.scopeRef || intakeBinding.scopeRef !== plan.scopeRef ||
+          intakeBinding.target?.threadId !== target || state.writePolicy?.sandbox?.type !== 'workspaceWrite' ||
+          !Number.isSafeInteger(revision) || revision < 1 || !text(commit) || !text(writePrepare)) {
+        reject('TARGET_WRITER_ASSIGNMENT_UNVERIFIED');
+      }
+      writerAssignment = {kind: 'external-target-writer-assignment/v1', operationId: plan.transferId,
+        scopeRef: plan.scopeRef, threadId: target, recorderRevision: revision,
+        commitEvidenceRef: commit, writePrepareEvidenceRef: writePrepare};
+    }
     const continuation = intakeBinding ? {intakeBindingSha256: digest(intakeBinding),
       intakeReceipt: intakeBinding.receipt, scopeRef: intakeBinding.scopeRef,
+      ...(writerAssignment ? {writerAssignment} : {}),
       ...(state.intakeSupplements?.length ? {latestSupplementReceipt: state.intakeSupplements.at(-1).supplementBinding.receipt} : {})} : null;
     const bindingInput = coldBinding ? [{type: 'text', text:
       'Read-only continuity intake. The binding gives the provenance of this delegated task. ' +
@@ -147,7 +164,9 @@ function createExternalHandoff(options) {
       'Return the first useful verified result and its source for independent review.\n' + JSON.stringify(coldBinding)}]
       : supplementBinding ? [{type: 'text', text: 'Read-only intake supplement for the same scope. Resolve the identified gap and retain outstanding duties.\n' +
         JSON.stringify(supplementBinding)}]
-      : continuation ? [{type: 'text', text: 'Continuation of the reviewed read-only intake. ' +
+      : continuation ? [{type: 'text', text: (writerAssignment
+        ? 'The recorder confirms the approved assignment of the sole writer to this target. Carry out the authorized work for the outputs in the bound task write scope. '
+        : 'Continuation of the reviewed read-only intake. ') +
         'Follow only the authorized scope and preserve outstanding limits.\n' + JSON.stringify(continuation)}] : [];
     const nativeInput = [...copy(skillInput), ...scopeInput, ...bindingInput, {type: 'text', text: input}];
     const expectedInputSha256 = coldBinding || supplementBinding || continuation ? inputDigest(nativeInput) : null;

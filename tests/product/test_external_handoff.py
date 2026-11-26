@@ -226,6 +226,7 @@ class ExternalHandoffTests(unittest.TestCase):
         sent_binding = json.loads(intake['input'][0]['text'].split('\n', 1)[1])
         self.assertEqual(sent_binding, {k: v for k, v in binding.items() if k != 'receipt'})
         continuation = state['firstContinuation']['intakeContinuation']
+        self.assertNotIn('writerAssignment', continuation)
         self.assertEqual(continuation['intakeReceipt'], binding['receipt'])
         self.assertEqual(continuation['receipt']['itemId'], 'user-item-2')
         self.assertEqual(json.loads(first['input'][0]['text'].split('\n', 1)[1]),

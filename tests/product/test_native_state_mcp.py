@@ -6760,9 +6760,24 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         waiting = self.wait_for_execution_review(call, operation_id)
         self.assertEqual(waiting['reviewRequest']['stage'], 'commit')
         self.assertFalse((self.work/'review.json').exists())
+        commit_observation = self.execution_evidence(
+            call, operation_id, waiting['reviewRequest']['observationSha256'], maxChars=16000,
+        )
         self.execution_accept(call, operation_id, 'commit')
-        self.execution_at_phase(call, operation_id, 'awaiting-release-review')
+        first = self.execution_at_phase(call, operation_id, 'awaiting-release-review')
         self.assertEqual(json.loads((self.work/'review.json').read_text())['turn'], 2)
+        first_state = self.execution_evidence(call, operation_id, first['stateEvidence']['evidenceId'], maxChars=16000)
+        assignment = first_state['firstContinuation']['intakeContinuation']['writerAssignment']
+        self.assertEqual(assignment, {
+            'kind': 'external-target-writer-assignment/v1',
+            'operationId': operation_id,
+            'scopeRef': first_state['scopeRef'],
+            'threadId': first['target']['threadId'],
+            'recorderRevision': commit_observation['state']['revision'] + 1,
+            'commitEvidenceRef': first_state['verification']['commit'],
+            'writePrepareEvidenceRef': first_state['verification']['writePrepare'],
+        })
+        self.assertLess(assignment['recorderRevision'], first_state['revision'])
         call('release', operationId=operation_id)
         for stage in ('release', 'result', 'closed'):
             self.execution_accept(call, operation_id, stage)
@@ -6772,6 +6787,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         wire = self.execution_wire()
         turns = [row['params'] for row in wire if row['method']=='turn/start']
         self.assertEqual([p['sandboxPolicy']['type'] for p in turns], ['readOnly', 'workspaceWrite', 'workspaceWrite'])
+        self.assertNotIn('writerAssignment', json.loads(turns[0]['input'][1]['text'].split('\n', 1)[1]))
+        self.assertEqual(json.loads(turns[1]['input'][1]['text'].split('\n', 1)[1])['writerAssignment'], assignment)
+        self.assertNotIn('writerAssignment', ''.join(item['text'] for item in turns[2]['input']))
         self.assertTrue(all('review.json' in turn['input'][0]['text'] and
             'grants no additional authority' in turn['input'][0]['text'] for turn in turns))
         self.assertFalse(any(row['method']=='thread/inject_items' for row in wire))

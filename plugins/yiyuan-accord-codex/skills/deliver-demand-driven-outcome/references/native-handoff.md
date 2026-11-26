@@ -125,12 +125,20 @@ and respecting one writer per scope. Independent source work may continue.
    checkpoint, scope and original authorization. The input origin is
    `controller-delegated`. The first continuation refers to the same cold
    binding and has its own native input receipt.
+   For a writable task, that input also carries the recorder's approved
+   `writerAssignment`. It identifies the current operation, scope, target writer,
+   commit revision, and approval references for the native write policy and
+   commit. Check it alongside the bound output paths and the original cold
+   receipt. Accord checks the current recorder lease before dispatch and
+   verifies the actual native input digest afterward.
    All targets start with read-only intake. After the `write-prepare` review, the
    owned read-only peer must naturally exit and close. A new owned peer cold-resumes
    the same target; reported cwd, model, approval and effective workspace policy
    must match the restricted plan before commit review or business writes. Network,
    extra writable roots and temporary-directory access remain disabled. The peer
-   uses the workspace's configured host sandbox. On Windows, a reported downgrade
+   loads the host sandbox settings for its own startup. On Windows, verify the
+   effective sandbox and that scoped commands can run in the peer's actual
+   configuration. A reported downgrade
    to read-only holds the attempt and retains the source writer. Check the host's
    sandbox state before preparing another scoped write attempt.
 5. An optional `skillRequest` uses the same exact source, enabled native selection
