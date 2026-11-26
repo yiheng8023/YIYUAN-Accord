@@ -492,7 +492,7 @@ class CodexLifecycleTests(unittest.TestCase):
             return {"case": case, "execution": planned, "subject": {"revision": "fixed-subject"}}
 
         originals = [binding(lifecycle.ROOT, case, execution, baseline["packageHashes"]) for case in ids]
-        for mode in ("valid", "empty", "missing", "duplicate", "changed-subject",
+        for mode in ("valid", "empty", "missing", "duplicate", "changed-subject", "changed-version",
                      "changed-limits", "hot-reload", "changed-manifest", "changed-source"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 evidence = Path(tmp) / "episode"
@@ -518,7 +518,8 @@ class CodexLifecycleTests(unittest.TestCase):
                 (evidence / "manifest.json").write_bytes(raw + (b" " if mode == "changed-manifest" else b""))
                 (evidence / "admission-bindings.json").write_text(json.dumps({
                     "manifestSha256": hashlib.sha256(raw).hexdigest(), "bindings": saved}), encoding="utf-8")
-                with patch.dict(os.environ, {"ACCORD_CASE_ROOT": tmp}), \
+                version = execution["codexVersion"] + ("-drift" if mode == "changed-version" else "")
+                with patch.dict(os.environ, {"ACCORD_CASE_ROOT": tmp, "ACCORD_CASE_CODEX_VERSION": version}), \
                         patch("yiyuan_accord.admission.bind_evidence_execution", side_effect=binding), \
                         patch("subprocess.run") as dispatch, \
                         patch.object(sys, "path", list(sys.path)), \

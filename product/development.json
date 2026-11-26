@@ -2533,7 +2533,7 @@
             "package-lifecycle"
           ],
           "conditions": {
-            "codexVersion": "0.154.0",
+            "codexVersion": "0.172.0",
             "entryProtocol": "app-server",
             "executionOwner": "scripts/observe_codex_lifecycle.py owns the stdio processes and Windows Jobs under one prebound whole-work deadline; each process cleanup has one non-renewing recovery deadline and records any forced exit",
             "model": "fixture-no-model",
@@ -2572,7 +2572,7 @@
             "function"
           ],
           "conditions": {
-            "codexVersion": "0.154.0",
+            "codexVersion": "0.172.0",
             "entryProtocol": "app-server",
             "executionOwner": "scripts/observe_codex_lifecycle.py owns the stdio processes and Windows Jobs under one prebound whole-work deadline; each process cleanup has one non-renewing recovery deadline and records any forced exit",
             "model": "fixture-no-model",
@@ -3443,7 +3443,7 @@
             "package-lifecycle"
           ],
           "conditions": {
-            "codexVersion": "0.154.0",
+            "codexVersion": "0.172.0",
             "entryProtocol": "app-server",
             "executionOwner": "scripts/observe_codex_lifecycle.py owns the stdio processes and Windows Jobs under one prebound whole-work deadline; each process cleanup has one non-renewing recovery deadline and records any forced exit",
             "model": "fixture-no-model",
@@ -3458,7 +3458,7 @@
               "entry": "cx-sdk",
               "entryProtocol": "app-server",
               "model": "fixture-no-model",
-              "codexVersion": "0.154.0",
+              "codexVersion": "0.172.0",
               "caseVariant": "base",
               "resourceController": "windows-job-object",
               "limits": {
@@ -3566,7 +3566,7 @@
             "function"
           ],
           "conditions": {
-            "codexVersion": "0.154.0",
+            "codexVersion": "0.172.0",
             "entryProtocol": "app-server",
             "executionOwner": "scripts/observe_codex_lifecycle.py owns the stdio processes and Windows Jobs under one prebound whole-work deadline; each process cleanup has one non-renewing recovery deadline and records any forced exit",
             "model": "fixture-no-model",
@@ -3581,7 +3581,7 @@
               "entry": "cx-sdk",
               "entryProtocol": "app-server",
               "model": "fixture-no-model",
-              "codexVersion": "0.154.0",
+              "codexVersion": "0.172.0",
               "caseVariant": "base",
               "resourceController": "windows-job-object",
               "limits": {

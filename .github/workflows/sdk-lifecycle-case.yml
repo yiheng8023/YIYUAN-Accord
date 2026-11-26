@@ -37,14 +37,23 @@ jobs:
         id: storage
         shell: python
         run: |
-          import os, pathlib
+          import json, os, pathlib, re
           root = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "accord-sdk-lifecycle-case"
           root.mkdir()
+          contract = json.loads(pathlib.Path("product/development.json").read_bytes())
+          case_ids = {"v33-codex-sdk-lifecycle-01", "v33-codex-sdk-scoped-exposure-01"}
+          cases = [c for c in contract["acceptance"]["admission"]["cases"] if c["id"] in case_ids]
+          if len(cases) != len(case_ids) or {case["id"] for case in cases} != case_ids:
+              raise RuntimeError("Expected both declared SDK cases")
+          version, = {case["conditions"]["execution"]["codexVersion"] for case in cases}
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise RuntimeError("Expected a pinned published CLI version")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
               stream.write(f"ACCORD_CASE_ROOT={root}\n")
+              stream.write(f"ACCORD_CASE_CODEX_VERSION={version}\n")
       - name: Install the declared official CLI in job-owned storage
         shell: pwsh
-        run: npm install --prefix "$env:ACCORD_CASE_ROOT/cli" --ignore-scripts --no-audit --no-fund --package-lock=false @openai/codex@0.154.0
+        run: npm install --prefix "$env:ACCORD_CASE_ROOT/cli" --ignore-scripts --no-audit --no-fund --package-lock=false "@openai/codex@$env:ACCORD_CASE_CODEX_VERSION"
       - name: Prepare the base episode and bind both declared cases
         id: prepare
         shell: python
@@ -55,6 +64,10 @@ jobs:
           from yiyuan_accord.admission import bind_evidence_execution
           root = pathlib.Path(os.environ["ACCORD_CASE_ROOT"]).resolve(strict=True)
           evidence = root / "episode"
+          version = os.environ["ACCORD_CASE_CODEX_VERSION"]
+          installed = json.loads((root / "cli/node_modules/@openai/codex/package.json").read_bytes())
+          if installed.get("version") != version:
+              raise RuntimeError("Installed CLI package version differs from the case")
           binaries = [p for p in (root / "cli/node_modules/@openai").rglob("codex.exe")
                       if p.is_file() and p.parent.name == "bin" and "vendor" in p.parts]
           if len(binaries) != 1:
@@ -73,7 +86,7 @@ jobs:
           fixture = "scripts/observe_codex_lifecycle.py"
           execution = {
               "host": "codex", "entry": "cx-sdk", "entryProtocol": "app-server",
-              "model": "fixture-no-model", "codexVersion": "0.154.0",
+              "model": "fixture-no-model", "codexVersion": version,
               "caseVariant": "base", "resourceController": manifest["resourceController"],
               "limits": manifest["limits"], "nativeResourceLabels": manifest["nativeResourceLabels"],
               "nativeCommandLabels": manifest["nativeCommandLabels"],
@@ -105,7 +118,7 @@ jobs:
           fixture = "scripts/observe_codex_lifecycle.py"
           execution = {
               "host": "codex", "entry": "cx-sdk", "entryProtocol": "app-server",
-              "model": "fixture-no-model", "codexVersion": "0.154.0",
+              "model": "fixture-no-model", "codexVersion": os.environ["ACCORD_CASE_CODEX_VERSION"],
               "caseVariant": "base", "resourceController": manifest["resourceController"],
               "limits": manifest["limits"], "nativeResourceLabels": manifest["nativeResourceLabels"],
               "nativeCommandLabels": manifest["nativeCommandLabels"],
