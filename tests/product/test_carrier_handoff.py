@@ -1240,6 +1240,17 @@ async function observe(requestId, corruption) {
                     self.assertIsNone(r['error'])
                     self.assertEqual(r['result']['status'], 'handed-off')
 
+    def test_proposal_completion_token_count_is_optional_unsigned_telemetry(self):
+        for scenario in ('proposal-success', 'proposal-event-success'):
+            for count in (None, 0, 42, 2**64-1, -1, False, '3', 1.5, 2**65):
+                with self.subTest(scenario=scenario, count=count):
+                    r = self.run_case(scenario, proposalCompletionMetadata={'contentTokenCount': count})
+                    if count is None or type(count) is int and 0 <= count < 2**64:
+                        self.assertIsNone(r['error'])
+                    else:
+                        self.assertIsNotNone(r['error'])
+                        self.assertFalse(any(c['method'] == 'thread/start' for c in r['calls']))
+
     def test_proposal_rejects_invalid_lifecycle_metadata_and_unknown_item_fields(self):
         for field in ('startedAtMs', 'completedAtMs'):
             for value in (True, '1793615521000', [], {}, 1.5, 2**64, -(2**64)):

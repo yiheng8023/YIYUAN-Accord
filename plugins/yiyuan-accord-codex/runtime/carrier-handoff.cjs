@@ -371,8 +371,13 @@ function validateProposalDispatch(value, plan, proposalRequest, response, transf
       stage: 'proposal-dispatch', transferId, reconciliationRequired: true,
     });
   }
-  exactKeys(completed.params, ['item', 'threadId', 'turnId'], ['completedAtMs'],
+  exactKeys(completed.params, ['item', 'threadId', 'turnId'], ['completedAtMs', 'contentTokenCount'],
     'dispatch.toolCompleted.params');
+  const count = completed.params.contentTokenCount;
+  // JSON numbers round u64::MAX to 2**64. The count carries no dispatch authority.
+  if (count != null && (!Number.isInteger(count) || count < 0 || count > 2 ** 64)) {
+    throw new TypeError('dispatch.toolCompleted.params.contentTokenCount must be an optional uint64');
+  }
   const item = completed.params.item;
   exactKeys(item, ['type', 'id', 'tool', 'status', 'contentItems', 'success'],
     ['namespace', 'arguments', 'durationMs', 'startedAtMs', 'completedAtMs'],
