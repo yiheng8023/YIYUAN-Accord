@@ -778,18 +778,53 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
     def test_application_graph_reports_large_detail_without_losing_checkpoint(self):
         self.native_context()
         snapshot = self.native_input_preview()
+        (self.work / 'protected.txt').write_text('protected', encoding='utf-8')
+        items = ['Check the saved output'] + [f'{index} 待核 🙂 ' + '保留责任\\' * 260 for index in range(31)]
         contract = output_contract('Keep the larger saved task', 'Review unresolved items', can_continue=True,
-            unresolved=[str(index) + 'x' * 1400 for index in range(24)])
+                                   unresolved=items)
+        contract['inputs'] = ['protected.txt']
         bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
         self.assertFalse(bound['isError'], bound)
         before = self.state_snapshot()
         graph = self.graph()
-        self.assertEqual((graph['reason'], graph['nodes']), ('application-graph-result-exceeded', []))
+        self.assertEqual(graph['state'], 'observed')
+        self.assertEqual(graph['textDetails'], {'state': 'preview-bounded-result', 'shortened': 31})
+        self.assertLessEqual(len(json.dumps(graph, ensure_ascii=False, separators=(',', ':')).encode()), 32 * 1024)
+        open_items = [node for node in graph['nodes'] if node['kind'] == 'open-item']
+        self.assertEqual(len(open_items), len(items))
+        self.assertEqual(open_items[0]['properties']['text'], items[0])
+        for index, node in enumerate(open_items[1:], start=1):
+            preview = node['properties']['textPreview']
+            self.assertTrue(items[index].startswith(preview))
+            self.assertIn('🙂', preview)
+            self.assertNotIn('text', node['properties'])
+            self.assertEqual(node['sourceRefs'], [{'source': 'checkpoint', 'pointer': f'/unresolved/{index}'}])
+        self.assertIn('uses-protected-input', [edge['type'] for edge in graph['edges']])
+        self.assertIn('requires-output', [edge['type'] for edge in graph['edges']])
         focused = self.graph(applicationGraphFocus='report.txt')
         self.assertEqual(focused['state'], 'observed')
         self.assertIn('requires-output', [edge['type'] for edge in focused['edges']])
-        self.assertEqual(self.inspect()['value']['checkpoint']['snapshot']['checkpoint']['unresolved'],
-                         contract['unresolved'])
+        full = self.inspect()['value']['checkpoint']['snapshot']
+        self.assertEqual(full['checkpointSource']['sha256'], graph['sources']['checkpoint']['sha256'])
+        self.assertEqual(self.read_checkpoint()['unresolved'], contract['unresolved'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_focused_graph_keeps_path_with_large_goal_and_next_action(self):
+        self.native_context()
+        snapshot = self.native_input_preview()
+        result = 'Verify the scoped report ' + '核' * 12000
+        next_action = 'Read the checked result ' + '\\' * 12000
+        contract = output_contract(result, next_action, can_continue=True)
+        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
+        self.assertFalse(bound['isError'], bound)
+        before = self.state_snapshot()
+        graph = self.graph(applicationGraphFocus='report.txt')
+        self.assertEqual(graph['state'], 'observed')
+        self.assertEqual(graph['textDetails']['shortened'], 2)
+        nodes = {node['kind']: node for node in graph['nodes']}
+        self.assertTrue(result.startswith(nodes['goal']['properties']['textPreview']))
+        self.assertTrue(next_action.startswith(nodes['next-action']['properties']['textPreview']))
+        self.assertEqual(nodes['required-output']['properties']['path'], 'report.txt')
         self.assertEqual(self.state_snapshot(), before)
 
     def test_large_file_contract_keeps_task_and_focused_file_queries_available(self):

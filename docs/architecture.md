@@ -1008,9 +1008,12 @@ two endpoints remain in the view. Query results can include isolated nodes.
   file observations referenced by the graph.
   With `applicationGraphFocus: "docs/requirements.md"` use an exact path from
   the saved contract to see one input and the related outputs, or one output
-  and its input basis. The focused view omits open-item details. Paused and
-  held tasks omit the next action from either view. Use ordinary state
-  inspection with the checkpoint locator to see the full predicate details.
+  and its input basis. The focused view omits open-item details. If a long
+  task exceeds the graph response budget, `textDetails` reports shortened
+  nodes. Each shortened node uses `textPreview` and keeps its exact checkpoint
+  reference. Paused and held tasks omit the next action from either view. Use
+  ordinary state inspection with the checkpoint locator to read full text and
+  predicate details before relying on them.
   Unavailable graphs carry a reason. Recheck the current sources before effects.
 - To inspect a cooperative handoff owned by the current task, call
   `coordinate_task_execution` with `action: "inspect"`, the root `cwd`,

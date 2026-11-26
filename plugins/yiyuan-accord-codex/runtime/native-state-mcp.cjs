@@ -15,6 +15,7 @@ const MAX_FRAME = 128 * 1024;
 const MAX_RESULT = 128 * 1024;
 const MAX_BIND_RECOVERY_SCOPES = 64;
 const MAX_GRAPH_RESULT = 32 * 1024;
+const MAX_GRAPH_TEXT_PREVIEW = 256; // JSON-encoded bytes, including quoting.
 const TOKEN_BOUND = {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
 const CURSOR_SCHEMA = {type: 'object', properties: {
   sourceId: {type: 'string'}, headSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
@@ -69,7 +70,7 @@ const TOOL = Object.freeze({
     description: 'Absolute existing workspace directory. Reconcile the cwd in the native Hook receipt or recovery locators: it keys task state and is the base for checkpoint file references, which may differ from the directory containing business files. Caller-selected scope, not host-attested current cwd; do not silently substitute another scope.'},
     includeContext: {type: 'boolean', description: 'Also read current Hook-bound context counters. Defaults to false. At the input read limit, capacityObservation may contain a response-boundary sample for recovery planning while the outer observation remains unknown.'},
     includeNativeInputs: {type: 'boolean', description: 'Read bounded source evidence for captured-input coverage and pending native inputs; no receipt mutation.'},
-    applicationGraph: {type: 'boolean', description: 'Project the checked root task goal, protected inputs, required outputs, open items and applicable next action from reconciled native input. Use ordinary inspection for the full contract. Defaults to false.'},
+    applicationGraph: {type: 'boolean', description: 'Project the checked root task goal, protected inputs, required outputs, open items and applicable next action from reconciled native input. Large text nodes may carry source-linked previews. Use ordinary inspection for the full contract. Defaults to false.'},
     applicationGraphFocus: {type: 'string', minLength: 1, maxLength: 4096, description: 'With applicationGraph, trace an exact workspace-relative path from the saved checkpoint to the other side of the task input/output contract.'},
     contextMaxAgeMs: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
       description: 'Requires includeContext or contextAssessment. Caller-selected age limit for the native response boundary; defaults to 30000 ms and does not extend caller evidence.'},
@@ -280,15 +281,16 @@ function taskRelationGraph(value, refreshError, focus) {
         edge: {from: task, type: relation, to: id, properties: {}, sourceRefs: [declared]}});
     }
   }
-  const withFiles = (visible, omitted) => {
+  const withFiles = (visible, omitted, taskNodes = nodes, shortened = 0) => {
     const fileChecks = {inputs: {}, outputs: {}};
     for (const {side, index, observation} of visible) {
       if (observation) fileChecks[side][index] = observation;
     }
     return {...graph, state: 'observed', subject,
       sources: {...sources, native: {...sources.native, fileChecks}},
-      nodes: [...nodes, ...visible.map(file => file.node)],
+      nodes: [...taskNodes, ...visible.map(file => file.node)],
       edges: [...edges, ...visible.map(file => file.edge)],
+      ...(shortened ? {textDetails: {state: 'preview-bounded-result', shortened}} : {}),
       ...(omitted ? {fileDetails: {state: 'omitted-bounded-result', omitted}} : {})};
   };
   const fits = result => Buffer.byteLength(JSON.stringify(result)) <= MAX_GRAPH_RESULT;
@@ -297,6 +299,25 @@ function taskRelationGraph(value, refreshError, focus) {
   const selected = focus === undefined ? [] : files.filter(file => file.node.properties.path === focus);
   const compact = withFiles(selected, files.length - selected.length);
   if (files.length > selected.length && fits(compact)) return compact;
+  let shortened = 0;
+  const previews = nodes.map(node => {
+    const {text, ...properties} = node.properties;
+    if (text === undefined || Buffer.byteLength(JSON.stringify(text)) <= MAX_GRAPH_TEXT_PREVIEW) return node;
+    let end = 0;
+    let bytes = 2;
+    for (const character of text) {
+      const size = Buffer.byteLength(JSON.stringify(character)) - 2;
+      if (bytes + size > MAX_GRAPH_TEXT_PREVIEW) break;
+      bytes += size;
+      end += character.length;
+    }
+    shortened += 1;
+    return {...node, properties: {...properties, textPreview: text.slice(0, end)}};
+  });
+  const preview = withFiles(files, 0, previews, shortened);
+  if (fits(preview)) return preview;
+  const focusedPreview = withFiles(selected, files.length - selected.length, previews, shortened);
+  if (files.length > selected.length && fits(focusedPreview)) return focusedPreview;
   return {...graph, reason: 'application-graph-result-exceeded', subject, sources};
 }
 
