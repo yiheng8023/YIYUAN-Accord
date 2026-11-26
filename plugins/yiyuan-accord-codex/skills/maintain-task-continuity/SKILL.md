@@ -129,16 +129,15 @@ Reuse proven common behavior and check only consequential entry differences.
 
 For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
-before dependent effects. It distinguishes ordinary root MCP execution, requiring
-current input, scoped quiescence and independent review, from an owned App Server
-controller. When a fresh target is necessary and all prerequisites are bound, drive
-the applicable prepare, reviewed commit and release through the available interface.
-Check the real cold intake, useful continuation and scoped writer before releasing
-source recovery. The owner supplies transport, writer ownership, verification, timing
-and recovery. Verify supported control within current authority. Installation gives
-no control of existing Desktop/IDE tasks. Connection and source-tool registration
-are separate. Discovery is read-only. Queueing messages or starting shared
-infrastructure needs bound authority. Preserve unrelated clients and requests.
+before effects. An ordinary root MCP transfer requires current input, scoped
+quiescence and independent review. On an owned App Server, use the registered
+`accord_request_handoff` when an eligible successor must take the sole-writer role.
+A parallel helper has no writer lease. Task-wide denials apply to every carrier.
+The owner binds transport, timing and recovery, then drives preparation, reviewed
+commit and release. Verify cold intake, useful continuation and writer ownership.
+Installation gives no control of existing Desktop/IDE tasks. Check connection and
+source-tool registration separately. Discovery is read-only. Queueing messages or
+starting shared infrastructure requires authority. Preserve unrelated clients.
 
 Keep the bound checkout unless transfer is authorized. Quiesce transferred writes,
 rebind the exact destination's authority, paths and state, and keep recovery until

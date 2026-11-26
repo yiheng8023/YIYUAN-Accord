@@ -129,7 +129,7 @@ function nativeRequestReference(error, method, binding) {
 const HANDOFF_PROPOSAL_TOOL = immutable({
   type: 'function',
   name: 'accord_request_handoff',
-  description: 'Request a carrier handoff. On queued acknowledgement, finish this source turn without further actions on the transferred work; responsibility remains with the source until verified takeover.',
+  description: 'Request an authorized transfer of the sole-writer scope when this source cannot finish and an eligible successor can. A parallel helper has no writer lease. On queued acknowledgement, finish this source turn without further actions on the transferred work; responsibility remains with the source until verified takeover.',
   inputSchema: {
     type: 'object',
     properties: {
