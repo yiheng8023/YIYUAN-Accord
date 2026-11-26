@@ -6757,8 +6757,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertFalse((self.work/'review.json').exists())
         call('commit', operationId=operation_id)
         self.execution_accept(call, operation_id, 'write-prepare')
-        waiting = self.wait_for_execution_review(call, operation_id)
-        self.assertEqual(waiting['reviewRequest']['stage'], 'commit')
+        waiting = self.wait_for_execution_review(call, operation_id, stage='commit')
         self.assertFalse((self.work/'review.json').exists())
         commit_observation = self.execution_evidence(
             call, operation_id, waiting['reviewRequest']['observationSha256'], maxChars=16000,

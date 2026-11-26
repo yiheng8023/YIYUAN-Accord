@@ -386,10 +386,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5283000,
+      "maxProductCodeAndTestBytes": 5287000,
       "maxTrackedFiles": 243,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Integrated r200 measured 4,996,557 bytes. Integrated r201 measures 5,014,839 bytes for long-source recovery, read-only supplements, host package relations and the affected regressions. Allocate 19,000 additional gross bytes within the existing files. The five percent reserve is 264,150 bytes. Keep the 243-file limit, 36,000 primary-instruction limit and published functional requirements."
+      "rationale": "The r201 checkpoint measured 5,014,839 bytes. Integrated r205 measures 5,021,578 bytes after committed writer evidence, native source and output coordination, and the affected regressions. Allocate 4,000 additional gross bytes within the existing files and preserve the five percent reserve of 264,350 bytes. Keep the 243-file and 36,000 primary-instruction limits."
     }
   },
   "source": {
