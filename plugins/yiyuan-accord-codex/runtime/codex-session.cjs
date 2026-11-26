@@ -274,7 +274,7 @@ function createSession(options, restoreMode = false) {
   }
   if (Object.hasOwn(options, 'afterSourceTurn') &&
       (typeof options.afterSourceTurn !== 'function' || typeof connection.completedTurnGuard !== 'function' ||
-       typeof recorder.beginFromScope !== 'function')) {
+       typeof recorder.beginFromScope !== 'function' || typeof recorder.settleOwnerTransfer !== 'function')) {
     throw new TypeError('afterSourceTurn requires an owner callback, completed turn guard and fenced recorder begin');
   }
   if (Object.hasOwn(options, 'ownUnscopedRequests') && typeof options.ownUnscopedRequests !== 'boolean') {
@@ -309,6 +309,7 @@ function createSession(options, restoreMode = false) {
     compareAndSet: recorder.compareAndSet,
     readRecord: recorder.read,
     settle: recorder.settle,
+    settleOwnerTransfer: recorder.settleOwnerTransfer,
     claimScope: recorder.claimScope,
     planResolver: options.planResolver,
     afterSourceTurn: options.afterSourceTurn,
@@ -326,6 +327,7 @@ function createSession(options, restoreMode = false) {
   // Capture this proposal's guard in each pump, including target continuation.
   // Keep its closed verdict available to already-started asynchronous callbacks.
   let proposalGuard = null;
+  let adoptionSourceGuard = null;
   let state = {
     status: restoreMode ? 'restore-required' : 'new',
     phase: restoreMode ? 'restore-required' : 'new',
@@ -347,7 +349,7 @@ function createSession(options, restoreMode = false) {
         restoreMode && recorder.claimScope !== bound.claimScope ||
         options.planResolver !== bound.planResolver || options.afterSourceTurn !== bound.afterSourceTurn ||
         bound.afterSourceTurn && (connection.completedTurnGuard !== bound.completedTurnGuard ||
-          recorder.beginFromScope !== bound.beginFromScope) ||
+          recorder.beginFromScope !== bound.beginFromScope || recorder.settleOwnerTransfer !== bound.settleOwnerTransfer) ||
         options.verify !== bound.verify || options.current !== bound.current ||
         options.ownerRequest !== bound.ownerRequest) {
       throw new Error('source session owner binding changed');
@@ -527,10 +529,10 @@ function createSession(options, restoreMode = false) {
     return observed;
   }
 
-  async function finishTransfer(handoff, sourceThreadId, turnId, budget, ownerDecision) {
-    let record;
+  async function finishTransfer(handoff, sourceThreadId, turnId, budget, ownerDecision, releasedRecord) {
+    let record = releasedRecord;
     try {
-      record = await boundedOperation(bound.readRecord, [handoff.transferId, scopeRef],
+      if (!record) record = await boundedOperation(bound.readRecord, [handoff.transferId, scopeRef],
         budget.monotonicDeadline, 'recorder.read');
       ensureBindings();
     } catch (error) {
@@ -604,16 +606,18 @@ function createSession(options, restoreMode = false) {
       await requireWritableScope(sourceThreadId, deadline, 'source-scope-before-owner-handoff');
       checkCurrent();
       state = {...state, ownerDecision: observation, phase: 'owner-handoff-running', transferCount: 1};
-      const transfer = await handoff(plan, {
+      const {releasedRecord, ...transfer} = await handoff(plan, {
         transport: {...handoffTransport, waitTerminal: (thread, turn, until) =>
           pumpHandoffTerminal(thread, turn, until, 'handoff-target', checkCurrent)},
         recorder: {begin: (id, digest, initial) =>
           Reflect.apply(bound.beginFromScope, undefined, [id, digest, initial, scope]),
-          compareAndSet: bound.compareAndSet},
+          compareAndSet: bound.compareAndSet, read: bound.readRecord},
         verify: (stage, facts, until) =>
           Reflect.apply(bound.verify, undefined, [stage, immutable({...facts, ownerDecision: observation}), until]),
       }, {ownerDecision: observation, assertCurrent: checkCurrent});
-      return await finishTransfer(transfer, sourceThreadId, turnId, budget, observation);
+      const outcome = await finishTransfer(transfer, sourceThreadId, turnId, budget, observation, releasedRecord);
+      adoptionSourceGuard = nativeGuard;
+      return outcome;
     } finally {
       active = false;
     }
@@ -866,6 +870,15 @@ function createSession(options, restoreMode = false) {
         transferId, targetThreadId, recordRevision: record.revision,
         verificationSourceRef: verdict.sourceRef, targetRead, verdict}};
       const settled = immutable(await boundedOperation(() => {
+        if (ledger.ownerDecision) {
+          ensureBindings();
+          adoptionSourceGuard();
+          settleInvoked = true;
+          return Reflect.apply(bound.settleOwnerTransfer, undefined, [transferId, record.revision, record.lease,
+            {ownerDecision: ledger.ownerDecision, connectionId: bound.connectionId,
+              authorityRef: verdict.authorityRef, stateRef: verdict.stateRef, writerThreadId: targetThreadId,
+              sourceRef: verdict.sourceRef}, adoptionSourceGuard]);
+        }
         settleInvoked = true;
         return Reflect.apply(bound.settle, undefined,
           [transferId, record.revision, record.lease]);
@@ -896,6 +909,7 @@ function createSession(options, restoreMode = false) {
       state = {...rest, status: 'ready', phase: 'ready', sourceThreadId: targetThreadId,
         lastTurnId: null, transferCount: 0, pendingRequest: null, scope: currentScope,
         lastSafeReceipt: settled, transfers, adoptedFromTransferId: transferId};
+      adoptionSourceGuard = null;
       return immutable({status: 'adopted', scopeRef, sourceThreadId: targetThreadId,
         transferId, settle: settled, scope: currentScope,
         claimLimit: 'Same-controller hot adoption after durable settle only; no cold recovery, archive, deletion or cross-controller takeover is implied.'});

@@ -374,6 +374,13 @@ source thread ID in the plan and omit its completed turn ID. The adapter checks
 the native terminal and writer receipt again and uses the same transfer and
 target adoption paths. Read `record.state.ownerDecision` in the reopened transfer
 record for the initiating owner, source turn and decision evidence reference.
+The connection also checks source activity through the release acknowledgement
+and the final ledger read. A confirmed unsubscribe is recorded even when a new
+source turn prevents acceptance. Use the same session's `adoptTarget()` for an
+owner-initiated transfer. It checks fresh authority and effects, then guards
+settlement against source changes. Reading the active lease alone grants no
+right to settle it. Preserve the active target and receipts when the original
+connection is lost before settlement.
 Without the callback a completed ordinary turn returns to its source as before.
 
 Call `session.run({input, deadlineMs, turn?})` with a nonempty text/native input and

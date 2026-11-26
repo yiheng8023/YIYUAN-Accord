@@ -472,6 +472,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     waitTerminal: transport.waitTerminal,
     begin: recorder.begin,
     compareAndSet: recorder.compareAndSet,
+    releaseRead: ownerDecision ? recorder.read : undefined,
     verify,
   };
   const transferId = plan.transferId;
@@ -555,6 +556,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         transport.waitTerminal !== callbackBinding.waitTerminal ||
         recorder.begin !== callbackBinding.begin ||
         recorder.compareAndSet !== callbackBinding.compareAndSet ||
+        (ownerDecision && recorder.read !== callbackBinding.releaseRead) ||
         rawDependencies.verify !== callbackBinding.verify) {
       bindingCertain = false;
       fail('HOST_BINDING_CHANGED', `${name} host/controller binding changed`, {
@@ -654,7 +656,9 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     try {
       ensureBinding(`record:${next.phase}`);
       result = await bounded(() => {
-        if (next.phase === 'writer-transferred') checkOwnerBasis(next.phase);
+        if (next.phase === 'writer-transferred' || next.phase === 'source-subscription-released') {
+          checkOwnerBasis(next.phase);
+        }
         return Reflect.apply(callbackBinding.compareAndSet, undefined, [transferId, revision, snap, expectedLease]);
       }, deadline, 'recorder.compareAndSet');
       ensureBinding(`record:${next.phase}`);
@@ -885,7 +889,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
               details: plainObject(original.details) ? cloneData(original.details) : null,
             }} : {}),
           },
-          ...(releaseStageFailure ? {
+          ...(releaseStageFailure || releaseAttemptObservation?.nativeStatus === 'unsubscribed' ? {
             releaseIntent: {
               kind: 'native-unsubscribe',
               threadId: plan.source.threadId,
@@ -923,6 +927,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         bindingCertain,
         nativeRequestUnresolved,
         pendingEffect: retainedPendingEffect,
+        ...(releaseAttemptObservation ? {releaseObservation: releaseAttemptObservation} : {}),
       },
       details: {
         planDigest,
@@ -1216,27 +1221,47 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       normalReleaseAuthorized: release.sourceRef}});
     const unsubscribe = await request('thread/unsubscribe', {threadId: plan.source.threadId},
       'release:source-unsubscribe', true);
+    // Preserve the native response even if source activity invalidates the
+    // owner's completion decision during the final commit or readback.
+    releaseAttemptObservation = immutable({response: cloneData(unsubscribe),
+      nativeStatus: plainObject(unsubscribe) && typeof unsubscribe.status === 'string' ? unsubscribe.status : null});
     if (!plainObject(unsubscribe) || unsubscribe.status !== 'unsubscribed') {
       nativeRequestUnresolved = true;
       unresolvedEffect = immutable({method: 'thread/unsubscribe',
         params: {threadId: plan.source.threadId}});
-      // Preserve the original attempt's verbatim native materials before the
-      // record is rewritten; this response is the only receipt that ever exists.
-      releaseAttemptObservation = immutable({
-        response: cloneData(unsubscribe),
-        nativeStatus: plainObject(unsubscribe) && typeof unsubscribe.status === 'string' ?
-          unsubscribe.status : null});
       fail('UNSUBSCRIBE_OUTCOME_UNKNOWN', 'source unsubscribe lacked a positive native receipt', {
         stage: 'release:source-unsubscribe', transferId, reconciliationRequired: true,
       });
     }
     const nativeHistoryRetained = sourceEphemeral === null ? null : !sourceEphemeral;
+    checkOwnerBasis('release:source-unsubscribe');
     await record({...recordState, phase: 'source-subscription-released',
       sourceRecovery: 'retained', sourceEphemeral, nativeHistoryRetained, pendingEffect: null,
+      ...(ownerDecision ? {releaseObservation: {...releaseAttemptObservation, requestRef: null}} : {}),
       subscriptionRelease: {threadId: plan.source.threadId, observed: true}});
 
+    // Consume the acknowledged revision before checking for drift. A change
+    // during the commit or its readback must retain the native release receipt
+    // and can only correct the revision and lease actually acknowledged.
+    checkOwnerBasis('release:committed');
+    let releasedRecord;
+    if (callbackBinding.releaseRead) {
+      releasedRecord = immutable(await bounded(() => Reflect.apply(callbackBinding.releaseRead,
+        undefined, [transferId, plan.scopeRef]), workDeadlineMs, 'recorder.read released transfer'));
+      ensureBinding('release:readback');
+      checkOwnerBasis('release:readback');
+      if (releasedRecord?.revision !== revision || canonical(releasedRecord.lease) !== canonical(lease) ||
+          releasedRecord.state?.transferId !== transferId || releasedRecord.state?.planDigest !== planDigest ||
+          releasedRecord.state?.writerThreadId !== targetThreadId || releasedRecord.state?.pendingEffect !== null ||
+          releasedRecord.state?.phase !== 'source-subscription-released' ||
+          canonical(releasedRecord.state?.ownerDecision) !== canonical(ownerDecision)) {
+        fail('RELEASE_RECORD_CHANGED', 'released transfer readback differs from the acknowledged record',
+          {stage: 'release:readback', transferId, reconciliationRequired: true});
+      }
+    }
     return immutable({
       status: 'handed-off',
+      ...(releasedRecord ? {releasedRecord} : {}),
       transferId,
       scopeRef: plan.scopeRef,
       sourceThreadId: plan.source.threadId,

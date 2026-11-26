@@ -744,6 +744,17 @@ function openCarrierRecorder(options) {
   }
 
   function settle(transferId, revision, expectedLease) {
+    return settleTransfer(transferId, revision, expectedLease, null);
+  }
+
+  function settleOwnerTransfer(transferId, revision, expectedLease, review, assertCurrent) {
+    if (!plainObject(review) || typeof assertCurrent !== 'function') {
+      reject('OWNER_REVIEW_REQUIRED', 'owner adoption needs a current source guard and independent review');
+    }
+    return settleTransfer(transferId, revision, expectedLease, {review: immutable(review), assertCurrent});
+  }
+
+  function settleTransfer(transferId, revision, expectedLease, owner) {
     ensureOpen();
     text(transferId, 'transferId');
     safeInteger(revision, 'revision');
@@ -770,6 +781,23 @@ function openCarrierRecorder(options) {
         plainObject(state.verification) && typeof state.verification.release === 'string' &&
         Boolean(state.verification.release.trim());
       if (!complete) reject('TRANSFER_NOT_SETTLEABLE', 'transfer has not reached a verified released shape');
+      if (state.ownerDecision || owner) {
+        const original = state.ownerDecision, review = owner?.review;
+        if (!review || !original || original.origin !== 'connection-owner' ||
+            !isDeepStrictEqual(review.ownerDecision, original) ||
+            review.connectionId !== state.connection?.connectionId ||
+            review.authorityRef !== state.authorityRef || review.stateRef !== state.stateRef ||
+            review.writerThreadId !== lease.writerThreadId ||
+            state.releaseObservation?.nativeStatus !== 'unsubscribed') {
+          reject('OWNER_REVIEW_REQUIRED', 'owner transfer requires its independently verified adoption');
+        }
+        text(review.sourceRef, 'review.sourceRef');
+        const guardResult = owner.assertCurrent();
+        if (guardResult !== undefined) {
+          if (typeof guardResult?.then === 'function') Promise.resolve(guardResult).catch(() => {});
+          reject('OWNER_REVIEW_REQUIRED', 'owner source guard must complete synchronously');
+        }
+      }
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
       const nextRevision = revision + 1;
       const nextToken = token();
@@ -986,7 +1014,7 @@ function openCarrierRecorder(options) {
   }
 
   if (readOnly) return Object.freeze({readScope, read, close});
-  return Object.freeze({bindScope, readScope, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleFailedTransfer, settleExternal,
+  return Object.freeze({bindScope, readScope, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 

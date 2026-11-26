@@ -251,7 +251,11 @@ function handle(frame) {
   }
   if (frame.method === 'thread/read') return response(frame, {thread:{id:frame.params.threadId,
     status:{type:mode==='adopt-busy' && sourceUnsubscribed>0 && frame.params.threadId==='target-1'?'active':'idle'}, ephemeral:false}});
-  if (frame.method === 'thread/unsubscribe') { sourceUnsubscribed++; return response(frame, {status:'unsubscribed'}); }
+  if (frame.method === 'thread/unsubscribe') {
+    sourceUnsubscribed++;
+    if (mode === 'after-release-response') invalidateProposalSource();
+    return response(frame, {status:'unsubscribed'});
+  }
   if (frame.method === 'turn/interrupt') return response(frame, {});
   throw new Error('unexpected native method: ' + frame.method);
 }
@@ -313,7 +317,7 @@ if (mode.startsWith('binding-')) {
   };
 }
 const storedRecorder = openCarrierRecorder({path:databasePath, create:true});
-let beginCalls = 0;
+let beginCalls = 0, peerSettleResult;
 const recorder = {...storedRecorder, beginFromScope(id, digest, initial, scope) {
   beginCalls++;
   if (mode === 'after-begin-race') storedRecorder.claimScope(scope.scopeRef, scope);
@@ -326,7 +330,25 @@ const recorder = {...storedRecorder, beginFromScope(id, digest, initial, scope) 
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slowRecordMs);
   if (slowReleaseMs && args[2].phase === 'source-subscription-released')
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slowReleaseMs);
-  return storedRecorder.compareAndSet(...args);
+  const releasing = args[2].phase === 'source-subscription-released';
+  if (releasing && mode === 'after-release-commit') invalidateProposalSource();
+  const committed = storedRecorder.compareAndSet(...args);
+  if (releasing && mode === 'after-release-peer') {
+    const peer = openCarrierRecorder({path:databasePath, create:false});
+    try {
+      const observed = peer.read(args[0], 'fixture-scope');
+      try { peer.settle(args[0], observed.revision, observed.lease); }
+      catch (e) { peerSettleResult = e.code; }
+    } finally { peer.close(); }
+  }
+  if (releasing && mode === 'after-release-ack') invalidateProposalSource();
+  return committed;
+}, read(...args) {
+  const observed = storedRecorder.read(...args);
+  if (observed.state.phase === 'source-subscription-released' && mode === 'after-release-read') {
+    invalidateProposalSource();
+  }
+  return observed;
 }};
 let scopeReads = 0, recordReads = 0, settleCalls = 0;
 let adoptionStarted = false, adoptionRecordChanged = false;
@@ -506,10 +528,12 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         result.secondOrdinary = await session.run({input:'continue without a transfer',
           deadlineMs:Date.now()+3000});
       } catch (error) { result.error = {code:error.code, phase:error.phase, state:error.state}; }
-    } else if (mode === 'after-transfer') {
+    } else if (['after-transfer', 'after-release-peer', 'after-adoption-source-change'].includes(mode)) {
       result.first = await session.run({input:'one source turn', deadlineMs:Date.now()+20000});
-      result.adopted = await session.adoptTarget({deadlineMs:Date.now()+5000});
-      result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000});
+      if (mode === 'after-adoption-source-change') invalidateProposalSource();
+      try { result.adopted = await session.adoptTarget({deadlineMs:Date.now()+5000}); }
+      catch (e) { result.adoptionError = e.code; }
+      if (result.adopted) result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000});
     } else if (mode === 'after-continue') {
       result.first = await session.run({input:'ordinary',deadlineMs:Date.now()+5000});
     } else if (mode === 'adopt-chain') {
@@ -550,6 +574,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     result.ownerPhases = ownerPhases;
     result.verifyCalls = verifyCalls; result.recordReads = recordReads;
     result.settleCalls = settleCalls;
+    result.peerSettleResult = peerSettleResult;
     result.beginCalls = beginCalls; result.afterCalls = afterCalls;
     if (mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
       result.finalScope = recorder.readScope('fixture-scope');
@@ -816,6 +841,32 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                     self.assertIsNone(r["finalScope"]["activeTransferId"])
                 self.assertFalse(any(x.get("method") == "thread/unsubscribe" for x in r["sent"]))
                 self.assertEqual(r["planCalls"], 0)
+
+    def test_source_change_during_release_retains_unsubscribe_receipt_and_target_lease(self):
+        for window in ("response", "commit", "ack", "read"):
+            with self.subTest(window=window):
+                result = self.run_case("after-release-" + window)
+                self.assertEqual(result["second"], "SESSION_FAILED")
+                self.assertEqual(result["finalScope"]["writerThreadId"], "target-1")
+                self.assertEqual(result["finalScope"]["activeTransferId"], "direct-after")
+                state = result["activeRecord"]["state"]
+                self.assertEqual(state["phase"], "reconciliation-required")
+                self.assertEqual(state["failure"]["code"], "OWNER_BASIS_CHANGED")
+                self.assertEqual(state["releaseObservation"]["response"], {"status": "unsubscribed"})
+                self.assertIsNone(state["pendingEffect"])
+                self.assertEqual(sum(x.get("method") == "thread/unsubscribe" for x in result["sent"]), 1)
+
+    def test_owner_adoption_requires_current_source_and_cannot_be_settled_by_a_reader(self):
+        peer = self.run_case("after-release-peer")
+        self.assertEqual(peer["peerSettleResult"], "OWNER_REVIEW_REQUIRED")
+        self.assertEqual(peer["adopted"]["status"], "adopted")
+        self.assertIsNone(peer["finalScope"]["activeTransferId"])
+        changed = self.run_case("after-adoption-source-change")
+        self.assertIn("adoptionError", changed)
+        self.assertNotIn("afterAdoption", changed)
+        self.assertEqual(changed["finalScope"]["writerThreadId"], "target-1")
+        self.assertEqual(changed["finalScope"]["activeTransferId"], "direct-after")
+        self.assertEqual(changed["activeRecord"]["state"]["releaseObservation"]["nativeStatus"], "unsubscribed")
 
     def test_retry_notification_continues_but_failed_terminal_locks_without_replay(self):
         result = self.run_case('retry-success')

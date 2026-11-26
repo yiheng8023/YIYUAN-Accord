@@ -1266,6 +1266,13 @@ request a fresh receiver. The handoff uses the completed source receipt, the
 current writer token and the usual independent checks on authority, effects and
 the target. A denied task, a real pause or an unknown write outcome calls for a
 hold. An owner decision and a model's native tool proposal have distinct origins.
+The owner path retains the native unsubscribe reply through its final ledger
+read. If source activity changes in that interval, the target keeps its lease
+pending reconciliation. Adoption uses the independent verifier and checks the
+source guard inside the same SQLite transaction that settles the transfer.
+An independent reader of the active lease cannot settle an owner transfer with
+the ordinary three-argument recorder call. Previously settled transfers retain
+their existing restore path.
 
 When a caller imposes material time or usage limits, communicate them to the
 executing actor before dispatch and preserve capacity for verification and exit.
