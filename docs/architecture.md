@@ -1020,6 +1020,8 @@ two endpoints remain in the view. Query results can include isolated nodes.
   `coordinate_task_execution` with `action: "inspect"`, the root `cwd`,
   the exact `operationId` and `applicationGraph: true`. The ledger supplies
   the current writer of that scope and the operation record in one read.
+  After reopening, the graph reads the ledger through a read-only connection
+  and preserves pending WAL frames for the owning writer.
   Its observed cold intake and first continuation refer to their actual target
   turns. A source-approved intake supplement points to its own verified user
   item on that target, with the source writer still retained during intake.

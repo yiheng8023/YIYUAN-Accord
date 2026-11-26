@@ -15,7 +15,7 @@ TEMPLATE = "plugins/yiyuan-accord-pi/extension.mjs"
 
 
 def build(output):
-    _, sections = compose_entry((ROOT / ENTRY_SOURCE).read_bytes())
+    _, sections = compose_entry((ROOT / ENTRY_SOURCE).read_bytes(), host_intro="")
     foundation = (ROOT / FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
     if not foundation:
         raise ValueError("The bundled meta-guidance is empty")

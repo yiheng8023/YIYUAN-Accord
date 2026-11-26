@@ -519,13 +519,17 @@ function noteUnverifiedClose(cause, closeError) {
 function openCarrierRecorder(options) {
   if (!plainObject(options)) throw new TypeError('options must be an object');
   for (const key of Object.keys(options)) {
-    if (!['path', 'create', 'busyTimeoutMs'].includes(key)) {
+    if (!['path', 'create', 'readOnly', 'busyTimeoutMs'].includes(key)) {
       throw new TypeError(`unsupported option: ${key}`);
     }
   }
   const create = options.create === true;
   if (Object.hasOwn(options, 'create') && typeof options.create !== 'boolean') {
     throw new TypeError('create must be a boolean');
+  }
+  const readOnly = options.readOnly === true;
+  if ((Object.hasOwn(options, 'readOnly') && typeof options.readOnly !== 'boolean') || (readOnly && create)) {
+    throw new TypeError('readOnly must be a boolean and requires an existing recorder');
   }
   const busyTimeoutMs = Object.hasOwn(options, 'busyTimeoutMs') ? options.busyTimeoutMs : DEFAULT_BUSY_TIMEOUT_MS;
   if (!Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0 || busyTimeoutMs > MAX_BUSY_TIMEOUT_MS) {
@@ -549,6 +553,10 @@ function openCarrierRecorder(options) {
           readOnly: true, allowExtension: false, timeout: busyTimeoutMs,
         });
         validateDatabase(inspection);
+        if (readOnly) {
+          database = inspection;
+          inspection = null;
+        }
       } catch (cause) { inspectionFailure = cause; throw cause; }
       finally {
         if (inspection) {
@@ -558,11 +566,13 @@ function openCarrierRecorder(options) {
           }
         }
       }
-      statOrdinary(databasePath, false);
-      database = new DatabaseSync(databasePath, {allowExtension: false, timeout: busyTimeoutMs});
-      validateDatabase(database);
-      database.exec('PRAGMA synchronous=FULL');
-      database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
+      if (!readOnly) {
+        statOrdinary(databasePath, false);
+        database = new DatabaseSync(databasePath, {allowExtension: false, timeout: busyTimeoutMs});
+        validateDatabase(database);
+        database.exec('PRAGMA synchronous=FULL');
+        database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
+      }
     }
     getScope = database.prepare(
       'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes WHERE scope_ref = ?',
@@ -968,6 +978,7 @@ function openCarrierRecorder(options) {
     });
   }
 
+  if (readOnly) return Object.freeze({readScope, read, close});
   return Object.freeze({bindScope, readScope, claimScope, begin, compareAndSet, read, settle, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }

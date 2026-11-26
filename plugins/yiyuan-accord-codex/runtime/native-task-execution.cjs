@@ -766,7 +766,7 @@ function createNativeTaskExecution(options) {
       if (!/^[a-f0-9]{64}$/.test(scopeRef || '') || view.transferId !== slot.id ||
           view.source?.threadId !== caller.threadId) fail('scope-binding-unavailable');
       const recorder = slot.recorder && !slot.recorderClosed ? slot.recorder
-        : (opened = openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite')}));
+        : (opened = openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite'), readOnly: true}));
       const {revision, settled, state, lease} = recorder.read(slot.id, scopeRef);
       if (state.kind !== 'external-source-handoff/v1' || state.transferId !== slot.id ||
           state.scopeRef !== scopeRef || lease.scopeRef !== scopeRef || state.source?.threadId !== caller.threadId ||

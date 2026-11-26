@@ -8,7 +8,7 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责及桌面和手机 Remote。源码另含可独立构建的 Claude Code dev.4 适配。隔离 CLI 和 Windows Squirrel 版 Desktop Code 的实测均在本机受控网关收到完整启动指导。下方安装命令安装 ChatGPT/Codex 插件。[Claude 实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责及桌面和手机 Remote。源码可独立构建 Claude Code dev.5 预览及 Pi 会话扩展。Claude CLI 2.1.332、Pi 1.6.1、DeepSeek Harness 和 Antigravity 的入口各有当期观察。下方命令安装 ChatGPT/Codex 插件。[多宿主实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 以下入口说明于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
@@ -162,7 +162,7 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and desktop and mobile Remote connections below. The source includes a separately buildable Claude Code dev.4 adapter. An isolated CLI and Windows Squirrel Desktop Code both sent the full startup guidance to a controlled local gateway. The installation commands below install the ChatGPT/Codex plugin. [Claude test results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and desktop and mobile Remote connections below. The source provides independent builds for the Claude Code dev.5 preview and the Pi session extension. Current observations cover Claude CLI 2.1.332, Pi 1.6.1, DeepSeek Harness and Antigravity. The commands below install the ChatGPT/Codex plugin. [Host observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 The following entry conditions were checked on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 

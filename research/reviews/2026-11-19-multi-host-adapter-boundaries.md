@@ -2,6 +2,21 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r208-host-preview"></a>
+
+## 2026-11-27 本机多宿主复验
+
+用当期共享源码和本机已装版本复验下列入口。Claude 和 Pi 使用本地固定响应。DeepSeek Harness 与 Antigravity 只运行原生发现或读取。各隔离探针均已收尾。
+
+| 宿主 | 当期观察 | 继续核验 |
+| --- | --- | --- |
+| Claude Code 2.1.332 | `3.3.19-claude-dev.5` 独立构建的 14 文件、插件与市场严格校验通过。新建和同会话恢复各有原生 Hook 回执，完整指引进入请求。 | 实际普通模型采用、本机桌面当前包的加载。 [CLI 原件](C:/t/accord-cross-host-105/claude-native/readback.json) |
+| Pi 1.6.1 | 当期扩展与空白条件各出一次请求，启用时四段共享正文各出现一次，保留任务原文。 | 普通任务采用及跨会话接续。 [配对原件](C:/t/accord-cross-host-105/pi-native-checked/result.json) |
+| DeepSeek Harness 0.2.2-rc.5 | 原生注册表只在隔离工作区发现共享核验 Skill，读回正文逐字节吻合。 | 隔离无头普通任务的采用、结果未知后的接续。 [注册表回读](C:/t/accord-r207-crosshost-spec-01/deepseek-checked/readback.json) |
+| Antigravity CLI 1.5.18 | 现行实验投影 11 个文件和 15 个相对链接已核，空白 11 个命令，启用 16 个，新增五项 Accord Skill。 | 普通任务收到正文后的采用，以及桌面和 VS Code 的实际权限差异。 [隔离发现](C:/t/accord-r207-crosshost-spec-01/verified.json) |
+
+共用接续职责仍从同一套来源导出。各宿主的运行证据随实际入口和版本保存。应用图继续通过宿主自己的可信任务状态和工作区权限供给节点和关系。 [图的边界](../../docs/architecture.md#dynamic-relation-graph)
+
 <a id="r181-host-preview"></a>
 
 ### 从同一源码复核四个宿主（2026-11-24）

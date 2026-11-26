@@ -6,6 +6,8 @@
 
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 
+- 交接应用图重开账本时使用只读连接，可以读取尚未合并的 WAL。Pi 扩展独立于它用不到的 Codex 入口文字构建。[多宿主与图复验](docs/operations/PLAN-v3.3.md#current-work)
+
 - 获准写入的接收方在首次续作时会收到账本已确认的写权分配、提交修订和审批依据，可据实完成作用域内的交付。[写权回执与核验](docs/operations/PLAN-v3.3.md#r204-writer-assignment)
 
 - 修复 Windows 接管时的误停。目标持独占句柄写入已授权文件期间，源端继续核验保护输入，文件的实际内容在回合结束后严格回读。[复现与修复](docs/operations/PLAN-v3.3.md#r205-in-flight-output)

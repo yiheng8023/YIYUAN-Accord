@@ -34,7 +34,9 @@ try {
     const value = recorder.bindScope(request.scopeRef, request.writerThreadId);
     recorder.close(); reply(value);
   } else if (request.action === 'scope') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000,
+      ...(request.readOnly ? {readOnly: true} : {})});
+    if (request.readOnly && 'bindScope' in recorder) throw new Error('reader exposes a write method');
     const value = recorder.readScope(request.scopeRef);
     recorder.close(); reply(value);
   } else if (request.action === 'claim' || request.action === 'waitClaim') {
@@ -255,6 +257,20 @@ console.log(JSON.stringify(rows));
         return self.request(
             "create", path=str(self.db), scopeRef=scope, writerThreadId=writer,
         )
+
+    def test_read_only_recorder_observes_retained_wal_without_checkpointing(self):
+        self.create()
+        subprocess.run(["node", "-e", """
+            const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+            db.exec("PRAGMA journal_mode=WAL; UPDATE scopes SET writer_thread_id='recovered'");
+            process.exit(0);
+            """, str(self.db)], check=True, capture_output=True, timeout=10)
+        wal = self.db.with_suffix(".sqlite-wal")
+        files = (self.db, wal)
+        before = [path.read_bytes() for path in files]
+        scope = self.request("scope", path=str(self.db), scopeRef="scope-a", readOnly=True)
+        self.assertEqual(scope["writerThreadId"], "recovered")
+        self.assertEqual([path.read_bytes() for path in files], before)
 
     def test_optional_sqlite_unavailable_keeps_entry_usable_and_files_unchanged(self):
         plugin_checkpoint = PLUGIN_RECORDER.with_name("task-checkpoint.cjs")

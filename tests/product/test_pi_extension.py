@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts import build_pi_extension as builder
 
@@ -13,12 +14,17 @@ from scripts import build_pi_extension as builder
 class PiExtensionTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required to load a Pi extension")
     def test_native_event_preserves_existing_guidance_and_does_not_duplicate_it(self):
-        _, duties = builder.compose_entry((builder.ROOT / builder.ENTRY_SOURCE).read_bytes())
+        source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes()
+        _, duties = builder.compose_entry(source)
         foundation = (builder.ROOT / builder.FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
         wanted = "\n\n".join([foundation, *(duties[k] for k in ("scope", "action", "verification"))])
         with tempfile.TemporaryDirectory(prefix="accord-pi-test-") as tmp:
             output = Path(tmp) / "entry.mjs"
-            builder.build(output)
+            entry = Path(tmp) / "coordination.md"
+            marker = b"<!-- accord:host-entry -->\n"
+            entry.write_bytes(source.replace(marker, marker + b"x" * 10000 + b"\n", 1))
+            with patch.object(builder, "ENTRY_SOURCE", entry):
+                builder.build(output)
             script = """
                 const register = (await import(process.argv[1])).default;
                 let before;
