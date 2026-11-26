@@ -455,14 +455,26 @@ function validateOutputCheck(output) {
   for (const key of Object.keys(output.json || {})) pointer({}, key);
 }
 
-function inspect(where, state) {
+function inspect(where, state, {activeWriteOutputs = []} = {}) {
   const unresolved = savedUnresolved(state);
+  const readOutput = name => {
+    try { return snapshot(where.root, name); }
+    catch (error) {
+      // An authorized native writer can hold an exclusive handle during a
+      // monitored turn. Its output stays unverified until a strict read.
+      if (error.code === 'EBUSY' && activeWriteOutputs.some(output =>
+        samePath(path.resolve(where.root, output), path.resolve(where.root, name)))) return null;
+      throw error;
+    }
+  };
   const inputs = state.inputs.map((input) => {
     const current = fingerprint(where.root, input.path);
     return {path: input.path, current, unchanged: canonical(current) === canonical(input.observed)};
   });
   const outputs = state.outputs.map((output) => {
-    const {current, bytes} = snapshot(where.root, output.path);
+    const observed = readOutput(output.path);
+    if (!observed) return {path: output.path, current: null, matched: false};
+    const {current, bytes} = observed;
     let matched = current.present;
     if (matched && output.sha256) matched = current.sha256 === output.sha256;
     if (matched && output.json) {
@@ -494,7 +506,8 @@ function inspect(where, state) {
   // transactional workspace snapshot. Check inputs last, after output reads.
   for (const [items, flag] of [[outputs, 'matched'], [inputs, 'unchanged']]) {
     for (const item of items) {
-      item.stable = canonical(fingerprint(where.root, item.path)) === canonical(item.current);
+      const rechecked = flag === 'matched' ? readOutput(item.path)?.current : fingerprint(where.root, item.path);
+      item.stable = Boolean(rechecked && canonical(rechecked) === canonical(item.current));
       item[flag] = item[flag] && item.stable;
     }
   }
@@ -506,8 +519,8 @@ function inspect(where, state) {
 // Inspection failures are diagnostics for status, pause and explicit cancellation.
 // Binding and successful completion still require strict inspection; this never
 // upgrades an unreadable result or relaxes state/input concurrency checks.
-function inspectDiagnostic(where, state) {
-  try { return inspect(where, state); }
+function inspectDiagnostic(where, state, inspectionOptions) {
+  try { return inspect(where, state, inspectionOptions); }
   catch (error) {
     return {status: 'inspection-unavailable', error: String(error.code || error.message).slice(0, 512)};
   }
@@ -1356,7 +1369,7 @@ function recoverLongExecutionSource(request, check) {
   return recoverLongInput(request, check, undefined, true);
 }
 
-function operate(request) {
+function operate(request, inspectionOptions) {
   if (['nativeInputOriginProof', 'nextNativeInputOrigin'].some(key => Object.hasOwn(request, key))) {
     fail('caller-native-origin-proof-not-accepted');
   }
@@ -1426,7 +1439,7 @@ function operate(request) {
         inputRevisions: (prior.inputRevisions || []).map((item) => Object.fromEntries(
           ['path', 'previous', 'observed', 'disposition', 'reason', 'epoch'].map((key) => [key, item[key]]))),
         revisionReason: prior.revisionReason, reason: prior.reason || null, resumeReason: prior.resumeReason || null} : null,
-      inspection: prior ? inspectDiagnostic(where, prior) : null};
+      inspection: prior ? inspectDiagnostic(where, prior, inspectionOptions) : null};
   });
   if (request.op === 'read-native-input') return readNativeInputSnapshot(request, where);
   if (request.op === 'observe-context') return readNativeContextSnapshot(request, where);

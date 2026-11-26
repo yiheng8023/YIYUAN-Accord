@@ -8,6 +8,8 @@
 
 - 获准写入的接收方在首次续作时会收到账本已确认的写权分配、提交修订和审批依据，可据实完成作用域内的交付。[写权回执与核验](docs/operations/PLAN-v3.3.md#r204-writer-assignment)
 
+- 修复 Windows 接管时的误停。目标持独占句柄写入已授权文件期间，源端继续核验保护输入，文件的实际内容在回合结束后严格回读。[复现与修复](docs/operations/PLAN-v3.3.md#r205-in-flight-output)
+
 - 冷接收可在同一目标按已核缺口继续只读补交。图显示补交的原生入站项。账本已记录暂停或取消，且原目标连接的自然关闭可核实时，恢复入口可在同一控制器或重连后复核长输入、实际效果及当前写者。补交、交权和目标文件写入已在使用固定模型响应的 Windows App Server 中贯通。 [开发原件](docs/operations/PLAN-v3.3.md#current-work)
 
 - 修复 SDK 接管后核对 SQLite 租约时因新增结算字段而拒绝继续的问题。SDK 允许未结算记录进入原有恢复校验。交权须核实当前授权、源修订和租约。已结算记录继续受防重放约束。[当前回归](docs/operations/PLAN-v3.3.md#current-work)

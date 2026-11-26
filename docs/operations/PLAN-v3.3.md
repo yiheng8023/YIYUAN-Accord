@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r204 · 2026-11-26。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r205 · 2026-11-26。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -44,7 +44,21 @@ r202 冻结预演 `7798e670` 完整执行 1,610 项，四个方法中共有 14 �
 
 第 95 条的官方登录已确认。第一次普通模型实测在只读读取受限后由源端主动暂停，修订 22 仍由源端持写，目标和源自然退出，报告缺席。新作用域的具名读取也被拒绝。无账号对照用相同 App Server 和同一条读取命令核实，直接命令入口两组成功，经实际只读回合的命令工具时，默认组被拒，临时档案显式 MXC 组成功返回正确摘要。两组的原生只读、审批和网络边界一致。恢复临时档案 MXC 后，有一次错误准备参数在派发前被拒，尚未产生操作或输出。随后隔离复跑的普通目标成功直接核对全部六份原件。 [首次暂停](C:/t/accord-r203-normal-astra-95/cancelled-intake-readback.json) · [原生只读对照](C:/t/accord-r203-mxc-read-probe-95/turn-read-probe.json) · [具名读取](C:/t/accord-r203-normal-verification-95d/cold-direct-readback.json)
 
-上述复跑的原生写策略和提交分别获批，r203 的修订 33 指向该目标为唯一写者。目标首次续作收到原冷接收绑定和输出声明，报告缺少已签核写权的依据，保持文件缺席。r204 在实际提交并回读账本后，将 `writerAssignment` 随现有首写绑定投送给同一目标，含操作、作用域、写者、提交修订和两项审批引用。沿用当前租约检查和原生入站摘要复核。定向回归从旧实现缺字段转为通过，Astra 已复核实现作用域。现行正式资格及普通模型的正常全链须在新精确包上核证，旧暂停、失败和写者归属保留各自账本。 [独立缺口回读](C:/t/accord-r203-normal-astra-95/retry/95d/writer-basis-gap.json)
+上述复跑的原生写策略和提交分别获批，r203 的修订 33 指向该目标为唯一写者。目标首次续作收到原冷接收绑定和输出声明，报告缺少已签核写权的依据，保持文件缺席。r204 在实际提交并回读账本后，将 `writerAssignment` 随现有首写绑定投送给同一目标，含操作、作用域、写者、提交修订和两项审批引用。沿用当前租约检查和原生入站摘要复核。定向回归从旧实现缺字段转为通过，Astra 已复核实现作用域。旧暂停、失败和写者归属保留各自账本。 [独立缺口回读](C:/t/accord-r203-normal-astra-95/retry/95d/writer-basis-gap.json) · [补丁独立复核](C:/t/accord-r203-normal-astra-95/retry/95d/writer-assignment-patch-review.json)
+
+<a id="r204-normal-handoff"></a>
+
+冻结 r204 `b65c61c6` 的 30 文件安装包 SHA-256 为 `bff78768d5973f69456db23493eb466decd9e7f57c798f510846bc97cd073cd7`。首次试行在测试控制器窗口内停在第一条只读审批，原生源端退出，未建立交接操作。随后以同一包在 Windows App Server `0.171.0-alpha.13.2` 和隔离 MXC 档案完成普通 GPT-6.2 Sol 模型的正常交权。冷接收方以原生命令核回六份原件。两项写权审批后，同一目标实际收到修订 26 的写权凭据，并用 `CreateNew` 生成 3,077 字节的发版差异报告。独立复核重算了首写原生输入摘要和报告摘要。 [冻结主体](C:/t/a3320r204w/frozen-candidate.json) · [冷读回执](C:/t/accord-r204-normal-95r/cold-direct-readback.json) · [首写回读](C:/t/accord-r204-normal-95r/first-write-readback.json)
+
+`release`、`result`、`closed` 三项按真实原生请求逐项复核。协作释放后，同一目标在第三轮实际回读报告，大小和摘要均与首写一致。原控制器退出前和归档 SQLite 在修订 43 同为 `external-completed`，目标是唯一写者，活动租约已清空，待观察效果为空。目标主进程及源端自然退出，原控制器所属进程归零，目标后代进程没有单独观测。本案经 Astra 独立回读，源与目标原生转录和账本已留存，隔离账号已退出，插件、临时市场和该档案的三个临时目录已归还。 [释放后回读](C:/t/accord-r204-normal-95r/post-release-readback.json) · [Astra 终态复核](C:/t/accord-r204-normal-astra-95r/normal-outcome-independent.json) · [归档](C:/t/accord-r204-normal-95r/scenario/owned-run/retained/native-role-rollouts/archive-readback.json) · [账户与资源归还](C:/t/accord-r203-normal-device-95/closeout.json)
+
+本案补齐指定 Windows App Server、逐项审批条件下的普通模型正常交权，以及 A05 释放后有效续作的实际组件证据。正式 A05 仍需原案的自主发现、接管必要性及冷接收前置绑定，A08 仍需适用的同案组合、资源和影响核验。该正常路径至所属进程归零用时 1,011.757 秒，73 次宿主许可均接受，源与目标去重后宿主报告 5,083,299 token。人工耗时、实际费用和因果差异未知。现行候选资格继续为 false。Work Local 已有公开支持，当前账号可用的原生本地编排与实际业务作用仍待核。正式接纳、终版 Astra 评审和托管验证继续推进。 [A05/A08 适用性](C:/t/accord-r204-a05-a08-95r/r204-conditional-obligations.json) · [实际成本回读](C:/t/accord-r204-a05-a08-95r/r204-normal-release-cost-readback.json) · [Work Local 适用性](C:/t/accord-r204-work-gate-96/readback.json)
+
+<a id="r205-in-flight-output"></a>
+
+冻结 r204 的两次 Windows 固定响应试行在目标独写的首次续作发生 `protected-source-unavailable`，原案保留。Astra 用同包和同一原生命令复跑，对照正常结算。在获准输出的独占写入中增加 900 毫秒等待，稳定复现源监控误停。受保护输入和检查点保持可读，原生当前性校验全部通过。输出读取返回 `EBUSY` 后，旧检查把输入状态也丢弃了。两次历史失败未保留底层错误码。 [两次历史试行](C:/t/a3320r204w/fixed-provider) · [独立因果核验](C:/t/accord-r204-protected-source-astra-95/source-monitor-independent.json)
+
+r205 在获准目标的写入回合及其启动回执检查期间，仅将当前授权输出的 `EBUSY` 暂记为未核结果，仍双读保护输入。其他文件和其他读取错误继续按原策略处理。回合结束、输出审核和结算要求实际读回。定向反例覆盖首次读取、二次核对、原件变化和严格检查。维护关系图查询发现 r204 的登记摘要仍指向较早安装包，导致冻结主体查询被拒绝。r205 将现行机器投影绑定到实际 30 文件包，以同一摘要支持维护图查询和正式验收。 [受控写入检查](../../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)
 
 A08 已复核相同 Windows 更新失败及健康重试的一小段对照，各自原包、未完状态及两次进程后态可核，当前完整业务影响和正式接纳仍待核。真实 Work Local 入口的同会话证据、正式接纳和精确托管终态仍为发版前未决。 [当期影响适用性](C:/t/accord-r202-impact/r202-applicability-7798/a08-applicability-7798.json)
 

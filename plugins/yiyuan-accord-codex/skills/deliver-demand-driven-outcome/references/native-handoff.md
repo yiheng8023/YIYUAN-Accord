@@ -131,6 +131,10 @@ and respecting one writer per scope. Independent source work may continue.
    commit. Check it alongside the bound output paths and the original cold
    receipt. Accord checks the current recorder lease before dispatch and
    verifies the actual native input digest afterward.
+   During a target write turn, including its native start acknowledgment, a
+   Windows sharing violation on an authorized output leaves that output
+   unverified. Accord still checks protected inputs for changes. The terminal
+   turn, output reviews and settlement require strict reads of the actual files.
    All targets start with read-only intake. After the `write-prepare` review, the
    owned read-only peer must naturally exit and close. A new owned peer cold-resumes
    the same target; reported cwd, model, approval and effective workspace policy

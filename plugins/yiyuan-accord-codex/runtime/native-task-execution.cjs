@@ -15,6 +15,8 @@ const {createExternalHandoff, createOwnedNativeRunner} = require('./external-han
 const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
 const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
+const TARGET_WRITE_PHASES = new Set(['writer-transferred', 'first-continuation-running',
+  'external-source-duty-released', 'post-release-running']);
 const text = (v, n = 4096) => typeof v === 'string' && v.trim() && v.length <= n && !v.includes('\0');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -260,10 +262,11 @@ function createNativeTaskExecution(options) {
       signal?.removeEventListener('abort', cancel);
     }
   }
-  function currentState(source, cwd, expected, stage = 'source-check', {memo, monitor = false, signal} = {}) {
+  function currentState(source, cwd, expected, stage = 'source-check', {memo, monitor = false, signal, activeWriteOutputs} = {}) {
     const request = {op: 'status', session_id: source.sessionTreeId, cwd,
       currentHost: {threadId: source.threadId, turnId: source.turnId,
         model: source.model, hostVersion: source.hostVersion, sourceRef: 'codex-mcp-call:' + source.callId}};
+    const inspectionOptions = activeWriteOutputs ? {activeWriteOutputs} : undefined;
     const checks = snapshot => ({
       active: snapshot.mode === 'active', checkpoint: Boolean(snapshot.checkpoint),
       canContinue: snapshot.checkpoint?.canContinue === true,
@@ -307,7 +310,7 @@ function createNativeTaskExecution(options) {
     if (memo) {
       if (closing || signal?.aborted) fail(cancellationCode(signal));
       if (monitor && memo.proof) {
-        const latest = readState(request);
+        const latest = readState(request, inspectionOptions);
         if (savedBasis(latest) !== memo.basis) reject('source-basis-changed');
         if (memo.proof.unchanged()) {
           const observed = {...latest, nativeInputEvidence: memo.proof.evidence};
@@ -319,7 +322,7 @@ function createNativeTaskExecution(options) {
     }
     let snapshot;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      snapshot = readState({...request, nativeInputEvidence: true});
+      snapshot = readState({...request, nativeInputEvidence: true}, inspectionOptions);
       const {gates, evidence} = record(snapshot);
       const eligible = independent(gates) && sameBasis(snapshot) && protectedSource(snapshot);
       if (memo && eligible && snapshot.nativeContextSourceAvailable &&
@@ -337,7 +340,7 @@ function createNativeTaskExecution(options) {
               'native-input-recovery-expired', 'native-input-recovery-busy']
               .includes(reason) ? reason : 'current-source-not-executable');
           }
-          const latest = readState(request);
+          const latest = readState(request, inspectionOptions);
           if (savedBasis(latest) !== basis || !proof.unchanged()) reject('source-basis-changed');
           const observed = {...latest, nativeInputEvidence: proof.evidence};
           record(observed, 'long-input-recheck');
@@ -1146,7 +1149,12 @@ function createNativeTaskExecution(options) {
           if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           const owned = slot.guardCancellation.signal;
           const gateSignal = signal ? AbortSignal.any([signal, owned]) : owned;
-          const now = currentState(slot.caller, args.cwd, slot.expected, stage, {memo, monitor, signal: gateSignal});
+          // Acknowledgment can arrive after the target has already opened an output.
+          const inFlightCheck = monitor || stage === 'after-turn/start';
+          const activeWriteOutputs = inFlightCheck && baseline && TARGET_WRITE_PHASES.has(slot.engine?.inspect().phase)
+            ? baseline.map(output => output.path) : undefined;
+          const now = currentState(slot.caller, args.cwd, slot.expected, stage,
+            {memo, monitor, signal: gateSignal, activeWriteOutputs});
           return now?.then ? now.then(observed => useSource(observed, stage)) : useSource(now, stage);
         };
         slot.current = current;

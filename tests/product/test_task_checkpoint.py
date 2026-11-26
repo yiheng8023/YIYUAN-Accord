@@ -3431,6 +3431,55 @@ catch(e){process.stdout.write(e.message);}
         self.assertEqual(self.event("Stop", stop_hook_active=False), {})
         self.assertFalse((self.work / "summary.json").exists())
 
+    def test_active_output_sharing_error_does_not_hide_protected_inputs(self):
+        self.bind()
+        self.write_outputs()
+        script = r"""
+const fs = require('node:fs');
+const path = require('node:path');
+const {operate} = require(process.argv[1]);
+const request = {op: 'status', session_id: 'test-session', cwd: process.cwd()};
+const originalRead = fs.readFileSync;
+function inspect(file, busyRead, options, code = 'EBUSY') {
+  let seen = 0;
+  fs.readFileSync = (name, ...args) => {
+    if (name === path.join(process.cwd(), file) && ++seen === busyRead)
+      throw Object.assign(new Error('fixed file read error'), {code});
+    return originalRead(name, ...args);
+  };
+  try { return operate(request, options).inspection; }
+  finally { fs.readFileSync = originalRead; }
+}
+const monitor = {activeWriteOutputs: ['summary.json']};
+const result = {
+  firstRead: inspect('summary.json', 1, monitor),
+  recheck: inspect('summary.json', 2, monitor),
+  strict: inspect('summary.json', 1),
+  unrelated: inspect('details.csv', 1, monitor),
+  input: inspect('source.json', 1, monitor),
+  denied: inspect('summary.json', 1, monitor, 'EACCES'),
+  readable: operate(request).inspection,
+};
+fs.writeFileSync('source.json', '{"units":61}');
+result.changedInput = inspect('summary.json', 1, monitor);
+process.stdout.write(JSON.stringify(result));
+"""
+        run = self.run_node(['-e', script, str(RUNTIME)])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        cases = json.loads(run.stdout)
+        for key in ('firstRead', 'recheck'):
+            with self.subTest(case=key):
+                inspection = cases[key]
+                self.assertEqual(inspection['status'], 'incomplete', inspection)
+                self.assertTrue(all(row['unchanged'] and row['stable'] for row in inspection['inputs']))
+                output = next(row for row in inspection['outputs'] if row['path'] == 'summary.json')
+                self.assertFalse(output['matched'])
+                self.assertFalse(output['stable'])
+        for key in ('strict', 'unrelated', 'input', 'denied'):
+            self.assertEqual(cases[key]['status'], 'inspection-unavailable', cases[key])
+        self.assertEqual(cases['readable']['status'], 'verified-local')
+        self.assertEqual(cases['changedInput']['status'], 'stale-inputs')
+
     def test_uninspectable_files_do_not_block_status_pause_or_explicit_cancellation(self):
         for name in ('summary.json', 'source.json'):
             with self.subTest(path=name):
