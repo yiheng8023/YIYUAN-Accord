@@ -57,7 +57,8 @@ from yiyuan_accord.identity import (
     active_tree_errors,
     release_identity_errors,
 )
-ROOT = Path(__file__).resolve().parents[2]
+CHECKOUT = Path(__file__).resolve().parents[2]
+ROOT = CHECKOUT
 
 
 def setUpModule():
@@ -241,11 +242,17 @@ def _fixture():
             '.git', '.tmp', '.remember', '__pycache__', '*.pyc'))
         yield target
 
+def _clone_fixture(target):
+    # The module-owned predecessor outlives its disposable checkouts.
+    mode = '--no-hardlinks' if ROOT == CHECKOUT else '--shared'
+    subprocess.run(['git', 'clone', '--quiet', mode, str(ROOT), str(target)],
+                   env=owned_git_environment(), check=True)
+
+
 def _make_indexed(revision=None):
     temporary = tempfile.TemporaryDirectory(prefix='ya-index-')
     target = Path(temporary.name) / 'repository'
-    subprocess.run(['git', 'clone', '--quiet', '--no-hardlinks', str(ROOT),
-                    str(target)], env=owned_git_environment(), check=True)
+    _clone_fixture(target)
     # Ignore drvfs/ext4 mode drift; fixture identity is content-bound.
     _git(target, 'config', 'core.filemode', 'false')
     if revision is not None:
@@ -277,10 +284,7 @@ def _indexed(revision=None):
 def _provisional():
     with tempfile.TemporaryDirectory(prefix='ya-provisional-') as temporary:
         target = Path(temporary) / 'repository'
-        subprocess.run(
-            ['git', 'clone', '--quiet', '--no-hardlinks', str(ROOT), str(target)],
-            env=owned_git_environment(), check=True,
-        )
+        _clone_fixture(target)
         for locator in (
             'yiyuan_accord/control.py',
             'yiyuan_accord/evidence.py',
