@@ -389,7 +389,7 @@
       "maxProductCodeAndTestBytes": 5350000,
       "maxTrackedFiles": 243,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Role-specific evidence, graph attribution, bounded cross-turn recovery and their regressions bring the measured total to 5,081,949 bytes. Keep five percent headroom and the existing file and primary-instruction limits."
+      "rationale": "Role-specific evidence, graph attribution, bounded cross-turn recovery and their regressions bring the measured total to 5,082,236 bytes. Keep five percent headroom and the existing file and primary-instruction limits."
     }
   },
   "source": {

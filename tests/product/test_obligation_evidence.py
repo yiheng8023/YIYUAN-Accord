@@ -868,6 +868,11 @@ class ObligationEvidenceTests(unittest.TestCase):
             if parent or 'subjectEntries' in conditions:
                 for matrix in row.get('expected', {}).get('effect', {}).values():
                     if isinstance(matrix, dict): matrix.pop('cx-desktop', None)
+        a02 = next(rule for rule in policy['acceptanceRequirements'] if rule['id'] == 'A02')
+        a02['outcomeObligations'] = [
+            row for row in a02['outcomeObligations']
+            if row['id'] not in {'a02-discovery-cx-desktop', 'a02-necessary-use-cx-desktop'}
+        ]
         self.assertEqual(a.admission_contract_errors(contract), [])
         self.commit(contract)
         report = self.assess(contract, observer)
