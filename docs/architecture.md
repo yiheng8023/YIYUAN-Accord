@@ -97,6 +97,13 @@ entry capabilities, coexistence, independent upgrades and any state migration at
 their actual boundaries. The local Claude Code candidate exercises this design
 with independent packaging and shared guidance from the current Accord sources.
 
+For each selected entry, read the host's documented interface and verify the
+installed version, execution path, effective permissions and state ownership.
+Exercise the entry through normal use and observe the result and its post-state.
+Reuse core evidence when the implementation and relevant conditions match.
+Check the entry's own differences, such as the App Server turn boundary,
+IDE controls, or the phone-to-host communication in Remote.
+
 | Responsibility | Shared meaning and implementation | Host-owned implementation and isolation |
 |---|---|---|
 | Outcome contract | Goals, authority, evidence, pauses, unknown effects, handoff and completion semantics | Native identity, control and event translation with original provenance |

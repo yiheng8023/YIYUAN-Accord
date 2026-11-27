@@ -683,8 +683,6 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                     if event == 'fork':
                         self.assertIn('Accord fork entry:', context)
                 entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
-                base = json.loads(invoke('startup').stdout)['hookSpecificOutput']['additionalContext']
-                self.assertGreater(len(base.encode()), 12000, 'exercise the former failure boundary')
                 # Control the input size independently of the evolving production wording.
                 # Both link representations must be exercised at their exact boundaries.
                 header = entry.read_bytes().replace(b'\r\n', b'\n').split(b'\n---\n', 1)[0]
@@ -731,6 +729,10 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         package /= 'x' * max(1, 496 - len(str(package).encode()))
         shutil.copytree(RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex', package)
         entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
+        # Keep the relative-link path covered even when live guidance is shorter.
+        fixture = entry.read_bytes().rstrip()
+        if len(fixture) < 8300:
+            entry.write_bytes(fixture + b'\n' + b'x' * (8299 - len(fixture)))
         foundation = (entry.parent / 'references/meta-guidance.md').read_bytes()
         body = entry.read_text(encoding='utf-8').split('\n---\n', 1)[1].strip()
         helper = package / 'runtime/task-checkpoint.cjs'
@@ -889,12 +891,12 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             str(RUNTIME)], capture_output=True, text=True, cwd=self.work, timeout=10)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),'16000')
-        # Valid large bridge bytes must fail at the whole entry bound, rather
-        # than returning a head/tail excerpt of the protected original.
+        # Oversized Skill bytes fail before the entry emits partial guidance.
         package = self.root / 'large-entry'
         shutil.copytree(RUNTIME.parents[1]/'plugins/yiyuan-accord-codex',package)
         entry = package/'skills/deliver-demand-driven-outcome/SKILL.md'
-        entry.write_bytes(entry.read_bytes()+b'\n'+b'x'*4200)
+        source = entry.read_bytes()
+        entry.write_bytes(source + b'\n' + b'x' * (10000 - len(source)))
         run = subprocess.run([self.node,'-e',
             'process.stdout.write(require(process.argv[1]).entryGuidance())',
             str(package/'runtime/task-checkpoint.cjs')],capture_output=True,cwd=self.work,timeout=10)
