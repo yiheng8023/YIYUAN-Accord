@@ -514,6 +514,7 @@ def _entry_selection(policy, entries, mode_catalog=None):
     pending_modes = {key: sorted(mode for mode, value in values.items() if value["status"] == "pending")
                      for key, values in modes.items()}
     return {"final": final and not pending and not any(pending_modes.values()),
+            "workLocalDeferred": modes.get("chatgpt-desktop", {}).get("work-local", {}).get("status") == "deferred",
             "scopeIds": (set(_ENTRY_PARENT_SCOPES) | ({_ENTRY_COVERAGE_SCOPE} if coverage_cases else set())
                          | {row["scope"] for row in selected_cases}),
             "caseIds": {row["id"] for row in [*cases, *coverage_cases, *selected_cases]}, "selected": selected,
@@ -1232,7 +1233,20 @@ def _normative_differences(original, current, pointer=""):
     return [] if old == new else [{"pointer": pointer, "oldSha256": old, "newSha256": new}]
 
 
-def _contemporary_review(section, original_contract, original, contract, case, differences, refs, require, *, derived=False):
+def _deferred_work_local_condition(original, case, selection):
+    if (case["scope"] != "v33-system-integration" or not selection
+            or not (selection["final"] and selection["workLocalDeferred"])):
+        return None
+    pointer = "/selectedModes/chatgpt-desktop"
+    old = original["conditions"].get("selectedModes", {}).get("chatgpt-desktop")
+    new = case["conditions"].get("selectedModes", {}).get("chatgpt-desktop")
+    if (old in (["work-local", "remote"], ["remote", "work-local"]) and new == ["remote"]
+            and [row["pointer"] for row in _normative_differences(original, case)] == ["/conditions" + pointer]):
+        return f"{pointer}/{old.index('work-local')}"
+    return None
+
+
+def _contemporary_review(section, original_contract, original, contract, differences, refs, require, *, derived=False):
     """Exact old effects under an explicit current source/impact judgment.
 
     Structural checks do not authenticate observations or meaning. Each complete
@@ -1244,7 +1258,7 @@ def _contemporary_review(section, original_contract, original, contract, case, d
     require(isinstance(authority, dict) and isinstance(cycle, dict))
     release = authority.get("conditionalRelease")
     require(isinstance(release, dict))
-    require(_json(original) == _json(case) and original_contract["schema"] == contract["schema"]
+    require(original_contract["schema"] == contract["schema"]
             == "yiyuan-accord-development/v5" and original_contract["productId"] == contract["productId"]
             == "yiyuan-accord" and _outcome_mapping_required(contract)
             and release.get("target") == cycle.get("targetVersion")
@@ -1305,7 +1319,7 @@ def _condition_leaves(value, pointer=""):
 
 
 def _current_impact(root, material, record, original_contract, original, contract, case,
-                    subject, snapshots, packages, budget, now, candidate_time, *, parent=False):
+                    subject, snapshots, packages, budget, now, candidate_time, *, parent=False, entry_selection=None):
     """Validate consistency; authenticated completeness/semantics remain caller duties.
 
     Source hashes are observer attestations, not files opened or authenticated by
@@ -1339,8 +1353,10 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 and v["claims"] == [claim] for c, v in ((original_contract, original), (contract, case))))
     else:
         require(_impact_eligible(original_contract, original) and _impact_eligible(contract, case))
-    if contemporary:
-        require(_json(original) == _json(case))
+    deferred_condition = None
+    if contemporary and _json(original) != _json(case):
+        deferred_condition = _deferred_work_local_condition(original, case, entry_selection) if parent else None
+        require(deferred_condition is not None)
     comparison = ("contemporary-original-contribution" if contemporary else
                   _impact_comparison(original_contract, original, contract, case))
     require(comparison is not None)
@@ -1410,7 +1426,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
         expected = _impact_differences(root, revision, subject["revision"], packages,
                                        case["oracleFiles"], budget, complete=True)
         complete_contribution = _contemporary_review(material["contemporary"], original_contract,
-            original, contract, case, expected, refs, require, derived=derived)
+            original, contract, expected, refs, require, derived=derived)
         shared = material["contemporary"]["sourceDelta"]
         require(sources[shared["source"]]["sha256"] == shared["sha256"])
     else:
@@ -1447,7 +1463,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 and _text(row["basis"]) and refs(row["sources"], "current-observation"))
         seen.add(pointer)
     if parent:
-        _parent_bindings(material, record, case, refs, require)
+        _parent_bindings(material, record, case, refs, require, deferred_condition=deferred_condition)
     digest = _hash({key: value for key, value in material.items() if key != "reviewBundle"})
     review_policy = contract["acceptance"]["admission"]["reviewPolicy"]
     require(set(review_policy["requiredAxes"]) == {"product", "specification", "implementation", "standards"}
@@ -1546,7 +1562,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
 
 
 
-def _parent_bindings(material, record, case, refs, require):
+def _parent_bindings(material, record, case, refs, require, *, deferred_condition=None):
     """Complete-case only. Source meaning and actual causality need source review."""
     modes = case["conditions"].get("selectedModes")
     if modes is None:
@@ -1615,9 +1631,15 @@ def _parent_bindings(material, record, case, refs, require):
     # Conditions stay complete even when a historical actor has ended. Current
     # dependency declarations cannot erase a missing original duty.
     for row in material["conditionBindings"]:
-        require(row["role"] in by_id and refs(row["originalSources"], "original-final-outcome")
-                and _json(row["currentValue"]) == _json(row["originalValue"]))
-        binding_responsibility(row, by_id[row["role"]], row["sources"])
+        require(row["role"] in by_id and refs(row["originalSources"], "original-final-outcome"))
+        role = by_id[row["role"]]
+        if row["pointer"] == deferred_condition:
+            require(row["currentValue"] is None and row["responsibility"] == "actual-current-reassessment"
+                    and role["responsibility"] != "historical-execution"
+                    and (role["entry"], role["mode"]) == (case["entry"], None))
+        else:
+            require(_json(row["currentValue"]) == _json(row["originalValue"]))
+        binding_responsibility(row, role, row["sources"])
     edges = material["relationships"]
     kinds = {"authority", "single-writer", "action", "feedback", "adoption", "poststate"}
     joined = case["scope"] == "v33-system-integration"
@@ -1850,7 +1872,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     if (policy["schema"] != CURRENT_SCHEMA
                             and _fresh(record["observedAt"], case["maxAgeSeconds"], now) is None):
                         unmet.append("observation-expired")
-                    if _json(record["conditions"]) != _json(case["conditions"]):
+                    conditions = (original if key in parent_materials else case)["conditions"]
+                    if _json(record["conditions"]) != _json(conditions):
                         unmet.append("execution-conditions-mismatch")
                     if any(_json(facts[k]["value"]) != _json(v) for k, v in case["expected"].items()):
                         unmet.append("consequence-mismatch")
@@ -1864,7 +1887,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                 root, materials[key], record, prior[revision], original, contract, case,
                                 subject, (original_snapshot, current_snapshot),
                                 (original_package, current_package), package_budget, now, candidate_time,
-                                parent=key in parent_materials)
+                                parent=key in parent_materials, entry_selection=entry_selection)
                             destination[key]["reconciledReasons"] = reuse_issues
                         admitted.add(key)
                 except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, StopIteration) as error:

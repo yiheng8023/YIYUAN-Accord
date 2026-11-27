@@ -77,7 +77,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             rows.append(row)
         return rows
 
-    def contemporary_fixture(self, parent=None, *, function_case=None):
+    def contemporary_fixture(self, parent=None, *, function_case=None, current_policy=None):
         helper = self.fixture
         saved = helper.contract
         original = copy.deepcopy(saved)
@@ -110,6 +110,8 @@ class ContemporaryContributionTests(unittest.TestCase):
         manifest.write_bytes(json.dumps(value).encode())
         outside = helper.root / 'scripts/contemporary-outside-oracle.py'
         outside.write_bytes(b'# New candidate source outside the original declared closure.\n')
+        if current_policy is not None:
+            current['acceptance']['admission'] = copy.deepcopy(current_policy)
         policy = current['acceptance']['admission']
         requirement = next(row for row in policy['acceptanceRequirements'] if row['id'] == 'A01')
         if parent is None and function_case is None:
@@ -133,6 +135,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 result[group][case['id']]['contemporary'] = copy.deepcopy(material['contemporary'])
                 return result
             material = result[group][case['id']]
+            material['current']['definitionSha256'] = request['cases'][case['id']]['definitionSha256']
             if function_case is not None:
                 material['original']['qualification']['claim'] = case['claims'][0]
             material['schema'] = material['schema'].replace('/v1', '/v2')
@@ -782,6 +785,37 @@ class ContemporaryContributionTests(unittest.TestCase):
                 with self.subTest(kind=kind):
                     report = self.fixture.assess(current, self.mutate(observe, incomplete, parent=True))
                     self.assertEqual(report['acceptedCases'], [])
+
+    @fixtures.with_fixture_history
+    def test_parent_can_reassess_original_composition_after_work_local_deferral(self):
+        case_id = 'v33-system-integration-live-development-01'
+        old = json.loads(self.git('show', '63959eea:product/development.json'))
+        new = json.loads(self.git('show', '79807cbc:product/development.json'))
+        saved = self.fixture.contract
+        self.fixture.contract = old
+        try:
+            contract, case, record, _, observe = self.contemporary_fixture(
+                case_id, current_policy=new['acceptance']['admission'])
+        finally:
+            self.fixture.contract = saved
+
+        def defer(material, value=None, *, historical=False):
+            material['roles'] = [role for role in material['roles']
+                                 if (role['entry'], role['mode']) != ('chatgpt-desktop', 'work-local')]
+            observer = next(role for role in material['roles'] if role['entry'] == case['entry'] and role['mode'] is None)
+            if historical:
+                observer.update(responsibility='historical-execution', currentActor=None, currentSources=[])
+            row = next(row for row in material['conditionBindings'] if row['pointer'] == '/selectedModes/chatgpt-desktop/0')
+            row.update(role=observer['id'], currentValue=value, responsibility='actual-current-reassessment')
+
+        result = self.fixture.assess(contract, self.mutate(observe, defer, parent=True))
+        self.assertEqual(result['acceptedCases'], [case_id], result['caseRejections'])
+        self.assertEqual(result['currentParentApplicability'][case_id]['original']['recordSha256'], digest(record))
+        self.assertFalse(result['acceptanceRequirements']['A08']['complete'])
+        for invalid in ({'value': 'remote'}, {'historical': True}):
+            bad = self.mutate(observe, lambda material: defer(material, **invalid), parent=True)
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.fixture.assess(contract, bad)['acceptedCases'], [])
 
     @fixtures.with_fixture_history
     def test_current_review_cannot_change_the_original_case_or_grant_authority(self):
