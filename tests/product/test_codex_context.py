@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, output_contract, rollout_event,
+    NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, host_input_provenance, output_contract, rollout_event,
     rollout_item, rollout_record, source_part, task_started,
 )
 
@@ -1077,6 +1077,147 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
 
 
 class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
+    def test_adopted_rollout_media_read_preserves_the_unbound_checkpoint(self):
+        self.native_context(v2=True)
+        prior, meta = self.rollout_path(), self.turn_metadata
+        session, old_turn, old_model = meta['session_id'], meta['turn_id'], meta['model']
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+
+        def append(path, start, rows):
+            for index, row in enumerate(rows, start):
+                self.append_rollout(path, {**row, 'ordinal': index, 'timestamp': stamp})
+
+        original = self.read_rollout(prior)
+        next(row['payload'] for row in original if row['type'] == 'turn_context').update(
+            collaboration_mode={'mode': 'default', 'settings': {'model': old_model}})
+        self.write_rollout(prior, [])
+        append(prior, 0, original)
+        initial = self.native_input_preview()
+        contract = output_contract('Preserve the bound files', 'Review inherited media',
+                                   unresolved=['The previous effect stays unknown'])
+        self.assert_bound_and_paused(initial['epoch'], contract, reason='User pause held')
+        checkpoint = self.read_checkpoint()
+        turn, model = 'parent-photo', 'composer-model'
+
+        def message(turn, role, kinds, texts, origins):
+            return rollout_item('message', role=role, id=role + '-' + kinds[0],
+                content=[{'type': 'input_text', 'text': text} for text in texts],
+                internal_chat_message_metadata_passthrough={'turn_id': turn, 'create_time': 1.0,
+                    'content_item_kinds': kinds, 'content_item_metadata': origins})
+
+        def instructions(kinds, origins, sequence):
+            row = message(turn, 'developer', kinds, ['Fixture host instruction'] * len(kinds), origins)
+            row['metadata'] = {'client_authored': False, 'history_sequence': sequence,
+                               'sampled_through_sequence': 1, 'model_search_state': 'unused'}
+            return row
+
+        def settings(effort):
+            return {'model': model, 'cwd': str(self.work), 'reasoning_effort': effort, 'approval_policy': 'never',
+                    'approvals_reviewer': 'user', 'permission_profile': {'id': 'fixture'},
+                    'collaboration_mode': {'mode': 'default', 'settings': {'model': model, 'reasoning_effort': effort}}}
+
+        first = instructions(['model.instructions'], [host_input_provenance()], 2)
+        first['metadata']['mcp_attribution'] = {'status': 'complete',
+            'sources': [{'first_turn_id': old_turn, 'server_name': 'fixture', 'tool_name': 'read'}]}
+        bundled = instructions(['host_skills.instructions', 'permissions.approved_command_prefix_saved',
+            'collaboration_mode.instructions'], [{'provenance': {'type': 'skills'}},
+                host_input_provenance(), host_input_provenance()], 3)
+        delta = rollout_record('world_state', {'full': False, 'state': {
+            'cloud_skills': {'allocation': {'totalBudget': {'tokens': 700}, 'cloudLimit': 400}},
+            'collaboration_mode': {'model': model}, 'model': {'model': model, 'instructions': 'a' * 40},
+            'host_skills': {'entries': {}, 'roots': {}, 'usage': {'tokens': 1}},
+            'environments': {'subagents': 'native directory note'},
+            'permissions': {'approved_command_prefixes': [['fixture-read']]}}})
+        current = settings('max')
+        context = {k: v for k, v in current.items() if k != 'reasoning_effort'}
+        context.update(turn_id=turn, root_turn_id=turn, effort='max')
+        start = task_started(turn, turn, 'composer')
+        start['payload'].update(started_at=2, collaboration_mode_kind='default')
+        photo = self.png_fixture(red=24)
+        parent_rows = [
+            rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1),
+            rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings('xhigh')),
+            rollout_event('thread_settings_applied', thread_id=session, thread_settings=current),
+            start, first, bundled, delta, rollout_record('turn_context', context),
+            rollout_record('response_item', self.wrapped_png(photo, 'Review the picture', 'inherited-photo')),
+            rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=3)]
+        append(prior, len(original), parent_rows)
+        meta.update(turn_id=turn, model=model)
+        self.submit_native_prompt('Review the picture', prior, meta)
+        cut, ordinal = prior.stat().st_size, len(original) + len(parent_rows)
+        child = prior.with_name(prior.name.replace('00-00-00', '00-00-01').replace(
+            'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef'))
+        base = deepcopy(original[0])
+        base['payload']['history_base'] = {'thread_id': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+                                          'end_ordinal_exclusive': ordinal, 'end_byte_offset': cut}
+        chosen, latest = 'new-file-turn', 'Look up the inherited picture'
+        meta['turn_id'] = chosen
+        append(child, ordinal, [base, rollout_record('turn_context', {**context, 'turn_id': chosen, 'root_turn_id': chosen})])
+        notice = self.submit_native_prompt(latest, child, meta)['hookSpecificOutput']['additionalContext']
+        append(child, ordinal + 2, [
+            message(chosen, 'user', ['user.text'], [latest], [{'provenance': {'type': 'user'}}]),
+            rollout_event('item_completed', thread_id=session, turn_id=chosen, started_at_ms=4, completed_at_ms=5,
+                item={'type': 'UserMessage', 'id': 'human', 'content': [{'type': 'text', 'text': latest, 'text_elements': []}]}),
+            message(chosen, 'developer', ['hooks.additional_context'], [notice], [hook_input_provenance()])])
+        stored = self.state_snapshot()
+        call = self.direct_state_caller(timeout=20)
+        reply = call('inspect_task_state', includeNativeInputs=True)
+        self.assertFalse(reply['isError'], reply)
+        snapshot = reply['structuredContent']['checkpoint']['snapshot']
+        self.assertFalse(snapshot['currentInputReconciled'])
+        evidence = snapshot['nativeInputEvidence']
+        self.assert_unknown(evidence, 'native-input-evidence-changed')
+        self.assertIn('adoptedAncestor', evidence, evidence)
+        inherited = evidence['adoptedAncestor']
+        self.assertEqual(inherited['pendingCount'], 0)
+        control, = inherited['permissionControls']
+        self.assertEqual(control['permissionDirectoryDisposition'], 'host-approved-prefix-directory-requires-review')
+        review = inherited['mediaReview']
+        record, = review['enrichments']
+        page = call('read_task_input', expectedReceiptEpoch=snapshot['epoch'], sourcePart=source_part(review, record, 2))
+        self.assertFalse(page['isError'], page)
+        self.assertEqual(page['structuredContent']['input']['coverage'], 'adopted-parent-source-part')
+        image, = [block for block in page['content'] if block['type'] == 'image']
+        self.assertEqual(base64.b64decode(image['data']), photo)
+        self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, review['cursor'])['isError'])
+        self.assertEqual(self.state_snapshot(), stored)
+        self.assertEqual(self.read_checkpoint(), checkpoint)
+        parent_bytes = prior.read_bytes()
+        inconsistent = deepcopy(parent_rows)
+        inconsistent[2]['payload']['thread_settings']['collaboration_mode']['settings']['reasoning_effort'] = 'low'
+        prior.write_bytes(parent_bytes[:checkpoint['nativeInputOriginProof']['cursor']['endOffset']])
+        append(prior, len(original), inconsistent)
+        held = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+        self.assertNotIn('adoptedAncestor', held)
+        self.assertEqual(held['adoptedAncestorUnavailableReason'], 'native-input-control-unrecognized')
+        prior.write_bytes(parent_bytes)
+
+        source = reply['structuredContent']['source']
+        request = {'op': 'status', 'session_id': session, 'cwd': str(self.work), 'nativeTurnId': chosen,
+            'epoch': snapshot['epoch'], 'expectedRevision': 2, 'checkpointSha256': snapshot['checkpointSource']['sha256'],
+            'currentHost': {**{k: source[k] for k in ('threadId', 'turnId', 'model', 'hostVersion')}, 'sourceRef': 'fixture'}}
+        counts = dict.fromkeys(('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens',
+                              'reasoning_output_tokens', 'total_tokens'), 0)
+        usage = {'timestamp': stamp, 'ordinal': ordinal, 'type': 'token_usage_record', 'payload': {
+            'thread_id': session, 'session_id': session, 'turn_id': old_turn, 'root_turn_id': old_turn,
+            'response_id': 'fixture-response', 'usage': counts, 'turn_token_usage': counts, 'thread_token_usage': counts}}
+        race = """
+const fs = require('node:fs'), runtime = require(process.argv[1]);
+const args = JSON.parse(fs.readFileSync(0, 'utf8'));
+let calls = 0;
+const check = () => {
+  if (++calls === 2) fs.appendFileSync(args.parent, JSON.stringify(args.usage) + '\\n');
+};
+runtime.recoverLongInput(args.request, check).then(evidence =>
+  process.stdout.write(JSON.stringify({adopted: Boolean(evidence.adoptedAncestor)})), error =>
+  process.stdout.write(JSON.stringify({reason: error.message})));
+"""
+        result = self.run_node_json(['-e', race, str(ROOT / 'runtime/task-checkpoint.cjs')],
+                                    {'parent': str(prior), 'usage': usage, 'request': request}, env=self.env)
+        self.assertEqual(self.json_output(result), {'reason': 'native-input-evidence-changed'})
+        self.assertGreater(prior.stat().st_size, cut)
+        self.assertEqual(self.state_snapshot(), stored)
+
     def test_bind_after_native_rollout_rotation(self):
         self.check_native_rollout_rotation(abandoned=False)
 

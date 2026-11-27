@@ -433,7 +433,8 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
     return projectNativeInspection(value, currentHost, recovered);
   };
   if (recover && currentHost && (wantsInput || wantsGraph) && snapshot?.nativeContextSourceAvailable &&
-      snapshot.checkpointSource && snapshot.nativeInputEvidence?.reason === 'native-input-recovery-range-exceeded') {
+      snapshot.checkpointSource && (snapshot.nativeInputEvidence?.reason === 'native-input-recovery-range-exceeded' ||
+        snapshot.nativeInputEvidence?.adoptedAncestorCheckRequired === true)) {
     // Explicit root-only readback can reuse the existing bounded recovery scan.
     return recover({...statusRequest,
       nativeTurnId: source.turnId, epoch: snapshot.epoch, expectedRevision: snapshot.revision,
@@ -457,7 +458,9 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
       return project(true);
     }, error => {
       const reason = nativeInputDiagnostic(error)?.readerReason ?? inspectionReason(error);
-      if (reason !== snapshot.nativeInputEvidence.reason) {
+      if (snapshot.nativeInputEvidence.adoptedAncestorCheckRequired === true) {
+        snapshot.nativeInputEvidence = {...snapshot.nativeInputEvidence, adoptedAncestorUnavailableReason: reason};
+      } else if (reason !== snapshot.nativeInputEvidence.reason) {
         snapshot.nativeInputEvidence = {state: 'unknown', reason, sourceReleaseAllowed: false};
       }
       return project();
@@ -581,7 +584,8 @@ function readTaskInput(params, recover = null) {
   }
   try { return success(operate(request)); }
   catch (error) {
-    if (recover && request.sourcePart && error.message === 'native-input-recovery-range-exceeded') {
+    if (recover && request.sourcePart && ['native-input-recovery-range-exceeded',
+      'native-adopted-source-part-check-required'].includes(error.message)) {
       return recover({...request, nativeTurnId: source.turnId}).then(success, error => rejected(inspectionReason(error)));
     }
     return rejected(inspectionReason(error));

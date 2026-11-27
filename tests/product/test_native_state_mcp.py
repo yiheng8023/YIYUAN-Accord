@@ -38,6 +38,10 @@ def hook_input_provenance():
     return {'provenance': {'type': 'harness', 'hook': True}}
 
 
+def host_input_provenance():
+    return {'provenance': {'type': 'harness', 'hook': False}}
+
+
 def task_started(turn_id, root_turn_id, trigger, *, parent=None):
     return rollout_event(
         'task_started', turn_id=turn_id, root_turn_id=root_turn_id,
@@ -7617,7 +7621,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
 
                 def instruction(kind):
                     metadata = {'turn_id': new_turn, 'create_time': 1.0, 'content_item_kinds': [kind],
-                                'content_item_metadata': [{'provenance': {'type': 'harness', 'hook': False}}]}
+                                'content_item_metadata': [host_input_provenance()]}
                     row = rollout_item('message', role='developer', id='composer-' + kind,
                         content=[{'type': 'input_text', 'text': 'Host instruction fixture'}],
                         internal_chat_message_metadata_passthrough=metadata)

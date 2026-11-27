@@ -12,9 +12,11 @@ const {TextDecoder} = require('node:util');
 // A long-lived MCP may outlive its old package directory during native update.
 // Loading code here performs no transcript read; missing optional code is still
 // reported only when a context operation actually needs it.
-let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeRolloutRotation, nativeContextLoadError, toolRecoveryNotice;
+let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeRolloutRotation, nativeRolloutAncestor,
+  nativeContextLoadError, toolRecoveryNotice;
 try { ({observeNativeTranscript: nativeContextReader, associateNativeTurn: nativeTurnAssociation,
   inspectNativeInputs: nativeInputReader, inspectNativeRolloutRotation: nativeRolloutRotation,
+  readNativeRolloutAncestor: nativeRolloutAncestor,
   toolRecoveryNotice} = require('./codex-context.cjs')); }
 catch (error) { nativeContextLoadError = error; }
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -725,8 +727,11 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     // A read-only witness from the new file cannot extend the old cursor.
     const recent = readRecent && sameExecution &&
       nativeInputReader?.(source, {host: request.currentHost, recentReceipt, recentOnly: true}).recentCapturedInput;
-    return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: [],
-      ...(recent ? {recentCapturedInput: recent} : {})};
+    const savedSourceId = state?.nativeInputOriginProof?.cursor?.sourceId;
+    const readAncestor = request.op === 'read-native-input' && readPart &&
+      readPart.evidenceCursor?.sourceId === savedSourceId && savedSourceId;
+    return {state: 'unknown', reason: readAncestor ? 'native-adopted-source-part-check-required' : 'native-input-evidence-changed',
+      pendingInputs: [], ...(recent ? {recentCapturedInput: recent, ...(savedSourceId ? {adoptedAncestorCheckRequired: true} : {})} : {})};
   }
   if (!nativeInputReader) return {state: 'unknown', reason: 'native-input-reader-unavailable', pendingInputs: []};
   const start = entries?.findIndex(item => item.epoch === basis.anchorEpoch);
@@ -1319,6 +1324,47 @@ function mediaReviewPage(records, cursor, start = 0) {
     next: next < records.length ? {evidenceCursor: cursor, recordIndex: next} : null};
 }
 
+function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash}, check) {
+  const proof = historicalOriginProof(input, request, state), source = input.nativeContextSource;
+  const entries = retainedInputs(input), last = entries?.at(-1);
+  const from = proof ? entries?.findIndex(item => item.epoch === proof.inputBasis.anchorEpoch) : -1;
+  if (!nativeRolloutAncestor || !(from >= 0) || !source || source.sessionId !== request.session_id ||
+      source.turnId !== input.turnId || !samePath(source.cwd, request.cwd) ||
+      sameTranscript(source.transcriptPath, proof.inputBasis.source.transcriptPath) ||
+      input.inputSource !== 'native-input-event' || last?.source !== 'native-input-event' ||
+      last.epoch !== input.epoch || last.turnId !== input.turnId || last.promptSha256 !== input.promptSha256) {
+    fail('native-input-evidence-changed');
+  }
+  const selected = request.sourcePart, page = request.reviewPage;
+  return nativeRolloutAncestor(proof.inputBasis.source, source,
+    {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
+      retainedCursor: proof.cursor, expectedCursor: selected?.evidenceCursor ?? page?.evidenceCursor,
+      readPart: selected, coverage: reviewedRecords(input), recover: check},
+    {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
+      inputIndex: entries.length - 1}}, (evidence, verify, recentCapturedInput) =>
+    recoveryBasis(where, basis => {
+      check();
+      if (basis.stateHash !== stateHash || basis.inputHash !== inputHash || canonical(basis.input) !== canonical(input)) {
+        fail('recovery-source-changed');
+      }
+      verify();
+      const media = evidence.enrichments.filter(item => item.captured && item.supported && item.parts.some(part => part.type === 'image'));
+      if (selected) {
+        if (!media.includes(evidence.selectedPart?.record)) fail('native-source-record-unavailable');
+        return {...projectSourcePart(request, input, evidence), coverage: 'adopted-parent-source-part'};
+      }
+      if (page) return {receiptEpoch: input.epoch, coverage: 'adopted-parent-media-locators',
+        mediaReview: mediaReviewPage(media, evidence.cursor, page.recordIndex)};
+      const controls = evidence.controls.filter(item => item.permissionDirectoryDisposition ||
+        item.controlDisposition === 'host-approved-prefix-directory-requires-review');
+      return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: [], recentCapturedInput,
+        adoptedAncestor: {sourceRef: evidence.sourceRef, cursor: evidence.cursor, recordCount: evidence.records.length,
+          pendingCount: evidence.pendingInputs.length, permissionControlCount: controls.length,
+          permissionControls: controls.slice(0, 4), mediaReview: media.length ? mediaReviewPage(media, evidence.cursor) : null},
+        sourceReleaseAllowed: false};
+    }));
+}
+
 async function recoverLongInput(request, check, publishing, watchExecutionSource = false) {
   const where = location(request.session_id, request.cwd);
   const paging = request.op === 'review-long-media-page';
@@ -1333,8 +1379,14 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
     fail('native-input-recovery-basis-required');
   }
-  if (inspecting && (request.checkpointSha256 !== stateHash || !inputBasis(input) ||
-      (!watchExecutionSource && inputBasis(input).source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
+  const basis = checkpointOriginProof(input, request, prior)?.inputBasis ?? inputBasis(input),
+    currentSource = input.nativeContextSource;
+  if (inspecting && (request.checkpointSha256 !== stateHash || !basis ||
+      (!watchExecutionSource && basis.source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
+  if (!watchExecutionSource && (inspecting || reading && (request.sourcePart || request.reviewPage)) && basis && currentSource &&
+      !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath)) {
+    return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check);
+  }
   // Reverify an existing contract. Only a separately reviewed disposition may
   // replace a result, remove an unknown effect, or lift a pause.
   if (request.op === 'bind') requireRetainedContract(request, prior, 'long-recovery-disposition-required');

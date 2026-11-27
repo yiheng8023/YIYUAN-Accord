@@ -535,37 +535,59 @@ function approvedPrefixDirectoryDelta(line) {
 
 // A composer can declare its next model in a partial world record before the
 // new turn context. Keep this distinct from directories and global metadata.
-function composerModelDelta(line) {
+const COMPOSER_PERMISSION_NOTES = ['host_skills.instructions', 'permissions.approved_command_prefix_saved',
+  'collaboration_mode.instructions'];
+
+function composerModelDelta(line, includesPermissionDirectory = false) {
   const p = line?.payload, state = p?.state, model = state?.model;
   const allocation = state?.cloud_skills?.allocation;
-  return line?.type === 'world_state' && producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
+  const sections = ['cloud_skills', 'collaboration_mode', 'model'];
+  if (includesPermissionDirectory) sections.push('environments', 'host_skills', 'permissions');
+  if (!(line?.type === 'world_state' && producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
     producerKeys(p, ['full', 'state']) && p.full === false &&
-    producerKeys(state, ['cloud_skills', 'collaboration_mode', 'model']) &&
+    producerKeys(state, sections) &&
     producerKeys(state.cloud_skills, ['allocation']) &&
     producerKeys(allocation, ['totalBudget', 'cloudLimit']) &&
     producerKeys(allocation.totalBudget, ['tokens']) &&
     integer(allocation.totalBudget.tokens) && integer(allocation.cloudLimit) &&
     producerKeys(model, ['model', 'instructions']) && boundedText(model.model, 200) &&
     typeof model.instructions === 'string' && /^[a-f0-9]{40}$/u.test(model.instructions) &&
-    producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model
-    ? model.model : null;
+    producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model)) return null;
+  if (includesPermissionDirectory) {
+    const {environments, host_skills, permissions} = state;
+    const projection = state => ({...line, payload: {full: false, state}});
+    if (!producerKeys(environments, ['subagents']) || typeof environments.subagents !== 'string' ||
+        !directoryDelta(projection({environments, host_skills})) ||
+        !approvedPrefixDirectoryDelta(projection({permissions}))) return null;
+  }
+  return model.model;
 }
 
-function composerModelInstruction(line, turnId, kind) {
+function composerModelInstruction(line, turnId, kinds) {
   const value = line?.payload, metadata = value?.internal_chat_message_metadata_passthrough, source = line?.metadata;
+  const attributed = source?.mcp_attribution;
+  const origins = metadata?.content_item_metadata;
   return line.type === 'response_item' &&
     producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload', 'metadata']) &&
-    producerKeys(source, ['client_authored', 'history_sequence', 'sampled_through_sequence', 'model_search_state']) &&
+    producerKeys(source, ['client_authored', 'history_sequence', 'sampled_through_sequence', 'model_search_state'],
+      kinds[0] === 'model.instructions' ? ['mcp_attribution'] : []) &&
+    (!Object.hasOwn(source, 'mcp_attribution') || producerKeys(attributed, ['status', 'sources']) &&
+      attributed.status === 'complete' && Array.isArray(attributed.sources) && attributed.sources.every(item =>
+        producerKeys(item, ['server_name', 'tool_name', 'first_turn_id'], ['plugin_id']) &&
+        [item.server_name, item.tool_name, item.first_turn_id].every(value => boundedText(value, 200)) &&
+        (item.plugin_id == null || boundedText(item.plugin_id, 200)))) &&
     source.client_authored === false && integer(source.history_sequence) && integer(source.sampled_through_sequence) &&
     source.model_search_state === 'unused' &&
     producerKeys(value, ['type', 'id', 'role', 'content', 'internal_chat_message_metadata_passthrough']) &&
     value.type === 'message' && value.role === 'developer' && boundedText(value.id, 200) &&
     producerKeys(metadata, ['turn_id', 'create_time', 'content_item_kinds', 'content_item_metadata']) &&
     metadata.turn_id === turnId && Number.isFinite(metadata.create_time) && metadata.create_time > 0 &&
-    canonical(metadata.content_item_kinds) === canonical([kind]) &&
-    isNonHookHostAttribution(metadata.content_item_metadata) &&
-    Array.isArray(value.content) && value.content.length === 1 && producerKeys(value.content[0], ['type', 'text']) &&
-    value.content[0].type === 'input_text' && typeof value.content[0].text === 'string';
+    canonical(metadata.content_item_kinds) === canonical(kinds) &&
+    Array.isArray(origins) && origins.length === kinds.length && origins.every((origin, index) =>
+      kinds[index] === 'host_skills.instructions' ? canonical(origin) === canonical({provenance: {type: 'skills'}})
+        : isNonHookHostAttribution([origin])) &&
+    Array.isArray(value.content) && value.content.length === kinds.length && value.content.every(item =>
+      producerKeys(item, ['type', 'text']) && item.type === 'input_text' && typeof item.text === 'string');
 }
 
 function ordinaryRootStart(payload, binding, prior, trigger) {
@@ -580,6 +602,17 @@ function ordinaryRootStart(payload, binding, prior, trigger) {
     attribution.turn_id === payload.turn_id && attribution.root_turn_id === payload.root_turn_id &&
     attribution.turn_trigger === trigger && attribution.parent_turn_id === null &&
     attribution.initiating_agent_path === null;
+}
+
+function composerSettingsIdentity({reasoning_effort, collaboration_mode, ...settings}) {
+  if (!collaboration_mode?.settings) return {...settings, collaboration_mode};
+  const {reasoning_effort: nested, ...modeSettings} = collaboration_mode.settings;
+  return {...settings, collaboration_mode: {...collaboration_mode, settings: modeSettings}};
+}
+
+function consistentComposerEffort(settings) {
+  const effort = settings.reasoning_effort, nested = settings.collaboration_mode?.settings?.reasoning_effort;
+  return effort === undefined && nested === undefined || boundedText(effort, 100) && effort === nested;
 }
 
 function composerModelBoundary(prior, line, event, binding, turn, model, mode, sameModel = false) {
@@ -597,8 +630,10 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
   if (!prior.turnId && event === 'thread_settings_applied') {
     const settings = p.thread_settings;
     return producerKeys(p, ['type', 'thread_id', 'thread_settings']) && p.thread_id === binding.sessionId &&
-      boundedText(settings?.model, 200) && text(settings.cwd) && samePath(settings.cwd, binding.cwd)
-      ? {...next, candidateModel: settings.model} : null;
+      boundedText(settings?.model, 200) && text(settings.cwd) && samePath(settings.cwd, binding.cwd) &&
+      (!prior.settings || consistentComposerEffort(prior.settings) && consistentComposerEffort(settings) &&
+        canonical(composerSettingsIdentity(settings)) === canonical(composerSettingsIdentity(prior.settings)))
+      ? {...next, candidateModel: settings.model, settings, repeatedSettings: Boolean(prior.settings)} : null;
   }
   if (!prior.turnId && event === 'task_started') {
     return prior.candidateModel &&
@@ -608,9 +643,12 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
   if (!prior.turnId) return null;
   if (prior.instructions < 2) {
     const kind = ['model.instructions', 'collaboration_mode.instructions'][prior.instructions];
-    return composerModelInstruction(line, prior.turnId, kind) ? {...next, instructions: prior.instructions + 1} : null;
+    const includesPermissionDirectory = prior.instructions === 1 &&
+      composerModelInstruction(line, prior.turnId, COMPOSER_PERMISSION_NOTES);
+    return includesPermissionDirectory || composerModelInstruction(line, prior.turnId, [kind])
+      ? {...next, instructions: prior.instructions + 1, includesPermissionDirectory} : null;
   }
-  const changed = composerModelDelta(line);
+  const changed = composerModelDelta(line, prior.includesPermissionDirectory);
   return changed === prior.candidateModel ? {...next, changed} : null;
 }
 
@@ -623,7 +661,13 @@ function composerModelContext(boundary, line, binding) {
         'multi_agent_version', 'realtime_active', 'effort', 'summary', 'sandbox_policy', 'thread_id', 'session_id']) &&
     executionIdsMatch(p, binding.sessionId, boundary.turnId, boundary.turnId) &&
     text(p.cwd) && samePath(p.cwd, binding.cwd) && p.model === boundary.changed &&
-    p.collaboration_mode?.mode === boundary.mode && p.collaboration_mode.settings?.model === boundary.changed;
+    p.collaboration_mode?.mode === boundary.mode && p.collaboration_mode.settings?.model === boundary.changed &&
+    (!boundary.repeatedSettings && !boundary.includesPermissionDirectory ||
+      consistentComposerEffort(boundary.settings) &&
+      ['approval_policy', 'approvals_reviewer', 'permission_profile'].every(key => Object.hasOwn(boundary.settings, key) &&
+        canonical(p[key]) === canonical(boundary.settings[key])) &&
+      p.effort === boundary.settings.reasoning_effort &&
+      p.collaboration_mode.settings.reasoning_effort === boundary.settings.reasoning_effort);
 }
 
 function sameCheckpointSettings(previous, current) {
@@ -1413,10 +1457,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       new Set(resumes.map(item => item.turnId)).size !== resumes.length) return empty('native-input-evidence-changed');
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
-  const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding;
+  const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding, ancestor = scan.adoptedAncestor;
+  let ancestorOrdinal = null;
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = null;
   let previousContext = null, permissionsChanged = false;
-  const sameTurnFrom = extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
+  const sameTurnFrom = ancestor ? null : extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
   let turnMode = null, composerBoundary = null, lastComposerClosure = null;
@@ -1430,6 +1475,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
+    if (ancestor) {
+      if (!integer(line.ordinal) || ancestorOrdinal !== null && line.ordinal !== ancestorOrdinal + 1) {
+        return empty('native-input-evidence-changed');
+      }
+      ancestorOrdinal = line.ordinal;
+    }
     const user = line.type === 'response_item' && payload?.role === 'user';
     const origin = matchOrigin?.(row, line);
     // A later turn can include a previously reconciled human record.
@@ -1538,6 +1589,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         controls.push({turnId: composerBoundary.turnId, sourceRef: `${sourceRef}#byte=${row.offset}`,
           recordOffset: row.offset, recordSha256: digest, type: 'world_state', section: 'composer-model-transition',
           fromModel: composerBoundary.fromModel, toModel: composerBoundary.changed,
+          ...(composerBoundary.includesPermissionDirectory ? {permissionDirectoryDisposition: APPROVED_PREFIX_REVIEW} : {}),
           controlDisposition: 'host-control-not-human-or-permission'});
         continue;
       }
@@ -1659,14 +1711,17 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         const prior = reviewed.get(row.offset);
         if (prior && (prior.recordSha256 !== digest || prior.sourceRef !== record.sourceRef ||
             canonical(prior.parts) !== canonical(content.parts))) return empty('native-input-evidence-changed');
-        if (!record.supported || content.parts.length > 1 && !prior) enrichments.push(record);
+        // The saved proof is checked again below before any adopted result is
+        // returned. Covered prefix bytes therefore need no second media review.
+        if (!record.supported || content.parts.length > 1 && !prior &&
+            !(ancestor && row.offset < scan.retainedCursor.endOffset)) enrichments.push(record);
         reviewed.delete(row.offset);
       } else {
         pendingInputs.push({...record,
           ...(record.supported ? {prompt: content.prompt, promptSha256: promptHash} : {})});
       }
       // Long recovery can enrich already captured, supported media. Other gaps stay closed.
-      if (stream && (pendingInputs.length || !record.supported ||
+      if (stream && !ancestor && (pendingInputs.length || !record.supported ||
           enrichments.at(-1) === record && !record.parts.some(part => part.type === 'image'))) {
         return {state: 'observed', latestInputReconciled: !pendingInputs.length, latestNativeInputsComplete: false};
       }
@@ -1721,7 +1776,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       (turn !== scan.resumeControl.turnId || model !== scan.resumeControl.model)) {
     return empty('native-input-control-needs-reconciliation');
   }
-  if (extension && !prefixTurnMatched || inputIndex !== hooks.length || matchedSources.size !== sourced.length) return empty('native-captured-input-prefix-incomplete');
+  if (ancestor && ancestorOrdinal !== ancestor.endOrdinalExclusive - 1) return empty('native-input-evidence-changed');
+  if (extension && !prefixTurnMatched || !ancestor && (inputIndex !== hooks.length || matchedSources.size !== sourced.length)) {
+    return empty('native-captured-input-prefix-incomplete');
+  }
   if (scan.host && (scan.host.threadId !== binding.sessionId || scan.host.turnId !== turn || scan.host.model !== model)) {
     return empty('native-input-current-host-conflict');
   }
@@ -1760,8 +1818,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       cursor: cursorAt(nextOffset, signals.filter(([offset]) => offset >= nextOffset))}} : {}),
     ...(resumes.length ? {recoveredControl: {resumes, cursor}, recoveredInterruptOffsets} : {}),
     ...(selectedPart ? {selectedPart} : {}),
-    capturedPrefixMatched: true, latestInputReconciled: pendingInputs.length === 0,
-    latestNativeInputsComplete: complete,
+    capturedPrefixMatched: !ancestor, latestInputReconciled: !ancestor && pendingInputs.length === 0,
+    latestNativeInputsComplete: !ancestor && complete,
     currentTurnId: turn, currentModel: model, originModel, sourceRef, sourceReleaseAllowed: false,
     contentCoverage: !supported ? 'unsupported-native-content' : records.some(record => record.parts.some(part => part.type === 'image'))
       ? 'structured-text-png-records' : 'text-records'};
@@ -1816,14 +1874,17 @@ async function verifyLongInput(source, publish) {
     }
     const evidence = step.value;
     if (evidence.state !== 'observed') throw new Error(evidence.reason);
-    if (!evidence.latestInputReconciled) throw new Error('native-input-reconciliation-required');
-    if (!evidence.latestNativeInputsComplete && !evidence.enrichments?.length) throw new Error('native-input-content-coverage-unknown');
+    if (!scan.adoptedAncestor && !evidence.latestInputReconciled) throw new Error('native-input-reconciliation-required');
+    if (!scan.adoptedAncestor && !evidence.latestNativeInputsComplete && !evidence.enrichments?.length) {
+      throw new Error('native-input-content-coverage-unknown');
+    }
     // The host can finish recording its own token usage while the first pass
     // is in flight. Admit one bounded extension on the same descriptor only.
     // All byte/control evidence predating it remains bound to the first pass.
     const refreshUsage = () => {
       const current = descriptorIdentity();
       if (canonical(current) === canonical(checkedIdentity)) return false;
+      if (scan.adoptedAncestor) throw new Error('native-input-evidence-changed');
       const end = Number(current.size), growth = end - size;
       if (checkedIdentity !== identity || !['dev', 'ino', 'mode'].every(key => current[key] === identity[key]) ||
           !Number.isSafeInteger(end) || growth <= 0 || growth > TAIL_BYTES || end - tailOffset > MAX_LONG_BYTES ||
@@ -1864,7 +1925,7 @@ async function verifyLongInput(source, publish) {
     return await publish(evidence, () => {
       scan.recover();
       if (!stable()) throw new Error('native-input-evidence-changed');
-      const first = completeLines(readSlice(fd, 0, HEAD_BYTES), 0, false)[0];
+      const first = completeLines(readSlice(fd, 0, Math.min(size, HEAD_BYTES)), 0, false)[0];
       digest.update(readSlice(fd, offset, reviewedEnd - offset));
       if (!first || crypto.createHash('sha256').update(first.bytes).digest('hex') !== headHash ||
           digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
@@ -1874,6 +1935,37 @@ async function verifyLongInput(source, publish) {
 
 function inspectNativeInputs(binding, scan) {
   return observeNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan: scan});
+}
+
+// Locate old input components in a host-adopted ancestor. The result describes
+// old source bytes only and carries no current-input or continuation verdict.
+function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
+  const read = (binding, inputScan, snapshot) =>
+    readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
+  const next = {}, nextWitness = read(current, {...nextScan, recentOnly: true}, next).recentCapturedInput;
+  if (!nextWitness) throw new Error('native-input-evidence-changed');
+  const head = parseRow(completeLines(next.head, 0, false)[0]), base = head.payload.history_base;
+  const parent = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
+  if (!parent || head.payload.history_mode !== 'paginated' || base?.thread_id !== (parent[5] || parent[4]) ||
+      !integer(base.end_ordinal_exclusive) || head.ordinal !== base.end_ordinal_exclusive ||
+      !integer(base.end_byte_offset) || base.end_byte_offset < scan.retainedCursor.endOffset) {
+    throw new Error('native-input-evidence-changed');
+  }
+  const old = {};
+  const proof = read(previous, {...scan, rolloutEnd: base.end_byte_offset,
+    adoptedAncestor: {endOrdinalExclusive: base.end_ordinal_exclusive}}, old);
+  if (!proof.verify) throw new Error(proof.reason);
+  const oldHead = parseRow(completeLines(old.head, 0, false)[0]);
+  if (oldHead?.payload?.history_mode !== 'paginated' ||
+      old.identity.dev === next.identity.dev && old.identity.ino === next.identity.ino) throw new Error('native-input-evidence-changed');
+  return proof.verify((evidence, verifyPrefix) => publish(evidence, () => {
+    verifyPrefix();
+    if (!next.sourceUnchanged()) {
+      const after = {}, witness = read(current, {...nextScan, recentOnly: true}, after).recentCapturedInput;
+      if (!witness || canonical(witness) !== canonical(nextWitness) || !after.head.equals(next.head) ||
+          ['dev', 'ino', 'mode'].some(key => next.identity[key] !== after.identity[key])) throw new Error('native-input-evidence-changed');
+    }
+  }, nextWitness));
 }
 
 // Link the checked predecessor to a new physical source without carrying its cursor.
@@ -2295,10 +2387,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const requiredScan = inputScan || options.retryInputScan;
     const retained = requiredScan?.retainedCursor;
     if (inputScan?.rolloutEnd !== undefined) {
-      if (!snapshot || !retained || physicalSize - retained.anchorOffset > MAX_RETAINED_BYTES) {
+      const ancestor = inputScan.adoptedAncestor;
+      const verifiedLength = (ancestor ? size : physicalSize) - (retained?.anchorOffset ?? 0);
+      if (!snapshot || !retained || verifiedLength > (ancestor ? MAX_LONG_BYTES : MAX_RETAINED_BYTES)) {
         return empty('native-input-recovery-range-exceeded');
       }
-      snapshot.discarded = readSlice(fd, size, physicalSize - size, TAIL_BYTES);
+      if (!ancestor) snapshot.discarded = readSlice(fd, size, physicalSize - size, TAIL_BYTES);
     }
     if (snapshot?.maximumBytes !== undefined) {
       const retryBytes = Math.min(size, HEAD_BYTES) + (retained ? size - retained.anchorOffset : Math.min(size, MAX_TAIL_BYTES));
@@ -2337,7 +2431,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const exceedsRetainedRange = retained && size - retained.anchorOffset > MAX_RETAINED_BYTES;
     if (exceedsRetainedRange) {
       const execution = inputScan?.recoveryExecution ?? binding;
-      longRecovery = inputScan?.recover && size - retained.anchorOffset <= MAX_LONG_BYTES &&
+      longRecovery = inputScan?.adoptedAncestor || inputScan?.recover && size - retained.anchorOffset <= MAX_LONG_BYTES &&
         inputScan.expectedTurnId === execution.turnId &&
         currentHost(execution, {currentHost: inputScan.host}).host;
     }
@@ -2347,7 +2441,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       }
       receiptMarker = recentReceiptMarker(binding, inputScan.recentReceipt);
     }
-    if (longRecovery) {
+    if (longRecovery || inputScan?.adoptedAncestor) {
       tailOffset = retained.anchorOffset;
       tail = Buffer.alloc(0);
     } else if (receiptMarker) {
@@ -2446,8 +2540,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
   }
 
-  if (longRecovery) {
-    return {verify: publish => verifyLongInput({size: Number(before.size), tailOffset, binding, scan: inputScan,
+  if (longRecovery || inputScan?.adoptedAncestor) {
+    return {verify: publish => verifyLongInput({size: inputScan.rolloutEnd ?? Number(before.size), tailOffset, binding, scan: inputScan,
       identity, headHash: crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'), sourceRef: rolloutRef,
       transcriptPath, sourceUnchanged: expected => sourceUnchanged(expected) && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};
   }
@@ -2713,4 +2807,5 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   });
 }
 
-module.exports = {observeNativeTranscript, associateNativeTurn, inspectNativeInputs, inspectNativeRolloutRotation, toolRecoveryNotice};
+module.exports = {observeNativeTranscript, associateNativeTurn, inspectNativeInputs, inspectNativeRolloutRotation,
+  readNativeRolloutAncestor, toolRecoveryNotice};
