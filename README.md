@@ -20,7 +20,7 @@ YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to 
 
 Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
 
-Version 3.3.20 adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+The 3.3.20 development work adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
 ## Where can I use Accord?
 
@@ -82,7 +82,7 @@ flowchart TD
     Q -. Decision received .-> A
 ```
 
-Tell the assistant what you want to achieve. It considers enabled Skills alongside the host's tools and chooses what fits the task. Install third-party Skills and their managers as needed.
+Tell the assistant what you want to achieve. It can combine the host's tools, enabled Skills, integrations and reliable sources when that serves the task. Install third-party Skills and their managers as needed.
 
 You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the assistant can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the assistant checks which requirements and results still apply. [Find and use Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
@@ -94,19 +94,16 @@ You can delegate the choice of an enabled Skill, including one that usually need
 - **An interruption means explaining everything again.** Preserve goals, progress and unfinished work for recovery through supported host workflows.
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 
-On Codex CLI 0.170, each configuration delivered a usable troubleshooting card in one run without human intervention.
+## Ordinary-use evaluation
 
-**Time to deliver**
+In one Codex CLI 0.170 comparison, each configuration delivered a usable troubleshooting card without human intervention. The Accord card grouped installation, enablement, trust and loading checks. This run took 10.7 seconds longer and used 8,149 more tokens with Accord enabled.
 
-- Host only · `█████████▏` 33.1 s
-- Accord 3.3.17 · `████████████` 43.8 s
+| Configuration | Delivery time | Cumulative tokens, including cached input |
+| --- | ---: | ---: |
+| Host only | 33.1 s | 174,296 |
+| Accord 3.3.17 | 43.8 s | 182,445 |
 
-**Cumulative tokens, including cached input**
-
-- Host only · `███████████▌` 174,296
-- Accord 3.3.17 · `████████████` 182,445
-
-The Accord card grouped the installation, enablement, trust and loading checks. In this trial it took 10.7 seconds longer and used 8,149 more tokens. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+The evaluation keeps the two outputs and the conditions of this run together. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 ## Before you use it
 

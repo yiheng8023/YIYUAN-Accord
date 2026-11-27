@@ -163,6 +163,11 @@ trusted origin before validation. The history readers fail with an unmet-source
 prerequisite rather than substituting current helpers. The product-suite CI
 matrix uses `fetch-depth: 0`.
 
+During edits, run the cases that exercise the changed behavior. For release
+checks, use a clean checkout of the exact candidate. Keep temporary run
+outputs outside that checkout, and retain the originals still needed to
+verify outcomes. The hosted matrix checks the complete candidate.
+
 The installation check resolves the last published tag to the commit in
 `delivery.publicInstallationSource`. A checkout made with `--no-tags` needs that
 tag from its trusted origin. Development examples use the published tag. An
