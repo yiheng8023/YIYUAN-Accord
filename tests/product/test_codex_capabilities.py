@@ -546,6 +546,13 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 ('---\npolicy:\n  note: |\n    allow_implicit_invocation: false\n  allow_implicit_invocation: true\n...\n', True),
                 ('policy: {allow_implicit_invocation: true}\n', True),
                 ('policy: {allow_implicit_invocation: false} # explicit\n', False),
+                ('policy: {allow_implicit_invocation: False}\n', False),
+                ('policy: {allow_implicit_invocation: TRUE}\n', True),
+                ('policy:\n  allow_implicit_invocation: FALSE # explicit\n', False),
+                ('policy:\n  allow_implicit_invocation: True\n', True),
+                ('policy: {allow_implicit_invocation: FaLse}\n', 'unknown'),
+                ('policy: {allow_implicit_invocation:False}\n', 'unknown'),
+                ("policy:\n  allow_implicit_invocation: 'false'\n", 'unknown'),
                 ('policy:\n  allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', 'unknown')):
             with self.subTest(yaml=yaml):
                 self.policy.write_text(yaml, encoding='utf-8')

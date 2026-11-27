@@ -591,6 +591,11 @@ function sourceInvocationRestriction(skill) {
   }
   return restriction;
 }
+function nativePolicyBoolean(token) {
+  if (['true', 'True', 'TRUE'].includes(token)) return true;
+  if (['false', 'False', 'FALSE'].includes(token)) return false;
+  return 'unknown';
+}
 function implicitMatching(yaml) {
   if (yaml == null) return 'unspecified';
   const lines = yaml.split(/\r?\n/).filter(line => !/^\s*(?:#.*)?$/.test(line));
@@ -609,12 +614,12 @@ function implicitMatching(yaml) {
       inPolicy = (root[1] || root[2] || root[3]) === 'policy';
       if (inPolicy) {
         const raw = (root[4] || '').trim();
-        const inline = /^\{\s*(?:allow_implicit_invocation:\s*(true|false)\s*)?\}(?:\s+#.*)?$/.exec(raw);
+        const inline = /^\{\s*(?:allow_implicit_invocation:[ \t]+([A-Za-z]+)\s*)?\}(?:\s+#.*)?$/.exec(raw);
         if (seenPolicy || !inline && !/^(?:#.*)?$/.test(raw)) return 'unknown';
         seenPolicy = true;
         if (inline) {
           childIndent = -1;
-          if (inline[1]) value = inline[1] === 'true';
+          if (inline[1]) value = nativePolicyBoolean(inline[1]);
         }
       }
     } else if (inPolicy) {
@@ -624,9 +629,9 @@ function implicitMatching(yaml) {
       const child = mappingField.exec(field);
       if (!child) return 'unknown';
       if ((child[1] || child[2] || child[3]) !== 'allow_implicit_invocation') continue;
-      const flag = /^(true|false)(?:[ \t]+#.*)?$/.exec((child[4] || '').trim());
+      const flag = /^([A-Za-z]+)(?:[ \t]+#.*)?$/.exec((child[4] || '').trim());
       if (value !== 'unspecified' || !flag) return 'unknown';
-      value = flag[1] === 'true';
+      value = nativePolicyBoolean(flag[1]);
     }
   }
   return value;
