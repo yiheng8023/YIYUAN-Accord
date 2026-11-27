@@ -34,6 +34,10 @@ def rollout_item(item_type, /, **fields):
     return rollout_record('response_item', {'type': item_type, **fields})
 
 
+def hook_input_provenance():
+    return {'provenance': {'type': 'harness', 'hook': True}}
+
+
 def task_started(turn_id, root_turn_id, trigger, *, parent=None):
     return rollout_event(
         'task_started', turn_id=turn_id, root_turn_id=root_turn_id,
@@ -4288,7 +4292,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             return rollout_item('message', id=role + '-item', role=role,
                 content=[{'type': 'input_text', 'text': content}], internal_chat_message_metadata_passthrough={
                     'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [attribution]})
-        hook_metadata = {'provenance': {'type': 'harness', 'hook': True}}
+        hook_metadata = hook_input_provenance()
         rows = [message('user', text, 'user.text', {'provenance': {'type': 'user'}}),
             rollout_event('item_completed', thread_id=meta['session_id'],
                 turn_id=meta['turn_id'], started_at_ms=10, completed_at_ms=10,

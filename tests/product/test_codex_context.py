@@ -2,6 +2,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+from copy import deepcopy
 import shutil
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, append_assistant_padding, output_contract, rollout_event,
+    NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, output_contract, rollout_event,
     rollout_item, rollout_record, source_part, task_started,
 )
 
@@ -1076,6 +1077,176 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
 
 
 class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
+    def test_bind_after_native_rollout_rotation(self):
+        self.check_native_rollout_rotation(abandoned=False)
+
+    def test_bind_after_abandoned_native_rollout_tail(self):
+        self.check_native_rollout_rotation(abandoned=True)
+
+    def check_native_rollout_rotation(self, *, abandoned):
+        self.native_context(v2=True)
+        meta, old = self.turn_metadata, self.rollout_path()
+        session, old_turn = meta['session_id'], meta['turn_id']
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        def rows_at(rows, ordinal=0):
+            return [{'timestamp': stamp, 'ordinal': ordinal + offset,
+                     **{k: row[k] for k in ('type', 'payload')}} for offset, row in enumerate(rows)]
+        def permission_snapshot():
+            return rollout_record('world_state', {'full': True, 'state': {'permissions': {
+                'instructions': 'fixture permissions', 'approved_command_prefixes': []}}})
+        old_rows = self.read_rollout(old)
+        settings = {'model': meta['model'], 'cwd': str(self.work), 'approval_policy': 'on-request',
+                    'approvals_reviewer': 'user', 'permission_profile': {'id': 'custom'},
+                    'sandbox_policy': {'type': 'workspace-write'},
+                    'collaboration_mode': {'mode': 'default', 'settings': {'model': meta['model']}}}
+        old_context = next(row for row in old_rows if row['type'] == 'turn_context')
+        old_context['payload'].update(settings, root_turn_id=old_turn)
+        applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+        old_rows.extend([applied, permission_snapshot()])
+        old_rows.extend(rollout_item('function_call', namespace='mcp__accord_state', name=name, call_id=ident,
+            internal_chat_message_metadata_passthrough={'turn_id': old_turn})
+            for name, ident in (('manage_task_state', 'call-bind'), ('inspect_task_state', 'call-read')))
+        self.write_rollout(old, rows_at(old_rows))
+        contract = output_contract('Continue the approved work', 'Keep the output contract',
+                                   unresolved=['Verify the earlier effect'])
+        initial = self.native_input_preview()
+        self.assert_bound_and_paused(initial['epoch'], contract, reason='Preserve the original pause')
+        proof = self.read_checkpoint()['nativeInputOriginProof']
+        close = rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=10)
+        complete_bind = rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=10,
+            completed_at_ms=10, item={'type': 'McpToolCall', 'id': 'call-bind', 'server': 'accord-state',
+                'tool': 'manage_task_state', 'status': 'completed'})
+        for row in rows_at([complete_bind, close], len(old_rows)):
+            self.append_rollout(old, row)
+        cut, ordinal = old.stat().st_size, len(old_rows) + 2
+
+        child = old.with_name(old.name.replace('00-00-00', '00-00-01').replace(
+            'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef'))
+        base = deepcopy(old_rows[0])
+        base['payload']['history_base'] = {'thread_id': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+                                           'end_ordinal_exclusive': ordinal, 'end_byte_offset': cut}
+        def message(role, value, kind, source):
+            return rollout_item('message', id=role + '-item', role=role,
+                content=[{'type': 'input_text', 'text': value}], internal_chat_message_metadata_passthrough={
+                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [source]})
+        user_source = {'provenance': {'type': 'user'}}
+        hook_source = hook_input_provenance()
+        def root_rows(turn, text, *, permissions=False):
+            meta['turn_id'] = turn
+            start = task_started(turn, turn, None)
+            start['payload'].update(started_at=11, collaboration_mode_kind='default')
+            return [start, *([permission_snapshot()] if permissions else []),
+                rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}),
+                message('user', text, 'user.text', user_source),
+                rollout_event('item_completed', thread_id=session, turn_id=turn, started_at_ms=12, completed_at_ms=13,
+                    item={'type': 'UserMessage', 'id': 'user-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]})]
+        turn, text = 'new-paginated-root', 'Read the pending deliverable.'
+        if abandoned:
+            interrupted_turn = 'interrupted-root'
+            interrupted = root_rows(interrupted_turn, text)
+            original_notice = self.submit_native_prompt(text, old, meta)['hookSpecificOutput']['additionalContext']
+            interrupted.extend([message('developer', original_notice, 'hooks.additional_context', hook_source),
+                                rollout_event('turn_aborted', turn_id=interrupted_turn, reason='interrupted')])
+            for row in rows_at(interrupted, ordinal):
+                self.append_rollout(old, row)
+        old_bytes = old.read_bytes()
+
+        successor = [base, applied, *root_rows(turn, text, permissions=True)]
+        self.write_rollout(child, rows_at(successor, ordinal))
+        notice = self.submit_native_prompt(text, child, meta)['hookSpecificOutput']['additionalContext']
+        successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+        self.write_rollout(child, rows_at(successor, ordinal))
+        before = self.state_snapshot()
+        current = self.native_input_preview()
+        evidence = current['nativeInputEvidence']
+        self.assertEqual((evidence['state'], evidence['reason']), ('observed', 'bound-native-rollout-rotation'), evidence)
+        self.assertEqual(evidence['rotationParent']['sourceId'], proof['cursor']['sourceId'])
+        self.assertNotEqual(evidence['cursor']['sourceId'], proof['cursor']['sourceId'])
+        self.assertFalse(current['currentInputReconciled'])
+
+        def bind(**options):
+            return self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **{**contract, **options})
+        self.assert_mcp_error(bind(unresolved=[], revisionReason='Drop the prior effect'), 'rollout-recovery-disposition-required')
+        self.assertEqual(old_bytes.count(b'"id": "call-bind"'), 1)
+        old.write_bytes(old_bytes.replace(b'"id": "call-bind"', b'"id": "call-read"'))
+        self.assertTrue(bind()['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        old.write_bytes(old_bytes)
+        for fault in ('wrong-parent', 'cut-tails', 'permission-change', 'settings-change', 'earlier-input'):
+            with self.subTest(fault=fault):
+                changed = deepcopy(successor)
+                if fault == 'wrong-parent': changed[0]['payload']['history_base']['thread_id'] = session
+                if fault == 'cut-tails': changed[0]['payload']['history_base']['end_byte_offset'] -= 1
+                if fault == 'permission-change': changed[3]['payload']['state']['permissions']['instructions'] = 'different'
+                if fault == 'settings-change': changed[1]['payload']['thread_settings']['approvals_reviewer'] = 'different'
+                if fault == 'earlier-input': changed.insert(2, message('user', 'Unreviewed', 'user.text', user_source))
+                self.write_rollout(child, rows_at(changed, ordinal))
+                denied = bind()
+                self.assert_mcp_error(denied, 'native-input-evidence-unavailable')
+                self.assertEqual(denied['value']['nativeInputDiagnostic']['readerReason'], 'native-input-evidence-changed')
+                self.assertEqual(self.state_snapshot(), before)
+        if abandoned:
+            old.write_bytes(old_bytes[:cut])
+            with_call = interrupted[:-1] + [rollout_item('function_call', call_id='unreconciled'), interrupted[-1]]
+            for row in rows_at(with_call, ordinal):
+                self.append_rollout(old, row)
+        else:
+            self.append_rollout(old, rows_at([close], ordinal)[0])
+            duplicate_close = deepcopy(successor)
+            duplicate_close[0]['payload']['history_base'].update(end_ordinal_exclusive=ordinal + 1,
+                                                                 end_byte_offset=old.stat().st_size)
+            self.write_rollout(child, rows_at(duplicate_close, ordinal + 1))
+        self.assertTrue(bind()['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        old.write_bytes(old_bytes)
+        if abandoned:
+            prior_text = 'Pause before using the deliverable.'
+            receipt = json.loads(before[self.receipt_path().name])
+            receipt['nativeInputs'][-2].update(prompt=prior_text, promptSha256=hashlib.sha256(prior_text.encode()).hexdigest())
+            self.receipt_path().write_text(json.dumps(receipt), encoding='utf-8')
+            differing = deepcopy(interrupted)
+            differing[2]['payload']['content'][0]['text'] = prior_text
+            differing[3]['payload']['item']['content'][0]['text'] = prior_text
+            old.write_bytes(old_bytes[:cut])
+            for row in rows_at(differing, ordinal):
+                self.append_rollout(old, row)
+            held = self.state_snapshot()
+            self.assertTrue(bind()['isError'])
+            self.assertEqual(self.state_snapshot(), held)
+            self.receipt_path().write_bytes(before[self.receipt_path().name])
+            old.write_bytes(old_bytes)
+        self.write_rollout(child, rows_at(successor, ordinal))
+        bound = bind()
+        self.assertFalse(bound['isError'], bound)
+        snapshot = self.native_input_preview()
+        self.assertTrue(snapshot['currentInputReconciled'])
+        self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
+        self.assertEqual((snapshot['revision'], snapshot['mode']), (3, 'paused'))
+        state = self.read_checkpoint()
+        self.assertEqual(state['unresolved'], contract['unresolved'])
+        self.assertEqual(state['reason'], 'Preserve the original pause')
+        self.assertEqual(state['nativeInputOriginProof']['inputBasis']['source']['transcriptPath'], str(child))
+        self.assertEqual(self.receipt_path().read_bytes(), before[self.receipt_path().name])
+        self.assertEqual(old.read_bytes(), old_bytes)
+        graph = self.inspect({**self.params, 'arguments': {'cwd': str(self.work), 'applicationGraph': True}})['value']['applicationGraph']
+        self.assertEqual((graph['state'], graph['subject']['revision']), ('observed', 3))
+        self.assertEqual(graph['nodes'][0]['properties']['state'], 'paused')
+        self.helper({'hook_event_name': 'Interrupt'}, session=session, hook='Interrupt')
+        self.helper({'hook_event_name': 'SessionStart', 'source': 'resume'}, session=session, hook='SessionStart')
+        resume = self.read_receipt()
+        self.assertEqual(resume['nativeInputBasis'], state['nativeInputOriginProof']['inputBasis'])
+        self.assertTrue(resume['needsResumeReconciliation'])
+        resume_turn = 'resumed-paginated-root'
+        resumed = [rollout_event('turn_aborted', turn_id=turn, reason='interrupted'),
+                   task_started(resume_turn, resume_turn, 'resume_interrupted_task'),
+                   rollout_record('turn_context', {**settings, 'turn_id': resume_turn, 'root_turn_id': resume_turn})]
+        for row in rows_at(resumed, ordinal + len(successor)):
+            self.append_rollout(child, row)
+        meta['turn_id'] = resume_turn
+        self.submit_native_prompt(text, child, meta, recovery_epoch=resume['epoch'])
+        self.assertEqual(self.read_receipt()['nativeInputBasis'], state['nativeInputOriginProof']['inputBasis'])
+        self.assertEqual(self.read_checkpoint(), state)
+
     def test_long_bind_uses_current_ordinary_turn_with_reviewed_attachment(self):
         self.check_long_ordinary_turn_with_reviewed_attachment()
 

@@ -12,9 +12,10 @@ const {TextDecoder} = require('node:util');
 // A long-lived MCP may outlive its old package directory during native update.
 // Loading code here performs no transcript read; missing optional code is still
 // reported only when a context operation actually needs it.
-let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeContextLoadError, toolRecoveryNotice;
+let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeRolloutRotation, nativeContextLoadError, toolRecoveryNotice;
 try { ({observeNativeTranscript: nativeContextReader, associateNativeTurn: nativeTurnAssociation,
-  inspectNativeInputs: nativeInputReader, toolRecoveryNotice} = require('./codex-context.cjs')); }
+  inspectNativeInputs: nativeInputReader, inspectNativeRolloutRotation: nativeRolloutRotation,
+  toolRecoveryNotice} = require('./codex-context.cjs')); }
 catch (error) { nativeContextLoadError = error; }
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const canonical = (value) => JSON.stringify(value, function (_, child) {
@@ -601,7 +602,8 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
     fail('invalid-native-input-origin-proof');
   }
   if (needsInput(input) || input?.interrupted || (!historical && (proof.epoch !== input?.epoch ||
-      proof.inputSha256 !== sha(canonical(input)) || canonical(basis) !== canonical(inputBasis(input))))) return null;
+      proof.inputSha256 !== sha(canonical(input)) ||
+      canonical(basis) !== canonical(inputBasis(input)) && canonical(basis) !== canonical(capturedInputBasis(input))))) return null;
   return proof;
 }
 function historicalOriginProof(input, request, state, nextSource = null) {
@@ -663,36 +665,65 @@ function checkpointExtension(input, request, state, basis, entries) {
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
   return {cursor: proof.cursor, prefixInputs, previousTurn};
 }
-function originProofForCommit(input, request, cursor, prior, cwd) {
+function originProofForCommit(input, request, cursor, prior, cwd, basis = null) {
   if (!cursor) {
     const proof = checkpointOriginProof(input, request, prior);
     return proof ? {nativeInputOriginProof: proof} : {};
   }
   const proof = {schema: 'yiyuan-accord-native-input-origin-proof/v1',
     epoch: input.epoch, sessionId: request.session_id, cwd,
-    inputBasis: inputBasis(input), inputSha256: sha(canonical(input)), cursor};
+    inputBasis: basis ?? checkpointOriginProof(input, request, prior)?.inputBasis ?? inputBasis(input),
+    inputSha256: sha(canonical(input)), cursor};
   checkpointOriginProof(input, request, {schema: 1, revision: (prior?.revision || 0) + 1,
     epoch: input.epoch, session: request.session_id, cwd, nativeInputOriginProof: proof});
   return {nativeInputOriginProof: proof};
 }
+function capturedForScan(entries) {
+  return entries.filter(item => item.source !== 'retained-native-replay')
+    .map(item => ({promptSha256: item.promptSha256, turnId: item.turnId,
+      recordSha256: item.nativeEvidence?.recordSha256, sourceRef: item.nativeEvidence?.sourceRef,
+      ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})}));
+}
+
 function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null,
     recover = null, {advance = false, bindAppendRetry = false} = {}) {
-  const basis = inputBasis(input);
+  const currentProof = checkpointOriginProof(input, request, state), basis = currentProof?.inputBasis ?? inputBasis(input);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
   const source = input.nativeContextSource;
   const sourceChanged = source && !sameTranscript(source.transcriptPath, basis.source.transcriptPath);
   const entries = retainedInputs(input), last = entries?.at(-1);
-  const recentReceipt = request.op === 'status' && request.nativeInputEvidence === true && request.currentHost &&
+  const readRecent = request.op === 'status' && request.nativeInputEvidence === true;
+  const recentReceipt = (readRecent || request.op === 'bind') && request.currentHost &&
     !needsInput(input) && !input.interrupted && input.inputSource === 'native-input-event' &&
     last?.source === 'native-input-event' && last.epoch === input.epoch && last.epoch !== basis.anchorEpoch &&
     state?.epoch !== input.epoch && last.turnId === input.turnId && last.promptSha256 === input.promptSha256
     ? {epoch: last.epoch, promptSha256: last.promptSha256, inputIndex: entries.length - 1,
       mtimeMs: request.receiptMtimeMs} : null;
   if (sourceChanged) {
+    const sameExecution = recentReceipt && source.turnId === input.turnId && source.sessionId === request.session_id &&
+      samePath(source.cwd, request.cwd);
+    const boundIndex = sameExecution && state && !input.nativeInputReconciliation && !input.nativeControlRecovery
+      ? entries.findLastIndex(item => item.epoch === state.epoch) : -1;
+    const abandoned = boundIndex >= 0 && boundIndex === entries.length - 3 ? entries.at(-2) : null;
+    const previousReceipt = boundIndex >= 0 && (boundIndex === entries.length - 2 ||
+      abandoned?.source === 'native-input-event' && !abandoned.nativeEvidence &&
+      abandoned.turnId !== input.turnId && abandoned.promptSha256 === last.promptSha256);
+    const prior = previousReceipt && historicalOriginProof(input, request, state);
+    const start = prior ? entries.findIndex(item => item.epoch === basis.anchorEpoch) : -1;
+    if (start >= 0 && start <= boundIndex && canonical(prior.inputBasis) === canonical(basis) && nativeRolloutRotation) {
+      const rotatedBasis = capturedInputBasis(input);
+      const joined = nativeRolloutRotation(basis.source, source,
+        {anchorHash: basis.promptSha256, captured: capturedForScan(entries.slice(start, boundIndex + 1)),
+          retainedCursor: prior.cursor, coverage: reviewedRecords(input),
+          discardedReceipt: abandoned ? {epoch: abandoned.epoch, turnId: abandoned.turnId,
+            promptSha256: abandoned.promptSha256, inputIndex: boundIndex + 1} : null},
+        {anchorHash: rotatedBasis.promptSha256, captured: capturedForScan([last]),
+          expectedCursor, host: request.currentHost, recentReceipt});
+      if (joined) return {...joined, rotatedBasis};
+    }
     // A read-only witness from the new file cannot extend the old cursor.
-    const recent = recentReceipt && source.turnId === input.turnId && source.sessionId === request.session_id &&
-      samePath(source.cwd, request.cwd) &&
+    const recent = readRecent && sameExecution &&
       nativeInputReader?.(source, {host: request.currentHost, recentReceipt, recentOnly: true}).recentCapturedInput;
     return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: [],
       ...(recent ? {recentCapturedInput: recent} : {})};
@@ -724,16 +755,13 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     entries.find(item => item.turnId === next.source.turnId)?.epoch === input.epoch &&
     sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) ? next : null;
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
-    captured: entries.slice(start).filter(item => item.source !== 'retained-native-replay')
-      .map(item => ({promptSha256: item.promptSha256, turnId: item.turnId,
-        recordSha256: item.nativeEvidence?.recordSha256, sourceRef: item.nativeEvidence?.sourceRef,
-        ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})})),
+    captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: extension?.cursor ?? retained ?? historical?.cursor, checkpointExtension: extension,
     checkpointCursor: checkpointCursor ?? (extension && retained),
     ...(execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recover,
-    recentReceipt: recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
+    recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
     coverage: reviewedRecords(input), readPart, nextBasis, bindAppendRetry});
 }
 function projectInputEvidence(evidence) {
@@ -760,7 +788,8 @@ function retryBinding(input, request) {
   return {...source, turnId, model};
 }
 function turnProofBasis(input, request, evidence, state = null) {
-  const execution = retryBinding(input, request), basis = inputBasis(input);
+  const execution = retryBinding(input, request),
+    basis = evidence.rotatedBasis ?? checkpointOriginProof(input, request, state)?.inputBasis ?? inputBasis(input);
   if (!execution || !basis || evidence.state !== 'observed') return null;
   const entries = retainedInputs(input), start = entries.findIndex(item => item.epoch === basis.anchorEpoch);
   if (start < 0) return null;
@@ -807,10 +836,13 @@ function requireNativeTurn(request, input, expectedCursor = null, stage = 'initi
   return evidence;
 }
 
-function currentEpoch(where, epoch, request = null, expectedInput = null, expectedCursor = null, state = null) {
+function currentEpoch(where, epoch, request = null, expectedInput = null, expectedCursor = null, state = null, rotationParent = null) {
   const input = readInput(where);
   if (input?.epoch !== epoch) fail('latest-user-input-not-reconciled');
-  requireNativeTurn(request, input, expectedCursor, 'commit-recheck', state);
+  const evidence = requireNativeTurn(request, input, expectedCursor, 'commit-recheck', state);
+  if (rotationParent && canonical(evidence?.rotationParent) !== canonical(rotationParent)) {
+    failNativeInput('commit-recheck', 'native-input-evidence-changed');
+  }
   // Failure watermarks deliberately publish outside the input lock. Re-read
   // after bounded transcript proof, immediately before state publication.
   if (expectedInput && canonical(input) !== canonical(expectedInput) ||
@@ -1223,6 +1255,13 @@ function prepareBinding(request, where, prior, currentInput) {
   return {state, observation};
 }
 
+function requireRetainedContract(request, prior, reason) {
+  if (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
+      canonical(request.outputs) !== canonical(prior.outputs) ||
+      canonical(request.inputs) !== canonical(prior.inputs.map(item => item.path)) ||
+      request.unresolved && savedUnresolved(prior).some(item => !request.unresolved.includes(item))) fail(reason);
+}
+
 function reconciledReceipt(raw, input, checked) {
   // Receipt append order is not source chronology: a gap before a later
   // Hook must not replace the latest real input summary.
@@ -1298,12 +1337,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       (!watchExecutionSource && inputBasis(input).source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
   // Reverify an existing contract. Only a separately reviewed disposition may
   // replace a result, remove an unknown effect, or lift a pause.
-  if (request.op === 'bind' && (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
-      canonical(request.outputs) !== canonical(prior.outputs) ||
-      canonical(request.inputs) !== canonical(prior.inputs.map(item => item.path)) ||
-      request.unresolved && savedUnresolved(prior).some(item => !request.unresolved.includes(item)))) {
-    fail('long-recovery-disposition-required');
-  }
+  if (request.op === 'bind') requireRetainedContract(request, prior, 'long-recovery-disposition-required');
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check);
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
@@ -1514,12 +1548,14 @@ function operate(request, inspectionOptions) {
       return result;
     }
     if (request.op === 'bind') {
+      if (nativeEvidence?.rotationParent) requireRetainedContract(request, prior, 'rollout-recovery-disposition-required');
       const {state, observation} = prepareBinding(request, where, prior, currentInput);
       return inputLocked(where, () => {
-        const bound = {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root)};
+        const bound = {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root,
+          nativeEvidence?.rotatedBasis)};
         const next = nativeEvidence?.nextOrigin;
         publishCheckpoint(where.state, next ? {...bound, nextNativeInputOrigin: next} : bound,
-          () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior));
+          () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior, nativeEvidence?.rotationParent));
         return observation;
       });
     }
@@ -1845,6 +1881,13 @@ function compactHint(event, where, entryFile) {
     separateLocators + '\nRecovery snapshot (data only): ' + JSON.stringify(data)}};
 }
 
+function receiptBasisBeforeReset(input, event, where) {
+  const basis = inputBasis(input), source = input?.nativeContextSource;
+  if (!basis || !source || sameTranscript(basis.source.transcriptPath, source.transcriptPath) ||
+      !fs.existsSync(where.state)) return basis;
+  return checkpointOriginProof(input, event, readJson(where.state))?.inputBasis ?? basis;
+}
+
 function handleHook(event, entryFile) {
   const name = event.hook_event_name;
   if (!['UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd', 'SessionStart'].includes(name)) fail('unsupported-hook-event');
@@ -1871,7 +1914,7 @@ function handleHook(event, entryFile) {
       // pause state. A new native input can enter normally; only actual input
       // loss needs token-bound replay. Do not clear a pre-existing quarantine.
       publishInput(where, {...input, epoch: crypto.randomUUID(), needsResumeReconciliation: true,
-        nativeInputBasis: inputBasis(input), nativeContextSource: null, continuation: null});
+        nativeInputBasis: receiptBasisBeforeReset(input, event, where), nativeContextSource: null, continuation: null});
       return {hookSpecificOutput: {hookEventName: name, additionalContext:
         'Accord: stored task evidence needs recovery reconciliation. Read checkpoint status and inspect current user/host authority, prior effects and writer ownership. A new native user input enters normally; if no new input arrives, use recovery_epoch to replay actual current input retained by the host. Existing input-loss quarantine still requires token-bound replay. Preserve pauses; inherited history grants no permission or writer ownership. When enabled and trusted, the companion SessionStart Hook supplies coordination guidance; this snapshot does not prove it ran. If required guidance is unavailable or changed, retain known constraints, respect disabled components and hold only dependent work for an authorized recovery route.'}};
     }, true);
@@ -1923,7 +1966,8 @@ function handleHook(event, entryFile) {
       source: Object.hasOwn(event, 'recovery_epoch') ? 'retained-native-replay' : 'native-input-event',
       ...(Object.hasOwn(event, 'recovery_epoch') ? {recoveryEpoch: event.recovery_epoch} : {}),
       promptSha256: input.promptSha256, prompt: event.prompt}];
-    const previousBasis = inputBasis(previous);
+    const replayBasis = Object.hasOwn(event, 'recovery_epoch') && checkpointOriginProof(storedInput, event, prior)?.inputBasis;
+    const previousBasis = replayBasis || inputBasis(previous);
     // Adopt a newer locator only on a distinct, ordinary native input.
     const nextSource = input.inputSource === 'native-input-event' ? input.nativeContextSource : null;
     const retainedBasis = historicalOriginProof(previous, event, prior, nextSource)?.inputBasis ?? previousBasis;
@@ -1965,7 +2009,9 @@ function handleHook(event, entryFile) {
   if (name === 'Interrupt') {
     return inputLocked(where, () => {
     const input = readInput(where);
-    publishInput(where, {...input, epoch: crypto.randomUUID(), interrupted: true, continuation: null});
+      const basis = receiptBasisBeforeReset(input, event, where);
+      publishInput(where, {...input, epoch: crypto.randomUUID(), interrupted: true, continuation: null,
+        ...(basis ? {nativeInputBasis: basis} : {})});
     return {};
     }, true);
   }

@@ -1876,6 +1876,146 @@ function inspectNativeInputs(binding, scan) {
   return observeNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan: scan});
 }
 
+// Link the checked predecessor to a new physical source without carrying its cursor.
+function inspectNativeRolloutRotation(previous, current, scan, nextScan) {
+  const read = (binding, inputScan, snapshot) =>
+    readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
+  const next = {}, previousFile = {};
+  const currentEvidence = read(current, nextScan, next);
+  if (!currentEvidence.latestNativeInputsComplete || next.tailOffset !== 0) return null;
+  if (scan.discardedReceipt && (currentEvidence.records.length !== 1 ||
+      currentEvidence.records[0].parts.length !== 1 || currentEvidence.records[0].parts[0].type !== 'text')) return null;
+  const currentRows = completeLines(next.tail, 0, false);
+  const [header, ...newLines] = currentRows.map(parseRow);
+  const base = header?.payload?.history_base;
+  const headerAt = rolloutUtcTime(header?.timestamp);
+  if (header?.type !== 'session_meta' || header.payload.history_mode !== 'paginated' ||
+      !headerAt || !integer(base?.end_byte_offset) || !integer(base?.end_ordinal_exclusive) ||
+      base.end_ordinal_exclusive !== header.ordinal) return null;
+  const previousEvidence = read(previous, {...scan, rolloutEnd: base.end_byte_offset}, previousFile);
+  if (!previousEvidence.latestNativeInputsComplete ||
+      previousEvidence.cursor.sourceId === currentEvidence.cursor.sourceId) return null;
+  const parentName = ROLLOUT_NAME.exec(path.basename(previousFile.transcriptPath));
+  const parentHeader = parseRow(completeLines(previousFile.head, 0, false)[0]);
+  if (!parentName || base.thread_id !== (parentName[5] || parentName[4]) ||
+      parentHeader?.payload?.history_mode !== 'paginated') return null;
+  const previousRows = completeLines(previousFile.tail, previousFile.tailOffset, false);
+  const oldLines = previousRows.map(parseRow), oldEnd = oldLines.at(-1);
+  const consecutive = (lines, first) => lines.every((line, index) => line?.ordinal === first + index);
+  if (!integer(oldLines[0]?.ordinal) || !consecutive(oldLines, oldLines[0].ordinal) ||
+      oldEnd.ordinal !== header.ordinal - 1 || !consecutive(newLines, header.ordinal + 1)) return null;
+  const event = (line, name) => line.type === 'event_msg' && line.payload?.type === name;
+  const beforeCursor = previousRows.findIndex(row => row.offset >= scan.retainedCursor.endOffset);
+  const boundary = beforeCursor < 0 ? oldLines.length : beforeCursor;
+  const checked = oldLines.slice(0, boundary);
+  const completion = oldLines.findLastIndex(line => event(line, 'task_complete'));
+  const priorTurn = previousEvidence.currentTurnId, priorModel = previousEvidence.currentModel;
+  const priorContextIndex = checked.findLastIndex(line => line.type === 'turn_context');
+  const priorContext = checked[priorContextIndex]?.payload;
+  const priorSettings = checked.findLast(line => event(line, 'thread_settings_applied'))?.payload.thread_settings;
+  const settingsWithDefaultTier = settings => ({service_tier: 'default', ...settings});
+  const sameSettings = (line, binding) => priorSettings &&
+    canonical(settingsWithDefaultTier(line.payload.thread_settings)) === canonical(settingsWithDefaultTier(priorSettings)) &&
+    nativeExecutionRecord(line, binding, binding.turnId, binding.turnId, binding.model);
+  const contexts = newLines.filter(line => line.type === 'turn_context');
+  const starts = newLines.filter(line => event(line, 'task_started'));
+  const edge = completion >= 0 && composerModelBoundary(null, oldLines[completion], 'task_complete',
+    previous, priorTurn, priorModel, priorContext?.collaboration_mode?.mode);
+  const [start] = starts, [context] = contexts;
+  if (!edge || priorContext.turn_id !== priorTurn || starts.length !== 1 || contexts.length !== 1 || current.model !== priorModel ||
+      start.payload.turn_id !== current.turnId || newLines.indexOf(start) >= newLines.indexOf(context) ||
+      !ordinaryRootStart(start.payload, current, edge, start.payload.turn_attribution?.turn_trigger === 'composer' ? 'composer' : null) ||
+      !sameCheckpointSettings(priorContext, context.payload) ||
+      !rolloutUtcTime(start.timestamp) || !rolloutUtcTime(context.timestamp) ||
+      headerAt < edge.at || rolloutUtcTime(start.timestamp) < headerAt ||
+      rolloutUtcTime(context.timestamp) < rolloutUtcTime(start.timestamp)) return null;
+  const priorBinding = {...previous, turnId: priorTurn, model: priorModel};
+  const checkedCalls = checked.slice(priorContextIndex + 1).filter(line => line.type === 'response_item' &&
+    ['function_call', 'custom_tool_call'].includes(line.payload?.type) && text(line.payload.call_id));
+  const calls = new Map(checkedCalls.map(line => [line.payload.call_id, line.payload]));
+  if (calls.size !== checkedCalls.length) return null;
+  const benignTail = oldLines.slice(boundary).every((line, index) => {
+    if (boundary + index === completion) return true;
+    if (event(line, 'thread_settings_applied')) return sameSettings(line, priorBinding);
+    const item = line.payload?.type;
+    const row = previousRows[boundary + index];
+    if (event(line, 'item_completed')) {
+      const completed = line.payload.item, call = calls.get(completed?.id);
+      return (['AgentMessage', 'Reasoning'].includes(completed?.type) ||
+          completed?.type === 'McpToolCall' && completed.status === 'completed' && completed.server === 'accord-state' &&
+          completed.tool === 'manage_task_state' && call?.type === 'function_call' &&
+          call.namespace === 'mcp__accord_state' && call.name === 'manage_task_state' &&
+          call.internal_chat_message_metadata_passthrough?.turn_id === priorTurn) && lateOriginOutput(row, priorBinding);
+    }
+    if (['function_call', 'custom_tool_call'].includes(item) ||
+        ['function_call_output', 'custom_tool_call_output'].includes(item) && !calls.has(line.payload.call_id)) return false;
+    return retryNonControlAppend(row, priorBinding);
+  });
+  const startup = newLines.slice(0, newLines.indexOf(context));
+  if (!benignTail || startup.some(line => line !== start &&
+      !(line.type === 'world_state' && line.payload?.full === true) &&
+      !(event(line, 'thread_settings_applied') && sameSettings(line, current)))) return null;
+  const withPermissions = lines => lines.filter(line =>
+    line.type === 'world_state' && Object.hasOwn(line.payload?.state ?? {}, 'permissions'));
+  const permissions = line => {
+    const value = line?.payload.state.permissions;
+    return line?.payload.full === true && typeof value?.instructions === 'string' &&
+      Array.isArray(value.approved_command_prefixes) ? sha(value) : null;
+  };
+  const oldPermissions = withPermissions(oldLines);
+  const knownPermissions = withPermissions(checked);
+  const baseline = permissions(knownPermissions.at(-1));
+  const newPermissions = withPermissions(newLines);
+  const readOnly = priorContext.approval_policy === 'never' && priorContext.sandbox_policy?.type === 'read-only';
+  if (!readOnly && (!baseline || !newPermissions.length) ||
+      [...oldPermissions.slice(knownPermissions.length), ...newPermissions]
+        .some(line => !baseline || permissions(line) !== baseline) ||
+      !recentCapturedInput(currentRows, current, nextScan, recentReceiptMarker(current, nextScan.recentReceipt),
+        currentEvidence.sourceRef) ||
+      !discardedRolloutTail(previousFile.discarded, base.end_byte_offset, header.ordinal, previous, scan.discardedReceipt,
+        edge, priorContext, previousEvidence.sourceRef) ||
+      !next.sourceUnchanged() || !previousFile.sourceUnchanged()) return null;
+  return {...currentEvidence, reason: 'bound-native-rollout-rotation', rotationParent: {...previousEvidence.cursor,
+    discardedSha256: crypto.createHash('sha256').update(previousFile.discarded).digest('hex')}};
+}
+
+function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, priorContext, sourceRef) {
+  if (!bytes.length) return !receipt;
+  if (!receipt || bytes.at(-1) !== 10) return false;
+  const rows = completeLines(bytes, offset, false), lines = rows.map(parseRow);
+  if (lines.length < 6 || !lines.every((line, i) => line?.ordinal === ordinal + i)) return false;
+  const times = lines.map(line => rolloutUtcTime(line.timestamp));
+  if (times.some((at, i) => !at || at < (i ? times[i - 1] : edge.at))) return false;
+  const [start, context] = lines, end = lines.at(-1);
+  const turn = receipt.turnId, binding = {...previous, turnId: turn, model: context.payload?.model};
+  const aborted = end.payload;
+  if (start.type !== 'event_msg' || start.payload?.type !== 'task_started' || start.payload.turn_id !== turn ||
+      !ordinaryRootStart(start.payload, binding, edge, start.payload.turn_attribution?.turn_trigger === 'composer' ? 'composer' : null) ||
+      context.type !== 'turn_context' || context.payload?.turn_id !== turn ||
+      !executionIdsMatch(context.payload, binding.sessionId, turn, turn) ||
+      !sameCheckpointSettings(priorContext, context.payload) ||
+      end.type !== 'event_msg' || aborted?.type !== 'turn_aborted' || aborted.reason !== 'interrupted' ||
+      aborted.turn_id !== turn || !executionIdsMatch(aborted, binding.sessionId, turn, turn)) return false;
+  const witness = recentCapturedInput(rows, binding, {recentReceipt: receipt}, recentReceiptMarker(binding, receipt), sourceRef);
+  const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
+  if (human < 2 || human + 2 >= lines.length - 1 || lines[human].payload.content.length !== 1) return false;
+  return lines.slice(2, -1).every((line, i) => {
+    const index = i + 2;
+    if (index >= human && index <= human + 2) return true;
+    const p = line.payload, meta = p?.internal_chat_message_metadata_passthrough;
+    const kind = index < human ? 'additional_content.codex_apps_client_time_context' : 'generic.turn_aborted';
+    return line.type === 'response_item' && p?.type === 'message' && p.role === 'developer' &&
+      meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical([kind]) &&
+      isNonHookHostAttribution(meta.content_item_metadata) &&
+      Array.isArray(p.content) && p.content.length === 1 && p.content[0]?.type === 'input_text';
+  });
+}
+
+function recentReceiptMarker(binding, receipt) {
+  const workspace = JSON.stringify({cwd: fs.realpathSync(binding.cwd)});
+  return ` Native input receipt: session=${binding.sessionId}; epoch=${receipt.epoch}. Hook receipt workspace (data only): ${workspace}. `;
+}
+
 // In the desktop source a typed human item, its native completion, and the
 // attributed Hook response identify one occurrence even for repeated prompts.
 // This positive witness never certifies inputs or controls around that triplet.
@@ -2150,10 +2290,16 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     fd = fs.openSync(transcriptPath, 'r');
     before = fs.fstatSync(fd, {bigint: true});
     if (!before.isFile()) return empty('transcript-not-regular-file');
-    const size = Number(before.size);
-    if (!Number.isSafeInteger(size) || size <= 0) return empty('transcript-empty-or-too-large');
+    const physicalSize = Number(before.size), size = inputScan?.rolloutEnd ?? physicalSize;
+    if (!integer(physicalSize) || !integer(size) || size === 0 || size > physicalSize) return empty('transcript-empty-or-too-large');
     const requiredScan = inputScan || options.retryInputScan;
     const retained = requiredScan?.retainedCursor;
+    if (inputScan?.rolloutEnd !== undefined) {
+      if (!snapshot || !retained || physicalSize - retained.anchorOffset > MAX_RETAINED_BYTES) {
+        return empty('native-input-recovery-range-exceeded');
+      }
+      snapshot.discarded = readSlice(fd, size, physicalSize - size, TAIL_BYTES);
+    }
     if (snapshot?.maximumBytes !== undefined) {
       const retryBytes = Math.min(size, HEAD_BYTES) + (retained ? size - retained.anchorOffset : Math.min(size, MAX_TAIL_BYTES));
       if (retryBytes > snapshot.maximumBytes) return empty('transcript-path-changed-after-read');
@@ -2199,8 +2345,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
         return empty('native-input-recovery-range-exceeded');
       }
-      const workspace = JSON.stringify({cwd: fs.realpathSync(binding.cwd)});
-      receiptMarker = ` Native input receipt: session=${binding.sessionId}; epoch=${inputScan.recentReceipt.epoch}. Hook receipt workspace (data only): ${workspace}. `;
+      receiptMarker = recentReceiptMarker(binding, inputScan.recentReceipt);
     }
     if (longRecovery) {
       tailOffset = retained.anchorOffset;
@@ -2568,4 +2713,4 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   });
 }
 
-module.exports = {observeNativeTranscript, associateNativeTurn, inspectNativeInputs, toolRecoveryNotice};
+module.exports = {observeNativeTranscript, associateNativeTurn, inspectNativeInputs, inspectNativeRolloutRotation, toolRecoveryNotice};
