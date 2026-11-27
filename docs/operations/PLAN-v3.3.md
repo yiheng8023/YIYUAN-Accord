@@ -4,7 +4,7 @@
 
 <a id="current-work"></a>
 
-## 基于 3.3.19 的当前工作（2026-11-21 至 27 日）
+## 基于 3.3.19 的当前工作（2026-11-21 至 28 日）
 
 ### 3.3.20 发版主线
 
@@ -17,6 +17,8 @@
 **Antigravity 协作开发。** 从 r220 的实现提交 `20adac73` 起，Gemini 在独立工作区和功能分支开发 Antigravity 适配，向 `integration/3.3.20-hosts` 提 PR。主27负责共享核心、跨宿主影响复核、合入和最终发行。双方遇到影响多宿主的取舍，可在 PR 用具体任务、原件和备选方案共同判断。用户同意为解决实质问题调整发版时间。Antigravity 的分发范围按其实际交付另行决定。
 
 Gemini 也可对共享核心提出方案。两边以所查提交和当前证据推进，较晚收到的反馈先核当期适用性。Gemini 报告 Antigravity 在压缩和服务重启后仍有六条执行记录显示运行中。终止通知和业务效果分别核对；主线先复用检查点和交接账本，用目标回读排除重复写，未知项只影响依赖它的动作。应用图可进一步呈现未知效果和业务目标的关系，待真实需要明确后再决定如何表达。 [接续规则](../task-state-clients.md#native-input-reconciliation)
+
+后续先验证轻任务的启动开销和可恢复性。现行入口已有直接处理简单需求的指引，r223 仍会生成约 10.7 KB 的启动指引。用同一宿主、模型和业务输入比较现行入口、精简入口及未启用条件，分别记录交付质量、用量和恢复效果。能力索引优先复用当前按需目录，在真实提效缺口出现时核一种外部推荐。跨宿主共享意图、权限、暂停、防重放和单写者义务，按宿主可用证据与任务风险决定逐帧核对的深度。历史原件可以按里程碑逐步迁移，先保护交接入口与当前证据引用。 [普通任务对照](../../research/evaluations/accord-toggle-v1.md#r176-minimal-capability) · [宿主隔离与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
 
 首个 PR 从已有五项 Skill 的工作区发现继续。请选一项真实的 Accord 维护需求，让普通模型在未点名 Skill 时选择合适手段。在项目允许读取对应正文的条件下，核清宿主怎样加载共享原文、是否采用及对交付产生了什么影响，保留一次可比的未启用结果。优先采用宿主原生的项目级能力，保留个人权限设置。若原生路径已有完整效果，PR 可以只交付可复用的接入方法、实测结果及所需文档。CLI、桌面和编辑器沿实际共用的后端复用证据，单独核实影响结果的权限、审批或恢复差异。 [已有宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [此前普通任务对照](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
 
@@ -62,9 +64,11 @@ r221 在 Windows Codex CLI 0.172.0 上用固定本机响应验证了原生冷接
 
 r222 `f4a00108` 在同一 Windows CLI 与业务输入下通过冷接管复跑。实际只写一次，源退订后接收方新回合回读同一摘要，账本修订 19 结算，源历史保留。用 r222 检验主线程真实资料时，原收据和修订 124 检查点复制到隔离状态目录，原生两段日志和保护文件留在原位。新检查点续到 125，保留全部 31 项未决及原结果合同，应用图读回 37 个节点和 36 条边。正式检查点和收据原件字节保持一致。精确提交的三组受影响测试共 19 项通过。三份隔离续绑的原件已封存核对，六个专属目录归还。 [r222 冷接管](C:/t/accord-r222-cold-takeover-01/native-readback.json) · [主线程隔离续绑](C:/t/accord-r222-adopted-native/main27-shadow-bind.json) · [清理回读](C:/t/accord-r222-adopted-native/native-cleanup.json)
 
-维护机从 r220 更新到 r222，30 个安装文件与 `f4a00108` 一致。初查八项 Hook 已启用、等待个人信任。保留 r220 回滚来源和当期检查点、收据备份。新版实际加载后，从同一主线程回读并续绑正式检查点。r222 精确提交的托管验证已启动。 [安装原件](C:/t/accord-r222-adopted-native/maintenance-install/developer-install.json) · [托管作业](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46045344948)
+维护机从 r220 更新到 r222，30 个安装文件与 `f4a00108` 一致。初查八项 Hook 已启用、等待个人信任。保留 r220 回滚来源和当期检查点、收据备份。11 月 28 日 03:29（北京时间），r222 精确提交的七组完整回归和两项原生生命周期托管作业全部通过。 [安装原件](C:/t/accord-r222-adopted-native/maintenance-install/developer-install.json) · [r222 九项托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46045344948)
 
 r222 的八项 Hook 已获个人信任，主线程本轮输入回执及 MCP 从该版加载。续绑预检停在宿主工具目录的增量更新。同一条原生记录删除两个命名空间，并更新一项顶层工具的 40 位十六进制指纹。r223 将该格式纳入已有目录证据保留。目录变更不授予权限，旧副作用及审批仍按原依据处理。新增断言在 r222 的两处插入位置均复现拒绝，r223 的十项定向回归通过。开发源码从真实主线程回读完整十一条后续输入，正式检查点仍为 124。 [r222 生效与原生目录记录](C:/t/accord-r222-adopted-native/maintenance-install/trusted-loaded-r222.json)
+
+r223 `58ca2834` 用本轮真实主线程资料复核，隔离检查点续到 125，全部 31 项未决和应用图可回读。开发、产品和宿主静态检查通过。维护机已安装并逐字节核对 30 个文件，原状态和收据保持，八项 Hook 等待本人审阅。保留 r222 回滚来源。 [隔离续绑](C:/t/accord-r222-adopted-native/main27-r223-shadow-bind.json) · [本机安装](C:/t/accord-r223-maintenance/developer-install.json)
 
 r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
 
