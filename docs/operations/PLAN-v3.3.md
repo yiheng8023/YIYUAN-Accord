@@ -8,9 +8,15 @@
 
 ### 3.3.20 发版主线
 
+r212（`0081a37a`）暂缓发行，公开版仍为 v3.3.19。主27用第 107 条原生输入在干净检出完成十一案初核、复核。报告接纳 11/18 案，已核 7/17 个范围、24/52 项义务，8 项功能要求中仅 A07 完整。Astra 已按最终报告复核。七个余案涉及准入入口交付与生命周期、自主接续、Codex 入口覆盖、系统集成、系统影响及整宿主生命周期。维护图由同一份报告和复核记录生成，共 170 个节点、538 条边。 [正式报告](C:/t/accord-r212-joint-107/joint04/report.json) · [复核](C:/t/accord-r212-joint-107/joint04/readback.json) · [维护图](C:/t/accord-r212-joint-107/joint04/maintenance-graph.json) · [Astra 整版审核](C:/t/accord-r211-release-astra-107/r212-exact-review.json) · [最终附记](C:/t/accord-r212-a02-astra-107/joint04-final-addendum.json)
+
+r212 的普通 Sol 源端先原位核查真实 CI，因受控角色限制遭拒写，确认文件缺席后自行提出交权。独立冷接收方核对全部九项作业，取得唯一写权，在提议后 20.438 秒首次写出业务结果。23.602 秒时已确认源端退订，25.695 秒时目标完成退订后的回读。SQLite 修订 19 已结算，活动转移、待处理效果和所属进程均为零。此案验证了普通模型主动交权；连接所有者代为发起的分支及旧案的租约按各自原件处理。 [原生实测与账本](C:/t/accord-ci-ordinary-0081a37abca1-107/independent-conclusion.json) · [计时与用量](C:/t/accord-ci-ordinary-0081a37abca1-107/timing-usage-readback.json)
+
+能力路由已核实一次由 Desktop 自主选用的 `retro`。SDK 接收的真实请求含两项 Skill 全文，后续计划采用其中两条建议。六个准入入口各自的发现与必要使用、外部能力发现仍缺完整证据。Windows 上的默认 PowerShell CLI 0.172.0 和另测的桌面二进制均在启动测试 shell 前收到原生 provisioning 服务不可用错误。当前机器无法据此核完默认沙箱业务链路。Work Local 沿用已议定的延期范围。 [路由原件](C:/t/accord-r212-routing-107/review-inputs.json) · [默认 CLI 回执](C:/t/accord-r212-joint-107/powershell-default-windows-cli-sandbox.json) · [桌面二进制回执](C:/t/accord-r212-joint-107/default-windows-cli-sandbox.json)
+
 独立 Astra 审核暂缓 r211。源端退订发出后直到终态账本回读期间，原实现可能漏掉新源回合并误结算。r212 留存原生肯定回复，在终态提交与回读重新检查来源。采用目标时，独立审查与当前源回合均须有效。第二个 SQLite 连接持有最新租约时也无法用普通结算入口提前清除它。独立复验的四个时序及并发读者均保留目标写权、活动租约和已发生的退订，健康对照完成转移及采用，六组各只退订一次。r210 首写原件仍归原案，续作回合确为中断，修订 15 的目标租约继续保留。 [r211 独审](C:/t/accord-r211-release-astra-107/review.json) · [修正后的六组对照](C:/t/accord-r211-release-astra-107/repair2-check.json) · [r209/r210 普通模型与原生后态](C:/t/accord-ci-ordinary-13cda8c2418e-107/independent-r209-r210.json)
 
-r208 托管全量已终结。三组 Ubuntu 全量和两组原生生命周期通过。两组 Windows、两组 macOS 全量均只失败在同一用例的临时路径别名断言。四份日志逐项核对后，同包修订 `c790b6fc` 已在相同矩阵复跑。 [原全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45861719189) · [同包修正全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45866121054)
+r208 首轮托管全量 5 项通过、4 项失败。两组 Windows、两组 macOS 均只失败在一个用例的临时路径别名断言。同包修订 `c790b6fc` 全量 9/9 通过。之后 r210、r211、r212 全量均为 9/9。r212 的 Ubuntu 三组各执行 1,621 项、Windows 两组各执行 1,620 项、macOS 两组各执行 1,617 项，另有 Ubuntu 和 macOS 两项原生生命周期作业。 [r208 原全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45861719189) · [同包修正](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45866121054) · [r212 全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45875913187)
 
 r210 普通源端独立核完九项 CI，在获准职责内尝试写入、收到角色拒写并确认文件缺失，随后结束回合。此次没有提出交权。同一作用域的连接所有者依据这些原件使用剩余的接收席位。普通冷接收方独立核对九项作业，成为唯一写者后首次写出结果，文件 SHA-256 为 `5a13bbba699640cc8891734376023ecb243d9ba3ddb0c1666bd4de5eb47d8ecf`。首次回合中读取刚写的文件被测试控制器误拒，修订 15 要求核清既有效果。 [原始源回合](C:/t/accord-ci-ordinary-13cda8c2418e-107/outcome.json) · [所有者决定与独写核验](C:/t/accord-ci-ordinary-13cda8c2418e-107/owner-fallback/owner-decision.json) · [与原准入的独立对照](C:/t/accord-r210-a05-a08-107/readback.json)
 
@@ -30,7 +36,7 @@ r209 的新普通源端先在原位核完 CI，实际拒写且确认无文件后
 
 11 月 27 日核实四个其它宿主。Claude CLI 2.1.332 和 Pi 1.6.1 的新包送达原件已核。DeepSeek Harness 0.2.2-rc.5 在受控会话通过原生工具将 10,009 字节 Skill 正文送入下一次请求。Antigravity 1.5.18 的启用和停用两组普通任务均正确判断当时的 CI 状态。启用侧收到 Skill 描述，显式读取正文时严格权限拒绝访问。r208 排除 Pi 构建中与其无关的 Codex 入口文字，并让重开的交接图通过 SQLite 只读连接观察账本，保留未合并的 WAL。 [多宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [原版交接图反例](C:/t/accord-cross-host-standards-wal-a95672fc-6bf7/baseline-red.json)
 
-按第 107 条输入复核项目过程产物。四批历史缓存、可恢复的工具和重复输入、已结束的测试检出及两个字节码目录共回收 120 处、26,349 个文件、4,138,043,163 字节，另回收五个宿主测试目录、4,762,159 字节。回读时这些路径均已消失，153 份封存文件的摘要一致。原始失败、正式验收、对照组、仍被引用的检出与用户安装恢复备份继续保留。一个旧临时检出缺少 Git 树，无法排除独有修改，已保留。 [逐批清单、保留原因与回读](C:/t/accord-r208-cleanup-107/cleanup-readback.json)
+按第 107 条输入清理的文件逻辑大小共 4,167,510,368 字节，含历史缓存和可恢复工具、测试档案、已结束的临时检出、四宿主构建产物和一个字节相同的验收输入副本。回收后核对了 153 份封存文件，最终归还精确检出时其余七处 Git 登记一致。原始失败、正式验收、长期对照、在用检出及用户安装恢复备份保留。一个旧检出缺少 Git 树，独有修改无法排除。 [历史清单与保留原因](C:/t/accord-r208-cleanup-107/cleanup-readback.json) · [最终回读与分项计数](C:/t/accord-r212-joint-107/cleanup-readback.json)
 
 `a95672fc` 的七组矩阵在整宿主角色数的旧断言统一失败。`f05fb6fd` 按入口与模式逐项核角色，11 项相同前置回归本地通过。其托管发现代码与测试容量距预留上限差 173 字节。r208 为两项功能修复及对应回归增加 3,000 字节总量，继续保留 5% 容量。 [旧角色前置失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45857586974) · [容量失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45859191430)
 
