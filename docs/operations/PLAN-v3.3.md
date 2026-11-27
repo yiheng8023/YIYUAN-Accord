@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r219 · 2026-11-27。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r220 · 2026-11-27。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -27,6 +27,10 @@ r217 支持原生分页后的普通续绑。Windows Codex CLI 0.172.0 的 v2 隔
 r218 已从真实主线程回读宿主切点以内的 29 条父段记录和新文件的 4 条输入。PNG 通过开发版原件读取，字节与用户附件一致。原生模型切换中的权限目录变化可定位并留待审查。两份状态文件逐字节一致，仍为修订 124。被舍弃的中断输入去掉尾端空白后是后续完整输入的前缀，两条原生消息 ID 不同，承接关系仍待核。A08 独立确认旧业务的 SDK 中断清理与 Windows Job 退出函数可按原职责复用，当期组合效果仍需沿真实续作核实。 [主线程两段回读](C:/t/accord-118-main-adopted-readback.json) · [A08 退出依赖回读](C:/t/accord-r217-a08-exit-f7c56e86-readonly/exit-dependency-readback.json)
 
 r219 实现两份不同输入的分页续绑。Windows Codex CLI 0.172.0 的原生 App Server 隔离实测加载 30 个发行文件和 8 项 Hook。中断、回退及新回合均经宿主接口发生，响应由本机固定源提供。MCP 拒绝未经审阅的续绑，从现有收据读回两份原文后把检查点从 1 续绑到 2，并读回新输入已绑定、原合同和未决效果保留。所属进程自然归零。主线程原生切点落在旧中断回合起点，新回合标记为编辑消息。协议允许调用方填写该标记，指令与权限依其原件判断。主线程修订仍为 124，切点前多轮与权限目录变化仍待整体对账。A08 已纳入 Desktop 图片原件一致及权限目录增加一项的限定观察，整项结果待签。r219 源码也从该真实任务重读图片，检查点和收据逐字节一致。 [原生续绑实测](C:/t/accord-119-native/r219-edited/result.json) · [主线程原件](C:/t/accord-119-native-input-lineage-first-read.json) · [Codex 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/turn.rs#L170-L186) · [主线程当期回读](C:/t/accord-119-main-r219-desktop-readback.json) · [A08 独立材料](C:/t/accord-r218-a08-current-observation-3dc12265-readonly/desktop-source-effect.json)
+
+r220 在采纳父段的只读状态中单列当前根回合的输入证据，并核对其子段文件身份及首记录摘要。开发源码在真实主线程从当前根核回一条完整输入、零条待核，并从父段核回 29 条输入。修订 124 和收据逐字节一致，整段续绑仍待对账。旧检查点游标之后、宿主切点之前有 13 条输入和 292 次工具调用，含一项来源待核的权限目录增加。A05 已核同项目的两条择时原件。r195 在最近响应记为 449,420 token 后原位压缩，保留 13 项未决并完成六案核查。r192 提议交权前已原位压缩并工作 213.179 秒，最近响应为 85,866 token。实际必须换承载及模型在该条件下主动择时仍待观察。 [当前根实测](C:/t/accord-120-r219/current-root-checked-readback.json) · [独立择时核对](C:/t/accord-r219-a05-timing-04a310ae-readonly/timing-and-necessity-readback.json) · [r219 托管运行](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46012260288)
+
+维护机开发市场已由 r213 切至 r219。所装 30 个成员与 Git 原件一致，回滚来源和修订 124 的恢复副本均保留。首次原生查询显示新包的八项 Hook 已启用并待个人信任。扩大的 r219 回归发现两条断言还引用 r215 压缩前的指引。r220 使它们检查当期指引中的整体影响、历史证据、保持未决和启动故障恢复，原有实际状态断言同时通过。 [安装回读](C:/t/accord-120-r219/developer-install.json) · [首次 Hook 清单](C:/t/accord-120-r219/hooks-first.json)
 
 r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
 

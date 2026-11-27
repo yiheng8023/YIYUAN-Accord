@@ -1169,7 +1169,21 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         self.assert_unknown(evidence, 'native-input-evidence-changed')
         self.assertIn('adoptedAncestor', evidence, evidence)
         inherited = evidence['adoptedAncestor']
+        current_root = evidence['currentRoot']
+        self.assertEqual((current_root['recordCount'], current_root['pendingCount']), (1, 0))
+        self.assertTrue(current_root['capturedInputsComplete'])
+        self.assertNotEqual(current_root['cursor']['sourceId'], inherited['cursor']['sourceId'])
         self.assertEqual(inherited['pendingCount'], 0)
+        child_bytes = child.read_bytes()
+        pending = message(chosen, 'user', ['user.text'], ['Verify the original file.'], [{'provenance': {'type': 'user'}}])
+        pending['payload']['id'] = 'unrecorded-input'
+        append(child, ordinal + 5, [pending])
+        after_append = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        self.assertFalse(after_append['currentInputReconciled'])
+        current_root = after_append['nativeInputEvidence']['currentRoot']
+        self.assertEqual((current_root['recordCount'], current_root['pendingCount']), (2, 1))
+        self.assertFalse(current_root['capturedInputsComplete'])
+        child.write_bytes(child_bytes)
         control, = inherited['permissionControls']
         self.assertEqual(control['permissionDirectoryDisposition'], 'host-approved-prefix-directory-requires-review')
         review = inherited['mediaReview']

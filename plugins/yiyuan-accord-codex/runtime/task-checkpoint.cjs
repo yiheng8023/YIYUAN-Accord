@@ -1343,12 +1343,22 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
       retainedCursor: proof.cursor, expectedCursor: selected?.evidenceCursor ?? page?.evidenceCursor,
       readPart: selected, coverage: reviewedRecords(input), recover: check},
     {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
-      inputIndex: entries.length - 1}}, (evidence, verify, recentCapturedInput) =>
+      inputIndex: entries.length - 1}}, (evidence, verify, recentCapturedInput, successorSource) =>
     recoveryBasis(where, basis => {
       check();
       if (basis.stateHash !== stateHash || basis.inputHash !== inputHash || canonical(basis.input) !== canonical(input)) {
         fail('recovery-source-changed');
       }
+      // Independently check this root against its earliest retained prompt.
+      // Require the same physical successor that supplied the cut and witness.
+      const rootEntries = selected || page ? [] : entries.slice(entries.findIndex(item => item.turnId === source.turnId));
+      const rootInput = rootEntries.length && rootEntries.every(item => item.turnId === source.turnId &&
+        item.source === 'native-input-event' && !item.nativeEvidence) &&
+        nativeInputReader?.(source, {anchorHash: rootEntries[0].promptSha256,
+          captured: capturedForScan(rootEntries), host: request.currentHost});
+      const currentRoot = rootInput?.state === 'observed' && rootInput.cursor.sourceId === successorSource.sourceId &&
+        rootInput.cursor.headSha256 === successorSource.headSha256 && rootInput.records.some(item =>
+          item.sourceRef === recentCapturedInput.sourceRef && item.recordSha256 === recentCapturedInput.recordSha256);
       verify();
       const media = evidence.enrichments.filter(item => item.captured && item.supported && item.parts.some(part => part.type === 'image'));
       if (selected) {
@@ -1360,6 +1370,9 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
       const controls = evidence.controls.filter(item => item.permissionDirectoryDisposition ||
         item.controlDisposition === 'host-approved-prefix-directory-requires-review');
       return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: [], recentCapturedInput,
+        ...(currentRoot ? {currentRoot: {sourceRef: rootInput.sourceRef, cursor: rootInput.cursor,
+          recordCount: rootInput.records.length, pendingCount: rootInput.pendingInputs.length,
+          capturedInputsComplete: rootInput.latestNativeInputsComplete}} : {}),
         adoptedAncestor: {sourceRef: evidence.sourceRef, cursor: evidence.cursor, recordCount: evidence.records.length,
           pendingCount: evidence.pendingInputs.length, permissionControlCount: controls.length,
           permissionControls: controls.slice(0, 4), mediaReview: media.length ? mediaReviewPage(media, evidence.cursor) : null},

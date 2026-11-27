@@ -610,7 +610,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         for source in ['startup', 'clear']:
             context = self.startup_guidance(source)
             self.assertIn('coordination Skill body supplied by the native Hook', context)
-            self.assertIn('keep standalone answers lightweight', context)
+            self.assertIn('Interpret input against the active goal, authority, pauses and unfinished work.', context)
             self.assertNotIn('Native input receipt:', context)
             self.assertIn(str(RUNTIME), context)
             self.assertIn(str(RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/SKILL.md'), context)
@@ -1669,11 +1669,14 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertIn('Reuse applicable guidance already supplied', notice)
         self.assertIn('missing or changed guidance', notice)
         self.assertIn('existing unfinished checkpoint remains', notice)
-        self.assertNotIn('Before any change, assess its effect on the whole goal', notice)
+        impact_duty = 'Assess changes against the goal, dependencies and acceptance before acting.'
+        self.assertNotIn(impact_duty, notice)
         for context in contexts:
-            self.assertIn('Before any change, assess its effect on the whole goal', context)
-            self.assertIn('current validity of historical conclusions', context)
-            self.assertIn('existing checkpoint unresolved list', ' '.join(context.split()))
+            guidance = ' '.join(context.split())
+            self.assertIn(impact_duty, guidance)
+            self.assertIn('Recheck historical evidence under current conditions', guidance)
+            self.assertIn('Hold dependent effects on material unknowns', guidance)
+            self.assertIn('unknown effects and remaining work in sufficient native state or the existing checkpoint', guidance)
         self.bind()  # A refreshed input cannot silently drop the inherited impact gap.
         current = self.status()
         self.assertTrue(all(row['matched'] for row in current['inspection']['outputs']))

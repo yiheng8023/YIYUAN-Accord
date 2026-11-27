@@ -66,6 +66,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 多轮父段尚待核时，`inspect_task_state` 的 `nativeInputEvidence.adoptedAncestor` 可给出子段明确采纳的父段范围，以及待核图片和权限目录记录。读取图片部件时，将 `adoptedAncestor.mediaReview.cursor` 用在 `read_task_input` 的 `sourcePart.evidenceCursor`，同时传匹配的记录偏移、摘要、部件序号和当前 `expectedReceiptEpoch`。长读取复用原生核验预算，游标止于宿主切点。当前任务完整对账、权限和效果仍需另核。
 
+`nativeInputEvidence.currentRoot` 在最新 Hook 回执与其根回合原件都能核回时出现。它报告当前根所读记录数、待核数、输入完整性及对应游标，范围从本根原生上下文开始。查看整体接续状态仍用外层证据；父段、此前回合、权限变更和未决效果保有各自的核验依据。
+
 宿主可在一次已排序的模型切换里合并 Skill 目录、协作设置和已准前缀目录。读取器核对归属、设置一致性及各段类型，保留该整条记录的原件摘要和权限目录待审标记。
 
 有当前有效检查点且只剩读取范围限制时，受控接管的 `prepare` 可按同一 epoch

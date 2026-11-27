@@ -1944,7 +1944,8 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
     readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
   const next = {}, nextWitness = read(current, {...nextScan, recentOnly: true}, next).recentCapturedInput;
   if (!nextWitness) throw new Error('native-input-evidence-changed');
-  const head = parseRow(completeLines(next.head, 0, false)[0]), base = head.payload.history_base;
+  const first = completeLines(next.head, 0, false)[0];
+  const head = parseRow(first), base = head.payload.history_base;
   const parent = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
   if (!parent || head.payload.history_mode !== 'paginated' || base?.thread_id !== (parent[5] || parent[4]) ||
       !integer(base.end_ordinal_exclusive) || head.ordinal !== base.end_ordinal_exclusive ||
@@ -1958,6 +1959,8 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
   const oldHead = parseRow(completeLines(old.head, 0, false)[0]);
   if (oldHead?.payload?.history_mode !== 'paginated' ||
       old.identity.dev === next.identity.dev && old.identity.ino === next.identity.ino) throw new Error('native-input-evidence-changed');
+  const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`,
+    headSha256: crypto.createHash('sha256').update(first.bytes).digest('hex')};
   return proof.verify((evidence, verifyPrefix) => publish(evidence, () => {
     verifyPrefix();
     if (!next.sourceUnchanged()) {
@@ -1965,7 +1968,7 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
       if (!witness || canonical(witness) !== canonical(nextWitness) || !after.head.equals(next.head) ||
           ['dev', 'ino', 'mode'].some(key => next.identity[key] !== after.identity[key])) throw new Error('native-input-evidence-changed');
     }
-  }, nextWitness));
+  }, nextWitness, successorSource));
 }
 
 // Link the checked predecessor to a new physical source without carrying its cursor.
