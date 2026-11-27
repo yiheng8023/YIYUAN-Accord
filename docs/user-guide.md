@@ -8,7 +8,7 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责及桌面和手机 Remote。源码可独立构建 Claude Code dev.5 预览及 Pi 会话扩展。Claude CLI 2.1.332、Pi 1.6.1、DeepSeek Harness 和 Antigravity 的入口各有当期观察。下方命令安装 ChatGPT/Codex 插件。[多宿主实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
+Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。源码可独立构建 Claude Code dev.5 预览及 Pi 会话扩展。Claude CLI 2.1.332、Pi 1.6.1、DeepSeek Harness 和 Antigravity 的入口各有当期观察。下方命令安装 ChatGPT/Codex 插件。[多宿主实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 以下入口说明于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
@@ -18,7 +18,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 | VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
 | ChatGPT 桌面中的 Work Local | 3.3.20 延期正式验收。编排和执行均在本机时，OpenAI 保留受支持的 Hook。后续按同一实际任务核实运行位置、工作目录、Hook、状态 MCP、任务结果和退出。 [OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
 | 云端编排的 Work、Synced Work | 云端编排的 Hook 支持限符合条件的组织管理员配置的全局 MCP Hook。Accord 插件附带的命令与 MCP Hook 都要求本地编排。工具在连接设备上执行时，仍按编排位置判断。 [云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
-| Remote 桌面或手机 | 可向连接的主机发送提示和审批、查看结果。Accord 随执行任务的主机运行。 |
+| 手机 Remote 与所连电脑 | 手机上发送提示、处理审批、查看结果。电脑运行 Accord，执行任务并保留权限与恢复状态。重连后可在手机核对同一任务的结果。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
 
 2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。首次安装请从桌面或 CLI 开始。已配置的项目可以在兼容 IDE 与桌面之间继续对话。[对话同步说明](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
@@ -82,6 +82,8 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 这不是完整对话或进度记录，也不产生新授权。子代理使用宿主自己的任务状态，不承接根检查点。请勿公开上传原始回执、凭据或私人会话；报告问题可先描述现象，由执行者选取必要且脱敏的证据。保留、退役及失败边界见[架构](architecture.md#current-release-and-scoped-connections)与[状态调用指南](task-state-clients.md)。
 
 ### 排查、更新与退出
+
+更新后若原聊天仍显示旧运行时，先保存当前工作、暂停条件和待处理操作。正常关闭并重新打开承载任务的宿主，在同一档案恢复原聊天。若新版 Hook 请求信任，请亲自审阅。用下一条输入核对实际加载的包版本或路径，并确认原有暂停仍有效，再继续获准的操作。
 
 固定提交来源变更时，若宿主提示来源已登记且与新来源不同，先由执行者保留未完任务、原来源和恢复副本，再按当前宿主支持的流程只替换具名来源。3.3.12更新时，Codex 0.166.0-alpha.6实测使用`codex plugin marketplace remove yiyuan-accord --json`后重新登记当时3.3.12的固定提交并安装，已核默认来源与启用状态。安装结束时旧聊天仍加载MCP3.3.11；随后正常重启，在同一聊天实测3.3.12并另核包字节及当前输入。其余来源与当前用户设置保留，重启时的外部配置变化按实际字段另行对账。此操作观察保其版本范围，不将反复安装当作刷新。
 
@@ -162,7 +164,7 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and desktop and mobile Remote connections below. The source provides independent builds for the Claude Code dev.5 preview and the Pi session extension. Current observations cover Claude CLI 2.1.332, Pi 1.6.1, DeepSeek Harness and Antigravity. The commands below install the ChatGPT/Codex plugin. [Host observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
+Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The source provides independent builds for the Claude Code dev.5 preview and the Pi session extension. Current observations cover Claude CLI 2.1.332, Pi 1.6.1, DeepSeek Harness and Antigravity. The commands below install the ChatGPT/Codex plugin. [Host observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 The following entry conditions were checked on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
@@ -172,7 +174,7 @@ The following entry conditions were checked on **2026-11-14** using the official
 | Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
 | Work Local in the ChatGPT desktop app | Formal acceptance is deferred for 3.3.20. OpenAI retains supported Hooks when orchestration and execution both run locally. A later review will verify the execution environment, working directory, Hooks, state MCP, task outcome and exit in the same task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
 | Cloud-orchestrated Work and Synced Work | Eligible workspaces can use administrator-configured Global MCP Hooks. Accord's bundled command and MCP Hooks require local orchestration. The orchestration environment determines Hook support when tools run on a connected computer. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
-| Remote desktop or mobile | Send prompts and approvals to the connected host and view its results. Accord runs on the host that executes the task. |
+| Mobile Remote and the connected computer | Send prompts, respond to approvals and read results on the phone. The computer runs Accord, executes the task and keeps its permissions and recovery state. After reconnecting, check the result in the same chat. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
 
 On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. Install through the desktop app or CLI. You can then continue a project chat across the desktop app and a compatible IDE. [IDE chat sync](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
@@ -244,6 +246,8 @@ The 3.3.9 implementation also retains a minimal session-specific failure acknowl
 This is not complete conversation history or a progress record, and grants no new authority. Subagents use their native task state rather than adopting the root checkpoint. Do not publish raw receipts, credentials or private transcripts; describe the problem first and let the executor select necessary redacted evidence. See the [architecture](architecture.md#current-release-and-scoped-connections) and [state-client guide](task-state-clients.md) for retention, retirement and failure boundaries.
 
 ### Troubleshooting, updates and exit
+
+If the chat still reports the old runtime after an update, save the current work, pause conditions and pending operations. Close and reopen the host normally, then resume the same chat in the same profile. Review any request to trust the updated Hooks. With the next input, check the loaded package version or path and confirm that the original pause still applies before continuing authorized work.
 
 When changing a fixed source revision, if the host reports an existing different source, have the executor preserve unfinished work, the previous source and a recovery copy, then replace only the named source through the current host controls. For the 3.3.12 update with Codex 0.166.0-alpha.6, `codex plugin marketplace remove yiyuan-accord --json` was followed by registration at that release commit and installation. The default source and enablement were verified. At installation close this chat still loaded MCP 3.3.11; after a normal restart, the same chat was observed loading 3.3.12, with package bytes and current input checked separately. Other sources and user settings were preserved; external configuration changes observed at restart were reconciled field by field. This observation retains its version scope; repeated installation is not a refresh.
 
