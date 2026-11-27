@@ -174,6 +174,12 @@ tag from its trusted origin. Development examples use the published tag. An
 approved frozen candidate prepares examples for its own tag, whose public
 checkout is verified after publication.
 
+After editing the Codex package, run
+`python -B -m yiyuan_accord host-check --adapter codex --root . --json`.
+For a readable package, `details.identity.packageSha256` gives the computed
+digest, including on a declared-digest mismatch. Review the package change
+before updating its declaration, then rerun the check.
+
 On Windows, use a short full-history checkout and a separately owned short
 `TEMP`/`TMP`/`TMPDIR` for the checker process. Keep those environment changes
 within the owned process scope and verify its cleanup. Short temporary files

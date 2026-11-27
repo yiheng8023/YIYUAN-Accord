@@ -8,7 +8,7 @@
 
 ### 3.3.20 发版主线
 
-r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录也从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后用原生 MCP 完成短输入的图片对账及普通续绑，原合同保留，所属进程自然退出。28 项入口及 Claude Code、Pi 构建回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 实机](C:/t/accord-114-native-route/r215-entry-short/result.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
+r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后短输入及 69,782,410 字节长输入的图片核验和普通续绑均通过，原合同保留，所属进程自然退出。干净检出的三项静态检查和 28 项入口、Claude Code 与 Pi 回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 长输入实机](C:/t/accord-114-native-route/r215-entry-long/result.json) · [静态核验](C:/t/accord-114-r214-checks/r215-static.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
 
 r214 的 A05、A08 功能义务与 r196、r212、r213 相同。健康继续、失败后核清效果与防重放、继承及恢复成本可复核 r196 与 r213 两次正式接纳的同一业务原件。r212 普通模型确实在另一业务完成人员独写替换和放权后回读，已核实际使用的 SDK 观察函数在后继版本未改动，仍按该业务及角色准入。旧 A08 组合原件的定义含目前已延期的 Work Local。复用时须核剩余入口是否可独立成立及当期影响。独立全成本和压力下退出证据仍须就同一业务核清。[A05 两案正式原件](C:/t/accord-111-r213-joint/two-cases/envelope.json) · [r212 独写实测](C:/t/accord-ci-ordinary-0081a37abca1-107/independent-conclusion.json) · [历史 A08 核对](C:/t/a3320r196-r72-a08/a08-r196-independent-readback.json)
 
