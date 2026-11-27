@@ -12,6 +12,12 @@
 
 本版核验 Codex CLI、Desktop、VS Code 和 SDK 各自承担的职责。ChatGPT 桌面与手机 Remote 共用同一通信原件，业务执行归获准的电脑。Work Local 已延期，Windows 默认沙箱的实际限制单独保留。其他宿主沿各自原生接口继续复核本地适配。 [宿主适配与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
 
+<a id="antigravity-collaboration"></a>
+
+**Antigravity 协作开发。** 从 r220 的实现提交 `20adac73` 起，Gemini 在独立工作区和功能分支开发 Antigravity 适配，向 `integration/3.3.20-hosts` 提 PR。主27负责共享核心、跨宿主影响复核、合入和最终发行。双方遇到影响多宿主的取舍，可在 PR 用具体任务、原件和备选方案共同判断。用户同意为解决实质问题调整发版时间。Antigravity 的分发范围按其实际交付另行决定。
+
+首个 PR 从已有五项 Skill 的工作区发现继续。请选一项真实的 Accord 维护需求，让普通模型在未点名 Skill 时选择合适手段。在项目允许读取对应正文的条件下，核清宿主怎样加载共享原文、是否采用及对交付产生了什么影响，保留一次可比的未启用结果。优先采用宿主原生的项目级能力，保留个人权限设置。若原生路径已有完整效果，PR 可以只交付可复用的接入方法、实测结果及所需文档。CLI、桌面和编辑器沿实际共用的后端复用证据，单独核实影响结果的权限、审批或恢复差异。 [已有宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [此前普通任务对照](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
+
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后短输入及 69,782,410 字节长输入的图片核验和普通续绑均通过，原合同保留，所属进程自然退出。干净检出的三项静态检查和 28 项入口、Claude Code 与 Pi 回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 长输入实机](C:/t/accord-114-native-route/r215-entry-long/result.json) · [静态核验](C:/t/accord-114-r214-checks/r215-static.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
@@ -31,6 +37,8 @@ r219 实现两份不同输入的分页续绑。Windows Codex CLI 0.172.0 的原�
 r220 在采纳父段的只读状态中单列当前根回合的输入证据，并核对其子段文件身份及首记录摘要。开发源码在真实主线程从当前根核回一条完整输入、零条待核，并从父段核回 29 条输入。修订 124 和收据逐字节一致，整段续绑仍待对账。旧检查点游标之后、宿主切点之前有 13 条输入和 292 次工具调用，含一项来源待核的权限目录增加。A05 已核同项目的两条择时原件。r195 在最近响应记为 449,420 token 后原位压缩，保留 13 项未决并完成六案核查。r192 提议交权前已原位压缩并工作 213.179 秒，最近响应为 85,866 token。实际必须换承载及模型在该条件下主动择时仍待观察。 [当前根实测](C:/t/accord-120-r219/current-root-checked-readback.json) · [独立择时核对](C:/t/accord-r219-a05-timing-04a310ae-readonly/timing-and-necessity-readback.json) · [r219 托管运行](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46012260288)
 
 维护机开发市场已由 r213 经 r219 切至 r220。r220 所装 30 个成员与 `20adac73` 一致，回滚来源和修订 124 的恢复副本均保留。首次原生查询显示 r220 的八项 Hook 已启用并待个人信任。r219 本机七个模块共跑 808 项，两个失败来自 r215 压缩前的指引断言，原日志保留。r220 将断言对齐当期指引并继续检查整体影响、历史证据、保持未决和启动故障恢复。238 项相关回归、干净检出的三项静态检查和 Windows 原生隔离生命周期均通过。Windows 实测用本机固定响应，成功恢复暂停状态、拒绝坏包并健康重试，卸载后所属进程和五个临时根归零。Astra 定向审查未发现阻断。r220 精确提交已进入托管验证。 [安装回读](C:/t/accord-120-r219/advance-r220/developer-install.json) · [首次 Hook 清单](C:/t/accord-120-r219/advance-r220/hooks-first.json) · [r219 原始回归](C:/t/accord-120-r219/windows-regression.log) · [Windows 原生实测](C:/t/accord-120-r219/native-lifecycle-r220/result.json) · [r220 托管验证](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46015607762)
+
+r220 个人审批后，桌面原生查询回读八项都已启用、受信，八项内容摘要全部匹配。随后主27在本轮收到 r220 的输入回执，MCP 从同版安装目录应答，模型为 Astra。实载代码在当前根核回一条已捕获输入、零条待核，父段核回 29 条。跨文件整体仍未知，检查点仍为修订 124，源端保留。 [桌面实载和信任回读](C:/t/accord-120-r219/advance-r220/trusted-loaded.json)
 
 r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
 
