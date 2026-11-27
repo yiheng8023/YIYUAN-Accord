@@ -117,6 +117,8 @@ const MANAGE_TOOL = Object.freeze({
       description: 'Optional for bind. When inspect returns rotationReview, read both original text entries using their inputIndex at the current epoch. Reconcile their meaning within actual user authority and keep the prior contract, pauses and unresolved effects. Then pass rotationReview.discardedInput.recordSha256. The digest identifies evidence and grants no permission.'},
     epoch: {type: 'string', minLength: 1, maxLength: 256,
       description: 'Exact current receipt epoch from inspect_task_state. The adapter never refreshes it automatically.'},
+    reviewedAdoptedHistorySha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
+      description: 'Use adoptedReview.sha256 after checking the retained sources, any displaced input and prior effects. Keeps the original contract, pauses and unsettled effects.'},
     expectedRevision: {...TOKEN_BOUND,
       description: 'Exact current checkpoint revision from inspect_task_state. The adapter never refreshes it automatically.'},
     result: {type: 'string', minLength: 1, maxLength: 16384,
@@ -604,7 +606,7 @@ function manageTaskState(params, recover = null) {
   const common = ['action', 'cwd', 'epoch', 'expectedRevision'];
   const byAction = {
     bind: ['canContinue', 'inputRevisions', 'inputs', 'nextAction', 'outputs', 'result',
-      'resumeReason', 'revisionReason', 'reviewedDiscardedInputSha256', 'unresolved'],
+      'resumeReason', 'revisionReason', 'reviewedDiscardedInputSha256', 'reviewedAdoptedHistorySha256', 'unresolved'],
     pause: ['reason'],
     retire: ['disposition', 'reason'],
     'reconcile-input': ['evidenceCursor'],
@@ -666,6 +668,8 @@ function manageTaskState(params, recover = null) {
         || own(args, 'resumeReason') && !boundedText(args.resumeReason, 2048)
         || own(args, 'reviewedDiscardedInputSha256') && (typeof args.reviewedDiscardedInputSha256 !== 'string'
           || !/^[a-f0-9]{64}$/.test(args.reviewedDiscardedInputSha256))
+        || own(args, 'reviewedAdoptedHistorySha256') && (own(args, 'reviewedDiscardedInputSha256') ||
+          typeof args.reviewedAdoptedHistorySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(args.reviewedAdoptedHistorySha256))
         || own(args, 'inputRevisions') && (!Array.isArray(args.inputRevisions)
           || args.inputRevisions.length > 100 || args.inputRevisions.some(value => !revision(value)))
         || own(args, 'unresolved') && (!Array.isArray(args.unresolved) || args.unresolved.length > 32
@@ -696,6 +700,8 @@ function manageTaskState(params, recover = null) {
     if (diagnostic) response.value.nativeInputDiagnostic = diagnostic;
     if (diagnostic?.readerReason === 'native-rollout-discarded-input-review-required') {
       response.value.recoveryHint = 'Inspect with includeNativeInputs. Read both originals by rotationReview inputIndex. Keep prior authority and obligations. Bind with the reviewed discarded record digest only after resolving any difference that matters.';
+    } else if (diagnostic?.readerReason === 'native-adopted-history-review-required') {
+      response.value.recoveryHint = 'Inspect with includeNativeInputs. Use adoptedReview to locate the displaced and successor input originals. Keep the contract, pauses and unknown effects. Bind with the fresh review digest after checking the originals and any relevant targets.';
     }
     return response;
   };
@@ -724,7 +730,7 @@ function manageTaskState(params, recover = null) {
   catch (error) {
     const diagnostic = nativeInputDiagnostic(error);
     if (recover && ['bind', 'reconcile-native-input'].includes(request.op) && diagnostic?.stage === 'initial-validation' &&
-        diagnostic.readerReason === 'native-input-recovery-range-exceeded') {
+        ['native-input-recovery-range-exceeded', 'native-adopted-history-review-required'].includes(diagnostic.readerReason)) {
       let publishing = false;
       return recover(request, () => { publishing = true; }).then(success,
         error => failure(error, publishing ? 'unknown-check-post-state' : 'not-requested'));

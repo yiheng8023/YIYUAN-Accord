@@ -538,11 +538,12 @@ function approvedPrefixDirectoryDelta(line) {
 const COMPOSER_PERMISSION_NOTES = ['host_skills.instructions', 'permissions.approved_command_prefix_saved',
   'collaboration_mode.instructions'];
 
-function composerModelDelta(line, includesPermissionDirectory = false) {
+function composerModelDelta(line, includesPermissionDirectory = false, currentDate = null) {
   const p = line?.payload, state = p?.state, model = state?.model;
   const allocation = state?.cloud_skills?.allocation;
   const sections = ['cloud_skills', 'collaboration_mode', 'model'];
   if (includesPermissionDirectory) sections.push('environments', 'host_skills', 'permissions');
+  else if (currentDate) sections.push('environments');
   if (!(line?.type === 'world_state' && producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
     producerKeys(p, ['full', 'state']) && p.full === false &&
     producerKeys(state, sections) &&
@@ -553,11 +554,13 @@ function composerModelDelta(line, includesPermissionDirectory = false) {
     producerKeys(model, ['model', 'instructions']) && boundedText(model.model, 200) &&
     typeof model.instructions === 'string' && /^[a-f0-9]{40}$/u.test(model.instructions) &&
     producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model)) return null;
+  const environmentKeys = [...(currentDate ? ['current_date'] : []), ...(includesPermissionDirectory ? ['subagents'] : [])];
+  if (environmentKeys.length && !producerKeys(state.environments, environmentKeys) ||
+      currentDate && state.environments.current_date !== currentDate) return null;
   if (includesPermissionDirectory) {
-    const {environments, host_skills, permissions} = state;
+    const {environments: {subagents}, host_skills, permissions} = state;
     const projection = state => ({...line, payload: {full: false, state}});
-    if (!producerKeys(environments, ['subagents']) || typeof environments.subagents !== 'string' ||
-        !directoryDelta(projection({environments, host_skills})) ||
+    if (typeof subagents !== 'string' || !directoryDelta(projection({environments: {subagents}, host_skills})) ||
         !approvedPrefixDirectoryDelta(projection({permissions}))) return null;
   }
   return model.model;
@@ -648,7 +651,15 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
     return includesPermissionDirectory || composerModelInstruction(line, prior.turnId, [kind])
       ? {...next, instructions: prior.instructions + 1, includesPermissionDirectory} : null;
   }
-  const changed = composerModelDelta(line, prior.includesPermissionDirectory);
+  // At a date change the composer can emit the native environment message
+  // between its instructions and the matching world-state delta.
+  const input = p?.internal_chat_message_metadata_passthrough;
+  if (!prior.currentDate && canonical(input?.content_item_kinds) === canonical(['environments.environment_context']) &&
+      line.metadata?.client_authored === false && typedAmbient(line, prior.turnId, null)) {
+    const dates = [...p.content[0].text.matchAll(/<current_date>(\d{4}-\d{2}-\d{2})<\/current_date>/gu)];
+    if (dates.length === 1) return {...next, currentDate: dates[0][1], dateOrdinal: line.ordinal};
+  }
+  const changed = composerModelDelta(line, prior.includesPermissionDirectory, prior.currentDate);
   return changed === prior.candidateModel ? {...next, changed} : null;
 }
 
@@ -1465,6 +1476,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
   let turnMode = null, composerBoundary = null, lastComposerClosure = null;
+  let adoptedBoundary = null;
   const seenTurnContexts = new Set([turn]);
   let index = stream ? start - 1 : -1;
   for (const row of stream ? stream.rows() : rows) {
@@ -1520,11 +1532,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else if (event === 'task_complete' && payload.turn_id === turn) {
       composerBoundary = lastComposerClosure === turn ? null :
         composerModelBoundary(null, line, event, binding, turn, model, turnMode);
+      if (scan.adoptedReceipts) adoptedBoundary = composerBoundary && {...composerBoundary, context: previousContext};
       lastComposerClosure = turn;
     } else if (event === 'task_started' && seenTurnContexts.has(payload.turn_id)) {
       composerBoundary = null;
     } else {
       composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
+    }
+    if (composerBoundary?.dateOrdinal === line.ordinal && composerBoundary?.currentDate) {
+      signals.push([row.offset, digest]);
+      continue;
     }
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
         (line.type === 'turn_context' && (payload?.turn_id !== suffix.turnId || payload?.model !== suffix.model) ||
@@ -1814,6 +1831,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const nextOffset = nextIndex > start && retryOrigin(rows.slice(nextIndex), next.source, next.promptSha256) === 0
     ? rows[nextIndex].offset : null;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
+    ...(scan.adoptedReceipts ? {adoptedBoundary: adoptedBoundary?.closedTurn === turn ? adoptedBoundary : null} : {}),
+    ...(scan.collectSignals ? {signals} : {}),
     ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
       cursor: cursorAt(nextOffset, signals.filter(([offset]) => offset >= nextOffset))}} : {}),
     ...(resumes.length ? {recoveredControl: {resumes, cursor}, recoveredInterruptOffsets} : {}),
@@ -1937,8 +1956,116 @@ function inspectNativeInputs(binding, scan) {
   return observeNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan: scan});
 }
 
-// Locate old input components in a host-adopted ancestor. The result describes
-// old source bytes only and carries no current-input or continuation verdict.
+// Partition the retained receipts at the verified cut. A discarded root
+// with effects or an unrecognized control stays outside this binding path.
+function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, receipts, host) {
+  const {records, adoptedBoundary: boundary} = ancestor;
+  if (!boundary?.at || !boundary.mode || !boundary.context || ancestor.pendingInputs.length ||
+      records.some(row => !row.captured || !row.supported) || !discarded || receipts.length <= records.length) {
+    throw new Error('native-adopted-parent-inputs-incomplete');
+  }
+  // A source-attested record can be added to the receipt after its native
+  // turn. Keep Hook order while matching those records by their exact locator.
+  const prior = receipts.slice(0, records.length);
+  const matched = (entry, row) => entry.turnId === row.turnId &&
+    entry.promptSha256 === row.promptSha256 && (!entry.recordSha256 ||
+      entry.recordSha256 === row.recordSha256 && entry.sourceRef === row.sourceRef);
+  const sourced = prior.filter(entry => entry.recordSha256);
+  const sourcedRows = new Set(sourced.map(entry => entry.recordSha256));
+  const ordinary = prior.filter(entry => !entry.recordSha256);
+  if (sourcedRows.size !== sourced.length || sourced.some(entry => !records.some(row => matched(entry, row))) ||
+      records.filter(row => !sourcedRows.has(row.recordSha256)).some((row, i) => !ordinary[i] || !matched(ordinary[i], row))) {
+    throw new Error('native-adopted-parent-inputs-incomplete');
+  }
+  const base = parseRow(completeLines(snapshot.head, 0, false)[0]).payload.history_base;
+  const abandoned = discarded.length ? receipts[records.length] : null;
+  const discardedInput = discardedRolloutTail(discarded, base.end_byte_offset, base.end_ordinal_exclusive,
+    previous, abandoned, boundary, boundary.context, ancestor.sourceRef);
+  const entries = receipts.slice(records.length + Number(Boolean(abandoned)));
+  const turns = entries.map(entry => entry.turnId).filter((turn, i) => i === 0 || turn !== entries[i - 1].turnId);
+  if (discardedInput === false || !entries.length || entries.some(entry => entry.source !== 'native-input-event') ||
+      new Set(turns).size !== turns.length || turns.at(-1) !== current.turnId) {
+    throw new Error('native-adopted-successor-inputs-incomplete');
+  }
+  return readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput);
+}
+
+function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput) {
+  const fail = () => { throw new Error('native-adopted-successor-inputs-incomplete'); };
+  const fd = fs.openSync(snapshot.transcriptPath, 'r');
+  let bytes, identity;
+  try {
+    identity = statIdentity(fs.fstatSync(fd, {bigint: true}));
+    const size = Number(identity.size);
+    if (!integer(size) || size < snapshot.size || size > MAX_LONG_BYTES ||
+        ['dev', 'ino', 'mode'].some(key => identity[key] !== snapshot.identity[key]) ||
+        !snapshot.sourceUnchanged(identity)) fail();
+    bytes = readSlice(fd, 0, size, TAIL_BYTES);
+    if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
+  } finally { fs.closeSync(fd); }
+  const rows = completeLines(bytes, 0, false);
+  const head = completeLines(snapshot.head, 0, false)[0];
+  if (!rows[0]?.bytes.equals(head.bytes) || rows.length > 250000) fail();
+  let started = 0, completed = 0, firstContext = null;
+  for (let index = 1; index < rows.length; index++) {
+    const line = parseRow(rows[index]), payload = line?.payload;
+    if (line?.ordinal !== base.end_ordinal_exclusive + index) fail();
+    if (line.type === 'event_msg' && payload?.type === 'task_started') {
+      const trigger = payload.turn_attribution?.turn_trigger;
+      if (started !== completed || payload.turn_id !== turns[started] ||
+          !(trigger === 'composer' || trigger === null || !started && discardedInput && trigger === 'edit_user_message') ||
+          !ordinaryRootStart(payload, current, boundary, trigger)) fail();
+      started++;
+    } else if (line.type === 'event_msg' && payload?.type === 'task_complete') {
+      if (started !== completed + 1 || payload.turn_id !== turns[completed] ||
+          !executionIdsMatch(payload, current.sessionId, payload.turn_id, payload.turn_id)) fail();
+      completed++;
+    } else if (line.type === 'turn_context' && !firstContext) {
+      if (started !== 1 || payload?.turn_id !== entries[0].turnId) fail();
+      firstContext = payload;
+    } else if (!firstContext && !(line.type === 'response_item' && payload?.type === 'message' && payload.role === 'developer' ||
+      line.type === 'world_state' && (payload?.full === true || environmentDelta(line) || directoryDelta(line)) ||
+      line.type === 'event_msg' && payload?.type === 'thread_settings_applied')) fail();
+  }
+  if (!firstContext || started !== turns.length || completed !== turns.length - 1) fail();
+  const first = {...current, turnId: entries[0].turnId, model: firstContext.model};
+  const headSha256 = crypto.createHash('sha256').update(head.bytes).digest('hex');
+  const sourceRef = snapshot.sourceRef;
+  const evidence = scanNativeInputs(rows, bytes, 0, first,
+    {anchorHash: entries[0].promptSha256, captured: entries, host, collectSignals: true}, identity, headSha256, sourceRef);
+  if (!evidence.latestNativeInputsComplete || evidence.records.length !== entries.length) {
+    throw new Error(evidence.reason || 'native-adopted-successor-inputs-incomplete');
+  }
+  const indices = new Map(rows.map((row, index) => [row.offset, index]));
+  const witnesses = evidence.records.map((row, index) => {
+    const receipt = entries[index], at = indices.get(row.recordOffset), binding = {...current, turnId: receipt.turnId};
+    const witness = recentCapturedInput(rows.slice(at, at + 3), binding, {recentReceipt: receipt},
+      recentReceiptMarker(binding, receipt), sourceRef);
+    if (!witness) fail();
+    return witness;
+  });
+  const latest = witnesses.at(-1), hookIndex = indices.get(evidence.records.at(-1).recordOffset) + 2;
+  const endOffset = rows[hookIndex + 1]?.offset ?? bytes.length;
+  // Ordinary tool output after the Hook does not change the review digest.
+  // The complete scan above and the file identity at commit still fence writes.
+  const prefix = {sourceId: evidence.cursor.sourceId, headSha256, endOffset,
+    prefixSha256: crypto.createHash('sha256').update(bytes.subarray(0, endOffset)).digest('hex'),
+    laterSignalsSha256: sha(evidence.signals.filter(([offset]) => offset >= endOffset))};
+  const currentEntries = entries.filter(entry => entry.turnId === current.turnId);
+  const root = scanNativeInputs(rows, bytes, 0, current,
+    {anchorHash: currentEntries[0].promptSha256, captured: currentEntries, host}, identity, headSha256, sourceRef);
+  if (!root.latestNativeInputsComplete || root.records.length !== currentEntries.length ||
+      root.records.at(-1).recordSha256 !== latest.recordSha256) fail();
+  const verify = () => {
+    if (!snapshot.sourceUnchanged(identity)) throw new Error('native-input-evidence-changed');
+  };
+  verify();
+  return {prefix, discardedInput, firstInput: witnesses[0], latestInput: latest,
+    successorInputCount: witnesses.length, cursor: root.cursor, verify};
+}
+
+// Locate old input components and optional review material. Reading either
+// segment establishes neither an effect disposition nor release authority.
 function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
   const read = (binding, inputScan, snapshot) =>
     readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
@@ -1961,14 +2088,28 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
       old.identity.dev === next.identity.dev && old.identity.ino === next.identity.ino) throw new Error('native-input-evidence-changed');
   const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`,
     headSha256: crypto.createHash('sha256').update(first.bytes).digest('hex')};
-  return proof.verify((evidence, verifyPrefix) => publish(evidence, () => {
-    verifyPrefix();
-    if (!next.sourceUnchanged()) {
-      const after = {}, witness = read(current, {...nextScan, recentOnly: true}, after).recentCapturedInput;
-      if (!witness || canonical(witness) !== canonical(nextWitness) || !after.head.equals(next.head) ||
-          ['dev', 'ino', 'mode'].some(key => next.identity[key] !== after.identity[key])) throw new Error('native-input-evidence-changed');
+  next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
+  return proof.verify((evidence, verifyPrefix) => {
+    let review, reviewUnavailable;
+    if (scan.adoptedReceipts) {
+      try {
+        review = {...reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host),
+          discardedSha256: crypto.createHash('sha256').update(old.discarded).digest('hex')};
+      } catch (error) {
+        reviewUnavailable = /^native-(?:adopted|input)-[a-z-]+$/.test(error.message)
+          ? error.message : 'native-adopted-review-unavailable';
+      }
     }
-  }, nextWitness, successorSource));
+    return publish(evidence, () => {
+      verifyPrefix();
+      if (review) review.verify();
+      else if (!next.sourceUnchanged()) {
+        const after = {}, witness = read(current, {...nextScan, recentOnly: true}, after).recentCapturedInput;
+        if (!witness || canonical(witness) !== canonical(nextWitness) || !after.head.equals(next.head) ||
+            ['dev', 'ino', 'mode'].some(key => next.identity[key] !== after.identity[key])) throw new Error('native-input-evidence-changed');
+      }
+    }, nextWitness, successorSource, review, reviewUnavailable);
+  });
 }
 
 // Link the checked predecessor to a new physical source without carrying its cursor.
@@ -2411,7 +2552,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (!snapshot || !retained || verifiedLength > (ancestor ? MAX_LONG_BYTES : MAX_RETAINED_BYTES)) {
         return empty('native-input-recovery-range-exceeded');
       }
-      if (!ancestor) snapshot.discarded = readSlice(fd, size, physicalSize - size, TAIL_BYTES);
+      if (!ancestor || inputScan.adoptedReceipts && physicalSize - size <= TAIL_BYTES) {
+        snapshot.discarded = readSlice(fd, size, physicalSize - size, TAIL_BYTES);
+      }
     }
     if (snapshot?.maximumBytes !== undefined) {
       const retryBytes = Math.min(size, HEAD_BYTES) + (retained ? size - retained.anchorOffset : Math.min(size, MAX_TAIL_BYTES));

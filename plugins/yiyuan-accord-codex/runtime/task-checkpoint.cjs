@@ -45,6 +45,8 @@ const nativeInputReaderReasons = new Set((
   'native-input-origin-unavailable native-input-reader-unavailable native-source-part-unsupported native-source-record-unavailable ' +
   'native-input-recovery-range-exceeded native-input-recovery-record-too-large ' +
   'native-rollout-discarded-input-review-required ' +
+  'native-adopted-history-review-required native-adopted-parent-inputs-incomplete ' +
+  'native-adopted-successor-inputs-incomplete native-adopted-review-unavailable ' +
   'noncanonical-rollout-path observation-time-invalid rollout-thread-identity-mismatch session-cwd-mismatch ' +
   'session-meta-mismatch session-meta-unavailable token-count-expired token-count-from-future transcript-changed-before-read ' +
   'transcript-changed-during-read transcript-empty-or-too-large transcript-not-regular-file transcript-outside-sessions-root ' +
@@ -581,6 +583,11 @@ function capturedInputBasis(input) {
     anchorEpoch: original.epoch, promptSha256: original.promptSha256};
 }
 const inputBasis = input => input?.nativeInputBasis || capturedInputBasis(input);
+function currentRootInputBasis(input) {
+  const source = input?.nativeContextSource;
+  const first = source && retainedInputs(input)?.find(entry => entry.source === 'native-input-event' && entry.turnId === source.turnId);
+  return first ? {source, anchorEpoch: first.epoch, promptSha256: first.promptSha256} : null;
+}
 // Private checkpoint evidence is only a locator for the existing bounded
 // verifier. It never adopts input, renews authority, or moves the origin anchor.
 function checkpointOriginProof(input, request, state, {historical = false, proof = state?.nativeInputOriginProof} = {}) {
@@ -606,7 +613,8 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
   }
   if (needsInput(input) || input?.interrupted || (!historical && (proof.epoch !== input?.epoch ||
       proof.inputSha256 !== sha(canonical(input)) ||
-      canonical(basis) !== canonical(inputBasis(input)) && canonical(basis) !== canonical(capturedInputBasis(input))))) return null;
+      ![inputBasis(input), capturedInputBasis(input), currentRootInputBasis(input)]
+        .some(candidate => canonical(basis) === canonical(candidate))))) return null;
   return proof;
 }
 function historicalOriginProof(input, request, state, nextSource = null) {
@@ -1326,7 +1334,7 @@ function mediaReviewPage(records, cursor, start = 0) {
     next: next < records.length ? {evidenceCursor: cursor, recordIndex: next} : null};
 }
 
-function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash}, check) {
+function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash}, check, publishing) {
   const proof = historicalOriginProof(input, request, state), source = input.nativeContextSource;
   const entries = retainedInputs(input), last = entries?.at(-1);
   const from = proof ? entries?.findIndex(item => item.epoch === proof.inputBasis.anchorEpoch) : -1;
@@ -1338,13 +1346,50 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
     fail('native-input-evidence-changed');
   }
   const selected = request.sourcePart, page = request.reviewPage;
+  const receipts = selected || page ? null : entries.slice(from).map((item, index) => ({
+    ...capturedForScan([item])[0], epoch: item.epoch, source: item.source, inputIndex: from + index,
+  }));
+  const reviewable = receipts?.every(item => item.source === 'native-input-event' || item.recordSha256);
   return nativeRolloutAncestor(proof.inputBasis.source, source,
     {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
       retainedCursor: proof.cursor, expectedCursor: selected?.evidenceCursor ?? page?.evidenceCursor,
-      readPart: selected, coverage: reviewedRecords(input), recover: check},
+      readPart: selected, coverage: reviewedRecords(input), recover: check,
+      ...(reviewable ? {adoptedReceipts: receipts} : {})},
     {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
-      inputIndex: entries.length - 1}}, (evidence, verify, recentCapturedInput, successorSource) =>
-    recoveryBasis(where, basis => {
+      inputIndex: entries.length - 1}}, async (evidence, verify, recentCapturedInput, successorSource, review, reviewUnavailable) => {
+    const adoptedReview = review && {
+      sha256: sha(canonical({stateHash, inputHash, parent: evidence.cursor, successor: review.prefix,
+        discardedSha256: review.discardedSha256})),
+      successorInputCount: review.successorInputCount, firstInput: review.firstInput, latestInput: review.latestInput,
+      ...(review.discardedInput ? {discardedInput: review.discardedInput} : {}),
+    };
+    if (request.op === 'bind') {
+      if (!review || adoptedReview.sha256 !== request.reviewedAdoptedHistorySha256 ||
+          review.latestInput.recordSha256 !== recentCapturedInput.recordSha256 || typeof publishing !== 'function') {
+        failNativeInput('initial-validation', reviewUnavailable || 'native-adopted-history-review-required');
+      }
+      requireRetainedContract(request, state, 'rollout-recovery-disposition-required');
+      const {state: bound, observation} = prepareBinding(request, where, state, input);
+      Object.assign(bound, originProofForCommit(input, request, review.cursor, state, where.root, currentRootInputBasis(input)));
+      await new Promise(resolve => setImmediate(resolve));
+      check();
+      return locked(where, () => inputLocked(where, () => {
+        const recheck = () => {
+          check();
+          if (sha(regular(where.state, STATE_LIMIT)) !== stateHash) fail('task-revision-conflict');
+          if (sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash) fail('latest-user-input-not-reconciled');
+          if (bound.inputs.some(item => canonical(fingerprint(where.root, item.path)) !== canonical(item.observed))) {
+            fail('input-revision-unstable');
+          }
+          verify();
+          if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
+          publishing();
+        };
+        atomic(where.state, bound, undefined, recheck);
+        return {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256};
+      }, false, false));
+    }
+    return recoveryBasis(where, basis => {
       check();
       if (basis.stateHash !== stateHash || basis.inputHash !== inputHash || canonical(basis.input) !== canonical(input)) {
         fail('recovery-source-changed');
@@ -1373,16 +1418,19 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
         ...(currentRoot ? {currentRoot: {sourceRef: rootInput.sourceRef, cursor: rootInput.cursor,
           recordCount: rootInput.records.length, pendingCount: rootInput.pendingInputs.length,
           capturedInputsComplete: rootInput.latestNativeInputsComplete}} : {}),
+        ...(adoptedReview ? {adoptedReview} : reviewUnavailable ? {adoptedReviewUnavailableReason: reviewUnavailable} : {}),
         adoptedAncestor: {sourceRef: evidence.sourceRef, cursor: evidence.cursor, recordCount: evidence.records.length,
           pendingCount: evidence.pendingInputs.length, permissionControlCount: controls.length,
           permissionControls: controls.slice(0, 4), mediaReview: media.length ? mediaReviewPage(media, evidence.cursor) : null},
         sourceReleaseAllowed: false};
-    }));
+    });
+  });
 }
 
 async function recoverLongInput(request, check, publishing, watchExecutionSource = false) {
   if (Object.hasOwn(request, 'reviewedDiscardedInputSha256')) fail('native-rollout-discarded-input-review-unverified');
   const where = location(request.session_id, request.cwd);
+  const adopting = Object.hasOwn(request, 'reviewedAdoptedHistorySha256');
   const paging = request.op === 'review-long-media-page';
   const reading = paging || request.op === 'read-native-input', reconciling = request.op === 'reconcile-native-input';
   const inspecting = request.op === 'status';
@@ -1399,10 +1447,12 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     currentSource = input.nativeContextSource;
   if (inspecting && (request.checkpointSha256 !== stateHash || !basis ||
       (!watchExecutionSource && basis.source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
+  if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
   if (!watchExecutionSource && (inspecting || reading && (request.sourcePart || request.reviewPage)) && basis && currentSource &&
       !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath)) {
     return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check);
   }
+  if (adopting) return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check, publishing);
   // Reverify an existing contract. Only a separately reviewed disposition may
   // replace a result, remove an unknown effect, or lift a pause.
   if (request.op === 'bind') requireRetainedContract(request, prior, 'long-recovery-disposition-required');
@@ -1495,6 +1545,12 @@ function operate(request, inspectionOptions) {
     fail('caller-native-origin-proof-not-accepted');
   }
   const reviewsDiscardedInput = Object.hasOwn(request, 'reviewedDiscardedInputSha256');
+  if (Object.hasOwn(request, 'reviewedAdoptedHistorySha256')) {
+    if (request.op !== 'bind' || !request.nativeTurnId || reviewsDiscardedInput ||
+        typeof request.reviewedAdoptedHistorySha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(request.reviewedAdoptedHistorySha256)) fail('invalid-native-adopted-history-review');
+    failNativeInput('initial-validation', 'native-adopted-history-review-required');
+  }
   if (reviewsDiscardedInput && (request.op !== 'bind' || !request.nativeTurnId ||
       typeof request.reviewedDiscardedInputSha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(request.reviewedDiscardedInputSha256))) fail('invalid-native-rollout-discarded-input-review');

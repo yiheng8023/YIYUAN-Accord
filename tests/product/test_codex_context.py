@@ -1241,14 +1241,17 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
     def test_bind_after_reviewing_a_different_native_rollout_input(self):
         self.check_native_rollout_rotation(abandoned=True, edited=True)
 
-    def check_native_rollout_rotation(self, *, abandoned, edited=False):
+    def test_reviewed_adopted_rollout_binds_the_latest_of_multiple_roots(self):
+        self.check_native_rollout_rotation(abandoned=True, edited=True, adopted=True)
+
+    def check_native_rollout_rotation(self, *, abandoned, edited=False, adopted=False):
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
         session, old_turn = meta['session_id'], meta['turn_id']
         stamp = dt.datetime.now(dt.timezone.utc).isoformat()
         def rows_at(rows, ordinal=0):
             return [{'timestamp': stamp, 'ordinal': ordinal + offset,
-                     **{k: row[k] for k in ('type', 'payload')}} for offset, row in enumerate(rows)]
+                     **{k: row[k] for k in ('type', 'payload', 'metadata') if k in row}} for offset, row in enumerate(rows)]
         def permission_snapshot():
             return rollout_record('world_state', {'full': True, 'state': {'permissions': {
                 'instructions': 'fixture permissions', 'approved_command_prefixes': []}}})
@@ -1315,11 +1318,97 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         self.write_rollout(child, rows_at(successor, ordinal))
         notice = self.submit_native_prompt(text, child, meta)['hookSpecificOutput']['additionalContext']
         successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+        if adopted:
+            successor.append(rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=14))
+            later = 'Check the same result before continuing.'
+            later_model = 'new-day-model'
+            settings = {**settings, 'model': later_model, 'collaboration_mode': {
+                'mode': 'default', 'settings': {'model': later_model}}}
+            meta['model'] = later_model
+            start, context, *originals = root_rows('later-paginated-root', later, trigger='composer')
+            settings_applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+
+            def ambient(role, kind, value):
+                row = message(role, value, kind, host_input_provenance())
+                row['payload']['internal_chat_message_metadata_passthrough']['create_time'] = 1.0
+                row['metadata'] = {'client_authored': False, 'history_sequence': 2,
+                                   'sampled_through_sequence': 1, 'model_search_state': 'unused'}
+                return row
+
+            date = '2026-11-28'
+            environment = ambient('user', 'environments.environment_context',
+                                  f'<environment_context>\n  <current_date>{date}</current_date>\n</environment_context>')
+            delta = rollout_record('world_state', {'full': False, 'state': {
+                'cloud_skills': {'allocation': {'totalBudget': {'tokens': 700}, 'cloudLimit': 400}},
+                'collaboration_mode': {'model': later_model},
+                'environments': {'current_date': date},
+                'model': {'model': later_model, 'instructions': 'a' * 40}}})
+            successor.extend([settings_applied, start, ambient('developer', 'model.instructions', 'Model change.'),
+                              ambient('developer', 'collaboration_mode.instructions', 'Host settings.'),
+                              environment, delta, context, *originals])
+            notice = self.submit_native_prompt(later, child, meta)['hookSpecificOutput']['additionalContext']
+            successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+            steering = 'Keep the pending result open while checking.'
+            successor.extend(root_rows(meta['turn_id'], steering)[2:])
+            notice = self.submit_native_prompt(steering, child, meta)['hookSpecificOutput']['additionalContext']
+            successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
         self.write_rollout(child, rows_at(successor, ordinal))
         before = self.state_snapshot()
-        current = self.native_input_preview()
+        call = self.direct_state_caller(timeout=20) if adopted else None
+        preview = lambda: call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        current = preview() if adopted else self.native_input_preview()
         evidence = current['nativeInputEvidence']
         self.assertFalse(current['currentInputReconciled'])
+        if adopted:
+            self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+            digest = evidence['adoptedReview']['sha256']
+            self.assertEqual(evidence['adoptedReview']['successorInputCount'], 3)
+            self.assertFalse(evidence['sourceReleaseAllowed'])
+
+            def review(candidate, **options):
+                return call('manage_task_state', action='bind', epoch=current['epoch'], expectedRevision=2,
+                            reviewedAdoptedHistorySha256=candidate, **{**contract, **options})
+
+            self.assertTrue(review('f' * 64)['isError'])
+            self.assertTrue(review(digest, unresolved=[], revisionReason='Drop earlier effect')['isError'])
+            self.assertTrue(call('manage_task_state', cancel=True, action='bind', epoch=current['epoch'],
+                                 expectedRevision=2, reviewedAdoptedHistorySha256=digest, **contract)['isError'])
+            self.assertEqual(self.state_snapshot(), before)
+
+            delta['payload']['state']['environments']['current_date'] = '2026-11-29'
+            self.write_rollout(child, rows_at(successor, ordinal))
+            self.assertTrue(review(digest)['isError'])
+            self.assertEqual(self.state_snapshot(), before)
+            delta['payload']['state']['environments']['current_date'] = date
+            self.write_rollout(child, rows_at(successor, ordinal))
+
+            pending = message('user', 'Uncaptured turn input', 'user.text', user_source)
+            self.append_rollout(child, rows_at([pending], ordinal + len(successor))[0])
+            self.assertTrue(review(digest)['isError'])
+            self.assertEqual(self.state_snapshot(), before)
+            self.write_rollout(child, rows_at(successor, ordinal))
+
+            self.append_rollout(child, rows_at([permission_snapshot()], ordinal + len(successor))[0])
+            self.assertTrue(review(digest)['isError'])
+            self.assertEqual(self.state_snapshot(), before)
+            self.write_rollout(child, rows_at(successor, ordinal))
+
+            later_output = rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'Observed.'}])
+            self.append_rollout(child, rows_at([later_output], ordinal + len(successor))[0])
+            result = review(digest)
+            self.assertFalse(result['isError'], result)
+            checked = preview()
+            self.assertTrue(checked['currentInputReconciled'])
+            self.assertTrue(checked['nativeInputEvidence']['latestNativeInputsComplete'])
+            self.assertEqual(len(checked['nativeInputEvidence']['records']), 2)
+            state = self.read_checkpoint()
+            self.assertEqual((state['revision'], state['mode'], state['reason']),
+                             (3, 'paused', 'Preserve the original pause'))
+            self.assertEqual(state['unresolved'], contract['unresolved'])
+            self.assertEqual(state['nativeInputOriginProof']['inputBasis']['source']['transcriptPath'], str(child))
+            self.assertEqual(self.receipt_path().read_bytes(), before[self.receipt_path().name])
+            self.assertEqual(old.read_bytes(), old_bytes)
+            return
         review = {}
         if edited:
             self.assertEqual((evidence['state'], evidence['reason']),

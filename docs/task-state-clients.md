@@ -243,6 +243,10 @@ r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。
 
 遇到原生分页回退，且已分别核到被移出当前历史的单次中断输入和不同的当前输入时，状态返回 `nativeInputEvidence.rotationReview`。用其中两条 `inputIndex` 和同一 `expectedReceiptEpoch` 逐条调用 `read_task_input`。先理解两份原件对当前任务的影响，保留原授权、暂停和未决效果。随后按原合同调用 `bind`，将 `rotationReview.discardedInput.recordSha256` 作为 `reviewedDiscardedInputSha256` 传入。运行时在落盘前核对两份来源。先前输入、当前输入、权限状态和效果各自以其依据为准。出现旧回合工具执行、权限变更或来源不完整时，继续持有相关未决。[分页续绑与实测](operations/PLAN-v3.3.md#current-work)
 
+如果分页后已经发生多个普通回合，`inspect_task_state` 可以返回 `nativeInputEvidence.adoptedReview`。核对父段回读、被回退的原文（如有）、新段从 `firstInput.inputIndex` 到 `latestInput.inputIndex` 的收据和受影响的目标。用同一收据与修订调用 `bind`，传入 `reviewedAdoptedHistorySha256` 与原合同。起点移到当前原生回合，检查点保留暂停、输出谓词和原未决项。保护文件已经变化时，用现有 `inputRevisions` 明确核对变更。输入缺失、最新回合再添输入、原件变化或被回退的回合可能已有动作时，续绑须重新核实。该操作更新检查点输入依据。交权与源端释放仍通过各自的写者核验。
+
+旧工具的终止回执只说明运行状态。已知无副作用的调用可从待查范围移出。对有可查询目标的动作，优先按原操作 ID、Git ref 或已知内容摘要回读。仅当查询覆盖原操作且旧请求已经无法落地时，才可判定效果缺席。在检查点保留仍无法确认的目标与依据，继续可独立完成的工作。通过现有合同修订记录核销证据。交接中的不确定写入通过所属操作的 `reconcile-target` 核对。[目标回读与交接](architecture.md)
+
 从开发候选 r191 起，如果当前普通输入已经保存到检查点，读取起点仍在较早轮次，根聊天可以显式查询 `includeNativeInputs: true`。核对会话、工作区以及当前轮次和模型后，助手能沿原起点流式复核输入，并用 `read_task_input` 的 `sourcePart` 重读已审附件。记录与收据保持匹配时，`bind` 可继续保存原合同。MCP 摘要超过 128 KiB 时，原样使用返回的 `detailRead.request`。该只读请求绑定运行时版本、检查点摘要和原件游标，完整详情的返回上限为 8 MiB。超时、超出读取范围或原件已变时，保留相应未决项。[跨轮核验记录](operations/PLAN-v3.3.md#r191-work)
 
 r192 也处理当前轮次在保存检查点后收到的新普通输入。显式状态查询会核对旧前缀、轮次、模型及新增输入的顺序。查询只读。保存进度时，须用最新收据和原修订执行 `bind`。如果新输入带有待审附件，按原部件读取，使用返回的游标显式 `reconcile-input`，再持新收据保存。此前的暂停及未决责任继续有效。[新收据与附件实例](operations/PLAN-v3.3.md#r192-work)
