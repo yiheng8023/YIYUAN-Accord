@@ -53,7 +53,7 @@
       "codex"
     ],
     "additionalHostAdaptation": "deferred",
-    "scopeRule": "The 3.3.20 release covers the selected Codex execution and control paths: CLI, Desktop, VS Code, desktop and mobile Remote connections to authorized Codex hosts, and bounded SDK duties. On 2026-11-26 the maintainer chose to defer formal acceptance of local Work until its actual local orchestration and execution can be verified. Independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations remain deferred for this release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
+    "scopeRule": "The 3.3.20 release covers the selected Codex execution and control paths: CLI, Desktop, VS Code, the Remote channel between a phone and its authorized Codex host, and bounded SDK duties. On 2026-11-26 the maintainer chose to defer formal acceptance of local Work until its actual local orchestration and execution can be verified. Independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations remain deferred for this release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
     "sourceDecision": "Public installation uses tag v3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62. A matching Skill exposes its permitted use and partial-delivery paths. R155 follows an observed tool failure across the same turn's reasoning or progress, with a bounded read of the persistent native record. Verify whether the requested work was delivered, who first chose each capability, what happened after failure and whether any shared effects remain. Retain the existing delegated Skill, child settings, takeover and cold-start requirements. Claude, Pi, DeepSeek and Antigravity keep their separate scopes.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
@@ -2801,7 +2801,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。按 2026-11-27 的澄清，手机与获准电脑共同承担一条 Remote 通道的通信职责，电脑侧承担执行。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -2915,7 +2915,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。按 2026-11-27 的澄清，手机与获准电脑共同承担一条 Remote 通道的通信职责，电脑侧承担执行。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -3028,7 +3028,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。按 2026-11-27 的澄清，手机与获准电脑共同承担一条 Remote 通道的通信职责，电脑侧承担执行。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。",
             "entryEvidenceModel": "responsibility-v1",
@@ -3770,7 +3770,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。按 2026-11-27 的澄清，手机与获准电脑共同承担一条 Remote 通道的通信职责，电脑侧承担执行。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -3999,7 +3999,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。按 2026-11-27 的澄清，手机与获准电脑共同承担一条 Remote 通道的通信职责，电脑侧承担执行。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
           },
@@ -4194,7 +4194,7 @@
                 "basis": "2026-10-07用户确认本版延期，能力仍未知；未判不适用或失败。原候选依据保前态/Git，发布后再议。"
               }
             },
-            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
+            "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。按 2026-11-27 的澄清，手机与获准电脑共同承担一条 Remote 通道的通信职责，电脑侧承担执行。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
             "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。",
             "entryEvidenceModel": "responsibility-v1",
