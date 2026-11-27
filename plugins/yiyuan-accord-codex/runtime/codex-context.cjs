@@ -568,6 +568,20 @@ function composerModelInstruction(line, turnId, kind) {
     value.content[0].type === 'input_text' && typeof value.content[0].text === 'string';
 }
 
+function ordinaryRootStart(payload, binding, prior, trigger) {
+  const attribution = payload?.turn_attribution;
+  return producerKeys(payload, ['type', 'turn_id', 'root_turn_id', 'turn_attribution', 'started_at',
+    'collaboration_mode_kind'], ['model_context_window', 'thread_id', 'session_id']) &&
+    executionIdsMatch(payload, binding.sessionId, payload.turn_id, payload.turn_id) &&
+    boundedText(payload.turn_id, 200) && payload.turn_id !== prior.closedTurn &&
+    payload.root_turn_id === payload.turn_id && integer(payload.started_at) &&
+    payload.collaboration_mode_kind === prior.mode &&
+    producerKeys(attribution, ['turn_id', 'root_turn_id', 'turn_trigger', 'parent_turn_id', 'initiating_agent_path']) &&
+    attribution.turn_id === payload.turn_id && attribution.root_turn_id === payload.root_turn_id &&
+    attribution.turn_trigger === trigger && attribution.parent_turn_id === null &&
+    attribution.initiating_agent_path === null;
+}
+
 function composerModelBoundary(prior, line, event, binding, turn, model, mode, sameModel = false) {
   if (!prior && event !== 'task_complete') return null;
   const p = line?.payload, at = rolloutUtcTime(line.timestamp);
@@ -587,16 +601,9 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
       ? {...next, candidateModel: settings.model} : null;
   }
   if (!prior.turnId && event === 'task_started') {
-    const a = p.turn_attribution;
-    return producerKeys(p, ['type', 'turn_id', 'root_turn_id', 'turn_attribution', 'started_at',
-      'collaboration_mode_kind'], ['model_context_window', 'thread_id', 'session_id']) &&
-      executionIdsMatch(p, binding.sessionId, p.turn_id, p.turn_id) && prior.candidateModel &&
+    return prior.candidateModel &&
       (sameModel ? prior.candidateModel === prior.fromModel : prior.candidateModel !== prior.fromModel) &&
-      boundedText(p.turn_id, 200) && p.turn_id !== prior.closedTurn && p.root_turn_id === p.turn_id &&
-      integer(p.started_at) && p.collaboration_mode_kind === prior.mode &&
-      producerKeys(a, ['turn_id', 'root_turn_id', 'turn_trigger', 'parent_turn_id', 'initiating_agent_path']) &&
-      a.turn_id === p.turn_id && a.root_turn_id === p.turn_id && a.turn_trigger === 'composer' &&
-      a.parent_turn_id === null && a.initiating_agent_path === null ? {...next, turnId: p.turn_id, instructions: 0} : null;
+      ordinaryRootStart(p, binding, prior, 'composer') ? {...next, turnId: p.turn_id, instructions: 0} : null;
   }
   if (!prior.turnId) return null;
   if (prior.instructions < 2) {
@@ -619,9 +626,16 @@ function composerModelContext(boundary, line, binding) {
     p.collaboration_mode?.mode === boundary.mode && p.collaboration_mode.settings?.model === boundary.changed;
 }
 
+function sameCheckpointSettings(previous, current) {
+  if (!previous || !current || !['approval_policy', 'approvals_reviewer', 'permission_profile', 'sandbox_policy']
+    .every(key => previous[key] != null && current[key] != null)) return false;
+  const settings = ({turn_id, root_turn_id, ...rest}) => rest;
+  return canonical(settings(previous)) === canonical(settings(current));
+}
+
 // A new Hook in the next root cannot extend a long checkpoint by identity alone.
 function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previousTurn, suffix,
-    prefixMatched, lastClosure, seenTurns) {
+    prefixMatched, lastClosure, seenTurns, previousContext) {
   if (!edge && event !== 'task_complete') {
     // Ordinary output may follow the checkpoint before the old root closes.
     return line.type === 'turn_context' || line.type === 'response_item' && line.payload?.role === 'user' ||
@@ -631,6 +645,14 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) || !at ||
       edge && (line.ordinal !== edge.ordinal + 1 || at < edge.at)) return false;
   if (!edge?.turnId) {
+    // A native App Server turn/start may follow completion directly. Its
+    // adjacent context must match the previous settings and permission fields.
+    if (edge && !edge.candidateModel && event === 'task_started') {
+      const p = line.payload;
+      return p?.turn_id === suffix.turnId && ordinaryRootStart(p, binding, edge, null)
+        ? {...edge, ordinal: line.ordinal, at, turnId: p.turn_id, direct: true, attribution: p.turn_attribution}
+        : false;
+    }
     const expected = !edge ? 'task_complete' : edge.candidateModel ? 'task_started' : 'thread_settings_applied';
     if (event !== expected || turn !== previousTurn || model !== suffix.model || !prefixMatched ||
         !edge && lastClosure === turn || seenTurns.has(suffix.turnId)) return false;
@@ -640,8 +662,9 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     if (event === 'task_started') next.attribution = line.payload.turn_attribution;
     return next;
   }
-  if (!edge.directory && directoryDelta(line)) return {...edge, directory: true, ordinal: line.ordinal, at};
-  return composerModelContext({...edge, changed: suffix.model}, line, binding)
+  if (!edge.direct && !edge.directory && directoryDelta(line)) return {...edge, directory: true, ordinal: line.ordinal, at};
+  return composerModelContext({...edge, changed: suffix.model}, line, binding) &&
+    (!edge.direct || sameCheckpointSettings(previousContext, line.payload))
     ? {...edge, complete: true, context: line.payload} : false;
 }
 
@@ -1392,6 +1415,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const recoveredInterruptOffsets = [];
   const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding;
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = null;
+  let previousContext = null, permissionsChanged = false;
   const sameTurnFrom = extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
@@ -1425,16 +1449,20 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const fingerprint = payload.full === true && typeof permission?.instructions === 'string' &&
         Array.isArray(permission.approved_command_prefixes) ? sha(permission) : null;
       if (!freshRoot) permissionsHash = fingerprint;
-      else if (fingerprint !== permissionsHash) permissionsHash = null;
+      else if (fingerprint === null || fingerprint !== permissionsHash) {
+        permissionsChanged = true;
+        permissionsHash = null;
+      }
     }
     if (freshRoot && !rootEdge?.complete) {
       rootEdge = nextCheckpointRoot(rootEdge, line, event, binding, turn, model, turnMode, extension.previousTurn,
-        suffix, prefixTurnMatched, lastComposerClosure, seenTurnContexts);
+        suffix, prefixTurnMatched, lastComposerClosure, seenTurnContexts, previousContext);
       if (rootEdge === false) return empty('native-input-current-turn-conflict');
     } else if (freshRoot && (rebuild || line.type === 'compacted')) {
       rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
     } else if (freshRoot && line.type === 'turn_context') return empty('native-input-current-turn-conflict');
+    if (rootEdge?.direct && permissionsChanged) return empty('native-input-current-turn-conflict');
     if (composerBoundary?.changed) {
       if (!composerModelContext(composerBoundary, line, binding)) return empty('native-input-control-unrecognized');
       composerBoundary = null;
@@ -1484,6 +1512,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           matchOrigin = originMatcher(line, prior, {...binding, turnId: turn}, hook.promptSha256);
         }
       }
+      previousContext = payload;
       model = payload.model; contextAt = Date.parse(line.timestamp);
       turnMode = executionIdsMatch(payload, binding.sessionId, turn, turn) ? payload.collaboration_mode?.mode : null;
       activeContextAt = rolloutUtcTime(line.timestamp);

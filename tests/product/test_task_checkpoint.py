@@ -24,6 +24,7 @@ if str(_MCP_FIXTURE_ROOT) not in sys.path:
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
+    task_started,
 )
 
 
@@ -4917,6 +4918,103 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
 
     def test_long_new_current_turn_attachment_after_earlier_origin(self):
         self.check_new_long_attachment(cross_turn=True)
+
+    def test_reviewed_attachment_checkpoint_binds_the_next_ordinary_turn(self):
+        self.check_reviewed_attachment_next_turn()
+
+    def test_reviewed_attachment_checkpoint_rejects_a_late_old_turn_hook(self):
+        self.check_reviewed_attachment_next_turn('late-old-input')
+
+    def test_reviewed_attachment_checkpoint_binds_an_adjacent_app_server_turn(self):
+        self.check_reviewed_attachment_next_turn('app-server')
+
+    def test_reviewed_attachment_checkpoint_rejects_changed_app_server_permissions(self):
+        self.check_reviewed_attachment_next_turn('app-server-changed-permissions')
+
+    def check_reviewed_attachment_next_turn(self, variant='composer'):
+        self.native_context(v2=True)
+        transcript = self.rollout_path()
+        old_turn, model = self.turn_metadata['turn_id'], self.turn_metadata['model']
+        settings = {
+            'model': model, 'cwd': str(self.work),
+            'collaboration_mode': {'mode': 'default', 'settings': {'model': model}},
+            'approval_policy': 'never', 'approvals_reviewer': 'user',
+            'permission_profile': {'type': 'managed'}, 'sandbox_policy': {'type': 'read-only'},
+        }
+        rows = [json.loads(line) for line in transcript.read_text(encoding='utf-8').splitlines()]
+        rows[2]['payload'].update(root_turn_id=old_turn, **settings)
+        transcript.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+        initial = self.native_input_preview()
+        contract = output_contract(
+            'Keep the existing result', 'Continue after checking the current input',
+            output='result.txt', unresolved=['Retain the preceding unknown effect'])
+        self.assertFalse(self.manage(action='bind', epoch=initial['epoch'],
+                                     expectedRevision=0, **contract)['isError'])
+        photo = self.wrapped_png(self.png_fixture(), text='Review this original image.')
+        self.submit_native_prompt(photo['content'][0]['text'], transcript, self.turn_metadata)
+        self.append_rollout(transcript, rollout_record('response_item', photo))
+        original = self.read_receipt()
+        append_assistant_padding(transcript, 132)
+        call = self.direct_state_caller(timeout=25)
+
+        def bind(epoch, revision):
+            return call('manage_task_state', action='bind', epoch=epoch,
+                        expectedRevision=revision, **contract)
+
+        media = bind(original['epoch'], 1)['structuredContent']['nativeInputEvidence']
+        record, = media['enrichments']
+        for part_index in range(len(photo['content'])):
+            opened = call('read_task_input', sourcePart=source_part(media, record, part_index),
+                          expectedReceiptEpoch=original['epoch'])
+            self.assertFalse(opened['isError'], opened)
+        reconciled = call('manage_task_state', action='reconcile-input',
+                          epoch=original['epoch'], expectedRevision=1, evidenceCursor=media['cursor'])
+        self.assertFalse(reconciled['isError'], reconciled)
+        reviewed_epoch = reconciled['structuredContent']['observation']['epoch']
+        self.assertFalse(bind(reviewed_epoch, 1)['isError'])
+        before = self.read_checkpoint()
+        if variant == 'late-old-input':
+            self.submit_native_text('A further instruction in the earlier turn.')
+
+        next_turn = 'ordinary-turn-after-image-review'
+        direct = variant.startswith('app-server')
+        start = task_started(next_turn, next_turn, None if direct else 'composer')
+        start['payload'].update(started_at=2, collaboration_mode_kind='default')
+        boundary = [rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn,
+                                  completed_at=1, error=None)]
+        if not direct:
+            boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],
+                                          thread_settings={'model': model, 'cwd': str(self.work)}))
+        if variant == 'app-server-changed-permissions':
+            settings = {**settings, 'approval_policy': 'on-request'}
+        boundary.extend((
+            start,
+            rollout_record('turn_context', {'turn_id': next_turn, 'root_turn_id': next_turn,
+                                             **settings}),
+        ))
+        for ordinal, row in enumerate(boundary, 200):
+            row['ordinal'] = ordinal
+        self.append_timed_rows(boundary)
+        self.turn_metadata['turn_id'] = next_turn
+        self.submit_native_text('Continue with the verified material.')
+        current = self.read_receipt()
+        self.assertNotIn(reviewed_epoch, [item['epoch'] for item in current['nativeInputs']])
+        self.assertNotIn('nativeInputReconciliation', current)
+        self.assertGreater(transcript.stat().st_size -
+                           before['nativeInputOriginProof']['cursor']['anchorOffset'], 32 * 1024**2)
+        resumed = bind(current['epoch'], before['revision'])
+        if variant in ('late-old-input', 'app-server-changed-permissions'):
+            self.assertTrue(resumed['isError'])
+            refusal = resumed['structuredContent']
+            self.assertEqual(refusal.get('nativeInputDiagnostic', {}).get('readerReason', refusal['reason']),
+                             'native-input-current-turn-conflict', refusal)
+            self.assertEqual(self.read_checkpoint(), before)
+            return
+        self.assertFalse(resumed['isError'], resumed['structuredContent'])
+        state = self.read_checkpoint()
+        self.assertEqual((state['revision'], state['epoch']), (before['revision'] + 1, current['epoch']))
+        self.assertEqual(state['unresolved'], before['unresolved'])
+        self.assertEqual(state['outputs'], before['outputs'])
 
     def check_new_long_attachment(self, *, cross_turn):
         self.native_context(v2=True)

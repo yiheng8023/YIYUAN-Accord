@@ -77,6 +77,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 用状态助手的 `assess-context` 基于原生转录评估时，`assessment.estimates.contextTailUpperBoundTokens` 是最新响应边界之后的上下文增长上界。使用有来源的估计，换轮、换模型或压缩后重新核对。
 
+已核验的附件可以更新检查点的回执代际，同时保留早先的原生输入条目。下一个普通回合续绑时，运行时可用相邻原始 Hook 定位，再核对旧前缀、附件范围、回合边界及当前原文。原生 App Server 直接开启相邻普通回合时，须从原件核对相同的执行设置和权限字段。遇到尚未核清的权限变化、前缀变化或额外回合时，保留原合同和未确认效果。
+
 `includeNativeInputs:true` 的证据摘要过大时，`nativeInputEvidence.details` 为 `omitted-bounded-result`，保留真实来源、完整性和恢复标志，并给出各列表的 `counts`；列表和对账 cursor 被省略，不表示空输入或已读完。按其 `detailRead` 使用可用、兼容的现有 helper 执行只读 `status` 请求，保持相同的宿主环境和状态存储选择。核对返回的 storage、epoch、revision 及原生来源/宿主，再读取完整证据与需要的源部件；任何变化或不可用仍待核。只有取得并审查完整来源后，才使用其新鲜 cursor 对账。回退不安装组件、不改共享配置、不写状态，也不授予新的权限；helper 路径不可用时保留未决并寻找已获授权的兼容入口。
 
 普通读取后的对账使用 `nativeInputEvidence.state === "observed"` 及完整的返回游标。`unknown` 同时返回空 `pendingInputs` 时保留未决，并暂停依赖该输入的动作。同轮长输入 `bind` 还可返回下文的绑定审阅游标。有限重读仅兼容已核的同身份非控制追加。用量和命令输出只供核对。

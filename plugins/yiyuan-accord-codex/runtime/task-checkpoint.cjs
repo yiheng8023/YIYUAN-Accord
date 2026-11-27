@@ -637,7 +637,15 @@ function checkpointExtension(input, request, state, basis, entries) {
       input.inputSource !== 'native-input-event' || input.nativeControlRecovery ||
       !crossTurn && canonical(source) !== canonical(basis.source) || canonical(proof.inputBasis) !== canonical(basis)) return null;
   const last = entries.at(-1), review = input.nativeInputReconciliation;
-  const boundary = entries.findIndex(item => item.epoch === proof.epoch);
+  const exactBoundary = entries.findIndex(item => item.epoch === proof.epoch);
+  const firstCurrent = entries.findIndex(item => item.turnId === input.turnId);
+  // A reviewed image can advance the receipt without appending a Hook entry.
+  // Across the next ordinary turn, the adjacent Hook locates the split. The
+  // reader still verifies its position against the saved prefix and root edge.
+  const reviewedBoundary = exactBoundary < 0 && crossTurn && !review && firstCurrent > 0 &&
+    input.reviewedMultipartRecords?.some(record => record.recordOffset >= proof.cursor.anchorOffset &&
+      record.recordOffset < proof.cursor.endOffset && record.parts?.some(part => part.type === 'image'));
+  const boundary = reviewedBoundary ? firstCurrent - 1 : exactBoundary;
   // A media-only reconciliation creates a receipt epoch, not a human input.
   // Its retained cursor and the checkpoint prefix are both verified by the reader.
   const from = boundary < 0 && crossTurn && review ? entries.findIndex(item => item.epoch === review.previousEpoch) : boundary;
@@ -646,7 +654,7 @@ function checkpointExtension(input, request, state, basis, entries) {
   const previousTurn = crossTurn && boundary >= 0 && entries[boundary].turnId !== input.turnId &&
     entries[boundary].source === 'native-input-event' && !entries[boundary].nativeEvidence?.recordSha256
     ? entries[boundary].turnId : null;
-  if (from < 0 || boundary === entries.length - 1 ||
+  if (from < 0 || (reviewedBoundary && !previousTurn) || boundary === entries.length - 1 ||
       last.epoch !== input.epoch && last.epoch !== review?.previousEpoch || last.promptSha256 !== input.promptSha256 ||
       entries.slice(previousTurn ? boundary + 1 : crossTurn ? from : 0).some(item => item.source !== 'native-input-event' ||
         item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
