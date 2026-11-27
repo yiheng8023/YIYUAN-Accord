@@ -7516,6 +7516,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             {'skills': {'entries': {ident: {'shown': True}}}},
             {'cloud_skills': {'entries': {ident: {'fingerprint': 'b' * 64}}}},
             {'tools': {'gone': None, 'tool': 'description'}, 'host_skills': {'entries': {ident: None}}},
+            {'host_skills': {'entries': {ident: None}, 'roots': {'default': 'current'}, 'usage': {'tokens': 4}},
+             'tools': {'mcp__retired': None},
+             'top_level_tools': {'collaboration.spawn_agent': 'a' * 40}},
             {'skills': {'entries': {ident: {'shown': False}}}, 'cloud_skills': {'entries': {ident: None}}},
             {'host_skills': {'version': 1, 'roots': {'alias': None, 'other': 'root'},
                 'usage': {'tokens': 4}, 'instructionsSent': True, 'omitDescriptions': False,
@@ -7553,6 +7556,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             {'host_skills': {'entries': {}}, 'model': {}},
             {'host_skills': {'entries': {}}, 'tools': {'bad': 1}},
             {'top_level_tools': {'tool': {'permission': 'allow'}}},
+            {'top_level_tools': {'tool': 'g' * 40}},
+            {'top_level_tools': {'tool': 'a' * 39}},
             {'top_level_tools': ['tool']},
         ]
         for placement in ('early', 'late'):

@@ -503,8 +503,10 @@ function directoryDelta(line) {
   return Object.entries(state).every(([section, value]) => {
     if (section === 'tools') return value === null || object(value) &&
       Object.values(value).every(item => item === null || typeof item === 'string');
+    // Removal or a native tool-definition fingerprint. Neither conveys permission.
     if (section === 'top_level_tools') return object(value) &&
-      Object.entries(value).every(([name, item]) => text(name) && item === null);
+      Object.entries(value).every(([name, item]) => text(name) &&
+        (item === null || typeof item === 'string' && /^[0-9a-f]{40}$/u.test(item)));
     if (section === 'environments') return Object.keys(state).length > 1 && object(value);
     if (section === 'host_skills' && fields(value, {body: item => typeof item === 'string'})) return true;
     return ['skills', 'cloud_skills', 'host_skills'].includes(section) && catalog(value);
