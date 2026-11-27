@@ -58,7 +58,7 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 自 3.3.2 起，原生轮次核验成功后，bind 会将 `nativeInputOriginProof` 与检查点一同保存，绑定当时的回执、输入基准、epoch、会话和工作区。只有运行时可写入这项定位依据。普通查找最多读取 16 MiB。已有证明可定位原锚点，从锚点到当前末尾最多核验 32 MiB。判读锚点处的用量时，读取器从文件头或剩余额度内核对相邻记录。若其中有本会话、本回合已开始的压缩，须等到同一事件完成才能报告可用窗口。只读检查保留原锚点、回执和暂停。旧输入基准、来源漂移或超出核验范围时，依赖它的操作须等原件核清后再判断。
 
-若完整核验超出常规的 32 MiB，使用 `inspect_task_state` 并传 `includeNativeInputs: true`。先查看返回的证据状态与覆盖范围。若完整核验仍不可用，在有可核当前收据的桌面聊天中，`nativeInputEvidence.recentCapturedInput` 可给出一条近期用户输入的原件位置与 SHA-256。读取 `read_task_input` 时，用它的 `inputIndex` 作 `index`、`receiptEpoch` 作 `expectedReceiptEpoch`，按页读完并核对 `promptSha256`。该项能确认这条消息的原文，先前和随后输入仍待复核。结合原检查点、暂停、宿主原件、已有授权与写者核清具体工作依赖，继续已有足够依据的工作，保留其余待办及源端恢复。
+若完整核验超出常规的 32 MiB 或宿主换了记录文件，使用 `inspect_task_state` 并传 `includeNativeInputs: true`。先查看返回的证据状态与覆盖范围。有可核当前收据时，`nativeInputEvidence.recentCapturedInput` 可给出一条近期用户输入的原件位置与 SHA-256。换文件时，读取器核对新文件尾部 16 MiB 内相邻的用户原文、完成事件和 Hook 收据。读取 `read_task_input` 时，用 `inputIndex` 作 `index`、`receiptEpoch` 作 `expectedReceiptEpoch`，按页读完并核对 `promptSha256`。先前和随后输入仍待复核。结合原检查点、暂停、宿主原件、已有授权与写者核清具体工作依赖，继续已有足够依据的工作，保留其余待办及源端恢复。
 
 有当前有效检查点且只剩读取范围限制时，受控接管的 `prepare` 可按同一 epoch
 和修订进入专用长读。读证完成后再核原检查点、宿主和受保护输入，然后才允许

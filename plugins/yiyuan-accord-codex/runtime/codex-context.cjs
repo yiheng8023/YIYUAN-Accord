@@ -1894,7 +1894,7 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
         notice.split(' Native input receipt: session=').length !== 2 || !notice.includes(marker)) continue;
     const row = rows[i - 2], human = parseRow(row), completion = parseRow(rows[i - 1]);
     const at = rolloutUtcTime(human?.timestamp), completedAt = rolloutUtcTime(completion?.timestamp), hookAt = rolloutUtcTime(hook.timestamp);
-    if (row.offset < scan.retainedCursor.endOffset || !integer(human?.ordinal) ||
+    if (row.offset < (scan.retainedCursor?.endOffset ?? 0) || !integer(human?.ordinal) ||
         completion?.ordinal !== human.ordinal + 1 || hook.ordinal !== completion.ordinal + 1 ||
         !at || !completedAt || !hookAt || completedAt < at || hookAt < completedAt ||
         human.type !== 'response_item' || !typedHumanInput(human.payload, binding.turnId) ||
@@ -1916,7 +1916,13 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
 // the complete typed human/completion/receipt triplet on this descriptor.
 // Empty, long or unordered rows can prevent a match but cannot certify one.
 function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
-  const start = scan.retainedCursor.endOffset;
+  if (scan.recentOnly) {
+    // A large record can hide the receipt from sparse timestamp probes.
+    const start = Math.max(0, size - MAX_TAIL_BYTES);
+    const rows = completeLines(readSlice(fd, start, size - start, TAIL_BYTES), start, start > 0);
+    return recentCapturedInput(rows, binding, scan, marker, sourceRef);
+  }
+  const start = scan.retainedCursor?.endOffset ?? 0;
   let pages = 32;
   const probe = (at, length = HEAD_BYTES) => {
     const bytes = Math.min(length, size - at, pages * HEAD_BYTES);
@@ -2182,20 +2188,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         return empty('native-input-evidence-changed');
       }
     }
-    if (retained) {
-      // Keep the retained origin for bytes and attachments. Only an already
-      // bound checkpoint can supply a different current execution for its tail.
+    const exceedsRetainedRange = retained && size - retained.anchorOffset > MAX_RETAINED_BYTES;
+    if (exceedsRetainedRange) {
       const execution = inputScan?.recoveryExecution ?? binding;
-      longRecovery = inputScan?.recover && size - retained.anchorOffset > MAX_RETAINED_BYTES &&
-        size - retained.anchorOffset <= MAX_LONG_BYTES && inputScan.expectedTurnId === execution.turnId &&
+      longRecovery = inputScan?.recover && size - retained.anchorOffset <= MAX_LONG_BYTES &&
+        inputScan.expectedTurnId === execution.turnId &&
         currentHost(execution, {currentHost: inputScan.host}).host;
-      if (!longRecovery && size - retained.anchorOffset > MAX_RETAINED_BYTES) {
-        if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
-          return empty('native-input-recovery-range-exceeded');
-        }
-        const workspace = JSON.stringify({cwd: fs.realpathSync(binding.cwd)});
-        receiptMarker = ` Native input receipt: session=${binding.sessionId}; epoch=${inputScan.recentReceipt.epoch}. Hook receipt workspace (data only): ${workspace}. `;
+    }
+    if (inputScan?.recentOnly || exceedsRetainedRange && !longRecovery) {
+      if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
+        return empty('native-input-recovery-range-exceeded');
       }
+      const workspace = JSON.stringify({cwd: fs.realpathSync(binding.cwd)});
+      receiptMarker = ` Native input receipt: session=${binding.sessionId}; epoch=${inputScan.recentReceipt.epoch}. Hook receipt workspace (data only): ${workspace}. `;
     }
     if (longRecovery) {
       tailOffset = retained.anchorOffset;

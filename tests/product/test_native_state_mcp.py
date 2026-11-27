@@ -4245,6 +4245,12 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertTrue(self.read_receipt()['interrupted'])
 
     def test_recent_desktop_receipt_survives_full_input_window(self):
+        self.check_recent_desktop_receipt()
+
+    def test_recent_desktop_receipt_after_rollout_switch(self):
+        self.check_recent_desktop_receipt(switch_rollout=True)
+
+    def check_recent_desktop_receipt(self, *, switch_rollout=False):
         self.native_context(v2=True)
         self.append_native_message(id='reviewed')
         initial = self.reconcile_initial_input()
@@ -4261,8 +4267,18 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                     timestamp = (clock + timedelta(seconds=second)).isoformat().encode()
                     stream.write(b'{"timestamp":"' + timestamp + b'","type":"response_item",'
                                  b'"payload":{"type":"reasoning","data":"' + b'x' * 8192 + b'"}}\n')
-        timed_rows(-4250, 4250)
-        self.append_rollout(path, rollout_record('compacted', {'replacement_history': []}))
+        if switch_rollout:
+            origin = path
+            path = origin.with_name(origin.name.replace('00-00-00', '00-00-01'))
+            head = self.read_rollout(origin)[0]
+            head['ordinal'] = 99
+            head['payload']['history_base'] = {'thread_id': self.turn_metadata['session_id'],
+                                               'end_ordinal_exclusive': 99, 'end_byte_offset': origin.stat().st_size}
+            self.append_rollout(path, head)
+            self.turn_metadata['turn_id'] = 'next-root-after-rollout-switch'
+        else:
+            timed_rows(-4250, 4250)
+            self.append_rollout(path, rollout_record('compacted', {'replacement_history': []}))
         text = 'Read the retained file and report its digest.'
         meta = self.turn_metadata
         notice = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
@@ -4281,11 +4297,15 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         offset = path.stat().st_size
         for index, row in enumerate(rows):
             self.append_rollout(path, {'timestamp': stamp, 'ordinal': 100 + index, **row})
+        if switch_rollout:
+            self.append_rollout(path, {'timestamp': stamp, 'ordinal': 103,
+                **rollout_record('compacted', {'replacement_history': ['x' * (2 * 1024 * 1024)]})})
         old_state = next(self.state.glob('*.state.json')).read_bytes()
         old_receipt = self.receipt_path().read_bytes()
         snapshot = self.native_input_preview()
         evidence = snapshot['nativeInputEvidence']
-        self.assert_unknown(evidence, 'native-input-recovery-range-exceeded')
+        reason = 'native-input-evidence-changed' if switch_rollout else 'native-input-recovery-range-exceeded'
+        self.assert_unknown(evidence, reason)
         self.assertEqual(snapshot['mode'], 'paused')
         self.assertEqual(snapshot['checkpoint']['unresolved'], contract['unresolved'])
         self.assertNotIn('cursor', evidence)
@@ -4303,14 +4323,19 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, initial['nativeInputEvidence']['cursor'])['isError'])
         # The original input is now beyond a 16 MiB suffix. Equal later text with
         # a different receipt epoch cannot substitute for the exact older triplet.
-        timed_rows(1, 2250)
+        if not switch_rollout:
+            timed_rows(1, 2250)
         duplicate = json.loads(json.dumps(rows))
         duplicate[2]['payload']['content'][0]['text'] = notice.replace(snapshot['epoch'], initial['epoch'])
         for index, row in enumerate(duplicate):
             self.append_rollout(path, {'timestamp': (clock + timedelta(seconds=2251)).isoformat(), 'ordinal': 2400 + index, **row})
-        self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
+        if not switch_rollout:
+            self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
         # Even a later unseen input cannot be acknowledged by this one positive witness.
-        self.append_native_message(text='Halt the pending write.', id='newer-uncaptured')
+        if switch_rollout:
+            self.append_rollout(path, message('user', 'Halt the pending write.', 'user.text', {'provenance': {'type': 'user'}}))
+        else:
+            self.append_native_message(text='Halt the pending write.', id='newer-uncaptured')
         held = self.native_input_preview()
         self.assertEqual(held['nativeInputEvidence']['recentCapturedInput'], recent)
         self.assertNotIn('cursor', held['nativeInputEvidence'])
@@ -4320,11 +4345,16 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         os.utime(self.receipt_path(), (skew, skew))
         skewed = self.input_evidence()
         self.assertEqual(skewed['state'], 'unknown')
-        self.assertNotIn('recentCapturedInput', skewed)
+        self.assertEqual(skewed.get('recentCapturedInput'), recent if switch_rollout else None)
         os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
         self.turn_metadata['model'] = 'different-model'
         self.assertNotIn('recentCapturedInput', self.input_evidence())
         self.turn_metadata['model'] = 'observed-model'
+        if switch_rollout:
+            receipt = json.loads(old_receipt)
+            receipt['turnId'] = receipt['nativeInputs'][-1]['turnId'] = 'stale-turn'
+            write_fixture_json(self.receipt_path(), receipt)
+            self.assertNotIn('recentCapturedInput', self.input_evidence())
         for flag in ('needsNativeReplay', 'needsResumeReconciliation', 'interrupted'):
             with self.subTest(flag=flag):
                 receipt = json.loads(old_receipt)
@@ -4356,7 +4386,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                     ordinal = 101 if fault == 'reordered' and index == 2 else 100 + index
                     self.append_rollout(path, {'timestamp': stamp, 'ordinal': ordinal, **row})
                 observed = self.input_evidence()
-                self.assertEqual(observed['reason'], 'native-input-recovery-range-exceeded')
+                self.assertEqual(observed['reason'], reason)
                 self.assertNotIn('recentCapturedInput', observed)
         self.assertEqual(next(self.state.glob('*.state.json')).read_bytes(), old_state)
         self.assertEqual(self.receipt_path().read_bytes(), old_receipt)

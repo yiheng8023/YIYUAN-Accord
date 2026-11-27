@@ -680,28 +680,34 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const basis = inputBasis(input);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
-  if (input.nativeContextSource && !sameTranscript(input.nativeContextSource.transcriptPath, basis.source.transcriptPath)) {
-    return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: []};
+  const source = input.nativeContextSource;
+  const sourceChanged = source && !sameTranscript(source.transcriptPath, basis.source.transcriptPath);
+  const entries = retainedInputs(input), last = entries?.at(-1);
+  const recentReceipt = request.op === 'status' && request.nativeInputEvidence === true && request.currentHost &&
+    !needsInput(input) && !input.interrupted && input.inputSource === 'native-input-event' &&
+    last?.source === 'native-input-event' && last.epoch === input.epoch && last.epoch !== basis.anchorEpoch &&
+    state?.epoch !== input.epoch && last.turnId === input.turnId && last.promptSha256 === input.promptSha256
+    ? {epoch: last.epoch, promptSha256: last.promptSha256, inputIndex: entries.length - 1,
+      mtimeMs: request.receiptMtimeMs} : null;
+  if (sourceChanged) {
+    // A read-only witness from the new file cannot extend the old cursor.
+    const recent = recentReceipt && source.turnId === input.turnId && source.sessionId === request.session_id &&
+      samePath(source.cwd, request.cwd) &&
+      nativeInputReader?.(source, {host: request.currentHost, recentReceipt, recentOnly: true}).recentCapturedInput;
+    return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: [],
+      ...(recent ? {recentCapturedInput: recent} : {})};
   }
   if (!nativeInputReader) return {state: 'unknown', reason: 'native-input-reader-unavailable', pendingInputs: []};
-  const entries = retainedInputs(input), start = entries?.findIndex(item => item.epoch === basis.anchorEpoch);
+  const start = entries?.findIndex(item => item.epoch === basis.anchorEpoch);
   if (start === undefined || start < 0 || basis.source.sessionId !== request.session_id ||
       !samePath(path.resolve(basis.source.cwd), path.resolve(request.cwd))) {
     return {state: 'unknown', reason: 'native-input-basis-unavailable', pendingInputs: []};
   }
   const historical = state?.epoch !== input.epoch ? historicalOriginProof(input, request, state) : null;
-  const last = entries.at(-1);
   if (historical && (canonical(historical.inputBasis) !== canonical(basis) ||
       last?.epoch !== input.epoch && !input.nativeInputReconciliation)) {
     return {state: 'unknown', reason: 'native-input-basis-unavailable', pendingInputs: []};
   }
-  const recentReceipt = request.op === 'status' && request.nativeInputEvidence === true && request.currentHost &&
-    !needsInput(input) && !input.interrupted && input.inputSource === 'native-input-event' &&
-    last?.source === 'native-input-event' && last.epoch === input.epoch && last.epoch !== basis.anchorEpoch &&
-    state?.epoch !== input.epoch && last.turnId === input.turnId &&
-    last.promptSha256 === input.promptSha256 && canonical(input.nativeContextSource) === canonical(basis.source)
-    ? {epoch: last.epoch, promptSha256: last.promptSha256, inputIndex: entries.length - 1,
-      mtimeMs: request.receiptMtimeMs} : null;
   const retained = retainedOriginCursor(input, request, state);
   const checkpointCursor = recover ? checkpointOriginProof(input, request, state)?.cursor : null;
   const crossTurn = basis.source.turnId !== input.turnId, review = input.nativeInputReconciliation;
@@ -726,7 +732,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     retainedCursor: extension?.cursor ?? retained ?? historical?.cursor, checkpointExtension: extension,
     checkpointCursor: checkpointCursor ?? (extension && retained),
     ...(execution ? {recoveryExecution: execution} : {}),
-    recoveredControl: input.nativeControlRecovery, resumeControl, recentReceipt, recover,
+    recoveredControl: input.nativeControlRecovery, resumeControl, recover,
+    recentReceipt: recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
     coverage: reviewedRecords(input), readPart, nextBasis, bindAppendRetry});
 }
 function projectInputEvidence(evidence) {
