@@ -771,14 +771,14 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assertFalse(bound['isError'], bound)
         return session, status, contract
 
-    def append_unproved_composer(self, turn, *, finish_previous=False):
+    def append_unproved_composer(self, turn, *, finish_previous=False, context_fields=None):
         if finish_previous:
             previous = self.turn_metadata['turn_id']
             self.append_timed_rows([rollout_event('task_complete', turn_id=previous, root_turn_id=previous, error=None)])
         self.turn_metadata['turn_id'] = turn
         self.append_timed_rows([task_started(turn, turn, 'composer'),
             rollout_record('turn_context', {'turn_id': turn, 'cwd': str(self.work),
-                                                 'model': self.turn_metadata['model']})])
+                                                 'model': self.turn_metadata['model'], **(context_fields or {})})])
 
     def automatic_capacity_retry(self, turn='retry-turn', trigger='capacity_retry_automatic'):
         meta = self.turn_metadata
@@ -5238,168 +5238,6 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.append_rollout(transcript, rollout_record('response_item', {**photo, 'id': 'new-image'}))
         self.submit_native_prompt('See attached', transcript, self.turn_metadata)
         self.assertEqual([r['itemId'] for r in self.input_evidence()['enrichments']], ['new-image'])
-
-    def test_long_bind_uses_current_ordinary_turn_with_reviewed_attachment(self):
-        self.check_long_ordinary_turn_with_reviewed_attachment()
-
-    def test_long_ordinary_turn_returns_a_readable_bounded_detail_locator(self):
-        self.check_long_ordinary_turn_with_reviewed_attachment(bounded=True)
-
-    def test_long_cross_turn_checkpoint_with_new_hook_receipt(self):
-        self.check_long_ordinary_turn_with_reviewed_attachment(new_receipt=True)
-
-    def check_long_ordinary_turn_with_reviewed_attachment(self, *, bounded=False, new_receipt=False):
-        session, initial, contract = self.app_message_contract(unresolved=['Await confirmation'])
-        self.assert_pause_applied(initial['epoch'], 1, reason='Wait')
-        transcript = self.rollout_path()
-        photo = self.wrapped_png(self.png_fixture(), 'See attached', 'photo')
-        photo_offset = transcript.stat().st_size
-        self.append_rollout(transcript, rollout_record('response_item', photo))
-        self.submit_native_prompt('See attached', transcript, self.turn_metadata)
-        pending = self.native_input_preview()
-        self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
-        append_assistant_padding(transcript, 62, 512 * 1024)
-        old_turn = self.turn_metadata['turn_id']
-        self.turn_metadata['model'] = 'later-model'
-        self.append_unproved_composer('next-human-turn', finish_previous=True)
-        self.submit_native_text('Continue editing the report.')
-        receipt = self.read_receipt()
-        self.assertEqual(receipt['nativeInputBasis']['source']['turnId'], old_turn)
-        self.assertEqual(receipt['turnId'], 'next-human-turn')
-        self.assertFalse(self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=2, **contract)['isError'])
-        state = self.read_checkpoint()
-        self.assertEqual((state['epoch'], state['revision']), (receipt['epoch'], 3))
-        append_assistant_padding(transcript, 5, 512 * 1024)
-        self.assertGreater(transcript.stat().st_size, 32 * 1024 * 1024)
-
-        call = self.direct_state_caller(timeout=20)
-
-        def inspect_input(**options):
-            result = call('inspect_task_state', includeNativeInputs=True, **options)
-            self.assertFalse(result['isError'], result)
-            return result['structuredContent']['checkpoint']['snapshot']
-
-        if bounded:
-            entry = self.configuration_control()
-            entry['timestamp'] = datetime.now(timezone.utc).isoformat()
-            with transcript.open('ab') as stream:
-                stream.write((json.dumps(entry).encode() + b'\n') * 600)
-        if new_receipt:
-            suffix = ('Check this input without resuming.', 'Keep the second instruction pending.')
-            for index, prompt in enumerate(suffix):
-                self.submit_native_text(prompt, id=f'fresh-user-{index}')
-            receipt = self.read_receipt()
-            self.assertNotEqual(receipt['epoch'], state['epoch'])
-            self.assertEqual(receipt['nativeInputBasis'], state['nativeInputOriginProof']['inputBasis'])
-        before = self.state_snapshot()
-        current = inspect_input()
-        evidence = current['nativeInputEvidence']
-        if bounded:
-            self.assertEqual((evidence['state'], evidence['details']), ('observed', 'omitted-bounded-result'))
-            self.assertEqual(evidence['counts'], {'records': 3, 'pendingInputs': 0, 'enrichments': 0, 'controls': 600})
-            locator = evidence['detailRead']
-            result = self.run_node_json([locator['helperPath']], locator['request'])
-            full = self.json_output(result)
-            self.assertEqual((full['epoch'], full['revision'], full['storage']),
-                             (current['epoch'], current['revision'], current['storage']))
-            details = full['nativeInputEvidence']
-            self.assertEqual(details['state'], 'observed', details)
-            self.assertTrue(details['latestNativeInputsComplete'])
-            self.assertFalse(details['sourceReleaseAllowed'])
-            self.assertEqual((len(details['records']), len(details['controls'])), (3, 600))
-            self.assertEqual(details['cursor'], locator['request']['evidenceCursor'])
-            self.assertTrue(details['sourceRef'].endswith(transcript.name))
-            stale = {**locator['request'], 'expectedRevision': current['revision'] + 1}
-            self.assertNotEqual(self.run_node_json([locator['helperPath']], stale).returncode, 0)
-            wrong_version = {**locator['request'], 'runtimeVersion': 'different-version'}
-            self.assertNotEqual(self.run_node_json([locator['helperPath']], wrong_version).returncode, 0)
-            wrong = {**locator['request'], 'evidenceCursor': {**details['cursor'], 'prefixSha256': '0' * 64}}
-            self.assertNotEqual(self.run_node_json([locator['helperPath']], wrong).returncode, 0)
-            self.assertEqual(self.state_snapshot(), before)
-            return
-        self.assertEqual((current['epoch'], current['revision'], current['mode']), (receipt['epoch'], 3, 'paused'))
-        self.assertEqual(current['currentInputReconciled'], not new_receipt)
-        self.assertEqual(evidence['state'], 'observed', evidence)
-        self.assertTrue(evidence['latestInputReconciled'])
-        self.assertTrue(evidence['latestNativeInputsComplete'])
-        self.assertFalse(evidence['sourceReleaseAllowed'])
-        self.assertEqual(evidence['currentTurnId'], 'next-human-turn')
-        if new_receipt:
-            self.assertEqual([row['itemId'] for row in evidence['records'][-2:]], ['fresh-user-0', 'fresh-user-1'])
-        image_record = next(row for row in evidence['records'] if row['itemId'] == 'photo')
-        self.assertEqual(len(image_record['parts']), 4)
-        selector = source_part(evidence, image_record, 2)
-        image_read = call('read_task_input', expectedReceiptEpoch=receipt['epoch'], sourcePart=selector)
-        self.assertFalse(image_read['isError'], image_read)
-        image, = [block for block in image_read['content'] if block['type'] == 'image']
-        self.assertEqual((image['mimeType'], base64.b64decode(image['data'])), ('image/png', self.png_fixture()))
-        stale_image = call('read_task_input', expectedReceiptEpoch=initial['epoch'], sourcePart=selector)
-        self.assertTrue(stale_image['isError'], stale_image)
-        cancelled = inspect_input(cancel=True)
-        self.assertEqual(cancelled['nativeInputEvidence']['reason'], 'native-input-recovery-cancelled')
-        self.assertEqual(self.state_snapshot(), before)
-        for field in ('model', 'turn_id'):
-            wrong = json.loads(json.dumps(self.params))
-            wrong['_meta']['x-codex-turn-metadata'][field] = 'different-' + field
-            held = inspect_input(params=wrong)['nativeInputEvidence']
-            self.assertEqual(held['state'], 'unknown', held)
-        self.assertEqual(self.state_snapshot(), before)
-
-        args = dict(action='bind', epoch=receipt['epoch'], expectedRevision=3, **contract)
-        stale = call('manage_task_state', **{**args, 'epoch': initial['epoch']})
-        self.assertTrue(stale['isError'], stale)
-        paused = call('manage_task_state', **{**args, 'resumeReason': 'Unsupported resume'})
-        self.assertTrue(paused['isError'], paused)
-        self.assertEqual(self.state_snapshot(), before)
-        with transcript.open('r+b') as stream:
-            stream.seek(photo_offset)
-            row = stream.readline()
-            altered = photo_offset + row.index(base64.b64encode(self.png_fixture())) + 24
-            stream.seek(altered)
-            byte = stream.read(1)
-            stream.seek(altered)
-            stream.write(b'B' if byte == b'A' else b'A')
-        changed = inspect_input()['nativeInputEvidence']
-        self.assert_unknown(changed, 'native-input-evidence-changed')
-        self.assertTrue(call('read_task_input', expectedReceiptEpoch=receipt['epoch'], sourcePart=selector)['isError'])
-        self.assertTrue(call('manage_task_state', **args)['isError'])
-        self.assertEqual(self.state_snapshot(), before)
-        with transcript.open('r+b') as stream:
-            stream.seek(altered)
-            stream.write(byte)
-
-        if new_receipt:
-            length = transcript.stat().st_size
-            for reason in ('native-input-control-unrecognized', 'native-input-recovery-range-exceeded'):
-                if reason == 'native-input-control-unrecognized':
-                    self.append_rollout(transcript, rollout_record('world_state', {'full': False, 'state': {'unknown': {}}}))
-                else:
-                    with transcript.open('r+b') as stream:
-                        stream.truncate(evidence['cursor']['anchorOffset'] + 96 * 1024 * 1024 + 1)
-                self.assertEqual(inspect_input()['nativeInputEvidence']['reason'], reason)
-                self.assertTrue(call('manage_task_state', **args)['isError'])
-                self.assertEqual(self.state_snapshot(), before)
-                with transcript.open('r+b') as stream:
-                    stream.truncate(length)
-
-        result = call('manage_task_state', **args)
-        self.assertFalse(result['isError'], result)
-        saved = self.stored_status(session)
-        self.assertEqual((saved['epoch'], saved['revision'], saved['mode']), (receipt['epoch'], 4, 'paused'))
-        self.assertEqual(saved['checkpoint']['outputs'], contract['outputs'])
-        self.assertEqual(saved['checkpoint']['unresolved'], contract['unresolved'])
-        self.assertEqual(self.read_receipt(), receipt)
-        self.assertEqual(inspect_input()['nativeInputEvidence']['state'], 'observed')
-        if new_receipt:
-            self.append_unproved_composer('first-unbound-turn', finish_previous=True)
-            self.append_native_message(text='Continue in this new turn.', id='first-input')
-            self.submit_native_prompt('Continue in this new turn.', transcript, self.turn_metadata)
-            first = inspect_input()
-            self.assertEqual(first['nativeInputEvidence']['reason'], 'native-input-recovery-range-exceeded')
-            prior = self.state_snapshot()
-            self.assertTrue(call('manage_task_state', **{**args, 'epoch': first['epoch'], 'expectedRevision': 4})['isError'])
-            self.assertEqual(self.state_snapshot(), prior)
-
 
     def test_native_png_source_selector_and_malformed_media_never_fetch_paths_or_urls(self):
         for kind in ('remote', 'invalid-base64', 'wrong-signature', 'over-budget', 'extra-human-text'):

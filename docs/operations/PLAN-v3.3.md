@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r212 · 2026-11-27。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r213 · 2026-11-27。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -8,9 +8,11 @@
 
 ### 3.3.20 发版主线
 
-第 108 条将六个入口的验收明确到实际职责。CLI 和桌面复用同一任务中经核对的核心行为，分别保留会改变结果的权限和配置差异。共享 IDE 核界面控制、权限及已有核心证据的适用性，SDK 核实际调用和所属资源。桌面、手机 Remote 各核与获准主机的同任务通信和结果对应，执行和插件生命周期归主机。历史手机记录支持结果可见及重连，停止控件可见但未点击；独立桌面控制端的实际收发仍缺直接证据。Windows 默认沙箱的启动故障单列。能力覆盖和入口生命周期的机器判据已按此区分，维护图可查每个入口义务的职责和原始判据。 [独立规格复核](C:/t/accord-108-roles/product-specification/review.json) · [OpenAI Remote 说明](https://learn.chatgpt.com/docs/remote-connections)
+第 108 条将六个入口的验收明确到实际职责。CLI 和桌面复用同一任务中经核对的核心行为，分别保留会改变结果的权限和配置差异。共享 IDE 核界面控制、权限及已有核心证据的适用性，SDK 核实际调用和所属资源。按第 109 条，Remote 核手机与获准电脑之间的一条通道。手机输入与结果回显、电脑同一任务的原生收发可用同一组原件。同一历史聊天里，电脑请求核对结果，手机回信确认看到；重连后仍可见。首次观察窗口内停止控件可见且未点击，后一次有电脑侧中断与恢复原件，手机点击的直接因果未知。执行和插件生命周期归电脑主机；本版无需第二台桌面设备配对或发起控制。Windows 默认沙箱的启动故障单列。能力覆盖和入口生命周期的机器判据已按此区分，维护图可查每个入口义务的职责和原始判据。 [手机与电脑的原生收发和 Android 恢复](C:/t/accord-108-roles/product-specification/mobile-host-channel-109.json) · [判据与历史兼容复核](C:/t/accord-108-roles/product-specification/role-patch-review-v1.json) · [OpenAI Remote 说明](https://learn.chatgpt.com/docs/remote-connections)
 
-本次实际维护中，主会话从启用目录按需选用 `domain-modeling`，读取受管理的原文后核对了执行、通信和证据复用三者，修正入账规则并更新双语术语。普通冷接收方从零历史核查九份原件，为 A05 分出三项可沿用原件复核、三项仍缺证的判断。接收方只查到一个 Skill 的描述，正文采用未证实。另在隔离 Windows App Server 上，用四次本机固定响应实测安装和加载、坏更新后的健康重试、两个宿主版本间恢复同一暂停会话、停用与卸载。十二次状态工具实际执行，27 个所属 Job 均自然结束。该变体支持 SDK 生命周期机制，旧的两次插件热更新失败保留。 [接收方决定与回读](C:/t/accord-108-continuity/independent-readback.json) · [生命周期原件核对](C:/t/accord-108-life/independent-readback.json)
+本次实际维护中，主会话从启用目录按需选用 `domain-modeling`，读取受管理的原文后核对了执行、通信和证据复用三者，修正入账规则并更新双语术语。普通冷接收方从零历史核查九份原件，为 A05 分出三项可沿用原件复核、三项仍缺证的判断。继续追查找到 r196 第 72 条的正式验收原件，当时已接纳健康原位继续、失败后核实效果与防重放、继承及恢复成本三项。第 70 条的未签材料并非这些结论的最后状态。r212 联合报告未收录此案；现行候选须根据原判和变更复核适用性。[r196 正式报告](C:/t/a3320r196-r72-admission/report.json) · [原始片段及当前适用边界](C:/t/accord-108-roles/product-specification/a05-original-three-review.json) 接收方只查到一个 Skill 的描述，正文采用未证实。第 110 条截图所指的聊天对应本次只读接续，原生回合已结束；主仓写权和发版责任仍由主27承担。另在隔离 Windows App Server 上，用四次本机固定响应实测安装和加载、坏更新后的健康重试、两个宿主版本间恢复同一暂停会话、停用与卸载。十二次状态工具实际执行，27 个所属 Job 均自然结束。此后同进程热更新再次出现安装成功而请求仍指向旧包。正常关闭旧进程、在同一隔离档案审阅八项新版 Hook 后，重开原暂停聊天，新回合仅收到一次新版路径的输入回执。待授权的输出保持缺席。逐插件停用覆盖仍暴露八项 Hook 和五项 Skill；在独占测试档案关闭插件特性后为零，再原生移除并核对两个版本的缓存，控制器全部退出。[更新、重开与卸载原件](C:/t/accord-108-life/lifecycle-108-readback.json) · [八个临时目录的清理回读](C:/t/accord-108-life/recovery-cleanup.json) [本次 Skill 使用原件](C:/t/accord-108-role-snapshot/skill-use.json) · [接收方决定与回读](C:/t/accord-108-continuity/independent-readback.json) · [生命周期原件核对](C:/t/accord-108-life/independent-readback.json)
+
+r213 开发包修正主会话跨回合的长输入恢复。r206 在第 109 条的原生记录上拒绝了有效范围，原检查点停在修订 121。隔离复核在同一份 46,341,039 字节的现场范围内识别 13 条记录，无待收与待补全；32 MiB 和 96 MiB 的既有扫描边界保留。初版补丁在随后发生的真实同回合压缩处再次拒绝，而且可能接纳回合标记矛盾的消息，独审暂缓。二版在同一文件固定至第 109 条真实压缩完成时核对了 13 条完整记录，并拒绝回合归属矛盾的消息。对第 110 条含截图的新输入，正常只读入口读到 14 条，明确保留一项图片待核。干净检出的十项回归通过；独立复核关闭初版两项问题。按职责划分入口的 95 项准入回归通过。[二版独审](C:/t/accord-108-roles/product-specification/cross-root-recovery-v2-review.json) 个人宿主的实时绑定仍须由实际加载的运行时核对。[二版读回](C:/t/accord-108-recovery-astra/v2/readback.json) [初版独审及两项问题](C:/t/accord-108-roles/product-specification/cross-root-recovery-review.json) [故障与修正复核](C:/t/accord-108-recovery-astra/diagnosis.json)
 
 r212（`0081a37a`）暂缓发行，公开版仍为 v3.3.19。主27用第 107 条原生输入在干净检出完成十一案初核、复核。报告接纳 11/18 案，已核 7/17 个范围、24/52 项义务，8 项功能要求中仅 A07 完整。Astra 已按最终报告复核。七个余案涉及准入入口交付与生命周期、自主接续、Codex 入口覆盖、系统集成、系统影响及整宿主生命周期。维护图由同一份报告和复核记录生成，共 170 个节点、538 条边。 [正式报告](C:/t/accord-r212-joint-107/joint04/report.json) · [复核](C:/t/accord-r212-joint-107/joint04/readback.json) · [维护图](C:/t/accord-r212-joint-107/joint04/maintenance-graph.json) · [Astra 整版审核](C:/t/accord-r211-release-astra-107/r212-exact-review.json) · [最终附记](C:/t/accord-r212-a02-astra-107/joint04-final-addendum.json)
 

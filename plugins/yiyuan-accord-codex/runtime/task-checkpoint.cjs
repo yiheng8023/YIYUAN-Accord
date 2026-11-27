@@ -623,9 +623,8 @@ const reviewedRecords = input => input?.nativeInputReconciliation?.recordCoverag
 function retainedOriginCursor(input, request, state) {
   return input.nativeInputReconciliation?.cursor ?? input.nativeControlRecovery?.cursor ?? checkpointOriginProof(input, request, state)?.cursor;
 }
-// The previous checkpoint is only a byte locator when a new same-turn Hook
-// appended to this receipt. Verify the old and new Hook sequences on opposite
-// sides of its cursor; the old epoch never becomes current write authority.
+// The checkpoint locates the previous bytes. Verify the old and new Hook
+// sequences on opposite sides of its cursor before extending the proof.
 function checkpointExtension(input, request, state, basis, entries) {
   const proof = state?.nativeInputOriginProof, source = input.nativeContextSource;
   const crossTurn = basis.source.turnId !== input.turnId;
@@ -642,14 +641,19 @@ function checkpointExtension(input, request, state, basis, entries) {
   // A media-only reconciliation creates a receipt epoch, not a human input.
   // Its retained cursor and the checkpoint prefix are both verified by the reader.
   const from = boundary < 0 && crossTurn && review ? entries.findIndex(item => item.epoch === review.previousEpoch) : boundary;
+  // A checkpoint in the immediately preceding root turn locates its own
+  // Hook, not a Hook in the new turn. The native reader must prove the edge.
+  const previousTurn = crossTurn && boundary >= 0 && entries[boundary].turnId !== input.turnId &&
+    entries[boundary].source === 'native-input-event' && !entries[boundary].nativeEvidence?.recordSha256
+    ? entries[boundary].turnId : null;
   if (from < 0 || boundary === entries.length - 1 ||
       last.epoch !== input.epoch && last.epoch !== review?.previousEpoch || last.promptSha256 !== input.promptSha256 ||
-      entries.slice(crossTurn ? from : 0).some(item => item.source !== 'native-input-event' ||
+      entries.slice(previousTurn ? boundary + 1 : crossTurn ? from : 0).some(item => item.source !== 'native-input-event' ||
         item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
   const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
-  return {cursor: proof.cursor, prefixInputs};
+  return {cursor: proof.cursor, prefixInputs, previousTurn};
 }
 function originProofForCommit(input, request, cursor, prior, cwd) {
   if (!cursor) {

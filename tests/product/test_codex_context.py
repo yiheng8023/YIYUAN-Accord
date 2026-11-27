@@ -1,3 +1,4 @@
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, append_assistant_padding, output_contract, rollout_event,
-    rollout_item, rollout_record, task_started,
+    rollout_item, rollout_record, source_part, task_started,
 )
 
 
@@ -1072,6 +1073,282 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         rejected = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
         self.assert_mcp_error(rejected, 'native-input-evidence-changed')
         self.assertEqual(self.files(), before)
+
+
+class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
+    def test_long_bind_uses_current_ordinary_turn_with_reviewed_attachment(self):
+        self.check_long_ordinary_turn_with_reviewed_attachment()
+
+    def test_long_ordinary_turn_returns_a_readable_bounded_detail_locator(self):
+        self.check_long_ordinary_turn_with_reviewed_attachment(bounded=True)
+
+    def test_long_cross_turn_checkpoint_with_new_hook_receipt(self):
+        self.check_long_ordinary_turn_with_reviewed_attachment(new_receipt=True)
+
+    def check_long_ordinary_turn_with_reviewed_attachment(self, *, bounded=False, new_receipt=False):
+        session, initial, contract = self.app_message_contract(unresolved=['Await confirmation'])
+        self.assert_pause_applied(initial['epoch'], 1, reason='Wait')
+        transcript = self.rollout_path()
+        photo = self.wrapped_png(self.png_fixture(), 'See attached', 'photo')
+        photo_offset = transcript.stat().st_size
+        self.append_rollout(transcript, rollout_record('response_item', photo))
+        self.submit_native_prompt('See attached', transcript, self.turn_metadata)
+        pending = self.native_input_preview()
+        self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
+        append_assistant_padding(transcript, 62, 512 * 1024)
+        old_turn = self.turn_metadata['turn_id']
+        self.turn_metadata['model'] = 'later-model'
+        old_context = {'root_turn_id': 'next-human-turn', 'collaboration_mode': {'mode': 'default',
+                       'settings': {'model': self.turn_metadata['model']}}} if new_receipt else None
+        self.append_unproved_composer('next-human-turn', finish_previous=True, context_fields=old_context)
+        self.submit_native_text('Continue editing the report.')
+        if new_receipt:
+            self.append_timed_rows([rollout_record('world_state', {'full': True, 'state': {
+                'permissions': {'instructions': 'fixture permissions', 'approved_command_prefixes': []}}})])
+        receipt = self.read_receipt()
+        self.assertEqual(receipt['nativeInputBasis']['source']['turnId'], old_turn)
+        self.assertEqual(receipt['turnId'], 'next-human-turn')
+        self.assertFalse(self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=2, **contract)['isError'])
+        state = self.read_checkpoint()
+        self.assertEqual((state['epoch'], state['revision']), (receipt['epoch'], 3))
+        append_assistant_padding(transcript, 5, 512 * 1024)
+        self.assertGreater(transcript.stat().st_size, 32 * 1024 * 1024)
+
+        call = self.direct_state_caller(timeout=20)
+
+        def inspect_input(**options):
+            result = call('inspect_task_state', includeNativeInputs=True, **options)
+            self.assertFalse(result['isError'], result)
+            return result['structuredContent']['checkpoint']['snapshot']
+
+        if bounded:
+            entry = self.configuration_control()
+            entry['timestamp'] = dt.datetime.now(dt.timezone.utc).isoformat()
+            with transcript.open('ab') as stream:
+                stream.write((json.dumps(entry).encode() + b'\n') * 600)
+        if new_receipt:
+            suffix = ('Check this input without resuming.', 'Keep the second instruction pending.')
+            for index, prompt in enumerate(suffix):
+                self.submit_native_text(prompt, id=f'fresh-user-{index}')
+            receipt = self.read_receipt()
+            self.assertNotEqual(receipt['epoch'], state['epoch'])
+            self.assertEqual(receipt['nativeInputBasis'], state['nativeInputOriginProof']['inputBasis'])
+        before = self.state_snapshot()
+        current = inspect_input()
+        evidence = current['nativeInputEvidence']
+        if bounded:
+            self.assertEqual((evidence['state'], evidence['details']), ('observed', 'omitted-bounded-result'))
+            self.assertEqual(evidence['counts'], {'records': 3, 'pendingInputs': 0, 'enrichments': 0, 'controls': 600})
+            locator = evidence['detailRead']
+            result = self.run_node_json([locator['helperPath']], locator['request'])
+            full = self.json_output(result)
+            self.assertEqual((full['epoch'], full['revision'], full['storage']),
+                             (current['epoch'], current['revision'], current['storage']))
+            details = full['nativeInputEvidence']
+            self.assertEqual(details['state'], 'observed', details)
+            self.assertTrue(details['latestNativeInputsComplete'])
+            self.assertFalse(details['sourceReleaseAllowed'])
+            self.assertEqual((len(details['records']), len(details['controls'])), (3, 600))
+            self.assertEqual(details['cursor'], locator['request']['evidenceCursor'])
+            self.assertTrue(details['sourceRef'].endswith(transcript.name))
+            stale = {**locator['request'], 'expectedRevision': current['revision'] + 1}
+            self.assertNotEqual(self.run_node_json([locator['helperPath']], stale).returncode, 0)
+            wrong_version = {**locator['request'], 'runtimeVersion': 'different-version'}
+            self.assertNotEqual(self.run_node_json([locator['helperPath']], wrong_version).returncode, 0)
+            wrong = {**locator['request'], 'evidenceCursor': {**details['cursor'], 'prefixSha256': '0' * 64}}
+            self.assertNotEqual(self.run_node_json([locator['helperPath']], wrong).returncode, 0)
+            self.assertEqual(self.state_snapshot(), before)
+            return
+        self.assertEqual((current['epoch'], current['revision'], current['mode']), (receipt['epoch'], 3, 'paused'))
+        self.assertEqual(current['currentInputReconciled'], not new_receipt)
+        self.assertEqual(evidence['state'], 'observed', evidence)
+        self.assertTrue(evidence['latestInputReconciled'])
+        self.assertTrue(evidence['latestNativeInputsComplete'])
+        self.assertFalse(evidence['sourceReleaseAllowed'])
+        self.assertEqual(evidence['currentTurnId'], 'next-human-turn')
+        if new_receipt:
+            self.assertEqual([row['itemId'] for row in evidence['records'][-2:]], ['fresh-user-0', 'fresh-user-1'])
+        image_record = next(row for row in evidence['records'] if row['itemId'] == 'photo')
+        self.assertEqual(len(image_record['parts']), 4)
+        selector = source_part(evidence, image_record, 2)
+        image_read = call('read_task_input', expectedReceiptEpoch=receipt['epoch'], sourcePart=selector)
+        self.assertFalse(image_read['isError'], image_read)
+        image, = [block for block in image_read['content'] if block['type'] == 'image']
+        self.assertEqual((image['mimeType'], base64.b64decode(image['data'])), ('image/png', self.png_fixture()))
+        stale_image = call('read_task_input', expectedReceiptEpoch=initial['epoch'], sourcePart=selector)
+        self.assertTrue(stale_image['isError'], stale_image)
+        cancelled = inspect_input(cancel=True)
+        self.assertEqual(cancelled['nativeInputEvidence']['reason'], 'native-input-recovery-cancelled')
+        self.assertEqual(self.state_snapshot(), before)
+        for field in ('model', 'turn_id'):
+            wrong = json.loads(json.dumps(self.params))
+            wrong['_meta']['x-codex-turn-metadata'][field] = 'different-' + field
+            held = inspect_input(params=wrong)['nativeInputEvidence']
+            self.assertEqual(held['state'], 'unknown', held)
+        self.assertEqual(self.state_snapshot(), before)
+
+        args = dict(action='bind', epoch=receipt['epoch'], expectedRevision=3, **contract)
+        stale = call('manage_task_state', **{**args, 'epoch': initial['epoch']})
+        self.assertTrue(stale['isError'], stale)
+        paused = call('manage_task_state', **{**args, 'resumeReason': 'Unsupported resume'})
+        self.assertTrue(paused['isError'], paused)
+        self.assertEqual(self.state_snapshot(), before)
+        with transcript.open('r+b') as stream:
+            stream.seek(photo_offset)
+            row = stream.readline()
+            altered = photo_offset + row.index(base64.b64encode(self.png_fixture())) + 24
+            stream.seek(altered)
+            byte = stream.read(1)
+            stream.seek(altered)
+            stream.write(b'B' if byte == b'A' else b'A')
+        changed = inspect_input()['nativeInputEvidence']
+        self.assert_unknown(changed, 'native-input-evidence-changed')
+        self.assertTrue(call('read_task_input', expectedReceiptEpoch=receipt['epoch'], sourcePart=selector)['isError'])
+        self.assertTrue(call('manage_task_state', **args)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        with transcript.open('r+b') as stream:
+            stream.seek(altered)
+            stream.write(byte)
+
+        if new_receipt:
+            length = transcript.stat().st_size
+            for reason in ('native-input-control-unrecognized', 'native-input-recovery-range-exceeded'):
+                if reason == 'native-input-control-unrecognized':
+                    self.append_rollout(transcript, rollout_record('world_state', {'full': False, 'state': {'unknown': {}}}))
+                else:
+                    with transcript.open('r+b') as stream:
+                        stream.truncate(evidence['cursor']['anchorOffset'] + 96 * 1024 * 1024 + 1)
+                self.assertEqual(inspect_input()['nativeInputEvidence']['reason'], reason)
+                self.assertTrue(call('manage_task_state', **args)['isError'])
+                self.assertEqual(self.state_snapshot(), before)
+                with transcript.open('r+b') as stream:
+                    stream.truncate(length)
+
+        result = call('manage_task_state', **args)
+        self.assertFalse(result['isError'], result)
+        saved = self.stored_status(session)
+        self.assertEqual((saved['epoch'], saved['revision'], saved['mode']), (receipt['epoch'], 4, 'paused'))
+        self.assertEqual(saved['checkpoint']['outputs'], contract['outputs'])
+        self.assertEqual(saved['checkpoint']['unresolved'], contract['unresolved'])
+        self.assertEqual(self.read_receipt(), receipt)
+        self.assertEqual(inspect_input()['nativeInputEvidence']['state'], 'observed')
+        if new_receipt:
+            edge_offset = transcript.stat().st_size
+            self.append_unproved_composer('first-unbound-turn', finish_previous=True)
+            self.append_native_message(text='Continue in this new turn.', id='first-input')
+            self.submit_native_prompt('Continue in this new turn.', transcript, self.turn_metadata)
+            first = inspect_input()
+            self.assertEqual(first['nativeInputEvidence']['reason'], 'native-input-current-turn-conflict')
+            prior = self.state_snapshot()
+            self.assertTrue(call('manage_task_state', **{**args, 'epoch': first['epoch'], 'expectedRevision': 4})['isError'])
+            self.assertEqual(self.state_snapshot(), prior)
+            self.check_long_first_composer(inspect_input, transcript, edge_offset, call, args)
+
+    def check_long_first_composer(self, inspect_input, transcript, edge_offset, call, args):
+        meta = self.turn_metadata
+        turn, model, previous = meta['turn_id'], meta['model'], 'next-human-turn'
+        for change in ('foreign-close', 'failed-close', 'subagent', 'gap', 'foreign-model', 'unknown-directory',
+                       'foreign-message-turn', 'foreign-retained-turn', 'foreign-retained-item', 'missing-retained-id',
+                       'metadata-absent', 'bare-context', 'rebuild-root', 'rebuild-model', 'rebuild-cwd',
+                       'rebuild-permissions', 'rebuild-settings', 'rebuild-incomplete', 'valid'):
+            with self.subTest(change=change):
+                with transcript.open('r+b') as stream:
+                    stream.truncate(edge_offset)
+                start = task_started(turn, turn, 'composer')
+                start['payload'].update(started_at=2, collaboration_mode_kind='default')
+                if change == 'subagent':
+                    start['payload']['turn_attribution']['parent_turn_id'] = previous
+                context = {'turn_id': turn, 'root_turn_id': turn, 'cwd': str(self.work), 'model': model,
+                           'collaboration_mode': {'mode': 'default', 'settings': {'model': model}}}
+                rows = [rollout_event('task_complete', turn_id=previous,
+                                      root_turn_id='foreign' if change == 'foreign-close' else previous,
+                                      completed_at=1, error='failed' if change == 'failed-close' else None),
+                        rollout_event('thread_settings_applied', thread_id=meta['thread_id'],
+                                      thread_settings={'model': model, 'cwd': str(self.work)}),
+                        start, rollout_record('world_state', {'full': False, 'state': {
+                            'unknown': {}} if change == 'unknown-directory' else {'host_skills': {'version': 1}}}),
+                        rollout_record('turn_context', context)]
+                if change == 'foreign-model':
+                    context['collaboration_mode']['settings']['model'] = 'other'
+                for ordinal, row in enumerate(rows, 200):
+                    row['ordinal'] = ordinal
+                if change == 'gap':
+                    rows[-1]['ordinal'] += 1
+                self.append_timed_rows(rows)
+                message = rollout_item('message', role='user', id='first-input',
+                                       content=[{'type': 'input_text', 'text': 'Continue in this new turn.'}])
+                if change != 'metadata-absent':
+                    message['payload']['internal_chat_message_metadata_passthrough'] = {
+                        'turn_id': previous if change == 'foreign-message-turn' else turn}
+                    retained_id = {'turn_id': previous if change == 'foreign-retained-turn' else turn,
+                                   'role': 'user', 'message_id': 'other' if change == 'foreign-retained-item' else 'first-input'}
+                    message['metadata'] = {'retained_source': {'id': None if change == 'missing-retained-id' else retained_id,
+                                                               'revision': 'synthetic-fixture', 'complete': True}}
+                self.append_timed_rows([message])
+                if change == 'valid':
+                    self.submit_native_text('Preserve the open items.', id='same-new-turn')
+                if change == 'bare-context':
+                    self.append_timed_rows([rollout_record('turn_context', context)])
+                if change.startswith('rebuild-') or change == 'valid':
+                    self.append_checkpoint_rebuild(change, context, rows[1], start)
+                before = self.state_snapshot()
+                snapshot = inspect_input()
+                proof = snapshot['nativeInputEvidence']
+                self.assertEqual(self.state_snapshot(), before)
+                bind = {**args, 'epoch': snapshot['epoch'], 'expectedRevision': 4}
+                if change not in ('metadata-absent', 'valid'):
+                    self.assertEqual(proof['state'], 'unknown', proof)
+                    if change.startswith(('foreign-message', 'foreign-retained', 'missing-retained')):
+                        self.assertEqual(proof['reason'], 'native-captured-input-prefix-mismatch')
+                    self.assertTrue(call('manage_task_state', **bind)['isError'])
+                    self.assertEqual(self.state_snapshot(), before)
+                    continue
+                self.assertEqual((proof['state'], proof['pendingInputs']), ('observed', []))
+                if change == 'metadata-absent':
+                    continue
+                directory = [item for item in proof['controls'] if item.get('section') == 'host_skills']
+                self.assertEqual(directory[-1]['turnId'], turn)
+                self.assertEqual(self.read_checkpoint()['revision'], 4)
+                result = call('manage_task_state', **bind)
+                self.assertFalse(result['isError'], result)
+                self.assertEqual((self.read_checkpoint()['epoch'], self.read_checkpoint()['revision']),
+                                 (snapshot['epoch'], 5))
+
+
+    def append_checkpoint_rebuild(self, change, context, settings_event, start):
+        turn, model, thread = context['turn_id'], context['model'], self.turn_metadata['thread_id']
+        usage = self.response_usage_record(turn)['payload']
+        stamp = dt.datetime.now(dt.timezone.utc)
+        millis = int(stamp.timestamp() * 1000)
+        rebuilt = dict(context)
+        settings = dict(settings_event['payload']['thread_settings'])
+        permissions = {'instructions': 'fixture permissions', 'approved_command_prefixes': []}
+        world = {'model': {'model': model}, 'environments': {'environments': {'local': {'cwd': str(self.work)}}},
+                 'permissions': permissions, 'collaboration_mode': {'mode': 'default', 'model': model}}
+        if change == 'rebuild-root':
+            rebuilt['root_turn_id'] = 'different-root'
+        if change == 'rebuild-model':
+            rebuilt['model'] = 'different-model'
+        if change == 'rebuild-cwd':
+            world['environments']['environments']['local']['cwd'] = str(self.work.parent)
+        if change == 'rebuild-permissions':
+            permissions['instructions'] = 'different permissions'
+        if change == 'rebuild-settings':
+            settings['permission_profile'] = 'different'
+        rows = [rollout_record('compacted', {'compaction_response_id': usage['response_id'],
+                    'latest_token_usage_record': usage, 'retained_context': {}, 'replacement_history': [],
+                    'replacement_history_metadata': [], 'resume_metadata': {'multi_agent_version': 'v2',
+                    'last_started_turn_id': turn, 'turn_attribution': start['payload']['turn_attribution'],
+                    'previous_turn_settings': {'model': model}}}),
+                rollout_record('world_state', {'full': True, 'state': world}), rollout_record('turn_context', rebuilt),
+                rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+                rollout_event('token_count', info={}, rate_limits={}),
+                rollout_event('item_completed', thread_id=thread, turn_id=turn, started_at_ms=millis,
+                              completed_at_ms=millis, item={'type': 'ContextCompaction', 'id': 'rebuild'})]
+        if change == 'rebuild-incomplete':
+            rows.pop()
+        self.append_timed_rows([{**row, 'ordinal': ordinal, 'timestamp': stamp.isoformat()}
+                                for ordinal, row in enumerate(rows, 300)])
 
 
 if __name__ == "__main__":
