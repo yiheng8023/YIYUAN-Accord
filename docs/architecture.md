@@ -430,6 +430,15 @@ extensions and their output cannot promote themselves to user authority. A Hook
 can guard supported execution points; do not extend that claim to other paths or
 confuse a model interpreting conflict advice with deterministic enforcement.
 
+When a choice can change the outcome, compare feasible combinations of host
+functions, installed workflows, integrations and reliable external resources.
+For example, a project Skill can identify the right distinction, the host can
+read the actual state, and a maintained vendor source can resolve a version
+question. Compare the expected benefit with permission, upkeep and exit costs.
+Use task results to keep, replace or retire a component or an obsolete check.
+Record which duty transfers and inspect its new owner before releasing the old
+route. The original evidence stays bound to the version that produced it.
+
 Context exposure is part of that responsibility. Keep controllable standing
 guidance small and load applicable detail on demand. Distinguish a capability
 catalogue from full instructions, tool output and retained history. Resolve

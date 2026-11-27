@@ -8,6 +8,10 @@
 
 ### 3.3.20 发版主线
 
+第 108 条将六个入口的验收明确到实际职责。CLI 和桌面复用同一任务中经核对的核心行为，分别保留会改变结果的权限和配置差异。共享 IDE 核界面控制、权限及已有核心证据的适用性，SDK 核实际调用和所属资源。桌面、手机 Remote 各核与获准主机的同任务通信和结果对应，执行和插件生命周期归主机。历史手机记录支持结果可见及重连，停止控件可见但未点击；独立桌面控制端的实际收发仍缺直接证据。Windows 默认沙箱的启动故障单列。能力覆盖和入口生命周期的机器判据已按此区分，维护图可查每个入口义务的职责和原始判据。 [独立规格复核](C:/t/accord-108-roles/product-specification/review.json) · [OpenAI Remote 说明](https://learn.chatgpt.com/docs/remote-connections)
+
+本次实际维护中，主会话从启用目录按需选用 `domain-modeling`，读取受管理的原文后核对了执行、通信和证据复用三者，修正入账规则并更新双语术语。普通冷接收方从零历史核查九份原件，为 A05 分出三项可沿用原件复核、三项仍缺证的判断。接收方只查到一个 Skill 的描述，正文采用未证实。另在隔离 Windows App Server 上，用四次本机固定响应实测安装和加载、坏更新后的健康重试、两个宿主版本间恢复同一暂停会话、停用与卸载。十二次状态工具实际执行，27 个所属 Job 均自然结束。该变体支持 SDK 生命周期机制，旧的两次插件热更新失败保留。 [接收方决定与回读](C:/t/accord-108-continuity/independent-readback.json) · [生命周期原件核对](C:/t/accord-108-life/independent-readback.json)
+
 r212（`0081a37a`）暂缓发行，公开版仍为 v3.3.19。主27用第 107 条原生输入在干净检出完成十一案初核、复核。报告接纳 11/18 案，已核 7/17 个范围、24/52 项义务，8 项功能要求中仅 A07 完整。Astra 已按最终报告复核。七个余案涉及准入入口交付与生命周期、自主接续、Codex 入口覆盖、系统集成、系统影响及整宿主生命周期。维护图由同一份报告和复核记录生成，共 170 个节点、538 条边。 [正式报告](C:/t/accord-r212-joint-107/joint04/report.json) · [复核](C:/t/accord-r212-joint-107/joint04/readback.json) · [维护图](C:/t/accord-r212-joint-107/joint04/maintenance-graph.json) · [Astra 整版审核](C:/t/accord-r211-release-astra-107/r212-exact-review.json) · [最终附记](C:/t/accord-r212-a02-astra-107/joint04-final-addendum.json)
 
 r212 的普通 Sol 源端先原位核查真实 CI，因受控角色限制遭拒写，确认文件缺席后自行提出交权。独立冷接收方核对全部九项作业，取得唯一写权，在提议后 20.438 秒首次写出业务结果。23.602 秒时已确认源端退订，25.695 秒时目标完成退订后的回读。SQLite 修订 19 已结算，活动转移、待处理效果和所属进程均为零。此案验证了普通模型主动交权；连接所有者代为发起的分支及旧案的租约按各自原件处理。 [原生实测与账本](C:/t/accord-ci-ordinary-0081a37abca1-107/independent-conclusion.json) · [计时与用量](C:/t/accord-ci-ordinary-0081a37abca1-107/timing-usage-readback.json)

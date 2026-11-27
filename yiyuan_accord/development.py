@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 
 from .identity import _bounded_git_bytes, _bounded_regular_bytes, _strict_json_object
 from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_package_snapshot,
-                        admission_contract_errors, declaration_case_binding_summary, evidence_subject)
+                        admission_contract_errors, declaration_case_binding_summary, entry_evidence_role,
+                        evidence_subject)
 
 
 DEVELOPMENT_FILE = "product/development.json"
@@ -945,6 +946,9 @@ def _release_relations(contract, admission, readback):
     policy = contract["acceptance"]["admission"]
     requirements = policy["acceptanceRequirements"]
     base = "/acceptance/admission"
+    if any("entryEvidenceModel" in row.get("conditions", {}) for row in [*policy["scopes"], *policy["cases"]]):
+        if errors := admission_contract_errors(contract):
+            raise ValueError(errors[0])
 
     def node(kind, key, row, pointer, properties, *evidence):
         node_id = f"{kind}:{key}"
@@ -1026,6 +1030,8 @@ def _release_relations(contract, admission, readback):
             edge(duty_id, "maps-to-native-capability", f"native-capability:{capability_id}",
                  f"{pointer}/nativeIds/{offset}")
 
+    role_scopes = {scope["id"] for scope in policy["scopes"]
+                   if scope.get("conditions", {}).get("entryEvidenceModel") == "responsibility-v1"}
     for index, scope in enumerate(policy["scopes"]):
         node("scope", scope["id"], scope, f"{base}/scopes/{index}", {})
     for index, case in enumerate(policy["cases"]):
@@ -1088,9 +1094,20 @@ def _release_relations(contract, admission, readback):
             if readback:
                 refs.append({"source": "readback", "pointer": "/observedObligations"})
             properties = {"state": state}
+            labels = {"claims": [item["claim"]]}
+            parts = item.get("pointer", "").split("/")
+            if "pointer" in item:
+                properties["predicate"] = item["pointer"]
+            if item["scope"] in role_scopes and len(parts) >= 5 and parts[1:3] == ["effect", "entryCapabilityCoverage"]:
+                entry = parts[3]
+                mode = parts[5] if len(parts) == 7 and parts[4] == "modes" else None
+                labels["entry"] = entry
+                properties["role"] = entry_evidence_role(entry, mode)
+                if mode:
+                    properties["mode"] = mode
             if item_id in missing:
                 properties["reason"] = reasons[item_id]
-            obligation = node("obligation", item_id, {"claims": [item["claim"]]}, item_ref, properties, *refs)
+            obligation = node("obligation", item_id, labels, item_ref, properties, *refs)
             if "source" in item:
                 criterion = item["source"]
                 criterion_file = file_ref(criterion["path"], item_ref + "/source/path")

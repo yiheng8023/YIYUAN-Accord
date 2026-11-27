@@ -55,6 +55,37 @@ _ENTRY_COVERAGE_PREDICATES = {
     "unavailableAndSufficientNativeCounterexamplesPreserved", "changedUserOrHostStateReconciled",
 }
 _ENTRY_DISPOSITIONS = {"selected", "pending", "deferred", "inapplicable"}
+_ENTRY_EVIDENCE_MODEL = "responsibility-v1"
+_ENTRY_LIFECYCLE_PREDICATES = {
+    "loadAndSelectionVerified", "updateFailureRecoveryVerified", "pauseAndStatePreserved",
+    "disableUninstallAndExitVerified", "sharedResourcesPreserved",
+}
+_ENTRY_ROLE_EFFECTS = {
+    "entryCapabilityCoverage": {
+        "execution": _ENTRY_COVERAGE_PREDICATES,
+        "shared-core-client": {"entryControlsAndPermissionsBound", "sharedCoreUseAndEntryDifferencesVerified"},
+        "sdk": {"scopedInterfaceAndAuthorityBound", "necessarySdkOperationAndOutcomeVerified"},
+        "communication": {"authorizedHostAndTaskBound", "messageAndResultCorrelated"},
+    },
+    "entryLifecycle": {
+        "execution": _ENTRY_LIFECYCLE_PREDICATES,
+        "shared-core-client": {"sharedCoreLifecycleApplicable", "entryLoadAndExitVerified"},
+        "sdk": {"scopedSessionLifecycleVerified", "callerResourcesAndStatePreserved"},
+        "communication": {"connectionStateAccounted", "sameHostTaskAndAuthorityRechecked"},
+    },
+}
+_COVERAGE_OBLIGATIONS = {
+    "execution": (("discovery-{entry}", "discoveryDenominatorBound"),
+                  ("necessary-use-{entry}", "necessaryCapabilityUseVerified")),
+    "communication": (("remote-host-task-{entry}", "authorizedHostAndTaskBound"),
+                      ("remote-message-result-{entry}", "messageAndResultCorrelated")),
+    "shared-core-client": (("ide-entry-controls", "entryControlsAndPermissionsBound"),
+                           ("ide-shared-core-use", "sharedCoreUseAndEntryDifferencesVerified")),
+    "sdk": (("sdk-interface-authority", "scopedInterfaceAndAuthorityBound"),
+            ("sdk-operation-outcome", "necessarySdkOperationAndOutcomeVerified")),
+}
+
+
 _ENTRY_MODES = {
     "chatgpt-desktop": {"chat", "work-local", "work-cloud", "remote"},
     "chatgpt-mobile": {"chat", "work-cloud", "remote"},
@@ -349,6 +380,53 @@ def _entry_mode_effects(expected, required_modes, *, strict=False):
             raise ValueError("entry case must bind per-mode expected effects")
 
 
+def entry_evidence_role(entry, mode=None):
+    if mode == "remote":
+        return "communication"
+    return {"cx-vscode": "shared-core-client", "cx-sdk": "sdk"}.get(entry, "execution")
+
+
+def _entry_obligation_pointers(selected_modes):
+    pointers = {}
+    for entry, modes in selected_modes.items():
+        for mode in modes or [None]:
+            role = entry_evidence_role(entry, mode)
+            prefix = "/effect/entryCapabilityCoverage/" + entry
+            if mode is not None:
+                prefix += "/modes/" + mode
+            for name, facet in _COVERAGE_OBLIGATIONS[role]:
+                key = "a02-" + name.format(entry=entry)
+                if mode is not None and role == "execution":
+                    key += "-" + mode
+                pointers[key] = prefix + "/" + facet
+    return pointers
+
+
+def _validate_entry_effects(case, field, expected, modes):
+    model = case["conditions"].get("entryEvidenceModel")
+    if model is None:
+        if field == "entryCapabilityCoverage" and any(
+            any(row.get(key) is not True for key in _ENTRY_COVERAGE_PREDICATES) for row in expected.values()
+        ):
+            raise ValueError("entry coverage case must preserve necessary effects")
+        _entry_mode_effects(expected, modes, strict=field == "entryCapabilityCoverage")
+        return
+    if model != _ENTRY_EVIDENCE_MODEL or field not in _ENTRY_ROLE_EFFECTS:
+        raise ValueError("unknown entry evidence model")
+    for entry, row in expected.items():
+        selected = modes.get(entry, set())
+        if selected:
+            if set(row) != {"modes"} or not isinstance(row["modes"], dict) or set(row["modes"]) != selected:
+                raise ValueError("entry evidence must cover exactly the selected modes")
+            by_mode = row["modes"].items()
+        else:
+            by_mode = [(None, row)]
+        for mode, effects in by_mode:
+            facets = _ENTRY_ROLE_EFFECTS[field][entry_evidence_role(entry, mode)]
+            if not isinstance(effects, dict) or set(effects) != facets or any(v is not True for v in effects.values()):
+                raise ValueError("entry predicates must match the actual responsibility")
+
+
 def _entry_selection(policy, entries, mode_catalog=None):
     """Validate and return the current v5 multi-entry parent selection."""
     scopes = {row["id"]: row for row in policy["scopes"] if isinstance(row, dict) and _text(row.get("id"))}
@@ -363,6 +441,12 @@ def _entry_selection(policy, entries, mode_catalog=None):
         return None
     if present != set(_ENTRY_PARENT_SCOPES):
         raise ValueError("entry parent scopes must be declared together")
+    role_scopes = {_ENTRY_COVERAGE_SCOPE, "v33-admitted-entry-lifecycle"}
+    models = {row["conditions"].get("entryEvidenceModel")
+              for row in [*scopes.values(), *policy["cases"]]
+              if row.get("scope", row["id"]) in role_scopes}
+    if models not in ({None}, {_ENTRY_EVIDENCE_MODEL}):
+        raise ValueError("entry coverage and lifecycle scopes and cases must share the evidence model")
     applicability = scopes["v33-openai-entry-applicability"]
     candidates = {key for key, host in entries.items() if host == applicability["host"]}
     if set(applicability["subjectEntries"]) != candidates:
@@ -397,7 +481,7 @@ def _entry_selection(policy, entries, mode_catalog=None):
         required_modes = {key: {mode for mode, value in values.items()
                                if case["scope"] == "v33-openai-entry-applicability" or value["status"] == "selected"}
                           for key, values in modes.items()}
-        _entry_mode_effects(expected, required_modes)
+        _validate_entry_effects(case, expected_key, expected, required_modes)
     selected_modes = {key: {mode for mode, value in modes.get(key, {}).items()
                             if value["status"] == "selected"} for key in selected}
     for case in coverage_cases:
@@ -409,11 +493,15 @@ def _entry_selection(policy, entries, mode_catalog=None):
                 or any(not _refs(declared_modes[key], selected_modes[key])
                        or set(declared_modes[key]) != selected_modes[key] for key in selected)
                 or not isinstance(expected, dict) or set(expected) != selected
-                or any(not isinstance(row, dict)
-                       or any(row.get(key) is not True for key in _ENTRY_COVERAGE_PREDICATES)
-                       for row in expected.values())):
+                or any(not isinstance(row, dict) for row in expected.values())):
             raise ValueError("entry coverage case must preserve selected subjects, modes and necessary effects")
-        _entry_mode_effects(expected, selected_modes, strict=True)
+        _validate_entry_effects(case, "entryCapabilityCoverage", expected, selected_modes)
+        if case["conditions"].get("entryEvidenceModel") == _ENTRY_EVIDENCE_MODEL:
+            actual = {item["id"]: item["pointer"] for requirement in policy["acceptanceRequirements"]
+                      if requirement["id"] == "A02" for item in requirement.get("outcomeObligations", [])
+                      if item["scope"] == _ENTRY_COVERAGE_SCOPE and item["claim"] == "function"}
+            if actual != _entry_obligation_pointers(selected_modes):
+                raise ValueError("A02 obligations must bind the selected entry, responsibility and exact consequence")
     for case in selected_cases:
         declared = case["conditions"].get("subjectEntries")
         declared_modes = case["conditions"].get("selectedModes")
@@ -1468,6 +1556,8 @@ def _parent_bindings(material, record, case, refs, require):
     entries = case.get("subjectEntries", case["conditions"].get("subjectEntries", [case["entry"]]))
     selected = {(entry, None) for entry in entries} | {
         (entry, mode) for entry in entries for mode in modes.get(entry, [])}
+    if case["conditions"].get("entryEvidenceModel") == _ENTRY_EVIDENCE_MODEL:
+        selected -= {(entry, None) for entry in entries if modes.get(entry)}
     if case["scope"] == _SDK_LIFECYCLE_SCOPE:
         require(selected == {("cx-sdk", None)})
     roles = material["roles"]

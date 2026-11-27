@@ -27,6 +27,13 @@ The host, Agent and surrounding capabilities selected for an authorized objectiv
 together with their responsibilities. Applicability depends on actual availability,
 quality, authority, total cost, privacy and exit conditions.
 
+**Capability lifecycle**
+
+A capability can be tried, adopted, combined with others, replaced or retired
+as needs and evidence change. A necessary duty needs a working owner through
+the change. Task-local exposure ends when its purpose ends. Shared dependents,
+user choices and recovery evidence determine what can be removed.
+
 **Capability discovery**
 
 Finding and comparing ways to perform a task when the choice could change the
@@ -70,6 +77,10 @@ the authority to publish are assessed separately.
 
 **能力组合（Capability composition）**：
 为受托目标选用的宿主、Agent 与外围能力及其责任关系。其适用性受实际可用性、质量、权限、总成本、隐私与退出条件共同限定。
+
+**能力生命周期（Capability lifecycle）**
+
+能力随需求和证据变化而试用、采用、组合、替换或退役。这是自举系统实现新陈代谢的一种方式。替换期间，必要职责始终要有人或组件承担。任务结束后可撤回为它开放的能力；实际移除哪些资源，还要核对共享依赖、用户选择和恢复所需原件。
 
 **能力发现（Capability discovery）**
 

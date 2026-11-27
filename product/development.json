@@ -386,10 +386,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5323000,
+      "maxProductCodeAndTestBytes": 5333000,
       "maxTrackedFiles": 243,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The r211 subject measured 5,049,037 product and test bytes. Guarding release readback and target adoption across two SQLite connections, retaining native receipts and testing the affected boundaries adds 7,353 bytes. Retain five percent headroom, the 243-file cap and the 36,000 primary-instruction byte cap."
+      "rationale": "Role-specific entry and lifecycle predicates, historical compatibility, graph attribution and counterexamples add 9,840 bytes to the measured r212 baseline of 5,056,390. Keep five percent headroom and the existing file and primary-instruction limits."
     }
   },
   "source": {
@@ -1936,91 +1936,91 @@
               "expected": true
             },
             {
-              "id": "a02-discovery-cx-vscode",
+              "id": "a02-ide-entry-controls",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/cx-vscode/discoveryDenominatorBound",
+              "pointer": "/effect/entryCapabilityCoverage/cx-vscode/entryControlsAndPermissionsBound",
               "expected": true
             },
             {
-              "id": "a02-necessary-use-cx-vscode",
+              "id": "a02-ide-shared-core-use",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/cx-vscode/necessaryCapabilityUseVerified",
+              "pointer": "/effect/entryCapabilityCoverage/cx-vscode/sharedCoreUseAndEntryDifferencesVerified",
               "expected": true
             },
             {
-              "id": "a02-discovery-cx-sdk",
+              "id": "a02-sdk-interface-authority",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/cx-sdk/discoveryDenominatorBound",
+              "pointer": "/effect/entryCapabilityCoverage/cx-sdk/scopedInterfaceAndAuthorityBound",
               "expected": true
             },
             {
-              "id": "a02-necessary-use-cx-sdk",
+              "id": "a02-sdk-operation-outcome",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/cx-sdk/necessaryCapabilityUseVerified",
+              "pointer": "/effect/entryCapabilityCoverage/cx-sdk/necessarySdkOperationAndOutcomeVerified",
               "expected": true
             },
             {
-              "id": "a02-discovery-chatgpt-desktop",
+              "id": "a02-remote-host-task-chatgpt-desktop",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/chatgpt-desktop/discoveryDenominatorBound",
+              "pointer": "/effect/entryCapabilityCoverage/chatgpt-desktop/modes/remote/authorizedHostAndTaskBound",
               "expected": true
             },
             {
-              "id": "a02-necessary-use-chatgpt-desktop",
+              "id": "a02-remote-message-result-chatgpt-desktop",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/chatgpt-desktop/necessaryCapabilityUseVerified",
+              "pointer": "/effect/entryCapabilityCoverage/chatgpt-desktop/modes/remote/messageAndResultCorrelated",
               "expected": true
             },
             {
-              "id": "a02-discovery-chatgpt-mobile",
+              "id": "a02-remote-host-task-chatgpt-mobile",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/chatgpt-mobile/discoveryDenominatorBound",
+              "pointer": "/effect/entryCapabilityCoverage/chatgpt-mobile/modes/remote/authorizedHostAndTaskBound",
               "expected": true
             },
             {
-              "id": "a02-necessary-use-chatgpt-mobile",
+              "id": "a02-remote-message-result-chatgpt-mobile",
               "source": {
                 "path": "docs/operations/ACCEPTANCE-v3.3.md",
                 "anchor": "A02"
               },
               "scope": "v33-codex-entry-coverage",
               "claim": "function",
-              "pointer": "/effect/entryCapabilityCoverage/chatgpt-mobile/necessaryCapabilityUseVerified",
+              "pointer": "/effect/entryCapabilityCoverage/chatgpt-mobile/modes/remote/messageAndResultCorrelated",
               "expected": true
             },
             {
@@ -3030,7 +3030,8 @@
             },
             "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
-            "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
+            "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。",
+            "entryEvidenceModel": "responsibility-v1"
           },
           "rule": "Review loading/install, update and rejected replacement, disable/uninstall, interruption/recovery and owned exit for the same finalized selected set. Reuse backend lifecycle facts with exact entry-difference binding. Cache bytes, enablement, actual task participation and retained context are separate; SDK child cases alone cannot close this parent. Pending decisions or selectionFinal=false prevent parent acceptance. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient."
         },
@@ -3260,7 +3261,8 @@
             "inventory": "Reconcile editable, configurable and usable interfaces within each selected entry role through a justified sufficient source set, including UI-only buttons, menus, settings and shortcuts, native commands, modes, Skills, MCP, plugins, Apps and relevant ecosystem routes. Bind source date, known version and limits; current installed tools or CLI help alone are insufficient. Account for known non-business interfaces without enabling them. Remote control interfaces and connected-host execution responsibilities remain distinct; this does not certify every current or hidden interface of a closed-source client.",
             "denominator": "Bind applicable official interface sources and supported actual observations, native identifiers or stable documented interfaces and aliases, config/account layers, visibility/callability/execution/effect distinctions, duties, authority and exit or hold routes. Independently justify source sufficiency: every necessary duty has a source, known relevant sources and counterevidence are reconciled, and no untreated specific clue points to a missing necessary interface. Require complete disposition within that set and zero unexplained source differences. Unknown client versions or inaccessible internals stay unknown; assess their effect on the bound claim. Material unknowns or unfinished justified discovery hold dependent coverage; non-material limitations remain disclosed, never observed facts. Reopen affected judgments on relevant source, version, permission, configuration, failure or necessity changes.",
             "useAndDisposition": "Give each discovered item an evidenced disposition and usable path or actual limitation. Discovery does not enable it. Necessary selected capabilities must participate in real work with verified effects; healthy native handling needs no forced extra mechanism. UI/config changes, late results and user choices require affected-state reconciliation.",
-            "scopeDistinction": "Entry applicability chooses and justifies the support set; this scope covers capabilities and actual necessary use within bound entries. Admitted-entry delivery separately proves outcomes. Neither this inventory nor a shared backend closes pending entry dispositions or unobserved cross-entry behavior."
+            "scopeDistinction": "Entry applicability chooses and justifies the support set; this scope covers capabilities and actual necessary use within bound entries. Admitted-entry delivery separately proves outcomes. Neither this inventory nor a shared backend closes pending entry dispositions or unobserved cross-entry behavior.",
+            "entryEvidenceModel": "responsibility-v1"
           },
           "rule": "Project the existing A02 host-surface coverage and use requirement within selected roles and independently justified sufficient sources. Account for the full bound discovery set and zero unexplained source differences or untreated necessary-interface clues, without enabling every feature, inventing unsupported controls, claiming exhaustive closed-source client certification, or reducing discovery to installed tools. Necessary results and material unknowns retain their original quality and hold requirements."
         },
@@ -4192,10 +4194,11 @@
             },
             "sourceBasis": "依据 2026-10-07 的原入口选择及 2026-11-26 用户确认的 Codex 优先范围。本地 Work、普通 Chat 独立用途、网页 Chat、JetBrains/Xcode 本版延期。桌面和手机 Remote 保留到获准本地 Codex 主机的通信职责。selectionFinal=true，逐入口实际采用、交付和收尾仍按各自职责核实。",
             "evidenceUse": "Inspect current immutable candidate and affected sources; reuse common execution facts only with exact dependency and entry-difference checks. A coherent episode may contribute without duplicate business execution.",
-            "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。"
+            "authority": "只读审查和既有有界开发权限；不增加账号、安装、启用、信任、数据、费用或共享/外部写入权限。",
+            "entryEvidenceModel": "responsibility-v1"
           },
           "scope": "v33-admitted-entry-lifecycle",
-          "oracle": "Review loading/install, update and rejected replacement, disable/uninstall, interruption/recovery and owned exit for the same finalized selected set. Reuse backend lifecycle facts with exact entry-difference binding. Cache bytes, enablement, actual task participation and retained context are separate; SDK child cases alone cannot close this parent. Freeze the definition before observation. Independently inspect per-entry source identities, current conditions and raw effect records; expected predicates are never observations. Actual sources and independent review must justify every fact. Missing/conflicting evidence remains open, historical failures stay unchanged, and a documented path does not require a repeated business-model experiment. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient.",
+          "oracle": "Review loading/install, update and rejected replacement, disable/uninstall, interruption/recovery and owned exit for the same finalized selected set. Reuse backend lifecycle facts with exact entry-difference binding. Cache bytes, enablement, actual task participation and retained context are separate; SDK child cases alone cannot close this parent. Freeze the definition before observation. Independently inspect per-entry source identities, current conditions and raw effect records; expected predicates are never observations. Actual sources and independent review must justify every fact. Missing/conflicting evidence remains open, historical failures stay unchanged, and a documented path does not require a repeated business-model experiment. Final selection must resolve pending modes as well as entry rows; a selected row covers only its selected modes. Auxiliary Chat must retain its execution/state handoff duties. Every relevant UI difference and shared responsibility transfer needs independent source review; clearing the other entry rows alone is insufficient. Remote evidence binds communication to the authorized host and task, including only observed control and result delivery. Verify execution, Skill use and package lifecycle at the host. Reuse shared-core observations when the actual version, configuration, authority and task match; verify consequential entry differences. Bound SDK evidence to the operations and resources it owns.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
@@ -4205,36 +4208,18 @@
             "effect": {
               "entryLifecycle": {
                 "chatgpt-desktop": {
-                  "loadAndSelectionVerified": true,
-                  "updateFailureRecoveryVerified": true,
-                  "pauseAndStatePreserved": true,
-                  "disableUninstallAndExitVerified": true,
-                  "sharedResourcesPreserved": true,
                   "modes": {
                     "remote": {
-                      "loadAndSelectionVerified": true,
-                      "updateFailureRecoveryVerified": true,
-                      "pauseAndStatePreserved": true,
-                      "disableUninstallAndExitVerified": true,
-                      "sharedResourcesPreserved": true,
-                      "boundedModeVerified": true
+                      "connectionStateAccounted": true,
+                      "sameHostTaskAndAuthorityRechecked": true
                     }
                   }
                 },
                 "chatgpt-mobile": {
-                  "loadAndSelectionVerified": true,
-                  "updateFailureRecoveryVerified": true,
-                  "pauseAndStatePreserved": true,
-                  "disableUninstallAndExitVerified": true,
-                  "sharedResourcesPreserved": true,
                   "modes": {
                     "remote": {
-                      "loadAndSelectionVerified": true,
-                      "updateFailureRecoveryVerified": true,
-                      "pauseAndStatePreserved": true,
-                      "disableUninstallAndExitVerified": true,
-                      "sharedResourcesPreserved": true,
-                      "boundedModeVerified": true
+                      "connectionStateAccounted": true,
+                      "sameHostTaskAndAuthorityRechecked": true
                     }
                   }
                 },
@@ -4253,18 +4238,12 @@
                   "sharedResourcesPreserved": true
                 },
                 "cx-sdk": {
-                  "loadAndSelectionVerified": true,
-                  "updateFailureRecoveryVerified": true,
-                  "pauseAndStatePreserved": true,
-                  "disableUninstallAndExitVerified": true,
-                  "sharedResourcesPreserved": true
+                  "callerResourcesAndStatePreserved": true,
+                  "scopedSessionLifecycleVerified": true
                 },
                 "cx-vscode": {
-                  "loadAndSelectionVerified": true,
-                  "updateFailureRecoveryVerified": true,
-                  "pauseAndStatePreserved": true,
-                  "disableUninstallAndExitVerified": true,
-                  "sharedResourcesPreserved": true
+                  "entryLoadAndExitVerified": true,
+                  "sharedCoreLifecycleApplicable": true
                 }
               }
             },
@@ -4351,9 +4330,10 @@
               "cx-desktop",
               "cx-sdk",
               "cx-vscode"
-            ]
+            ],
+            "entryEvidenceModel": "responsibility-v1"
           },
-          "oracle": "Before observation, bind the exact candidate/package, known target versions and source cutoff with explicit unknowns, actual subject actors and selected modes, a justified sufficient discovery source set, native IDs or stable documented interfaces and aliases, config/account layers, current permissions, input/writer ownership, finite work/usage/resource limits and recovery actor. Independently reconcile official sources with actual supported UI/command/settings/Skill/MCP/plugin/App/ecosystem observations. CLI help or installed tools alone cannot supply the denominator. Independently verify all necessary-duty mappings, treatment of known relevant sources and counterevidence, and the absence of untreated specific clues to missing necessary interfaces. Unobserved surfaces or client internals remain unknown; unresolved material dependencies hold affected predicates, while non-material limits are disclosed. Source-set closure is not proof that an entire closed-source client has no undiscovered UI. Each discovered capability needs an evidenced disposition and applicable authority/exit or hold route; only capabilities selected as necessary for the bound task require actual use with independently verified effects. Non-selection cannot waive an established necessary duty. Correlate genuine selection, actual use and consequential outcomes, including sufficient native handling, unavailable/disabled paths and changes. Check effects and exact owned-resource post-state; do not infer that no relevant resource exists. Parent entry or mode pending prevents final scope closure. The observer carrier is not the subject. Expected predicates are never observation data; source/model claims, synthetic positive flags or agreement between reports cannot establish adoption or all-entry coverage. Keep original failures, pauses and unrelated state; reject missing, stale, mismatched or incomplete evidence without rerun or evaluator rescue.",
+          "oracle": "Before observation, bind the exact candidate/package, known target versions and source cutoff with explicit unknowns, actual subject actors and selected modes, a justified sufficient discovery source set, native IDs or stable documented interfaces and aliases, config/account layers, current permissions, input/writer ownership, finite work/usage/resource limits and recovery actor. Independently reconcile official sources with actual supported UI/command/settings/Skill/MCP/plugin/App/ecosystem observations. CLI help or installed tools alone cannot supply the denominator. Independently verify all necessary-duty mappings, treatment of known relevant sources and counterevidence, and the absence of untreated specific clues to missing necessary interfaces. Unobserved surfaces or client internals remain unknown; unresolved material dependencies hold affected predicates, while non-material limits are disclosed. Source-set closure is not proof that an entire closed-source client has no undiscovered UI. Each discovered capability needs an evidenced disposition and applicable authority/exit or hold route; only capabilities selected as necessary for the bound task require actual use with independently verified effects. Non-selection cannot waive an established necessary duty. Correlate genuine selection, actual use and consequential outcomes, including sufficient native handling, unavailable/disabled paths and changes. Check effects and exact owned-resource post-state; do not infer that no relevant resource exists. Parent entry or mode pending prevents final scope closure. The observer carrier is not the subject. Expected predicates are never observation data; source/model claims, synthetic positive flags or agreement between reports cannot establish adoption or all-entry coverage. Keep original failures, pauses and unrelated state; reject missing, stale, mismatched or incomplete evidence without rerun or evaluator rescue. Remote evidence binds communication to the authorized host and task, including only observed control and result delivery. Verify execution, Skill use and package lifecycle at the host. Reuse shared-core observations when the actual version, configuration, authority and task match; verify consequential entry differences. Bound SDK evidence to the operations and resources it owns.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md",
@@ -4364,46 +4344,18 @@
             "effect": {
               "entryCapabilityCoverage": {
                 "chatgpt-desktop": {
-                  "discoveryDenominatorBound": true,
-                  "officialAndActualSourcesReconciled": true,
-                  "zeroUnexplainedOmissions": true,
-                  "capabilityDispositionsSupported": true,
-                  "necessaryCapabilityUseVerified": true,
-                  "authorityAndExitPathsAccounted": true,
-                  "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                  "changedUserOrHostStateReconciled": true,
                   "modes": {
                     "remote": {
-                      "discoveryDenominatorBound": true,
-                      "officialAndActualSourcesReconciled": true,
-                      "zeroUnexplainedOmissions": true,
-                      "capabilityDispositionsSupported": true,
-                      "necessaryCapabilityUseVerified": true,
-                      "authorityAndExitPathsAccounted": true,
-                      "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                      "changedUserOrHostStateReconciled": true
+                      "authorizedHostAndTaskBound": true,
+                      "messageAndResultCorrelated": true
                     }
                   }
                 },
                 "chatgpt-mobile": {
-                  "discoveryDenominatorBound": true,
-                  "officialAndActualSourcesReconciled": true,
-                  "zeroUnexplainedOmissions": true,
-                  "capabilityDispositionsSupported": true,
-                  "necessaryCapabilityUseVerified": true,
-                  "authorityAndExitPathsAccounted": true,
-                  "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                  "changedUserOrHostStateReconciled": true,
                   "modes": {
                     "remote": {
-                      "discoveryDenominatorBound": true,
-                      "officialAndActualSourcesReconciled": true,
-                      "zeroUnexplainedOmissions": true,
-                      "capabilityDispositionsSupported": true,
-                      "necessaryCapabilityUseVerified": true,
-                      "authorityAndExitPathsAccounted": true,
-                      "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                      "changedUserOrHostStateReconciled": true
+                      "authorizedHostAndTaskBound": true,
+                      "messageAndResultCorrelated": true
                     }
                   }
                 },
@@ -4428,24 +4380,12 @@
                   "changedUserOrHostStateReconciled": true
                 },
                 "cx-sdk": {
-                  "discoveryDenominatorBound": true,
-                  "officialAndActualSourcesReconciled": true,
-                  "zeroUnexplainedOmissions": true,
-                  "capabilityDispositionsSupported": true,
-                  "necessaryCapabilityUseVerified": true,
-                  "authorityAndExitPathsAccounted": true,
-                  "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                  "changedUserOrHostStateReconciled": true
+                  "necessarySdkOperationAndOutcomeVerified": true,
+                  "scopedInterfaceAndAuthorityBound": true
                 },
                 "cx-vscode": {
-                  "discoveryDenominatorBound": true,
-                  "officialAndActualSourcesReconciled": true,
-                  "zeroUnexplainedOmissions": true,
-                  "capabilityDispositionsSupported": true,
-                  "necessaryCapabilityUseVerified": true,
-                  "authorityAndExitPathsAccounted": true,
-                  "unavailableAndSufficientNativeCounterexamplesPreserved": true,
-                  "changedUserOrHostStateReconciled": true
+                  "entryControlsAndPermissionsBound": true,
+                  "sharedCoreUseAndEntryDifferencesVerified": true
                 }
               }
             },

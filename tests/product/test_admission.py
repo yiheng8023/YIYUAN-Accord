@@ -1540,6 +1540,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 row.get("modes", {}).items() if value["status"] == "selected"] for key, row in
                 case["conditions"].get("entryDispositions", {}).items()})
             identities = [(entry, mode) for entry in entries for mode in [None, *modes.get(entry, [])]]
+            if case["conditions"].get("entryEvidenceModel") == "responsibility-v1":
+                identities = [(entry, mode) for entry, mode in identities if mode or not modes.get(entry)]
             material["roles"] = [{"id": str(index), "entry": entry, "mode": mode,
                 "originalActor": "synthetic-old-" + entry, "currentActor": "synthetic-current-" + entry,
                 "responsibility": "continuing-applicability", "originalSources": ["final"],
@@ -1548,8 +1550,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             bindings = []
             for pointer, value in a._condition_leaves(case["expected"]).items():
                 parts = pointer.split("/")
-                entry = next((entry for entry in entries if entry in parts), entries[0])
+                entry = next((entry for entry in entries if entry in parts), identities[0][0])
                 mode = parts[parts.index("modes") + 1] if "modes" in parts else None
+                if (entry, mode) not in identities and not any(name in parts for name in entries):
+                    entry, mode = identities[0]
                 bindings.append({"pointer": pointer, "role": str(identities.index((entry, mode))),
                     "responsibility": "continuing-applicability", "originalValue": value, "currentValue": copy.deepcopy(value),
                     "originalSources": ["final"], "currentSources": ["actual"],
@@ -2307,12 +2311,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                             if kind != "valid":
                                 prefix = "/effect/" + facet + "/chatgpt-desktop/"
                                 wrong_mode = kind == "aggregate-as-remote"
+                                scoped = case["conditions"].get("entryEvidenceModel") == "responsibility-v1"
                                 binding = next(row for row in material["predicateBindings"]
                                     if row["pointer"].startswith(prefix) and
-                                    ("/modes/remote/" in row["pointer"]) != wrong_mode)
-                                entry = "chatgpt-desktop" if wrong_mode else "chatgpt-mobile"
+                                    (scoped or ("/modes/remote/" in row["pointer"]) != wrong_mode))
+                                entry = ("cx-desktop" if scoped else "chatgpt-desktop") if wrong_mode else "chatgpt-mobile"
+                                mode = None if scoped and wrong_mode else "remote"
                                 binding["role"] = next(row["id"] for row in material["roles"]
-                                    if row["entry"] == entry and row["mode"] == "remote")
+                                    if row["entry"] == entry and row["mode"] == mode)
                             self.sign_parent_material(material)
                         return result
                     with self.subTest(binding=kind):
@@ -3509,6 +3515,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             for key in ('subjectEntries', 'selectedModes'):
                 if key in case['conditions']:
                     case['conditions'][key] = copy.deepcopy(conditions[key])
+        if conditions.get('entryEvidenceModel') == 'responsibility-v1':
+            a02 = next(rule for rule in policy['acceptanceRequirements'] if rule['id'] == 'A02')
+            a02['outcomeObligations'] = [item for item in a02['outcomeObligations']
+                if item['scope'] != 'v33-codex-entry-coverage'
+                or item['pointer'].split('/')[3] in conditions['subjectEntries']]
 
     def test_entry_coverage_rejects_missing_stale_and_weakened_matrices(self):
         from yiyuan_accord.admission import admission_contract_errors
@@ -3535,10 +3546,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 case["conditions"]["selectedModes"]["chatgpt-web"] = []
                 rows["chatgpt-web"] = copy.deepcopy(rows["cx-cli"])
             elif variant == "weakened-facet":
-                for row in rows.values():
-                    row.pop("necessaryCapabilityUseVerified")
-                    for value in row.get("modes", {}).values():
-                        value.pop("necessaryCapabilityUseVerified")
+                rows["cx-cli"].pop("necessaryCapabilityUseVerified")
             else:
                 for row in [*policy["scopes"], *policy["cases"]]:
                     if "entryDispositions" not in row["conditions"]:

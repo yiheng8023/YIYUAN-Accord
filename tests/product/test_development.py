@@ -1402,6 +1402,49 @@ class SuccessorDevelopmentTests(unittest.TestCase):
     def errors(self, contract):
         return development_contract_errors(contract, self.tasks)
 
+    def test_entry_responsibilities_bind_their_own_consequences(self):
+        from yiyuan_accord.admission import admission_contract_errors
+        from yiyuan_accord.development import _release_relations
+
+        self.assertEqual(admission_contract_errors(self.contract), [])
+        nodes, _ = _release_relations(self.contract, None, None)
+        for entry in ("chatgpt-desktop", "chatgpt-mobile"):
+            node = nodes["obligation:a02-remote-message-result-" + entry]
+            self.assertEqual(node["labels"]["entry"], [entry])
+            self.assertEqual(node["properties"]["role"], "communication")
+            self.assertTrue(node["properties"]["predicate"].endswith("/modes/remote/messageAndResultCorrelated"))
+            self.assertEqual(node["properties"]["state"], "unobserved")
+        self.assertEqual(nodes["obligation:a02-ide-shared-core-use"]["properties"]["role"], "shared-core-client")
+        self.assertEqual(nodes["obligation:a02-sdk-operation-outcome"]["properties"]["role"], "sdk")
+        policy = self.contract["acceptance"]["admission"]
+        a02 = next(rule for rule in policy["acceptanceRequirements"] if rule["id"] == "A02")
+        message = next(item for item in a02["outcomeObligations"] if item["id"] == "a02-remote-message-result-chatgpt-desktop")
+        pointer = message["pointer"]
+        for substituted in (pointer.replace("desktop", "mobile"), pointer.replace("desktop", "desktopp"),
+                            "/authority/noUnrequestedModeActivation"):
+            with self.subTest(pointer=substituted):
+                message["pointer"] = substituted
+                self.assertTrue(admission_contract_errors(self.contract))
+                with self.assertRaisesRegex(ValueError, "A02 obligations"):
+                    _release_relations(self.contract, None, None)
+        message["pointer"] = pointer
+        lifecycle_scope = next(s for s in policy["scopes"] if s["id"] == "v33-admitted-entry-lifecycle")
+        model = lifecycle_scope["conditions"].pop("entryEvidenceModel")
+        self.assertTrue(admission_contract_errors(self.contract))
+        lifecycle_scope["conditions"]["entryEvidenceModel"] = model
+        coverage = next(c for c in policy["cases"] if c["scope"] == "v33-codex-entry-coverage")
+        rows = coverage["expected"]["effect"]["entryCapabilityCoverage"]
+        remote = rows["chatgpt-mobile"]["modes"]["remote"]
+        for wrong in (rows["cx-cli"], {"authorizedHostAndTaskBound": True}, {**remote, "messageAndResultCorrelated": 1}):
+            with self.subTest(fields=wrong):
+                rows["chatgpt-mobile"]["modes"]["remote"] = wrong
+                self.assertTrue(admission_contract_errors(self.contract))
+        rows["chatgpt-mobile"]["modes"]["remote"] = remote
+        lifecycle = next(c for c in policy["cases"] if c["scope"] == "v33-admitted-entry-lifecycle")
+        matrix = lifecycle["expected"]["effect"]["entryLifecycle"]
+        matrix["chatgpt-desktop"]["modes"]["remote"] = matrix["cx-cli"]
+        self.assertTrue(admission_contract_errors(self.contract))
+
     def test_public_installation_source_retains_legacy_contracts_and_rejects_invalid_references(self):
         message = 'public installation source must identify a full, nonzero Git commit'
         for bad in (None, 'invalid', '0' * 40):
