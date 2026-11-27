@@ -18,6 +18,8 @@
 
 首个 PR 从已有五项 Skill 的工作区发现继续。请选一项真实的 Accord 维护需求，让普通模型在未点名 Skill 时选择合适手段。在项目允许读取对应正文的条件下，核清宿主怎样加载共享原文、是否采用及对交付产生了什么影响，保留一次可比的未启用结果。优先采用宿主原生的项目级能力，保留个人权限设置。若原生路径已有完整效果，PR 可以只交付可复用的接入方法、实测结果及所需文档。CLI、桌面和编辑器沿实际共用的后端复用证据，单独核实影响结果的权限、审批或恢复差异。 [已有宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [此前普通任务对照](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
 
+Antigravity PR #1 已在独立分支交付原生项目级适配构建器与回归测试（零 `plugins/yiyuan-accord-codex/` 引用，生成 5 项共享 Skill 与极薄纯 Markdown `rules/AGENTS.md` 入口共 13 文件，`agy 1.5.18` 严格校验 0 errors / 0 warnings）。在保留个人设置与未点名 Skill 的两轮配对只读审查中，纯 `skills/` 基线组仅送达元数据且 0 次读取正文，加入原生 `rules/AGENTS.md` 后启用组主动并行加载 3 项共享 Skill 正文并在更短耗时下修正了对照组手改 `config.json` 与漏查默认持久源的缺陷；CLI、Desktop 与 ACP 入口复用边界及差异一并建档。 [PR #1 适配边界与结构图](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter) · [两轮普通任务对照](../../research/evaluations/accord-toggle-v1.md#r220-antigravity-ordinary)
+
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后短输入及 69,782,410 字节长输入的图片核验和普通续绑均通过，原合同保留，所属进程自然退出。干净检出的三项静态检查和 28 项入口、Claude Code 与 Pi 回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 长输入实机](C:/t/accord-114-native-route/r215-entry-long/result.json) · [静态核验](C:/t/accord-114-r214-checks/r215-static.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
