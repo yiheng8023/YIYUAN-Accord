@@ -19,6 +19,10 @@
 
 r212 在独立目录重建后，Claude 的 16 个市场文件和 Pi 的 6,613 字节扩展均与 r208、r211 原件逐字节一致。DeepSeek 已交叉核回原生工具事件和下一次请求中的正文。归档解压出的两份日志全文摘要与早期索引不同，原因未明，复用范围限于已核事件和正文。Antigravity 原始会话支持表中所述的描述送达、普通任务结果及正文读取被拒。此次复核沿用各宿主已有的实际会话，四处构建产物已回收。 [r212 逐宿主回读](C:/t/accord-r212-host-readback-107/readback.json) · [构建清理回执](C:/t/accord-r212-host-readback-107/cleanup.json)
 
+从 r215 `79807cbc` 重新投影后，用同版本的真实宿主和本机固定响应复验。Claude Code 2.1.332 的新建和同会话恢复都加载了 14 文件候选包，原生 `SessionStart` 回执与首个业务请求相符。附加正文从 1,657 降至 1,471 字节，恢复从 1,738 降至 1,552 字节。Pi 1.6.1 的启用与空白组各发出一次请求。启用组四段正文各出现一次，两组的原始任务各出现一次。两版按同次空白组扣除后的附加正文从 6,015 降至 5,829 字节。四个宿主进程自然退出，实际模型调用为零。记录适用于各自 CLI 路径的加载和送达。 [Claude 原生回读](C:/t/accord-r215-host-projection/claude-native/readback.json) · [Pi 请求对照](C:/t/accord-r215-host-projection/pi-native-checked/result.json) · [资源回读](C:/t/accord-r215-host-projection/cleanup.json)
+
+入口的证据复用取决于实际进程和接口。Claude 桌面 Code 自带独立更新的 Claude Code 副本，需核该会话的实际版本和生效的设置。Google 文档说明，Antigravity 的 ACP 编辑器入口调用 CLI 的 `agy acp`，审批界面、附加工作区和恢复操作取决于编辑器支持。本机 1.5.18 已核到 ACP 与工作区参数。桌面 App 和每种编辑器的具体行为沿各自任务观察。 [Claude 桌面运行版本](https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab) · [Google ACP 编辑器文档](https://antigravity.google/docs/ide/extensions/acp/)
+
 <a id="r181-host-preview"></a>
 
 ### 从同一源码复核四个宿主（2026-11-24）
