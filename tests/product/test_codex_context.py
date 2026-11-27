@@ -1224,7 +1224,10 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
     def test_bind_after_abandoned_native_rollout_tail(self):
         self.check_native_rollout_rotation(abandoned=True)
 
-    def check_native_rollout_rotation(self, *, abandoned):
+    def test_bind_after_reviewing_a_different_native_rollout_input(self):
+        self.check_native_rollout_rotation(abandoned=True, edited=True)
+
+    def check_native_rollout_rotation(self, *, abandoned, edited=False):
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
         session, old_turn = meta['session_id'], meta['turn_id']
@@ -1272,9 +1275,9 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                     'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [source]})
         user_source = {'provenance': {'type': 'user'}}
         hook_source = hook_input_provenance()
-        def root_rows(turn, text, *, permissions=False):
+        def root_rows(turn, text, *, permissions=False, trigger=None):
             meta['turn_id'] = turn
-            start = task_started(turn, turn, None)
+            start = task_started(turn, turn, trigger)
             start['payload'].update(started_at=11, collaboration_mode_kind='default')
             return [start, *([permission_snapshot()] if permissions else []),
                 rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}),
@@ -1284,15 +1287,17 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         turn, text = 'new-paginated-root', 'Read the pending deliverable.'
         if abandoned:
             interrupted_turn = 'interrupted-root'
-            interrupted = root_rows(interrupted_turn, text)
-            original_notice = self.submit_native_prompt(text, old, meta)['hookSpecificOutput']['additionalContext']
+            original_text = 'Read the deliverable.' if edited else text
+            interrupted = root_rows(interrupted_turn, original_text)
+            original_notice = self.submit_native_prompt(original_text, old, meta)['hookSpecificOutput']['additionalContext']
             interrupted.extend([message('developer', original_notice, 'hooks.additional_context', hook_source),
                                 rollout_event('turn_aborted', turn_id=interrupted_turn, reason='interrupted')])
             for row in rows_at(interrupted, ordinal):
                 self.append_rollout(old, row)
         old_bytes = old.read_bytes()
 
-        successor = [base, applied, *root_rows(turn, text, permissions=True)]
+        successor = [base, applied, *root_rows(turn, text, permissions=True,
+                                               trigger='edit_user_message' if edited else None)]
         self.write_rollout(child, rows_at(successor, ordinal))
         notice = self.submit_native_prompt(text, child, meta)['hookSpecificOutput']['additionalContext']
         successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
@@ -1300,13 +1305,28 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         before = self.state_snapshot()
         current = self.native_input_preview()
         evidence = current['nativeInputEvidence']
-        self.assertEqual((evidence['state'], evidence['reason']), ('observed', 'bound-native-rollout-rotation'), evidence)
-        self.assertEqual(evidence['rotationParent']['sourceId'], proof['cursor']['sourceId'])
-        self.assertNotEqual(evidence['cursor']['sourceId'], proof['cursor']['sourceId'])
         self.assertFalse(current['currentInputReconciled'])
+        review = {}
+        if edited:
+            self.assertEqual((evidence['state'], evidence['reason']),
+                             ('unknown', 'native-rollout-discarded-input-review-required'), evidence)
+            originals = evidence['rotationReview']
+            for name, expected in [('discardedInput', original_text), ('currentInput', text)]:
+                item = originals[name]
+                self.assertEqual(item['promptSha256'], hashlib.sha256(expected.encode()).hexdigest())
+            review['reviewedDiscardedInputSha256'] = originals['discardedInput']['recordSha256']
+            for options in ({}, {'reviewedDiscardedInputSha256': 'f' * 64}):
+                denied = self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **contract, **options)
+                self.assert_mcp_error(denied, 'native-input-evidence-unavailable')
+                self.assertEqual(denied['value']['nativeInputDiagnostic']['readerReason'], evidence['reason'])
+                self.assertEqual(self.state_snapshot(), before)
+        else:
+            self.assertEqual((evidence['state'], evidence['reason']), ('observed', 'bound-native-rollout-rotation'), evidence)
+            self.assertEqual(evidence['rotationParent']['sourceId'], proof['cursor']['sourceId'])
+            self.assertNotEqual(evidence['cursor']['sourceId'], proof['cursor']['sourceId'])
 
         def bind(**options):
-            return self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **{**contract, **options})
+            return self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **{**contract, **review, **options})
         self.assert_mcp_error(bind(unresolved=[], revisionReason='Drop the prior effect'), 'rollout-recovery-disposition-required')
         self.assertEqual(old_bytes.count(b'"id": "call-bind"'), 1)
         old.write_bytes(old_bytes.replace(b'"id": "call-bind"', b'"id": "call-read"'))
@@ -1340,7 +1360,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         self.assertTrue(bind()['isError'])
         self.assertEqual(self.state_snapshot(), before)
         old.write_bytes(old_bytes)
-        if abandoned:
+        if abandoned and not edited:
             prior_text = 'Pause before using the deliverable.'
             receipt = json.loads(before[self.receipt_path().name])
             receipt['nativeInputs'][-2].update(prompt=prior_text, promptSha256=hashlib.sha256(prior_text.encode()).hexdigest())

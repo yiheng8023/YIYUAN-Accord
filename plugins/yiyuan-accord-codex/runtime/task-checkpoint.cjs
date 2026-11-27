@@ -44,6 +44,7 @@ const nativeInputReaderReasons = new Set((
   'native-input-current-host-conflict native-input-current-turn-conflict native-input-evidence-changed ' +
   'native-input-origin-unavailable native-input-reader-unavailable native-source-part-unsupported native-source-record-unavailable ' +
   'native-input-recovery-range-exceeded native-input-recovery-record-too-large ' +
+  'native-rollout-discarded-input-review-required ' +
   'noncanonical-rollout-path observation-time-invalid rollout-thread-identity-mismatch session-cwd-mismatch ' +
   'session-meta-mismatch session-meta-unavailable token-count-expired token-count-from-future transcript-changed-before-read ' +
   'transcript-changed-during-read transcript-empty-or-too-large transcript-not-regular-file transcript-outside-sessions-root ' +
@@ -710,7 +711,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     const abandoned = boundIndex >= 0 && boundIndex === entries.length - 3 ? entries.at(-2) : null;
     const previousReceipt = boundIndex >= 0 && (boundIndex === entries.length - 2 ||
       abandoned?.source === 'native-input-event' && !abandoned.nativeEvidence &&
-      abandoned.turnId !== input.turnId && abandoned.promptSha256 === last.promptSha256);
+      abandoned.turnId !== input.turnId);
     const prior = previousReceipt && historicalOriginProof(input, request, state);
     const start = prior ? entries.findIndex(item => item.epoch === basis.anchorEpoch) : -1;
     if (start >= 0 && start <= boundIndex && canonical(prior.inputBasis) === canonical(basis) && nativeRolloutRotation) {
@@ -719,7 +720,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
         {anchorHash: basis.promptSha256, captured: capturedForScan(entries.slice(start, boundIndex + 1)),
           retainedCursor: prior.cursor, coverage: reviewedRecords(input),
           discardedReceipt: abandoned ? {epoch: abandoned.epoch, turnId: abandoned.turnId,
-            promptSha256: abandoned.promptSha256, inputIndex: boundIndex + 1} : null},
+            promptSha256: abandoned.promptSha256, inputIndex: boundIndex + 1} : null,
+          reviewedDiscardedInputSha256: request.reviewedDiscardedInputSha256},
         {anchorHash: rotatedBasis.promptSha256, captured: capturedForScan([last]),
           expectedCursor, host: request.currentHost, recentReceipt});
       if (joined) return {...joined, rotatedBasis};
@@ -1366,6 +1368,7 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
 }
 
 async function recoverLongInput(request, check, publishing, watchExecutionSource = false) {
+  if (Object.hasOwn(request, 'reviewedDiscardedInputSha256')) fail('native-rollout-discarded-input-review-unverified');
   const where = location(request.session_id, request.cwd);
   const paging = request.op === 'review-long-media-page';
   const reading = paging || request.op === 'read-native-input', reconciling = request.op === 'reconcile-native-input';
@@ -1478,6 +1481,10 @@ function operate(request, inspectionOptions) {
   if (['nativeInputOriginProof', 'nextNativeInputOrigin'].some(key => Object.hasOwn(request, key))) {
     fail('caller-native-origin-proof-not-accepted');
   }
+  const reviewsDiscardedInput = Object.hasOwn(request, 'reviewedDiscardedInputSha256');
+  if (reviewsDiscardedInput && (request.op !== 'bind' || !request.nativeTurnId ||
+      typeof request.reviewedDiscardedInputSha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(request.reviewedDiscardedInputSha256))) fail('invalid-native-rollout-discarded-input-review');
   const where = location(request.session_id, request.cwd);
   if (where && request.op === 'recover-lock') {
     if (!['state', 'input'].includes(request.lock || 'state')) fail('unknown-lock-kind');
@@ -1600,6 +1607,8 @@ function operate(request, inspectionOptions) {
       return result;
     }
     if (request.op === 'bind') {
+      if (reviewsDiscardedInput && nativeEvidence?.rotationParent?.reviewedDiscardedInputSha256 !==
+          request.reviewedDiscardedInputSha256) fail('native-rollout-discarded-input-review-unverified');
       if (nativeEvidence?.rotationParent) requireRetainedContract(request, prior, 'rollout-recovery-disposition-required');
       const {state, observation} = prepareBinding(request, where, prior, currentInput);
       return inputLocked(where, () => {

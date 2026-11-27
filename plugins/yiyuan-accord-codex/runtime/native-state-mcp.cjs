@@ -113,6 +113,8 @@ const MANAGE_TOOL = Object.freeze({
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input']},
     evidenceCursor: {...CURSOR_SCHEMA, description: 'Exact prior inspect nativeInputEvidence.cursor; benign later tool/assistant append is permitted, changed input/control or old bytes is rejected.'},
+    reviewedDiscardedInputSha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
+      description: 'Optional for bind. When inspect returns rotationReview, read both original text entries using their inputIndex at the current epoch. Reconcile their meaning within actual user authority and keep the prior contract, pauses and unresolved effects. Then pass rotationReview.discardedInput.recordSha256. The digest identifies evidence and grants no permission.'},
     epoch: {type: 'string', minLength: 1, maxLength: 256,
       description: 'Exact current receipt epoch from inspect_task_state. The adapter never refreshes it automatically.'},
     expectedRevision: {...TOKEN_BOUND,
@@ -602,7 +604,7 @@ function manageTaskState(params, recover = null) {
   const common = ['action', 'cwd', 'epoch', 'expectedRevision'];
   const byAction = {
     bind: ['canContinue', 'inputRevisions', 'inputs', 'nextAction', 'outputs', 'result',
-      'resumeReason', 'revisionReason', 'unresolved'],
+      'resumeReason', 'revisionReason', 'reviewedDiscardedInputSha256', 'unresolved'],
     pause: ['reason'],
     retire: ['disposition', 'reason'],
     'reconcile-input': ['evidenceCursor'],
@@ -662,6 +664,8 @@ function manageTaskState(params, recover = null) {
         || args.inputs.some(value => !boundedText(value, 4096)) || args.outputs.some(value => !output(value))
         || own(args, 'revisionReason') && !boundedText(args.revisionReason, 2048)
         || own(args, 'resumeReason') && !boundedText(args.resumeReason, 2048)
+        || own(args, 'reviewedDiscardedInputSha256') && (typeof args.reviewedDiscardedInputSha256 !== 'string'
+          || !/^[a-f0-9]{64}$/.test(args.reviewedDiscardedInputSha256))
         || own(args, 'inputRevisions') && (!Array.isArray(args.inputRevisions)
           || args.inputRevisions.length > 100 || args.inputRevisions.some(value => !revision(value)))
         || own(args, 'unresolved') && (!Array.isArray(args.unresolved) || args.unresolved.length > 32
@@ -690,6 +694,9 @@ function manageTaskState(params, recover = null) {
     const response = rejected(inspectionReason(error), effect);
     const diagnostic = nativeInputDiagnostic(error);
     if (diagnostic) response.value.nativeInputDiagnostic = diagnostic;
+    if (diagnostic?.readerReason === 'native-rollout-discarded-input-review-required') {
+      response.value.recoveryHint = 'Inspect with includeNativeInputs. Read both originals by rotationReview inputIndex. Keep prior authority and obligations. Bind with the reviewed discarded record digest only after resolving any difference that matters.';
+    }
     return response;
   };
   const success = observation => {

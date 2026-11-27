@@ -2014,9 +2014,11 @@ function inspectNativeRolloutRotation(previous, current, scan, nextScan) {
   const edge = completion >= 0 && composerModelBoundary(null, oldLines[completion], 'task_complete',
     previous, priorTurn, priorModel, priorContext?.collaboration_mode?.mode);
   const [start] = starts, [context] = contexts;
+  const trigger = start?.payload.turn_attribution?.turn_trigger;
   if (!edge || priorContext.turn_id !== priorTurn || starts.length !== 1 || contexts.length !== 1 || current.model !== priorModel ||
       start.payload.turn_id !== current.turnId || newLines.indexOf(start) >= newLines.indexOf(context) ||
-      !ordinaryRootStart(start.payload, current, edge, start.payload.turn_attribution?.turn_trigger === 'composer' ? 'composer' : null) ||
+      !(trigger === 'composer' || trigger === null || trigger === 'edit_user_message' && scan.discardedReceipt) ||
+      !ordinaryRootStart(start.payload, current, edge, trigger) ||
       !sameCheckpointSettings(priorContext, context.payload) ||
       !rolloutUtcTime(start.timestamp) || !rolloutUtcTime(context.timestamp) ||
       headerAt < edge.at || rolloutUtcTime(start.timestamp) < headerAt ||
@@ -2059,20 +2061,30 @@ function inspectNativeRolloutRotation(previous, current, scan, nextScan) {
   const baseline = permissions(knownPermissions.at(-1));
   const newPermissions = withPermissions(newLines);
   const readOnly = priorContext.approval_policy === 'never' && priorContext.sandbox_policy?.type === 'read-only';
+  const latest = recentCapturedInput(currentRows, current, {...nextScan, requireNonemptyText: Boolean(scan.discardedReceipt)},
+    recentReceiptMarker(current, nextScan.recentReceipt),
+    currentEvidence.sourceRef);
+  const discarded = discardedRolloutTail(previousFile.discarded, base.end_byte_offset, header.ordinal, previous,
+    scan.discardedReceipt, edge, priorContext, previousEvidence.sourceRef);
   if (!readOnly && (!baseline || !newPermissions.length) ||
       [...oldPermissions.slice(knownPermissions.length), ...newPermissions]
         .some(line => !baseline || permissions(line) !== baseline) ||
-      !recentCapturedInput(currentRows, current, nextScan, recentReceiptMarker(current, nextScan.recentReceipt),
-        currentEvidence.sourceRef) ||
-      !discardedRolloutTail(previousFile.discarded, base.end_byte_offset, header.ordinal, previous, scan.discardedReceipt,
-        edge, priorContext, previousEvidence.sourceRef) ||
+      !latest || discarded === false ||
       !next.sourceUnchanged() || !previousFile.sourceUnchanged()) return null;
-  return {...currentEvidence, reason: 'bound-native-rollout-rotation', rotationParent: {...previousEvidence.cursor,
-    discardedSha256: crypto.createHash('sha256').update(previousFile.discarded).digest('hex')}};
+  const parent = {...previousEvidence.cursor, discardedSha256: crypto.createHash('sha256').update(previousFile.discarded).digest('hex')};
+  // A caller can name its turn trigger. A different prompt requires review of
+  // two independent originals, even when that name says the caller edited it.
+  if (discarded && discarded.promptSha256 !== latest.promptSha256) {
+    if (scan.reviewedDiscardedInputSha256 !== discarded.recordSha256) return {state: 'unknown',
+      reason: 'native-rollout-discarded-input-review-required', pendingInputs: [],
+      rotationReview: {discardedInput: discarded, currentInput: latest}, sourceReleaseAllowed: false};
+    parent.reviewedDiscardedInputSha256 = discarded.recordSha256;
+  }
+  return {...currentEvidence, reason: 'bound-native-rollout-rotation', rotationParent: parent};
 }
 
 function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, priorContext, sourceRef) {
-  if (!bytes.length) return !receipt;
+  if (!bytes.length) return receipt ? false : null;
   if (!receipt || bytes.at(-1) !== 10) return false;
   const rows = completeLines(bytes, offset, false), lines = rows.map(parseRow);
   if (lines.length < 6 || !lines.every((line, i) => line?.ordinal === ordinal + i)) return false;
@@ -2091,7 +2103,9 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
   const witness = recentCapturedInput(rows, binding, {recentReceipt: receipt}, recentReceiptMarker(binding, receipt), sourceRef);
   const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
   if (human < 2 || human + 2 >= lines.length - 1 || lines[human].payload.content.length !== 1) return false;
-  return lines.slice(2, -1).every((line, i) => {
+  const content = lines[human].payload.content[0];
+  if (content.type !== 'input_text' || !content.text.trim()) return false;
+  const known = lines.slice(2, -1).every((line, i) => {
     const index = i + 2;
     if (index >= human && index <= human + 2) return true;
     const p = line.payload, meta = p?.internal_chat_message_metadata_passthrough;
@@ -2101,6 +2115,7 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
       isNonHookHostAttribution(meta.content_item_metadata) &&
       Array.isArray(p.content) && p.content.length === 1 && p.content[0]?.type === 'input_text';
   });
+  return known && witness;
 }
 
 function recentReceiptMarker(binding, receipt) {
@@ -2131,6 +2146,7 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
         !at || !completedAt || !hookAt || completedAt < at || hookAt < completedAt ||
         human.type !== 'response_item' || !typedHumanInput(human.payload, binding.turnId) ||
         inputHash(human, binding, scan.recentReceipt.promptSha256) !== scan.recentReceipt.promptSha256 ||
+        scan.requireNonemptyText && !human.payload.content.some(part => part.text.trim()) ||
         completion.type !== 'event_msg' || completion.payload?.item?.type !== 'UserMessage' ||
         !nativeExecutionRecord(completion, binding, binding.turnId, binding.turnId, binding.model, null, human.payload)) continue;
     return {scope: 'one-hook-captured-human-input', receiptEpoch: scan.recentReceipt.epoch,
