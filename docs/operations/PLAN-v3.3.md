@@ -8,8 +8,8 @@
 
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **Antigravity。** PR #2 已集成。Gemini 修订 [PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 Windows 发布权限和失败回执。主27复核修订及 ACP、Desktop 的证据。[协作记录](#antigravity-collaboration)
-- **主线验收。** A05 自然接管原案未准入，复用已核接管链路。A08 的同一业务组合、独立影响和压力退出继续按整案复核。[两案证据](#r223-acceptance-evidence)
+- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 已更新，待修两处 Windows 权限边界。主27复核修订及 ACP、Desktop 的证据。[协作记录](#antigravity-collaboration)
+- **主线验收。** A05 自然接管原案未准入，沿用已核链路。A08 四项义务中三项已核回当期证据。同一业务组合待闭合，正式计入待独审与复核。[两案证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -47,6 +47,8 @@ PR #2 的修订 `a00d90b8` 已把恢复判断改为核实写者与目标，并�
 主线在 `be9f18c8` 修复了 Claude 构建器的同因问题，共用函数先在目标文件系统写完完整目录，再一次排他发布。发布后的清理失败会报告已发布路径。Windows 46 项、Linux 7 项定向检查及 Claude Code 2.1.332 的市场和插件严格校验通过，macOS 实跑随托管验证跟进。Antigravity 精确修订在隔离副本试用该函数，两种输出方式均保持 13 个包成员字节不变，保住并发目标且通过 `agy` 严格校验。主线程随第 140 条输入续到修订 128，31 项未决保留。 [共用方法的 Antigravity 复验](C:/t/accord-agy-pr2-review-a00d90b8/shared-antigravity-preview.json) · [Claude 原生回读](C:/t/accord-agy-pr2-review-a00d90b8/shared-native-claude.json)
 
 11 月 29 日，Antigravity PR #2 的 `4aea1e4f` 复用共用排他发布函数，两组托管检查各 9 项通过，包含 macOS 完整产品回归。本机复验 32 项通过，两种构建方式生成的 13 个文件逐一匹配，均通过 `agy 1.5.19` 严格校验。已合入 `integration/3.3.20-hosts`，合并提交 `cfc6ee8c` 的文件树与该 PR 头一致。历史 CLI 对照中，第二轮的 13 个文件可逐字节绑定 `8ae90f61`，第一轮按当时的 12 文件布局及运行记录归档。Desktop 和 ACP 的实际采用、审批与恢复仍待实测。主线程续到修订 129，保留 31 项未决。 [合并提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/cfc6ee8cb9ed3a25a99db95dafcdea460d37923a) · [托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46148002553) · [合入回读](C:/t/accord-agy-pr2-4aea1e4f/integration-readback.json)
+
+PR #3 的 `2e4df268` 已提交私有暂存、逐对象权限回读及发布后失败回执。按精确源码和 Win32 文档核实两处待修问题。目标父目录没有可继承权限时，应保留按常规创建得出的默认 DACL。用相对路径输出时，查询 ACL 支持前须定位到实际目标卷。该提交的托管运行仍在进行，修订后再做整体复核。 [PR 修订说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7246575522) · [默认 DACL](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#discussion_r4728984341) · [相对路径](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#discussion_r4728984347)
 
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
@@ -109,6 +111,10 @@ A05 原登记业务 `v33-live-development-20261013-01` 的自然自主接管本�
 主27把第 139 条继续指令续绑至修订 127，原合同及 31 项未决保留。针对 `16b4a3ea` 和实载 r223，独立产品规格、实现标准两项复核均支持在原业务与已观察资源范围内沿用 A08 的持续压力与退出结果。11 个原节点的文件与事实摘要均吻合，涉及退出的五项实现依赖保持，当前实载 30 个文件逐一吻合。保留原 SDK 中断且交付缺失、当期压力用量及整体成本未知，正式计数仍待整案与观察者复核。原资格归档仍在 `.tmp/release-3.3.19-20261121-01/`，本次实际核过归档及所用成员的摘要。 [本期复核与派生事实](C:/t/accord-r223-a08-pressure-139/current-pressure-review.json)
 
 A08 按精确候选 `8596e46a` 核到 11 个已签旧节点、5 项退出依赖与当期压力派生事实一致。已生成原候选到当期的 141 行文件差分和 41 行规范差分，可用于当前整案复核。原 SDK 缺交付、当期压力用量与整体成本未知继续记载。正式计入仍需当期整案审阅与可信初复核。 [A08 当期审阅原料](C:/t/accord-r223-a05-natural-148/a08-pressure-current-input.json)
+
+r223 `5c0f1216` 的 A08 两案已核回整案来源。四项义务中，声明与开发候选一致性、独立平衡影响、压力与退出已有当期证据。组合案还缺同一业务中从原 CLI 审查到桌面修正、实际采用和资源收尾的完整结果。影响案还有受影响的功能判据和资源处置需核，整体成本和收益方向保持未知。正式计入待补齐适用性、独立审阅和初复核。 [两案复核原件](C:/t/accord-a08-whole-152/whole-case-review.json)
+
+同一提交的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
 
 r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
 
