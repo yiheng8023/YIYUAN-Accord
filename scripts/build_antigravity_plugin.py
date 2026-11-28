@@ -66,19 +66,24 @@ state for the same task. Match the active workspace, rules, and permission bound
 reusing earlier findings. Preserve the current goal, user instructions, pauses, verified
 results, and unresolved effects.
 
-Treat interruptions, `CHECKPOINT` boundaries, background items remaining `RUNNING` in
-transcripts, or a `server restart` termination notice as proof of execution cessation only,
-not proof that downstream side effects never occurred. Retain action identity and inspect
-the actual target (such as filesystem content/hashes or Git refs and objects) via idempotent
-read-only checks before replaying or modifying shared state.
+Treat `CHECKPOINT` compaction boundaries, background items remaining `RUNNING` in
+transcripts, or missing completion receipts as ambiguous rather than proof that the original
+writer has stopped: the underlying process or operation may still be active in flight. Even a
+host `server restart` termination notice does not by itself prove that external downstream
+processes have exited or that downstream side effects never occurred. Keep execution and
+effect status as in-flight or unknown until both writer termination / sole-writer status and
+actual target state (such as filesystem content/hashes or Git refs and objects) are verified
+via idempotent read-only checks; do not replay, mutate, or clean up conflicting targets while
+an earlier writer may still be active.
 
-Class A read-only calls do not require blocking unknown-effect entries; reconcile Class B
-observable local or remote targets against target state before resuming; hold only Class C
-non-idempotent external writes with narrow target-scoped locks while independent safe work continues.
+Class A read-only calls may proceed without blocking on unknown-effect entries; reconcile
+Class B observable local or remote targets only after confirming the prior writer is no longer
+active and reading back actual target state; hold Class C non-idempotent external writes with
+narrow target-scoped locks while independent safe work continues.
 
 For cross-entry reuse across `agy` CLI, Desktop App, and VS Code ACP (`agy acp`), reuse core
-evidence only when execution backend and permissions match, and verify entry-specific approval,
-sandbox, or recovery behavior separately.
+evidence only when execution backend and permissions match, and verify entry-specific adoption,
+approval, sandbox, or recovery behavior separately.
 
 """
 
@@ -210,8 +215,47 @@ def build_package_files():
     return metadata, manifest, sources, files
 
 
-def _stage_and_publish(destination_root, entries):
-    destination_root.mkdir(parents=True)
+def restore_staged_entry(output, staging, entry, written):
+    """Restore an untouched published entry back to staging, preserving concurrent external writes."""
+    files = {
+        Path(name): data
+        for name, data in written.items()
+        if name == entry or name.startswith(entry + "/")
+    }
+    members = set(files)
+    members.update(parent for name in files for parent in name.parents if parent.parts)
+    for relative in sorted(members, key=lambda name: len(name.parts)):
+        path = output / relative
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OSError(f"Build output changed at {path}")
+        if relative in files:
+            data = files[relative]
+            unchanged = (
+                stat.S_ISREG(info.st_mode)
+                and info.st_size == len(data)
+                and path.read_bytes() == data
+            )
+        else:
+            children = {output / name for name in members if name.parent == relative}
+            unchanged = stat.S_ISDIR(info.st_mode) and set(path.iterdir()) == children
+        if not unchanged:
+            raise OSError(f"Build output changed at {path}")
+    (output / entry).rename(staging / entry)
+
+
+def _stage_and_publish(destination_root, entries, publish_order):
+    top_names = list(publish_order)
+    if set(top_names) != {Path(name).parts[0] for name in entries} or len(top_names) != len(
+        set(top_names)
+    ):
+        raise ValueError("Publish order must cover every top-level entry once")
+    if destination_root.exists() or destination_root.is_symlink():
+        raise FileExistsError(destination_root)
+    destination_root.parent.mkdir(parents=True, exist_ok=True)
+    destination_root.mkdir()
     owned_output = destination_root.lstat()
     try:
         with TemporaryDirectory(prefix=".build-", dir=destination_root) as temporary:
@@ -219,8 +263,8 @@ def _stage_and_publish(destination_root, entries):
             for name, data in entries.items():
                 target = staging / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-            top_names = sorted({Path(name).parts[0] for name in entries})
+                if target.write_bytes(data) != len(data):
+                    raise OSError(f"Short write at {target}")
             published = []
             try:
                 for name in top_names:
@@ -233,7 +277,7 @@ def _stage_and_publish(destination_root, entries):
                 if not samestat(owned_output, destination_root.lstat()):
                     raise OSError("Build output directory was replaced")
                 for name in reversed(published):
-                    (destination_root / name).rename(staging / name)
+                    restore_staged_entry(destination_root, staging, name, entries)
                 raise
     except OSError as error:
         try:
@@ -262,7 +306,7 @@ def build(output):
             "packageFiles": {name: sha256(data).hexdigest() for name, data in files.items()},
         }),
     }
-    _stage_and_publish(output, written)
+    _stage_and_publish(output, written, ("build.json", "plugins"))
     return output / "plugins" / PACKAGE
 
 
@@ -272,7 +316,12 @@ def build_plugin_dir(plugin_dir):
     if plugin_dir.exists() or plugin_dir.is_symlink():
         raise FileExistsError(plugin_dir)
     _, _, _, files = build_package_files()
-    _stage_and_publish(plugin_dir, files)
+    # Publish plugin.json last so workspace discovery never observes a half-populated package.
+    _stage_and_publish(
+        plugin_dir,
+        files,
+        ("LICENSE", "NOTICE", "README.md", "rules", "skills", "plugin.json"),
+    )
     return plugin_dir
 
 
