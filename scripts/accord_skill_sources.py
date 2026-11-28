@@ -1,9 +1,11 @@
 """Render common coordination duties and publish a new projection atomically."""
 
+import ctypes
 import errno
 import os
 from pathlib import Path
 import re
+import sys
 from tempfile import TemporaryDirectory
 
 
@@ -59,3 +61,59 @@ def write_new_projection(output, content):
             if error.errno not in (errno.EPERM, errno.ENOSYS, errno.EOPNOTSUPP):
                 raise
             raise OSError(error.errno, "Select a destination filesystem that permits hard links", output) from error
+
+
+def _rename_new_directory(staged, output):
+    if os.name == "nt":
+        staged.rename(output)  # Windows rename refuses an existing destination.
+        return
+
+    source, destination = os.fsencode(staged), os.fsencode(output)
+    if b"\0" in source or b"\0" in destination:
+        raise ValueError("Embedded null byte in package path")
+    native = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "linux":
+        rename = getattr(native, "renameat2", None)
+        path_types = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        at_fdcwd, rename_noreplace = -100, 1
+        arguments = (at_fdcwd, source, at_fdcwd, destination, rename_noreplace)
+    elif sys.platform == "darwin":
+        rename = getattr(native, "renamex_np", None)
+        path_types = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        rename_excl = 4
+        arguments = (source, destination, rename_excl)
+    else:
+        rename = None
+    if rename is None:
+        raise OSError(errno.ENOTSUP, "Exclusive directory rename is unavailable", output)
+    rename.argtypes = path_types
+    rename.restype = ctypes.c_int
+    if rename(*arguments) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), output)
+
+
+def write_new_package_directory(output, members):
+    """Expose a complete directory once, at a destination that must be unused."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
+    # Discovery can see the temporary wrapper, but the package is one level inside it.
+    published = False
+    try:
+        with TemporaryDirectory(prefix=".accord-package-", dir=output.parent) as temporary:
+            staged = Path(temporary) / "package"
+            staged.mkdir()
+            for name, data in members.items():
+                relative = Path(name)
+                if not relative.parts or relative.anchor or ".." in relative.parts:
+                    raise ValueError(f"Invalid relative package member: {name}")
+                target = staged / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.write_bytes(data) != len(data):
+                    raise OSError(f"Short write at {target}")
+            _rename_new_directory(staged, output)
+            published = True
+    except OSError as error:
+        if published:
+            raise OSError(f"Package published at {output}. Staging cleanup failed ({error})") from error
+        raise
