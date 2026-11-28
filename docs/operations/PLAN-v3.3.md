@@ -4,7 +4,7 @@
 
 <a id="current-work"></a>
 
-## 基于 3.3.19 的当前工作（2026-11-21 至 28 日）
+## 基于 3.3.19 的当前工作（2026-11-21 至 29 日）
 
 ### 3.3.20 发版主线
 
@@ -27,6 +27,8 @@ Antigravity PR #2 的 `8ae90f61` 已完成实现与规格评审。该提交两�
 PR #2 的修订 `a00d90b8` 已把恢复判断改为核实写者与目标，并修正清单先于包内容可见的窗口。复审在 Windows 实际观测到回滚核对后另一进程写入的文件随暂存被清理，在 Linux 观测到同名文件被后来的发布替换。按回执与答复差异保留旧 CLI 对照，第二轮仍归 `8ae90f61` 的实验包。修订包的一份连续性正文已变，故静态校验结果按各自对象记录。Gemini 负责适配修订，主27按新提交复核后推进集成。 [Windows 回读](C:/t/accord-agy-pr2-review-a00d90b8/revised-head-readback.json) · [Linux 回读](C:/t/accord-agy-pr2-review-a00d90b8/linux-publish-readback.json)
 
 主线在 `be9f18c8` 修复了 Claude 构建器的同因问题，共用函数先在目标文件系统写完完整目录，再一次排他发布。发布后的清理失败会报告已发布路径。Windows 46 项、Linux 7 项定向检查及 Claude Code 2.1.332 的市场和插件严格校验通过，macOS 实跑随托管验证跟进。Antigravity 精确修订在隔离副本试用该函数，两种输出方式均保持 13 个包成员字节不变，保住并发目标且通过 `agy` 严格校验。主线程随第 140 条输入续到修订 128，31 项未决保留。 [共用方法的 Antigravity 复验](C:/t/accord-agy-pr2-review-a00d90b8/shared-antigravity-preview.json) · [Claude 原生回读](C:/t/accord-agy-pr2-review-a00d90b8/shared-native-claude.json)
+
+11 月 29 日，Antigravity PR #2 的 `4aea1e4f` 复用共用排他发布函数，两组托管检查各 9 项通过，包含 macOS 完整产品回归。本机复验 32 项通过，两种构建方式生成的 13 个文件逐一匹配，均通过 `agy 1.5.19` 严格校验。已合入 `integration/3.3.20-hosts`，合并提交 `cfc6ee8c` 的文件树与该 PR 头一致。历史 CLI 对照中，第二轮的 13 个文件可逐字节绑定 `8ae90f61`，第一轮按当时的 12 文件布局及运行记录归档。Desktop 和 ACP 的实际采用、审批与恢复仍待实测。主线程续到修订 129，保留 31 项未决。 [合并提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/cfc6ee8cb9ed3a25a99db95dafcdea460d37923a) · [托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46148002553) · [合入回读](C:/t/accord-agy-pr2-4aea1e4f/integration-readback.json)
 
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
