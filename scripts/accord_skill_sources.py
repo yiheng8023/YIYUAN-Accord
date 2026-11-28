@@ -76,6 +76,9 @@ _SE_FILE_OBJECT = 1
 _DACL_SECURITY_INFORMATION = 0x00000004
 _ALL_SD_INFO = 0x00000007
 _UNPROTECTED_DACL = 0x20000000
+_INHERITED_ACE = 0x10
+_ACL_REVISION = 2
+_ACL_SIZE_INFORMATION_CLASS = 2
 _SEF_INHERIT_FLAGS = 0x01 | 0x08 | 0x10
 _READ_CONTROL = 0x00020000
 _WRITE_DAC = 0x00040000
@@ -103,6 +106,15 @@ class _BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
                 ("nFileIndexHigh", wintypes.DWORD), ("nFileIndexLow", wintypes.DWORD)]
 
 
+class _ACL_SIZE_INFORMATION(ctypes.Structure):
+    _fields_ = [("AceCount", wintypes.DWORD), ("AclBytesInUse", wintypes.DWORD),
+                ("AclBytesFree", wintypes.DWORD)]
+
+
+class _ACE_HEADER(ctypes.Structure):
+    _fields_ = [("AceType", ctypes.c_ubyte), ("AceFlags", ctypes.c_ubyte), ("AceSize", wintypes.WORD)]
+
+
 @lru_cache(maxsize=1)
 def _win32_apis():
     pv, dw, lp, h = ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD, wintypes.LPWSTR, wintypes.HANDLE
@@ -115,8 +127,7 @@ def _win32_apis():
         (k32.LocalFree, [vp], vp),
         (k32.GetFileInformationByHandle, [h, ctypes.POINTER(_BY_HANDLE_FILE_INFORMATION)], bl),
         (k32.GetFinalPathNameByHandleW, [h, lp, dw, dw], dw),
-        (k32.GetVolumePathNameW, [lpc, lp, dw], bl),
-        (k32.GetVolumeInformationW, [lpc, lp, dw, p_dw, p_dw, p_dw, lp, dw], bl),
+        (k32.GetVolumeInformationByHandleW, [h, lp, dw, p_dw, p_dw, p_dw, lp, dw], bl),
         (k32.GetCurrentProcess, [], h),
         (k32.GetCurrentThread, [], h),
         (adv.OpenThreadToken, [h, dw, bl, ctypes.POINTER(h)], bl),
@@ -124,7 +135,11 @@ def _win32_apis():
         (adv.GetSecurityInfo, [h, ctypes.c_int, dw, pv, pv, pv, pv, pv], dw),
         (adv.SetNamedSecurityInfoW, [lp, ctypes.c_int, dw, vp, vp, vp, vp], dw),
         (adv.ConvertSecurityDescriptorToStringSecurityDescriptorW, [vp, dw, dw, pv, vp], bl),
+        (adv.GetSecurityDescriptorDacl, [vp, p_bl, pv, p_bl], bl),
         (adv.InitializeAcl, [vp, dw, dw], bl),
+        (adv.GetAclInformation, [vp, vp, dw, ctypes.c_int], bl),
+        (adv.GetAce, [vp, dw, pv], bl),
+        (adv.AddAce, [vp, dw, dw, vp, dw], bl),
         (adv.CreatePrivateObjectSecurityEx, [vp, vp, pv, vp, bl, dw, h, ctypes.POINTER(_GENERIC_MAPPING)], bl),
         (adv.DestroyPrivateObjectSecurity, [pv], bl),
     )
@@ -174,15 +189,53 @@ def _sd_to_dacl_sddl(sd):
         k32.LocalFree(text)
 
 
-def _volume_has_persistent_acls(path):
+def _handle_has_persistent_acls(handle):
     k32, _, _ = _win32_apis()
-    root_buf = ctypes.create_unicode_buffer(max(len(str(path)) + 16, 260))
-    if not k32.GetVolumePathNameW(str(path), root_buf, len(root_buf)):
-        raise ctypes.WinError(ctypes.get_last_error())
     fs_flags = wintypes.DWORD()
-    if not k32.GetVolumeInformationW(root_buf.value, None, 0, None, None, ctypes.byref(fs_flags), None, 0):
+    if not k32.GetVolumeInformationByHandleW(
+            handle, None, 0, None, None, ctypes.byref(fs_flags), None, 0):
         raise ctypes.WinError(ctypes.get_last_error())
     return bool(fs_flags.value & _FILE_PERSISTENT_ACLS)
+
+
+def _volume_has_persistent_acls(path):
+    k32, _, _ = _win32_apis()
+    handle = _open_win32_handle(Path(path).absolute(), _FILE_READ_ATTRIBUTES, no_reparse=False)
+    try:
+        return _handle_has_persistent_acls(handle)
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _explicit_acl_bytes(sd):
+    _, adv, _ = _win32_apis()
+    present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+    if not adv.GetSecurityDescriptorDacl(
+            sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    explicit = []
+    if present.value and dacl.value:
+        info = _ACL_SIZE_INFORMATION()
+        if not adv.GetAclInformation(
+                dacl, ctypes.byref(info), ctypes.sizeof(info), _ACL_SIZE_INFORMATION_CLASS):
+            raise ctypes.WinError(ctypes.get_last_error())
+        for idx in range(info.AceCount):
+            ace = ctypes.c_void_p()
+            if not adv.GetAce(dacl, idx, ctypes.byref(ace)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            header = _ACE_HEADER.from_address(ace.value)
+            if not (header.AceFlags & _INHERITED_ACE):
+                explicit.append((ace, header.AceSize))
+    if not explicit:
+        return None
+    size = 8 + sum(ace_size for _, ace_size in explicit)
+    buf = ctypes.create_string_buffer(size)
+    if not adv.InitializeAcl(buf, size, _ACL_REVISION):
+        raise ctypes.WinError(ctypes.get_last_error())
+    for ace, ace_size in explicit:
+        if not adv.AddAce(buf, _ACL_REVISION, 0xFFFFFFFF, ace, ace_size):
+            raise ctypes.WinError(ctypes.get_last_error())
+    return bytes(buf)
 
 
 def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
@@ -195,6 +248,7 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
     derived_sds = {}
     expected_ids = {}
     expected_sddl = {}
+    explicit_acls = {}
     h_parent = None
     try:
         if not adv.OpenThreadToken(k32.GetCurrentThread(), _TOKEN_QUERY, True, ctypes.byref(token)):
@@ -202,7 +256,10 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
                 raise ctypes.WinError(ctypes.get_last_error())
             if not adv.OpenProcessToken(k32.GetCurrentProcess(), _TOKEN_QUERY, ctypes.byref(token)):
                 raise ctypes.WinError(ctypes.get_last_error())
-        h_parent = _open_win32_handle(parent_dir, _READ_CONTROL | _FILE_READ_ATTRIBUTES, no_reparse=False)
+        h_parent = _open_win32_handle(
+            Path(parent_dir).absolute(), _READ_CONTROL | _FILE_READ_ATTRIBUTES, no_reparse=False)
+        if not _handle_has_persistent_acls(h_parent):
+            return None
         pvol, pfid, _ = _handle_identity(h_parent)
         parent_final = _final_path_by_handle(h_parent)
         st = adv.GetSecurityInfo(h_parent, _SE_FILE_OBJECT, _ALL_SD_INFO,
@@ -227,6 +284,7 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
                 raise ctypes.WinError(ctypes.get_last_error())
             derived_sds[rel] = child_sd
             expected_sddl[rel] = _sd_to_dacl_sddl(child_sd)
+            explicit_acls[rel] = _explicit_acl_bytes(child_sd)
     finally:
         for sd in derived_sds.values():
             adv.DestroyPrivateObjectSecurity(ctypes.byref(sd))
@@ -241,6 +299,7 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
         "parent_final": parent_final,
         "expected_ids": expected_ids,
         "expected_sddl": expected_sddl,
+        "explicit_acls": explicit_acls,
     }
 
 
@@ -249,9 +308,12 @@ def _finalize_windows_access(output, plan):
     if os.name != "nt" or plan is None:
         return
     k32, adv, _ = _win32_apis()
-    h_root = _open_win32_handle(output, _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES,
-                                share=_FILE_SHARE_NO_DELETE)
+    handles = {}
+    finals = {}
     try:
+        h_root = _open_win32_handle(output, _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES,
+                                    share=_FILE_SHARE_NO_DELETE)
+        handles["."] = h_root
         vol, fid, is_rep = _handle_identity(h_root)
         if is_rep or (vol, fid) != plan["expected_ids"]["."]:
             raise OSError(errno.EACCES, "Published object identity mismatch", str(output))
@@ -259,6 +321,7 @@ def _finalize_windows_access(output, plan):
         expected_root = plan["parent_final"].rstrip("\\") + "\\" + output.name
         if root_final.casefold() != expected_root.casefold():
             raise OSError(errno.EACCES, "Published object path escaped expected parent", str(output))
+        finals["."] = root_final
         h_parent = _open_win32_handle(Path(root_final).parent, _FILE_READ_ATTRIBUTES)
         try:
             pvol, pfid, p_rep = _handle_identity(h_parent)
@@ -267,41 +330,49 @@ def _finalize_windows_access(output, plan):
         if p_rep or (pvol, pfid) != plan["parent_id"]:
             raise OSError(errno.EACCES, "Destination parent identity changed", str(output))
 
-        empty_acl = ctypes.create_string_buffer(8)
-        if not adv.InitializeAcl(empty_acl, 8, 2):
-            raise ctypes.WinError(ctypes.get_last_error())
-        st = adv.SetNamedSecurityInfoW(root_final, _SE_FILE_OBJECT,
-                                       _DACL_SECURITY_INFORMATION | _UNPROTECTED_DACL,
-                                       None, None, empty_acl, None)
-        if st:
-            raise OSError(None, f"SetNamedSecurityInfoW failed ({st})", str(output), st)
+        for rel in plan["expected_sddl"]:
+            if rel == ".":
+                continue
+            h_item = _open_win32_handle(
+                Path(root_final) / rel, _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES,
+                share=_FILE_SHARE_NO_DELETE)
+            handles[rel] = h_item
+            ivol, ifid, irep = _handle_identity(h_item)
+            item_final = _final_path_by_handle(h_item)
+            expected_item = root_final.rstrip("\\") + "\\" + rel.replace("/", "\\")
+            if irep or (ivol, ifid) != plan["expected_ids"][rel] or (
+                    item_final.casefold() != expected_item.casefold()):
+                raise OSError(errno.EACCES, f"Published member mismatch at {rel}", str(output))
+            finals[rel] = item_final
 
-        for rel, expected_sddl in plan["expected_sddl"].items():
-            h_item = h_root if rel == "." else _open_win32_handle(
-                output / rel, _READ_CONTROL | _FILE_READ_ATTRIBUTES)
+        empty_acl = ctypes.create_string_buffer(8)
+        if not adv.InitializeAcl(empty_acl, 8, _ACL_REVISION):
+            raise ctypes.WinError(ctypes.get_last_error())
+        for rel, final_path in finals.items():
+            explicit = plan["explicit_acls"][rel]
+            if rel == "." or explicit is not None:
+                acl_buf = empty_acl if explicit is None else ctypes.create_string_buffer(explicit, len(explicit))
+                st = adv.SetNamedSecurityInfoW(
+                    final_path, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION | _UNPROTECTED_DACL,
+                    None, None, acl_buf, None)
+                if st:
+                    raise OSError(None, f"SetNamedSecurityInfoW failed ({st})", str(output), st)
+
+        for rel, h_item in handles.items():
+            item_sd = ctypes.c_void_p()
+            st_get = adv.GetSecurityInfo(h_item, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION,
+                                         None, None, None, None, ctypes.byref(item_sd))
+            if st_get:
+                raise OSError(None, f"GetSecurityInfo failed ({st_get})", str(output), st_get)
             try:
-                if rel != ".":
-                    ivol, ifid, irep = _handle_identity(h_item)
-                    expected_item = root_final.rstrip("\\") + "\\" + rel.replace("/", "\\")
-                    if irep or (ivol, ifid) != plan["expected_ids"][rel] or (
-                            _final_path_by_handle(h_item).casefold() != expected_item.casefold()):
-                        raise OSError(errno.EACCES, f"Published member mismatch at {rel}", str(output))
-                item_sd = ctypes.c_void_p()
-                st_get = adv.GetSecurityInfo(h_item, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION,
-                                             None, None, None, None, ctypes.byref(item_sd))
-                if st_get:
-                    raise OSError(None, f"GetSecurityInfo failed ({st_get})", str(output), st_get)
-                try:
-                    actual_sddl = _sd_to_dacl_sddl(item_sd)
-                finally:
-                    k32.LocalFree(item_sd)
+                actual_sddl = _sd_to_dacl_sddl(item_sd)
             finally:
-                if rel != ".":
-                    k32.CloseHandle(h_item)
-            if actual_sddl != expected_sddl:
+                k32.LocalFree(item_sd)
+            if actual_sddl != plan["expected_sddl"][rel]:
                 raise OSError(errno.EACCES, f"Destination inheritance verification failed at {rel}", str(output))
     finally:
-        k32.CloseHandle(h_root)
+        for handle in handles.values():
+            k32.CloseHandle(handle)
 
 
 def _raise_post_publish_error(kind, output, permissions_verified, access_error, exit_error):
