@@ -6,7 +6,7 @@
 
 ## 2026-11-28 Antigravity 原生项目级适配与入口边界（PR #1）
 
-基于 shared `product/skill-sources/`（含 `scripts/accord_skill_sources.py` 的共用入口组合器，不引用 `plugins/yiyuan-accord-codex/`）新增独立构建器 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 与零跳过回归 [Antigravity 适配测试](../../tests/product/test_antigravity_adapter.py)。构建器在隔离目录生成 13 文件自包含项目级候选包 `yiyuan-accord-antigravity`，包含 5 项共享 Skill（补入 Antigravity 原生能力参考、中断/重启后先核写者终态与唯一写者再做目标回读的恢复边界、生命周期与入口控制）、中英文元指导原文，以及 1 份极薄纯 Markdown 原生入口规则 `rules/AGENTS.md`（1,483 UTF-8 字节，无 frontmatter，零阻塞 Hook 与零 Node.js 子进程）。发布阶段采用原子排他占坑目录、`--plugin-dir` 末步落盘 `plugin.json`（及 `--output` 整包 `plugins` 目录原子重命名），并在回滚时逐项校验目录子项完整性以保留其他进程并发写入的外部文件。本机 `agy 1.5.18`（及后续复核 `agy 1.5.19`）执行 `agy plugin validate <dir> --strict --json` 返回退出码 0，识别 `rules: 1`、`skills: 5`，`errors` 与 `warnings` 均为 0。
+基于 shared `product/skill-sources/`（含 `scripts/accord_skill_sources.py` 的共用入口组合器，不引用 `plugins/yiyuan-accord-codex/`）新增独立构建器 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 与零跳过回归 [Antigravity 适配测试](../../tests/product/test_antigravity_adapter.py)。构建器在隔离目录生成 13 文件自包含项目级候选包 `yiyuan-accord-antigravity`，包含 5 项共享 Skill（补入 Antigravity 原生能力参考、中断/重启后先核写者终态与唯一写者再做目标回读的恢复边界、生命周期与入口控制）、中英文元指导原文，以及 1 份极薄纯 Markdown 原生入口规则 `rules/AGENTS.md`（1,483 UTF-8 字节，无 frontmatter，零阻塞 Hook 与零 Node.js 子进程）。发布阶段复用 [共用入口及排他发布函数](../../scripts/accord_skill_sources.py) 的 `write_new_package_directory`，在目标文件系统暂存目录写完完整包后执行单次排他目录重命名（Windows `rename` / Linux `renameat2(RENAME_NOREPLACE)` / macOS `renamex_np(RENAME_EXCL)`）：并发创建的同名文件或目录保留原内容，发布前失败不留目标路径，发布后清理失败明确报告已发布路径；Windows 输出可能保留暂存目录继承 ACL，跨账号使用待后续核验。本机 `agy 1.5.18`（及后续复核 `agy 1.5.19`）执行 `agy plugin validate <dir> --strict --json` 返回退出码 0，识别 `rules: 1`、`skills: 5`，`errors` 与 `warnings` 均为 0。
 
 ```mermaid
 flowchart LR

@@ -3,17 +3,14 @@
 import argparse
 from hashlib import sha256
 import json
-from os.path import samestat
 from pathlib import Path
 import re
-import stat
-from tempfile import TemporaryDirectory
 
 
 if __package__:
-    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry
+    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory
 else:
-    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry
+    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -215,81 +212,6 @@ def build_package_files():
     return metadata, manifest, sources, files
 
 
-def restore_staged_entry(output, staging, entry, written):
-    """Restore an untouched published entry back to staging, preserving concurrent external writes."""
-    files = {
-        Path(name): data
-        for name, data in written.items()
-        if name == entry or name.startswith(entry + "/")
-    }
-    members = set(files)
-    members.update(parent for name in files for parent in name.parents if parent.parts)
-    for relative in sorted(members, key=lambda name: len(name.parts)):
-        path = output / relative
-        info = path.lstat()
-        if stat.S_ISLNK(info.st_mode) or (
-            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        ):
-            raise OSError(f"Build output changed at {path}")
-        if relative in files:
-            data = files[relative]
-            unchanged = (
-                stat.S_ISREG(info.st_mode)
-                and info.st_size == len(data)
-                and path.read_bytes() == data
-            )
-        else:
-            children = {output / name for name in members if name.parent == relative}
-            unchanged = stat.S_ISDIR(info.st_mode) and set(path.iterdir()) == children
-        if not unchanged:
-            raise OSError(f"Build output changed at {path}")
-    (output / entry).rename(staging / entry)
-
-
-def _stage_and_publish(destination_root, entries, publish_order):
-    top_names = list(publish_order)
-    if set(top_names) != {Path(name).parts[0] for name in entries} or len(top_names) != len(
-        set(top_names)
-    ):
-        raise ValueError("Publish order must cover every top-level entry once")
-    if destination_root.exists() or destination_root.is_symlink():
-        raise FileExistsError(destination_root)
-    destination_root.parent.mkdir(parents=True, exist_ok=True)
-    destination_root.mkdir()
-    owned_output = destination_root.lstat()
-    try:
-        with TemporaryDirectory(prefix=".build-", dir=destination_root) as temporary:
-            staging = Path(temporary)
-            for name, data in entries.items():
-                target = staging / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.write_bytes(data) != len(data):
-                    raise OSError(f"Short write at {target}")
-            published = []
-            try:
-                for name in top_names:
-                    dest = destination_root / name
-                    if dest.exists() or dest.is_symlink():
-                        raise FileExistsError(dest)
-                    (staging / name).rename(dest)
-                    published.append(name)
-            except OSError:
-                if not samestat(owned_output, destination_root.lstat()):
-                    raise OSError("Build output directory was replaced")
-                for name in reversed(published):
-                    restore_staged_entry(destination_root, staging, name, entries)
-                raise
-    except OSError as error:
-        try:
-            if samestat(owned_output, destination_root.lstat()):
-                destination_root.rmdir()
-            else:
-                raise OSError("Build output directory was replaced")
-        except OSError:
-            raise OSError(f"Build failed with output remaining at {destination_root}: {error}") from error
-        raise
-
-
 def build(output):
     """Write a new build output directory containing build.json and the Antigravity plugin."""
     output = Path(output).absolute()
@@ -306,7 +228,8 @@ def build(output):
             "packageFiles": {name: sha256(data).hexdigest() for name, data in files.items()},
         }),
     }
-    _stage_and_publish(output, written, ("build.json", "plugins"))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    write_new_package_directory(output, written)
     return output / "plugins" / PACKAGE
 
 
@@ -316,12 +239,8 @@ def build_plugin_dir(plugin_dir):
     if plugin_dir.exists() or plugin_dir.is_symlink():
         raise FileExistsError(plugin_dir)
     _, _, _, files = build_package_files()
-    # Publish plugin.json last so workspace discovery never observes a half-populated package.
-    _stage_and_publish(
-        plugin_dir,
-        files,
-        ("LICENSE", "NOTICE", "README.md", "rules", "skills", "plugin.json"),
-    )
+    plugin_dir.parent.mkdir(parents=True, exist_ok=True)
+    write_new_package_directory(plugin_dir, files)
     return plugin_dir
 
 

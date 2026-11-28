@@ -388,10 +388,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5436000,
+      "maxProductCodeAndTestBytes": 5437000,
       "maxTrackedFiles": 245,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The measured total is 5,163,487 bytes (245 tracked files) after adding the independent Antigravity plugin builder, concurrent rollback protections, and adapter regression tests. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "The measured total is 5,164,272 bytes (245 tracked files) after reusing shared exclusive package publication from be9f18c8 in the Antigravity builder and tests. Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {

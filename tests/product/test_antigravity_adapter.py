@@ -1,5 +1,6 @@
 """Check the workspace-portable Antigravity candidate's sources, links, and isolation."""
 
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts import accord_skill_sources
 from scripts import build_antigravity_plugin as builder
 
 
@@ -149,56 +151,44 @@ class AntigravityAdapterTests(unittest.TestCase):
         for forbidden in ("Settings → Hooks", "claude --plugin-dir", "read_task_input"):
             self.assertNotIn(forbidden, text)
 
-    def test_manifest_is_published_only_after_rule_and_all_skills_are_in_place(self):
-        standalone = self.root / "ordered-plugin"
-        rename = Path.rename
-        observed_before_manifest = {}
+    def test_complete_package_is_staged_before_single_exclusive_publication(self):
+        rename = accord_skill_sources._rename_new_directory
+        for mode in ("plugin-dir", "build"):
+            with self.subTest(mode=mode):
+                target_root = self.root / f"exclusive-{mode}"
+                observed = {}
 
-        def observe_plugin_dir_rename(source, target):
-            target_path = Path(target)
-            if target_path == standalone / "plugin.json":
-                observed_before_manifest["manifest_exists"] = target_path.exists()
-                observed_before_manifest["rule_exists"] = (standalone / builder.ENTRY_RULE).is_file()
-                observed_before_manifest["skills_count"] = sum(
-                    1
-                    for skill in EXPECTED_SKILLS
-                    if (standalone / "skills" / skill / "SKILL.md").is_file()
-                )
-            return rename(source, target)
+                def inspect_staged_before_rename(staged, destination):
+                    pkg = staged if mode == "plugin-dir" else staged / "plugins" / builder.PACKAGE
+                    observed["dest_exists_before_rename"] = destination.exists()
+                    observed["manifest_staged"] = (pkg / "plugin.json").is_file()
+                    observed["rule_staged"] = (pkg / builder.ENTRY_RULE).is_file()
+                    observed["skills_staged"] = sum(
+                        1
+                        for skill in EXPECTED_SKILLS
+                        if (pkg / "skills" / skill / "SKILL.md").is_file()
+                    )
+                    if mode == "build":
+                        observed["build_record_staged"] = (staged / "build.json").is_file()
+                    return rename(staged, destination)
 
-        with patch.object(Path, "rename", observe_plugin_dir_rename):
-            builder.build_plugin_dir(standalone)
+                with patch.object(
+                    accord_skill_sources, "_rename_new_directory", inspect_staged_before_rename
+                ):
+                    if mode == "plugin-dir":
+                        builder.build_plugin_dir(target_root)
+                    else:
+                        builder.build(target_root)
 
-        self.assertEqual(
-            observed_before_manifest,
-            {"manifest_exists": False, "rule_exists": True, "skills_count": len(EXPECTED_SKILLS)},
-        )
-
-        atomic_build = self.root / "ordered-build"
-        observed_build = {}
-
-        def observe_build_rename(source, target):
-            target_path = Path(target)
-            if target_path == atomic_build / "plugins":
-                staged_pkg = Path(source) / builder.PACKAGE
-                observed_build["rule_staged"] = (staged_pkg / builder.ENTRY_RULE).is_file()
-                observed_build["skills_staged"] = sum(
-                    1
-                    for skill in EXPECTED_SKILLS
-                    if (staged_pkg / "skills" / skill / "SKILL.md").is_file()
-                )
-                observed_build["dest_manifest_exists"] = (
-                    atomic_build / "plugins" / builder.PACKAGE / "plugin.json"
-                ).exists()
-            return rename(source, target)
-
-        with patch.object(Path, "rename", observe_build_rename):
-            builder.build(atomic_build)
-
-        self.assertEqual(
-            observed_build,
-            {"rule_staged": True, "skills_staged": len(EXPECTED_SKILLS), "dest_manifest_exists": False},
-        )
+                expected = {
+                    "dest_exists_before_rename": False,
+                    "manifest_staged": True,
+                    "rule_staged": True,
+                    "skills_staged": len(EXPECTED_SKILLS),
+                }
+                if mode == "build":
+                    expected["build_record_staged"] = True
+                self.assertEqual(observed, expected)
 
     def test_failed_member_write_publishes_no_manifest_and_allows_retry(self):
         standalone = self.root / "failed-member-write"
@@ -206,7 +196,7 @@ class AntigravityAdapterTests(unittest.TestCase):
 
         def fail_member(path, data):
             if path.name == "NOTICE":
-                self.assertFalse((standalone / "plugin.json").exists())
+                self.assertFalse(standalone.exists())
                 raise OSError("simulated member write failure")
             return write_bytes(path, data)
 
@@ -219,72 +209,81 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertTrue((rebuilt / "plugin.json").is_file())
         self.assertTrue((rebuilt / builder.ENTRY_RULE).is_file())
 
-    def test_failed_publication_rolls_back_cleanly_and_allows_retry(self):
-        rename = Path.rename
-        for target_name in ("rules", "skills", "plugin.json"):
-            with self.subTest(mode="plugin-dir", target_name=target_name):
-                standalone = self.root / f"interrupted-plugin-{target_name}"
+    def test_failed_publication_leaves_destination_absent_and_allows_retry(self):
+        for mode in ("plugin-dir", "build"):
+            with self.subTest(mode=mode):
+                target_root = self.root / f"interrupted-{mode}"
 
-                def fail_move(source, target):
-                    if Path(target) == standalone / target_name:
-                        raise OSError("simulated publication failure")
-                    return rename(source, target)
+                def fail_publish(staged, destination):
+                    self.assertFalse(destination.exists())
+                    raise OSError("simulated publication failure")
 
-                with patch.object(Path, "rename", fail_move):
+                with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish):
                     with self.assertRaisesRegex(OSError, "simulated publication failure"):
-                        builder.build_plugin_dir(standalone)
-                self.assertFalse(standalone.exists())
-                rebuilt = builder.build_plugin_dir(standalone)
+                        if mode == "plugin-dir":
+                            builder.build_plugin_dir(target_root)
+                        else:
+                            builder.build(target_root)
+                self.assertFalse(target_root.exists())
+
+                if mode == "plugin-dir":
+                    rebuilt = builder.build_plugin_dir(target_root)
+                else:
+                    rebuilt = builder.build(target_root)
                 self.assertTrue((rebuilt / "plugin.json").is_file())
 
-        for target_name in ("build.json", "plugins"):
-            with self.subTest(mode="build", target_name=target_name):
-                out_dir = self.root / f"interrupted-build-{target_name}"
+    def test_publication_preserves_concurrent_destination_file_and_directory(self):
+        rename = accord_skill_sources._rename_new_directory
+        for mode in ("plugin-dir", "build"):
+            for directory in (False, True):
+                with self.subTest(mode=mode, directory=directory):
+                    target_root = self.root / f"concurrent-{mode}-{directory}"
 
-                def fail_build_move(source, target):
-                    if Path(target) == out_dir / target_name:
-                        raise OSError("simulated build publication failure")
-                    return rename(source, target)
+                    def publish(staged, destination):
+                        if directory:
+                            destination.mkdir()
+                            (destination / "other-process.txt").write_bytes(b"other dir work")
+                        else:
+                            destination.write_bytes(b"independent contents")
+                        return rename(staged, destination)
 
-                with patch.object(Path, "rename", fail_build_move):
-                    with self.assertRaisesRegex(OSError, "simulated build publication failure"):
-                        builder.build(out_dir)
-                self.assertFalse(out_dir.exists())
-                rebuilt_pkg = builder.build(out_dir)
-                self.assertTrue((rebuilt_pkg / "plugin.json").is_file())
+                    with patch.object(accord_skill_sources, "_rename_new_directory", publish):
+                        with self.assertRaises(FileExistsError):
+                            if mode == "plugin-dir":
+                                builder.build_plugin_dir(target_root)
+                            else:
+                                builder.build(target_root)
 
-    def test_failed_publication_preserves_external_files_written_concurrently(self):
-        rename = Path.rename
+                    if directory:
+                        self.assertEqual(
+                            (target_root / "other-process.txt").read_bytes(),
+                            b"other dir work",
+                        )
+                        self.assertFalse((target_root / "plugin.json").exists())
+                        self.assertFalse((target_root / "build.json").exists())
+                    else:
+                        self.assertEqual(target_root.read_bytes(), b"independent contents")
 
-        standalone = self.root / "concurrent-plugin-dir"
-        external_in_skills = standalone / "skills" / "external-concurrent.txt"
+    def test_cleanup_error_reports_published_package(self):
+        for mode in ("plugin-dir", "build"):
+            with self.subTest(mode=mode):
+                target_root = self.root / f"completed-{mode}"
 
-        def inject_in_skills_and_fail(source, target):
-            if Path(target) == standalone / "plugin.json":
-                external_in_skills.write_bytes(b"other writer")
-                raise OSError("simulated concurrent interruption")
-            return rename(source, target)
+                @contextmanager
+                def fail_cleanup(**options):
+                    yield tempfile.mkdtemp(**options)
+                    raise OSError("cleanup failure")
 
-        with patch.object(Path, "rename", inject_in_skills_and_fail):
-            with self.assertRaisesRegex(OSError, "output remaining"):
-                builder.build_plugin_dir(standalone)
-        self.assertEqual(external_in_skills.read_bytes(), b"other writer")
-        self.assertFalse((standalone / "plugin.json").exists())
+                with patch.object(accord_skill_sources, "TemporaryDirectory", fail_cleanup):
+                    with self.assertRaisesRegex(OSError, "Package published"):
+                        if mode == "plugin-dir":
+                            builder.build_plugin_dir(target_root)
+                        else:
+                            builder.build(target_root)
 
-        out_dir = self.root / "concurrent-build"
-        external_root = out_dir / "external-root.txt"
-
-        def inject_at_root_and_fail(source, target):
-            if Path(target) == out_dir / "plugins":
-                external_root.write_bytes(b"root sibling")
-                raise OSError("simulated root concurrent interruption")
-            return rename(source, target)
-
-        with patch.object(Path, "rename", inject_at_root_and_fail):
-            with self.assertRaisesRegex(OSError, "output remaining"):
-                builder.build(out_dir)
-        self.assertEqual(external_root.read_bytes(), b"root sibling")
-        self.assertFalse((out_dir / "plugins").exists())
+                pkg = target_root if mode == "plugin-dir" else target_root / "plugins" / builder.PACKAGE
+                self.assertTrue((pkg / "plugin.json").is_file())
+                self.assertTrue((pkg / builder.ENTRY_RULE).is_file())
 
 
 if __name__ == "__main__":
