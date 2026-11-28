@@ -22,6 +22,8 @@ Gemini 也可对共享核心提出方案。两边以所查提交和当前证据�
 
 首个 PR 从已有五项 Skill 的工作区发现继续。请选一项真实的 Accord 维护需求，让普通模型在未点名 Skill 时选择合适手段。在项目允许读取对应正文的条件下，核清宿主怎样加载共享原文、是否采用及对交付产生了什么影响，保留一次可比的未启用结果。优先采用宿主原生的项目级能力，保留个人权限设置。若原生路径已有完整效果，PR 可以只交付可复用的接入方法、实测结果及所需文档。CLI、桌面和编辑器沿实际共用的后端复用证据，单独核实影响结果的权限、审批或恢复差异。 [已有宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [此前普通任务对照](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
 
+Antigravity PR #2 的 `8ae90f61` 已完成实现与规格评审。该提交两组托管作业各九项通过，精确重建的 13 个包文件与原实测逐一吻合，`agy 1.5.19` 严格校验通过。项目级规则路线可继续，当前修订待 Gemini 修正恢复指引、半包发布及失败回收边界。CLI 对照的三条读取回执可核，模型实际收到正文及 Desktop/ACP 的实际采用仍待核。PR 的 `product/development.json` 与当期主线存在预算冲突，由主27按复审后的实际差量核算，保留原 5% 余量。 [PR #2](https://github.com/yiheng8023/YIYUAN-Accord/pull/2) · [本机重建与发布顺序复现](C:/t/accord-agy-pr2-review-8ae90f61/package-and-publication.json)
+
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后短输入及 69,782,410 字节长输入的图片核验和普通续绑均通过，原合同保留，所属进程自然退出。干净检出的三项静态检查和 28 项入口、Claude Code 与 Pi 回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 长输入实机](C:/t/accord-114-native-route/r215-entry-long/result.json) · [静态核验](C:/t/accord-114-r214-checks/r215-static.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
@@ -71,6 +73,8 @@ r222 的八项 Hook 已获个人信任，主线程本轮输入回执及 MCP 从�
 r223 `58ca2834` 先用真实主线程资料在隔离副本续到 125，全部 31 项未决和应用图可回读。开发、产品和宿主静态检查通过。维护机安装并逐字节核对 30 个文件，原状态和收据保持。保留 r222 回滚来源。 [隔离续绑](C:/t/accord-r222-adopted-native/main27-r223-shadow-bind.json) · [本机安装](C:/t/accord-r223-maintenance/developer-install.json)
 
 r223 在主27正式生效。原生回读八项 Hook 全部受信，第 137 条输入回执与同一会话的 MCP 来自同包。正式检查点由修订 124 续到 125，MCP 与落盘摘要一致，本轮输入已绑定，原合同和 31 项未决逐项保留。受保护的验收文档续到已审阅的 A08 条款，正式 `3.3.20` 发布清单仍待满足。父段九次提交和一次推送沿用原核验结果。 [正式续绑回读](C:/t/accord-r223-maintenance/main27-live-bind-readback.json)
+
+主27在同一维护任务中把第 138 条原生输入续绑至修订 126，保留原合同及 31 项未决，完成 PR 实质审查和主线接入预核。这项实际续作接入 A08 当前桌面角色的效果材料，组合、独立影响与持续压力后态继续按各自原件核实。`14724f6b` 的干净检出通过产品及开发契约校验，已归还。维护检出的旧 `.tmp` 仍触发残留检查，100 个顶层条目中至少有 18 个仍命中跟踪文档的引用，留待逐项核对。 [主线与 A08 回读](C:/t/accord-agy-pr2-review-8ae90f61/main-follow-through.json)
 
 r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
 
