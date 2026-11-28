@@ -24,6 +24,10 @@ Gemini 也可对共享核心提出方案。两边以所查提交和当前证据�
 
 Antigravity PR #2 的 `8ae90f61` 已完成实现与规格评审。该提交两组托管作业各九项通过，精确重建的 13 个包文件与原实测逐一吻合，`agy 1.5.19` 严格校验通过。项目级规则路线可继续，当前修订待 Gemini 修正恢复指引、半包发布及失败回收边界。CLI 对照的三条读取回执可核，模型实际收到正文及 Desktop/ACP 的实际采用仍待核。PR 的 `product/development.json` 与当期主线存在预算冲突，由主27按复审后的实际差量核算，保留原 5% 余量。 [PR #2](https://github.com/yiheng8023/YIYUAN-Accord/pull/2) · [本机重建与发布顺序复现](C:/t/accord-agy-pr2-review-8ae90f61/package-and-publication.json)
 
+PR #2 的修订 `a00d90b8` 已把恢复判断改为核实写者与目标，并修正清单先于包内容可见的窗口。复审在 Windows 实际观测到回滚核对后另一进程写入的文件随暂存被清理，在 Linux 观测到同名文件被后来的发布替换。按回执与答复差异保留旧 CLI 对照，第二轮仍归 `8ae90f61` 的实验包。修订包的一份连续性正文已变，故静态校验结果按各自对象记录。Gemini 负责适配修订，主27按新提交复核后推进集成。 [Windows 回读](C:/t/accord-agy-pr2-review-a00d90b8/revised-head-readback.json) · [Linux 回读](C:/t/accord-agy-pr2-review-a00d90b8/linux-publish-readback.json)
+
+主线在 `be9f18c8` 修复了 Claude 构建器的同因问题，共用函数先在目标文件系统写完完整目录，再一次排他发布。发布后的清理失败会报告已发布路径。Windows 46 项、Linux 7 项定向检查及 Claude Code 2.1.332 的市场和插件严格校验通过，macOS 实跑随托管验证跟进。Antigravity 精确修订在隔离副本试用该函数，两种输出方式均保持 13 个包成员字节不变，保住并发目标且通过 `agy` 严格校验。主线程随第 140 条输入续到修订 128，31 项未决保留。 [共用方法的 Antigravity 复验](C:/t/accord-agy-pr2-review-a00d90b8/shared-antigravity-preview.json) · [Claude 原生回读](C:/t/accord-agy-pr2-review-a00d90b8/shared-native-claude.json)
+
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后短输入及 69,782,410 字节长输入的图片核验和普通续绑均通过，原合同保留，所属进程自然退出。干净检出的三项静态检查和 28 项入口、Claude Code 与 Pi 回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 长输入实机](C:/t/accord-114-native-route/r215-entry-long/result.json) · [静态核验](C:/t/accord-114-r214-checks/r215-static.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
