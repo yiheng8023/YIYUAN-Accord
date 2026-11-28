@@ -159,7 +159,9 @@ filesystem and publishes it with one exclusive directory rename. An existing or
 concurrently created destination keeps its contents. A failure before publication
 leaves an absent destination available for retry. If cleanup fails after the
 rename, the builder reports the published path and leaves the package available.
-On Windows the published tree can retain access controls inherited during staging.
+Staging directories inherit default creation permissions from the target parent
+without overriding Windows access controls, so published packages match direct
+siblings in the destination directory.
 The strict checks validate the local plugin and marketplace manifests and
 structure. Use the observed sessions below for runtime evidence.
 [Earlier build and retry evidence](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback)

@@ -388,10 +388,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5437000,
+      "maxProductCodeAndTestBytes": 5445000,
       "maxTrackedFiles": 245,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The measured total is 5,164,272 bytes (245 tracked files) after reusing shared exclusive package publication from be9f18c8 in the Antigravity builder and tests. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Adjusted for the shared Windows staging ACL inheritance fix (_staging_directory) and agy 1.5.19 ACP plus Desktop 2.36.0 boundary verification across 245 tracked files (5,167,258 bytes measured before budget update). Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {

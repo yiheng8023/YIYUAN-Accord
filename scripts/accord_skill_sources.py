@@ -1,12 +1,13 @@
 """Render common coordination duties and publish a new projection atomically."""
 
+from contextlib import contextmanager
 import ctypes
 import errno
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
-from tempfile import TemporaryDirectory
 
 
 ENTRY = "deliver-demand-driven-outcome"
@@ -45,9 +46,32 @@ def compose_entry(source, host_intro=None):
     return skill, sections
 
 
+@contextmanager
+def _staging_directory(parent, prefix):
+    """Create a staging directory whose children inherit parent permissions."""
+    parent_path = Path(parent)
+    for _ in range(100):
+        candidate = parent_path / f"{prefix}{os.urandom(6).hex()}"
+        try:
+            if sys.platform == "win32":
+                os.mkdir(candidate)
+            else:
+                os.mkdir(candidate, 0o700)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), parent_path / f"{prefix}*")
+    try:
+        yield str(candidate)
+    finally:
+        if candidate.exists():
+            shutil.rmtree(candidate)
+
+
 def write_new_projection(output, content):
     """Publish a fully written Skill without overwriting an existing destination."""
-    with TemporaryDirectory(prefix=".accord-skill-", dir=output.parent) as temporary:
+    with _staging_directory(output.parent, ".accord-skill-") as temporary:
         staged = Path(temporary) / "SKILL.md"
         if staged.write_bytes(content) != len(content):
             raise OSError("Incomplete Skill projection")
@@ -100,7 +124,7 @@ def write_new_package_directory(output, members):
     # Discovery can see the temporary wrapper, but the package is one level inside it.
     published = False
     try:
-        with TemporaryDirectory(prefix=".accord-package-", dir=output.parent) as temporary:
+        with _staging_directory(output.parent, ".accord-package-") as temporary:
             staged = Path(temporary) / "package"
             staged.mkdir()
             for name, data in members.items():

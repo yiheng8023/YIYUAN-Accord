@@ -300,11 +300,14 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         output = self.market.parent / "completed market"
 
         @contextmanager
-        def fail_cleanup(**options):
-            yield tempfile.mkdtemp(**options)
+        def fail_cleanup(parent, prefix):
+            staging = Path(parent) / f"{prefix}test"
+            staging.mkdir()
+            yield str(staging)
+            shutil.rmtree(staging)
             raise OSError("cleanup failure")
 
-        with patch.object(accord_skill_sources, "TemporaryDirectory", fail_cleanup):
+        with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
             with self.assertRaisesRegex(OSError, "Package published"):
                 builder.build(output)
         self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())

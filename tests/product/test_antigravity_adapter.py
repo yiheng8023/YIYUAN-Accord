@@ -5,6 +5,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -270,11 +272,14 @@ class AntigravityAdapterTests(unittest.TestCase):
                 target_root = self.root / f"completed-{mode}"
 
                 @contextmanager
-                def fail_cleanup(**options):
-                    yield tempfile.mkdtemp(**options)
+                def fail_cleanup(parent, prefix):
+                    staging = Path(parent) / f"{prefix}test"
+                    staging.mkdir()
+                    yield str(staging)
+                    shutil.rmtree(staging)
                     raise OSError("cleanup failure")
 
-                with patch.object(accord_skill_sources, "TemporaryDirectory", fail_cleanup):
+                with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
                     with self.assertRaisesRegex(OSError, "Package published"):
                         if mode == "plugin-dir":
                             builder.build_plugin_dir(target_root)
@@ -284,6 +289,71 @@ class AntigravityAdapterTests(unittest.TestCase):
                 pkg = target_root if mode == "plugin-dir" else target_root / "plugins" / builder.PACKAGE
                 self.assertTrue((pkg / "plugin.json").is_file())
                 self.assertTrue((pkg / builder.ENTRY_RULE).is_file())
+
+    def test_published_package_matches_direct_parent_permissions(self):
+        parent = self.root / "acl-parent"
+        parent.mkdir()
+        if sys.platform == "win32":
+            subprocess.run(
+                ["icacls", str(parent), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        sibling = parent / "direct-sibling"
+        sibling.mkdir()
+        sibling_file = sibling / "sample.txt"
+        sibling_file.write_bytes(b"sample")
+
+        def icacls_lines(path, prefix):
+            output = subprocess.check_output(["icacls", str(path)], text=True)
+            lines = []
+            for line in output.splitlines():
+                stripped = line.strip()
+                if not stripped or ":" not in stripped:
+                    continue
+                if stripped.startswith(str(prefix)):
+                    stripped = "<TARGET>" + stripped[len(str(prefix)) :]
+                lines.append(" ".join(stripped.split()))
+            return lines
+
+        for mode in ("plugin-dir", "build"):
+            with self.subTest(mode=mode):
+                target_root = parent / f"published-{mode}"
+                if mode == "plugin-dir":
+                    pkg = builder.build_plugin_dir(target_root)
+                else:
+                    pkg = builder.build(target_root)
+
+                if sys.platform == "win32":
+                    self.assertEqual(icacls_lines(pkg, pkg), icacls_lines(sibling, sibling))
+                    self.assertEqual(
+                        icacls_lines(pkg / "plugin.json", pkg / "plugin.json"),
+                        icacls_lines(sibling_file, sibling_file),
+                    )
+                    self.assertTrue(any("(I)" in line for line in icacls_lines(pkg, pkg)))
+                else:
+                    self.assertEqual(
+                        stat.S_IMODE(pkg.stat().st_mode),
+                        stat.S_IMODE(sibling.stat().st_mode),
+                    )
+                    self.assertEqual(
+                        stat.S_IMODE((pkg / "plugin.json").stat().st_mode),
+                        stat.S_IMODE(sibling_file.stat().st_mode),
+                    )
+
+        projection = parent / "projection.md"
+        accord_skill_sources.write_new_projection(projection, b"# skill\n")
+        if sys.platform == "win32":
+            self.assertEqual(
+                icacls_lines(projection, projection),
+                icacls_lines(sibling_file, sibling_file),
+            )
+        else:
+            self.assertEqual(
+                stat.S_IMODE(projection.stat().st_mode),
+                stat.S_IMODE(sibling_file.stat().st_mode),
+            )
 
 
 if __name__ == "__main__":

@@ -2,6 +2,21 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r224-antigravity-acp-and-acl"></a>
+
+## 2026-11-29 共用 Windows ACL 继承修复与 Antigravity 1.5.19 ACP 运行实测（PR #3）
+
+**共用暂存目录继承修复。** 针对 `be9f18c8` 留存的 Windows ACL 继承问题，[共用入口与排他发布模块](../../scripts/accord_skill_sources.py) 新增上下文管理器 `_staging_directory(parent, prefix)` 替代 `tempfile.TemporaryDirectory`：Windows 下以 `os.mkdir(candidate)` 创建默认安全描述符的暂存容器，使容器及其内部写入的文件和 `package/` 子目录直接继承目标父目录 ACE；非 Windows 平台仍以 `os.mkdir(candidate, 0o700)` 隔离暂存包装目录，同时让内部成员沿用进程 `umask`。[Antigravity 构建测试](../../tests/product/test_antigravity_adapter.py) 新增零跳过的跨平台 `test_published_package_matches_direct_parent_permissions` 覆盖 `build_plugin_dir`、`build` 与 `write_new_projection`，Windows 真实 NTFS `icacls` 对照核实 `yiyuan-accord-antigravity` 与同级直接 `os.mkdir` 兄弟目录继承完全一致的 `BUILTIN\Users:(I)(OI)(CI)(RX)` 与 `NT AUTHORITY\Authenticated Users` 规则，不再出现 `mkdtemp` 的显式 `OWNER RIGHTS` 剥离；同步更新 [架构说明](../../docs/architecture.md) 与 [Claude Code 构建测试](../../tests/product/test_claude_code_adapter.py)。
+
+**`agy 1.5.19 acp` 原生会话运行实测。** 使用同一 13 文件候选包、`Gemini 3.8 Flash`、`thought_level=high`、`mode=default`（`--disable-telemetry`，保留个人凭据并隔离工作区，零 `explicit-skills-bridge.md` 读取）在 `C:/t/accord-agy-pr3-acp/` 完成三组实机 JSON-RPC stdio 实验，归档摘要 `C:/t/accord-agy-pr3-acp/evidence-summary.json`（SHA-256：`2c4ea72e4f3c36cabe5381dc70490dac3b56adc9b7e77c2ba0384519e2fbb676`）：
+
+| 实验维度 | 实测路径与配置 | 关键观察与真实产物 | 边界与未证项 |
+| --- | --- | --- | --- |
+| ACP 配对对照与写盘审批 | `control` vs `enabled`（`session/request_permission` 仅放行 `write_file` 写 `review-verdict.md`） | 对照组 `93` 命令、`0` 次读包，`112.20` 秒 / `252,572` tokens，误给出解锁手改 `config.json` 与不存在路径建议；启用组 `98` 命令（精确多 5 项 Accord Skill）、完成 3 项相关 `SKILL.md` 的 `read_file` 回执，`85.39` 秒（`-26.81` 秒）/ `123,622` tokens（`-51.1%`），准确命中 `config.json` 写锁、UI `Customizations`、严格校验及 A/B/C 恢复规则；两份只读输入 SHA-256 均未改 | 无离线 HTTP 出站报文抓取；启用后总耗时长于第 2 轮 CLI 只读（多了一次写盘审批与较大裁决写盘） |
+| ACP 拒绝写入保护 | `approval-deny`（对 `edit_file` 修改 `protected-config.json` 回复 `reject_once` / `deny`） | 第 1 轮触发 `tool_call_update`（`status: failed`，`user denied permission`）后直接以 `stopReason: "end_turn"` 结束且当轮文本为空；第 2 轮只读回核诚实报告修改被拒与字段原值，`protected-config.json` SHA-256（`c3c6cfaf...`）前后一致 | 说明 `agy 1.5.19` 在 `session/request_permission` 被拒后会直接中止当轮而非同轮继续生成解释文本 |
+| ACP 取消与跨进程恢复 | `recovery`（进程 #1 Turn 1 设 `PAUSE-91`，Turn 2 发 `session/cancel` 后退出；进程 #2 调 `session/load`） | Turn 2 收到 `stopReason: "cancelled"`；新进程 #2 首调 `session/load` 即成功（`loadHasError: false`，重放 428 字符，未触发 `session/resume` 兜底）；Turn 3 只读核查并确认 `status=frozen` 与 `PAUSE-91` 边界继续有效，`target-ledger.txt` SHA-256（`ca8dc87c...`）全程不变，收尾活动 `agy` 进程数为 `0` | 本组绑定工作区 `session/load` 本地恢复路径；跨机器切换存储或未实现 `load` 的旧客户端未在此复测 |
+| Desktop `2.36.0` 只读探测 | 本机运行中 `ConversationService/ListConversations`（Connect HTTP+JSON，零修改个人 `config.json`） | 核实存在 `ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN`、`ANTIGRAVITY_PROJECT_ID`；会话元数据仅含 `createTime`、`projectId`、`rootConversationId` 与 `state`（`summary`、`runState`、`updateTime`），无面向外部调用的任意隔离工作区 `cwd` 参数 | 本轮未创建/改写个人桌面项目绑定；Desktop `2.36.0` GUI 交互会话的真实采用、审批弹窗与进程恢复仍需在可写入的桌面隔离环境或 UI 链路另行实测 |
+
 <a id="r220-antigravity-adapter"></a>
 
 ## 2026-11-28 Antigravity 原生项目级适配与入口边界（PR #1）
