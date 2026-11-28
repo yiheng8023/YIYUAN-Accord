@@ -312,6 +312,12 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 builder.build(output)
         self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
 
+        proj = self.market.parent / "completed-projection.md"
+        with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
+            with self.assertRaisesRegex(OSError, "Projection published"):
+                accord_skill_sources.write_new_projection(proj, b"# entry\n")
+        self.assertEqual(b"# entry\n", proj.read_bytes())
+
     def invoke_hook(self, data, package=None):
         return subprocess.run(
             ["node", str((package or self.package) / "runtime/accord-hook.cjs")], input=data, capture_output=True,

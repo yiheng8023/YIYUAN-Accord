@@ -154,14 +154,11 @@ interruption and restoration through its native task history.
 
 Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
 Code. Build into a new directory and validate before loading for one CLI session.
-The builder prepares the complete marketplace in a temporary tree on the target
-filesystem and publishes it with one exclusive directory rename. An existing or
-concurrently created destination keeps its contents. A failure before publication
-leaves an absent destination available for retry. If cleanup fails after the
-rename, the builder reports the published path and leaves the package available.
-Staging directories inherit default creation permissions from the target parent
-without overriding Windows access controls, so published packages match direct
-siblings in the destination directory.
+The builder creates a private (`0o700`) staging container under the target parent so other accounts cannot inspect, tamper with, or redirect member writes during assembly, then publishes through one exclusive directory rename (or hard link for single-file POSIX projections) without overwriting an existing destination.
+On Windows volumes that support persistent ACLs (with a trusted destination parent), it verifies the published object's identity, non-reparse status, and parent boundary, applies parent-inherited access controls, and reads back actual DACLs by handle for the published root and every affected subdirectory and file (including ordinary and one-generation `NoPropagateInherit` rules); non-ACL volumes skip inheritance adjustment.
+On POSIX systems, staged members inside the `0o700` wrapper follow normal process `umask`, `setgid`, and default ACL inheritance (macOS `limit_inherit` rules and legacy `renameat2(RENAME_NOREPLACE)`-unsupported filesystems such as older overlayfs or NFS remain documented limits).
+Once published, principals with write access to the parent directory govern the destination by parent policy.
+A failure before publication leaves the destination absent and safe to retry; both single-file and directory publishers unify post-publication reporting with the published path, any incomplete steps (`destination permissions unknown` and/or `staging cleanup`), and no destructive rollback—recovery must verify the same published object first.
 The strict checks validate the local plugin and marketplace manifests and
 structure. Use the observed sessions below for runtime evidence.
 [Earlier build and retry evidence](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback)

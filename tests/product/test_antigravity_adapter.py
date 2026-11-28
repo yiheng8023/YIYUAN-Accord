@@ -1,8 +1,11 @@
 """Check the workspace-portable Antigravity candidate's sources, links, and isolation."""
 
 from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -155,46 +158,32 @@ class AntigravityAdapterTests(unittest.TestCase):
 
     def test_complete_package_is_staged_before_single_exclusive_publication(self):
         rename = accord_skill_sources._rename_new_directory
-        for mode in ("plugin-dir", "build"):
+        for mode, run in (("plugin-dir", builder.build_plugin_dir), ("build", builder.build)):
             with self.subTest(mode=mode):
-                target_root = self.root / f"exclusive-{mode}"
-                observed = {}
+                target_root, observed = self.root / f"exclusive-{mode}", {}
 
-                def inspect_staged_before_rename(staged, destination):
+                def inspect(staged, dest):
                     pkg = staged if mode == "plugin-dir" else staged / "plugins" / builder.PACKAGE
-                    observed["dest_exists_before_rename"] = destination.exists()
-                    observed["manifest_staged"] = (pkg / "plugin.json").is_file()
-                    observed["rule_staged"] = (pkg / builder.ENTRY_RULE).is_file()
-                    observed["skills_staged"] = sum(
-                        1
-                        for skill in EXPECTED_SKILLS
-                        if (pkg / "skills" / skill / "SKILL.md").is_file()
+                    observed.update(
+                        dest_exists_before_rename=dest.exists(),
+                        manifest_staged=(pkg / "plugin.json").is_file(),
+                        rule_staged=(pkg / builder.ENTRY_RULE).is_file(),
+                        skills_staged=sum((pkg / "skills" / s / "SKILL.md").is_file() for s in EXPECTED_SKILLS),
                     )
                     if mode == "build":
                         observed["build_record_staged"] = (staged / "build.json").is_file()
-                    return rename(staged, destination)
+                    return rename(staged, dest)
 
-                with patch.object(
-                    accord_skill_sources, "_rename_new_directory", inspect_staged_before_rename
-                ):
-                    if mode == "plugin-dir":
-                        builder.build_plugin_dir(target_root)
-                    else:
-                        builder.build(target_root)
-
-                expected = {
-                    "dest_exists_before_rename": False,
-                    "manifest_staged": True,
-                    "rule_staged": True,
-                    "skills_staged": len(EXPECTED_SKILLS),
-                }
+                with patch.object(accord_skill_sources, "_rename_new_directory", inspect):
+                    run(target_root)
+                expected = {"dest_exists_before_rename": False, "manifest_staged": True,
+                            "rule_staged": True, "skills_staged": len(EXPECTED_SKILLS)}
                 if mode == "build":
                     expected["build_record_staged"] = True
                 self.assertEqual(observed, expected)
 
     def test_failed_member_write_publishes_no_manifest_and_allows_retry(self):
-        standalone = self.root / "failed-member-write"
-        write_bytes = Path.write_bytes
+        standalone, write_bytes = self.root / "failed-member-write", Path.write_bytes
 
         def fail_member(path, data):
             if path.name == "NOTICE":
@@ -202,158 +191,230 @@ class AntigravityAdapterTests(unittest.TestCase):
                 raise OSError("simulated member write failure")
             return write_bytes(path, data)
 
-        with patch.object(Path, "write_bytes", fail_member):
-            with self.assertRaisesRegex(OSError, "simulated member write failure"):
-                builder.build_plugin_dir(standalone)
+        with patch.object(Path, "write_bytes", fail_member), \
+             self.assertRaisesRegex(OSError, "simulated member write failure"):
+            builder.build_plugin_dir(standalone)
         self.assertFalse(standalone.exists())
-
         rebuilt = builder.build_plugin_dir(standalone)
-        self.assertTrue((rebuilt / "plugin.json").is_file())
-        self.assertTrue((rebuilt / builder.ENTRY_RULE).is_file())
+        self.assertTrue((rebuilt / "plugin.json").is_file() and (rebuilt / builder.ENTRY_RULE).is_file())
 
     def test_failed_publication_leaves_destination_absent_and_allows_retry(self):
-        for mode in ("plugin-dir", "build"):
+        for mode, run in (("plugin-dir", builder.build_plugin_dir), ("build", builder.build)):
             with self.subTest(mode=mode):
                 target_root = self.root / f"interrupted-{mode}"
 
-                def fail_publish(staged, destination):
-                    self.assertFalse(destination.exists())
+                def fail_publish(staged, dest):
+                    self.assertFalse(dest.exists())
                     raise OSError("simulated publication failure")
 
-                with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish):
-                    with self.assertRaisesRegex(OSError, "simulated publication failure"):
-                        if mode == "plugin-dir":
-                            builder.build_plugin_dir(target_root)
-                        else:
-                            builder.build(target_root)
+                with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish), \
+                     self.assertRaisesRegex(OSError, "simulated publication failure"):
+                    run(target_root)
                 self.assertFalse(target_root.exists())
-
-                if mode == "plugin-dir":
-                    rebuilt = builder.build_plugin_dir(target_root)
-                else:
-                    rebuilt = builder.build(target_root)
-                self.assertTrue((rebuilt / "plugin.json").is_file())
+                self.assertTrue((run(target_root) / "plugin.json").is_file())
 
     def test_publication_preserves_concurrent_destination_file_and_directory(self):
         rename = accord_skill_sources._rename_new_directory
-        for mode in ("plugin-dir", "build"):
+        for mode, run in (("plugin-dir", builder.build_plugin_dir), ("build", builder.build)):
             for directory in (False, True):
                 with self.subTest(mode=mode, directory=directory):
                     target_root = self.root / f"concurrent-{mode}-{directory}"
 
-                    def publish(staged, destination):
+                    def publish(staged, dest):
                         if directory:
-                            destination.mkdir()
-                            (destination / "other-process.txt").write_bytes(b"other dir work")
+                            dest.mkdir()
+                            (dest / "other-process.txt").write_bytes(b"other dir work")
                         else:
-                            destination.write_bytes(b"independent contents")
-                        return rename(staged, destination)
+                            dest.write_bytes(b"independent contents")
+                        return rename(staged, dest)
 
-                    with patch.object(accord_skill_sources, "_rename_new_directory", publish):
-                        with self.assertRaises(FileExistsError):
-                            if mode == "plugin-dir":
-                                builder.build_plugin_dir(target_root)
-                            else:
-                                builder.build(target_root)
-
+                    with patch.object(accord_skill_sources, "_rename_new_directory", publish), \
+                         self.assertRaises(FileExistsError):
+                        run(target_root)
                     if directory:
-                        self.assertEqual(
-                            (target_root / "other-process.txt").read_bytes(),
-                            b"other dir work",
-                        )
-                        self.assertFalse((target_root / "plugin.json").exists())
-                        self.assertFalse((target_root / "build.json").exists())
+                        self.assertEqual((target_root / "other-process.txt").read_bytes(), b"other dir work")
+                        self.assertFalse((target_root / "plugin.json").exists() or (target_root / "build.json").exists())
                     else:
                         self.assertEqual(target_root.read_bytes(), b"independent contents")
+
+    @staticmethod
+    @contextmanager
+    def _fail_cleanup(parent, prefix):
+        staging = Path(parent) / f"{prefix}test"
+        staging.mkdir()
+        try:
+            yield str(staging)
+        finally:
+            shutil.rmtree(staging)
+            raise OSError("cleanup failure")
 
     def test_cleanup_error_reports_published_package(self):
         for mode in ("plugin-dir", "build"):
             with self.subTest(mode=mode):
                 target_root = self.root / f"completed-{mode}"
-
-                @contextmanager
-                def fail_cleanup(parent, prefix):
-                    staging = Path(parent) / f"{prefix}test"
-                    staging.mkdir()
-                    yield str(staging)
-                    shutil.rmtree(staging)
-                    raise OSError("cleanup failure")
-
-                with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
+                with patch.object(accord_skill_sources, "_staging_directory", self._fail_cleanup):
                     with self.assertRaisesRegex(OSError, "Package published"):
-                        if mode == "plugin-dir":
-                            builder.build_plugin_dir(target_root)
-                        else:
-                            builder.build(target_root)
-
+                        builder.build_plugin_dir(target_root) if mode == "plugin-dir" else builder.build(target_root)
                 pkg = target_root if mode == "plugin-dir" else target_root / "plugins" / builder.PACKAGE
-                self.assertTrue((pkg / "plugin.json").is_file())
-                self.assertTrue((pkg / builder.ENTRY_RULE).is_file())
+                self.assertTrue((pkg / "plugin.json").is_file() and (pkg / builder.ENTRY_RULE).is_file())
+
+    def test_post_publication_failures_report_published_path_and_incomplete_steps(self):
+        ops = (("plugin-dir", "Package", builder.build_plugin_dir, lambda p: (p / "plugin.json").is_file()),
+               ("build", "Package", lambda p: builder.build(p).parents[1], lambda p: (p / "build.json").is_file()),
+               ("projection", "Projection", lambda p: accord_skill_sources.write_new_projection(p, b"# ok\n") or p,
+                lambda p: p.read_bytes() == b"# ok\n"))
+        for name, kind, run_op, check_ok in ops:
+            with self.subTest(case="access-fail", op=name):
+                dest = self.root / f"acc-{name}"
+                with patch.object(accord_skill_sources, "_finalize_windows_access", side_effect=OSError("acc")):
+                    with self.assertRaises(OSError) as err:
+                        run_op(dest)
+                msg = str(err.exception)
+                for tok in (f"{kind} published at", "destination permissions unknown", "Verify the same published object"):
+                    self.assertIn(tok, msg)
+                self.assertNotIn("staging cleanup", msg)
+                self.assertTrue(check_ok(dest) and not list(self.root.glob(".accord-*")))
+
+        dest = self.root / "both-fail"
+        with patch.object(accord_skill_sources, "_finalize_windows_access", side_effect=OSError("acc")), \
+             patch.object(accord_skill_sources, "_staging_directory", self._fail_cleanup), \
+             self.assertRaises(OSError) as err:
+            builder.build_plugin_dir(dest)
+        self.assertIn("destination permissions unknown", str(err.exception))
+        self.assertIn("staging cleanup", str(err.exception))
+        self.assertTrue((dest / "plugin.json").is_file())
+
+        with patch.object(shutil, "rmtree", side_effect=PermissionError("locked")), \
+             self.assertRaises(PermissionError), accord_skill_sources._staging_directory(self.root, ".accord-perm-"):
+            pass
+
+        if sys.platform == "win32":
+            rep, ren, seen = self.root / "id-swap", accord_skill_sources._rename_new_directory, {}
+
+            def swap(staged, out):
+                ren(staged, out)
+                alt = self.root / "stranger"
+                alt.mkdir()
+                seen["sddl"] = self._dacl(alt)
+                out.rename(self.root / "aside")
+                alt.rename(out)
+
+            with patch.object(accord_skill_sources, "_rename_new_directory", swap), \
+                 self.assertRaisesRegex(OSError, "destination permissions unknown"):
+                builder.build_plugin_dir(rep)
+            self.assertEqual(self._dacl(rep), seen["sddl"])
+
+    @staticmethod
+    def _dacl(path):
+        k32, adv, _ = accord_skill_sources._win32_apis()
+        h = accord_skill_sources._open_win32_handle(path, 0x00020080)
+        try:
+            sd = ctypes.c_void_p()
+            st = adv.GetSecurityInfo(h, 1, 4, None, None, None, None, ctypes.byref(sd))
+            if st:
+                raise OSError(None, f"GetSecurityInfo ({st})", str(path), st)
+            try:
+                return accord_skill_sources._sd_to_dacl_sddl(sd)
+            finally:
+                k32.LocalFree(sd)
+        finally:
+            k32.CloseHandle(h)
+
+    @staticmethod
+    def _set_dacl(path, sddl_text):
+        k32, adv, _ = accord_skill_sources._win32_apis()
+        pv, vp, bl = ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, wintypes.BOOL
+        adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, pv, vp]
+        adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = bl
+        adv.GetSecurityDescriptorDacl.argtypes = [vp, ctypes.POINTER(bl), pv, ctypes.POINTER(bl)]
+        adv.GetSecurityDescriptorDacl.restype = bl
+        sd = vp()
+        if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl_text, 1, ctypes.byref(sd), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            p, d, dacl = bl(), bl(), vp()
+            adv.GetSecurityDescriptorDacl(sd, ctypes.byref(p), ctypes.byref(dacl), ctypes.byref(d))
+            st = adv.SetNamedSecurityInfoW(str(path), 1, 4 | 0x80000000, None, None, dacl, None)
+            if st:
+                raise OSError(None, f"SetNamedSecurityInfoW ({st})", str(path), st)
+        finally:
+            k32.LocalFree(sd)
 
     def test_published_package_matches_direct_parent_permissions(self):
         parent = self.root / "acl-parent"
         parent.mkdir()
         if sys.platform == "win32":
-            subprocess.run(
-                ["icacls", str(parent), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        sibling = parent / "direct-sibling"
-        sibling.mkdir()
-        sibling_file = sibling / "sample.txt"
-        sibling_file.write_bytes(b"sample")
+            rule = ("D:PAI(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICINP;0x1200a9;;;BG)"
+                    "(A;OICI;0x1301bf;;;LS)(A;OI;0x1200a9;;;NS)(A;OICIIO;GR;;;CO)")
+            self._set_dacl(parent, rule)
+            ps = self._dacl(parent)
+            if ";LS)" not in ps or "NP;" not in ps:
+                self.fail("Environment does not persist NTFS DACLs (e.g., AppContainer sandbox); run outside sandbox.")
 
-        def icacls_lines(path, prefix):
-            output = subprocess.check_output(["icacls", str(path)], text=True)
-            lines = []
-            for line in output.splitlines():
-                stripped = line.strip()
-                if not stripped or ":" not in stripped:
-                    continue
-                if stripped.startswith(str(prefix)):
-                    stripped = "<TARGET>" + stripped[len(str(prefix)) :]
-                lines.append(" ".join(stripped.split()))
-            return lines
+            checks, o_ren, o_pren = [], accord_skill_sources._rename_new_directory, Path.rename
 
-        for mode in ("plugin-dir", "build"):
-            with self.subTest(mode=mode):
-                target_root = parent / f"published-{mode}"
-                if mode == "plugin-dir":
-                    pkg = builder.build_plugin_dir(target_root)
-                else:
-                    pkg = builder.build(target_root)
+            def rec(s, dst, is_file=False):
+                f = s if is_file else next(p for p in sorted(s.rglob("*")) if p.is_file())
+                if not is_file or (s.name == "SKILL.md" and s.parent.name.startswith(".accord-skill-")):
+                    checks.append((self._dacl(s.parent), self._dacl(s), self._dacl(f)))
+                return (o_pren if is_file else o_ren)(s, dst)
 
-                if sys.platform == "win32":
-                    self.assertEqual(icacls_lines(pkg, pkg), icacls_lines(sibling, sibling))
-                    self.assertEqual(
-                        icacls_lines(pkg / "plugin.json", pkg / "plugin.json"),
-                        icacls_lines(sibling_file, sibling_file),
-                    )
-                    self.assertTrue(any("(I)" in line for line in icacls_lines(pkg, pkg)))
-                else:
-                    self.assertEqual(
-                        stat.S_IMODE(pkg.stat().st_mode),
-                        stat.S_IMODE(sibling.stat().st_mode),
-                    )
-                    self.assertEqual(
-                        stat.S_IMODE((pkg / "plugin.json").stat().st_mode),
-                        stat.S_IMODE(sibling_file.stat().st_mode),
-                    )
+            with patch.object(accord_skill_sources, "_rename_new_directory", rec), \
+                 patch.object(Path, "rename", lambda s, dst: rec(s, dst, True)):
+                pdir = builder.build_plugin_dir(parent / "pub-dir")
+                bdir = builder.build(parent / "pub-bld").parents[1]
+                proj = parent / "proj.md"
+                accord_skill_sources.write_new_projection(proj, b"# s\n")
 
-        projection = parent / "projection.md"
-        accord_skill_sources.write_new_projection(projection, b"# skill\n")
-        if sys.platform == "win32":
-            self.assertEqual(
-                icacls_lines(projection, projection),
-                icacls_lines(sibling_file, sibling_file),
-            )
+            self.assertEqual(len(checks), 3)
+            for w_sddl, o_sddl, m_sddl in checks:
+                self.assertTrue(w_sddl.startswith("D:P"), w_sddl)
+                for s in (w_sddl, o_sddl, m_sddl):
+                    self.assertNotIn(";LS)", s)
+                    self.assertNotIn(";BG)", s)
+
+            for name, pub in (("dir", pdir), ("bld", bdir)):
+                ref = parent / f"ref-{name}"
+                ref.mkdir()
+                self.assertEqual(self._dacl(pub), self._dacl(ref), name)
+                for item in sorted(pub.rglob("*")):
+                    rel, t = item.relative_to(pub).as_posix(), ref / item.relative_to(pub)
+                    t.mkdir() if item.is_dir() else t.write_bytes(item.read_bytes())
+                    self.assertEqual(self._dacl(item), self._dacl(t), rel)
+                self.assertIn(";BG)", self._dacl(pub))
+                self.assertNotIn(";BG)", self._dacl(pub / ("rules" if name == "dir" else "plugins")))
+
+            rf = parent / "ref-f.md"
+            rf.write_bytes(b"# s\n")
+            self.assertEqual(self._dacl(proj), self._dacl(rf))
+            self.assertIn(";BG)", self._dacl(proj))
         else:
-            self.assertEqual(
-                stat.S_IMODE(projection.stat().st_mode),
-                stat.S_IMODE(sibling_file.stat().st_mode),
-            )
+            os.chmod(parent, 0o2755)
+            sib = parent / "sib"
+            sib.mkdir()
+            sib_f = sib / "f.txt"
+            sib_f.write_bytes(b"s")
+            modes, o_ren, o_lnk = [], accord_skill_sources._rename_new_directory, os.link
+
+            def chk(s, d, lnk=False):
+                modes.append(stat.S_IMODE(Path(s).parent.stat().st_mode) & 0o777)
+                return (o_lnk if lnk else o_ren)(s, d)
+
+            with patch.object(accord_skill_sources, "_rename_new_directory", chk), \
+                 patch.object(os, "link", lambda s, d: chk(s, d, True)):
+                pdir = builder.build_plugin_dir(parent / "pub-dir")
+                bdir = builder.build(parent / "pub-bld").parents[1]
+                proj = parent / "proj.md"
+                accord_skill_sources.write_new_projection(proj, b"# s\n")
+
+            self.assertEqual(modes, [0o700, 0o700, 0o700])
+            for pub in (pdir, bdir):
+                self.assertEqual(stat.S_IMODE(pub.stat().st_mode), stat.S_IMODE(sib.stat().st_mode))
+                self.assertEqual(pub.stat().st_gid, sib.stat().st_gid)
+                sub = next(p for p in pub.iterdir() if p.is_file())
+                self.assertEqual(stat.S_IMODE(sub.stat().st_mode), stat.S_IMODE(sib_f.stat().st_mode))
+            self.assertEqual(stat.S_IMODE(proj.stat().st_mode), stat.S_IMODE(sib_f.stat().st_mode))
+            self.assertEqual(proj.stat().st_gid, sib_f.stat().st_gid)
 
 
 if __name__ == "__main__":

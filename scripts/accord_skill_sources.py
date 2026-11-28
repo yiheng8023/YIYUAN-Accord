@@ -2,7 +2,9 @@
 
 from contextlib import contextmanager
 import ctypes
+from ctypes import wintypes
 import errno
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -48,15 +50,12 @@ def compose_entry(source, host_intro=None):
 
 @contextmanager
 def _staging_directory(parent, prefix):
-    """Create a staging directory whose children inherit parent permissions."""
+    """Create a private staging directory; clean up while keeping non-absence errors visible."""
     parent_path = Path(parent)
     for _ in range(100):
         candidate = parent_path / f"{prefix}{os.urandom(6).hex()}"
         try:
-            if sys.platform == "win32":
-                os.mkdir(candidate)
-            else:
-                os.mkdir(candidate, 0o700)
+            os.mkdir(candidate, 0o700)
             break
         except FileExistsError:
             continue
@@ -65,26 +64,291 @@ def _staging_directory(parent, prefix):
     try:
         yield str(candidate)
     finally:
-        if candidate.exists():
+        try:
             shutil.rmtree(candidate)
+        except FileNotFoundError:
+            pass
+
+
+_FILE_PERSISTENT_ACLS = 0x00000008
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+_SE_FILE_OBJECT = 1
+_DACL_SECURITY_INFORMATION = 0x00000004
+_ALL_SD_INFO = 0x00000007
+_UNPROTECTED_DACL = 0x20000000
+_SEF_INHERIT_FLAGS = 0x01 | 0x08 | 0x10
+_READ_CONTROL = 0x00020000
+_WRITE_DAC = 0x00040000
+_FILE_READ_ATTRIBUTES = 0x0080
+_FILE_SHARE_ALL = 0x00000007
+_FILE_SHARE_NO_DELETE = 0x00000003
+_OPEN_EXISTING = 3
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_TOKEN_QUERY = 0x0008
+_ERROR_NO_TOKEN = 1008
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+
+class _GENERIC_MAPPING(ctypes.Structure):
+    _fields_ = [("GenericRead", wintypes.DWORD), ("GenericWrite", wintypes.DWORD),
+                ("GenericExecute", wintypes.DWORD), ("GenericAll", wintypes.DWORD)]
+
+
+class _BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
+    _fields_ = [("dwFileAttributes", wintypes.DWORD), ("ftCreationTime", wintypes.FILETIME),
+                ("ftLastAccessTime", wintypes.FILETIME), ("ftLastWriteTime", wintypes.FILETIME),
+                ("dwVolumeSerialNumber", wintypes.DWORD), ("nFileSizeHigh", wintypes.DWORD),
+                ("nFileSizeLow", wintypes.DWORD), ("nNumberOfLinks", wintypes.DWORD),
+                ("nFileIndexHigh", wintypes.DWORD), ("nFileIndexLow", wintypes.DWORD)]
+
+
+@lru_cache(maxsize=1)
+def _win32_apis():
+    pv, dw, lp, h = ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD, wintypes.LPWSTR, wintypes.HANDLE
+    lpc, bl, vp = wintypes.LPCWSTR, wintypes.BOOL, ctypes.c_void_p
+    p_dw, p_bl = ctypes.POINTER(dw), ctypes.POINTER(bl)
+    k32, adv = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+    specs = (
+        (k32.CreateFileW, [lpc, dw, dw, vp, dw, dw, h], h),
+        (k32.CloseHandle, [h], bl),
+        (k32.LocalFree, [vp], vp),
+        (k32.GetFileInformationByHandle, [h, ctypes.POINTER(_BY_HANDLE_FILE_INFORMATION)], bl),
+        (k32.GetFinalPathNameByHandleW, [h, lp, dw, dw], dw),
+        (k32.GetVolumePathNameW, [lpc, lp, dw], bl),
+        (k32.GetVolumeInformationW, [lpc, lp, dw, p_dw, p_dw, p_dw, lp, dw], bl),
+        (k32.GetCurrentProcess, [], h),
+        (k32.GetCurrentThread, [], h),
+        (adv.OpenThreadToken, [h, dw, bl, ctypes.POINTER(h)], bl),
+        (adv.OpenProcessToken, [h, dw, ctypes.POINTER(h)], bl),
+        (adv.GetSecurityInfo, [h, ctypes.c_int, dw, pv, pv, pv, pv, pv], dw),
+        (adv.SetNamedSecurityInfoW, [lp, ctypes.c_int, dw, vp, vp, vp, vp], dw),
+        (adv.ConvertSecurityDescriptorToStringSecurityDescriptorW, [vp, dw, dw, pv, vp], bl),
+        (adv.InitializeAcl, [vp, dw, dw], bl),
+        (adv.CreatePrivateObjectSecurityEx, [vp, vp, pv, vp, bl, dw, h, ctypes.POINTER(_GENERIC_MAPPING)], bl),
+        (adv.DestroyPrivateObjectSecurity, [pv], bl),
+    )
+    for fn, args, res in specs:
+        fn.argtypes, fn.restype = args, res
+    return k32, adv, _GENERIC_MAPPING(0x00120089, 0x00120116, 0x001200A0, 0x001F01FF)
+
+
+def _open_win32_handle(path, access, share=_FILE_SHARE_ALL, no_reparse=True):
+    k32, _, _ = _win32_apis()
+    flags = _FILE_FLAG_BACKUP_SEMANTICS | (_FILE_FLAG_OPEN_REPARSE_POINT if no_reparse else 0)
+    handle = k32.CreateFileW(str(path), access, share, None, _OPEN_EXISTING, flags, None)
+    if handle == _INVALID_HANDLE:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def _handle_identity(handle):
+    k32, _, _ = _win32_apis()
+    info = _BY_HANDLE_FILE_INFORMATION()
+    if not k32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return (info.dwVolumeSerialNumber, (info.nFileIndexHigh << 32) | info.nFileIndexLow,
+            bool(info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT))
+
+
+def _final_path_by_handle(handle):
+    k32, _, _ = _win32_apis()
+    size = k32.GetFinalPathNameByHandleW(handle, None, 0, 0)
+    if not size:
+        raise ctypes.WinError(ctypes.get_last_error())
+    buf = ctypes.create_unicode_buffer(size)
+    if not k32.GetFinalPathNameByHandleW(handle, buf, size, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return buf.value
+
+
+def _sd_to_dacl_sddl(sd):
+    k32, adv, _ = _win32_apis()
+    text = ctypes.c_void_p()
+    if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd, 1, _DACL_SECURITY_INFORMATION, ctypes.byref(text), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.wstring_at(text.value)
+    finally:
+        k32.LocalFree(text)
+
+
+def _volume_has_persistent_acls(path):
+    k32, _, _ = _win32_apis()
+    root_buf = ctypes.create_unicode_buffer(max(len(str(path)) + 16, 260))
+    if not k32.GetVolumePathNameW(str(path), root_buf, len(root_buf)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    fs_flags = wintypes.DWORD()
+    if not k32.GetVolumeInformationW(root_buf.value, None, 0, None, None, ctypes.byref(fs_flags), None, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return bool(fs_flags.value & _FILE_PERSISTENT_ACLS)
+
+
+def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
+    """Capture trusted parent identity/SD and derive expected per-object DACLs in memory."""
+    if os.name != "nt" or not _volume_has_persistent_acls(parent_dir):
+        return None
+    k32, adv, mapping = _win32_apis()
+    token = wintypes.HANDLE()
+    parent_sd = ctypes.c_void_p()
+    derived_sds = {}
+    expected_ids = {}
+    expected_sddl = {}
+    h_parent = None
+    try:
+        if not adv.OpenThreadToken(k32.GetCurrentThread(), _TOKEN_QUERY, True, ctypes.byref(token)):
+            if ctypes.get_last_error() != _ERROR_NO_TOKEN:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if not adv.OpenProcessToken(k32.GetCurrentProcess(), _TOKEN_QUERY, ctypes.byref(token)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        h_parent = _open_win32_handle(parent_dir, _READ_CONTROL | _FILE_READ_ATTRIBUTES, no_reparse=False)
+        pvol, pfid, _ = _handle_identity(h_parent)
+        parent_final = _final_path_by_handle(h_parent)
+        st = adv.GetSecurityInfo(h_parent, _SE_FILE_OBJECT, _ALL_SD_INFO,
+                                 None, None, None, None, ctypes.byref(parent_sd))
+        if st:
+            raise OSError(None, f"GetSecurityInfo failed ({st})", str(parent_dir), st)
+        for rel, is_dir in tree_entries:
+            target = staged_root if rel == "." else staged_root / rel
+            h_item = _open_win32_handle(target, _FILE_READ_ATTRIBUTES)
+            try:
+                ivol, ifid, is_rep = _handle_identity(h_item)
+            finally:
+                k32.CloseHandle(h_item)
+            if is_rep:
+                raise OSError(errno.EACCES, "Unexpected reparse point in staging tree", str(target))
+            expected_ids[rel] = (ivol, ifid)
+            in_sd = parent_sd if rel == "." else derived_sds[Path(rel).parent.as_posix()]
+            child_sd = ctypes.c_void_p()
+            if not adv.CreatePrivateObjectSecurityEx(
+                    in_sd, None, ctypes.byref(child_sd), None, bool(is_dir),
+                    _SEF_INHERIT_FLAGS, token, ctypes.byref(mapping)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            derived_sds[rel] = child_sd
+            expected_sddl[rel] = _sd_to_dacl_sddl(child_sd)
+    finally:
+        for sd in derived_sds.values():
+            adv.DestroyPrivateObjectSecurity(ctypes.byref(sd))
+        if parent_sd.value:
+            k32.LocalFree(parent_sd)
+        if h_parent is not None:
+            k32.CloseHandle(h_parent)
+        if token.value:
+            k32.CloseHandle(token)
+    return {
+        "parent_id": (pvol, pfid),
+        "parent_final": parent_final,
+        "expected_ids": expected_ids,
+        "expected_sddl": expected_sddl,
+    }
+
+
+def _finalize_windows_access(output, plan):
+    """Apply parent-inherited DACLs to the published object and verify every member by handle."""
+    if os.name != "nt" or plan is None:
+        return
+    k32, adv, _ = _win32_apis()
+    h_root = _open_win32_handle(output, _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES,
+                                share=_FILE_SHARE_NO_DELETE)
+    try:
+        vol, fid, is_rep = _handle_identity(h_root)
+        if is_rep or (vol, fid) != plan["expected_ids"]["."]:
+            raise OSError(errno.EACCES, "Published object identity mismatch", str(output))
+        root_final = _final_path_by_handle(h_root)
+        expected_root = plan["parent_final"].rstrip("\\") + "\\" + output.name
+        if root_final.casefold() != expected_root.casefold():
+            raise OSError(errno.EACCES, "Published object path escaped expected parent", str(output))
+        h_parent = _open_win32_handle(Path(root_final).parent, _FILE_READ_ATTRIBUTES)
+        try:
+            pvol, pfid, p_rep = _handle_identity(h_parent)
+        finally:
+            k32.CloseHandle(h_parent)
+        if p_rep or (pvol, pfid) != plan["parent_id"]:
+            raise OSError(errno.EACCES, "Destination parent identity changed", str(output))
+
+        empty_acl = ctypes.create_string_buffer(8)
+        if not adv.InitializeAcl(empty_acl, 8, 2):
+            raise ctypes.WinError(ctypes.get_last_error())
+        st = adv.SetNamedSecurityInfoW(root_final, _SE_FILE_OBJECT,
+                                       _DACL_SECURITY_INFORMATION | _UNPROTECTED_DACL,
+                                       None, None, empty_acl, None)
+        if st:
+            raise OSError(None, f"SetNamedSecurityInfoW failed ({st})", str(output), st)
+
+        for rel, expected_sddl in plan["expected_sddl"].items():
+            h_item = h_root if rel == "." else _open_win32_handle(
+                output / rel, _READ_CONTROL | _FILE_READ_ATTRIBUTES)
+            try:
+                if rel != ".":
+                    ivol, ifid, irep = _handle_identity(h_item)
+                    expected_item = root_final.rstrip("\\") + "\\" + rel.replace("/", "\\")
+                    if irep or (ivol, ifid) != plan["expected_ids"][rel] or (
+                            _final_path_by_handle(h_item).casefold() != expected_item.casefold()):
+                        raise OSError(errno.EACCES, f"Published member mismatch at {rel}", str(output))
+                item_sd = ctypes.c_void_p()
+                st_get = adv.GetSecurityInfo(h_item, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION,
+                                             None, None, None, None, ctypes.byref(item_sd))
+                if st_get:
+                    raise OSError(None, f"GetSecurityInfo failed ({st_get})", str(output), st_get)
+                try:
+                    actual_sddl = _sd_to_dacl_sddl(item_sd)
+                finally:
+                    k32.LocalFree(item_sd)
+            finally:
+                if rel != ".":
+                    k32.CloseHandle(h_item)
+            if actual_sddl != expected_sddl:
+                raise OSError(errno.EACCES, f"Destination inheritance verification failed at {rel}", str(output))
+    finally:
+        k32.CloseHandle(h_root)
+
+
+def _raise_post_publish_error(kind, output, permissions_verified, access_error, exit_error):
+    pending = []
+    if not permissions_verified:
+        pending.append(f"destination permissions unknown ({access_error or exit_error})")
+    if exit_error is not access_error:
+        pending.append(f"staging cleanup ({exit_error})")
+    raise OSError(
+        f"{kind} published at {output}. Incomplete post-publication steps: {'; '.join(pending)}. "
+        "Verify the same published object before retrying or resuming."
+    ) from exit_error
 
 
 def write_new_projection(output, content):
     """Publish a fully written Skill without overwriting an existing destination."""
-    with _staging_directory(output.parent, ".accord-skill-") as temporary:
-        staged = Path(temporary) / "SKILL.md"
-        if staged.write_bytes(content) != len(content):
-            raise OSError("Incomplete Skill projection")
-        if os.name == "nt":
-            staged.rename(output)  # Windows rename refuses an existing destination.
-            return
-        try:
-            os.link(staged, output)
-            return
-        except OSError as error:
-            if error.errno not in (errno.EPERM, errno.ENOSYS, errno.EOPNOTSUPP):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
+    published = False
+    permissions_verified = False
+    access_error = None
+    try:
+        with _staging_directory(output.parent, ".accord-skill-") as temporary:
+            staged = Path(temporary) / "SKILL.md"
+            if staged.write_bytes(content) != len(content):
+                raise OSError("Incomplete Skill projection")
+            plan = _prepare_windows_publish_plan(output.parent, staged, [(".", False)])
+            if os.name == "nt":
+                staged.rename(output)  # Windows rename refuses an existing destination.
+            else:
+                try:
+                    os.link(staged, output)
+                except OSError as error:
+                    if error.errno not in (errno.EPERM, errno.ENOSYS, errno.EOPNOTSUPP):
+                        raise
+                    raise OSError(error.errno, "Select a destination filesystem that permits hard links", output) from error
+            published = True
+            try:
+                _finalize_windows_access(output, plan)
+                permissions_verified = True
+            except OSError as error:
+                access_error = error
                 raise
-            raise OSError(error.errno, "Select a destination filesystem that permits hard links", output) from error
+    except OSError as error:
+        if published:
+            _raise_post_publish_error("Projection", output, permissions_verified, access_error, error)
+        raise
 
 
 def _rename_new_directory(staged, output):
@@ -123,10 +387,13 @@ def write_new_package_directory(output, members):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
     # Discovery can see the temporary wrapper, but the package is one level inside it.
     published = False
+    permissions_verified = False
+    access_error = None
     try:
         with _staging_directory(output.parent, ".accord-package-") as temporary:
             staged = Path(temporary) / "package"
             staged.mkdir()
+            dirs, files = set(), []
             for name, data in members.items():
                 relative = Path(name)
                 if not relative.parts or relative.anchor or ".." in relative.parts:
@@ -135,9 +402,23 @@ def write_new_package_directory(output, members):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.write_bytes(data) != len(data):
                     raise OSError(f"Short write at {target}")
+                for ancestor in relative.parents:
+                    if ancestor != Path("."):
+                        dirs.add(ancestor.as_posix())
+                files.append(relative.as_posix())
+            entries = [(".", True)] + [
+                (d, True) for d in sorted(dirs, key=lambda s: (s.count("/"), s))
+            ] + [(f, False) for f in sorted(files)]
+            plan = _prepare_windows_publish_plan(output.parent, staged, entries)
             _rename_new_directory(staged, output)
             published = True
+            try:
+                _finalize_windows_access(output, plan)
+                permissions_verified = True
+            except OSError as error:
+                access_error = error
+                raise
     except OSError as error:
         if published:
-            raise OSError(f"Package published at {output}. Staging cleanup failed ({error})") from error
+            _raise_post_publish_error("Package", output, permissions_verified, access_error, error)
         raise
