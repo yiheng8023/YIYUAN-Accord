@@ -5,6 +5,7 @@ import errno
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts import accord_skill_sources
 from scripts import build_claude_plugin as builder
 
 
@@ -171,7 +173,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
 
     def test_unavailable_atomic_publication_leaves_the_destination_free_for_retry(self):
         output = self.market.parent / "retry.md"
-        operation = ((Path, "rename") if builder.os.name == "nt" else (builder.os, "link"))
+        operation = (Path, "rename") if os.name == "nt" else (os, "link")
         with patch.object(*operation, side_effect=OSError(errno.EPERM, "publication denied")):
             with self.assertRaises(OSError):
                 builder.write_new_projection(output, b"complete")
@@ -257,41 +259,55 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertTrue((package / ".claude-plugin/plugin.json").is_file())
         self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
 
-    def test_failed_publication_removes_partial_output_and_allows_retry(self):
-        rename = Path.rename
-        for final_name in ("build.json", "plugins", ".claude-plugin"):
-            with self.subTest(final_name=final_name):
-                output = self.market.parent / f"interrupted publication {final_name}"
+    def test_failed_publication_leaves_destination_absent_and_allows_retry(self):
+        output = self.market.parent / "interrupted publication"
 
-                def fail_move(source, target):
-                    if Path(target) == output / final_name:
-                        raise OSError("simulated publication failure")
-                    return rename(source, target)
+        def fail_publish(staged, destination):
+            self.assertTrue((staged / ".claude-plugin/marketplace.json").is_file())
+            self.assertTrue((staged / "plugins" / builder.PACKAGE / ".claude-plugin/plugin.json").is_file())
+            self.assertFalse(destination.exists())
+            raise OSError("simulated publication failure")
 
-                with patch.object(Path, "rename", fail_move):
-                    with self.assertRaisesRegex(OSError, "simulated publication failure"):
-                        builder.build(output)
-                self.assertFalse(output.exists())
-                package = builder.build(output)
-                self.assertTrue((package / ".claude-plugin/plugin.json").is_file())
-                self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
-
-    def test_failed_publication_preserves_a_changed_output_entry(self):
-        output = self.market.parent / "publication with an external addition"
-        unrelated = output / "plugins" / "other-project.txt"
-        rename = Path.rename
-
-        def fail_move(source, target):
-            if Path(target) == output / ".claude-plugin":
-                unrelated.write_bytes(b"independent contents")
-                raise OSError("simulated publication failure")
-            return rename(source, target)
-
-        with patch.object(Path, "rename", fail_move):
-            with self.assertRaisesRegex(OSError, "output remaining"):
+        with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish):
+            with self.assertRaisesRegex(OSError, "simulated publication failure"):
                 builder.build(output)
-        self.assertEqual(unrelated.read_bytes(), b"independent contents")
-        self.assertFalse((output / ".claude-plugin/marketplace.json").exists())
+        self.assertFalse(output.exists())
+        package = builder.build(output)
+        self.assertTrue((package / ".claude-plugin/plugin.json").is_file())
+
+    def test_publication_preserves_a_concurrent_destination(self):
+        rename = accord_skill_sources._rename_new_directory
+        for directory in (False, True):
+            with self.subTest(directory=directory):
+                output = self.market.parent / f"concurrent output {directory}"
+
+                def publish(staged, destination):
+                    if directory:
+                        destination.mkdir()
+                    else:
+                        destination.write_bytes(b"independent contents")
+                    return rename(staged, destination)
+
+                with patch.object(accord_skill_sources, "_rename_new_directory", publish):
+                    with self.assertRaises(FileExistsError):
+                        builder.build(output)
+                if directory:
+                    self.assertEqual([], list(output.iterdir()))
+                else:
+                    self.assertEqual(b"independent contents", output.read_bytes())
+
+    def test_cleanup_error_reports_published_package(self):
+        output = self.market.parent / "completed market"
+
+        @contextmanager
+        def fail_cleanup(**options):
+            yield tempfile.mkdtemp(**options)
+            raise OSError("cleanup failure")
+
+        with patch.object(accord_skill_sources, "TemporaryDirectory", fail_cleanup):
+            with self.assertRaisesRegex(OSError, "Package published"):
+                builder.build(output)
+        self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
 
     def invoke_hook(self, data, package=None):
         return subprocess.run(

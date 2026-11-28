@@ -2,6 +2,37 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r220-antigravity-adapter"></a>
+
+## 2026-11-28 Antigravity 原生项目级适配与入口边界（PR #1）
+
+基于 shared `product/skill-sources/`（含 `scripts/accord_skill_sources.py` 的共用入口组合器，不引用 `plugins/yiyuan-accord-codex/`）新增独立构建器 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 与零跳过回归 [Antigravity 适配测试](../../tests/product/test_antigravity_adapter.py)。构建器在隔离目录生成 13 文件自包含项目级候选包 `yiyuan-accord-antigravity`，包含 5 项共享 Skill（补入 Antigravity 原生能力参考、中断/重启后先核写者终态与唯一写者再做目标回读的恢复边界、生命周期与入口控制）、中英文元指导原文，以及 1 份极薄纯 Markdown 原生入口规则 `rules/AGENTS.md`（1,483 UTF-8 字节，无 frontmatter，零阻塞 Hook 与零 Node.js 子进程）。发布阶段复用 [共用入口及排他发布函数](../../scripts/accord_skill_sources.py) 的 `write_new_package_directory`，在目标文件系统暂存目录写完完整包后执行单次排他目录重命名（Windows `rename` / Linux `renameat2(RENAME_NOREPLACE)` / macOS `renamex_np(RENAME_EXCL)`）：并发创建的同名文件或目录保留原内容，发布前失败不留目标路径，发布后清理失败明确报告已发布路径；Windows 输出可能保留暂存目录继承 ACL，跨账号使用待后续核验。本机 `agy 1.5.18`（及后续复核 `agy 1.5.19`）执行 `agy plugin validate <dir> --strict --json` 返回退出码 0，识别 `rules: 1`、`skills: 5`，`errors` 与 `warnings` 均为 0。
+
+```mermaid
+flowchart LR
+    Sources["product/skill-sources/ 与 product/plugin-metadata.json"]
+    Builder["scripts/build_antigravity_plugin.py（独立无 Codex 包依赖）"]
+    Bundle[".agents/plugins/yiyuan-accord-antigravity/（5 项 Skill + 纯 Markdown rules/AGENTS.md）"]
+    CLI["agy CLI（settings.json / permissions / 无头模式）"]
+    Desktop["Desktop App（config.json + Language Server 锁 / UI Customizations）"]
+    ACP["VS Code / IDE（agy acp 复用 CLI 后端 + 编辑器工作区审批）"]
+    Sources -->|校验并渲染| Builder
+    Builder -->|--plugin-dir 或 --output| Bundle
+    Bundle -->|原生项目级发现| CLI
+    Bundle -->|原生项目级发现| Desktop
+    Bundle -->|原生 ACP 发现| ACP
+```
+
+下表区分当前证据边界：`agy` CLI 已在本机实测 `1.5.18`（与 `1.5.19` 严格校验）、项目级发现及两轮只读对照；Desktop App 的采用、审批和中断恢复以及 VS Code ACP（仅旧版 `1.5.14–1.5.16` 核过命令列表发现）的实际采用、审批与恢复行为**均按官方文档及边界说明列示，具体运行表现各自待实测**，仅当执行后端与权限前提一致时方可复用核心证据：
+
+| 入口维度 | `agy` CLI（已实测部分入口与对照） | Desktop App（当前依文档与静态边界，待实测） | VS Code / IDE（`agy acp`，实际采用与恢复待实测） | 证据复用与隔离边界 |
+| --- | --- | --- | --- | --- |
+| 共用定制与插件目录 | `~/.gemini/AGENTS.md`、`.gemini/config/{skills,rules,plugins,hooks.json,mcp_config.json}` 与项目级 `.agents/` | 同左 | 同左（通过 `agy acp` 拉起 CLI 后端） | 共享 Skill/规则正文与工作区静态发现可复用 |
+| 配置文件与写入锁 | `~/.gemini/antigravity-cli/settings.json`（含 `trustedWorkspaces`、`permissions.deny/ask/allow`） | `~/.gemini/config/config.json`（运行期由 Desktop Language Server 持有锁） | 编辑器自身扩展设置（决定编辑确认与附加工作区范围） | 严禁外部脚本在 Desktop 运行期直改 `config.json`；插件启停走 UI `Customizations` |
+| 权限与审批行为 | 支持 `--mode` / `--settings` 覆盖；个人账号受限时会提示并回退到 `request-review`（已在 1.5.18 实测） | 界面审批预设（`Auto` / `Request Review` / `Turbo` 等）与全局插件信任开关 | 取决于具体编辑器的 ACP 客户端交互实现 | 实测权限模式必须按 `init.permission_mode` 实际回执记录，不按 CLI 传入参数推论 |
+| 编排与模型选择 | 通过 `--model` 选用；`Orchestrator` 固定搭配规划组合 | UI 模型设置可分别配置规划与执行模型及推理档位 | 继承所选模型与编辑器会话状态 | 仅记录各自入口实际执行的模型标识 |
+| 中断、重启与恢复 | 进程级中断或退出后需重新核对活动写者与盘上后态 | 长会话运行在独立内存进程中，新开 CLI 查 `plugin list` 不会热更新既有 Desktop 会话 | 依赖编辑器的会话恢复与文件确认边界 | `CHECKPOINT` 与残留 `RUNNING` 都可能出现在原写者仍活动时，保留在途/未知状态，先核实写者终态与唯一写者再结合目标回读决定后续动作 |
+
 <a id="r208-host-preview"></a>
 
 ## 2026-11-27 本机多宿主复验
