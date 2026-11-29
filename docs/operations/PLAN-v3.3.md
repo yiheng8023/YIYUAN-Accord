@@ -8,8 +8,8 @@
 
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 已更新，待修两处 Windows 权限边界。主27复核修订及 ACP、Desktop 的证据。[协作记录](#antigravity-collaboration)
-- **主线验收。** A05 自然接管原案未准入，沿用已核链路。A08 四项义务中三项已核回当期证据。同一业务组合待闭合，正式计入待独审与复核。[两案证据](#r223-acceptance-evidence)
+- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 当前 `8aa2d401`，待修 Windows 托管的路径断言及权限边界。主27复核修订及 ACP、Desktop 的证据。[协作记录](#antigravity-collaboration)
+- **主线验收。** A05 自然接管原案未准入，沿用已核链路。A08 同一业务案正式准入，组合与声明一致两项已计入。影响案及压力退出待正式核验。[两案证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -49,6 +49,8 @@ PR #2 的修订 `a00d90b8` 已把恢复判断改为核实写者与目标，并�
 11 月 29 日，Antigravity PR #2 的 `4aea1e4f` 复用共用排他发布函数，两组托管检查各 9 项通过，包含 macOS 完整产品回归。本机复验 32 项通过，两种构建方式生成的 13 个文件逐一匹配，均通过 `agy 1.5.19` 严格校验。已合入 `integration/3.3.20-hosts`，合并提交 `cfc6ee8c` 的文件树与该 PR 头一致。历史 CLI 对照中，第二轮的 13 个文件可逐字节绑定 `8ae90f61`，第一轮按当时的 12 文件布局及运行记录归档。Desktop 和 ACP 的实际采用、审批与恢复仍待实测。主线程续到修订 129，保留 31 项未决。 [合并提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/cfc6ee8cb9ed3a25a99db95dafcdea460d37923a) · [托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46148002553) · [合入回读](C:/t/accord-agy-pr2-4aea1e4f/integration-readback.json)
 
 PR #3 的 `2e4df268` 已提交私有暂存、逐对象权限回读及发布后失败回执。按精确源码和 Win32 文档核实两处待修问题。目标父目录没有可继承权限时，应保留按常规创建得出的默认 DACL。用相对路径输出时，查询 ACL 支持前须定位到实际目标卷。该提交的托管运行仍在进行，修订后再做整体复核。 [PR 修订说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7246575522) · [默认 DACL](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#discussion_r4728984341) · [相对路径](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#discussion_r4728984347)
+
+PR #3 的 `8aa2d401` 在本机通过普通默认 DACL 和相对路径两项定向测试，无 ACL 卷分支采用模拟标志。两组托管的 Windows 3.13 和 3.15 均因同一断言失败，测试比较 `RUNNER~1` 短路径和展开后的目录拼写，应核对目录身份。规格仍需区分令牌无默认 DACL 时的原生创建行为，恢复可信父目录前提并明确无 ACL 卷的隔离条件。代码标准复核指出与权限修复无关的测试重排。待 Gemini 修订后复核，ACP 与 Desktop 按实际入口验收，正式发布继续等待全部协作闭环。 [新提交说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7247391833) · [托管失败和实测回读](C:/t/accord-pr3-8aa2-review-153/review-readback.json)
 
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
@@ -114,7 +116,9 @@ A08 按精确候选 `8596e46a` 核到 11 个已签旧节点、5 项退出依赖�
 
 r223 `5c0f1216` 的 A08 两案已核回整案来源。四项义务中，声明与开发候选一致性、独立平衡影响、压力与退出已有当期证据。组合案还缺同一业务中从原 CLI 审查到桌面修正、实际采用和资源收尾的完整结果。影响案还有受影响的功能判据和资源处置需核，整体成本和收益方向保持未知。正式计入待补齐适用性、独立审阅和初复核。 [两案复核原件](C:/t/accord-a08-whole-152/whole-case-review.json)
 
-同一提交的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
+r223 `b0985d07` 正式准入 A08 同一业务案，计入组合与声明一致两项义务。原 CLI 提交 M1–M5 后正常退出。桌面端修正 C1 后在同一 Job 调整配额，首项已在调额前 63 毫秒结束，实际延续的是已启动的第二项，两项均正常退出。所属进程归零，CPU 与 I/O 计数稳定 3.016 秒，配额解除且 Job 句柄关闭成功。原 CLI 审查自身的句柄返回值仍未独证。两位独立审阅者分别核过四轴，第 153 条输入与修订 141 用于两阶段回读，247 个来源定位均吻合，专属隔离检出已归还。完整 A08 仍待独立影响、压力退出及其余功能条件。 [正式报告](C:/t/accord-a08-composition-153/run-01/report.json) · [初复核回读](C:/t/accord-a08-composition-153/run-01/readback.json) · [Job 原件与继承回读](C:/t/accord-a08-composition-153/composition-source-readback.json) · [隔离检出归还](C:/t/accord-a08-composition-153/run-01/checkout-return.json)
+
+基于 `5c0f1216` 的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
 
 r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
 
