@@ -388,10 +388,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5455000,
+      "maxProductCodeAndTestBytes": 5460000,
       "maxTrackedFiles": 245,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Adjusted for restoring the cfc6ee8c baseline tests in tests/product/test_antigravity_adapter.py alongside expanded cross-platform ACL, handle-resolved target-volume, NULL default-DACL, and short-path-safe relative publication coverage across 245 tracked files (5,180,520 bytes measured before budget update). Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Adjusted for the tightened sharing-violation (winerror == 32) plus post-unlock rename checks and GetTokenInformation-verified TokenDefaultDacl == NULL early-rejection tests in tests/product/test_antigravity_adapter.py across 245 tracked files (5,184,840 bytes measured before budget update). Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {

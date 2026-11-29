@@ -429,10 +429,18 @@ class AntigravityAdapterTests(unittest.TestCase):
 
             def check_locked_rename(name, *args):
                 nm = Path(name).name
-                if nm in ("pub-dir", "proj.md") and nm not in lock_checked:
-                    with self.assertRaises(PermissionError):
-                        os.rename(c5 / nm, c5 / f"{nm}-moved")
-                    lock_checked.append(nm)
+                if nm == "pub-dir" and "pub-dir" not in lock_checked:
+                    for t in (c5 / "pub-dir", c5 / "pub-dir" / "rules", c5 / "pub-dir" / "rules" / "AGENTS.md"):
+                        with self.assertRaises(PermissionError) as err:
+                            os.rename(t, t.with_name(f"{t.name}-moved"))
+                        self.assertEqual(err.exception.winerror, 32)
+                        lock_checked.append(t.relative_to(c5).as_posix())
+                elif nm == "proj.md" and "proj.md" not in lock_checked:
+                    t = c5 / "proj.md"
+                    with self.assertRaises(PermissionError) as err:
+                        os.rename(t, t.with_name(f"{t.name}-moved"))
+                    self.assertEqual(err.exception.winerror, 32)
+                    lock_checked.append(t.relative_to(c5).as_posix())
                 return orig_set(name, *args)
 
             with patch.object(adv, "SetNamedSecurityInfoW", check_locked_rename):
@@ -441,7 +449,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                     lambda: builder.build(c5 / "pub-bld").parents[1],
                     c5 / "proj.md",
                 )
-            self.assertEqual(lock_checked, ["pub-dir", "proj.md"])
+            self.assertEqual(lock_checked, ["pub-dir", "pub-dir/rules", "pub-dir/rules/AGENTS.md", "proj.md"])
             self.assertEqual(len(checks), 3)
             for w_sddl, o_sddl, m_sddl in checks:
                 self.assertTrue(w_sddl.startswith("D:P"), w_sddl)
@@ -455,6 +463,12 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertIn(";BG)", self._dacl(bdir))
             self.assertNotIn(";BG)", self._dacl(bdir / "plugins"))
             self.assertIn(";BG)", self._dacl(c5 / "proj.md"))
+            os.rename(pdir / "rules" / "AGENTS.md", pdir / "rules" / "AGENTS-ok.md")
+            os.rename(pdir / "rules", pdir / "rules-ok")
+            os.rename(pdir, c5 / "pub-dir-ok")
+            os.rename(c5 / "proj.md", c5 / "proj-ok.md")
+            self.assertTrue((c5 / "pub-dir-ok" / "rules-ok" / "AGENTS-ok.md").is_file())
+            self.assertTrue((c5 / "proj-ok.md").is_file())
 
             for tag, rule in (
                 ("noinh", "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)"),
@@ -510,7 +524,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(proj.stat().st_mode), stat.S_IMODE(sib_f.stat().st_mode))
             self.assertEqual(proj.stat().st_gid, sib.stat().st_gid)
 
-    def test_null_default_dacl_fallback_preserves_null_dacl(self):
+    def test_null_default_dacl_rejected_before_publication(self):
         if sys.platform != "win32":
             return
         _, adv, _ = accord_skill_sources._win32_apis()
@@ -528,10 +542,14 @@ class AntigravityAdapterTests(unittest.TestCase):
         parent.mkdir()
         self._set_dacl(parent, "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)")
         child = "\n".join((
-            "import ctypes, os, sys",
+            "import ctypes, errno, os, sys",
             "from ctypes import wintypes",
             "from pathlib import Path",
+            "from unittest.mock import patch",
             "from scripts import accord_skill_sources as s",
+            "def req(ok, msg):",
+            "    if not ok:",
+            "        raise RuntimeError(msg)",
             "k32, adv, _ = s._win32_apis()",
             "vp, dw, bl, h = ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL, wintypes.HANDLE",
             "class TDD(ctypes.Structure): _fields_ = [('DefaultDacl', vp)]",
@@ -539,26 +557,44 @@ class AntigravityAdapterTests(unittest.TestCase):
             "adv.DuplicateTokenEx.restype = bl",
             "adv.SetTokenInformation.argtypes = [h, ctypes.c_int, vp, dw]",
             "adv.SetTokenInformation.restype = bl",
+            "adv.GetTokenInformation.argtypes = [h, ctypes.c_int, vp, dw, ctypes.POINTER(dw)]",
+            "adv.GetTokenInformation.restype = bl",
             "adv.ImpersonateLoggedOnUser.argtypes = [h]",
             "adv.ImpersonateLoggedOnUser.restype = bl",
             "adv.RevertToSelf.argtypes = []",
             "adv.RevertToSelf.restype = bl",
-            "pt, dt = h(), h()",
-            "assert adv.OpenProcessToken(k32.GetCurrentProcess(), 0x008E, ctypes.byref(pt))",
-            "assert adv.DuplicateTokenEx(pt, 0x008E, None, 2, 2, ctypes.byref(dt))",
+            "pt, dt, tt = h(), h(), h()",
+            "req(adv.OpenProcessToken(k32.GetCurrentProcess(), 0x008E, ctypes.byref(pt)), 'OpenProcessToken')",
+            "req(adv.DuplicateTokenEx(pt, 0x008E, None, 2, 2, ctypes.byref(dt)), 'DuplicateTokenEx')",
             "tdd = TDD(None)",
-            "assert adv.SetTokenInformation(dt, 6, ctypes.byref(tdd), ctypes.sizeof(tdd))",
-            "assert adv.ImpersonateLoggedOnUser(dt)",
+            "req(adv.SetTokenInformation(dt, 6, ctypes.byref(tdd), ctypes.sizeof(tdd)), 'SetTokenInformation')",
+            "req(adv.ImpersonateLoggedOnUser(dt), 'ImpersonateLoggedOnUser')",
             "p = Path(sys.argv[1])",
+            "msg = 'Cannot preserve native creation DACL without inheritable parent ACEs or a token default DACL'",
             "try:",
-            "    for fn in (lambda: s.write_new_package_directory(p / 'pkg', {'sub/f.txt': b'x'}), lambda: s.write_new_projection(p / 'proj.md', b'# null\\n')):",
-            "        try:",
-            "            fn()",
-            "        except PermissionError:",
-            "            pass",
-            "        else:",
-            "            raise AssertionError('expected PermissionError')",
+            "    req(adv.OpenThreadToken(k32.GetCurrentThread(), 8, True, ctypes.byref(tt)), 'OpenThreadToken')",
+            "    need = dw()",
+            "    adv.GetTokenInformation(tt, 6, None, 0, ctypes.byref(need))",
+            "    req(need.value >= ctypes.sizeof(TDD), 'GetTokenInformation size')",
+            "    buf = ctypes.create_string_buffer(need.value)",
+            "    req(adv.GetTokenInformation(tt, 6, buf, need.value, ctypes.byref(need)), 'GetTokenInformation')",
+            "    req(TDD.from_buffer(buf).DefaultDacl is None, 'DefaultDacl not NULL')",
+            "    with patch.object(s, '_prepare_windows_publish_plan', wraps=s._prepare_windows_publish_plan) as plan_spy, \\",
+            "         patch.object(s, '_rename_new_directory') as rn, \\",
+            "         patch.object(Path, 'rename') as prn, \\",
+            "         patch.object(s, '_finalize_windows_access') as fin, \\",
+            "         patch.object(adv, 'SetNamedSecurityInfoW') as set_acl:",
+            "        for fn in (lambda: s.write_new_package_directory(p / 'pkg', {'sub/f.txt': b'x'}), lambda: s.write_new_projection(p / 'proj.md', b'# null\\n')):",
+            "            try:",
+            "                fn()",
+            "            except PermissionError as exc:",
+            "                req(exc.errno == errno.EACCES and msg in str(exc) and exc.filename == str(p), repr(exc))",
+            "            else:",
+            "                raise RuntimeError('expected PermissionError')",
+            "        req(plan_spy.call_count == 2 and rn.call_count == 0 and prn.call_count == 0 and fin.call_count == 0 and set_acl.call_count == 0, 'unexpected call counts')",
             "finally:",
+            "    if tt.value:",
+            "        k32.CloseHandle(tt)",
             "    if not adv.RevertToSelf():",
             "        os._exit(2)",
             "    k32.CloseHandle(dt); k32.CloseHandle(pt)",
