@@ -9,7 +9,7 @@
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
 - **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 当前 `8aa2d401`，待修 Windows 托管的路径断言及权限边界。主27复核修订及 ACP、Desktop 的证据。[协作记录](#antigravity-collaboration)
-- **主线验收。** A05 自然接管原案未准入，沿用已核链路。A08 同一业务案正式准入，组合与声明一致两项已计入。影响案及压力退出待正式核验。[两案证据](#r223-acceptance-evidence)
+- **主线验收。** A08 两案在 `b0985d07` 正式准入，四项义务均有报告，整项仍待其余功能条件。A05 自然接管原案未准入，沿用已核链路。[两案证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -117,6 +117,8 @@ A08 按精确候选 `8596e46a` 核到 11 个已签旧节点、5 项退出依赖�
 r223 `5c0f1216` 的 A08 两案已核回整案来源。四项义务中，声明与开发候选一致性、独立平衡影响、压力与退出已有当期证据。组合案还缺同一业务中从原 CLI 审查到桌面修正、实际采用和资源收尾的完整结果。影响案还有受影响的功能判据和资源处置需核，整体成本和收益方向保持未知。正式计入待补齐适用性、独立审阅和初复核。 [两案复核原件](C:/t/accord-a08-whole-152/whole-case-review.json)
 
 r223 `b0985d07` 正式准入 A08 同一业务案，计入组合与声明一致两项义务。原 CLI 提交 M1–M5 后正常退出。桌面端修正 C1 后在同一 Job 调整配额，首项已在调额前 63 毫秒结束，实际延续的是已启动的第二项，两项均正常退出。所属进程归零，CPU 与 I/O 计数稳定 3.016 秒，配额解除且 Job 句柄关闭成功。原 CLI 审查自身的句柄返回值仍未独证。两位独立审阅者分别核过四轴，第 153 条输入与修订 141 用于两阶段回读，247 个来源定位均吻合，专属隔离检出已归还。完整 A08 仍待独立影响、压力退出及其余功能条件。 [正式报告](C:/t/accord-a08-composition-153/run-01/report.json) · [初复核回读](C:/t/accord-a08-composition-153/run-01/readback.json) · [Job 原件与继承回读](C:/t/accord-a08-composition-153/composition-source-readback.json) · [隔离检出归还](C:/t/accord-a08-composition-153/run-01/checkout-return.json)
+
+r223 `b0985d07` 的独立影响案已正式准入，计入独立平衡影响及压力退出两项。第 154 条输入和修订 143 用于正式初核、复核，204 个来源定位吻合。五项退出依赖逐字节一致，复用原正常 Job 及两次 SDK 中断的后态，原 SDK 未交付的结果保留。人力、账单、整体成本和因果净收益仍未知。两位审阅者按实际收到的早期交接补正前次上下文披露，保留原件并复核独立判断。现有两份正式报告在同一提交上覆盖四项义务，完整 A08 和发版仍按其余条件判定。本次专属检出已归还。 [独立影响正式报告](C:/t/accord-a08-impact-154/run-01/report.json) · [同主体两案及归还回读](C:/t/accord-a08-impact-154/same-subject-a08-readback.json)
 
 基于 `5c0f1216` 的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
 
