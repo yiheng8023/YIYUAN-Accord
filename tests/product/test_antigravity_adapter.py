@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
+import errno
 from hashlib import sha256
 import json
 import os
@@ -422,11 +423,25 @@ class AntigravityAdapterTests(unittest.TestCase):
                     accord_skill_sources.write_new_projection(proj_path, b"# s\n")
                 return checks, pdir, bdir
 
-            checks, pdir, bdir = run_with_staging_checks(
-                lambda: builder.build_plugin_dir(c5 / "pub-dir"),
-                lambda: builder.build(c5 / "pub-bld").parents[1],
-                c5 / "proj.md",
-            )
+            _, adv, _ = accord_skill_sources._win32_apis()
+            orig_set = adv.SetNamedSecurityInfoW
+            lock_checked = []
+
+            def check_locked_rename(name, *args):
+                nm = Path(name).name
+                if nm in ("pub-dir", "proj.md") and nm not in lock_checked:
+                    with self.assertRaises(PermissionError):
+                        os.rename(c5 / nm, c5 / f"{nm}-moved")
+                    lock_checked.append(nm)
+                return orig_set(name, *args)
+
+            with patch.object(adv, "SetNamedSecurityInfoW", check_locked_rename):
+                checks, pdir, bdir = run_with_staging_checks(
+                    lambda: builder.build_plugin_dir(c5 / "pub-dir"),
+                    lambda: builder.build(c5 / "pub-bld").parents[1],
+                    c5 / "proj.md",
+                )
+            self.assertEqual(lock_checked, ["pub-dir", "proj.md"])
             self.assertEqual(len(checks), 3)
             for w_sddl, o_sddl, m_sddl in checks:
                 self.assertTrue(w_sddl.startswith("D:P"), w_sddl)
@@ -498,62 +513,62 @@ class AntigravityAdapterTests(unittest.TestCase):
     def test_null_default_dacl_fallback_preserves_null_dacl(self):
         if sys.platform != "win32":
             return
-        k32, adv, _ = accord_skill_sources._win32_apis()
-        vp, dw, bl, h = ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL, wintypes.HANDLE
+        _, adv, _ = accord_skill_sources._win32_apis()
+        vp, dw, bl = ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL
+        adv.InitializeSecurityDescriptor.argtypes = [vp, dw]
+        adv.InitializeSecurityDescriptor.restype = bl
+        adv.SetSecurityDescriptorDacl.argtypes = [vp, bl, vp, bl]
+        adv.SetSecurityDescriptorDacl.restype = bl
         null_sd = ctypes.create_string_buffer(64)
         self.assertTrue(adv.InitializeSecurityDescriptor(null_sd, 1))
         self.assertTrue(adv.SetSecurityDescriptorDacl(null_sd, True, None, False))
         self.assertEqual(accord_skill_sources._dacl_apply_spec(null_sd), ("null", None))
 
-        class TOKEN_DEFAULT_DACL(ctypes.Structure):
-            _fields_ = [("DefaultDacl", vp)]
-
-        adv.DuplicateTokenEx.argtypes = [h, dw, vp, ctypes.c_int, ctypes.c_int, ctypes.POINTER(h)]
-        adv.DuplicateTokenEx.restype = bl
-        adv.SetTokenInformation.argtypes = [h, ctypes.c_int, vp, dw]
-        adv.SetTokenInformation.restype = bl
-        adv.ImpersonateLoggedOnUser.argtypes = [h]
-        adv.ImpersonateLoggedOnUser.restype = bl
-        adv.RevertToSelf.argtypes = []
-        adv.RevertToSelf.restype = bl
-
         parent = self.root / "null-dacl-parent"
         parent.mkdir()
         self._set_dacl(parent, "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)")
-        proc_tok, dup_tok = h(), h()
-        try:
-            self.assertTrue(adv.OpenProcessToken(k32.GetCurrentProcess(), 0x008E, ctypes.byref(proc_tok)))
-            self.assertTrue(adv.DuplicateTokenEx(proc_tok, 0x008E, None, 2, 2, ctypes.byref(dup_tok)))
-            tdd = TOKEN_DEFAULT_DACL(None)
-            self.assertTrue(adv.SetTokenInformation(dup_tok, 6, ctypes.byref(tdd), ctypes.sizeof(tdd)))
-            self.assertTrue(adv.ImpersonateLoggedOnUser(dup_tok))
-            try:
-                ref_dir, ref_file = parent / "ref-dir", parent / "ref.md"
-                ref_dir.mkdir()
-                (ref_dir / "sub").mkdir()
-                (ref_dir / "sub" / "f.txt").write_bytes(b"x")
-                ref_file.write_bytes(b"# null\n")
-                pkg, proj = parent / "pkg", parent / "proj.md"
-                accord_skill_sources.write_new_package_directory(pkg, {"sub/f.txt": b"x"})
-                accord_skill_sources.write_new_projection(proj, b"# null\n")
-            finally:
-                adv.RevertToSelf()
-        finally:
-            if dup_tok.value:
-                k32.CloseHandle(dup_tok)
-            if proc_tok.value:
-                k32.CloseHandle(proc_tok)
-        for target in (pkg, pkg / "sub", pkg / "sub" / "f.txt", proj):
-            sddl, is_null = self._dacl_info(target)
-            self.assertTrue(is_null, (target, sddl))
-            self.assertIn(sddl, ("D:NO_ACCESS_CONTROL", ""))
-        self._set_dacl(parent, "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)(A;OICI;0x1200a9;;;BU)")
-        for pub, nat in ((pkg, ref_dir), (pkg / "sub", ref_dir / "sub"),
-                         (pkg / "sub" / "f.txt", ref_dir / "sub" / "f.txt"), (proj, ref_file)):
-            pub_sddl, pub_null = self._dacl_info(pub)
-            nat_sddl, nat_null = self._dacl_info(nat)
-            self.assertEqual((pub_null, ";BU)" in pub_sddl), (nat_null, ";BU)" in nat_sddl))
-            self.assertIn(pub_sddl, ("D:NO_ACCESS_CONTROL", ""))
+        child = "\n".join((
+            "import ctypes, os, sys",
+            "from ctypes import wintypes",
+            "from pathlib import Path",
+            "from scripts import accord_skill_sources as s",
+            "k32, adv, _ = s._win32_apis()",
+            "vp, dw, bl, h = ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL, wintypes.HANDLE",
+            "class TDD(ctypes.Structure): _fields_ = [('DefaultDacl', vp)]",
+            "adv.DuplicateTokenEx.argtypes = [h, dw, vp, ctypes.c_int, ctypes.c_int, ctypes.POINTER(h)]",
+            "adv.DuplicateTokenEx.restype = bl",
+            "adv.SetTokenInformation.argtypes = [h, ctypes.c_int, vp, dw]",
+            "adv.SetTokenInformation.restype = bl",
+            "adv.ImpersonateLoggedOnUser.argtypes = [h]",
+            "adv.ImpersonateLoggedOnUser.restype = bl",
+            "adv.RevertToSelf.argtypes = []",
+            "adv.RevertToSelf.restype = bl",
+            "pt, dt = h(), h()",
+            "assert adv.OpenProcessToken(k32.GetCurrentProcess(), 0x008E, ctypes.byref(pt))",
+            "assert adv.DuplicateTokenEx(pt, 0x008E, None, 2, 2, ctypes.byref(dt))",
+            "tdd = TDD(None)",
+            "assert adv.SetTokenInformation(dt, 6, ctypes.byref(tdd), ctypes.sizeof(tdd))",
+            "assert adv.ImpersonateLoggedOnUser(dt)",
+            "p = Path(sys.argv[1])",
+            "try:",
+            "    for fn in (lambda: s.write_new_package_directory(p / 'pkg', {'sub/f.txt': b'x'}), lambda: s.write_new_projection(p / 'proj.md', b'# null\\n')):",
+            "        try:",
+            "            fn()",
+            "        except PermissionError:",
+            "            pass",
+            "        else:",
+            "            raise AssertionError('expected PermissionError')",
+            "finally:",
+            "    if not adv.RevertToSelf():",
+            "        os._exit(2)",
+            "    k32.CloseHandle(dt); k32.CloseHandle(pt)",
+        ))
+        done = subprocess.run([sys.executable, "-B", "-c", child, str(parent)],
+                              cwd=builder.ROOT, capture_output=True, text=True, timeout=15, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((parent / "pkg").exists())
+        self.assertFalse((parent / "proj.md").exists())
+        self.assertFalse(list(parent.glob(".accord-*")))
 
     def test_relative_path_publication_and_volume_acl_detection(self):
         rel_dir = self.root / "rel-cwd"
@@ -582,11 +597,19 @@ class AntigravityAdapterTests(unittest.TestCase):
 
                 k32, adv, _ = accord_skill_sources._win32_apis()
                 with patch.object(k32, "GetVolumeInformationByHandleW", return_value=1), \
+                     patch.object(accord_skill_sources, "_staging_directory", wraps=accord_skill_sources._staging_directory) as stg, \
                      patch.object(adv, "SetNamedSecurityInfoW") as set_acl:
                     self.assertFalse(accord_skill_sources._volume_has_persistent_acls(Path(".")))
-                    accord_skill_sources.write_new_projection(Path("no-acl.md"), b"# fat\n")
+                    for fn in (lambda: accord_skill_sources.write_new_projection(Path("no-acl.md"), b"# fat\n"),
+                               lambda: accord_skill_sources.write_new_package_directory(Path("no-acl-pkg"), {"a.txt": b"x"})):
+                        with self.assertRaises(OSError) as err:
+                            fn()
+                        self.assertEqual(err.exception.errno, errno.ENOTSUP)
+                    stg.assert_not_called()
                     set_acl.assert_not_called()
-                self.assertEqual((rel_dir / "no-acl.md").read_bytes(), b"# fat\n")
+                self.assertFalse((rel_dir / "no-acl.md").exists())
+                self.assertFalse((rel_dir / "no-acl-pkg").exists())
+                self.assertFalse(list(rel_dir.glob(".accord-*")))
         finally:
             os.chdir(old_cwd)
 

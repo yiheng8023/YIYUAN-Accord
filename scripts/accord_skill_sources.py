@@ -76,13 +76,19 @@ _SE_FILE_OBJECT = 1
 _DACL_SECURITY_INFORMATION = 0x00000004
 _ALL_SD_INFO = 0x00000007
 _UNPROTECTED_DACL = 0x20000000
+_SE_DACL_PRESENT = 0x0004
+_SE_DACL_AUTO_INHERITED = 0x0400
+_SE_DACL_PROTECTED = 0x1000
+_SD_DACL_CONTROL_MASK = _SE_DACL_PRESENT | _SE_DACL_AUTO_INHERITED | _SE_DACL_PROTECTED
 _INHERITED_ACE = 0x10
 _ACL_REVISION = 2
 _ACL_SIZE_INFORMATION_CLASS = 2
 _SEF_INHERIT_FLAGS = 0x01 | 0x08 | 0x10
+_FILE_READ_DATA = 0x0001
 _READ_CONTROL = 0x00020000
 _WRITE_DAC = 0x00040000
 _FILE_READ_ATTRIBUTES = 0x0080
+_LOCKED_MEMBER_ACCESS = _FILE_READ_DATA | _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES
 _FILE_SHARE_ALL = 0x00000007
 _FILE_SHARE_NO_DELETE = 0x00000003
 _OPEN_EXISTING = 3
@@ -134,10 +140,8 @@ def _win32_apis():
         (adv.OpenProcessToken, [h, dw, ctypes.POINTER(h)], bl),
         (adv.GetSecurityInfo, [h, ctypes.c_int, dw, pv, pv, pv, pv, pv], dw),
         (adv.SetNamedSecurityInfoW, [lp, ctypes.c_int, dw, vp, vp, vp, vp], dw),
-        (adv.SetKernelObjectSecurity, [h, dw, vp], bl),
         (adv.ConvertSecurityDescriptorToStringSecurityDescriptorW, [vp, dw, dw, pv, vp], bl),
-        (adv.InitializeSecurityDescriptor, [vp, dw], bl),
-        (adv.SetSecurityDescriptorDacl, [vp, bl, vp, bl], bl),
+        (adv.GetSecurityDescriptorControl, [vp, ctypes.POINTER(wintypes.WORD), p_dw], bl),
         (adv.GetSecurityDescriptorDacl, [vp, p_bl, pv, p_bl], bl),
         (adv.InitializeAcl, [vp, dw, dw], bl),
         (adv.GetAclInformation, [vp, vp, dw, ctypes.c_int], bl),
@@ -192,6 +196,19 @@ def _sd_to_dacl_sddl(sd):
         k32.LocalFree(text)
 
 
+def _sd_dacl_state(sd):
+    _, adv, _ = _win32_apis()
+    present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+    if not adv.GetSecurityDescriptorDacl(
+            sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    control, revision = wintypes.WORD(), wintypes.DWORD()
+    if not adv.GetSecurityDescriptorControl(sd, ctypes.byref(control), ctypes.byref(revision)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return (_sd_to_dacl_sddl(sd), bool(present.value), bool(dacl.value),
+            control.value & _SD_DACL_CONTROL_MASK)
+
+
 def _handle_dacl_info(handle, path=""):
     k32, adv, _ = _win32_apis()
     sd = ctypes.c_void_p()
@@ -200,11 +217,7 @@ def _handle_dacl_info(handle, path=""):
     if st:
         raise OSError(None, f"GetSecurityInfo failed ({st})", str(path), st)
     try:
-        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
-        if not adv.GetSecurityDescriptorDacl(
-                sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        return _sd_to_dacl_sddl(sd), (not present.value or not dacl.value)
+        return _sd_dacl_state(sd)
     finally:
         k32.LocalFree(sd)
 
@@ -229,6 +242,11 @@ def _volume_has_persistent_acls(path):
         return _handle_has_persistent_acls(handle)
     finally:
         k32.CloseHandle(handle)
+
+
+def _require_windows_persistent_acls(output):
+    if os.name == "nt" and not _volume_has_persistent_acls(output.parent):
+        raise OSError(errno.ENOTSUP, "Select a destination filesystem that supports persistent ACLs", output)
 
 
 def _dacl_apply_spec(sd):
@@ -265,14 +283,16 @@ def _dacl_apply_spec(sd):
 
 def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
     """Capture trusted parent identity/SD and derive expected per-object DACLs in memory."""
-    if os.name != "nt" or not _volume_has_persistent_acls(parent_dir):
+    if os.name != "nt":
         return None
+    if not _volume_has_persistent_acls(parent_dir):
+        raise OSError(errno.ENOTSUP, "Select a destination filesystem that supports persistent ACLs", str(parent_dir))
     k32, adv, mapping = _win32_apis()
     token = wintypes.HANDLE()
     parent_sd = ctypes.c_void_p()
     derived_sds = {}
     expected_ids = {}
-    expected_sddl = {}
+    expected_states = {}
     dacl_specs = {}
     h_parent = None
     try:
@@ -284,7 +304,7 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
         h_parent = _open_win32_handle(
             Path(parent_dir).absolute(), _READ_CONTROL | _FILE_READ_ATTRIBUTES, no_reparse=False)
         if not _handle_has_persistent_acls(h_parent):
-            return None
+            raise OSError(errno.ENOTSUP, "Select a destination filesystem that supports persistent ACLs", str(parent_dir))
         pvol, pfid, _ = _handle_identity(h_parent)
         parent_final = _final_path_by_handle(h_parent)
         st = adv.GetSecurityInfo(h_parent, _SE_FILE_OBJECT, _ALL_SD_INFO,
@@ -308,8 +328,15 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
                     _SEF_INHERIT_FLAGS, token, ctypes.byref(mapping)):
                 raise ctypes.WinError(ctypes.get_last_error())
             derived_sds[rel] = child_sd
-            expected_sddl[rel] = _sd_to_dacl_sddl(child_sd)
-            dacl_specs[rel] = _dacl_apply_spec(child_sd)
+            spec = _dacl_apply_spec(child_sd)
+            if spec[0] == "null":
+                raise OSError(
+                    errno.EACCES,
+                    "Cannot preserve native creation DACL without inheritable parent ACEs or a token default DACL",
+                    str(parent_dir),
+                )
+            expected_states[rel] = _sd_dacl_state(child_sd)
+            dacl_specs[rel] = spec
     finally:
         for sd in derived_sds.values():
             adv.DestroyPrivateObjectSecurity(ctypes.byref(sd))
@@ -323,7 +350,7 @@ def _prepare_windows_publish_plan(parent_dir, staged_root, tree_entries):
         "parent_id": (pvol, pfid),
         "parent_final": parent_final,
         "expected_ids": expected_ids,
-        "expected_sddl": expected_sddl,
+        "expected_states": expected_states,
         "dacl_specs": dacl_specs,
     }
 
@@ -336,8 +363,7 @@ def _finalize_windows_access(output, plan):
     handles = {}
     finals = {}
     try:
-        h_root = _open_win32_handle(output, _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES,
-                                    share=_FILE_SHARE_NO_DELETE)
+        h_root = _open_win32_handle(output, _LOCKED_MEMBER_ACCESS, share=_FILE_SHARE_NO_DELETE)
         handles["."] = h_root
         vol, fid, is_rep = _handle_identity(h_root)
         if is_rep or (vol, fid) != plan["expected_ids"]["."]:
@@ -355,12 +381,11 @@ def _finalize_windows_access(output, plan):
         if p_rep or (pvol, pfid) != plan["parent_id"]:
             raise OSError(errno.EACCES, "Destination parent identity changed", str(output))
 
-        for rel in plan["expected_sddl"]:
+        for rel in plan["expected_states"]:
             if rel == ".":
                 continue
             h_item = _open_win32_handle(
-                Path(root_final) / rel, _READ_CONTROL | _WRITE_DAC | _FILE_READ_ATTRIBUTES,
-                share=_FILE_SHARE_NO_DELETE)
+                Path(root_final) / rel, _LOCKED_MEMBER_ACCESS, share=_FILE_SHARE_NO_DELETE)
             handles[rel] = h_item
             ivol, ifid, irep = _handle_identity(h_item)
             item_final = _final_path_by_handle(h_item)
@@ -373,33 +398,23 @@ def _finalize_windows_access(output, plan):
         empty_acl = ctypes.create_string_buffer(8)
         if not adv.InitializeAcl(empty_acl, 8, _ACL_REVISION):
             raise ctypes.WinError(ctypes.get_last_error())
-        null_sd = None
         for rel, final_path in finals.items():
             mode, explicit = plan["dacl_specs"][rel]
             if rel == "." or mode != "inherit":
-                if mode == "null":
-                    if null_sd is None:
-                        null_sd = ctypes.create_string_buffer(64)
-                        if not adv.InitializeSecurityDescriptor(null_sd, 1) or not adv.SetSecurityDescriptorDacl(
-                                null_sd, True, None, False):
-                            raise ctypes.WinError(ctypes.get_last_error())
-                    if not adv.SetKernelObjectSecurity(handles[rel], _DACL_SECURITY_INFORMATION, null_sd):
-                        raise ctypes.WinError(ctypes.get_last_error())
-                else:
-                    acl_buf = empty_acl if mode == "inherit" else ctypes.create_string_buffer(explicit, len(explicit))
-                    st = adv.SetNamedSecurityInfoW(
-                        final_path, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION | _UNPROTECTED_DACL,
-                        None, None, acl_buf, None)
-                    if st:
-                        raise OSError(None, f"SetNamedSecurityInfoW failed ({st})", str(output), st)
+                acl_buf = empty_acl if mode == "inherit" else ctypes.create_string_buffer(explicit, len(explicit))
+                st = adv.SetNamedSecurityInfoW(
+                    final_path, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION | _UNPROTECTED_DACL,
+                    None, None, acl_buf, None)
+                if st:
+                    raise OSError(None, f"SetNamedSecurityInfoW failed ({st})", str(output), st)
 
         for rel, h_item in handles.items():
-            actual_sddl, actual_is_null = _handle_dacl_info(h_item, output)
-            mode, _ = plan["dacl_specs"][rel]
-            if mode == "null":
-                if not actual_is_null or actual_sddl not in ("D:NO_ACCESS_CONTROL", ""):
-                    raise OSError(errno.EACCES, f"Destination inheritance verification failed at {rel}", str(output))
-            elif actual_is_null or actual_sddl != plan["expected_sddl"][rel]:
+            ivol, ifid, irep = _handle_identity(h_item)
+            actual_final = _final_path_by_handle(h_item)
+            if irep or (ivol, ifid) != plan["expected_ids"][rel] or (
+                    actual_final.casefold() != finals[rel].casefold()):
+                raise OSError(errno.EACCES, f"Published object changed during verification at {rel}", str(output))
+            if _handle_dacl_info(h_item, output) != plan["expected_states"][rel]:
                 raise OSError(errno.EACCES, f"Destination inheritance verification failed at {rel}", str(output))
     finally:
         for handle in handles.values():
@@ -422,6 +437,7 @@ def write_new_projection(output, content):
     """Publish a fully written Skill without overwriting an existing destination."""
     if output.exists() or output.is_symlink():
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
+    _require_windows_persistent_acls(output)
     published = False
     permissions_verified = False
     access_error = None
@@ -487,6 +503,7 @@ def write_new_package_directory(output, members):
     """Expose a complete directory once, at a destination that must be unused."""
     if output.exists() or output.is_symlink():
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
+    _require_windows_persistent_acls(output)
     # Discovery can see the temporary wrapper, but the package is one level inside it.
     published = False
     permissions_verified = False
