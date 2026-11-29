@@ -369,6 +369,7 @@
       "tests/product/test_accord_comparison.py",
       "research/reviews/2026-10-30-host-evolution-and-assets.md",
       "research/reviews/2026-11-19-multi-host-adapter-boundaries.md",
+      "research/reviews/2026-11-29-organic-accord-evolution-rfc.md",
       "product/skill-sources/deliver-demand-driven-outcome.md",
       "product/skill-sources/manage-plugin-lifecycle.md",
       "product/skill-sources/manage-plugin-lifecycle.codex.md",
@@ -389,9 +390,9 @@
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
       "maxProductCodeAndTestBytes": 5437000,
-      "maxTrackedFiles": 245,
+      "maxTrackedFiles": 246,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The measured total is 5,164,272 bytes (245 tracked files) after reusing shared exclusive package publication from be9f18c8 in the Antigravity builder and tests. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Draft RFC branch adding one non-runtime architecture RFC document (research/reviews/2026-11-29-organic-accord-evolution-rfc.md) on top of cfc6ee8c (245 tracked files -> 246); productCodeAndTestBytes and five percent headroom remain unchanged."
     }
   },
   "source": {
