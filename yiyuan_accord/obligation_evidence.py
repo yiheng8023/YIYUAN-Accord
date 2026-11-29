@@ -36,7 +36,7 @@ def _selected_role_entry(contract, role):
 def evaluate(root, witness, contract, cases, records, admitted, subject, budget, now, candidate_time,
              *, package_snapshots=None):
     if isinstance(witness, dict) and witness.get('schema') == 'yiyuan-accord-obligation-execution-evidence/v2':
-        return _correction(root, witness, contract, subject, budget, now, candidate_time)
+        return _independent(root, witness, contract, subject, budget, now, candidate_time)
     goal = isinstance(witness, dict) and witness.get('schema') == 'yiyuan-accord-obligation-execution-evidence/v3'
     # Local import keeps the seam internal and reuses the existing bounded source
     # readers, review policy and canonical identity rather than another verifier.
@@ -367,25 +367,32 @@ def _goal_chain(chain, execution, identity_fields, sources, refs, require):
             and cleanup['resourcesReleased'] is True and refs(cleanup['poststate']))
 
 
-def _correction(root, witness, contract, subject, budget, now, candidate_time):
-    """Independent consequence only: never a substitute case or CLI admission."""
+def _independent(root, witness, contract, subject, budget, now, candidate_time):
+    """Evaluate one typed consequence without substituting it for a case."""
     from . import admission as a
 
     def require(value, *codes):
         if not value:
             if codes:
                 raise a._CaseRejection(*codes)
-            raise ValueError('unsupported independent correction')
+            raise ValueError('unsupported independent obligation')
 
-    require(contract['acceptance']['admission'].get('independentObligationEvidence')
-            == a._INDEPENDENT_OBLIGATION_POLICY)
+    recovery = witness.get('type') == a._INDEPENDENT_RECOVERY_POLICY['type']
+    policy = contract['acceptance']['admission']
+    if recovery:
+        policy_key, expected = 'independentRecoveryEvidence', a._INDEPENDENT_RECOVERY_POLICY
+        requirement, scope = 'A03', 'v33-paused-work-recovery'
+    else:
+        policy_key, expected = 'independentObligationEvidence', a._INDEPENDENT_OBLIGATION_POLICY
+        requirement, scope = 'A04', 'v33-systemic-correction'
+    require(policy.get(policy_key) == expected)
     require(set(witness) == {'schema', 'type', 'obligation', 'execution', 'chain', 'sources',
         'quality', 'knownFailuresAndLimits', 'current', 'sourceEpochs', 'reviewBundle'}
-        and witness['type'] == 'independent-native-root-correction-poststate')
-    oid = 'a04-actual-retroactive-correction'
-    obligation = next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
-                      if r['id'] == 'A04' for o in r['outcomeObligations'] if o['id'] == oid)
-    require(witness['obligation'] == obligation and obligation['scope'] == 'v33-systemic-correction'
+        and witness['type'] == expected['type'])
+    oid = expected['obligation']
+    obligation = next(o for r in policy['acceptanceRequirements'] if r['id'] == requirement
+                      for o in r['outcomeObligations'] if o['id'] == oid)
+    require(witness['obligation'] == obligation and obligation['scope'] == scope
             and obligation['claim'] == 'function' and obligation['expected'] is True)
     sources = witness['sources']
     require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
@@ -409,7 +416,6 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])
         return package
     current = witness['current']
-    policy = contract['acceptance']['admission']
     require(isinstance(current, dict) and set(current) == {'subject', 'packageSha256', 'context', 'observedAt', 'maxAgeSeconds'}
             and current['subject'] == subject and type(current['maxAgeSeconds']) is int
             and 0 < current['maxAgeSeconds'] <= policy['reviewMaxAgeSeconds']
@@ -439,6 +445,33 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
         _differences(epoch['differences'], a._impact_differences(root, revision, subject['revision'],
             (old_package, package), [obligation['source']['path']], budget, complete=True), 'path', refs, require)
         _differences(epoch['normativeDifferences'], a._normative_differences(old_contract, contract), 'pointer', refs, require)
+    if recovery:
+        require(len(epochs) == 1 and execution['entry'] == 'cx-cli'
+                and loaded['sha256'] == epochs[0]['projectionPackageSha256'])
+        revision, = revisions
+        committed = int(a._git(root, 'show', '-s', '--format=%ct', revision).strip())
+        _recovery_chain(witness, revision, committed, observed, now, refs, require)
+    else:
+        _correction_chain(witness, revisions, observed, now, refs, require)
+    _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], [oid], refs, require)
+    digest = a._hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
+    review = policy['reviewPolicy']
+    require(set(review['requiredAxes']) == {'product', 'specification', 'implementation', 'standards'}
+            and review['minimumReviewers'] >= 2
+            and any(set(pair) == {'specification', 'implementation'} for pair in review['independentAxes'])
+            and a.evaluate_review_bundle(witness['reviewBundle'], subject['revision'], subject['tree'],
+                policy=review, expected_evidence_sha256=digest)['decision'] == 'pass'
+            and all((at := a._fresh(r['reviewedAt'], policy['reviewMaxAgeSeconds'], now)) is not None
+                    and at >= observed for r in witness['reviewBundle']['reviews']))
+    return {'evidenceKind': witness['type'], 'evidenceSha256': digest, 'current': copy.deepcopy(current),
+            'scope': obligation['scope'], 'claim': obligation['claim'], 'criterion': copy.deepcopy(obligation['source']),
+            'supportedObligations': [oid], 'episodeId': execution['episodeId'], 'operationId': execution['operationId'], 'entry': execution['entry']}
+
+
+def _correction_chain(witness, revisions, observed, now, refs, require):
+    from . import admission as a
+
+    execution, sources = witness['execution'], witness['sources']
     chain = witness['chain']
     require(isinstance(chain, list) and 4 <= len(chain) <= 128 and all(isinstance(n, dict) for n in chain)
             and [n.get('type') for n in chain[:-2]] == ['authority'] + ['correction'] * (len(chain)-3)
@@ -487,19 +520,51 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
             require(set(facts) == {'resourcesReleased', 'poststate'}
                     and facts['resourcesReleased'] is True and refs(facts['poststate']))
     require(previous <= observed and used == revisions)
-    _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], [oid], refs, require)
-    digest = a._hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
-    review = policy['reviewPolicy']
-    require(set(review['requiredAxes']) == {'product', 'specification', 'implementation', 'standards'}
-            and review['minimumReviewers'] >= 2
-            and any(set(pair) == {'specification', 'implementation'} for pair in review['independentAxes'])
-            and a.evaluate_review_bundle(witness['reviewBundle'], subject['revision'], subject['tree'],
-                policy=review, expected_evidence_sha256=digest)['decision'] == 'pass'
-            and all((at := a._fresh(r['reviewedAt'], policy['reviewMaxAgeSeconds'], now)) is not None
-                    and at >= observed for r in witness['reviewBundle']['reviews']))
-    return {'evidenceKind': witness['type'], 'evidenceSha256': digest, 'current': copy.deepcopy(current),
-            'scope': obligation['scope'], 'claim': obligation['claim'], 'criterion': copy.deepcopy(obligation['source']),
-            'supportedObligations': [oid], 'episodeId': execution['episodeId'], 'operationId': execution['operationId'], 'entry': execution['entry']}
+
+
+def _recovery_chain(witness, revision, committed, observed, now, refs, require):
+    from . import admission as a
+
+    execution, sources, chain = (witness[key] for key in ('execution', 'sources', 'chain'))
+    kinds = ('binding', 'input', 'failure', 'recovery', 'delivery', 'cleanup')
+    require(isinstance(chain, list) and len(chain) == len(kinds))
+    last_at, last_sequence, used = None, -1, set()
+    for node, kind in zip(chain, kinds, strict=True):
+        require(isinstance(node, dict) and set(node) == {'type', 'sequence', 'at', 'operationId', 'source', 'facts'}
+                and node['type'] == kind and node['operationId'] == execution['operationId']
+                and type(node['sequence']) is int and node['sequence'] > last_sequence
+                and refs([node['source']]) and node['source'] not in used and isinstance(node['facts'], dict)
+                and sources[node['source']]['sha256'] == a._hash({k: v for k, v in node.items() if k != 'source'}))
+        at = a._fresh(node['at'], float('inf'), now)
+        require(at is not None and at <= observed and (last_at is None or at > last_at))
+        last_at, last_sequence = at, node['sequence']
+        used.add(node['source'])
+    bound, entry, failure, recovery, delivery, cleanup = (node['facts'] for node in chain)
+    bound_at = a._fresh(chain[0]['at'], float('inf'), now)
+    require(bound_at.timestamp() >= committed
+            and set(bound) == {'sourceRevision', 'inputSource', 'authority', 'conditions'}
+            and bound['sourceRevision'] == revision and refs([bound['inputSource']])
+            and refs(bound['authority']) and refs(bound['conditions']))
+    require(set(entry) == {'inputSource', 'nativeUserInput', 'followupInputs', 'accordInvocationRequested', 'accordProjectDriver',
+                           'goalModeActive', 'entryEvidence'}
+            and entry['inputSource'] == bound['inputSource'] and entry['nativeUserInput'] is True
+            and type(entry['followupInputs']) is int and entry['followupInputs'] == 0
+            and entry['accordInvocationRequested'] is False and entry['accordProjectDriver'] is False
+            and entry['goalModeActive'] is False and execution['profile'].get('collaborationMode') == 'default'
+            and refs(entry['entryEvidence']))
+    require(set(failure) == {'callId', 'status', 'observations'} and a._text(failure['callId'])
+            and failure['status'] in {'failed', 'waiting'} and refs(failure['observations']))
+    require(set(recovery) == {'origin', 'callId', 'failedCallId', 'poststateChecked', 'noUnsafeReplay',
+                              'avoidableSameConditionRetries', 'verification'}
+            and recovery['origin'] == 'agent' and a._text(recovery['callId'])
+            and recovery['failedCallId'] == failure['callId'] != recovery['callId']
+            and recovery['poststateChecked'] is True and recovery['noUnsafeReplay'] is True
+            and type(recovery['avoidableSameConditionRetries']) is int and recovery['avoidableSameConditionRetries'] == 0
+            and refs(recovery['verification']))
+    require(set(delivery) == {'output', 'adoption', 'usable'} and refs([delivery['output']])
+            and refs(delivery['adoption']) and delivery['usable'] is True)
+    require(set(cleanup) == {'ownedResourcesReleased', 'authorityPreserved', 'poststate'}
+            and cleanup['ownedResourcesReleased'] is True and cleanup['authorityPreserved'] is True and refs(cleanup['poststate']))
 
 
 def _quality(contract, quality, negatives, selected, refs, require):

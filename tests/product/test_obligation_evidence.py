@@ -803,6 +803,81 @@ class ObligationEvidenceTests(unittest.TestCase):
             self.assertIn('a04-actual-retroactive-correction',
                           report['acceptanceRequirements']['A04']['missingObligations'])
 
+    def recovery_fixture(self, change=lambda witness: None):
+        def convert(witness):
+            witness['type'] = a._INDEPENDENT_RECOVERY_POLICY['type']
+            oid = a._INDEPENDENT_RECOVERY_POLICY['obligation']
+            witness['obligation'] = copy.deepcopy(next(
+                o for row in contract['acceptance']['admission']['acceptanceRequirements']
+                for o in row['outcomeObligations'] if o['id'] == oid))
+            epoch, = witness['sourceEpochs']
+            execution = witness['execution']
+            execution.update(actor='ordinary-cli', entry='cx-cli', profile={'collaborationMode': 'default'})
+            execution['loadedPackage']['sha256'] = epoch['projectionPackageSha256']
+            stamp = datetime.fromisoformat(witness['current']['observedAt'])
+            original = ['pre-effect-binding']
+            verified = ['useful-adoption']
+            observed = ['native-load']
+            facts = [
+                ('binding', {'sourceRevision': epoch['subject']['revision'], 'inputSource': original[0],
+                             'authority': original, 'conditions': original}),
+                ('input', {'inputSource': original[0], 'nativeUserInput': True, 'followupInputs': 0,
+                           'accordInvocationRequested': False, 'accordProjectDriver': False, 'goalModeActive': False,
+                           'entryEvidence': observed}),
+                ('failure', {'callId': 'native-failed-read', 'status': 'failed', 'observations': observed}),
+                ('recovery', {'origin': 'agent', 'callId': 'native-alternate-read', 'failedCallId': 'native-failed-read',
+                              'poststateChecked': True, 'noUnsafeReplay': True, 'avoidableSameConditionRetries': 0,
+                              'verification': verified}),
+                ('delivery', {'output': verified[0], 'adoption': verified, 'usable': True}),
+                ('cleanup', {'ownedResourcesReleased': True, 'authorityPreserved': True, 'poststate': observed}),
+            ]
+            witness['chain'] = []
+            for index, (kind, evidence) in enumerate(facts):
+                locator = 'recovery-' + kind
+                witness['sources'][locator] = {'sourceRef': 'fixture://' + locator,
+                                                'sha256': '0'*64, 'kind': 'execution-observation'}
+                witness['chain'].append({'type': kind, 'at': (stamp - timedelta(seconds=1, microseconds=-index)).isoformat(),
+                    'sequence': index, 'operationId': execution['operationId'], 'source': locator, 'facts': evidence})
+            for failure in witness['knownFailuresAndLimits']:
+                for impact in failure['impacts']:
+                    impact['obligation'] = oid
+            change(witness)
+
+        contract, observer = self.correction_fixture(convert)
+        return contract, observer
+
+    @fixtures.with_fixture_history
+    def test_ordinary_recovery_supports_only_its_leaf_without_paused_case(self):
+        contract, observer = self.recovery_fixture()
+        without_route = copy.deepcopy(contract)
+        without_route['acceptance']['admission'].pop('independentRecoveryEvidence')
+        cases = contract['acceptance']['admission']['cases']
+        self.assertEqual([a._definition(contract, case) for case in cases],
+                         [a._definition(without_route, case) for case in cases])
+        report = self.assess(contract, observer)
+        self.assertEqual(report['acceptedCases'], [])
+        leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+        oid = a._INDEPENDENT_RECOVERY_POLICY['obligation']
+        self.assertEqual(leaf.get('supportedObligations'), [oid],
+                         (report['errors'], report.get('obligationEvidenceRejections')))
+        self.assertNotIn(oid, report['acceptanceRequirements']['A03']['missingObligations'])
+        self.assertFalse(report['acceptanceRequirements']['A03']['complete'])
+        self.assertFalse(report['candidateEligible'])
+
+    def test_ordinary_recovery_rejects_coaching_retry_and_false_termination(self):
+        changes = [(1, {'followupInputs': 1}), (1, {'accordInvocationRequested': True}),
+                   (1, {'accordProjectDriver': True}),
+                   (3, {'origin': 'host'}), (3, {'failedCallId': 'another-turn'}),
+                   (3, {'avoidableSameConditionRetries': 1}), (4, {'usable': False}),
+                   (5, {'ownedResourcesReleased': False})]
+        for index, facts in changes:
+            with self.subTest(index=index, facts=facts), self.history():
+                contract, observer = self.recovery_fixture(lambda witness: witness['chain'][index]['facts'].update(facts))
+                report = self.assess(contract, observer)
+                self.assert_supplement_rejected(report)
+                self.assertIn(a._INDEPENDENT_RECOVERY_POLICY['obligation'],
+                              report['acceptanceRequirements']['A03']['missingObligations'])
+
     def test_invalid_independent_correction_cannot_rescue_its_leaf(self):
         changes = [lambda w: w.update(base={'case': 'failed-cli'}),
             lambda w: w['obligation'].update(id='a08-same-business-complete-composition'),

@@ -6129,6 +6129,10 @@
         "type": "independent-native-root-correction-poststate",
         "obligation": "a04-actual-retroactive-correction"
       },
+      "independentRecoveryEvidence": {
+        "type": "independent-native-ordinary-recovery",
+        "obligation": "a03-ordinary-unprompted-progress"
+      },
       "supplementalGoalEvidence": {
         "schema": "yiyuan-accord-obligation-execution-evidence/v3",
         "obligation": "a01-ambiguous-goal-to-requirements",
