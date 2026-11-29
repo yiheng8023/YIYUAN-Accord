@@ -384,14 +384,16 @@
       "scripts/build_pi_extension.py",
       "tests/product/test_antigravity_adapter.py",
       "tests/product/test_pi_extension.py",
-      "evals/comparisons/2026-11-21-pi-hook-wording.json"
+      "evals/comparisons/2026-11-21-pi-hook-wording.json",
+      "scripts/ecosystem_cartridge_audit.py",
+      "tests/product/test_ecosystem_cartridge_audit.py"
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5437000,
-      "maxTrackedFiles": 245,
+      "maxProductCodeAndTestBytes": 5446000,
+      "maxTrackedFiles": 247,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The measured total is 5,164,272 bytes (245 tracked files) after reusing shared exclusive package publication from be9f18c8 in the Antigravity builder and tests. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Measured 5,171,915 bytes across 247 tracked files after adding EXP-4 read-only ecosystem cartridge discovery/routing and <1K resident context-tax auditor. Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {
