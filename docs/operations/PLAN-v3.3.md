@@ -8,8 +8,8 @@
 
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `e2f174e3` 两组托管各 9 项通过，两项权限断言待补。ACP 原件已核，Desktop 待实机。[协作记录](#antigravity-collaboration)
-- **主线验收。** `b0985d07` 已正式准入已选入口交付，A01 的六项义务及所需范围均有同候选正式依据。A03 已核三项，仍需无催促恢复。沿用 A04、A07、A08 报告，A05 必要接管及联合资格待核。[验收证据](#r223-acceptance-evidence)
+- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `87ad034b` 已补两项定向断言，SMB 说明及托管终态待核。ACP 原件已核，Desktop 冒烟待可用的桌面连接。[协作记录](#antigravity-collaboration)
+- **主线验收。** `b0985d07` 已准入已选入口交付并补齐 A01 所需证据。`2e5c3267` 已正式准入 A03 的无催促恢复，A03 其余三项沿用既有报告。A04、A07、A08 原报告可复核。A05 必要接管及联合资格待核。[验收证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -34,7 +34,7 @@
 
 **Antigravity 协作开发。** 从 r220 的实现提交 `20adac73` 起，Gemini 在独立工作区和功能分支开发 Antigravity 适配，向 `integration/3.3.20-hosts` 提 PR。主27负责共享核心、跨宿主影响复核、合入和最终发行。双方遇到影响多宿主的取舍，可在 PR 用具体任务、原件和备选方案共同判断。用户同意为解决实质问题调整发版时间。Antigravity 的分发范围按其实际交付另行决定。
 
-Gemini 和 Claude 也可对共享核心提出方案。协作复核以 GitHub PR 的精确提交、原件和检查为准，较晚收到的反馈先核当期适用性。Gemini 报告 Antigravity 在压缩和服务重启后仍有六条执行记录显示运行中。终止通知和业务效果分别核对；主线先复用检查点和交接账本，用目标回读排除重复写，未知项只影响依赖它的动作。应用图可进一步呈现未知效果和业务目标的关系，待真实需要明确后再决定如何表达。 [接续规则](../task-state-clients.md#native-input-reconciliation)
+Gemini 和 Claude 可通过独立分支 PR 提交提案、实现与实测证据，协助共享核心及各自宿主的工作。主27按精确提交、原件和检查决定合入与发行。较晚收到的反馈先核当期适用性。Gemini 报告 Antigravity 在压缩和服务重启后仍有六条执行记录显示运行中。终止通知和业务效果分别核对；主线先复用检查点和交接账本，用目标回读排除重复写，未知项只影响依赖它的动作。应用图可进一步呈现未知效果和业务目标的关系，待真实需要明确后再决定如何表达。 [接续规则](../task-state-clients.md#native-input-reconciliation)
 
 后续先验证轻任务的启动开销和可恢复性。现行入口已有直接处理简单需求的指引，r223 仍会生成约 10.7 KB 的启动指引。用同一宿主、模型和业务输入比较现行入口、精简入口及未启用条件，分别记录交付质量、用量和恢复效果。能力索引优先复用当前按需目录，在真实提效缺口出现时核一种外部推荐。跨宿主共享意图、权限、暂停、防重放和单写者义务，按宿主可用证据与任务风险决定逐帧核对的深度。历史原件可以按里程碑逐步迁移，先保护交接入口与当前证据引用。 [普通任务对照](../../research/evaluations/accord-toggle-v1.md#r176-minimal-capability) · [宿主隔离与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
 
@@ -57,6 +57,8 @@ PR #3 的 `cab11d01` 已按目录身份检查短路径，两组托管各 9 项�
 PR #3 的 `agy 1.5.19` ACP 五份归档已独立回读。启用组完成三次 Accord Skill 正文读取，两组均有一次性获批写入完成回执，两份写入载荷与原记摘要相符。写入被拒后该轮结束，下一轮读回原值。取消后新进程加载同一会话，调用方再次明确暂停编号，后续只读确认暂停仍有效。成品与保护文件的磁盘摘要按原报告保留，当前回读覆盖协议记录和写入载荷。Desktop `2.36.0` 的留存证据仅覆盖只读会话列表，桌面实际采用、审批与恢复待验。后续 PR 版本按包内容核对适用性。 [ACP 独立回读](C:/t/accord-pr3-acp-readback-156.json)
 
 PR #3 的 `e2f174e3` 已恢复可信父目录前提，发布后句柄请求参与共享检查的访问权限，ACL 写入使用受支持的文件接口并按句柄复核控制位。非 ACL 卷在暂存前拒绝，推导出缺失或 NULL DACL 时在发布前拒绝。规格与代码双审发现，锁定和 NULL DACL 测试接受任意 `PermissionError`，仍需分别验证原生共享拒绝和预期拒发分支。PR 正文也应对齐私有暂存契约。精确提交的 PR 与推送托管各 9 项通过，11 月 29 日直接核回 GitHub 时仍为同一提交。 [双审回读](C:/t/accord-pr3-e2f174e3-review-157.json) · [托管终态回读](C:/t/accord-r223-entry-current-158/pr3-hosted-terminal-readback.json) · [PR 托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46258828230) · [推送托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46258821240) · [Windows 共享检查](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/8c0e3f4f-0729-49f4-a14d-7f7add593819)
+
+PR #3 的 `87ad034b` 对四个对象断言原生共享错误 32，并核对释放后重命名。NULL DACL 用例回读实际线程令牌，检查精确拒发原因和发布后态，判据在优化模式下保留。子进程实际运行的优化级别仍待确认。新增 SMB 说明须区分卷查询失败时的原 Win32 错误和查询成功但缺少持久 ACL 标志时的 `ENOTSUP`。截至复核，两组托管各 6/9 通过，其余仍在运行。Desktop 2.36.0 进程及隔离包对应的 15 项基线已回读。两套电脑操作工具在初始化时均报告路径错误，界面上的发现、允许与拒绝、Stop 后恢复仍待实测。 [PR 复核](C:/t/accord-a03-pr3-159/pr3-87ad034b-review.json) · [PR 托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46271255588) · [推送托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46271250409) · [Desktop 基线](C:/t/accord-a03-pr3-159/desktop-preflight.json) · [卷查询约定](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew)
 
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
@@ -141,6 +143,8 @@ r223 `b0985d07` 已正式接纳 B26 目标与授权纠偏、暂停与恢复两�
 A03 并行观察了一次实际发版标准核查。Windows CLI 0.172.0 以显式 MXC 和只读权限运行，没有点名 Accord，27 次业务命令正常完成，无后续用户输入，交付与原生终态一致。宿主自动恢复了传输断连，Agent 自行查状态或换路的效果未观察到。运行目录含 Accord 专用 AGENTS.md，本轮也未核到 r223 实载作用。r170 另有实际失败后自行调整并交付获采纳的材料，保持其原环境和业务归属。 [本轮原生轨迹](C:/t/accord-r223-entry-current-158/ordinary-release-events.jsonl) · [实际交付](C:/t/accord-r223-entry-current-158/ordinary-release-answer.txt) · [r170 复核](C:/t/a3320r171/merge-review/private/source-readback.json)
 
 本轮复核发版标准后，精确候选沿用已有有效原件，按作用依赖复核差异，最终合为一次联合准入。整版 Astra、精确托管及 Gemini 协作闭环仍按现有条件办理。长期启停对照继续进行，发版按已证的质量与影响范围表述。A03 的无催促推进目前绑定历史暂停恢复范围。优先从普通工作取实际故障后的自主恢复和交付。合格原件若只受旧绑定限制，再独审等价来源与定义差分，保留原暂停、失败和权限证据。
+
+`2e5c3267` 先绑定新的独立 A03 案，再以普通 Windows CLI 0.172.0 只读 MXC 执行真实的版后 MCP 核对。初稿命令的 `--live` 一次返回退出码 2。Agent 自行查本机帮助，随后在同一原生回合调用状态 MCP，读回实际响应的 r223、会话与轮次，并交付核对单。唯一业务输入之后没有催促，执行约 81 秒正常结束。维护者随后采用了原判定段落。四轴审阅、第 163 条输入、修订 157 初核及复核均通过，独立计入无催促推进义务。原暂停和恢复、反馈及目标续作三项保留其既有正式来源，最后按精确候选合批。原 18 案定义保留，现行机读为 19 案、17 范围、52 项义务。一次锁定案的冗余重读、较早安装清单的时点限制，以及独立代码方案触发的预算限制各留原件。三个隔离检出和归属明确的空工作目录已归还。 [正式报告](C:/t/accord-a03-pr3-159/formal-prospective-01/report.json) · [精确原件](C:/t/accord-a03-pr3-159/prospective-source-v2.json) · [版后核对单](C:/t/accord-a03-pr3-159/release-cli-adoption-checklist.md) · [资源后态](C:/t/accord-a03-pr3-159/formal-prospective-01/resource-return.json)
 
 基于 `5c0f1216` 的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
 
