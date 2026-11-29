@@ -23,6 +23,15 @@
 
 ## 二、脱胎换骨的四项结构性提案
 
+### 0. 顶层驱动纪律：硬常量 + 弹性带 + 自由变量
+Accord 原初理念是“用少数常量驱动多数变量”；针对此前工程实现把大量可变细节写死成刚性常量的问题，引入明确的三层模型：
+
+| 层级 | 弹性属性 | 严格范围 |
+| --- | --- | --- |
+| **硬常量（零弹性）** | 不可妥协底线 | 人类最终主权与安全红线；外部副作用必须实证回读；可逆优先与未知不冒充通过；依据黑盒事实淘汰过期规则/代码 |
+| **弹性带（有界自适应）** | 按情境与风险伸缩，吸收工程摩擦 | 验证深度随阶段伸缩（实验分支定向验证，最终候选全量矩阵）；CI 无错死等、根因明确报错可快速止损；权限自治按 `R0/R1/R2` 动态分级；严控首轮上下文税、放宽整库总字节硬门 |
+| **自由变量（高频代谢）** | 随模型、宿主与生态自动更新 | 具体宿主接入手段、宿主开放的模型/推理档位、能力组合路径、活体工作图细粒度节点、开源组件与协议复用 |
+
 ### 1. 定位收敛与仓库物理分拆：极简便携微内核（Target `< 100 KB`）
 - **核心生态位**：随着宿主厂商持续补齐单一宿主内的原生 Skills、检查点、压缩与子代理能力，Accord 的不可替代价值应收敛到宿主不会替竞品解决的**跨宿主用户主权、可移植协作状态、权限/暂停边界、结果核验与跨宿主交接**，而非在单一宿主内长期维护庞大胶水。
 - **零运行时优先范式**：以 Antigravity 式“极薄原生规则 + 共享按需 Skill + 事务性安全发布”作为默认宿主范式；仅在探针证明存在真实确定性缺口时，才挂接轻量独立适配器。
@@ -76,3 +85,20 @@
 2. **`EXP-1` 种子任务的最小高区分度选型**：从历史失败库中最先挑哪 `4` 个真实失败场景，既能防止过拟合又能立刻打通跨宿主自动判分？
 3. **`3.3.20` 之后的最安全物理拆仓切面**：如果保留现有验证不中断历史追溯，把 `docs/operations/` 账本、`evals/` 与产品核拆分的最小无痛步骤怎么走？
 4. **`R0/R1/R2` 三级自治与现行 `authority` 契约兼容性**：将“可逆市场扩展预装配+快照回滚（`R1`）”纳入未来版本策略，对现行 `product/development.json` 中 `notGranted` 与信任边界需要补齐哪些前置约束？
+
+---
+
+## 五、跨仓遗产甄别：`YIYUAN-ASSETS` 可抽取原语与过时避坑清单
+
+基于对同生态冻结仓库 `C:\Projects\YIYUAN-ASSETS`（最近提交 `eeef0ba3`、`2,538` 个跟踪文件）源码的逐包核查，严格按“只抽轻量接口/模式、不搬沉重体系”原则拆分为可借鉴项与明确避坑项：
+
+| 类别 | `YIYUAN-ASSETS` 实查路径与内容 | 对 Accord 演化的处置结论 |
+| --- | --- | --- |
+| **可借鉴 1：活图语义与权威分层** | `packages/nexus-storage/src/graph/types.ts`（`GraphEdge` 携带 `relationStatus: candidate \| verified \| deprecated \| disputed`、`sourceType: runtime_observed \| flywheel \| ...` 与 `confidence`）及 `docs/strategy/dynamic-graph-authority-doctrine.md` | **抽取**：直接定义最小 4 节点工作图的边状态与可信度字段，坚守“图作为状态/权威索引，而非执行器；区分候选学习与已确认事实”的原则 |
+| **可借鉴 2：跨宿主交接上下文分级契约** | `packages/nexus-core/src/runtime-kernel-contract.ts`（`ContextSourceTrustLevel`、`ContextPackageEgressClass`、`ContextPackageWritebackPolicy`、`ContextAssemblySourceDescriptor`） | **抽取**：收敛成跨宿主状态交接的便携安全信封，界定不同可信源及外传/回写策略 |
+| **可借鉴 3：受保护目标的事务变异守卫** | `packages/nexus-immunity/src/engine.ts`（`ImmunityEngine.evaluateMutation` 对 `non-core`/`core`/`critical-core` 要求显式 `reason`、`rollbackPointer`、检查点前缀校验及人类审批边界） | **抽取**：直接作为 `R0/R1/R2` 自动化中的快照回滚与防越权校验原语模板 |
+| **可借鉴 4：演化闭环分层命名** | `nexus-diagnostics` + `nexus-feedback` + `nexus-model-profile` 的异常分类—反馈分诊—任务画像流水线 | **借鉴架构思路**：用于串联 `Accord-Bench` 的反例收集、分诊与自适应评估 |
+| **避坑 1：重型 TypeScript 平台单体** | 22 个 `@nexus/*` 包、`nexus-router`（745 行服务胶水）、`nexus-billing`/`license`/`auth`/`wasm`/`ui`、`scripts/` 818 文件、`verification/trinity` 634 文件 | **坚决不搬**：Accord 的宿命是面向多宿主 AI 的极轻量内核，再建一套本地微内核/计费/UI 平台将把宿主适配拖死 |
+| **避坑 2：静态治理与 Skill 数量膨胀** | `50+` 篇 `docs/governance` / `docs/strategy`、`.agent/skills` 298 个文件（`8.77 MB`） | **坚决不搬**：印证了“靠堆规范文档与大量静态 Skill 无法自驱”，须坚持黑盒实验筛选与按需精简 |
+| **避坑 3：强绑 Neo4j 与自研 LLM 包装层** | `packages/nexus-graph-adapter`、`packages/nexus-ai-interface/src/llm/gemini-provider.ts` | **过时不搬**：跨宿主工作图默认使用零依赖本地 JSON/SQLite，模型能力优先复用宿主原生接口与能力探针 |
+| **避坑 4：宽松兜底桩与私有协议逆向** | `nexus-router` 中默认 `AllowAllPolicyGate` 桩及 `decode_google_pb.py` 类逆向脚本 | **禁用**：安全门禁必须默认 fail-closed，互操作严格走开放标准协议（MCP / ACP / Agent Skills） |
