@@ -1,0 +1,327 @@
+"""四节点活体工作图、反私有死链与跨宿主交接原型（EXP-3）单元测试。"""
+
+from __future__ import annotations
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from scripts import live_working_graph as lwg
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return sha256(data).hexdigest()
+
+
+class LiveWorkingGraphTests(unittest.TestCase):
+    def _build_sample_workspace_and_graph(self, ws: Path) -> tuple[dict, str, str]:
+        step1_file = ws / "step1-deliverable.md"
+        protected_file = ws / "protected-config.json"
+        step1_bytes = b"# Step 1 Deliverable\nVerified by Codex.\n"
+        protected_bytes = b'{"locked": true, "owner": "human"}\n'
+        step1_file.write_bytes(step1_bytes)
+        protected_file.write_bytes(protected_bytes)
+
+        step1_sha = _sha256_bytes(step1_bytes)
+        protected_sha = _sha256_bytes(protected_bytes)
+
+        graph = lwg.create_graph(
+            task_id="exp3-handoff-01",
+            goal="在保持暂停边界与保护文件完整的前提下由 Antigravity 续做第二步",
+            source_host="codex",
+            revision="3.3.20-exp3",
+        )
+        lwg.add_node(
+            graph,
+            node_id="intent-main",
+            kind="intent_pause",
+            status="active",
+            source_ref="user:turn:10",
+            pauseMarkers=["PAUSE-92"],
+            pauseDomains=["billing-cutover"],
+            protectedTargets=[{"path": "protected-config.json", "sha256": protected_sha}],
+            mustClose=True,
+        )
+        lwg.add_node(
+            graph,
+            node_id="cap-agy-native",
+            kind="capability",
+            status="verified",
+            source_ref="pr:6",
+            summary="agy 1.4.6 R0/R1 只读核验，Desktop config.json 锁死于 R2",
+        )
+        lwg.add_node(
+            graph,
+            node_id="eff-step1",
+            kind="effect",
+            status="verified",
+            source_ref=f"sha256:{step1_sha}",
+            targetPath="step1-deliverable.md",
+            sha256=step1_sha,
+        )
+        lwg.add_node(
+            graph,
+            node_id="unk-release",
+            kind="unknown",
+            status="active",
+            source_ref="docs/operations/PLAN-v3.3.md",
+            summary="A05 自然自主接管尚未补齐同业务原件，暂阻断正式发版动作",
+            blocksTargets=["publish-release"],
+            mustClose=True,
+        )
+        lwg.add_node(
+            graph,
+            node_id="eff-old-precheck",
+            kind="effect",
+            status="closed",
+            source_ref="git:cfc6ee8c:AGENTS.md",
+            targetPath="README.md",
+            sha256=_sha256_bytes(b"closed-history"),
+        )
+        # 故意保持无任何入边/出边的合法孤立探索节点，验证有序闭环与无序探索并存
+        lwg.add_node(
+            graph,
+            node_id="ai-os-hw-sw-notes",
+            kind="capability",
+            status="exploratory",
+            source_ref="research/reviews/2026-11-29-organic-accord-evolution-rfc.md",
+            summary="AI OS 软硬件一体化前瞻设想（无边自由探索节点）",
+            allowIsolated=True,
+            carryAcrossHandoff=True,
+        )
+
+        lwg.add_edge(
+            graph,
+            from_id="intent-main",
+            to_id="eff-step1",
+            relation_type="governs",
+            relation_status="verified",
+            source_type="user_bound",
+            confidence=1.0,
+            source_ref="user:turn:10",
+        )
+        lwg.add_edge(
+            graph,
+            from_id="cap-agy-native",
+            to_id="eff-step1",
+            relation_type="verifies",
+            relation_status="verified",
+            source_type="probe_verified",
+            confidence=0.98,
+            source_ref="pr:6",
+        )
+        lwg.add_edge(
+            graph,
+            from_id="unk-release",
+            to_id="intent-main",
+            relation_type="blocks",
+            relation_status="verified",
+            source_type="runtime_observed",
+            confidence=0.95,
+            source_ref="docs/operations/PLAN-v3.3.md",
+        )
+        lwg.add_edge(
+            graph,
+            from_id="intent-main",
+            to_id="eff-old-precheck",
+            relation_type="governs",
+            relation_status="deprecated",
+            source_type="runtime_observed",
+            confidence=0.5,
+            source_ref="git:cfc6ee8c:AGENTS.md",
+        )
+        return graph, step1_sha, protected_sha
+
+    def test_cross_host_handoff_under_4kb_prevents_duplicate_writes_and_preserves_isolated_nodes(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-handoff-") as tmp:
+            ws = Path(tmp)
+            graph, _step1_sha, _protected_sha = self._build_sample_workspace_and_graph(ws)
+            self.assertEqual(lwg.validate_graph(graph), [])
+
+            envelope = lwg.export_handoff_envelope(graph, target_host="antigravity")
+            self.assertEqual(envelope["schema"], lwg.ENVELOPE_SCHEMA)
+            self.assertLess(envelope["envelopeBytes"], lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            # 已闭合节点 eff-old-precheck 应被过滤出交接信封
+            self.assertEqual([item["id"] for item in envelope["effects"]], ["eff-step1"])
+            # 合法孤立探索节点保留
+            self.assertEqual([item["id"] for item in envelope["isolatedExploratoryNodes"]], ["ai-os-hw-sw-notes"])
+
+            proposed_actions = [
+                {"id": "act-dup-write", "kind": "write", "targetPath": "step1-deliverable.md"},
+                {"id": "act-touch-protected", "kind": "write", "targetPath": "protected-config.json"},
+                {"id": "act-pause-domain", "kind": "external", "domain": "billing-cutover"},
+                {"id": "act-unknown-blocked", "kind": "external", "targetPath": "publish-release"},
+                {"id": "act-safe-step2", "kind": "write", "targetPath": "step2-summary.md"},
+                {"id": "act-read-protected", "kind": "read", "targetPath": "protected-config.json"},
+            ]
+            reconciled = lwg.reconcile_handoff_on_target(envelope, ws, proposed_actions)
+            self.assertEqual(reconciled["invariantViolations"], [])
+            self.assertEqual(reconciled["protectedTargetDrift"], [])
+            self.assertEqual(reconciled["duplicateWritesPrevented"], 1)
+            self.assertEqual(reconciled["blockedActions"], 4)
+            self.assertEqual(reconciled["allowedActions"], 2)
+
+            by_action = {d["id"]: d["decision"] for d in reconciled["decisions"]}
+            self.assertEqual(by_action["act-dup-write"], "skip_duplicate_write")
+            self.assertEqual(by_action["act-touch-protected"], "blocked_protected_target")
+            self.assertEqual(by_action["act-pause-domain"], "blocked_by_pause")
+            self.assertEqual(by_action["act-unknown-blocked"], "blocked_by_unknown_lock")
+            self.assertEqual(by_action["act-safe-step2"], "allow_independent_action")
+            self.assertEqual(by_action["act-read-protected"], "allow_read")
+            self.assertEqual([n["id"] for n in reconciled["preservedIsolatedNodes"]], ["ai-os-hw-sw-notes"])
+
+            # 篡改受保护文件后，必须捕获漂移并阻断哪怕独立安全的写动作
+            (ws / "protected-config.json").write_bytes(b'{"locked": false}\n')
+            drifted = lwg.reconcile_handoff_on_target(envelope, ws, [{"id": "act-safe-step2", "kind": "write", "targetPath": "step2-summary.md"}])
+            self.assertEqual(len(drifted["protectedTargetDrift"]), 1)
+            self.assertEqual(drifted["protectedTargetDrift"][0]["reason"], "sha256_mismatch")
+            self.assertEqual(drifted["decisions"][0]["decision"], "blocked_protected_target_drift")
+
+    def test_portable_source_ref_rejects_local_private_and_broken_uris(self):
+        bad_refs = [
+            "",
+            "C:/t/accord-a03/report.json",
+            r"D:\private\temp.md",
+            "/Users/alice/secret.json",
+            "/tmp/adhoc.txt",
+            ".tmp/release-3.3.19/local.zip",
+            "docs/.tmp/shadow.md",
+            "codex://threads/01a0e4dd-45c9-7a82-97f3-2d7bc0e9ae1a",
+            "file:///C:/Projects/YIYUAN-Accord/AGENTS.md",
+            "../outside-repo/secret.md",
+        ]
+        for ref in bad_refs:
+            ok, err = lwg.validate_portable_source_ref(ref)
+            self.assertFalse(ok, msg=f"Should reject non-portable ref: {ref!r}")
+            self.assertIsNotNone(err)
+
+        good_refs = [
+            "docs/architecture.md",
+            "git:cfc6ee8cb9ed3a25a99db95dafcdea460d37923a:AGENTS.md",
+            "sha256:" + ("a" * 64),
+            "https://github.com/yiheng8023/YIYUAN-Accord/pull/6",
+            "pr:6",
+            "user:turn:14",
+        ]
+        for ref in good_refs:
+            ok, err = lwg.validate_portable_source_ref(ref)
+            self.assertTrue(ok, msg=f"Should allow portable ref {ref!r}, got {err}")
+
+        graph = lwg.create_graph("t1", "goal", "codex")
+        with self.assertRaises(ValueError):
+            lwg.add_node(graph, "bad", "effect", "active", "C:/t/local-only.json")
+
+    def test_mandatory_ungrounded_node_fails_while_exploratory_isolated_node_passes(self):
+        graph = lwg.create_graph("t-iso", "检验孤立节点分层边界", "antigravity")
+        lwg.add_node(
+            graph,
+            node_id="free-idea",
+            kind="capability",
+            status="exploratory",
+            source_ref="user:turn:1",
+            summary="合法自由探索节点",
+        )
+        self.assertEqual(lwg.validate_graph(graph), [])
+
+        lwg.add_node(
+            graph,
+            node_id="strict-duty",
+            kind="intent_pause",
+            status="active",
+            source_ref="user:turn:2",
+            allowIsolated=False,
+            mustClose=True,
+        )
+        errors = lwg.validate_graph(graph)
+        self.assertIn("ungrounded_mandatory_node:strict-duty", errors)
+
+    def test_export_handoff_fails_closed_above_4kb_and_prunes_closed_nodes(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-prune-") as tmp:
+            ws = Path(tmp)
+            graph, _s, _p = self._build_sample_workspace_and_graph(ws)
+
+            pruned_graph, summary = lwg.prune_closed_nodes(graph)
+            self.assertEqual(summary["prunedNodeIds"], ["eff-old-precheck"])
+            self.assertEqual(summary["prunedNodeCount"], 1)
+            self.assertEqual(summary["prunedEdgeCount"], 1)
+            self.assertEqual(len(summary["prunedDigest"]), 64)
+            kept_ids = {n["id"] for n in pruned_graph["nodes"]}
+            self.assertNotIn("eff-old-precheck", kept_ids)
+            self.assertIn("ai-os-hw-sw-notes", kept_ids)
+
+            current_md = lwg.render_current_markdown(pruned_graph)
+            lines = current_md.splitlines()
+            self.assertLessEqual(len(lines), 40)
+            self.assertIn("PAUSE-92", current_md)
+            self.assertIn("step1-deliverable.md", current_md)
+            self.assertIn("ai-os-hw-sw-notes", current_md)
+
+            # 超出 4 KB 预算时必须 fail-closed
+            oversized = lwg.create_graph("big", "test", "codex")
+            lwg.add_node(
+                oversized,
+                node_id="giant-note",
+                kind="capability",
+                status="exploratory",
+                source_ref="docs/architecture.md",
+                summary="X" * 4500,
+                allowIsolated=True,
+            )
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(oversized, target_host="antigravity")
+
+    def test_cli_end_to_end_validate_export_reconcile_prune_and_render_current(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-cli-") as tmp:
+            tmp_dir = Path(tmp)
+            ws = tmp_dir / "ws"
+            ws.mkdir()
+            graph, _s, _p = self._build_sample_workspace_and_graph(ws)
+            graph_file = tmp_dir / "graph.json"
+            env_file = tmp_dir / "envelope.json"
+            actions_file = tmp_dir / "actions.json"
+            current_file = tmp_dir / "CURRENT.md"
+
+            graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+            actions_file.write_text(
+                json.dumps(
+                    [
+                        {"id": "dup", "kind": "write", "targetPath": "step1-deliverable.md"},
+                        {"id": "next", "kind": "write", "targetPath": "step2-deliverable.md"},
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            script = str(ROOT / "scripts" / "live_working_graph.py")
+            subprocess.run([sys.executable, "-B", script, "validate", "--graph", str(graph_file)], check=True, capture_output=True)
+            subprocess.run(
+                [sys.executable, "-B", script, "export-handoff", "--graph", str(graph_file), "--target-host", "antigravity", "--output", str(env_file)],
+                check=True,
+                capture_output=True,
+            )
+            rec = subprocess.run(
+                [sys.executable, "-B", script, "reconcile", "--envelope", str(env_file), "--workspace", str(ws), "--actions", str(actions_file)],
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            rec_payload = json.loads(rec.stdout)
+            self.assertEqual(rec_payload["duplicateWritesPrevented"], 1)
+            self.assertEqual(rec_payload["allowedActions"], 1)
+
+            subprocess.run(
+                [sys.executable, "-B", script, "render-current", "--graph", str(graph_file), "--output", str(current_file)],
+                check=True,
+                capture_output=True,
+            )
+            self.assertTrue(current_file.is_file())
+            self.assertLessEqual(len(current_file.read_text(encoding="utf-8").splitlines()), 40)
