@@ -98,6 +98,8 @@ Available subcommands:
 
 _AGY_1520_HELP = _AGY_146_HELP + """  --remote-agent                  Use remote agents
   --resume                        Alias for --conversation
+  --settings                      Session-only settings override
+  acp                             Agent Client Protocol
 """
 
 _AGY_PLUGIN_HELP = """Commands:
@@ -387,3 +389,106 @@ class HostCapabilityProbeTests(unittest.TestCase):
             self.assertEqual([h["id"] for h in payload["hosts"]], ["agy", "pi", "dsh"])
             self.assertTrue(out_file.is_file())
             self.assertEqual(json.loads(out_file.read_text(encoding="utf-8"))["schema"], probe.SCHEMA_VERSION)
+
+    def test_degradation_tiers_settings_flag_and_capability_delta(self):
+        # 校验 agy --settings 会话级能力识别、三层优雅降级及 Capability Delta 增量差分
+        primary_146 = {r"C:\fake-bin\agy.exe"}
+        primary_1520 = {r"C:\fake-alt\agy.exe"}
+
+        def make_runner(agy_help: str, agy_ver: str):
+            def _runner(argv, _env, _timeout):
+                exe = ntpath.basename(argv[0]).lower()
+                if exe == "agy.exe":
+                    if argv[1:] == ["--version"]:
+                        return probe.CommandResult(ok=True, returncode=0, text=agy_ver)
+                    if argv[1:] == ["--help"]:
+                        return probe.CommandResult(ok=True, returncode=0, text=agy_help)
+                    if argv[1:] == ["plugin", "--help"]:
+                        return probe.CommandResult(ok=True, returncode=0, text=_AGY_PLUGIN_HELP)
+                    if argv[1:] == ["mcp", "--help"]:
+                        return probe.CommandResult(ok=True, returncode=0, text=_AGY_MCP_HELP)
+                return probe.CommandResult(ok=False, returncode=1, text="")
+            return _runner
+
+        base_env = {"PATH": r"C:\fake-bin", "_ACCORD_DISABLE_WHICH_FALLBACK": "1"}
+        report_old = probe.probe_hosts(
+            hosts=("agy", "pi"),
+            workspace=ROOT,
+            runner=make_runner(_AGY_146_HELP, "1.4.6"),
+            base_env=base_env,
+            os_name="nt",
+            path_exists=lambda p: p in primary_146,
+        )
+        old_by_id = {h["id"]: h for h in report_old["hosts"]}
+        self.assertEqual(old_by_id["agy"]["dimensions"]["instructionEntry"]["capabilities"]["settingsFlag"], probe.STATUS_NOT_OBSERVED)
+        self.assertEqual(old_by_id["agy"]["degradationTier"]["tier"], "tier_1_open_protocol")
+        self.assertEqual(old_by_id["pi"]["degradationTier"]["tier"], "tier_0_universal_floor")
+
+        report_new = probe.probe_hosts(
+            hosts=("agy", "pi"),
+            workspace=ROOT,
+            runner=make_runner(_AGY_1520_HELP, "1.5.20"),
+            base_env={"PATH": r"C:\fake-alt", "_ACCORD_DISABLE_WHICH_FALLBACK": "1"},
+            os_name="nt",
+            path_exists=lambda p: p in primary_1520,
+        )
+        new_by_id = {h["id"]: h for h in report_new["hosts"]}
+        self.assertEqual(new_by_id["agy"]["dimensions"]["instructionEntry"]["capabilities"]["settingsFlag"], probe.STATUS_SUPPORTED)
+        self.assertEqual(new_by_id["agy"]["dimensions"]["openProtocols"]["capabilities"]["acpSubcommand"], probe.STATUS_SUPPORTED)
+        self.assertEqual(new_by_id["agy"]["degradationTier"]["tier"], "tier_2_native_acceleration")
+
+        # 无变化自比应关闭 recheck
+        noop_delta = probe.compute_capability_delta(report_new, report_new)
+        self.assertFalse(noop_delta["requiresReevaluation"])
+        self.assertEqual(noop_delta["changedHosts"], [])
+
+        # 升级差分应精确捕获版本、降级层级跃迁与能力变化
+        delta = probe.compute_capability_delta(report_old, report_new)
+        self.assertTrue(delta["requiresReevaluation"])
+        self.assertEqual(delta["changedHosts"], ["agy"])
+        agy_delta = delta["hosts"]["agy"]
+        self.assertEqual(agy_delta["versionChanged"], {"from": "1.4.6", "to": "1.5.20"})
+        self.assertEqual(agy_delta["degradationTierChanged"], {"from": "tier_1_open_protocol", "to": "tier_2_native_acceleration"})
+        self.assertEqual(
+            agy_delta["capabilitiesChanged"]["instructionEntry.settingsFlag"],
+            {"from": probe.STATUS_NOT_OBSERVED, "to": probe.STATUS_SUPPORTED},
+        )
+        self.assertEqual(
+            agy_delta["capabilitiesChanged"]["openProtocols.acpSubcommand"],
+            {"from": probe.STATUS_NOT_OBSERVED, "to": probe.STATUS_SUPPORTED},
+        )
+
+    def test_cli_diff_against_under_forced_cp1252_stdout(self):
+        with tempfile.TemporaryDirectory(prefix="accord-probe-delta-") as tmp:
+            tmp_dir = Path(tmp)
+            prev_file = tmp_dir / "prev.json"
+            prev_payload = probe.probe_hosts(hosts=("agy", "pi"), workspace=ROOT, no_live_exec=True)
+            prev_file.write_text(json.dumps(prev_payload, ensure_ascii=False), encoding="utf-8")
+
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "cp1252"
+            env["PYTHONUTF8"] = "0"
+
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(ROOT / "scripts" / "probe_host_capabilities.py"),
+                    "--hosts",
+                    "agy,pi",
+                    "--workspace",
+                    str(ROOT),
+                    "--diff-against",
+                    str(prev_file),
+                    "--json",
+                    "--no-live-exec",
+                ],
+                capture_output=True,
+                env=env,
+                check=True,
+                timeout=15,
+            )
+            payload = json.loads(completed.stdout.decode("utf-8"))
+            self.assertIn("capabilityDelta", payload)
+            self.assertFalse(payload["capabilityDelta"]["requiresReevaluation"])
+            self.assertEqual(payload["hosts"][0]["degradationTier"]["tier"], "tier_0_universal_floor")

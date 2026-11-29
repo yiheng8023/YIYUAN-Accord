@@ -682,6 +682,7 @@ def _probe_agy(
     # 严格依据实际首位二进制帮助输出判定，不把次位 PATH 二进制的能力张冠李戴到默认路径上
     instr_caps = {
         "agentFlag": _flag_status(help_ok, help_txt, "--agent"),
+        "settingsFlag": _flag_status(help_ok, help_txt, "--settings"),
         "jsonSchemaFlag": _flag_status(help_ok, help_txt, "--json-schema"),
         "workspacePluginLinkOrInstall": (
             STATUS_SUPPORTED if (plugin_res.ok and "install" in plugin_res.text and "validate" in plugin_res.text)
@@ -1190,6 +1191,237 @@ def audit_report_invariants(report: Mapping[str, object]) -> list[str]:
     return violations
 
 
+_TIER2_NATIVE_KEYS = frozenset(
+    {
+        "settingsFlag",
+        "acpSubcommand",
+        "acpSupport",
+        "appServerSubcommand",
+        "cordisPatchOverlay",
+        "extensionLifecycleHooks",
+        "hooksManifest",
+        "cliHookTrustControl",
+        "bareFlagDeclaresHooks",
+    }
+)
+
+
+def resolve_host_degradation_tier(host_entry: Mapping[str, object]) -> dict[str, object]:
+    """根据宿主六维探针结果判定 3 层优雅降级等级（Tier 2 原生加速 / Tier 1 开放协议 / Tier 0 通用保底）。"""
+    installed = bool(host_entry.get("installed"))
+    if not installed:
+        return {
+            "tier": "tier_0_universal_floor",
+            "availableSlices": ["portable_markdown_rules", "working_graph_4kb", "disk_git_sha256_verify"],
+            "fallbackFloor": "tier_0_universal_floor",
+            "reason": "宿主未安装或未发现可执行入口，退回零私有依赖的 Tier 0 通用保底基线。",
+        }
+
+    dimensions = host_entry.get("dimensions")
+    if not isinstance(dimensions, Mapping):
+        return {
+            "tier": "tier_0_universal_floor",
+            "availableSlices": ["portable_markdown_rules", "working_graph_4kb", "disk_git_sha256_verify"],
+            "fallbackFloor": "tier_0_universal_floor",
+            "reason": "缺少六维能力矩阵，fail-closed 退回 Tier 0 通用保底。",
+        }
+
+    native_slices: list[str] = []
+    open_slices: list[str] = []
+
+    lifecycle_dim = dimensions.get("lifecycleHooks")
+    if isinstance(lifecycle_dim, Mapping):
+        hook_caps = lifecycle_dim.get("capabilities")
+        if isinstance(hook_caps, Mapping):
+            for cap_name, status in hook_caps.items():
+                if status == STATUS_SUPPORTED:
+                    native_slices.append(f"lifecycleHooks.{cap_name}")
+
+    for dim_name, dim_obj in dimensions.items():
+        if not isinstance(dim_obj, Mapping):
+            continue
+        caps = dim_obj.get("capabilities")
+        if not isinstance(caps, Mapping):
+            continue
+        for cap_name, status in caps.items():
+            if status != STATUS_SUPPORTED:
+                continue
+            full_key = f"{dim_name}.{cap_name}"
+            if cap_name in _TIER2_NATIVE_KEYS and full_key not in native_slices:
+                native_slices.append(full_key)
+            elif full_key not in open_slices:
+                open_slices.append(full_key)
+
+    diagnostics = host_entry.get("probeDiagnostics")
+    probe_errors = list(diagnostics.get("errors", [])) if isinstance(diagnostics, Mapping) else []
+
+    if native_slices and not probe_errors:
+        return {
+            "tier": "tier_2_native_acceleration",
+            "availableSlices": sorted(native_slices) + sorted(open_slices),
+            "fallbackFloor": "tier_0_universal_floor",
+            "reason": "检测到受支持的宿主原生加速与开放协议能力且探针无报错。",
+        }
+
+    if open_slices or native_slices:
+        return {
+            "tier": "tier_1_open_protocol",
+            "availableSlices": sorted(open_slices) + sorted(native_slices),
+            "fallbackFloor": "tier_0_universal_floor",
+            "reason": (
+                "宿主原生加速存在探测异常或未完全就绪，降级为开放协议与声明式接口层（Tier 1）。"
+                if probe_errors
+                else "未检测到宿主原生钩子/扩展/ACP 加速，使用开放协议与 CLI 契约层（Tier 1）。"
+            ),
+        }
+
+    return {
+        "tier": "tier_0_universal_floor",
+        "availableSlices": ["portable_markdown_rules", "working_graph_4kb", "disk_git_sha256_verify"],
+        "fallbackFloor": "tier_0_universal_floor",
+        "reason": "全部宿主专有/开放协议能力未观测到或不可用，无损退回 Tier 0 通用保底。",
+    }
+
+
+def _flatten_host_capabilities(host_entry: Mapping[str, object]) -> dict[str, str]:
+    flat: dict[str, str] = {}
+    dimensions = host_entry.get("dimensions")
+    if not isinstance(dimensions, Mapping):
+        return flat
+    for dim_name, dim_obj in sorted(dimensions.items()):
+        if not isinstance(dim_obj, Mapping):
+            continue
+        caps = dim_obj.get("capabilities")
+        if not isinstance(caps, Mapping):
+            continue
+        for cap_name, status in sorted(caps.items()):
+            flat[f"{dim_name}.{cap_name}"] = str(status)
+    return flat
+
+
+def compute_capability_delta(
+    previous_report: Mapping[str, object],
+    current_report: Mapping[str, object],
+) -> dict[str, object]:
+    """比对前后两次能力探针快照，生成用于替代版本号硬编码分支的能力增量差分。"""
+    prev_hosts = {
+        str(entry["id"]): entry
+        for entry in previous_report.get("hosts", [])
+        if isinstance(entry, Mapping) and entry.get("id")
+    }
+    curr_hosts = {
+        str(entry["id"]): entry
+        for entry in current_report.get("hosts", [])
+        if isinstance(entry, Mapping) and entry.get("id")
+    }
+
+    host_deltas: dict[str, dict[str, object]] = {}
+    changed_hosts: list[str] = []
+
+    for host_id in sorted(set(prev_hosts) | set(curr_hosts)):
+        prev_entry = prev_hosts.get(host_id)
+        curr_entry = curr_hosts.get(host_id)
+        if prev_entry is None:
+            curr_tier = resolve_host_degradation_tier(curr_entry or {})["tier"]
+            host_deltas[host_id] = {
+                "installedChanged": True,
+                "versionChanged": {"from": None, "to": (curr_entry or {}).get("version")},
+                "pathShadowingChanged": bool((curr_entry or {}).get("pathShadowingDetected")),
+                "degradationTierChanged": {"from": None, "to": curr_tier},
+                "capabilitiesAdded": sorted(_flatten_host_capabilities(curr_entry or {}).keys()),
+                "capabilitiesRemoved": [],
+                "capabilitiesChanged": {},
+                "requiresReevaluation": True,
+            }
+            changed_hosts.append(host_id)
+            continue
+        if curr_entry is None:
+            prev_tier = (
+                prev_entry.get("degradationTier", {}).get("tier")
+                if isinstance(prev_entry.get("degradationTier"), Mapping)
+                else resolve_host_degradation_tier(prev_entry)["tier"]
+            )
+            host_deltas[host_id] = {
+                "installedChanged": True,
+                "versionChanged": {"from": prev_entry.get("version"), "to": None},
+                "pathShadowingChanged": bool(prev_entry.get("pathShadowingDetected")),
+                "degradationTierChanged": {"from": prev_tier, "to": None},
+                "capabilitiesAdded": [],
+                "capabilitiesRemoved": sorted(_flatten_host_capabilities(prev_entry).keys()),
+                "capabilitiesChanged": {},
+                "requiresReevaluation": True,
+            }
+            changed_hosts.append(host_id)
+            continue
+
+        prev_caps = _flatten_host_capabilities(prev_entry)
+        curr_caps = _flatten_host_capabilities(curr_entry)
+
+        added = sorted(k for k in curr_caps if k not in prev_caps)
+        removed = sorted(k for k in prev_caps if k not in curr_caps)
+        changed = {
+            k: {"from": prev_caps[k], "to": curr_caps[k]}
+            for k in sorted(set(prev_caps) & set(curr_caps))
+            if prev_caps[k] != curr_caps[k]
+        }
+
+        prev_installed = bool(prev_entry.get("installed"))
+        curr_installed = bool(curr_entry.get("installed"))
+        installed_changed = prev_installed != curr_installed
+
+        prev_ver = prev_entry.get("version")
+        curr_ver = curr_entry.get("version")
+        ver_changed = {"from": prev_ver, "to": curr_ver} if prev_ver != curr_ver else None
+
+        shadow_changed = bool(prev_entry.get("pathShadowingDetected")) != bool(
+            curr_entry.get("pathShadowingDetected")
+        )
+
+        prev_tier = (
+            prev_entry.get("degradationTier", {}).get("tier")
+            if isinstance(prev_entry.get("degradationTier"), Mapping)
+            else resolve_host_degradation_tier(prev_entry)["tier"]
+        )
+        curr_tier = (
+            curr_entry.get("degradationTier", {}).get("tier")
+            if isinstance(curr_entry.get("degradationTier"), Mapping)
+            else resolve_host_degradation_tier(curr_entry)["tier"]
+        )
+        tier_changed = {"from": prev_tier, "to": curr_tier} if prev_tier != curr_tier else None
+
+        requires_recheck = any(
+            [
+                installed_changed,
+                ver_changed is not None,
+                shadow_changed,
+                tier_changed is not None,
+                bool(added),
+                bool(removed),
+                bool(changed),
+            ]
+        )
+        if requires_recheck:
+            changed_hosts.append(host_id)
+
+        host_deltas[host_id] = {
+            "installedChanged": installed_changed,
+            "versionChanged": ver_changed,
+            "pathShadowingChanged": shadow_changed,
+            "degradationTierChanged": tier_changed,
+            "capabilitiesAdded": added,
+            "capabilitiesRemoved": removed,
+            "capabilitiesChanged": changed,
+            "requiresReevaluation": requires_recheck,
+        }
+
+    return {
+        "schema": "yiyuan.accord.capability_delta.v1",
+        "requiresReevaluation": bool(changed_hosts),
+        "changedHosts": changed_hosts,
+        "hosts": host_deltas,
+    }
+
+
 def probe_hosts(
     hosts: Sequence[str] = HOST_ORDER,
     workspace: str | os.PathLike[str] = ".",
@@ -1243,6 +1475,10 @@ def probe_hosts(
                 )
             )
 
+    for entry in results:
+        if isinstance(entry, dict) and "degradationTier" not in entry:
+            entry["degradationTier"] = resolve_host_degradation_tier(entry)
+
     report: dict[str, object] = {
         "schema": SCHEMA_VERSION,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
@@ -1287,11 +1523,21 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip invoking local host binaries (dry-run matrix shape check)",
     )
+    parser.add_argument(
+        "--diff-against",
+        type=Path,
+        help="Optional prior capability profile JSON path to compute Capability Delta",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI 入口：运行只读能力探测并在发现不变量违规时返回非零退出码。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
     args = _parse_args(argv)
     requested_hosts = [item.strip() for item in args.hosts.split(",") if item.strip()]
     if not requested_hosts:
@@ -1303,7 +1549,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             workspace=args.workspace,
             no_live_exec=args.no_live_exec,
         )
-    except ValueError as exc:
+        if args.diff_against:
+            previous_payload = json.loads(args.diff_against.read_text(encoding="utf-8"))
+            if not isinstance(previous_payload, Mapping):
+                raise ValueError("--diff-against JSON root must be an object")
+            report["capabilityDelta"] = compute_capability_delta(previous_payload, report)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
