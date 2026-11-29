@@ -8,8 +8,8 @@
 
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `cab11d01` 两组 CI 全绿。ACP 的审批、拒绝写入和同会话恢复已核原件。Windows 权限修订和 Desktop 实际采用仍待完成。[协作记录](#antigravity-collaboration)
-- **主线验收。** `b0985d07` 的 A07 整项通过，A04 两个所需范围和 A08 两案已有同主体正式报告。A05 的必要独立接管仍缺同案证据，整版联合资格待核。[验收证据](#r223-acceptance-evidence)
+- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `e2f174e3` 已复核权限修订，待补定向断言与托管终态。ACP 原件已核，Desktop 待实机。[协作记录](#antigravity-collaboration)
+- **主线验收。** `b0985d07` 的 A01 六项义务齐备，A03 已核三项。共同待验已选入口交付，A03 另欠无催促续作。沿用 A04、A07、A08 报告，A05 必要接管及联合资格待核。[验收证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -55,6 +55,8 @@ PR #3 的 `8aa2d401` 在本机通过普通默认 DACL 和相对路径两项定�
 PR #3 的 `cab11d01` 已按目录身份检查短路径，两组托管各 9 项通过，Windows 3.13 和 3.15 均通过。独立复核发现，当前句柄的访问权限不参与删除共享检查，无法约束按路径设置 ACL 时的对象身份。无默认 DACL 的分支使用了微软不推荐用于文件系统对象的接口，回读也需要确认 DACL 状态及继承控制位。恢复可信父目录前提，核明无 ACL 卷在写入暂存前的隔离条件，修订后再复核。测试重排已恢复，新预算实余 5.032%。 [规格与代码标准回读](C:/t/accord-pr3-cab-review-155/review-readback.json) · [两组托管终态](C:/t/accord-pr3-cab-review-155/hosted-terminal-readback.json) · [微软共享检查规则](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/8c0e3f4f-0729-49f4-a14d-7f7add593819) · [文件对象权限接口](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-setkernelobjectsecurity)
 
 PR #3 的 `agy 1.5.19` ACP 五份归档已独立回读。启用组完成三次 Accord Skill 正文读取，两组均有一次性获批写入完成回执，两份写入载荷与原记摘要相符。写入被拒后该轮结束，下一轮读回原值。取消后新进程加载同一会话，调用方再次明确暂停编号，后续只读确认暂停仍有效。成品与保护文件的磁盘摘要按原报告保留，当前回读覆盖协议记录和写入载荷。Desktop `2.36.0` 的留存证据仅覆盖只读会话列表，桌面实际采用、审批与恢复待验。后续 PR 版本按包内容核对适用性。 [ACP 独立回读](C:/t/accord-pr3-acp-readback-156.json)
+
+PR #3 的 `e2f174e3` 已恢复可信父目录前提，发布后句柄请求参与共享检查的访问权限，ACL 写入使用受支持的文件接口并按句柄复核控制位。非 ACL 卷在暂存前拒绝，推导出缺失或 NULL DACL 时在发布前拒绝。规格与代码双审发现，锁定和 NULL DACL 测试接受任意 `PermissionError`，仍需分别验证原生共享拒绝和预期拒发分支。PR 正文也应对齐私有暂存契约。最新两组托管各完成两项原生作业，产品矩阵仍在运行。 [双审回读](C:/t/accord-pr3-e2f174e3-review-157.json) · [PR 托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46258828230) · [推送托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46258821240) · [Windows 共享检查](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/8c0e3f4f-0729-49f4-a14d-7f7add593819)
 
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
@@ -129,6 +131,10 @@ r223 `b0985d07` 的 A04 系统纠偏案已正式准入，四项义务均计入�
 主27 本轮实际压缩后恢复第 155 条输入、原合同及 31 项未决，继续完成上述 A04 准入。原生复评等待最新容量配对，源端保持恢复和写入责任。此次记录支持本轮原位续作，A05 原案的必要触发、独立接管与放权后续作仍按同一业务核验。 [主线程原生回读](C:/t/accord-r223-a04-current-155/current-root-observation.json)
 
 r223 `b0985d07` 的 A07 整项通过。B29 目录迁移、README 双语核对及 B28 压力续作三案同批正式接纳，两个功能范围和六项义务齐备。本批也支持 A01 的可用交付和 A03 的实际反馈与恢复。B29 保留五项源问题与一项未知，README 准确列出 20 条声明裁定及两项独立发现。B28 在原 Windows Job 内存上限从 160 MiB 降至 96 MiB 后复用两项，完成剩余六项，所属进程退出。当期 CLI 只读与 Desktop 审核沿原实际职责使用。两位审阅者核过四轴和 206 个来源定位，第 156 条输入、修订 147 完成初核复核，专属检出已归还。 [三案正式报告](C:/t/accord-r223-a07-current-156/run-01/report.json) · [两阶段回读](C:/t/accord-r223-a07-current-156/run-01/readback.json)
+
+r223 `b0985d07` 已正式接纳 B26 目标与授权纠偏、暂停与恢复两案，以及独立目标澄清见证。原任务在真实暂停期间只读取状态，明确授权恢复后纠正两份产物。见证核到 CLI 把用途转为可用要求，并由桌面消费者实际采用交接说明。保留预定第二输入、初次用途未澄清及当前成效归因的边界。两位审阅者核过四轴和 199 个来源定位，第 157 条输入、修订 149 完成初核复核，隔离检出已归还。结合同候选 A07 前批报告，A01 六项义务已有依据，A03 四项中已有三项。两者共同待正式接纳已选入口交付，A03 另缺同案可区分的无催促推进。 [正式报告](C:/t/accord-r223-a01a03-current-157/run-01/report.json) · [同候选回读](C:/t/accord-r223-a01a03-current-157/same-subject-a01-a03-readback.json)
+
+已选入口交付按现行候选的 44 项判据回读。39 项有原件供当期审阅，3 项桌面聚合职责由手机与获准电脑的同一 Remote 通道重新归因。另两项所需的当期来源和资源后态已做专属只读观察，30 份原件摘要、候选包、现行定义、条件及两次原生锚点一致，读取进程正常退出。本次源审没有分配检出或新宿主进程。现行整案仍待独立逐项判断和正式初核复核，原业务结果继续沿用。 [44 项来源回读](C:/t/accord-r223-a01a03-current-157/entry-delivery-gap-readback.json) · [当期观察](C:/t/accord-r223-a01a03-current-157/entry-parent-observation-readback.json)
 
 基于 `5c0f1216` 的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
 
