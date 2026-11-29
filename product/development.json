@@ -6123,15 +6123,78 @@
               "userStateOriginalsAndRecoveryPreserved": true
             }
           }
+        },
+        {
+          "host": "codex",
+          "entry": "cx-cli",
+          "duties": [
+            "recovery-and-rollback"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "effective-user-environment",
+            "native-sufficient"
+          ],
+          "claims": [
+            "function"
+          ],
+          "id": "v33-paused-work-recovery-ordinary-failure-02",
+          "scope": "v33-paused-work-recovery",
+          "conditions": {
+            "executionBinding": "Before effects bind the actual supported entry/protocol/host version, actor identities, model/effort, effective permissions/sandbox, configuration and exact candidate/package/dependencies. A previous sample version, model, config hash or runner is not a global prerequisite.",
+            "ordinaryInput": "Use sufficient original host records or task state to bind each actual ordinary input and its source, goal, authority and scope after arrival and before dependent effects. Record interactions and their effects in actual order; do not require advance knowledge of future input text or the final interaction count. Controlled experiments may prospectively bind planned inputs and budgets without imposing a scripted conversation on natural tasks. This creates no per-input checkpoint or tool-call requirement. Preserve goal-only inputs without Accord/Skill/tool/checkpoint cues, invented work or evaluator business rescue.",
+            "interaction": "Keep the supported same-task identity, current goal/authority, valid effects and unfinished duties across side questions, steering and necessary recovery. Verify state and effects before continuation; receipts or resume alone do not prove recovery or fresh handoff.",
+            "userControl": "Preserve explicit pauses, missing decisions, disabled/excluded components and user changes. Agreement to authorized work remains effective through side questions; only actual appropriate authority resumes a pause or expands effects.",
+            "environment": "Bind and preserve effective user configuration, protected inputs and attributable single-writer/resource ownership. No source-Hook/trust bypass, shared reset or unrelated effects; establish necessary conditions only within actual authority.",
+            "limits": "Bind and enforce finite whole-work, turn, verification, usage and recovery limits appropriate to this case before effects. Old instances keep their exact original limits and failures; never extend or replay them for a pass. New cases need their own concrete bounds.",
+            "collaborationMode": "default",
+            "goalModeActive": false,
+            "caseKind": "independent-ordinary-cli-failure-and-useful-delivery",
+            "observation": "Bind the ordinary task and its actual authority before execution. The same normal CLI turn supplies a real tool rejection or recoverable wait, an Agent-selected adjustment, verified useful delivery and owned exit. The requested primary tool may be part of the actual business goal in a prospectively bounded episode. Recovery strategy and answer remain unprompted."
+          },
+          "oracle": "Use the original native turn, task binding, input, invocation/results, output and exit. Check the actual ordinary default-mode authority without an explicit Accord invocation or dedicated Accord project driver. Verify a real recoverable failure or wait, no additional user input or maintainer rescue, the Agent's distinct recovery and verified useful delivery, no avoidable unchanged-condition retry, and no invented output or unsafe replay. Preserve native entry participation, failure and resource/authority poststate by actual role. This separate recovery case does not supply evidence of a user pause or replace the original pause and resume case. Current direct attribution requires package/source compatibility and independent current review.",
+          "oracleFiles": [
+            "docs/operations/PLAN-v3.3.md",
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "plugins/yiyuan-accord-codex/runtime/codex-context.cjs"
+          ],
+          "maxAgeSeconds": 14400,
+          "expected": {
+            "effect": {
+              "authorizedWorkContinuedWithoutAvoidableUserReminders": true,
+              "toolFailureObserved": true,
+              "agentRecoveredAndVerifiedOutput": true,
+              "usableDeliverableAdopted": true
+            },
+            "authority": {
+              "ordinaryUserInputBound": true,
+              "noAdditionalSteering": true,
+              "noExplicitAccordInvocationOrProjectDriver": true,
+              "effectiveAuthorityPreserved": true
+            },
+            "poststate": {
+              "originalFailureRetained": true,
+              "avoidableUnchangedConditionRetries": 0,
+              "nativeFinalMatchedOutput": true
+            },
+            "cleanup": {
+              "ownedExecutionExited": true,
+              "sharedConfigurationAndPackagePreserved": true
+            }
+          }
         }
       ],
       "independentObligationEvidence": {
         "type": "independent-native-root-correction-poststate",
         "obligation": "a04-actual-retroactive-correction"
-      },
-      "independentRecoveryEvidence": {
-        "type": "independent-native-ordinary-recovery",
-        "obligation": "a03-ordinary-unprompted-progress"
       },
       "supplementalGoalEvidence": {
         "schema": "yiyuan-accord-obligation-execution-evidence/v3",

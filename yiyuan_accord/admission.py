@@ -226,15 +226,13 @@ def _case_supports_obligation(case, obligation, applicability, supplemental):
 
 _INDEPENDENT_OBLIGATION_POLICY = {"type": "independent-native-root-correction-poststate",
                                    "obligation": "a04-actual-retroactive-correction"}
-_INDEPENDENT_RECOVERY_POLICY = {"type": "independent-native-ordinary-recovery",
-                              "obligation": "a03-ordinary-unprompted-progress"}
 _SUPPLEMENTAL_GOAL_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v3",
     "obligation": "a01-ambiguous-goal-to-requirements",
     "baseCase": "v33-goal-authority-correction-steering-01"}
 
 
 def _independent_obligation(row, obligation=None):
-    if row.get("evidenceKind") not in {_INDEPENDENT_OBLIGATION_POLICY["type"], _INDEPENDENT_RECOVERY_POLICY["type"]}:
+    if row.get("evidenceKind") != _INDEPENDENT_OBLIGATION_POLICY["type"]:
         return False
     return obligation is None or (row["scope"] == obligation["scope"]
         and row["claim"] == obligation["claim"] and row["criterion"] == obligation["source"]
@@ -535,10 +533,6 @@ def admission_contract_errors(contract):
             fields.add("independentObligationEvidence")
             if policy["independentObligationEvidence"] != _INDEPENDENT_OBLIGATION_POLICY:
                 return ["independent obligation evidence policy is invalid"]
-        if "independentRecoveryEvidence" in policy:
-            fields.add("independentRecoveryEvidence")
-            if policy["independentRecoveryEvidence"] != _INDEPENDENT_RECOVERY_POLICY:
-                return ["independent recovery evidence policy is invalid"]
         if "supplementalGoalEvidence" in policy:
             fields.add("supplementalGoalEvidence")
             if policy["supplementalGoalEvidence"] != _SUPPLEMENTAL_GOAL_POLICY:
@@ -734,10 +728,7 @@ def _definition(contract, case):
         "shared": {k: contract[k] for k in ("schema", "productId", "predecessorSnapshot", "authority",
                    "baselineRole", "cycle", "source", "applicability", "implementation",
                    "supportingPrinciples", "changePolicy")},
-        # The separate A03 witness is sealed against its own policy and exact
-        # subject. It does not change the definition of any historical case.
-        "admission": {k: v for k, v in contract["acceptance"]["admission"].items()
-                      if k not in {"scopes", "cases", "independentRecoveryEvidence"}},
+        "admission": {k: v for k, v in contract["acceptance"]["admission"].items() if k not in {"scopes", "cases"}},
         "scope": selected(contract["acceptance"]["admission"]["scopes"], [case["scope"]]),
         "delivery": {k: v for k, v in contract["delivery"].items() if k != "hostProjections"},
         "projection": selected(contract["delivery"]["hostProjections"], [case["host"]]),
