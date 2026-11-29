@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -325,3 +326,113 @@ class LiveWorkingGraphTests(unittest.TestCase):
             )
             self.assertTrue(current_file.is_file())
             self.assertLessEqual(len(current_file.read_text(encoding="utf-8").splitlines()), 40)
+
+    def test_bidirectional_prediction_error_smart_zone_and_exception_brief(self):
+        # 1. 预期未满足但缺 gapExplanation 必须 fail-closed
+        bad_graph = lwg.create_graph("gap-check", "测试双向预期误差校验", "codex")
+        with self.assertRaises(ValueError):
+            lwg.add_node(
+                bad_graph,
+                node_id="cap-bad",
+                kind="capability",
+                status="active",
+                source_ref="docs/architecture.md",
+                expectedOutcome="Windows Py3.13 通过",
+                actualOutcome="exit 2",
+                expectationMet=False,
+            )
+
+        # 手工注入坏节点也必须被 validate_graph 拦下
+        bad_graph["nodes"].append(
+            {
+                "id": "tampered-gap",
+                "kind": "capability",
+                "status": "active",
+                "sourceRef": "docs/architecture.md",
+                "expectationMet": False,
+            }
+        )
+        self.assertTrue(any("requires non-empty gapExplanation" in err for err in lwg.validate_graph(bad_graph)))
+
+        # 2. 合法双向预期误差节点随 < 4 KB 信封传递，异常差分简报仅聚焦偏离并省略已闭合节点
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-brief-") as tmp:
+            ws = Path(tmp) / "ws"
+            ws.mkdir()
+            graph, _s, _p = self._build_sample_workspace_and_graph(ws)
+            lwg.add_node(
+                graph,
+                node_id="cap-py313-utf8",
+                kind="capability",
+                status="active",
+                source_ref="scripts/live_working_graph.py",
+                summary="修复 Py3.13 默认编码差异",
+                expectedOutcome="export-handoff 在 Windows Py3.13 返回 0",
+                actualOutcome="本地默认 cp1252 下曾触发 exit 2",
+                gapExplanation="Windows 非 UTF-8 模式 stdout 遇到中文 JSON 会抛 UnicodeEncodeError",
+                expectationMet=False,
+            )
+            env = lwg.export_handoff_envelope(graph, target_host="antigravity")
+            self.assertLess(env["envelopeBytes"], 4096)
+            self.assertEqual(len(env["predictionGaps"]), 1)
+            self.assertEqual(env["predictionGaps"][0]["nodeId"], "cap-py313-utf8")
+
+            rec = lwg.reconcile_handoff_on_target(
+                env,
+                ws,
+                [{"id": "dup-write", "kind": "write", "targetPath": "step1-deliverable.md"}],
+            )
+            brief = lwg.render_exception_brief(graph, reconcile_result=rec)
+            self.assertIn("已省略 `1` 个正常闭合/废弃节点", brief)
+            self.assertNotIn("eff-old-precheck", brief)
+            self.assertIn("cap-py313-utf8", brief)
+            self.assertIn("PAUSE-92", brief)
+            self.assertIn("dup-write", brief)
+
+        # 3. Smart Zone 健康区 / 警戒切窗区 / 强制重开窗三档断言
+        self.assertEqual(lwg.evaluate_smart_zone_window(45000, 8)["status"], "healthy")
+        self.assertEqual(lwg.evaluate_smart_zone_window(115000, 12)["status"], "recommend_slice_and_handoff")
+        self.assertEqual(lwg.evaluate_smart_zone_window(60000, 21)["status"], "recommend_slice_and_handoff")
+        self.assertEqual(lwg.evaluate_smart_zone_window(145000, 10)["status"], "force_fresh_window_handoff")
+        self.assertEqual(lwg.evaluate_smart_zone_window(50000, 25)["status"], "force_fresh_window_handoff")
+
+    def test_cli_outputs_chinese_cleanly_under_forced_cp1252(self):
+        # 复现 Windows Python 3.13 默认 cp1252 stdout 并证明已彻底根治
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-cp1252-") as tmp:
+            tmp_dir = Path(tmp)
+            ws = tmp_dir / "ws"
+            ws.mkdir()
+            graph, _s, _p = self._build_sample_workspace_and_graph(ws)
+            graph_file = tmp_dir / "graph.json"
+            env_file = tmp_dir / "envelope.json"
+            brief_file = tmp_dir / "brief.md"
+            graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "cp1252"
+            env["PYTHONUTF8"] = "0"
+            script = str(ROOT / "scripts" / "live_working_graph.py")
+
+            exp = subprocess.run(
+                [sys.executable, "-B", script, "export-handoff", "--graph", str(graph_file), "--target-host", "antigravity", "--output", str(env_file)],
+                capture_output=True,
+                env=env,
+                check=True,
+            )
+            self.assertEqual(json.loads(exp.stdout.decode("utf-8"))["targetHost"], "antigravity")
+
+            sz = subprocess.run(
+                [sys.executable, "-B", script, "smart-zone", "--tokens", "120000", "--turns", "10"],
+                capture_output=True,
+                env=env,
+                check=True,
+            )
+            self.assertEqual(json.loads(sz.stdout.decode("utf-8"))["status"], "recommend_slice_and_handoff")
+
+            br = subprocess.run(
+                [sys.executable, "-B", script, "render-brief", "--graph", str(graph_file), "--output", str(brief_file)],
+                capture_output=True,
+                env=env,
+                check=True,
+            )
+            self.assertIn("异常差分简报", br.stdout.decode("utf-8"))
+            self.assertTrue(brief_file.is_file())

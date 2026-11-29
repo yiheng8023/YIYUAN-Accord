@@ -165,6 +165,17 @@ def add_node(
                 "sha256": str(item["sha256"]),
             })
         fields["protectedTargets"] = normalized_protected
+    for text_field in ("expectedOutcome", "actualOutcome", "gapExplanation"):
+        if text_field in fields and fields[text_field] is not None:
+            val = fields[text_field]
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f"{text_field} must be a non-empty string")
+            fields[text_field] = val.strip()
+    if "expectationMet" in fields and fields["expectationMet"] is not None:
+        if not isinstance(fields["expectationMet"], bool):
+            raise ValueError("expectationMet must be a boolean")
+        if fields["expectationMet"] is False and not fields.get("gapExplanation"):
+            raise ValueError("expectationMet=False requires a non-empty gapExplanation")
     node.update(fields)
     graph["nodes"].append(node)
     return node
@@ -260,6 +271,19 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
             if not isinstance(blocks, list) or not all(isinstance(x, str) and x for x in blocks):
                 errors.append(f"{nid}: active unknown node must provide string list blocksTargets")
 
+        for text_field in ("expectedOutcome", "actualOutcome", "gapExplanation"):
+            if text_field in node and node[text_field] is not None:
+                val = node[text_field]
+                if not isinstance(val, str) or not val.strip():
+                    errors.append(f"{nid}: {text_field} must be a non-empty string")
+        if "expectationMet" in node and node["expectationMet"] is not None:
+            if not isinstance(node["expectationMet"], bool):
+                errors.append(f"{nid}: expectationMet must be a boolean")
+            elif node["expectationMet"] is False:
+                gap = node.get("gapExplanation")
+                if not isinstance(gap, str) or not gap.strip():
+                    errors.append(f"{nid}: expectationMet=False requires non-empty gapExplanation")
+
     for idx, edge in enumerate(edges):
         if not isinstance(edge, Mapping):
             errors.append(f"edge[{idx}] must be an object")
@@ -302,7 +326,19 @@ def _compact_node_view(node: Mapping[str, Any]) -> dict[str, Any]:
         "status": node["status"],
         "sourceRef": node["sourceRef"],
     }
-    for opt in ("summary", "targetPath", "sha256", "blocksTargets", "pauseMarkers", "pauseDomains", "protectedTargets"):
+    for opt in (
+        "summary",
+        "targetPath",
+        "sha256",
+        "blocksTargets",
+        "pauseMarkers",
+        "pauseDomains",
+        "protectedTargets",
+        "expectedOutcome",
+        "actualOutcome",
+        "gapExplanation",
+        "expectationMet",
+    ):
         if opt in node and node[opt] is not None:
             view[opt] = node[opt]
     return view
@@ -337,10 +373,22 @@ def export_handoff_envelope(
     unknown_locks: list[dict[str, Any]] = []
     capabilities: list[dict[str, Any]] = []
     isolated_nodes: list[dict[str, Any]] = []
+    prediction_gaps: list[dict[str, Any]] = []
 
     for node in active_nodes:
         kind = node["kind"]
         is_isolated = degrees.get(node["id"], 0) == 0 or bool(node.get("allowIsolated")) or node.get("status") == "exploratory"
+        if node.get("gapExplanation") or node.get("expectationMet") is False:
+            gap_entry: dict[str, Any] = {
+                "nodeId": node["id"],
+                "expectationMet": node.get("expectationMet"),
+                "gapExplanation": node.get("gapExplanation", ""),
+            }
+            if node.get("expectedOutcome"):
+                gap_entry["expectedOutcome"] = node["expectedOutcome"]
+            if node.get("actualOutcome"):
+                gap_entry["actualOutcome"] = node["actualOutcome"]
+            prediction_gaps.append(gap_entry)
         if kind == "intent_pause":
             for marker in node.get("pauseMarkers", ()):
                 if marker not in pause_markers:
@@ -403,6 +451,7 @@ def export_handoff_envelope(
         "unknownLocks": unknown_locks,
         "capabilities": capabilities,
         "isolatedExploratoryNodes": isolated_nodes,
+        "predictionGaps": prediction_gaps,
         "activeEdges": active_edges,
         "envelopeBytes": 0,
     }
@@ -666,6 +715,129 @@ def render_current_markdown(graph: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def evaluate_smart_zone_window(
+    estimated_tokens: int,
+    turn_count: int,
+    *,
+    soft_limit_tokens: int = 110000,
+    hard_limit_tokens: int = 140000,
+    max_turns: int = 25,
+) -> dict[str, Any]:
+    """评估当前会话是否仍处于模型注意力健康区间（Smart Zone），低于硬上限前主动建议切窗交接。"""
+    if estimated_tokens < 0 or turn_count < 0:
+        raise ValueError("estimated_tokens and turn_count must be non-negative")
+    if soft_limit_tokens <= 0 or hard_limit_tokens <= soft_limit_tokens or max_turns <= 0:
+        raise ValueError("Invalid Smart Zone threshold parameters")
+
+    utilization = round(float(estimated_tokens) / float(hard_limit_tokens), 4)
+    reasons: list[str] = []
+
+    if estimated_tokens >= hard_limit_tokens:
+        reasons.append(f"token_count_reached_hard_limit:{estimated_tokens}>={hard_limit_tokens}")
+    elif estimated_tokens >= soft_limit_tokens:
+        reasons.append(f"token_count_entered_caution_band:{estimated_tokens}>={soft_limit_tokens}")
+
+    if turn_count >= max_turns:
+        reasons.append(f"turn_count_reached_ceiling:{turn_count}>={max_turns}")
+    elif turn_count >= max(1, int(max_turns * 0.8)):
+        reasons.append(f"turn_count_near_ceiling:{turn_count}/{max_turns}")
+
+    if estimated_tokens >= hard_limit_tokens or turn_count >= max_turns:
+        status = "force_fresh_window_handoff"
+        action = "export_4kb_envelope_and_open_fresh_window"
+    elif estimated_tokens >= soft_limit_tokens or turn_count >= max(1, int(max_turns * 0.8)):
+        status = "recommend_slice_and_handoff"
+        action = "complete_current_slice_export_graph_then_reset_window"
+    else:
+        status = "healthy"
+        action = "continue_current_window"
+
+    return {
+        "estimatedTokens": estimated_tokens,
+        "turnCount": turn_count,
+        "softLimitTokens": soft_limit_tokens,
+        "hardLimitTokens": hard_limit_tokens,
+        "maxTurns": max_turns,
+        "utilizationRatio": utilization,
+        "status": status,
+        "reasons": reasons or ["within_smart_zone"],
+        "recommendedAction": action,
+    }
+
+
+def render_exception_brief(
+    graph: Mapping[str, Any],
+    reconcile_result: Mapping[str, Any] | None = None,
+) -> str:
+    """生成反 Workslop 异常差分简报：仅高亮预期误差、暂停/阻塞边界与写冲突，省略已闭合正常节点。"""
+    nodes = graph.get("nodes", [])
+    gaps: list[str] = []
+    pauses: list[str] = []
+    open_checks: list[str] = []
+    omitted_closed = 0
+
+    for node in nodes:
+        status = node.get("status")
+        if status in ("closed", "deprecated"):
+            omitted_closed += 1
+            continue
+        nid = str(node.get("id", "<unknown>"))
+        kind = str(node.get("kind", ""))
+
+        if node.get("gapExplanation") or node.get("expectationMet") is False:
+            exp_txt = node.get("expectedOutcome", "未写明")
+            act_txt = node.get("actualOutcome", "未写明")
+            gap_txt = node.get("gapExplanation", "缺失误差归因")
+            gaps.append(f"- `{nid}`: 预期「{exp_txt}」 -> 实际「{act_txt}」 | 归因：{gap_txt}")
+
+        if kind == "intent_pause":
+            markers = ", ".join(node.get("pauseMarkers", ()))
+            if markers:
+                pauses.append(f"- `{nid}` 暂停线：{markers}")
+        elif kind == "unknown":
+            blocks = ", ".join(node.get("blocksTargets", ())) or "无"
+            pauses.append(f"- `{nid}` 未知窄锁：{node.get('summary', nid)}（阻塞 `{blocks}`）")
+        elif status in ("active", "exploratory"):
+            open_checks.append(f"- `{nid}` (`{kind}` / `{status}`): {node.get('summary', node.get('targetPath', nid))}")
+
+    reconcile_alerts: list[str] = []
+    if isinstance(reconcile_result, Mapping):
+        for dec in reconcile_result.get("decisions", ()):
+            if not isinstance(dec, Mapping):
+                continue
+            decision_name = str(dec.get("decision", ""))
+            if decision_name == "skip_duplicate_write" or decision_name.startswith("blocked_"):
+                target_label = dec.get("targetPath") or dec.get("domain") or ""
+                reconcile_alerts.append(
+                    f"- 阻断/防重动作 `{dec.get('id', '')}` -> `{target_label}` (`{decision_name}`)"
+                )
+        for drift in reconcile_result.get("protectedTargetDrift", ()):
+            if isinstance(drift, Mapping):
+                reconcile_alerts.append(f"- 受保护目标偏离 `{drift.get('path', '')}`: {drift.get('reason', '')}")
+        for eff_st in reconcile_result.get("effectStatuses", ()):
+            if isinstance(eff_st, Mapping) and eff_st.get("state") in ("drifted_on_disk", "missing_on_disk", "escapes_workspace"):
+                reconcile_alerts.append(f"- 产物状态异常 `{eff_st.get('targetPath', '')}`: {eff_st.get('state', '')}")
+
+    lines = [
+        f"# 异常差分简报 — {graph.get('taskId', 'unknown')} ({graph.get('revision', '')})",
+        "",
+        f"- **聚焦原则**：仅报告偏离与阻断项；已省略 `{omitted_closed}` 个正常闭合/废弃节点。",
+        "",
+        "## 1. 预期与实际误差（双向归因）",
+    ]
+    lines.extend(gaps or ["- 暂无未决预期误差"])
+    lines.append("")
+    lines.append("## 2. 激活暂停线与窄锁阻塞")
+    lines.extend(pauses or ["- 暂无激活暂停或阻塞"])
+    lines.append("")
+    lines.append("## 3. 目标对账拒绝与漂移告警")
+    lines.extend(reconcile_alerts or ["- 暂无对账拒绝或漂移"])
+    lines.append("")
+    lines.append("## 4. 待闭环验证项")
+    lines.extend(open_checks or ["- 暂无待闭环项"])
+    return "\n".join(lines) + "\n"
+
+
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -698,11 +870,28 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p_cur.add_argument("--graph", required=True, type=Path)
     p_cur.add_argument("--output", type=Path)
 
+    p_sz = sub.add_parser("smart-zone", help="评估当前会话上下文与轮次是否接近 Smart Zone 切窗阈值")
+    p_sz.add_argument("--tokens", required=True, type=int)
+    p_sz.add_argument("--turns", required=True, type=int)
+    p_sz.add_argument("--soft-limit", type=int, default=110000)
+    p_sz.add_argument("--hard-limit", type=int, default=140000)
+    p_sz.add_argument("--max-turns", type=int, default=25)
+
+    p_brf = sub.add_parser("render-brief", help="生成仅聚焦偏离与阻断项的反 Workslop 异常差分简报")
+    p_brf.add_argument("--graph", required=True, type=Path)
+    p_brf.add_argument("--reconcile", type=Path)
+    p_brf.add_argument("--output", type=Path)
+
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI 入口：提供工作图校验、交接信封导出、目标对账、节点代谢与视图投影。"""
+    """CLI 入口：提供工作图校验、交接信封导出、目标对账、节点代谢、Smart Zone 评估与简报投影。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
     args = _parse_args(argv)
     try:
         if args.command == "validate":
@@ -746,6 +935,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.output:
                 _write_text(args.output, md)
             sys.stdout.write(md)
+            return 0
+
+        if args.command == "smart-zone":
+            res = evaluate_smart_zone_window(
+                args.tokens,
+                args.turns,
+                soft_limit_tokens=args.soft_limit,
+                hard_limit_tokens=args.hard_limit,
+                max_turns=args.max_turns,
+            )
+            out = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
+            sys.stdout.write(out)
+            return 0
+
+        if args.command == "render-brief":
+            graph = json.loads(args.graph.read_text(encoding="utf-8"))
+            rec = json.loads(args.reconcile.read_text(encoding="utf-8")) if args.reconcile else None
+            brief = render_exception_brief(graph, reconcile_result=rec)
+            if args.output:
+                _write_text(args.output, brief)
+            sys.stdout.write(brief)
             return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
