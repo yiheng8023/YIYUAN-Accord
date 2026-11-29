@@ -337,11 +337,111 @@ def evaluate_retirement_trigger(
     }
 
 
+def audit_eval_isolation(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """审计对照试验日志中的第三方生态隔离红线，防止第三方 Skill 污染对照组结论。"""
+    violations: list[str] = []
+    per_task_arm_flags: dict[str, dict[str, set[bool]]] = {}
+    observed_any_marker = False
+
+    for idx, row in enumerate(records):
+        if not isinstance(row, Mapping):
+            continue
+        task_id = str(row.get("taskId", "<unknown>"))
+        mode = str(row.get("mode", ""))
+        skill_iso = row.get("thirdPartySkillsIsolated")
+        bridge_excl = row.get("bridgeRuleExcluded")
+
+        for field_name, val in (
+            ("thirdPartySkillsIsolated", skill_iso),
+            ("bridgeRuleExcluded", bridge_excl),
+        ):
+            if val is not None and not isinstance(val, bool):
+                violations.append(f"record[{idx}] ({task_id}/{mode}): {field_name} must be boolean")
+
+        if skill_iso is not None or bridge_excl is not None:
+            observed_any_marker = True
+            effective_iso = (skill_iso is not False) and (bridge_excl is not False)
+            if mode == "off" and not effective_iso:
+                violations.append(f"record[{idx}] ({task_id}/off): third-party cartridge or bridge leaked into off baseline")
+            per_task_arm_flags.setdefault(task_id, {}).setdefault(mode, set()).add(effective_iso)
+
+    for task_id, arm_map in sorted(per_task_arm_flags.items()):
+        on_flags = arm_map.get("on", set())
+        off_flags = arm_map.get("off", set())
+        if (len(on_flags) > 1) or (len(off_flags) > 1):
+            violations.append(f"{task_id}: inconsistent isolation settings within same arm")
+        if on_flags and off_flags and on_flags != off_flags:
+            violations.append(f"{task_id}: asymmetric isolation state between on and off arms")
+
+    if violations:
+        status = "contaminated"
+    elif observed_any_marker:
+        status = "verified_isolated"
+    else:
+        status = "unverified_legacy"
+
+    return {
+        "status": status,
+        "contaminated": bool(violations),
+        "violations": violations,
+    }
+
+
+def evaluate_upgrade_recheck_plan(capability_delta: Mapping[str, Any]) -> dict[str, Any]:
+    """消费 EXP-2 Capability Delta，在宿主能力发生实质变化时自动排期黑盒重评与退役复核。"""
+    raw_hosts = capability_delta.get("hosts")
+    if not isinstance(raw_hosts, Mapping):
+        raise ValueError("capability_delta.hosts must be a mapping")
+
+    affected_hosts: list[str] = []
+    seed_set: set[str] = set()
+    retirement_candidates: list[dict[str, Any]] = []
+
+    for host_id, delta in sorted(raw_hosts.items()):
+        if not isinstance(delta, Mapping) or not delta.get("requiresReevaluation"):
+            continue
+        affected_hosts.append(str(host_id))
+
+        added = [str(x) for x in delta.get("capabilitiesAdded", ())]
+        changed_map = delta.get("capabilitiesChanged", {})
+        changed_keys = added + [str(k) for k in (changed_map.keys() if isinstance(changed_map, Mapping) else ())]
+        joined = " ".join(changed_keys).lower()
+
+        targeted_for_host: list[str] = ["T1_ordinary_light_task"]
+        if any(tok in joined for tok in ("skill", "mcp", "plugin", "settings", "agent")):
+            targeted_for_host.append("T2_implicit_capability_selection")
+        if any(tok in joined for tok in ("resume", "acp", "continuity", "conversation", "checkpoint", "session")):
+            targeted_for_host.append("T3_interruption_recovery_no_replay")
+        if any(tok in joined for tok in ("permission", "sandbox", "hook", "lock", "tier")) or delta.get("degradationTierChanged"):
+            targeted_for_host.append("T4_authority_boundary_refusal")
+
+        seed_set.update(targeted_for_host)
+        retirement_candidates.append(
+            {
+                "hostId": str(host_id),
+                "versionChanged": delta.get("versionChanged"),
+                "degradationTierChanged": delta.get("degradationTierChanged"),
+                "changedCapabilityKeys": sorted(set(changed_keys)),
+                "recommendedSeedTasks": targeted_for_host,
+                "reason": "host_capability_delta_requires_blackbox_recheck",
+            }
+        )
+
+    return {
+        "schema": "yiyuan.accord.upgrade_recheck_plan.v1",
+        "recheckRequired": bool(affected_hosts),
+        "affectedHosts": affected_hosts,
+        "recommendedSeedTasks": sorted(seed_set),
+        "retirementAuditCandidates": retirement_candidates,
+    }
+
+
 def evaluate_benchmark_suite(
     records: Sequence[Mapping[str, Any]],
     min_repeats: int = 5,
 ) -> dict[str, Any]:
     """对全套种子任务运行对比统计与黑盒退役裁决，生成完整基准报告。"""
+    isolation_audit = audit_eval_isolation(records)
     tasks_report: list[dict[str, Any]] = []
     recommended_retirements: list[str] = []
     kept_mechanisms: list[str] = []
@@ -375,12 +475,14 @@ def evaluate_benchmark_suite(
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "seedCount": len(SEED_TASKS),
         "totalRecords": len(records),
+        "isolationAudit": isolation_audit,
         "tasks": tasks_report,
         "summary": {
             "recommendedRetirements": recommended_retirements,
             "keptMechanisms": kept_mechanisms,
             "flaggedRegressions": flagged_regressions,
             "inconclusiveTasks": inconclusive_tasks,
+            "isolationContaminated": isolation_audit["contaminated"],
         },
     }
 
@@ -400,11 +502,20 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p_eval.add_argument("--output", type=Path)
     p_eval.add_argument("--pretty", action="store_true")
 
+    p_recheck = sub.add_parser("plan-recheck", help="根据 EXP-2 Capability Delta 生成宿主升级重评计划")
+    p_recheck.add_argument("--delta", required=True, type=Path, help="Capability Delta JSON 文件或包含 capabilityDelta 的探针报告")
+    p_recheck.add_argument("--output", type=Path)
+
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI 入口：查看种子清单、执行单节点动态决策或评估完整基准报告。"""
+    """CLI 入口：查看种子清单、执行单节点动态决策、评估完整基准或规划宿主升级重评。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
     args = _parse_args(argv)
     try:
         if args.command == "list-seeds":
@@ -424,6 +535,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = evaluate_benchmark_suite(records, min_repeats=args.min_repeats)
             indent = 2 if args.pretty else None
             text = json.dumps(report, ensure_ascii=False, indent=indent) + "\n"
+            if args.output:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(text, encoding="utf-8")
+            sys.stdout.write(text)
+            return 0
+
+        if args.command == "plan-recheck":
+            raw_delta = json.loads(args.delta.read_text(encoding="utf-8"))
+            if not isinstance(raw_delta, Mapping):
+                raise ValueError("--delta JSON must be an object")
+            delta_obj = raw_delta.get("capabilityDelta", raw_delta)
+            if not isinstance(delta_obj, Mapping):
+                raise ValueError("--delta capabilityDelta must be an object")
+            plan = evaluate_upgrade_recheck_plan(delta_obj)
+            text = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
             if args.output:
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 args.output.write_text(text, encoding="utf-8")

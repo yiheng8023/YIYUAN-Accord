@@ -390,10 +390,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5446000,
+      "maxProductCodeAndTestBytes": 5452000,
       "maxTrackedFiles": 247,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured 5,172,850 bytes across 247 tracked files after adding the EXP-1 Accord-Bench seed evaluator, nonlinear VOI damper, and retirement trigger prototype in scripts/accord_bench_seed.py and tests/product/test_accord_bench_seed.py. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Measured 5,177,815 bytes across 247 tracked files after hardening EXP-1 Windows cp1252 CLI output and adding third-party isolation auditing plus upgrade-triggered recheck planning. Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {

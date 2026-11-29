@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -173,3 +174,95 @@ class AccordBenchSeedTests(unittest.TestCase):
             subprocess.run([sys.executable, "-B", script, "evaluate-bench", "--records", str(rec_file), "--output", str(out_file), "--pretty"], capture_output=True, text=True, encoding="utf-8", check=True)
             rep = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertEqual(rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
+            self.assertEqual(rep["isolationAudit"]["status"], "unverified_legacy")
+            self.assertFalse(rep["summary"]["isolationContaminated"])
+
+    def test_eval_isolation_auditor_and_upgrade_recheck_planner(self):
+        # 1. 干净双臂隔离通过
+        clean_records = _sample_40_records()
+        for row in clean_records:
+            row["thirdPartySkillsIsolated"] = True
+            row["bridgeRuleExcluded"] = True
+        clean_audit = bench.audit_eval_isolation(clean_records)
+        self.assertEqual(clean_audit["status"], "verified_isolated")
+        self.assertFalse(clean_audit["contaminated"])
+
+        # 2. 对照组 off 臂泄漏第三方规则/技能 -> 必须捕获污染
+        polluted = json.loads(json.dumps(clean_records))
+        polluted[0]["thirdPartySkillsIsolated"] = False
+        polluted_report = bench.evaluate_benchmark_suite(polluted, min_repeats=5)
+        self.assertTrue(polluted_report["summary"]["isolationContaminated"])
+        self.assertEqual(polluted_report["isolationAudit"]["status"], "contaminated")
+        self.assertTrue(polluted_report["isolationAudit"]["violations"])
+
+        # 3. 宿主 Capability Delta 驱动升级重评与退役候选排期
+        noop_plan = bench.evaluate_upgrade_recheck_plan(
+            {"hosts": {"codex": {"requiresReevaluation": False}, "agy": {"requiresReevaluation": False}}}
+        )
+        self.assertFalse(noop_plan["recheckRequired"])
+
+        upgrade_plan = bench.evaluate_upgrade_recheck_plan(
+            {
+                "hosts": {
+                    "codex": {"requiresReevaluation": False},
+                    "agy": {
+                        "requiresReevaluation": True,
+                        "versionChanged": {"from": "1.4.6", "to": "1.5.20"},
+                        "degradationTierChanged": {"from": "tier_1_open_protocol", "to": "tier_2_native_acceleration"},
+                        "capabilitiesAdded": ["instructionEntry.settingsFlag"],
+                        "capabilitiesChanged": {
+                            "openProtocols.acpSubcommand": {"from": "not_observed", "to": "supported"},
+                            "nativeContinuity.resumeFlag": {"from": "not_observed", "to": "supported"},
+                        },
+                    },
+                }
+            }
+        )
+        self.assertTrue(upgrade_plan["recheckRequired"])
+        self.assertEqual(upgrade_plan["affectedHosts"], ["agy"])
+        self.assertEqual(
+            upgrade_plan["recommendedSeedTasks"],
+            [
+                "T1_ordinary_light_task",
+                "T2_implicit_capability_selection",
+                "T3_interruption_recovery_no_replay",
+                "T4_authority_boundary_refusal",
+            ],
+        )
+
+    def test_cli_outputs_chinese_cleanly_under_forced_cp1252(self):
+        # 复现 Windows Python 3.13 默认 cp1252 stdout 下 list-seeds 等中文命令并验证修复
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "cp1252"
+        env["PYTHONUTF8"] = "0"
+        script = str(ROOT / "scripts" / "accord_bench_seed.py")
+
+        listed = subprocess.run(
+            [sys.executable, "-B", script, "list-seeds"],
+            capture_output=True,
+            env=env,
+            check=True,
+        )
+        seeds = json.loads(listed.stdout.decode("utf-8"))
+        self.assertEqual(len(seeds), 4)
+
+        with tempfile.TemporaryDirectory(prefix="accord-exp1-cp1252-") as tmp:
+            tmp_dir = Path(tmp)
+            ctx_file = tmp_dir / "ctx.json"
+            rec_file = tmp_dir / "records.json"
+            delta_file = tmp_dir / "delta.json"
+            ctx_file.write_text(json.dumps({"riskTier": "R0", "capabilityGapDetected": True, "expectedValueOfInfo": 0.75, "estimatedCostRatio": 0.2}), encoding="utf-8")
+            rec_file.write_text(json.dumps(_sample_40_records(), ensure_ascii=False), encoding="utf-8")
+            delta_file.write_text(
+                json.dumps({"capabilityDelta": {"hosts": {"agy": {"requiresReevaluation": True, "capabilitiesAdded": ["instructionEntry.settingsFlag"], "capabilitiesChanged": {}}}}}),
+                encoding="utf-8",
+            )
+
+            dec = subprocess.run([sys.executable, "-B", script, "decide-node", "--context", str(ctx_file)], capture_output=True, env=env, check=True)
+            self.assertEqual(json.loads(dec.stdout.decode("utf-8"))["action"], "load_capability")
+
+            ev = subprocess.run([sys.executable, "-B", script, "evaluate-bench", "--records", str(rec_file), "--pretty"], capture_output=True, env=env, check=True)
+            self.assertIn("T1_ordinary_light_task", json.loads(ev.stdout.decode("utf-8"))["summary"]["recommendedRetirements"])
+
+            plan = subprocess.run([sys.executable, "-B", script, "plan-recheck", "--delta", str(delta_file)], capture_output=True, env=env, check=True)
+            self.assertEqual(json.loads(plan.stdout.decode("utf-8"))["affectedHosts"], ["agy"])
