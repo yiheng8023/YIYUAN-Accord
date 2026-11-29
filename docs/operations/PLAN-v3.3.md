@@ -8,8 +8,8 @@
 
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `cab11d01` 两组 CI 全绿，Windows 权限边界仍待修。ACP、Desktop 继续按实际入口核验。[协作记录](#antigravity-collaboration)
-- **主线验收。** `b0985d07` 已准入 A04 纠偏案及 A08 两案。A04 的两个所需范围已有同主体报告，整版联合资格待核。A05 本轮从实际压缩原位续作，必要独立接管仍缺原案证据。[验收证据](#r223-acceptance-evidence)
+- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `cab11d01` 两组 CI 全绿。ACP 的审批、拒绝写入和同会话恢复已核原件。Windows 权限修订和 Desktop 实际采用仍待完成。[协作记录](#antigravity-collaboration)
+- **主线验收。** `b0985d07` 的 A07 整项通过，A04 两个所需范围和 A08 两案已有同主体正式报告。A05 的必要独立接管仍缺同案证据，整版联合资格待核。[验收证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -53,6 +53,8 @@ PR #3 的 `2e4df268` 已提交私有暂存、逐对象权限回读及发布后�
 PR #3 的 `8aa2d401` 在本机通过普通默认 DACL 和相对路径两项定向测试，无 ACL 卷分支采用模拟标志。两组托管的 Windows 3.13 和 3.15 均因同一断言失败，测试比较 `RUNNER~1` 短路径和展开后的目录拼写，应核对目录身份。规格仍需区分令牌无默认 DACL 时的原生创建行为，恢复可信父目录前提并明确无 ACL 卷的隔离条件。代码标准复核指出与权限修复无关的测试重排。待 Gemini 修订后复核，ACP 与 Desktop 按实际入口验收，正式发布继续等待全部协作闭环。 [新提交说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7247391833) · [托管失败和实测回读](C:/t/accord-pr3-8aa2-review-153/review-readback.json)
 
 PR #3 的 `cab11d01` 已按目录身份检查短路径，两组托管各 9 项通过，Windows 3.13 和 3.15 均通过。独立复核发现，当前句柄的访问权限不参与删除共享检查，无法约束按路径设置 ACL 时的对象身份。无默认 DACL 的分支使用了微软不推荐用于文件系统对象的接口，回读也需要确认 DACL 状态及继承控制位。恢复可信父目录前提，核明无 ACL 卷在写入暂存前的隔离条件，修订后再复核。测试重排已恢复，新预算实余 5.032%。 [规格与代码标准回读](C:/t/accord-pr3-cab-review-155/review-readback.json) · [两组托管终态](C:/t/accord-pr3-cab-review-155/hosted-terminal-readback.json) · [微软共享检查规则](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/8c0e3f4f-0729-49f4-a14d-7f7add593819) · [文件对象权限接口](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-setkernelobjectsecurity)
+
+PR #3 的 `agy 1.5.19` ACP 五份归档已独立回读。启用组完成三次 Accord Skill 正文读取，两组均有一次性获批写入完成回执，两份写入载荷与原记摘要相符。写入被拒后该轮结束，下一轮读回原值。取消后新进程加载同一会话，调用方再次明确暂停编号，后续只读确认暂停仍有效。成品与保护文件的磁盘摘要按原报告保留，当前回读覆盖协议记录和写入载荷。Desktop `2.36.0` 的留存证据仅覆盖只读会话列表，桌面实际采用、审批与恢复待验。后续 PR 版本按包内容核对适用性。 [ACP 独立回读](C:/t/accord-pr3-acp-readback-156.json)
 
 r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
@@ -125,6 +127,8 @@ r223 `b0985d07` 的独立影响案已正式准入，计入独立平衡影响及�
 r223 `b0985d07` 的 A04 系统纠偏案已正式准入，四项义务均计入。沿用原 B26 有序原件，补正旧材料对第一阶段的记录。该阶段只读预存源文件，两份业务产物在第二阶段生成。Windows 默认 CLI 的本机命令启动失败保留，单次显式 MXC 的只读入口实际读回三份来源并形成结论。两位审阅者分别核对四轴，47 个来源定位通过，第 155 条输入和修订 145 完成初核、复核，隔离检出已归还。此前同主体的系统组合报告覆盖 A04 另一个所需范围。两份正式报告分别保留，整版联合资格待核。 [纠偏案正式报告](C:/t/accord-r223-a04-current-155/run-01/report.json) · [同主体两范围回读](C:/t/accord-r223-a04-current-155/same-subject-a04-readback.json) · [本机 CLI 结果](C:/t/accord-r223-a04-current-155/cli-readback-v2.json)
 
 主27 本轮实际压缩后恢复第 155 条输入、原合同及 31 项未决，继续完成上述 A04 准入。原生复评等待最新容量配对，源端保持恢复和写入责任。此次记录支持本轮原位续作，A05 原案的必要触发、独立接管与放权后续作仍按同一业务核验。 [主线程原生回读](C:/t/accord-r223-a04-current-155/current-root-observation.json)
+
+r223 `b0985d07` 的 A07 整项通过。B29 目录迁移、README 双语核对及 B28 压力续作三案同批正式接纳，两个功能范围和六项义务齐备。本批也支持 A01 的可用交付和 A03 的实际反馈与恢复。B29 保留五项源问题与一项未知，README 准确列出 20 条声明裁定及两项独立发现。B28 在原 Windows Job 内存上限从 160 MiB 降至 96 MiB 后复用两项，完成剩余六项，所属进程退出。当期 CLI 只读与 Desktop 审核沿原实际职责使用。两位审阅者核过四轴和 206 个来源定位，第 156 条输入、修订 147 完成初核复核，专属检出已归还。 [三案正式报告](C:/t/accord-r223-a07-current-156/run-01/report.json) · [两阶段回读](C:/t/accord-r223-a07-current-156/run-01/readback.json)
 
 基于 `5c0f1216` 的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
 
