@@ -159,6 +159,7 @@ Accord 站在独立于模型厂商的中立协作层，重心不在于微调模�
 | **未来计划 B：跨平台宿主升级金丝雀门禁** | 上线覆盖 Windows / Linux / macOS 的宿主新版本隔离开箱金丝雀测试 | 仓库 CI 引入 macOS 实机验证通道 **或** 出现首例跨平台宿主能力差分回归事件 |
 | **未来计划 C：治理工具与产品核物理拆仓** | 拆分 `yiyuan_accord/`、`docs/operations/` 历史流水账与大容量 `evals/`，产品交付核收敛至 `< 100 KB` | `EXP-3` 活体工作图在日常多宿主交接稳定运行且不再依赖手工多文档对齐 |
 | **未来计划 D：可调协作档位与高级抗投毒记忆审计** | 实现 Offload / Augment 双档位认知摩擦控制、审批频次预算与跨子代理权限衰减传递 | Tier 0/1/2 多宿主适配稳定且核心开发流完成去重负闭环 |
+| **未来计划 E：跨宿主轻量硬齿轮（循环熔断器 & 任务自有资源租约清扫器）** | 补齐两枚纯标准库 `< 150` 行宿主无关组件：（1）确定性同签名失败循环熔断器（取代无差别同步 `PreToolUse` MCP 往返）；（2）任务自有临时目录/worktree/PID 租约表与收尾回读清扫器（零误删用户原件） | `3.3.20` 正式发版 **且** `EXP-1` / `EXP-3` 合入主干基线 |
 
 ---
 
@@ -198,3 +199,39 @@ Accord 站在独立于模型厂商的中立协作层，重心不在于微调模�
 | **第 1 层：机器协议与数据核心** | JSON Schema 键名、状态枚举、稳定 `reasonCode`、工作图节点类型与 CLI 参数 | **100% 语言无关（纯 ASCII 英文稳定标识符）**：彻底免疫各国终端编码页差异，并确保“上午英文宿主建图 → 下午中文/日文宿主接力对账”零语义损失。<br>*后续合流清理项*：当前 `EXP-1`–`EXP-4` 实验脚本中面向人类的中文默认描述文本，在进入正式核心包时应提取为稳定 `reasonCode` + 简洁英文默认消息，由第 2 层动态本地化。 |
 | **第 2 层：动态人机交互层** | 常驻核心规则、按需技能提示、面向人类的异常简报与追问输出 | **精简英文常驻基线 + 一条语言镜像指令（Language Mirroring）**：机器常驻核心采用紧凑英文基线以降低分词器 token 税并提升指令遵循稳定性；同时要求宿主与模型按用户当前对话语种或系统 locale 动态转译向人类呈现的解释与 `render_exception_brief`，配合一份极简 `GLOSSARY.md`（锁定 `YIYUAN Accord`、`R0/R1/R2`、`Tier 0/1/2`、`MCP`/`ACP` 等不翻译锚点词），实现零翻译维护成本覆盖全球主流语种。 |
 | **第 3 层：静态公开门面与权威契约** | `README.md`、`SECURITY.md`、`CONTRIBUTING.md`、`LICENSE` 及跨仓元指导 | **英文全球唯一权威 + 核心中文镜像**：安装前与安全/授权相关的静态入口以英文为唯一权威契约，并维护高保真 `README.zh-CN.md` 与 `YIYUAN-CALIBRATION` 中英双语元指导；其他语种由用户借助本地 AI 宿主实时阅读或以带非权威免责声明的社区贡献承载。 |
+
+---
+
+## 十一、主线 13 项能力实测盘点、开发提效减负清单与动态能力组合回路
+
+为直接协助主线维护者（Codex）识别当前性能瓶颈并明确做减法与工程化方向，对 `950da0fb` 主线全部 13 项声明职责、运行时模块、`hooks.json`、Skill 源文件及审验体系进行了实测源码盘点。
+
+### 11.1 主线 `950da0fb` 13 项核心能力现状盘点
+实测显示，`yiyuan_accord/` 验证器达 `989 KB`（12 文件，单 `control.py` `316 KB`），`product/development.json` 达 `511 KB`；`plugins/yiyuan-accord-codex/` 达 `1,062 KB`（11 个 `.cjs` 运行时 `878 KB`），而 `yiyuan-accord-claude-code` 仅 `2.1 KB`、`yiyuan-accord-pi` 仅 `0.5 KB`；`capabilityMap.accord` 全部 13 项职责当前均为 `unverified`，`systemOptimization.retiredDuties` 为空。
+
+| 能力域（对应 13 项 `dutyId`） | 当前真实形态（源码实测） | 核心瓶颈与摩擦 | 收口 / 减法 / 补硬方向 |
+| :--- | :--- | :--- | :--- |
+| **1. 上下文、检查点与交接**<br>(`context-and-task-continuity`, `recovery-and-rollback`) | `codex-context.cjs` (`185 KB`)、`task-checkpoint.cjs` (`160 KB`)、`carrier-handoff.cjs` (`127 KB`)、`native-task-execution.cjs` (`94 KB`) 等 8 模块 + `native-handoff.md` (`79 KB`) | 体积最重且强绑 Codex 私有格式，跨宿主复用度接近于零 | 收敛至 `EXP-3` `< 4 KB` 便携 4 节点工作图 + SHA-256 对账；发行后按 `EXP-1` 逐件淘汰冗余 `.cjs` |
+| **2. 防死循环与工具失败纠偏**<br>(`execution-configuration-and-code`, `correction-and-evolution`) | `hooks.json` 对每次 `Bash` / `mcp__*` 同步触发 `PreToolUse` / `PostToolUse` 调用 `inspect_tool_failure`（`native-state-mcp.cjs` `69 KB`）；防死循环与换前提策略 90% 依赖 `verify-and-close-outcome.md` 软文本 | 无差别同步拦截拖慢正常命令执行；真正陷入同错空转时缺硬熔断 | 取消无差别高频 `PreToolUse` MCP 往返；按未来计划 E 补 `< 150` 行同签名失败循环熔断器 |
+| **3. 经验复用与前提失效联动**<br>(`research-learning-and-reuse`, `premise-and-consistency`) | 全部依托 Skill 软指导（复核来源/条件/反例、一次纠正不写永久规则、失效退场）；11 个 `.cjs` 中零独立经验检索/淘汰代码 | 规则散落长正文易被稀释，复用完全依赖模型自觉 | 串接 `EXP-3` 预期误差节点 + `EXP-2` `Capability Delta` + `EXP-1` 退役裁决；确定性经验一律沉淀进测试与探针而非记忆 |
+| **4. 清理临时产物与资源释放**<br>(`resources-and-cleanup`) | 仅外部 SDK 夹具壳包含 Windows Job 约束；日常会话全靠 Skill 软提醒区分资产归属与清理尾活 | 中途中断或切窗时，临时 worktree、`__pycache__`、临时目录与子进程易残留 | 按未来计划 E 补 `< 150` 行“任务自有资源租约表”，仅清理自建租约资源并回读校验，100% 保护原件 |
+| **5. 能力发现、路由与升级退役**<br>(`environment-and-self-exposure`, `relations-routing-and-form`, `package-lifecycle`, `native-replacement-and-retirement`) | 仅有 `codex-capabilities.cjs` (`49 KB`) 及超长 `coordinate-capabilities.md` (`10.3 KB`) / `manage-plugin-lifecycle.md` (`6.7 KB`) | 缺乏跨宿主统一探针与量化退役触发机制 | 直接收口于 PR #6（`EXP-2`）+ PR #10（`EXP-4`）+ PR #8（`EXP-1`），4 项职责合并为一条自动化流水线 |
+| **6. 目标、权限与归档主权**<br>(`goal-authority-correction`) | 关键保护约束混合在 `accord-hook.cjs` 驱动的 `4,000` 字符注入文本内 | 红线与低危琐碎提示混排，稀释对 `R2` 不可逆动作的注意力 | 提纯将 `R2` 红线（归档、推 `main`、全局设置与权限放行）锁入 `< 1,000` tokens 常驻核与窄锁校验 |
+
+### 11.2 主线研发提效减负四项动作
+1. **立即降噪与快慢双轨门禁**：先行合入 PR #9 砍半重复 CI 触发；后续将日常开发门禁拆分为“快速本地契约验证（静态合同 + 改动模块单测）”与“合流/发版前全量跨平台矩阵”。
+2. **解耦静态申报账本与字节红线**：将 `product/development.json` 的手工 `changedPaths` 转为目录白名单扫描，把整库总字节硬阻断降级为趋势监控，重点严控真正影响模型效果的 `< 1,000` tokens 常驻税与 `< 4 KB` 交接信封上限。
+3. **五合一 Skill 精简重组**：将现行 5 份合计 `34.5 KB`（含参考文件超 `120 KB`）且跨文件高度复读的 Skill 源文件，合并收敛为 **`1` 份 `< 1,000` tokens 精简英文常驻核 + `3` 个正交按需卡带**（`发现与路由` / `连续性与交接` / `验真纠偏与资源收尾`）。
+4. **轻量通用硬齿轮替换重胶水**：优先投入未来计划 E 的两枚 `< 150` 行纯标准库硬组件（循环熔断器 + 资源租约清扫器），换取撤除高税同步 `PreToolUse` Hook 与重型私有 `.cjs` 的工程底气。
+
+### 11.3 动态能力组合原则与四条核心组合回路
+Accord 不是固定顺序的传统 SOP，也不是散装脚本集合，而是**由正交薄原子通过统一极简 JSON 契约（工作图 / `Capability Delta` / 预期误差节点 / 资源租约）按情境动态编织的协同网络**：
+
+1. **死循环硬刹车 × 动态重路由 × 误差经验沉淀**：循环熔断器拦截连续同签名失败 → 触发 `EXP-1` VOI 阻尼止损 → 调用 `EXP-2` / `EXP-4` 探测宿主替代能力或外部澄清卡带换路 → 完成后将 `expectedOutcome` / `actualOutcome` / `gapExplanation` 写入 `EXP-3` 工作图。
+2. **Smart Zone 切窗 × 资源租约清扫 × `< 4 KB` 跨宿主交接**：`evaluate_smart_zone_window` 识别逼近注意力阈值 → 资源租约表按登记清理本段临时文件与孤儿进程 → 导出干净的 `< 4 KB` 因果信封移交新窗口或异构宿主。
+3. **宿主升级差分 × 黑盒重评 × 顺势自动退役**：`EXP-2` `Capability Delta` 侦测宿主原生能力跃迁 → `EXP-1` `plan-recheck` 重跑对照基线 → 净增益归零的切片顺势退役并升级降级阶梯（`Tier 1 → Tier 2`）。
+4. **上游澄清卡带 × `R2` 窄锁 × 独立干净验收与异常差分简报**：高模糊/高风险起点唤醒 `EXP-4` 澄清卡带收敛边界并锚入 `EXP-3` 保护哈希 → 执行期保留人类稀缺审批预算 → 独立干净上下文验收后仅通过 `render_exception_brief` 呈报偏离与阻断项。
+
+**两条防教条组合底线**：
+- **最优组合包含“空集”**：普通低风险任务零干预直出，绝不为了触发流水线而强加流程摩擦；
+- **数据契约热插拔**：各原子间不硬耦合实现，未来任意一环若被宿主原生或外部标准接管，即插即换、无损退出。
