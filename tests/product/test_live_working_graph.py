@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import live_working_graph as lwg
 
@@ -436,3 +437,132 @@ class LiveWorkingGraphTests(unittest.TestCase):
             )
             self.assertIn("异常差分简报", br.stdout.decode("utf-8"))
             self.assertTrue(brief_file.is_file())
+
+    def test_protected_escape_no_crash_and_effect_drift_blocks_same_target_only(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-drift-") as tmp:
+            ws = Path(tmp)
+            graph, _step1_sha, protected_sha = self._build_sample_workspace_and_graph(ws)
+            envelope = lwg.export_handoff_envelope(graph, target_host="antigravity")
+
+            # 通过构造 resolve 后越界的路径模拟 escapes_workspace（L494 分支）：不再因未初始化变量抛 UnboundLocalError
+            outside = ws.parent / "outside-secret.json"
+            outside.write_text('{"secret": 1}\n', encoding="utf-8")
+            bad_env = json.loads(json.dumps(envelope))
+            bad_env["protectedTargets"] = [{"path": "../outside-secret.json", "sha256": protected_sha}]
+            with self.assertRaises(ValueError):
+                lwg.reconcile_handoff_on_target(bad_env, ws, [])
+
+            orig_resolve = Path.resolve
+            with mock.patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda self_path, *args, **kwargs: (
+                    outside if self_path.name == "protected-config.json" else orig_resolve(self_path, *args, **kwargs)
+                ),
+            ):
+                esc_res = lwg.reconcile_handoff_on_target(
+                    envelope,
+                    ws,
+                    [{"id": "w1", "kind": "write", "targetPath": "step2.md"}],
+                )
+            self.assertEqual(esc_res["protectedTargetDrift"][0]["reason"], "escapes_workspace")
+            self.assertEqual(esc_res["decisions"][0]["decision"], "blocked_protected_target_drift")
+
+            # 2. step1-deliverable.md 发生磁盘漂移后，阻断同目标并发写，同时放行无关目标
+            (ws / "step1-deliverable.md").write_text("# Drifted on disk\n", encoding="utf-8")
+            drifted_res = lwg.reconcile_handoff_on_target(
+                envelope,
+                ws,
+                [
+                    {"id": "same-target", "kind": "write", "targetPath": "step1-deliverable.md"},
+                    {"id": "other-target", "kind": "write", "targetPath": "unrelated-file.md"},
+                ],
+            )
+            by_id = {d["id"]: d for d in drifted_res["decisions"]}
+            self.assertEqual(by_id["same-target"]["decision"], "blocked_unreconciled_effect_drift")
+            self.assertEqual(by_id["same-target"]["driftState"], "drifted_on_disk")
+            self.assertEqual(by_id["other-target"]["decision"], "allow_independent_action")
+
+            # 3. step1-deliverable.md 缺失时同样阻断同目标写，放行无关目标
+            (ws / "step1-deliverable.md").unlink()
+            missing_res = lwg.reconcile_handoff_on_target(
+                envelope,
+                ws,
+                [
+                    {"id": "same-target", "kind": "write", "targetPath": "step1-deliverable.md"},
+                    {"id": "other-target", "kind": "write", "targetPath": "unrelated-file.md"},
+                ],
+            )
+            miss_by_id = {d["id"]: d for d in missing_res["decisions"]}
+            self.assertEqual(miss_by_id["same-target"]["decision"], "blocked_unreconciled_effect_drift")
+            self.assertEqual(miss_by_id["same-target"]["driftState"], "missing_on_disk")
+            self.assertEqual(miss_by_id["other-target"]["decision"], "allow_independent_action")
+
+    def test_cli_export_handoff_disk_bytes_match_envelope_bytes_and_closed_effect_dedup(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-closed-") as tmp:
+            tmp_dir = Path(tmp)
+            ws = tmp_dir / "ws"
+            ws.mkdir()
+            graph, _s, _p = self._build_sample_workspace_and_graph(ws)
+
+            # 1. 构造 3950~4070 B 临界信封，验证 CLI export-handoff 落盘字节 == envelopeBytes < 4096（即便 indent=2 版已 > 4096）
+            lwg.add_node(
+                graph,
+                node_id="near-limit-note",
+                kind="capability",
+                status="exploratory",
+                source_ref="docs/architecture.md",
+                summary="N",
+                allowIsolated=True,
+                carryAcrossHandoff=True,
+            )
+            base_len = lwg.export_handoff_envelope(graph, target_host="antigravity")["envelopeBytes"]
+            # exploratory capability 节点同时出现在 capabilities 与 isolatedExploratoryNodes，两处各计一次 summary
+            pad_len = max(1, (4010 - base_len) // 2)
+            for node in graph["nodes"]:
+                if node["id"] == "near-limit-note":
+                    node["summary"] = "N" * pad_len
+                    break
+            graph_file = tmp_dir / "near-limit-graph.json"
+            env_file = tmp_dir / "near-limit-envelope.json"
+            graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            script = str(ROOT / "scripts" / "live_working_graph.py")
+            subprocess.run(
+                [sys.executable, "-B", script, "export-handoff", "--graph", str(graph_file), "--target-host", "antigravity", "--output", str(env_file)],
+                capture_output=True,
+                check=True,
+            )
+            raw_disk = env_file.read_bytes()
+            disk_env = json.loads(raw_disk.decode("utf-8"))
+            self.assertEqual(len(raw_disk), disk_env["envelopeBytes"])
+            self.assertLess(len(raw_disk), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            pretty_len = len((json.dumps(disk_env, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            self.assertGreater(pretty_len, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+
+            # 2. 将 eff-step1 状态从 verified 改为 closed，且经过 prune_closed_nodes() 后，同目标重复写仍被防重放阻断，直到接收端明确确认
+            for node in graph["nodes"]:
+                if node["id"] == "eff-step1":
+                    node["status"] = "closed"
+            pruned_graph, _summary = lwg.prune_closed_nodes(graph)
+            pruned_env = lwg.export_handoff_envelope(pruned_graph, target_host="antigravity")
+            self.assertTrue(any(d["targetPath"] == "step1-deliverable.md" for d in pruned_env["closedEffectDigests"]))
+
+            blocked = lwg.reconcile_handoff_on_target(
+                pruned_env,
+                ws,
+                [{"id": "replay-step1", "kind": "write", "targetPath": "step1-deliverable.md"}],
+            )
+            self.assertEqual(blocked["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
+            self.assertTrue(blocked["decisions"][0]["soleWriterVerificationRequired"])
+            self.assertEqual(blocked["duplicateWritesPrevented"], 1)
+
+            confirmed_graph = lwg.confirm_closed_effects(pruned_graph, ["eff-step1", "eff-old-precheck"])
+            confirmed_env = lwg.export_handoff_envelope(confirmed_graph, target_host="antigravity")
+            released = lwg.reconcile_handoff_on_target(
+                confirmed_env,
+                ws,
+                [{"id": "after-confirm", "kind": "write", "targetPath": "step1-deliverable.md"}],
+            )
+            self.assertEqual(released["decisions"][0]["decision"], "allow_independent_action")
