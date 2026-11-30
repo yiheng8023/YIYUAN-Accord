@@ -492,3 +492,39 @@ class HostCapabilityProbeTests(unittest.TestCase):
             self.assertIn("capabilityDelta", payload)
             self.assertFalse(payload["capabilityDelta"]["requiresReevaluation"])
             self.assertEqual(payload["hosts"][0]["degradationTier"]["tier"], "tier_0_universal_floor")
+
+    def test_narrowed_and_widened_probe_scopes_avoid_false_uninstall_or_install(self):
+        # 宽作用域 (codex, agy) 与窄作用域 (codex) 互比时，未列入的宿主必须标为未观测，绝不误报卸载或新装
+        wide = probe.probe_hosts(hosts=("codex", "agy"), workspace=ROOT, no_live_exec=True)
+        narrow = probe.probe_hosts(hosts=("codex",), workspace=ROOT, no_live_exec=True)
+
+        self.assertEqual(wide["probedHosts"], ["codex", "agy"])
+        self.assertEqual(narrow["probedHosts"], ["codex"])
+
+        narrowed_delta = probe.compute_capability_delta(wide, narrow)
+        self.assertFalse(narrowed_delta["requiresReevaluation"])
+        self.assertEqual(narrowed_delta["changedHosts"], [])
+        self.assertEqual(narrowed_delta["hosts"]["codex"]["observationState"], "observed_in_both_scopes")
+        self.assertEqual(narrowed_delta["hosts"]["agy"]["observationState"], "not_observed_in_current_scope")
+        self.assertFalse(narrowed_delta["hosts"]["agy"]["installedChanged"])
+        self.assertFalse(narrowed_delta["hosts"]["agy"]["requiresReevaluation"])
+
+        widened_delta = probe.compute_capability_delta(narrow, wide)
+        self.assertFalse(widened_delta["requiresReevaluation"])
+        self.assertEqual(widened_delta["changedHosts"], [])
+        self.assertEqual(widened_delta["hosts"]["agy"]["observationState"], "not_observed_in_previous_scope")
+        self.assertFalse(widened_delta["hosts"]["agy"]["installedChanged"])
+        self.assertFalse(widened_delta["hosts"]["agy"]["requiresReevaluation"])
+
+    def test_capability_removal_in_both_scopes_triggers_reevaluation(self):
+        # 同一宿主在两次观测中真实移除能力键（如 nativeContinuity.resumeFlag）时，必须如实记入 capabilitiesRemoved
+        prev = probe.probe_hosts(hosts=("codex",), workspace=ROOT, no_live_exec=True)
+        curr = json.loads(json.dumps(prev))
+        prev["hosts"][0]["dimensions"]["nativeContinuity"]["capabilities"]["resumeFlag"] = probe.STATUS_SUPPORTED
+        curr["hosts"][0]["dimensions"]["nativeContinuity"]["capabilities"].pop("resumeFlag", None)
+
+        delta = probe.compute_capability_delta(prev, curr)
+        self.assertTrue(delta["requiresReevaluation"])
+        self.assertEqual(delta["changedHosts"], ["codex"])
+        self.assertEqual(delta["hosts"]["codex"]["observationState"], "observed_in_both_scopes")
+        self.assertIn("nativeContinuity.resumeFlag", delta["hosts"]["codex"]["capabilitiesRemoved"])

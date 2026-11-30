@@ -390,10 +390,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5460000,
+      "maxProductCodeAndTestBytes": 5465000,
       "maxTrackedFiles": 247,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured 5,185,648 bytes across 247 tracked files after extending EXP-2 with Capability Delta, agy --settings probe, 3-tier graceful degradation, and cp1252 regression tests. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Measured 5,188,148 bytes across 247 tracked files after adding probedHosts scope guards in EXP-2 compute_capability_delta and unit tests. Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {

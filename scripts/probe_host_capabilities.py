@@ -1303,7 +1303,10 @@ def compute_capability_delta(
     previous_report: Mapping[str, object],
     current_report: Mapping[str, object],
 ) -> dict[str, object]:
-    """比对前后两次能力探针快照，生成用于替代版本号硬编码分支的能力增量差分。"""
+    """比对前后两次能力探针快照，生成用于替代版本号硬编码分支的能力增量差分。
+
+    严格区分“在更窄探测作用域下未探测（not_observed_in_*_scope）”与“同作用域内真实安装/卸载变化”。
+    """
     prev_hosts = {
         str(entry["id"]): entry
         for entry in previous_report.get("hosts", [])
@@ -1315,33 +1318,77 @@ def compute_capability_delta(
         if isinstance(entry, Mapping) and entry.get("id")
     }
 
+    prev_probed_raw = previous_report.get("probedHosts")
+    prev_probed = (
+        [str(h) for h in prev_probed_raw]
+        if isinstance(prev_probed_raw, Sequence) and not isinstance(prev_probed_raw, (str, bytes))
+        else list(prev_hosts.keys())
+    )
+    curr_probed_raw = current_report.get("probedHosts")
+    curr_probed = (
+        [str(h) for h in curr_probed_raw]
+        if isinstance(curr_probed_raw, Sequence) and not isinstance(curr_probed_raw, (str, bytes))
+        else list(curr_hosts.keys())
+    )
+    prev_scope = set(prev_probed) | set(prev_hosts.keys())
+    curr_scope = set(curr_probed) | set(curr_hosts.keys())
+
     host_deltas: dict[str, dict[str, object]] = {}
     changed_hosts: list[str] = []
 
-    for host_id in sorted(set(prev_hosts) | set(curr_hosts)):
+    for host_id in sorted(prev_scope | curr_scope):
+        if host_id not in curr_scope:
+            host_deltas[host_id] = {
+                "observationState": "not_observed_in_current_scope",
+                "installedChanged": False,
+                "versionChanged": None,
+                "pathShadowingChanged": False,
+                "degradationTierChanged": None,
+                "capabilitiesAdded": [],
+                "capabilitiesRemoved": [],
+                "capabilitiesChanged": {},
+                "requiresReevaluation": False,
+            }
+            continue
+        if host_id not in prev_scope:
+            host_deltas[host_id] = {
+                "observationState": "not_observed_in_previous_scope",
+                "installedChanged": False,
+                "versionChanged": None,
+                "pathShadowingChanged": False,
+                "degradationTierChanged": None,
+                "capabilitiesAdded": [],
+                "capabilitiesRemoved": [],
+                "capabilitiesChanged": {},
+                "requiresReevaluation": False,
+            }
+            continue
+
         prev_entry = prev_hosts.get(host_id)
         curr_entry = curr_hosts.get(host_id)
-        if prev_entry is None:
-            curr_tier = resolve_host_degradation_tier(curr_entry or {})["tier"]
+        if prev_entry is None and curr_entry is not None:
+            curr_tier = resolve_host_degradation_tier(curr_entry)["tier"]
             host_deltas[host_id] = {
+                "observationState": "observed_in_both_scopes",
                 "installedChanged": True,
-                "versionChanged": {"from": None, "to": (curr_entry or {}).get("version")},
-                "pathShadowingChanged": bool((curr_entry or {}).get("pathShadowingDetected")),
+                "versionChanged": {"from": None, "to": curr_entry.get("version")},
+                "pathShadowingChanged": bool(curr_entry.get("pathShadowingDetected")),
                 "degradationTierChanged": {"from": None, "to": curr_tier},
-                "capabilitiesAdded": sorted(_flatten_host_capabilities(curr_entry or {}).keys()),
+                "capabilitiesAdded": sorted(_flatten_host_capabilities(curr_entry).keys()),
                 "capabilitiesRemoved": [],
                 "capabilitiesChanged": {},
                 "requiresReevaluation": True,
             }
             changed_hosts.append(host_id)
             continue
-        if curr_entry is None:
+        if curr_entry is None and prev_entry is not None:
             prev_tier = (
                 prev_entry.get("degradationTier", {}).get("tier")
                 if isinstance(prev_entry.get("degradationTier"), Mapping)
                 else resolve_host_degradation_tier(prev_entry)["tier"]
             )
             host_deltas[host_id] = {
+                "observationState": "observed_in_both_scopes",
                 "installedChanged": True,
                 "versionChanged": {"from": prev_entry.get("version"), "to": None},
                 "pathShadowingChanged": bool(prev_entry.get("pathShadowingDetected")),
@@ -1352,6 +1399,8 @@ def compute_capability_delta(
                 "requiresReevaluation": True,
             }
             changed_hosts.append(host_id)
+            continue
+        if prev_entry is None or curr_entry is None:
             continue
 
         prev_caps = _flatten_host_capabilities(prev_entry)
@@ -1404,6 +1453,7 @@ def compute_capability_delta(
             changed_hosts.append(host_id)
 
         host_deltas[host_id] = {
+            "observationState": "observed_in_both_scopes",
             "installedChanged": installed_changed,
             "versionChanged": ver_changed,
             "pathShadowingChanged": shadow_changed,
@@ -1416,6 +1466,8 @@ def compute_capability_delta(
 
     return {
         "schema": "yiyuan.accord.capability_delta.v1",
+        "previousProbedHosts": prev_probed,
+        "currentProbedHosts": curr_probed,
         "requiresReevaluation": bool(changed_hosts),
         "changedHosts": changed_hosts,
         "hosts": host_deltas,
@@ -1483,6 +1535,7 @@ def probe_hosts(
         "schema": SCHEMA_VERSION,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "workspace": str(ws_path),
+        "probedHosts": list(hosts),
         "readOnly": True,
         "hosts": results,
     }
