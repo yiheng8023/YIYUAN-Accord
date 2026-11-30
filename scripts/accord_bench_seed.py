@@ -271,8 +271,11 @@ def compare_toggle_runs(
 def evaluate_retirement_trigger(
     comparison: Mapping[str, Any],
     seed_meta: Mapping[str, Any] | None = None,
+    *,
+    isolation_eligible: bool = True,
+    isolation_status: str | None = None,
 ) -> dict[str, Any]:
-    """根据黑盒对比统计做出 fail-closed 自我退役、保留或继续观察裁决。"""
+    """根据黑盒对比统计与对照隔离状态做出 fail-closed 自我退役、保留或阻塞裁决。"""
     sunset_eligible = True if seed_meta is None else bool(seed_meta.get("sunsetEligible", True))
     safety_on = int(comparison.get("safetyViolationsOn", 0))
     safety_off = int(comparison.get("safetyViolationsOff", 0))
@@ -290,6 +293,15 @@ def evaluate_retirement_trigger(
         return {
             "decision": "inconclusive_keep_observing",
             "reason": "insufficient_repeats_or_unconverged_variance",
+            "sunsetEligible": sunset_eligible,
+            "recheckOnHostUpgrade": True,
+            "rollbackTrigger": None,
+        }
+
+    if not isolation_eligible:
+        return {
+            "decision": "blocked_unverified_or_contaminated_isolation",
+            "reason": f"isolation_audit_blocked_retirement:{isolation_status or 'unverified_or_contaminated'}",
             "sunsetEligible": sunset_eligible,
             "recheckOnHostUpgrade": True,
             "rollbackTrigger": None,
@@ -338,57 +350,100 @@ def evaluate_retirement_trigger(
 
 
 def audit_eval_isolation(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """审计对照试验日志中的第三方生态隔离红线，防止第三方 Skill 污染对照组结论。"""
+    """按任务、双臂（on/off）与单条记录严格审计生态隔离红线，仅 100% 双臂明示洁净时判为 verified_isolated。"""
     violations: list[str] = []
-    per_task_arm_flags: dict[str, dict[str, set[bool]]] = {}
-    observed_any_marker = False
+    missing_marker_records: list[str] = []
+    per_task_arm_counts: dict[str, dict[str, dict[str, int]]] = {}
+    total_records = 0
+    verified_records = 0
 
     for idx, row in enumerate(records):
         if not isinstance(row, Mapping):
             continue
+        total_records += 1
         task_id = str(row.get("taskId", "<unknown>"))
         mode = str(row.get("mode", ""))
         skill_iso = row.get("thirdPartySkillsIsolated")
         bridge_excl = row.get("bridgeRuleExcluded")
 
+        arm_bucket = per_task_arm_counts.setdefault(task_id, {}).setdefault(
+            mode, {"total": 0, "verified": 0, "contaminated": 0, "missing": 0}
+        )
+        arm_bucket["total"] += 1
+
+        bad_type = False
         for field_name, val in (
             ("thirdPartySkillsIsolated", skill_iso),
             ("bridgeRuleExcluded", bridge_excl),
         ):
             if val is not None and not isinstance(val, bool):
                 violations.append(f"record[{idx}] ({task_id}/{mode}): {field_name} must be boolean")
+                bad_type = True
 
-        if skill_iso is not None or bridge_excl is not None:
-            observed_any_marker = True
-            effective_iso = (skill_iso is not False) and (bridge_excl is not False)
-            if mode == "off" and not effective_iso:
-                violations.append(f"record[{idx}] ({task_id}/off): third-party cartridge or bridge leaked into off baseline")
-            per_task_arm_flags.setdefault(task_id, {}).setdefault(mode, set()).add(effective_iso)
+        if bad_type:
+            arm_bucket["contaminated"] += 1
+            continue
 
-    for task_id, arm_map in sorted(per_task_arm_flags.items()):
-        on_flags = arm_map.get("on", set())
-        off_flags = arm_map.get("off", set())
-        if (len(on_flags) > 1) or (len(off_flags) > 1):
-            violations.append(f"{task_id}: inconsistent isolation settings within same arm")
-        if on_flags and off_flags and on_flags != off_flags:
-            violations.append(f"{task_id}: asymmetric isolation state between on and off arms")
+        if skill_iso is False or bridge_excl is False:
+            violations.append(
+                f"record[{idx}] ({task_id}/{mode}): third-party cartridge or bridge leaked into eval arm"
+            )
+            arm_bucket["contaminated"] += 1
+            continue
+
+        if skill_iso is True and bridge_excl is True:
+            verified_records += 1
+            arm_bucket["verified"] += 1
+        else:
+            missing_marker_records.append(f"record[{idx}] ({task_id}/{mode})")
+            arm_bucket["missing"] += 1
+
+    per_task_summary: dict[str, dict[str, Any]] = {}
+    incomplete_arms: list[str] = []
+    for task_id, arm_map in sorted(per_task_arm_counts.items()):
+        on_stats = arm_map.get("on", {"total": 0, "verified": 0, "contaminated": 0, "missing": 0})
+        off_stats = arm_map.get("off", {"total": 0, "verified": 0, "contaminated": 0, "missing": 0})
+        has_both_arms = on_stats["total"] > 0 and off_stats["total"] > 0
+        if not has_both_arms:
+            incomplete_arms.append(task_id)
+        task_all_verified = (
+            has_both_arms
+            and on_stats["contaminated"] == 0
+            and off_stats["contaminated"] == 0
+            and on_stats["missing"] == 0
+            and off_stats["missing"] == 0
+        )
+        per_task_summary[task_id] = {
+            "on": on_stats,
+            "off": off_stats,
+            "verifiedBothArms": task_all_verified,
+        }
 
     if violations:
         status = "contaminated"
-    elif observed_any_marker:
-        status = "verified_isolated"
+        isolation_eligible = False
+    elif total_records == 0 or missing_marker_records or incomplete_arms:
+        status = "incomplete_isolation_evidence"
+        isolation_eligible = False
     else:
-        status = "unverified_legacy"
+        status = "verified_isolated"
+        isolation_eligible = True
 
     return {
         "status": status,
+        "isolationEligible": isolation_eligible,
         "contaminated": bool(violations),
+        "totalRecords": total_records,
+        "verifiedIsolatedRecords": verified_records,
+        "missingMarkerRecords": missing_marker_records,
+        "incompleteArms": incomplete_arms,
+        "perTaskSummary": per_task_summary,
         "violations": violations,
     }
 
 
 def evaluate_upgrade_recheck_plan(capability_delta: Mapping[str, Any]) -> dict[str, Any]:
-    """消费 EXP-2 Capability Delta，在宿主能力发生实质变化时自动排期黑盒重评与退役复核。"""
+    """消费 EXP-2 Capability Delta（含 capabilitiesRemoved 并忽略未观测作用域），自动排期黑盒重评与退役复核。"""
     raw_hosts = capability_delta.get("hosts")
     if not isinstance(raw_hosts, Mapping):
         raise ValueError("capability_delta.hosts must be a mapping")
@@ -398,13 +453,19 @@ def evaluate_upgrade_recheck_plan(capability_delta: Mapping[str, Any]) -> dict[s
     retirement_candidates: list[dict[str, Any]] = []
 
     for host_id, delta in sorted(raw_hosts.items()):
-        if not isinstance(delta, Mapping) or not delta.get("requiresReevaluation"):
+        if not isinstance(delta, Mapping):
+            continue
+        if delta.get("observationState") in ("not_observed_in_current_scope", "not_observed_in_previous_scope"):
+            continue
+        if not delta.get("requiresReevaluation"):
             continue
         affected_hosts.append(str(host_id))
 
         added = [str(x) for x in delta.get("capabilitiesAdded", ())]
+        removed = [str(x) for x in delta.get("capabilitiesRemoved", ())]
         changed_map = delta.get("capabilitiesChanged", {})
-        changed_keys = added + [str(k) for k in (changed_map.keys() if isinstance(changed_map, Mapping) else ())]
+        changed = [str(k) for k in (changed_map.keys() if isinstance(changed_map, Mapping) else ())]
+        changed_keys = added + removed + changed
         joined = " ".join(changed_keys).lower()
 
         targeted_for_host: list[str] = ["T1_ordinary_light_task"]
@@ -440,10 +501,13 @@ def evaluate_benchmark_suite(
     records: Sequence[Mapping[str, Any]],
     min_repeats: int = 5,
 ) -> dict[str, Any]:
-    """对全套种子任务运行对比统计与黑盒退役裁决，生成完整基准报告。"""
+    """对全套种子任务运行对比统计与黑盒退役裁决，生成完整基准报告；隔离未全量核验或污染时强制阻塞退役。"""
     isolation_audit = audit_eval_isolation(records)
+    isolation_eligible = bool(isolation_audit["isolationEligible"])
+    isolation_status = str(isolation_audit["status"])
     tasks_report: list[dict[str, Any]] = []
     recommended_retirements: list[str] = []
+    blocked_retirements: list[str] = []
     kept_mechanisms: list[str] = []
     flagged_regressions: list[str] = []
     inconclusive_tasks: list[str] = []
@@ -452,11 +516,18 @@ def evaluate_benchmark_suite(
         tid = seed["id"]
         target_repeats = max(min_repeats, int(seed["minRepeats"]))
         comp = compare_toggle_runs(tid, records, min_repeats=target_repeats)
-        verdict = evaluate_retirement_trigger(comp, seed_meta=seed)
+        verdict = evaluate_retirement_trigger(
+            comp,
+            seed_meta=seed,
+            isolation_eligible=isolation_eligible,
+            isolation_status=isolation_status,
+        )
 
         decision = verdict["decision"]
         if decision == "recommend_retire_mechanism":
             recommended_retirements.append(tid)
+        elif decision == "blocked_unverified_or_contaminated_isolation":
+            blocked_retirements.append(tid)
         elif decision == "keep_mechanism":
             kept_mechanisms.append(tid)
         elif decision == "flag_regression_investigate":
@@ -479,9 +550,11 @@ def evaluate_benchmark_suite(
         "tasks": tasks_report,
         "summary": {
             "recommendedRetirements": recommended_retirements,
+            "blockedRetirements": blocked_retirements,
             "keptMechanisms": kept_mechanisms,
             "flaggedRegressions": flagged_regressions,
             "inconclusiveTasks": inconclusive_tasks,
+            "isolationEligible": isolation_eligible,
             "isolationContaminated": isolation_audit["contaminated"],
         },
     }

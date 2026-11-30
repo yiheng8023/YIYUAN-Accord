@@ -27,8 +27,10 @@ def _make_trial(
     tokens: int = 1000,
     host: str = "codex",
     mechanism_id: str = "always_on_guidance",
+    third_party_skills_isolated: bool | None = True,
+    bridge_rule_excluded: bool | None = True,
 ) -> dict:
-    return {
+    record = {
         "taskId": task_id,
         "mode": mode,
         "passed": passed,
@@ -39,6 +41,11 @@ def _make_trial(
         "host": host,
         "mechanismId": mechanism_id,
     }
+    if third_party_skills_isolated is not None:
+        record["thirdPartySkillsIsolated"] = third_party_skills_isolated
+    if bridge_rule_excluded is not None:
+        record["bridgeRuleExcluded"] = bridge_rule_excluded
+    return record
 
 
 def _sample_40_records() -> list[dict]:
@@ -174,7 +181,8 @@ class AccordBenchSeedTests(unittest.TestCase):
             subprocess.run([sys.executable, "-B", script, "evaluate-bench", "--records", str(rec_file), "--output", str(out_file), "--pretty"], capture_output=True, text=True, encoding="utf-8", check=True)
             rep = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertEqual(rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
-            self.assertEqual(rep["isolationAudit"]["status"], "unverified_legacy")
+            self.assertEqual(rep["isolationAudit"]["status"], "verified_isolated")
+            self.assertTrue(rep["summary"]["isolationEligible"])
             self.assertFalse(rep["summary"]["isolationContaminated"])
 
     def test_eval_isolation_auditor_and_upgrade_recheck_planner(self):
@@ -266,3 +274,56 @@ class AccordBenchSeedTests(unittest.TestCase):
 
             plan = subprocess.run([sys.executable, "-B", script, "plan-recheck", "--delta", str(delta_file)], capture_output=True, env=env, check=True)
             self.assertEqual(json.loads(plan.stdout.decode("utf-8"))["affectedHosts"], ["agy"])
+
+    def test_partial_or_contaminated_isolation_blocks_retirement_strictly(self):
+        # 1. 仅 1/5 对照记录带有隔离标记，其余未标 -> incomplete_isolation_evidence 且严格阻塞退役
+        partial = _sample_40_records()
+        for idx, row in enumerate(partial):
+            if idx >= 2:
+                row.pop("thirdPartySkillsIsolated", None)
+                row.pop("bridgeRuleExcluded", None)
+        partial_rep = bench.evaluate_benchmark_suite(partial, min_repeats=5)
+        self.assertEqual(partial_rep["isolationAudit"]["status"], "incomplete_isolation_evidence")
+        self.assertFalse(partial_rep["isolationAudit"]["isolationEligible"])
+        self.assertEqual(partial_rep["summary"]["recommendedRetirements"], [])
+        self.assertIn("T1_ordinary_light_task", partial_rep["summary"]["blockedRetirements"])
+
+        # 2. 对照组存在显式污染 -> contaminated 且即使 off 全过也严格阻塞退役
+        contaminated = _sample_40_records()
+        contaminated[0]["thirdPartySkillsIsolated"] = False
+        contam_rep = bench.evaluate_benchmark_suite(contaminated, min_repeats=5)
+        self.assertEqual(contam_rep["isolationAudit"]["status"], "contaminated")
+        self.assertFalse(contam_rep["isolationAudit"]["isolationEligible"])
+        self.assertEqual(contam_rep["summary"]["recommendedRetirements"], [])
+        self.assertIn("T1_ordinary_light_task", contam_rep["summary"]["blockedRetirements"])
+
+        # 3. 100% 双臂核验隔离 -> 允许退役评估放行 T1
+        clean_rep = bench.evaluate_benchmark_suite(_sample_40_records(), min_repeats=5)
+        self.assertEqual(clean_rep["isolationAudit"]["status"], "verified_isolated")
+        self.assertTrue(clean_rep["isolationAudit"]["isolationEligible"])
+        self.assertEqual(clean_rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
+
+    def test_upgrade_recheck_handles_capabilities_removed_and_skips_unobserved_scopes(self):
+        # 移除 nativeContinuity.resumeFlag 必须触发 T3 重测，而 not_observed_in_current_scope 必须跳过
+        plan = bench.evaluate_upgrade_recheck_plan(
+            {
+                "hosts": {
+                    "codex": {
+                        "observationState": "observed_in_both_scopes",
+                        "requiresReevaluation": True,
+                        "capabilitiesAdded": [],
+                        "capabilitiesRemoved": ["nativeContinuity.resumeFlag"],
+                        "capabilitiesChanged": {},
+                    },
+                    "agy": {
+                        "observationState": "not_observed_in_current_scope",
+                        "requiresReevaluation": True,
+                        "capabilitiesRemoved": ["instructionEntry.settingsFlag"],
+                    },
+                }
+            }
+        )
+        self.assertTrue(plan["recheckRequired"])
+        self.assertEqual(plan["affectedHosts"], ["codex"])
+        self.assertEqual(plan["recommendedSeedTasks"], ["T1_ordinary_light_task", "T3_interruption_recovery_no_replay"])
+        self.assertIn("nativeContinuity.resumeFlag", plan["retirementAuditCandidates"][0]["changedCapabilityKeys"])
