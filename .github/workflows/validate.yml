@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "integration/**"
+      - "validation/**"
     tags:
       - "v*"
   pull_request:
