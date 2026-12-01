@@ -339,6 +339,12 @@ class SkillReferencePackageTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertEqual(foundation(version), translated)
 
+        self.assertEqual(foundation('3.3.20-dev.77+r223'), translated)
+        final = foundation('3.3.20')
+        self.assertEqual(final['sourceSha256'], '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff')
+        self.assertEqual(final['originalSourceSha256'], '41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f')
+        self.assertEqual(foundation('3.3.20-dev.78+guidance.31cb607'), final)
+
     def test_v332_execution_tool_description_is_version_bound(self):
         from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         options = dict(development_schema=V5_SCHEMA, native_state_mcp=True,
@@ -2226,7 +2232,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         without['delivery']['hostProjections'][0]['metaGuidance'] = False
         with self.changed(DEVELOPMENT_FILE, json.dumps(without).encode()):
             baseline_cost = self.report()['complexity']['primaryInstructionBytes']
-        self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost,4656)
+        self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost, 5825)
 
     def test_current_cost_includes_runtime_copies_and_node_test_fixtures(self):
         report = self.report()

@@ -302,6 +302,7 @@ does not prebuild empty candidate interfaces or schedule another adaptation.
 
 The current 3.3 foundation is the [English translation](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)
 of the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md).
+Both follow the [reviewed bilingual editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance).
 The Chinese text is the semantic basis. Its translation and source are pinned
 separately. In the ChatGPT/Codex adapter, the entry reader supplies the English
 foundation and task coordination guidance at supported `SessionStart` and
