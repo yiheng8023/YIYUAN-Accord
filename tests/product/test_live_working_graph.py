@@ -519,7 +519,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             )
             base_len = lwg.export_handoff_envelope(graph, target_host="antigravity")["envelopeBytes"]
             # exploratory capability 节点同时出现在 capabilities 与 isolatedExploratoryNodes，两处各计一次 summary
-            pad_len = max(1, (4010 - base_len) // 2)
+            pad_len = max(1, (4085 - base_len) // 2)
             for node in graph["nodes"]:
                 if node["id"] == "near-limit-note":
                     node["summary"] = "N" * pad_len
@@ -529,7 +529,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
 
             script = str(ROOT / "scripts" / "live_working_graph.py")
-            subprocess.run(
+            completed = subprocess.run(
                 [sys.executable, "-B", script, "export-handoff", "--graph", str(graph_file), "--target-host", "antigravity", "--output", str(env_file)],
                 capture_output=True,
                 check=True,
@@ -537,7 +537,10 @@ class LiveWorkingGraphTests(unittest.TestCase):
             raw_disk = env_file.read_bytes()
             disk_env = json.loads(raw_disk.decode("utf-8"))
             self.assertEqual(len(raw_disk), disk_env["envelopeBytes"])
+            self.assertGreaterEqual(len(raw_disk), 4080)
             self.assertLess(len(raw_disk), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            self.assertEqual(completed.stdout, raw_disk)
+            self.assertEqual(len(completed.stdout), disk_env["envelopeBytes"])
             pretty_len = len((json.dumps(disk_env, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
             self.assertGreater(pretty_len, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
 
@@ -557,12 +560,89 @@ class LiveWorkingGraphTests(unittest.TestCase):
             self.assertEqual(blocked["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
             self.assertTrue(blocked["decisions"][0]["soleWriterVerificationRequired"])
             self.assertEqual(blocked["duplicateWritesPrevented"], 1)
+            self.assertIn("closed_verified_present_skip_write", [s["state"] for s in blocked["effectStatuses"] if s["id"] == "eff-step1"])
+            self.assertIn("closed_missing_on_disk", [s["state"] for s in blocked["effectStatuses"] if s["id"] == "eff-old-precheck"])
 
-            confirmed_graph = lwg.confirm_closed_effects(pruned_graph, ["eff-step1", "eff-old-precheck"])
+            # 未允许偏离确认时，缺失/漂移态已关闭效果不得直接放行确认
+            with self.assertRaises(ValueError):
+                lwg.confirm_closed_effects(pruned_graph, ["eff-old-precheck"], reconcile_result=blocked)
+
+            confirmed_graph = lwg.confirm_closed_effects(pruned_graph, ["eff-step1"], reconcile_result=blocked)
             confirmed_env = lwg.export_handoff_envelope(confirmed_graph, target_host="antigravity")
+            self.assertFalse(any(d["id"] == "eff-step1" for d in confirmed_env["closedEffectDigests"]))
             released = lwg.reconcile_handoff_on_target(
                 confirmed_env,
                 ws,
                 [{"id": "after-confirm", "kind": "write", "targetPath": "step1-deliverable.md"}],
             )
             self.assertEqual(released["decisions"][0]["decision"], "allow_independent_action")
+
+    def test_closed_effect_drift_missing_and_confirm_before_prune(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            ws.mkdir(parents=True, exist_ok=True)
+            graph, _s, _p = self._build_sample_workspace_and_graph(ws)
+            deliverable = ws / "step1-deliverable.md"
+            for node in graph["nodes"]:
+                if node["id"] == "eff-step1":
+                    node["status"] = "closed"
+
+            # 1) 磁盘文件被篡改（closed_drifted_on_disk）：阻断同目标写，允许无关目标，且计入异常简报
+            pruned_graph, _ = lwg.prune_closed_nodes(graph)
+            pruned_env = lwg.export_handoff_envelope(pruned_graph, target_host="antigravity")
+            original_bytes = deliverable.read_bytes()
+            deliverable.write_bytes(b"# drifted on disk\n")
+
+            drift_rec = lwg.reconcile_handoff_on_target(
+                pruned_env,
+                ws,
+                [
+                    {"id": "replay-drifted", "kind": "write", "targetPath": "step1-deliverable.md"},
+                    {"id": "other-target", "kind": "write", "targetPath": "unrelated-notes.md"},
+                ],
+            )
+            self.assertEqual(drift_rec["decisions"][0]["decision"], "blocked_unreconciled_closed_effect_drift")
+            self.assertEqual(drift_rec["decisions"][1]["decision"], "allow_independent_action")
+            self.assertEqual(drift_rec["duplicateWritesPrevented"], 0)
+            self.assertIn("closed_drifted_on_disk", [s["state"] for s in drift_rec["effectStatuses"] if s["id"] == "eff-step1"])
+            brief = lwg.render_exception_brief(pruned_env, drift_rec)
+            self.assertIn("closed_drifted_on_disk", brief)
+            self.assertIn("blocked_unreconciled_closed_effect_drift", brief)
+
+            with self.assertRaises(ValueError):
+                lwg.confirm_closed_effects(pruned_graph, ["eff-step1"], reconcile_result=drift_rec)
+            forced_confirmed = lwg.confirm_closed_effects(
+                pruned_graph,
+                ["eff-step1"],
+                reconcile_result=drift_rec,
+                allow_reconciled_drift=True,
+            )
+            self.assertEqual(
+                [d for d in lwg.export_handoff_envelope(forced_confirmed, target_host="antigravity")["closedEffectDigests"] if d["id"] == "eff-step1"],
+                [],
+            )
+
+            # 2) 磁盘文件被删除（closed_missing_on_disk）：同样阻断并禁止伪装为防重放命中
+            deliverable.unlink()
+            missing_rec = lwg.reconcile_handoff_on_target(
+                pruned_env,
+                ws,
+                [{"id": "replay-missing", "kind": "write", "targetPath": "step1-deliverable.md"}],
+            )
+            self.assertEqual(missing_rec["decisions"][0]["decision"], "blocked_unreconciled_closed_effect_drift")
+            self.assertEqual(missing_rec["duplicateWritesPrevented"], 0)
+            self.assertIn("closed_missing_on_disk", [s["state"] for s in missing_rec["effectStatuses"] if s["id"] == "eff-step1"])
+
+            # 3) 先确认后剪枝：未剪枝前先确认，随后再 prune_closed_nodes 不得复活已确认 digest
+            deliverable.write_bytes(original_bytes)
+            pre_prune_env = lwg.export_handoff_envelope(graph, target_host="antigravity")
+            pre_prune_rec = lwg.reconcile_handoff_on_target(
+                pre_prune_env,
+                ws,
+                [{"id": "pre-prune-write", "kind": "write", "targetPath": "step1-deliverable.md"}],
+            )
+            self.assertEqual(pre_prune_rec["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
+            confirmed_before_prune = lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result=pre_prune_rec)
+            pruned_after_confirm, _ = lwg.prune_closed_nodes(confirmed_before_prune)
+            final_env = lwg.export_handoff_envelope(pruned_after_confirm, target_host="antigravity")
+            self.assertEqual([d for d in final_env["closedEffectDigests"] if d["id"] == "eff-step1"], [])
