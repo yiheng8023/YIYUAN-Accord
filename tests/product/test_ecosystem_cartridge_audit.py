@@ -88,10 +88,22 @@ class EcosystemCartridgeAuditTests(unittest.TestCase):
             disc = eco.discover_cartridges([root])
             self.assertEqual(disc["cartridgeCount"], 4)
 
-            # 默认自动路由绝不私自越权触发 disable-model-invocation: true 的卡带，且最多装入 2 个
+            # 词面重合仅作为推荐线索，未获宿主语义选择前绝不私自越权加载任何卡带
+            advisory = eco.route_cartridge_for_task(
+                "implement code architecture review spec",
+                disc["cartridges"],
+                voi_score=0.8,
+                max_loaded=2,
+            )
+            self.assertEqual(advisory["status"], "host_semantic_selection_required")
+            self.assertEqual(advisory["selectedCartridges"], [])
+            self.assertTrue(advisory["recommendedCandidates"])
+
+            # 传入宿主语义选择列表时：绝不私自越权触发 disable-model-invocation: true，且严格受 max_loaded=2 上限约束
             routed_default = eco.route_cartridge_for_task(
                 "implement code architecture review spec",
                 disc["cartridges"],
+                host_selected_skills=["protected-implement", "open-review", "open-design", "open-extra"],
                 voi_score=0.8,
                 max_loaded=2,
             )
@@ -300,12 +312,14 @@ class EcosystemCartridgeAuditTests(unittest.TestCase):
             self.assertTrue(unloaded_audit["coverageComplete"])
             self.assertEqual(unloaded_audit["status"], "within_budget")
             self.assertGreater(unloaded_audit["sourceFileEstimateTokens"], 1000)
-            self.assertLess(unloaded_audit["observedInjectedTokens"], 100)
-            self.assertEqual(unloaded_audit["totalEstimatedTokens"], unloaded_audit["observedInjectedTokens"])
+            self.assertIsNone(unloaded_audit["observedInjectedTokens"])
+            self.assertEqual(unloaded_audit["injectionObservationStatus"], "unobserved_source_estimate_only")
+            self.assertLess(unloaded_audit["projectedResidentEstimateTokens"], 100)
+            self.assertEqual(unloaded_audit["totalEstimatedTokens"], unloaded_audit["projectedResidentEstimateTokens"])
 
             loaded_audit = eco.audit_context_tax(
                 [
-                    {"label": "AGENTS.md", "path": resident_file, "loadingMode": "resident"},
+                    {"label": "AGENTS.md", "path": resident_file, "loadingMode": "resident", "loadedEvidence": True},
                     {
                         "label": "SKILL.md",
                         "path": heavy_ondemand,
@@ -316,4 +330,78 @@ class EcosystemCartridgeAuditTests(unittest.TestCase):
                 resident_budget_tokens=1000,
             )
             self.assertEqual(loaded_audit["status"], "over_budget_audit_warning")
+            self.assertEqual(loaded_audit["injectionObservationStatus"], "observed_with_evidence")
             self.assertGreater(loaded_audit["observedInjectedTokens"], 1000)
+
+    def test_incidental_ci_token_never_hijacks_host_selection_and_empty_host_set_resets_to_native(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp4-ci-wizard-") as tmp:
+            tmp_dir = Path(tmp)
+            root = tmp_dir / "skills"
+            self._write_skill(
+                root,
+                "wizard",
+                "---\nname: wizard\ndescription: Interactive bash walkthrough for provisioning CI secrets and third-party dashboards.\n---\n# Wizard\nOnly for human bash wizard.\n",
+            )
+            diag_md = self._write_skill(
+                root,
+                "diagnosing-bugs",
+                "---\nname: diagnosing-bugs\ndescription: Structured root-cause diagnosis loop for failing pipelines, broken runs, and regressions.\n---\n# Diagnosing Bugs\nInspect failure evidence.\n",
+            )
+            disc = eco.discover_cartridges([root])
+            prompt_ci = "核查 CI 排队和失败原因"
+            prompt_zh = "核查持续集成排队和失败原因"
+
+            # 含 CI 词面命中 wizard 时也不得擅自加载，两种等意表述统一走宿主语义选通
+            res_ci = eco.route_cartridge_for_task(prompt_ci, disc["cartridges"], voi_score=0.7, load_originals=True)
+            res_zh = eco.route_cartridge_for_task(prompt_zh, disc["cartridges"], voi_score=0.7, load_originals=True)
+            self.assertEqual(res_ci["status"], "host_semantic_selection_required")
+            self.assertEqual(res_ci["selectedCartridges"], [])
+            self.assertEqual([c["name"] for c in res_ci["recommendedCandidates"]], ["wizard"])
+            self.assertEqual(res_zh["status"], "host_semantic_selection_required")
+            self.assertEqual(res_zh["selectedCartridges"], [])
+
+            # 宿主最终选择只选 diagnosing-bugs 时，严禁顺带加载词面命中的 wizard
+            chosen = eco.route_cartridge_for_task(
+                prompt_ci,
+                disc["cartridges"],
+                host_selected_skills=["diagnosing-bugs"],
+                voi_score=0.7,
+                load_originals=True,
+            )
+            self.assertEqual([c["name"] for c in chosen["selectedCartridges"]], ["diagnosing-bugs"])
+            self.assertEqual(chosen["selectedCartridges"][0]["loadedOriginalPath"], diag_md.as_posix())
+            self.assertTrue(chosen["selectedCartridges"][0]["originalVerified"])
+
+            # 宿主明确选择空集 [] 时（API 与 CLI），直接退回宿主原生且零加载
+            empty_res = eco.route_cartridge_for_task(
+                prompt_ci,
+                disc["cartridges"],
+                host_selected_skills=[],
+                voi_score=0.7,
+                load_originals=True,
+            )
+            self.assertEqual(empty_res["status"], "no_cartridge_selected")
+            self.assertEqual(empty_res["fallbackMode"], "host_native")
+            self.assertEqual(empty_res["selectedCartridges"], [])
+
+            script = str(ROOT / "scripts" / "ecosystem_cartridge_audit.py")
+            cli_empty = subprocess.run(
+                [sys.executable, "-B", script, "route-cartridge", "--task", prompt_ci, "--root", str(root), "--host-selected-empty"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            cli_payload = json.loads(cli_empty.stdout)
+            self.assertEqual(cli_payload["status"], "no_cartridge_selected")
+            self.assertEqual(cli_payload["selectedCartridges"], [])
+
+    def test_context_tax_keeps_observed_injected_null_without_host_evidence(self):
+        readme = ROOT / "README.md"
+        audit = eco.audit_context_tax([{"label": "README.md", "path": readme, "loadingMode": "resident"}])
+        self.assertEqual(audit["status"], "over_budget_audit_warning")
+        self.assertIsNone(audit["observedInjectedTokens"])
+        self.assertEqual(audit["injectionObservationStatus"], "unobserved_source_estimate_only")
+        self.assertEqual(audit["budgetBasis"], "projected_resident_source_estimate")
+        self.assertGreater(audit["sourceFileEstimateTokens"], 1000)
+        self.assertEqual(audit["projectedResidentEstimateTokens"], audit["sourceFileEstimateTokens"])
