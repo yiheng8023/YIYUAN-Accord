@@ -95,12 +95,22 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             self.assertTrue(recheck_plan["recheckRequired"])
             self.assertIn("T3_interruption_recovery_no_replay", recheck_plan["recommendedSeedTasks"])
 
-            # 2. EXP-4：中文需求交由宿主语义选通纯英文 Skill、严守授权门禁、SHA-256 核验原件并诚实审计缺失上下文文件
+            # 2. EXP-4：中文需求与混合英文字母严格交由宿主语义选通、严守授权与空选边界，并区分未观测原文估计与已观测注入税
             skills_root = tmp_dir / "skills"
             (skills_root / "code-review").mkdir(parents=True)
             review_md = skills_root / "code-review" / "SKILL.md"
             review_md.write_text(
                 "---\nname: code-review\ndescription: Review diffs against documented engineering standards and original spec.\n---\n# Code Review\nVerify standards and spec.\n",
+                encoding="utf-8",
+            )
+            (skills_root / "diagnosing-bugs").mkdir(parents=True)
+            (skills_root / "diagnosing-bugs" / "SKILL.md").write_text(
+                "---\nname: diagnosing-bugs\ndescription: Diagnose CI queue bottlenecks, failing pipeline checks, and root causes.\n---\n# Diagnosing Bugs\nIsolate failing checks systematically.\n",
+                encoding="utf-8",
+            )
+            (skills_root / "wizard").mkdir(parents=True)
+            (skills_root / "wizard" / "SKILL.md").write_text(
+                "---\nname: wizard\ndescription: Generate interactive manual script to set up CI secrets.\n---\n# Wizard\nWalk human operators through CI secret setup.\n",
                 encoding="utf-8",
             )
             (skills_root / "locked-release").mkdir(parents=True)
@@ -114,7 +124,35 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             handoff = eco.route_cartridge_for_task(zh_prompt, disc["cartridges"], voi_score=0.8)
             self.assertEqual(handoff["status"], "host_semantic_selection_required")
             self.assertEqual(handoff["fallbackMode"], "delegate_to_host_semantic_selection")
-            self.assertEqual([c["name"] for c in handoff["selectionCatalog"]], ["code-review", "locked-release"])
+            self.assertEqual(
+                [c["name"] for c in handoff["selectionCatalog"]],
+                ["code-review", "diagnosing-bugs", "locked-release", "wizard"],
+            )
+
+            ci_en_prompt = eco.route_cartridge_for_task("核查 CI 排队和失败原因", disc["cartridges"], voi_score=0.8)
+            ci_zh_prompt = eco.route_cartridge_for_task("核查持续集成排队和失败原因", disc["cartridges"], voi_score=0.8)
+            self.assertEqual(ci_en_prompt["status"], "host_semantic_selection_required")
+            self.assertEqual(ci_zh_prompt["status"], "host_semantic_selection_required")
+
+            host_picked = eco.route_cartridge_for_task(
+                "核查 CI 排队和失败原因",
+                disc["cartridges"],
+                host_selected_skills=["diagnosing-bugs"],
+                voi_score=0.8,
+                load_originals=True,
+            )
+            self.assertEqual([c["name"] for c in host_picked["selectedCartridges"]], ["diagnosing-bugs"])
+            self.assertNotIn("wizard", [c["name"] for c in host_picked["selectedCartridges"]])
+
+            host_none = eco.route_cartridge_for_task(
+                "核查 CI 排队和失败原因",
+                disc["cartridges"],
+                host_selected_skills=[],
+                voi_score=0.8,
+                load_originals=True,
+            )
+            self.assertEqual(host_none["status"], "no_cartridge_selected")
+            self.assertEqual(host_none["selectedCartridges"], [])
 
             blocked_auth = eco.route_cartridge_for_task(
                 zh_prompt,
@@ -140,10 +178,12 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
 
             resident_rules = ws / "AGENTS.md"
             resident_rules.write_text("# Thin Kernel\nVerify disk state before acting.\n", encoding="utf-8")
+            readme_doc = ws / "README.md"
+            readme_doc.write_text("# Accord Overview\n" + ("Documentation line.\n" * 40), encoding="utf-8")
             missing_rule = ws / "NONEXISTENT_RULE.md"
             incomplete_tax = eco.audit_context_tax(
                 [
-                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident"},
+                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident", "loadedEvidence": True},
                     {"label": "NONEXISTENT_RULE.md", "path": missing_rule, "loadingMode": "resident"},
                 ]
             )
@@ -151,14 +191,22 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             self.assertFalse(incomplete_tax["coverageComplete"])
             self.assertIsNone(incomplete_tax["overBudgetByTokens"])
 
+            unobserved_readme_tax = eco.audit_context_tax(
+                [{"label": "README.md", "path": readme_doc, "loadingMode": "resident"}]
+            )
+            self.assertEqual(unobserved_readme_tax["injectionObservationStatus"], "unobserved_source_estimate_only")
+            self.assertIsNone(unobserved_readme_tax["observedInjectedTokens"])
+            self.assertGreater(unobserved_readme_tax["sourceFileEstimateTokens"], 0)
+
             clean_tax = eco.audit_context_tax(
                 [
-                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident"},
+                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident", "loadedEvidence": True},
                     {"label": "code-review", "path": review_md, "loadingMode": "on_demand"},
                 ]
             )
             self.assertTrue(clean_tax["coverageComplete"])
             self.assertEqual(clean_tax["status"], "within_budget")
+            self.assertEqual(clean_tax["injectionObservationStatus"], "observed_with_evidence")
             self.assertGreater(clean_tax["sourceFileEstimateTokens"], clean_tax["observedInjectedTokens"])
 
             # 3. EXP-3：以 PR #5 真实产物构建工作图 -> 落盘字节与 envelopeBytes 一致 -> closed 剪枝防重放 -> 漂移锁死同目标
@@ -230,7 +278,7 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             graph_path = tmp_dir / "graph.json"
             env_path = tmp_dir / "envelope.json"
             graph_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
-            subprocess.run(
+            exp_res = subprocess.run(
                 [
                     sys.executable,
                     "-B",
@@ -249,9 +297,10 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             disk_bytes = env_path.read_bytes()
             active_env = json.loads(disk_bytes.decode("utf-8"))
             self.assertEqual(len(disk_bytes), active_env["envelopeBytes"])
+            self.assertEqual(exp_res.stdout, disk_bytes)
             self.assertLess(len(disk_bytes), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
 
-            # 节点由 verified 改为 closed 并剪枝后，在接收端明确确认前仍阻断同目标重复写
+            # 节点由 verified 改为 closed 并剪枝后，未漂移时防重放阻断同目标写；盘上漂移则阻断并发并进入异常简报
             for node in graph["nodes"]:
                 if node["id"] == "eff-smoke":
                     node["status"] = "closed"
@@ -264,8 +313,29 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(closed_rec["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
 
-            # 活跃态效用盘上漂移后，仅阻断同目标写而放行无关目标
-            smoke_file.write_text("# drifted\n", encoding="utf-8")
+            # 先确认后剪枝：在未剪枝前完成确认，随后剪枝不再复活 closedEffectDigests
+            confirmed_unpruned = lwg.confirm_closed_effects(graph, ["eff-smoke"], reconcile_result=closed_rec)
+            pruned_after_confirm, _ = lwg.prune_closed_nodes(confirmed_unpruned)
+            self.assertEqual(
+                lwg.export_handoff_envelope(pruned_after_confirm, target_host="codex")["closedEffectDigests"],
+                [],
+            )
+
+            # 已关闭产物磁盘漂移 + 活跃态效用盘上漂移：仅阻断同目标写并进入异常简报，同时放行无关目标
+            smoke_file.write_bytes(b"# drifted\n")
+            closed_drift_rec = lwg.reconcile_handoff_on_target(
+                pruned_env,
+                ws,
+                [
+                    {"id": "touch-closed-drifted", "kind": "write", "targetPath": "smoke-report.md"},
+                    {"id": "write-next-ok", "kind": "write", "targetPath": "next-step.md"},
+                ],
+            )
+            closed_drift_by_id = {d["id"]: d for d in closed_drift_rec["decisions"]}
+            self.assertEqual(closed_drift_by_id["touch-closed-drifted"]["decision"], "blocked_unreconciled_closed_effect_drift")
+            self.assertEqual(closed_drift_by_id["write-next-ok"]["decision"], "allow_independent_action")
+            self.assertIn("closed_drifted_on_disk", lwg.render_exception_brief(pruned_env, closed_drift_rec))
+
             drift_rec = lwg.reconcile_handoff_on_target(
                 active_env,
                 ws,
@@ -278,7 +348,7 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             self.assertEqual(drift_by_id["touch-drifted"]["decision"], "blocked_unreconciled_effect_drift")
             self.assertEqual(drift_by_id["write-next"]["decision"], "allow_independent_action")
 
-            # 4. EXP-1：部分/污染隔离阻塞退役，100% 双臂核验隔离才放行退役评估
+            # 4. EXP-1：部分/污染隔离阻塞受影响任务，按任务隔离判定不因无关未完成 T2 误锁已洁净 T1
             partial = _build_verified_bench_records()
             for idx, row in enumerate(partial):
                 if idx >= 4:
@@ -290,6 +360,21 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             contam_rep = bench.evaluate_benchmark_suite(contaminated)
             self.assertEqual(contam_rep["isolationAudit"]["status"], "contaminated")
             self.assertEqual(contam_rep["summary"]["recommendedRetirements"], [])
+
+            mixed_t1_clean_t2_incomplete = [
+                r for r in _build_verified_bench_records() if r.get("taskId") == "T1_ordinary_light_task"
+            ] + [
+                _clean_trial(
+                    "T2_implicit_capability_selection",
+                    "on",
+                    True,
+                    third_party_isolated=None,
+                    bridge_excluded=None,
+                )
+            ]
+            mixed_rep = bench.evaluate_benchmark_suite(mixed_t1_clean_t2_incomplete)
+            self.assertEqual(mixed_rep["isolationAudit"]["status"], "incomplete_isolation_evidence")
+            self.assertEqual(mixed_rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
 
             clean_rep = bench.evaluate_benchmark_suite(_build_verified_bench_records())
             self.assertEqual(clean_rep["isolationAudit"]["status"], "verified_isolated")
