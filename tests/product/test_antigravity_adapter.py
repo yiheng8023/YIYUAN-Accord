@@ -120,7 +120,14 @@ class AntigravityAdapterTests(unittest.TestCase):
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
         done = subprocess.run(
-            [sys.executable, "-B", str(Path(builder.__file__)), "--plugin-dir", str(standalone)],
+            [
+                sys.executable,
+                "-B",
+                *(["-" + "O" * sys.flags.optimize] if sys.flags.optimize else []),
+                str(Path(builder.__file__)),
+                "--plugin-dir",
+                str(standalone),
+            ],
             capture_output=True,
             text=True,
             timeout=15,
@@ -570,6 +577,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             "req(adv.SetTokenInformation(dt, 6, ctypes.byref(tdd), ctypes.sizeof(tdd)), 'SetTokenInformation')",
             "req(adv.ImpersonateLoggedOnUser(dt), 'ImpersonateLoggedOnUser')",
             "p = Path(sys.argv[1])",
+            "req(int(__debug__) == int(sys.argv[2]), f'optimize mismatch: {__debug__} vs {sys.argv[2]}')",
             "msg = 'Cannot preserve native creation DACL without inheritable parent ACEs or a token default DACL'",
             "try:",
             "    req(adv.OpenThreadToken(k32.GetCurrentThread(), 8, True, ctypes.byref(tt)), 'OpenThreadToken')",
@@ -599,7 +607,8 @@ class AntigravityAdapterTests(unittest.TestCase):
             "        os._exit(2)",
             "    k32.CloseHandle(dt); k32.CloseHandle(pt)",
         ))
-        done = subprocess.run([sys.executable, "-B", "-c", child, str(parent)],
+        opt_flags = ["-" + "O" * sys.flags.optimize] if sys.flags.optimize else []
+        done = subprocess.run([sys.executable, "-B", *opt_flags, "-c", child, str(parent), str(int(__debug__))],
                               cwd=builder.ROOT, capture_output=True, text=True, timeout=15, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse((parent / "pkg").exists())
