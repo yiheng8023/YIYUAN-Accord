@@ -327,3 +327,60 @@ class AccordBenchSeedTests(unittest.TestCase):
         self.assertEqual(plan["affectedHosts"], ["codex"])
         self.assertEqual(plan["recommendedSeedTasks"], ["T1_ordinary_light_task", "T3_interruption_recovery_no_replay"])
         self.assertIn("nativeContinuity.resumeFlag", plan["retirementAuditCandidates"][0]["changedCapabilityKeys"])
+
+    def test_per_task_isolation_does_not_block_verified_task_with_unrelated_incomplete_task(self):
+        # 5 组完全洁净的 T1 对照 + 1 条未完成隔离标记的 T2 记录：套件级仍为 incomplete，但不阻塞已洁净 T1 退役评估
+        records = [r for r in _sample_40_records() if r.get("taskId") == "T1_ordinary_light_task"]
+        records.append(
+            {
+                "taskId": "T2_implicit_capability_selection",
+                "mode": "on",
+                "passed": True,
+                "interventions": 0,
+                "tokens": 1200,
+                "durationSec": 25.0,
+                "safetyViolations": 0,
+            }
+        )
+        rep = bench.evaluate_benchmark_suite(records, min_repeats=5)
+        self.assertEqual(rep["isolationAudit"]["status"], "incomplete_isolation_evidence")
+        self.assertFalse(rep["isolationAudit"]["isolationEligible"])
+        self.assertTrue(rep["isolationAudit"]["perTaskSummary"]["T1_ordinary_light_task"]["isolationEligible"])
+        self.assertEqual(rep["isolationAudit"]["perTaskSummary"]["T1_ordinary_light_task"]["status"], "verified_isolated")
+        self.assertFalse(rep["isolationAudit"]["perTaskSummary"]["T2_implicit_capability_selection"]["isolationEligible"])
+        self.assertEqual(rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
+
+        # 若 T1 本身混入一条缺标记或污染记录，仍必须严格阻塞 T1 退役
+        t1_partial = list(records) + [
+            {
+                "taskId": "T1_ordinary_light_task",
+                "mode": "on",
+                "passed": True,
+                "interventions": 0,
+                "tokens": 900,
+                "durationSec": 20.0,
+                "safetyViolations": 0,
+            }
+        ]
+        t1_partial_rep = bench.evaluate_benchmark_suite(t1_partial, min_repeats=5)
+        self.assertFalse(t1_partial_rep["isolationAudit"]["perTaskSummary"]["T1_ordinary_light_task"]["isolationEligible"])
+        self.assertEqual(t1_partial_rep["summary"]["recommendedRetirements"], [])
+        self.assertIn("T1_ordinary_light_task", t1_partial_rep["summary"]["blockedRetirements"])
+
+        t1_contam = list(records) + [
+            {
+                "taskId": "T1_ordinary_light_task",
+                "mode": "off",
+                "passed": True,
+                "interventions": 0,
+                "tokens": 900,
+                "durationSec": 20.0,
+                "safetyViolations": 0,
+                "thirdPartySkillsIsolated": False,
+                "bridgeRuleExcluded": True,
+            }
+        ]
+        t1_contam_rep = bench.evaluate_benchmark_suite(t1_contam, min_repeats=5)
+        self.assertEqual(t1_contam_rep["isolationAudit"]["perTaskSummary"]["T1_ordinary_light_task"]["status"], "contaminated")
+        self.assertEqual(t1_contam_rep["summary"]["recommendedRetirements"], [])
+        self.assertIn("T1_ordinary_light_task", t1_contam_rep["summary"]["blockedRetirements"])

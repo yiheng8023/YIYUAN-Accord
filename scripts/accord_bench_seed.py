@@ -406,17 +406,25 @@ def audit_eval_isolation(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         has_both_arms = on_stats["total"] > 0 and off_stats["total"] > 0
         if not has_both_arms:
             incomplete_arms.append(task_id)
-        task_all_verified = (
-            has_both_arms
-            and on_stats["contaminated"] == 0
-            and off_stats["contaminated"] == 0
-            and on_stats["missing"] == 0
-            and off_stats["missing"] == 0
-        )
+        task_contaminated = any(bucket["contaminated"] > 0 for bucket in arm_map.values())
+        task_missing = any(bucket["missing"] > 0 for bucket in arm_map.values())
+        task_all_verified = has_both_arms and not task_contaminated and not task_missing
+        if task_contaminated:
+            task_status = "contaminated"
+            task_eligible = False
+        elif task_all_verified:
+            task_status = "verified_isolated"
+            task_eligible = True
+        else:
+            task_status = "incomplete_isolation_evidence"
+            task_eligible = False
         per_task_summary[task_id] = {
             "on": on_stats,
             "off": off_stats,
             "verifiedBothArms": task_all_verified,
+            "status": task_status,
+            "isolationEligible": task_eligible,
+            "contaminated": task_contaminated,
         }
 
     if violations:
@@ -512,15 +520,17 @@ def evaluate_benchmark_suite(
     flagged_regressions: list[str] = []
     inconclusive_tasks: list[str] = []
 
+    per_task_summary = isolation_audit.get("perTaskSummary", {})
     for seed in SEED_TASKS:
         tid = seed["id"]
         target_repeats = max(min_repeats, int(seed["minRepeats"]))
         comp = compare_toggle_runs(tid, records, min_repeats=target_repeats)
+        task_iso = per_task_summary.get(tid, {})
         verdict = evaluate_retirement_trigger(
             comp,
             seed_meta=seed,
-            isolation_eligible=isolation_eligible,
-            isolation_status=isolation_status,
+            isolation_eligible=bool(task_iso.get("isolationEligible", False)),
+            isolation_status=str(task_iso.get("status", "incomplete_isolation_evidence")),
         )
 
         decision = verdict["decision"]
