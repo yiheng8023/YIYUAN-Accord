@@ -441,13 +441,18 @@ def export_handoff_envelope(
     ]
 
     # 汇总尚未被接收方明确确认的已关闭 Effect 摘要（含剪枝遗留摘要与未剪枝 closed 效果节点），防止闭节点后重复写
+    confirmed_ids = {
+        str(eid)
+        for eid in graph.get("metadata", {}).get("confirmedClosedEffectIds", ())
+        if str(eid)
+    }
     closed_digests_by_id: dict[str, dict[str, Any]] = {}
     for entry in graph.get("metadata", {}).get("closedEffectDigests", ()):
         if not isinstance(entry, Mapping):
             continue
-        if entry.get("confirmedByReceiver"):
-            continue
         eid = str(entry.get("id", ""))
+        if entry.get("confirmedByReceiver") or (eid and eid in confirmed_ids):
+            continue
         rel_path = _normalize_rel_path(str(entry.get("targetPath", "")))
         digest = str(entry.get("contentSha256") or entry.get("expectedSha256") or "")
         if eid and rel_path:
@@ -461,7 +466,7 @@ def export_handoff_envelope(
     for node in nodes:
         if node.get("kind") == "effect" and node.get("status") == "closed":
             eid = str(node["id"])
-            if eid in closed_digests_by_id:
+            if eid in closed_digests_by_id or eid in confirmed_ids:
                 continue
             closed_digests_by_id[eid] = {
                 "id": eid,
@@ -513,11 +518,39 @@ def serialize_handoff_envelope(envelope: Mapping[str, Any]) -> bytes:
 def confirm_closed_effects(
     graph: Mapping[str, Any],
     confirmed_effect_ids: Sequence[str],
+    *,
+    reconcile_result: Mapping[str, Any],
+    allow_reconciled_drift: bool = False,
 ) -> dict[str, Any]:
-    """在接收端明确确认已核对关结效果摘要后，标记对应 closedEffectDigests 为已确认并移除未决防重放锁定。"""
+    """仅在接受端对账回执已实际核验对应闭合产物的盘上状态后，消费并持久化 confirmedClosedEffectIds。"""
+    if not isinstance(reconcile_result, Mapping):
+        raise ValueError("reconcile_result must be provided to confirm closed effects")
+
+    statuses_by_id: dict[str, Mapping[str, Any]] = {}
+    for item in reconcile_result.get("effectStatuses", ()):
+        if isinstance(item, Mapping) and item.get("id"):
+            statuses_by_id[str(item["id"])] = item
+
+    confirmed_list = [str(eid) for eid in confirmed_effect_ids if str(eid)]
+    for eid in confirmed_list:
+        status_item = statuses_by_id.get(eid)
+        if status_item is None:
+            raise ValueError(f"Cannot confirm closed effect {eid!r} without receiver reconciliation status")
+        state = str(status_item.get("state", ""))
+        allowed_states = {"closed_verified_present_skip_write"}
+        if allow_reconciled_drift:
+            allowed_states.update({"closed_drifted_on_disk", "closed_missing_on_disk"})
+        if state not in allowed_states:
+            raise ValueError(f"Cannot confirm closed effect {eid!r} in state {state!r}")
+
     updated = json.loads(json.dumps(graph))
-    confirmed = {str(eid) for eid in confirmed_effect_ids if str(eid)}
+    confirmed = set(confirmed_list)
     metadata = updated.setdefault("metadata", {})
+    existing_confirmed = {
+        str(eid) for eid in metadata.get("confirmedClosedEffectIds", ()) if str(eid)
+    }
+    metadata["confirmedClosedEffectIds"] = sorted(existing_confirmed | confirmed)
+
     retained: list[dict[str, Any]] = []
     for entry in metadata.get("closedEffectDigests", ()):
         if not isinstance(entry, Mapping):
@@ -601,9 +634,10 @@ def reconcile_handoff_on_target(
             drifted_effect_paths[rel] = "missing_on_disk"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
 
-    # 2b. 检查尚未经接收端确认的已关闭 Effect 摘要，防止节点闭合/剪枝后被重放写入
+    # 2b. 对尚未经接收端确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读，区分一致/漂移/缺失/越界
     confirmed_closed = {str(eid) for eid in confirmed_closed_effect_ids if str(eid)}
-    closed_effect_paths: dict[str, dict[str, Any]] = {}
+    verified_closed_effect_paths: dict[str, dict[str, Any]] = {}
+    closed_drifted_paths: dict[str, tuple[str, str]] = {}
     for closed_eff in envelope.get("closedEffectDigests", ()):
         if not isinstance(closed_eff, Mapping):
             continue
@@ -612,8 +646,52 @@ def reconcile_handoff_on_target(
             continue
         rel = _normalize_rel_path(str(closed_eff.get("targetPath", "")))
         if not rel or not _is_safe_workspace_relative_path(rel):
+            raise ValueError(f"Unsafe closed effect targetPath: {rel!r}")
+        expected_sha = str(closed_eff.get("expectedSha256") or closed_eff.get("contentSha256") or "")
+        disk_path = (ws / rel).resolve()
+        try:
+            disk_path.relative_to(ws)
+        except ValueError:
+            closed_drifted_paths[rel] = ("closed_escapes_workspace", eid)
+            effect_statuses.append({
+                "id": eid,
+                "targetPath": rel,
+                "closedEffect": True,
+                "state": "closed_escapes_workspace",
+                "expectedSha256": expected_sha,
+            })
             continue
-        closed_effect_paths[rel] = dict(closed_eff)
+        if disk_path.is_file():
+            actual_sha = _file_sha256(disk_path)
+            if not expected_sha or actual_sha == expected_sha:
+                verified_closed_effect_paths[rel] = dict(closed_eff)
+                effect_statuses.append({
+                    "id": eid,
+                    "targetPath": rel,
+                    "closedEffect": True,
+                    "state": "closed_verified_present_skip_write",
+                    "expectedSha256": expected_sha,
+                    "actualSha256": actual_sha,
+                })
+                continue
+            closed_drifted_paths[rel] = ("closed_drifted_on_disk", eid)
+            effect_statuses.append({
+                "id": eid,
+                "targetPath": rel,
+                "closedEffect": True,
+                "state": "closed_drifted_on_disk",
+                "expectedSha256": expected_sha,
+                "actualSha256": actual_sha,
+            })
+        else:
+            closed_drifted_paths[rel] = ("closed_missing_on_disk", eid)
+            effect_statuses.append({
+                "id": eid,
+                "targetPath": rel,
+                "closedEffect": True,
+                "state": "closed_missing_on_disk",
+                "expectedSha256": expected_sha,
+            })
 
     # 3. 收集暂停域与未决窄锁作用域
     pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
@@ -670,14 +748,26 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if kind == "write" and target_rel and target_rel in closed_effect_paths:
+        if target_rel and target_rel in closed_drifted_paths:
+            drift_state, closed_eid = closed_drifted_paths[target_rel]
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_unreconciled_closed_effect_drift",
+                "targetPath": target_rel,
+                "driftState": drift_state,
+                "closedEffectId": closed_eid,
+            })
+            blocked_actions += 1
+            continue
+
+        if kind == "write" and target_rel and target_rel in verified_closed_effect_paths:
             decisions.append({
                 "id": aid,
                 "decision": "skip_duplicate_write_closed_effect",
                 "targetPath": target_rel,
-                "closedEffectId": closed_effect_paths[target_rel].get("id"),
+                "closedEffectId": verified_closed_effect_paths[target_rel].get("id"),
                 "soleWriterVerificationRequired": bool(
-                    closed_effect_paths[target_rel].get("soleWriterVerificationRequired", True)
+                    verified_closed_effect_paths[target_rel].get("soleWriterVerificationRequired", True)
                 ),
             })
             duplicate_writes_prevented += 1
@@ -705,7 +795,8 @@ def reconcile_handoff_on_target(
                 tgt in protected_map
                 or tgt in verified_effect_paths
                 or tgt in drifted_effect_paths
-                or tgt in closed_effect_paths
+                or tgt in verified_closed_effect_paths
+                or tgt in closed_drifted_paths
             ):
                 invariant_violations.append(f"forbidden_allow_on_locked_target:{dec['id']}")
 
@@ -762,12 +853,17 @@ def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[s
     history.append(summary)
 
     # 剪枝闭环效果节点时保留未确认的 closedEffectDigests，防跨会话重放重复写直到接收方明确确认
-    digests = list(metadata.get("closedEffectDigests", ()))
-    known_ids = {str(item.get("id", "")) for item in digests if isinstance(item, Mapping)}
+    confirmed_ids = {str(x) for x in metadata.get("confirmedClosedEffectIds", ()) if str(x)}
+    digests = [
+        item
+        for item in metadata.get("closedEffectDigests", ())
+        if isinstance(item, Mapping) and str(item.get("id", "")) not in confirmed_ids
+    ]
+    known_ids = {str(item.get("id", "")) for item in digests}
     for node in pruned_nodes:
         if node.get("kind") == "effect" and node.get("status") == "closed":
             nid = str(node["id"])
-            if nid in known_ids:
+            if nid in confirmed_ids or nid in known_ids:
                 continue
             known_ids.add(nid)
             digests.append({
@@ -781,6 +877,8 @@ def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[s
             })
     if digests:
         metadata["closedEffectDigests"] = digests
+    elif "closedEffectDigests" in metadata:
+        metadata["closedEffectDigests"] = []
     return updated, summary
 
 
@@ -930,7 +1028,7 @@ def render_exception_brief(
             if not isinstance(dec, Mapping):
                 continue
             decision_name = str(dec.get("decision", ""))
-            if decision_name == "skip_duplicate_write" or decision_name.startswith("blocked_"):
+            if decision_name in ("skip_duplicate_write", "skip_duplicate_write_closed_effect") or decision_name.startswith("blocked_"):
                 target_label = dec.get("targetPath") or dec.get("domain") or ""
                 reconcile_alerts.append(
                     f"- 阻断/防重动作 `{dec.get('id', '')}` -> `{target_label}` (`{decision_name}`)"
@@ -939,7 +1037,14 @@ def render_exception_brief(
             if isinstance(drift, Mapping):
                 reconcile_alerts.append(f"- 受保护目标偏离 `{drift.get('path', '')}`: {drift.get('reason', '')}")
         for eff_st in reconcile_result.get("effectStatuses", ()):
-            if isinstance(eff_st, Mapping) and eff_st.get("state") in ("drifted_on_disk", "missing_on_disk", "escapes_workspace"):
+            if isinstance(eff_st, Mapping) and eff_st.get("state") in (
+                "drifted_on_disk",
+                "missing_on_disk",
+                "escapes_workspace",
+                "closed_drifted_on_disk",
+                "closed_missing_on_disk",
+                "closed_escapes_workspace",
+            ):
                 reconcile_alerts.append(f"- 产物状态异常 `{eff_st.get('targetPath', '')}`: {eff_st.get('state', '')}")
 
     lines = [
@@ -1032,7 +1137,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.output:
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 args.output.write_bytes(serialized)
-            sys.stdout.write(serialized.decode("utf-8") + "\n")
+            stdout_buf = getattr(sys.stdout, "buffer", None)
+            if stdout_buf is not None:
+                if hasattr(sys.stdout, "flush"):
+                    sys.stdout.flush()
+                stdout_buf.write(serialized)
+                stdout_buf.flush()
+            else:
+                sys.stdout.write(serialized.decode("utf-8"))
             return 0
 
         if args.command == "reconcile":
