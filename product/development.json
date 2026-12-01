@@ -389,14 +389,16 @@
       "scripts/probe_host_capabilities.py",
       "tests/product/test_host_capability_probe.py",
       "scripts/live_working_graph.py",
-      "tests/product/test_live_working_graph.py"
+      "tests/product/test_live_working_graph.py",
+      "scripts/accord_bench_seed.py",
+      "tests/product/test_accord_bench_seed.py"
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5480000,
-      "maxTrackedFiles": 250,
+      "maxProductCodeAndTestBytes": 5495000,
+      "maxTrackedFiles": 252,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Reconciled budget after merging EXP-2 and EXP-3; continuing remaining merges."
+      "rationale": "Reconciled budget after merging EXP-2, EXP-3, and EXP-1; continuing EXP-4 merge."
     }
   },
   "source": {
