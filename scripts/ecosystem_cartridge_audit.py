@@ -282,6 +282,7 @@ def route_cartridge_for_task(
             "reason": "no_third_party_cartridges_available",
         }
 
+    host_decision_provided = host_selected_skills is not None
     explicit_norm = explicit_skill.strip().lower() if explicit_skill else None
     host_selected_norms: dict[str, int] = {}
     for idx, raw_name in enumerate(host_selected_skills or ()):
@@ -296,6 +297,7 @@ def route_cartridge_for_task(
     task_tokens = _tokenize_keywords(task_summary)
 
     scored: list[tuple[int, str, str, str, Mapping[str, Any]]] = []
+    recommended_hits: list[tuple[int, str, dict[str, Any]]] = []
     skipped_protected: list[str] = []
     authorization_required: list[str] = []
 
@@ -304,9 +306,34 @@ def route_cartridge_for_task(
         name_norm = name.lower()
         desc = str(item.get("description", ""))
         disabled_auto = bool(item.get("disableModelInvocation"))
+        inv_policy = str(
+            item.get(
+                "invocationPolicy",
+                "explicit_authorization_required" if disabled_auto else "auto_eligible",
+            )
+        )
         is_explicit_match = explicit_norm is not None and name_norm == explicit_norm
         is_authorized_protected = is_explicit_match or (name_norm in authorized_norms)
-        is_host_selected = name_norm in host_selected_norms
+        is_host_selected = host_decision_provided and (name_norm in host_selected_norms)
+
+        # 词面重合仅作为推荐候选线索，绝不越过宿主语义裁决直接进入实际加载集
+        item_tokens = _tokenize_keywords(f"{name} {desc}")
+        matched_tokens = sorted(task_tokens & item_tokens)
+        overlap = len(matched_tokens)
+        if overlap > 0 and float(voi_score) >= 0.30:
+            recommended_hits.append(
+                (
+                    overlap,
+                    name_norm,
+                    {
+                        "name": name,
+                        "overlapScore": overlap,
+                        "matchedTokens": matched_tokens,
+                        "disableModelInvocation": disabled_auto,
+                        "invocationPolicy": inv_policy,
+                    },
+                )
+            )
 
         if disabled_auto and not is_authorized_protected:
             skipped_protected.append(name)
@@ -325,12 +352,9 @@ def route_cartridge_for_task(
         if is_host_selected:
             rank_score = max(1001, 1500 - host_selected_norms[name_norm])
             scored.append((rank_score, "host_semantic_selection", auth_basis, name, item))
-            continue
 
-        item_tokens = _tokenize_keywords(f"{name} {desc}")
-        overlap = len(task_tokens & item_tokens)
-        if overlap > 0 and float(voi_score) >= 0.30:
-            scored.append((overlap, "lexical_overlap", auth_basis, name, item))
+    recommended_hits.sort(key=lambda tup: (-tup[0], tup[1]))
+    recommended_candidates = [entry for _ov, _nm, entry in recommended_hits]
 
     scored.sort(key=lambda tup: (-tup[0], tup[3].lower()))
     selected: list[dict[str, Any]] = []
@@ -372,29 +396,32 @@ def route_cartridge_for_task(
         selected.append(entry)
 
     if not selected:
-        if include_selection_catalog and catalog and task_summary.strip() and not host_selected_norms:
+        if include_selection_catalog and catalog and task_summary.strip() and not host_decision_provided and explicit_norm is None:
             return {
                 "status": "host_semantic_selection_required",
                 "selectedCartridges": [],
+                "recommendedCandidates": recommended_candidates,
                 "skippedProtectedCartridges": sorted(skipped_protected),
                 "authorizationRequiredCartridges": sorted(authorization_required),
                 "selectionCatalog": catalog,
                 "fallbackMode": "delegate_to_host_semantic_selection",
-                "reason": "lexical_match_insufficient_surface_catalog_for_host_semantic_selection",
+                "reason": "lexical_candidates_advisory_only_await_host_semantic_selection",
             }
         return {
             "status": "no_cartridge_selected",
             "selectedCartridges": [],
+            "recommendedCandidates": recommended_candidates,
             "skippedProtectedCartridges": sorted(skipped_protected),
             "authorizationRequiredCartridges": sorted(authorization_required),
             "selectionCatalog": catalog,
             "fallbackMode": "host_native",
-            "reason": "no_eligible_cartridge_matched_or_voi_below_threshold",
+            "reason": "host_selected_empty_set" if host_decision_provided else "no_eligible_cartridge_selected_or_authorization_missing",
         }
 
     return {
         "status": "cartridges_selected",
         "selectedCartridges": selected,
+        "recommendedCandidates": recommended_candidates,
         "skippedProtectedCartridges": sorted(skipped_protected),
         "authorizationRequiredCartridges": sorted(authorization_required),
         "selectionCatalog": catalog,
@@ -417,7 +444,7 @@ def audit_context_tax(
     *,
     resident_budget_tokens: int = 1000,
 ) -> dict[str, Any]:
-    """对常驻启动指令/配置文件执行只读上下文税审计（默认红线 <= 1,000 tokens，缺失文件报未知态并区分源文件与实际注入）。"""
+    """对常驻启动指令/配置文件执行只读上下文税审计：无宿主加载观测时严格返回 observedInjectedTokens=None，仅以独立字段报告源文件预算预估。"""
     if resident_budget_tokens <= 0:
         raise ValueError("resident_budget_tokens must be positive")
 
@@ -426,9 +453,12 @@ def audit_context_tax(
     resident_bytes = 0
     total_readable_bytes = 0
     source_file_estimate_total = 0
-    observed_injected_total = 0
+    projected_resident_total = 0
     resident_estimate_total = 0
     on_demand_source_estimate_total = 0
+    observed_partial_total = 0
+    active_entry_count = 0
+    observed_active_count = 0
 
     for entry in entries:
         label = str(entry.get("label", entry.get("path", "<inline>")))
@@ -453,42 +483,68 @@ def audit_context_tax(
         est_tokens = estimate_tokens_conservative(text)
         loaded_evidence = bool(entry.get("loadedEvidence"))
         explicit_obs = entry.get("observedInjectedTokens")
+
         if explicit_obs is not None:
-            obs_tokens = int(explicit_obs)
-        elif loading_mode == "resident":
-            obs_tokens = est_tokens
+            entry_observed: int | None = int(explicit_obs)
+        elif loaded_evidence:
+            entry_observed = est_tokens
         else:
-            obs_tokens = est_tokens if loaded_evidence else 0
+            entry_observed = None
+
+        projected_tokens = est_tokens if loading_mode == "resident" else (est_tokens if loaded_evidence or entry_observed else 0)
 
         total_readable_bytes += byte_len
         source_file_estimate_total += est_tokens
-        observed_injected_total += obs_tokens
+        projected_resident_total += projected_tokens
         if loading_mode == "resident":
             resident_estimate_total += est_tokens
             resident_bytes += byte_len
         else:
             on_demand_source_estimate_total += est_tokens
-            if obs_tokens > 0:
+            if projected_tokens > 0:
                 resident_bytes += byte_len
+
+        if loading_mode == "resident" or entry_observed is not None:
+            active_entry_count += 1
+            if entry_observed is not None:
+                observed_active_count += 1
+                observed_partial_total += entry_observed
 
         audited_entries.append(
             {
                 "label": label,
                 "loadingMode": loading_mode,
                 "bytes": byte_len,
-                "estimatedTokens": obs_tokens if loading_mode == "on_demand" else est_tokens,
+                "estimatedTokens": projected_tokens,
                 "sourceFileEstimateTokens": est_tokens,
-                "observedInjectedTokens": obs_tokens,
+                "projectedResidentEstimateTokens": projected_tokens,
+                "observedInjectedTokens": entry_observed,
                 "loadedEvidence": loaded_evidence,
             }
         )
 
     coverage_complete = len(missing_entries) == 0
+    if observed_active_count == 0:
+        observed_injected_out: int | None = None
+        injection_status = "unobserved_source_estimate_only"
+        budget_eval_tokens = projected_resident_total
+        budget_basis = "projected_resident_source_estimate"
+    elif (not coverage_complete) or (observed_active_count < active_entry_count):
+        observed_injected_out = None
+        injection_status = "partial_observation_unknown"
+        budget_eval_tokens = projected_resident_total
+        budget_basis = "projected_resident_source_estimate"
+    else:
+        observed_injected_out = observed_partial_total
+        injection_status = "observed_with_evidence"
+        budget_eval_tokens = observed_partial_total
+        budget_basis = "observed_injected_tokens"
+
     if not coverage_complete:
         over_by: int | None = None
         status = "incomplete_coverage_unknown"
     else:
-        over_by = max(0, observed_injected_total - resident_budget_tokens)
+        over_by = max(0, budget_eval_tokens - resident_budget_tokens)
         status = "within_budget" if over_by == 0 else "over_budget_audit_warning"
 
     return {
@@ -499,9 +555,13 @@ def audit_context_tax(
         "coverageComplete": coverage_complete,
         "totalBytes": resident_bytes,
         "totalReadableSourceBytes": total_readable_bytes,
-        "totalEstimatedTokens": observed_injected_total,
+        "totalEstimatedTokens": budget_eval_tokens,
         "sourceFileEstimateTokens": source_file_estimate_total,
-        "observedInjectedTokens": observed_injected_total,
+        "projectedResidentEstimateTokens": projected_resident_total,
+        "observedInjectedTokens": observed_injected_out,
+        "observedInjectedPartialTokens": observed_partial_total if observed_active_count > 0 else 0,
+        "injectionObservationStatus": injection_status,
+        "budgetBasis": budget_basis,
         "residentEstimatedTokens": resident_estimate_total,
         "onDemandSourceEstimateTokens": on_demand_source_estimate_total,
         "overBudgetByTokens": over_by,
@@ -523,7 +583,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p_route.add_argument("--task", required=True, help="任务需求摘要")
     p_route.add_argument("--root", action="append", required=True, type=Path)
     p_route.add_argument("--explicit-skill")
-    p_route.add_argument("--host-selected", action="append", default=[])
+    p_route.add_argument("--host-selected", action="append", default=None)
+    p_route.add_argument("--host-selected-empty", action="store_true")
     p_route.add_argument("--authorize-skill", action="append", default=[])
     p_route.add_argument("--load-originals", action="store_true")
     p_route.add_argument("--voi", type=float, default=0.5)
@@ -558,11 +619,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "route-cartridge":
             disc = discover_cartridges(args.root)
+            host_selected_arg = (
+                [] if (args.host_selected is None and args.host_selected_empty) else args.host_selected
+            )
             routed = route_cartridge_for_task(
                 args.task,
                 disc["cartridges"],
                 explicit_skill=args.explicit_skill,
-                host_selected_skills=args.host_selected,
+                host_selected_skills=host_selected_arg,
                 authorized_protected_skills=args.authorize_skill,
                 voi_score=args.voi,
                 allow_voi_escalation=args.allow_voi_escalation,
