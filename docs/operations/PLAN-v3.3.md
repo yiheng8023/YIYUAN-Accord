@@ -8,8 +8,8 @@
 
 **待发布。** 当前开发版为 r223。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **Antigravity。** PR #2 已集成。[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3) 的 `87ad034b` 已补两项定向断言，SMB 说明及托管终态待核。ACP 原件已核，Desktop 冒烟待可用的桌面连接。[协作记录](#antigravity-collaboration)
-- **主线验收。** `b0985d07` 已准入已选入口交付并补齐 A01 所需证据。`2e5c3267` 已正式准入 A03 的无催促恢复，A03 其余三项沿用既有报告。A04、A07、A08 原报告可复核。A05 必要接管及联合资格待核。[验收证据](#r223-acceptance-evidence)
+- **Antigravity。** #3 至 #10 的代码和实测记录已随 #11 合入宿主集成分支。#11 的两轮 CI 共 18 项通过。元指导 #12 已在维护主线试合，正式合入另行裁定。[协作记录](#antigravity-collaboration)
+- **主线验收。** `b0985d07` 已准入已选入口交付并补齐 A01 所需证据。`2e5c3267` 已正式准入 A03 的无催促恢复，A03 其余三项沿用既有报告。A04、A07、A08 原报告可复核。A05 已见原位恢复，仍缺必要交权后的同业务首项交付，联合资格待核。[验收证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期。Windows 默认沙箱的限制单独记录。
 - **发版准备。** 完成必要功能和影响验收、整版 Astra 审核、精确托管检查及发行材料。发行后核回公开版本及本机各适用入口的实际作用和收尾。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -31,6 +31,8 @@
 本版核验 Codex CLI、Desktop、VS Code 和 SDK 各自承担的职责。ChatGPT 桌面与手机 Remote 共用同一通信原件，业务执行归获准的电脑。Work Local 已延期，Windows 默认沙箱的实际限制单独保留。其他宿主沿各自原生接口继续复核本地适配。 [宿主适配与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
 
 <a id="antigravity-collaboration"></a>
+
+12 月 2 日，Antigravity 修正了闭合效果回执匹配和实测 token 计量。主维护方独立核到 A→B→A 时会重新检查磁盘、仅有加载证据时总数保留未知。候选 `db9af0b7` 两组托管矩阵各 9 项通过。集成分支 `3acd4e5f` 与受审提交文件树相同，#5 的 Desktop 原件已随之纳入，指向旧主题分支的 PR 已关闭。#11、#12 与维护主线的试合提交 `cd85e81f` 通过产品、开发契约及 Codex 声明检查。[复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#pullrequestreview-6145641991) · [集成提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/3acd4e5f5dfb3051b2ffa77ceb1dfa203858ea39)
 
 **Antigravity 协作开发。** 从 r220 的实现提交 `20adac73` 起，Gemini 在独立工作区和功能分支开发 Antigravity 适配，向 `integration/3.3.20-hosts` 提 PR。主27负责共享核心、跨宿主影响复核、合入和最终发行。双方遇到影响多宿主的取舍，可在 PR 用具体任务、原件和备选方案共同判断。用户同意为解决实质问题调整发版时间。Antigravity 的分发范围按其实际交付另行决定。
 
@@ -113,6 +115,8 @@ r223 在主27正式生效。原生回读八项 Hook 全部受信，第 137 条�
 主27从修订 129 续到 132，核完第 146 份原生输入及本轮截图的四个部件，保护源、输出和 31 项未决逐一保留。基于 r223 运行时的两次 Windows SDK 普通模型实测中，首次源端在连续压缩后自行提议，缺少有效容量信号时保留源端写权。第二次把源窗口设为 32,768，宿主报 31,129，源端在最近响应边界用量为 21,078 时自行提出接管。独立冷接收方核对五份原件，取得隔离结果的唯一写权，首写 4,489 字节。源退订后仍有原生历史可恢复，接收方在新回合读回相同摘要。账本修订 19 已结算，活动转移和所属进程归零。本次实测覆盖受限窗口下的主动择时和接管，已注册维护任务的自然择时按其自身证据核验。 [接管及终态回读](C:/t/accord-r223-capacity-145/native-readback.json)
 
 <a id="r223-acceptance-evidence"></a>
+
+12 月 2 日，核查了 Antigravity 维护 PR #11 的 2,336 条增量原生记录及其中 6 次自然压缩。第 3359 步压缩后，原会话推送 `a109b785` 并完成 PR 反馈和交付。该现场支持原位恢复，没有出现必要的独立接管。A05 已准入的环节沿用原判。[核查记录](C:/t/accord-a05-dec02-_etolx2x/natural-observation.json)
 
 A05 原登记业务 `v33-live-development-20261013-01` 的自然自主接管本轮未获证据准入。已核完整登记原生片段和 15 个关键节点，登记回合在同一会话压缩后完成。主动察觉、必要的独立接管和放权后实质续作三项仍缺同一业务的证据。保留原位续作、防重放、继承和恢复成本三项的历史正式支持，以及主26→27、权限受限和窗口受限实测各自结果。下次真实维护中出现连续性风险时，沿已有机制记录实际择时和交权后续作。主27续到修订 134，两条新增输入已纳入。 [主线裁定](C:/t/accord-r223-a05-natural-148/a05-decision.json) · [独立原件复核](C:/t/accord-r223-a05-natural-provenance-147/original-source-verdict.json)
 
