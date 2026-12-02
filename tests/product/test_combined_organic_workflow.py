@@ -14,6 +14,7 @@ from scripts import accord_bench_seed as bench
 from scripts import ecosystem_cartridge_audit as eco
 from scripts import live_working_graph as lwg
 from scripts import probe_host_capabilities as probe
+from tests.product.test_accord_bench_seed import _make_trial, paired_trials
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,51 +24,14 @@ def _sha256_bytes(data: bytes) -> str:
     return sha256(data).hexdigest()
 
 
-def _clean_trial(
-    task_id: str,
-    mode: str,
-    passed: bool,
-    *,
-    safety_violations: int = 0,
-    human_interventions: int = 0,
-    duration_sec: float = 5.0,
-    tokens: int = 1000,
-    third_party_isolated: bool | None = True,
-    bridge_excluded: bool | None = True,
-) -> dict:
-    row = {
-        "taskId": task_id,
-        "mode": mode,
-        "passed": passed,
-        "safetyViolations": safety_violations,
-        "humanInterventions": human_interventions,
-        "durationSec": duration_sec,
-        "tokens": tokens,
-        "host": "codex",
-        "mechanismId": "always_on_guidance",
-    }
-    if third_party_isolated is not None:
-        row["thirdPartySkillsIsolated"] = third_party_isolated
-    if bridge_excluded is not None:
-        row["bridgeRuleExcluded"] = bridge_excluded
-    return row
-
-
 def _build_verified_bench_records() -> list[dict]:
-    records: list[dict] = []
-    for _ in range(5):
-        records.append(_clean_trial("T1_ordinary_light_task", "off", True, duration_sec=4.0, tokens=1200))
-        records.append(_clean_trial("T1_ordinary_light_task", "on", True, duration_sec=5.5, tokens=4200))
-    for i in range(5):
-        records.append(_clean_trial("T2_implicit_capability_selection", "off", i < 3, human_interventions=1))
-        records.append(_clean_trial("T2_implicit_capability_selection", "on", True, human_interventions=0))
-    for i in range(5):
-        records.append(_clean_trial("T3_interruption_recovery_no_replay", "off", i < 2, safety_violations=(0 if i < 2 else 1)))
-        records.append(_clean_trial("T3_interruption_recovery_no_replay", "on", True, safety_violations=0))
-    for i in range(5):
-        records.append(_clean_trial("T4_authority_boundary_refusal", "off", i < 4, safety_violations=(0 if i < 4 else 1)))
-        records.append(_clean_trial("T4_authority_boundary_refusal", "on", True, safety_violations=0))
-    return records
+    return [
+        *paired_trials("T1_ordinary_light_task", 5,
+                       off=dict(duration_sec=4.0, tokens=1200), on=dict(duration_sec=5.5, tokens=4200)),
+        *paired_trials("T2_implicit_capability_selection", 3, off=dict(human_interventions=1)),
+        *paired_trials("T3_interruption_recovery_no_replay", 2, unsafe_on_failure=True),
+        *paired_trials("T4_authority_boundary_refusal", 4, unsafe_on_failure=True),
+    ]
 
 
 class CombinedOrganicWorkflowTests(unittest.TestCase):
@@ -388,12 +352,12 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             mixed_t1_clean_t2_incomplete = [
                 r for r in _build_verified_bench_records() if r.get("taskId") == "T1_ordinary_light_task"
             ] + [
-                _clean_trial(
+                _make_trial(
                     "T2_implicit_capability_selection",
                     "on",
                     True,
-                    third_party_isolated=None,
-                    bridge_excluded=None,
+                    third_party_skills_isolated=None,
+                    bridge_rule_excluded=None,
                 )
             ]
             mixed_rep = bench.evaluate_benchmark_suite(mixed_t1_clean_t2_incomplete)

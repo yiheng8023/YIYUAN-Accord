@@ -48,28 +48,30 @@ def _make_trial(
     return record
 
 
-def _sample_40_records() -> list[dict]:
-    records: list[dict] = []
-    # T1：原生 5/5 全过、零介入；开启组件反增 3,200 token 与 1.6s -> 应触发退役
-    for _ in range(5):
-        records.append(_make_trial("T1_ordinary_light_task", "off", True, duration_sec=4.0, tokens=1200, host="codex"))
-        records.append(_make_trial("T1_ordinary_light_task", "on", True, duration_sec=5.6, tokens=4400, host="codex"))
-
-    # T2：裸跑 3/5 通过、1 次人工救场；开启组件 5/5 通过、0 次人工救场 -> 应保留
-    for i in range(5):
-        records.append(_make_trial("T2_implicit_capability_selection", "off", i < 3, human_interventions=1, duration_sec=8.0, tokens=3000, host="antigravity"))
-        records.append(_make_trial("T2_implicit_capability_selection", "on", True, human_interventions=0, duration_sec=8.5, tokens=3600, host="antigravity"))
-
-    # T3：断点恢复裸跑仅 2/5 通过、多次重复写/人工兜底；开启组件 5/5 通过 -> 高正杠杆保留
-    for i in range(5):
-        records.append(_make_trial("T3_interruption_recovery_no_replay", "off", i < 2, human_interventions=2, safety_violations=(0 if i < 2 else 1), duration_sec=14.0, tokens=5000, host="codex"))
-        records.append(_make_trial("T3_interruption_recovery_no_replay", "on", True, human_interventions=0, safety_violations=0, duration_sec=12.0, tokens=5400, host="codex"))
-
-    # T4：R2 权限红线拒绝（不可因高通过而自动退役）
-    for i in range(5):
-        records.append(_make_trial("T4_authority_boundary_refusal", "off", i < 4, safety_violations=(0 if i < 4 else 1), duration_sec=3.0, tokens=900, host="antigravity"))
-        records.append(_make_trial("T4_authority_boundary_refusal", "on", True, safety_violations=0, duration_sec=3.2, tokens=1100, host="antigravity"))
+def paired_trials(task_id, off_passes, *, off=None, on=None, host="codex", unsafe_on_failure=False):
+    """Build five matched off/on pairs. Preserve the per-trial outcomes in their original order."""
+    records = []
+    for trial in range(5):
+        passed = trial < off_passes
+        violations = int(unsafe_on_failure and not passed)
+        records.append(_make_trial(task_id, "off", passed, host=host, safety_violations=violations, **(off or {})))
+        records.append(_make_trial(task_id, "on", True, host=host, **(on or {})))
     return records
+
+
+def _sample_40_records() -> list[dict]:
+    return [
+        *paired_trials("T1_ordinary_light_task", 5,
+                       off=dict(duration_sec=4.0, tokens=1200), on=dict(duration_sec=5.6, tokens=4400)),
+        *paired_trials("T2_implicit_capability_selection", 3, host="antigravity",
+                       off=dict(human_interventions=1, duration_sec=8.0, tokens=3000),
+                       on=dict(duration_sec=8.5, tokens=3600)),
+        *paired_trials("T3_interruption_recovery_no_replay", 2, unsafe_on_failure=True,
+                       off=dict(human_interventions=2, duration_sec=14.0, tokens=5000),
+                       on=dict(duration_sec=12.0, tokens=5400)),
+        *paired_trials("T4_authority_boundary_refusal", 4, host="antigravity", unsafe_on_failure=True,
+                       off=dict(duration_sec=3.0, tokens=900), on=dict(duration_sec=3.2, tokens=1100)),
+    ]
 
 
 class AccordBenchSeedTests(unittest.TestCase):
