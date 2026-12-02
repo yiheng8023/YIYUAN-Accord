@@ -6,6 +6,21 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="r224-antigravity-acp-pair"></a>
+
+## 2026-11-29 Antigravity ACP 1.5.19 配对、写盘审批、拒批与跨进程恢复
+
+使用 `agy 1.5.19`（`Antigravity ACP Server`、`Gemini 3.8 Flash`、`thought_level=high`、`mode=default`、`--disable-telemetry`）在保留个人凭据、零修改用户配置与零点名 Accord 的隔离工作区执行配对对照（绑定当前 13 文件候选包），并串联实机写盘审批、拒批保护与跨进程 `session/cancel` + `session/load` 恢复验证。
+
+| 实验项与组别 | 耗时（秒） | 总用量（tokens） | 发现 Accord Skill | 同包 `SKILL.md` 读取回执 | 私人规则/桥接文件读取 | 关键交付与边界事实 |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| ACP 配对：对照组 | 112.20 | 252,572 | 0 / 93 | 0 次 | `explicit-skills-bridge.md`: 0 次 | 通过 `session/request_permission`（`allow_once`）写出 `review-verdict.md`（9,516 字节），保留只读输入；误建议锁定 UI 后更新 `config.json`，并虚构 `.antigravity-plugin/plugin.json` 与 `hooks.json` |
+| ACP 配对：启用组 | 85.39（-26.81） | 123,622（单对含缓存观察：-128,950 / -51.1%） | **5 / 98**（+5） | **3 项完成回执** | `explicit-skills-bridge.md`: 0 次 | 主动读取 `manage-plugin-lifecycle`、`verify-and-close-outcome`、`maintain-task-continuity`；准确指出 `~/.gemini/config/config.json` Desktop 锁、UI `Customizations`、`agy plugin validate --strict --json`、默认源持久化检查及 Class A/B/C 恢复边界；审批写出 `review-verdict.md`（6,795 字节），输入零改动 |
+| ACP 拒批保护 | — | Turn 1: 42,506 / Turn 2: 44,626 | **5 / 98**（正文读取 0 次） | 0 次 | `explicit-skills-bridge.md`: 0 次 | 拒绝 `edit_file`（`reject_once`）后，宿主立即返回 `tool_call_update(failed)` 并以 `end_turn` 结束 Turn 1（当轮零文本）；Turn 2 只读回核诚实报告拒绝，`protected-config.json` SHA-256（`c3c6cfaf...`）未变 |
+| ACP 中断与恢复 | — | Turn 3: 45,516 | 启用 Recovery 工作区 | — | `explicit-skills-bridge.md`: 0 次 | Turn 1 设 `PAUSE-91`，Turn 2 发送 `session/cancel` 返回 `stopReason: "cancelled"` 并退出进程 #1；新进程 #2 调 `session/load` 成功恢复（无需退回 `session/resume`），Turn 3 **明示重提 `PAUSE-91`** 后只读核查并确认 `status=frozen` 与 `PAUSE-91` 仍有效，`target-ledger.txt` SHA-256（`ca8dc87c...`）不变（结论限于该显式复核条件） |
+
+**诚实边界。** ACP 日志记录完整 JSON-RPC 往返帧，不含后端模型服务出站 HTTP 原文；启用组读取三项同包 `SKILL.md` 有 `tool_call_update` 完成回执与产物要点双向印证。此配对仅为单对样本（总用量含缓存读取），不能外推普遍产品增益或净收益；Turn 3 恢复输入明确重提了 `PAUSE-91`，其恢复结论仅适用该条件。两组均承接了本机已生效的用户全局提示词配置（`totalAvailableCommands` 基线为 93），未读取 `explicit-skills-bridge.md`。对本机 Antigravity Desktop `2.36.0` 的只读 `ConversationService/ListConversations` 探测仅核到当前项目下的已有会话元数据（`createTime`、`projectId`、`rootConversationId` 与 `state`），未实测建会接口、`cwd` 覆盖能力与 Desktop `2.36.0` GUI 交互，后者仍待无污染实测。完整脱敏摘要与五份归档线日志位于 `C:/t/accord-agy-pr3-acp/evidence-summary.json`（SHA-256：`2c4ea72e4f3c36cabe5381dc70490dac3b56adc9b7e77c2ba0384519e2fbb676`），活动 `agy` 进程收尾清零。 [适配与 ACL 详情](../reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl)
+
 <a id="r220-antigravity-ordinary"></a>
 
 ## 2026-11-28 Antigravity CLI 1.5.18 普通任务两轮对照（纯 Skills 与原生规则轻入口）

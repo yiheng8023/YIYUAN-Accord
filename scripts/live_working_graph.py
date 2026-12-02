@@ -1,0 +1,1359 @@
+"""便携四节点活体工作图、反私有死链守卫与跨宿主交接原型（EXP-3）。
+
+本模块以“图作为单一机器状态真源，文件系统与 Git 作为内容寻址承载”为核心设计：
+1. 仅使用 4 类活跃节点（intent_pause、capability、effect、unknown）表达跨宿主因果链；
+2. 原生支持合法孤立/探索节点（allowIsolated/exploratory），体现有序闭环与无序探索并存；
+3. 强制拦截本机私有绝对路径、.tmp 与宿主私有 URI，杜绝不可移植死链进入工作图；
+4. 导出严格 < 4 KB 的跨宿主交接信封，接收端无需源对话长日志即可防重复写、守暂停、保资产；
+5. 支持闭合节点凋亡裁剪与一屏 CURRENT.md 自动投影，消除多文档手工对齐税。
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path, PurePosixPath
+import re
+import sys
+from typing import Any, Mapping, Sequence
+
+
+GRAPH_SCHEMA = "yiyuan-accord-live-working-graph/v1"
+ENVELOPE_SCHEMA = "yiyuan-accord-handoff-envelope/v1"
+RECONCILE_SCHEMA = "yiyuan-accord-handoff-reconcile/v1"
+MAX_HANDOFF_ENVELOPE_BYTES = 4096
+
+NODE_KINDS = ("intent_pause", "capability", "effect", "unknown")
+NODE_STATUSES = ("active", "verified", "closed", "deprecated", "exploratory")
+RELATION_TYPES = ("governs", "verifies", "blocks", "supersedes", "produced_by")
+RELATION_STATUSES = ("candidate", "verified", "deprecated", "disputed")
+SOURCE_TYPES = ("user_bound", "runtime_observed", "probe_verified", "flywheel")
+
+_WINDOWS_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
+_POSIX_PRIVATE_PREFIXES = ("/Users/", "/home/", "/tmp/", "/var/", "/private/", "/mnt/")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _canonical_json_bytes(payload: Any) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _is_valid_sha256(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SHA256_RE.fullmatch(value.strip()))
+
+
+def _normalize_closed_entry(eid: Any, target_path: Any, digest: Any) -> tuple[str, str, str]:
+    norm_id = str(eid or "").strip()
+    rel_path = _normalize_rel_path(str(target_path or ""))
+    norm_sha = str(digest or "").strip()
+    if not norm_id or not _is_safe_workspace_relative_path(rel_path):
+        raise ValueError(f"Unsafe closed effect targetPath: {rel_path!r}")
+    if not _is_valid_sha256(norm_sha):
+        raise ValueError(f"Closed effect {norm_id!r} missing valid expectedSha256")
+    return norm_id, rel_path, norm_sha
+
+
+def _closed_effect_receipt_matches(
+    receipt: Any,
+    *,
+    task_id: str,
+    goal: str,
+    revision: str,
+    effect_id: str,
+    target_path: str,
+    expected_sha: str,
+) -> bool:
+    """单一回执判定：仅当绑定当前任务、目标、修订、产物目标与内容版本且核验状态合法时才免除重新核对。"""
+    if not isinstance(receipt, Mapping) or not task_id or not goal or not effect_id:
+        return False
+    if (
+        str(receipt.get("taskId", "")).strip() != task_id
+        or str(receipt.get("goal", "")).strip() != goal
+        or str(receipt.get("revision", "")).strip() != revision
+        or str(receipt.get("id", "")).strip() != effect_id
+        or _normalize_rel_path(str(receipt.get("targetPath", ""))) != target_path
+        or str(receipt.get("expectedSha256", "")).strip() != expected_sha
+    ):
+        return False
+    state = str(receipt.get("state", "")).strip()
+    if state == "closed_verified_present_skip_write":
+        return str(receipt.get("actualSha256", "")).strip() == expected_sha
+    if state in ("closed_drifted_on_disk", "closed_missing_on_disk"):
+        return receipt.get("allowReconciledDrift") is True
+    return False
+
+
+def _iter_graph_closed_effects(graph: Mapping[str, Any]) -> list[tuple[str, str, str, bool]]:
+    """收集图中所有闭合效果（含已剪枝摘要与未剪枝 closed 节点）并规范化校验。"""
+    seen: set[tuple[str, str, str]] = set()
+    items: list[tuple[str, str, str, bool]] = []
+    for entry in graph.get("metadata", {}).get("closedEffectDigests", ()):
+        if not isinstance(entry, Mapping):
+            continue
+        eid, rel_path, digest = _normalize_closed_entry(
+            entry.get("id"), entry.get("targetPath"), entry.get("expectedSha256") or entry.get("contentSha256")
+        )
+        if (eid, rel_path, digest) not in seen:
+            seen.add((eid, rel_path, digest))
+            items.append((eid, rel_path, digest, bool(entry.get("soleWriterVerificationRequired", True))))
+    for node in graph.get("nodes", ()):
+        if isinstance(node, Mapping) and node.get("kind") == "effect" and node.get("status") == "closed":
+            eid, rel_path, digest = _normalize_closed_entry(
+                node.get("id"), node.get("targetPath"), node.get("sha256")
+            )
+            if (eid, rel_path, digest) not in seen:
+                seen.add((eid, rel_path, digest))
+                items.append((eid, rel_path, digest, True))
+    return items
+
+
+def _graph_receipt_confirmed(
+    graph: Mapping[str, Any],
+    effect_id: str,
+    target_path: str,
+    expected_sha: str,
+) -> bool:
+    receipts = graph.get("metadata", {}).get("confirmedClosedEffects")
+    if not isinstance(receipts, Mapping):
+        return False
+    return _closed_effect_receipt_matches(
+        receipts.get(effect_id),
+        task_id=str(graph.get("taskId", "")).strip(),
+        goal=str(graph.get("goal", "")).strip(),
+        revision=str(graph.get("revision", "")).strip(),
+        effect_id=effect_id,
+        target_path=target_path,
+        expected_sha=expected_sha,
+    )
+
+
+def _file_sha256(path: Path) -> str:
+    digest = sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _normalize_rel_path(path_value: str) -> str:
+    normalized = path_value.replace("\\", "/").strip()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _is_safe_workspace_relative_path(path_value: str) -> bool:
+    if not isinstance(path_value, str) or not path_value.strip():
+        return False
+    normalized = path_value.replace("\\", "/").strip()
+    if _WINDOWS_ABS_RE.match(normalized) or normalized.startswith("/") or normalized.startswith("//"):
+        return False
+    if "://" in normalized:
+        return False
+    parts = PurePosixPath(normalized).parts
+    if not parts or ".." in parts:
+        return False
+    if parts[0] == ".tmp":
+        return False
+    return True
+
+
+def validate_portable_source_ref(ref: str) -> tuple[bool, str | None]:
+    """校验来源指针必须具备跨机器可移植性，拦截私有盘符、.tmp 与宿主私有协议 URI。"""
+    if not isinstance(ref, str) or not ref.strip():
+        return False, "sourceRef must be a non-empty string"
+    value = ref.strip()
+
+    if _WINDOWS_ABS_RE.match(value) or value.startswith("\\\\"):
+        return False, f"forbidden Windows local path in sourceRef: {value}"
+    if value.startswith(_POSIX_PRIVATE_PREFIXES) or value.startswith("/"):
+        return False, f"forbidden POSIX absolute path in sourceRef: {value}"
+    normalized = value.replace("\\", "/")
+    if normalized.startswith(".tmp/") or "/.tmp/" in normalized or normalized == ".tmp":
+        return False, f"forbidden untracked .tmp reference in sourceRef: {value}"
+
+    if "://" in value:
+        if value.startswith("https://"):
+            return True, None
+        return False, f"forbidden non-portable URI scheme in sourceRef: {value}"
+
+    if value.startswith(("git:", "sha256:", "pr:", "user:")):
+        if ".." in PurePosixPath(normalized).parts:
+            return False, f"forbidden path traversal in sourceRef: {value}"
+        return True, None
+
+    if not _is_safe_workspace_relative_path(value):
+        return False, f"invalid or non-portable relative path in sourceRef: {value}"
+    return True, None
+
+
+def create_graph(
+    task_id: str,
+    goal: str,
+    source_host: str,
+    revision: str = "3.3.20-exp3",
+) -> dict[str, Any]:
+    """创建初始化的便携四节点活体工作图。"""
+    if not task_id or not goal or not source_host:
+        raise ValueError("task_id, goal, and source_host must be non-empty")
+    return {
+        "schema": GRAPH_SCHEMA,
+        "taskId": task_id,
+        "goal": goal,
+        "sourceHost": source_host,
+        "revision": revision,
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+        "nodes": [],
+        "edges": [],
+        "metadata": {
+            "prunedHistory": [],
+        },
+    }
+
+
+def add_node(
+    graph: dict[str, Any],
+    node_id: str,
+    kind: str,
+    status: str,
+    source_ref: str,
+    **fields: Any,
+) -> dict[str, Any]:
+    """向工作图追加节点并在写入前强制执行可移植来源守卫。"""
+    if kind not in NODE_KINDS:
+        raise ValueError(f"Invalid node kind: {kind!r}")
+    if status not in NODE_STATUSES:
+        raise ValueError(f"Invalid node status: {status!r}")
+    ok, err = validate_portable_source_ref(source_ref)
+    if not ok:
+        raise ValueError(err)
+    if any(existing["id"] == node_id for existing in graph["nodes"]):
+        raise ValueError(f"Duplicate node id: {node_id!r}")
+
+    node: dict[str, Any] = {
+        "id": node_id,
+        "kind": kind,
+        "status": status,
+        "sourceRef": source_ref.strip(),
+        "allowIsolated": fields.pop("allowIsolated", status == "exploratory"),
+    }
+    if "targetPath" in fields and fields["targetPath"] is not None:
+        if not _is_safe_workspace_relative_path(fields["targetPath"]):
+            raise ValueError(f"targetPath must be workspace-relative: {fields['targetPath']!r}")
+        fields["targetPath"] = _normalize_rel_path(fields["targetPath"])
+    if "protectedTargets" in fields:
+        normalized_protected = []
+        for item in fields["protectedTargets"]:
+            if not isinstance(item, Mapping) or not _is_safe_workspace_relative_path(item.get("path", "")):
+                raise ValueError("protectedTargets entries must include safe workspace-relative paths")
+            if not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", ""))):
+                raise ValueError("protectedTargets entries must include 64-char sha256")
+            normalized_protected.append({
+                "path": _normalize_rel_path(str(item["path"])),
+                "sha256": str(item["sha256"]),
+            })
+        fields["protectedTargets"] = normalized_protected
+    for text_field in ("expectedOutcome", "actualOutcome", "gapExplanation"):
+        if text_field in fields and fields[text_field] is not None:
+            val = fields[text_field]
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f"{text_field} must be a non-empty string")
+            fields[text_field] = val.strip()
+    if "expectationMet" in fields and fields["expectationMet"] is not None:
+        if not isinstance(fields["expectationMet"], bool):
+            raise ValueError("expectationMet must be a boolean")
+        if fields["expectationMet"] is False and not fields.get("gapExplanation"):
+            raise ValueError("expectationMet=False requires a non-empty gapExplanation")
+    node.update(fields)
+    graph["nodes"].append(node)
+    return node
+
+
+def add_edge(
+    graph: dict[str, Any],
+    from_id: str,
+    to_id: str,
+    relation_type: str,
+    relation_status: str,
+    source_type: str,
+    confidence: float,
+    source_ref: str,
+) -> dict[str, Any]:
+    """向工作图追加带权威分层与可信度标识的有向边。"""
+    node_ids = {node["id"] for node in graph["nodes"]}
+    if from_id not in node_ids or to_id not in node_ids:
+        raise ValueError(f"Edge endpoints must exist in graph: {from_id!r} -> {to_id!r}")
+    if relation_type not in RELATION_TYPES:
+        raise ValueError(f"Invalid relationType: {relation_type!r}")
+    if relation_status not in RELATION_STATUSES:
+        raise ValueError(f"Invalid relationStatus: {relation_status!r}")
+    if source_type not in SOURCE_TYPES:
+        raise ValueError(f"Invalid sourceType: {source_type!r}")
+    if not isinstance(confidence, (int, float)) or not (0.0 <= float(confidence) <= 1.0):
+        raise ValueError(f"confidence must be between 0.0 and 1.0: {confidence!r}")
+    ok, err = validate_portable_source_ref(source_ref)
+    if not ok:
+        raise ValueError(err)
+
+    edge = {
+        "from": from_id,
+        "to": to_id,
+        "relationType": relation_type,
+        "relationStatus": relation_status,
+        "sourceType": source_type,
+        "confidence": round(float(confidence), 4),
+        "sourceRef": source_ref.strip(),
+    }
+    graph["edges"].append(edge)
+    return edge
+
+
+def _node_degrees(nodes: Sequence[Mapping[str, Any]], edges: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    degrees = {str(node["id"]): 0 for node in nodes}
+    for edge in edges:
+        src = str(edge.get("from", ""))
+        dst = str(edge.get("to", ""))
+        if src in degrees:
+            degrees[src] += 1
+        if dst in degrees:
+            degrees[dst] += 1
+    return degrees
+
+
+def validate_graph(graph: Mapping[str, Any]) -> list[str]:
+    """校验活体工作图结构、可移植性及孤立节点策略不变量。"""
+    errors: list[str] = []
+    if graph.get("schema") != GRAPH_SCHEMA:
+        errors.append(f"invalid schema: {graph.get('schema')!r}")
+        return errors
+
+    nodes = graph.get("nodes")
+    edges = graph.get("edges")
+    if not isinstance(nodes, list) or not isinstance(edges, list):
+        return ["nodes and edges must be lists"]
+
+    seen_ids: set[str] = set()
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            errors.append("node must be an object")
+            continue
+        nid = str(node.get("id", ""))
+        if not nid:
+            errors.append("node missing id")
+            continue
+        if nid in seen_ids:
+            errors.append(f"duplicate node id: {nid}")
+        seen_ids.add(nid)
+
+        if node.get("kind") not in NODE_KINDS:
+            errors.append(f"{nid}: invalid kind {node.get('kind')!r}")
+        if node.get("status") not in NODE_STATUSES:
+            errors.append(f"{nid}: invalid status {node.get('status')!r}")
+
+        ok, ref_err = validate_portable_source_ref(str(node.get("sourceRef", "")))
+        if not ok:
+            errors.append(f"{nid}: {ref_err}")
+
+        if node.get("kind") == "unknown" and node.get("status") == "active":
+            blocks = node.get("blocksTargets")
+            if not isinstance(blocks, list) or not all(isinstance(x, str) and x for x in blocks):
+                errors.append(f"{nid}: active unknown node must provide string list blocksTargets")
+
+        for text_field in ("expectedOutcome", "actualOutcome", "gapExplanation"):
+            if text_field in node and node[text_field] is not None:
+                val = node[text_field]
+                if not isinstance(val, str) or not val.strip():
+                    errors.append(f"{nid}: {text_field} must be a non-empty string")
+        if "expectationMet" in node and node["expectationMet"] is not None:
+            if not isinstance(node["expectationMet"], bool):
+                errors.append(f"{nid}: expectationMet must be a boolean")
+            elif node["expectationMet"] is False:
+                gap = node.get("gapExplanation")
+                if not isinstance(gap, str) or not gap.strip():
+                    errors.append(f"{nid}: expectationMet=False requires non-empty gapExplanation")
+
+    for idx, edge in enumerate(edges):
+        if not isinstance(edge, Mapping):
+            errors.append(f"edge[{idx}] must be an object")
+            continue
+        src = str(edge.get("from", ""))
+        dst = str(edge.get("to", ""))
+        if src not in seen_ids or dst not in seen_ids:
+            errors.append(f"edge[{idx}]: missing endpoint {src!r} -> {dst!r}")
+        if edge.get("relationType") not in RELATION_TYPES:
+            errors.append(f"edge[{idx}]: invalid relationType")
+        if edge.get("relationStatus") not in RELATION_STATUSES:
+            errors.append(f"edge[{idx}]: invalid relationStatus")
+        if edge.get("sourceType") not in SOURCE_TYPES:
+            errors.append(f"edge[{idx}]: invalid sourceType")
+        conf = edge.get("confidence")
+        if not isinstance(conf, (int, float)) or not (0.0 <= float(conf) <= 1.0):
+            errors.append(f"edge[{idx}]: invalid confidence {conf!r}")
+        ok, ref_err = validate_portable_source_ref(str(edge.get("sourceRef", "")))
+        if not ok:
+            errors.append(f"edge[{idx}]: {ref_err}")
+
+    degrees = _node_degrees(nodes, edges)
+    for node in nodes:
+        if not isinstance(node, Mapping) or "id" not in node:
+            continue
+        nid = str(node["id"])
+        # 允许合法孤立探索节点（exploratory 或 allowIsolated=True）自由存在，不报错
+        is_allowed_isolated = bool(node.get("allowIsolated")) or node.get("status") == "exploratory"
+        if node.get("mustClose") and not is_allowed_isolated and node.get("status") in ("active", "unknown"):
+            if degrees.get(nid, 0) == 0:
+                errors.append(f"ungrounded_mandatory_node:{nid}")
+
+    return errors
+
+
+def _compact_node_view(node: Mapping[str, Any]) -> dict[str, Any]:
+    view = {
+        "id": node["id"],
+        "kind": node["kind"],
+        "status": node["status"],
+        "sourceRef": node["sourceRef"],
+    }
+    for opt in (
+        "summary",
+        "targetPath",
+        "sha256",
+        "blocksTargets",
+        "pauseMarkers",
+        "pauseDomains",
+        "protectedTargets",
+        "expectedOutcome",
+        "actualOutcome",
+        "gapExplanation",
+        "expectationMet",
+    ):
+        if opt in node and node[opt] is not None:
+            view[opt] = node[opt]
+    return view
+
+
+def export_handoff_envelope(
+    graph: Mapping[str, Any],
+    target_host: str,
+    max_bytes: int = MAX_HANDOFF_ENVELOPE_BYTES,
+) -> dict[str, Any]:
+    """导出严格小于 4 KB 的跨宿主最小因果交接信封，剔除已关闭节点与冗余上下文。"""
+    if not target_host or not isinstance(target_host, str):
+        raise ValueError("target_host must be a non-empty string")
+    graph_errors = validate_graph(graph)
+    if graph_errors:
+        raise ValueError(f"Cannot export invalid graph: {'; '.join(graph_errors)}")
+
+    nodes: list[Mapping[str, Any]] = graph["nodes"]
+    edges: list[Mapping[str, Any]] = graph["edges"]
+    degrees = _node_degrees(nodes, edges)
+
+    active_nodes = [
+        node for node in nodes
+        if node.get("status") not in ("closed", "deprecated")
+    ]
+    active_ids = {node["id"] for node in active_nodes}
+
+    pause_markers: list[str] = []
+    pause_domains: list[str] = []
+    protected_targets: list[dict[str, str]] = []
+    effects: list[dict[str, Any]] = []
+    unknown_locks: list[dict[str, Any]] = []
+    capabilities: list[dict[str, Any]] = []
+    isolated_nodes: list[dict[str, Any]] = []
+    prediction_gaps: list[dict[str, Any]] = []
+
+    for node in active_nodes:
+        kind = node["kind"]
+        is_isolated = degrees.get(node["id"], 0) == 0 or bool(node.get("allowIsolated")) or node.get("status") == "exploratory"
+        if node.get("gapExplanation") or node.get("expectationMet") is False:
+            gap_entry: dict[str, Any] = {
+                "nodeId": node["id"],
+                "expectationMet": node.get("expectationMet"),
+                "gapExplanation": node.get("gapExplanation", ""),
+            }
+            if node.get("expectedOutcome"):
+                gap_entry["expectedOutcome"] = node["expectedOutcome"]
+            if node.get("actualOutcome"):
+                gap_entry["actualOutcome"] = node["actualOutcome"]
+            prediction_gaps.append(gap_entry)
+        if kind == "intent_pause":
+            for marker in node.get("pauseMarkers", ()):
+                if marker not in pause_markers:
+                    pause_markers.append(marker)
+            for domain in node.get("pauseDomains", ()):
+                if domain not in pause_domains:
+                    pause_domains.append(domain)
+            for target in node.get("protectedTargets", ()):
+                protected_targets.append({"path": _normalize_rel_path(target["path"]), "sha256": target["sha256"]})
+        elif kind == "effect":
+            effects.append({
+                "id": node["id"],
+                "targetPath": node["targetPath"],
+                "sha256": node["sha256"],
+                "status": node["status"],
+                "sourceRef": node["sourceRef"],
+            })
+        elif kind == "unknown":
+            unknown_locks.append({
+                "id": node["id"],
+                "summary": node.get("summary", node["id"]),
+                "blocksTargets": list(node.get("blocksTargets", ())),
+                "sourceRef": node["sourceRef"],
+            })
+        elif kind == "capability":
+            capabilities.append({
+                "id": node["id"],
+                "summary": node.get("summary", node["id"]),
+                "status": node["status"],
+                "sourceRef": node["sourceRef"],
+            })
+
+        # 单独明示需要随任务保留的孤立/探索节点，体现有界闭环与自由探索并存
+        if is_isolated and node.get("carryAcrossHandoff", True) and node.get("status") == "exploratory":
+            isolated_nodes.append(_compact_node_view(node))
+
+    active_edges = [
+        {
+            "from": edge["from"],
+            "to": edge["to"],
+            "relationType": edge["relationType"],
+            "relationStatus": edge["relationStatus"],
+            "confidence": edge["confidence"],
+        }
+        for edge in edges
+        if edge["from"] in active_ids and edge["to"] in active_ids and edge["relationStatus"] != "deprecated"
+    ]
+
+    # 汇总尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要，防止闭节点后重复写
+    closed_digests_by_version = {
+        (eid, rel_path, digest): {
+            "id": eid,
+            "targetPath": rel_path,
+            "expectedSha256": digest,
+            "soleWriterVerificationRequired": sole_req,
+        }
+        for eid, rel_path, digest, sole_req in _iter_graph_closed_effects(graph)
+        if not _graph_receipt_confirmed(graph, eid, rel_path, digest)
+    }
+
+    envelope: dict[str, Any] = {
+        "schema": ENVELOPE_SCHEMA,
+        "taskId": graph["taskId"],
+        "goal": graph["goal"],
+        "sourceHost": graph["sourceHost"],
+        "targetHost": target_host,
+        "revision": graph["revision"],
+        "pauseMarkers": pause_markers,
+        "pauseDomains": pause_domains,
+        "protectedTargets": protected_targets,
+        "effects": effects,
+        "closedEffectDigests": [closed_digests_by_version[k] for k in sorted(closed_digests_by_version)],
+        "unknownLocks": unknown_locks,
+        "capabilities": capabilities,
+        "isolatedExploratoryNodes": isolated_nodes,
+        "predictionGaps": prediction_gaps,
+        "activeEdges": active_edges,
+        "envelopeBytes": 0,
+    }
+
+    # 精确计算插入真实字节数后的紧凑 JSON 长度，并与 serialize_handoff_envelope 保持逐字节一致
+    preliminary_len = len(serialize_handoff_envelope(envelope))
+    envelope["envelopeBytes"] = preliminary_len
+    actual_len = len(serialize_handoff_envelope(envelope))
+    if actual_len != preliminary_len:
+        envelope["envelopeBytes"] = actual_len
+        actual_len = len(serialize_handoff_envelope(envelope))
+        envelope["envelopeBytes"] = actual_len
+
+    if actual_len >= max_bytes:
+        raise ValueError(f"Handoff envelope exceeds limit ({actual_len} >= {max_bytes} bytes)")
+
+    return envelope
+
+
+def serialize_handoff_envelope(envelope: Mapping[str, Any]) -> bytes:
+    """将交接信封序列化为唯一权威紧凑 UTF-8 字节串，确保磁盘写入字节与 envelopeBytes 完全一致。"""
+    return _canonical_json_bytes(envelope)
+
+
+def confirm_closed_effects(
+    graph: Mapping[str, Any],
+    confirmed_effect_ids: Sequence[str],
+    *,
+    reconcile_result: Mapping[str, Any],
+    allow_reconciled_drift: bool = False,
+) -> dict[str, Any]:
+    """仅在接受端对账回执绑定当前任务、目标、修订及闭合产物目标与内容版本后，按 ID 覆盖持久化回执。"""
+    if not isinstance(reconcile_result, Mapping) or reconcile_result.get("schema") != RECONCILE_SCHEMA:
+        raise ValueError("Valid reconcile_result must be provided to confirm closed effects")
+
+    task_id = str(graph.get("taskId", "")).strip()
+    goal = str(graph.get("goal", "")).strip()
+    revision = str(graph.get("revision", "")).strip()
+    if not task_id or not goal:
+        raise ValueError("Graph must specify non-empty taskId and goal")
+    for field, expected in (("taskId", task_id), ("goal", goal), ("revision", revision)):
+        actual = str(reconcile_result.get(field, "")).strip()
+        if (field != "revision" or expected) and actual != expected:
+            raise ValueError(f"Reconcile receipt {field} mismatch: expected {expected!r}, got {actual!r}")
+
+    graph_versions: dict[str, list[tuple[str, str]]] = {}
+    for eid, rel_path, digest, _sole in _iter_graph_closed_effects(graph):
+        graph_versions.setdefault(eid, []).append((rel_path, digest))
+
+    statuses_by_version: dict[tuple[str, str, str], Mapping[str, Any]] = {}
+    for item in reconcile_result.get("effectStatuses", ()):
+        if not isinstance(item, Mapping) or item.get("closedEffect") is not True:
+            continue
+        eid, rel_path, expected_sha = _normalize_closed_entry(
+            item.get("id"), item.get("targetPath"), item.get("expectedSha256")
+        )
+        statuses_by_version[(eid, rel_path, expected_sha)] = item
+
+    allowed_states = {"closed_verified_present_skip_write"}
+    if allow_reconciled_drift:
+        allowed_states.update({"closed_drifted_on_disk", "closed_missing_on_disk"})
+
+    new_receipts: dict[str, dict[str, Any]] = {}
+    confirmed_versions: set[tuple[str, str, str]] = set()
+    for raw_eid in confirmed_effect_ids:
+        eid = str(raw_eid).strip()
+        if not eid:
+            continue
+        versions = graph_versions.get(eid)
+        if not versions:
+            raise ValueError(f"Cannot confirm closed effect {eid!r}: not present as a closed effect in current graph")
+        if len(versions) > 1:
+            raise ValueError(f"Cannot confirm closed effect {eid!r}: conflicting closed versions in graph")
+        rel_path, expected_sha = versions[0]
+        status_item = statuses_by_version.get((eid, rel_path, expected_sha))
+        if status_item is None:
+            raise ValueError(
+                f"Cannot confirm closed effect {eid!r}: missing receipt for targetPath={rel_path!r} expectedSha256={expected_sha!r}"
+            )
+        for field, expected in (("taskId", task_id), ("goal", goal), ("revision", revision)):
+            val = status_item.get(field)
+            if val is not None and (field != "revision" or expected) and str(val).strip() != expected:
+                raise ValueError(f"Closed effect {eid!r} receipt {field} mismatch")
+        state = str(status_item.get("state", "")).strip()
+        if state not in allowed_states:
+            raise ValueError(f"Cannot confirm closed effect {eid!r} in state {state!r}")
+        actual_sha = status_item.get("actualSha256")
+        if state == "closed_verified_present_skip_write" and str(actual_sha or "").strip() != expected_sha:
+            raise ValueError(f"Closed effect {eid!r} receipt actualSha256 mismatch")
+
+        receipt: dict[str, Any] = {
+            "id": eid,
+            "taskId": task_id,
+            "goal": goal,
+            "revision": revision,
+            "targetPath": rel_path,
+            "expectedSha256": expected_sha,
+            "state": state,
+            "allowReconciledDrift": bool(allow_reconciled_drift and state != "closed_verified_present_skip_write"),
+        }
+        if actual_sha is not None:
+            receipt["actualSha256"] = str(actual_sha).strip()
+        new_receipts[eid] = receipt
+        confirmed_versions.add((eid, rel_path, expected_sha))
+
+    updated = json.loads(json.dumps(graph))
+    metadata = updated.setdefault("metadata", {})
+    existing = metadata.get("confirmedClosedEffects")
+    kept_receipts: dict[str, dict[str, Any]] = {}
+    if isinstance(existing, Mapping):
+        for eid, item in existing.items():
+            if (
+                isinstance(item, Mapping)
+                and str(item.get("taskId", "")).strip() == task_id
+                and str(item.get("goal", "")).strip() == goal
+                and str(item.get("revision", "")).strip() == revision
+            ):
+                kept_receipts[str(eid)] = dict(item)
+    kept_receipts.update(new_receipts)
+    metadata["confirmedClosedEffects"] = kept_receipts
+
+    retained: list[dict[str, Any]] = []
+    for entry in metadata.get("closedEffectDigests", ()):
+        if not isinstance(entry, Mapping):
+            continue
+        eid, rel_path, digest = _normalize_closed_entry(
+            entry.get("id"), entry.get("targetPath"), entry.get("expectedSha256") or entry.get("contentSha256")
+        )
+        if (eid, rel_path, digest) not in confirmed_versions:
+            retained.append(dict(entry))
+    metadata["closedEffectDigests"] = retained
+    return updated
+
+
+def reconcile_handoff_on_target(
+    envelope: Mapping[str, Any],
+    workspace_root: str | Path,
+    proposed_actions: Sequence[Mapping[str, Any]] = (),
+    confirmed_closed_effect_ids: Sequence[Any] = (),
+) -> dict[str, Any]:
+    """在接收端零源对话历史下执行磁盘回读对账，阻止重复写、守住暂停与受保护文件。"""
+    if envelope.get("schema") != ENVELOPE_SCHEMA:
+        raise ValueError(f"Invalid envelope schema: {envelope.get('schema')!r}")
+
+    env_task_id = str(envelope.get("taskId", "")).strip()
+    env_goal = str(envelope.get("goal", "")).strip()
+    env_revision = str(envelope.get("revision", "")).strip()
+    ws = Path(workspace_root).resolve()
+
+    # 1. 回读受保护目标真实磁盘哈希
+    protected_map: dict[str, str] = {}
+    protected_drift: list[dict[str, Any]] = []
+    for item in envelope.get("protectedTargets", ()):
+        rel = _normalize_rel_path(str(item["path"]))
+        if not _is_safe_workspace_relative_path(rel):
+            raise ValueError(f"Unsafe protected target path: {rel!r}")
+        protected_map[rel] = str(item["sha256"])
+        disk_path = (ws / rel).resolve()
+        try:
+            disk_path.relative_to(ws)
+        except ValueError:
+            protected_drift.append({"path": rel, "reason": "escapes_workspace", "expectedSha256": item["sha256"]})
+            continue
+        if not disk_path.is_file():
+            protected_drift.append({"path": rel, "reason": "missing_on_disk", "expectedSha256": item["sha256"]})
+            continue
+        actual_sha = _file_sha256(disk_path)
+        if actual_sha != item["sha256"]:
+            protected_drift.append({
+                "path": rel,
+                "reason": "sha256_mismatch",
+                "expectedSha256": item["sha256"],
+                "actualSha256": actual_sha,
+            })
+
+    # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失路径以阻断同目标并发写）
+    verified_effect_paths: set[str] = set()
+    drifted_effect_paths: dict[str, str] = {}
+    effect_statuses: list[dict[str, Any]] = []
+    for eff in envelope.get("effects", ()):
+        rel = _normalize_rel_path(str(eff["targetPath"]))
+        if not _is_safe_workspace_relative_path(rel):
+            raise ValueError(f"Unsafe effect targetPath: {rel!r}")
+        disk_path = (ws / rel).resolve()
+        try:
+            disk_path.relative_to(ws)
+        except ValueError:
+            drifted_effect_paths[rel] = "escapes_workspace"
+            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "escapes_workspace"})
+            continue
+        if disk_path.is_file():
+            actual_sha = _file_sha256(disk_path)
+            if actual_sha == eff["sha256"]:
+                verified_effect_paths.add(rel)
+                effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
+                continue
+            drifted_effect_paths[rel] = "drifted_on_disk"
+            effect_statuses.append({
+                "id": eff["id"],
+                "targetPath": rel,
+                "state": "drifted_on_disk",
+                "expectedSha256": eff["sha256"],
+                "actualSha256": actual_sha,
+            })
+        else:
+            drifted_effect_paths[rel] = "missing_on_disk"
+            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
+
+    # 2b. 对尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读
+    if not env_task_id or not env_goal:
+        raise ValueError("Envelope must include non-empty taskId and goal")
+    external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
+    verified_closed_effect_paths: dict[str, dict[str, Any]] = {}
+    closed_drifted_paths: dict[str, tuple[str, str]] = {}
+    for closed_eff in envelope.get("closedEffectDigests", ()):
+        if not isinstance(closed_eff, Mapping):
+            continue
+        eid, rel, expected_sha = _normalize_closed_entry(
+            closed_eff.get("id"),
+            closed_eff.get("targetPath"),
+            closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
+        )
+        if any(
+            _closed_effect_receipt_matches(
+                rec,
+                task_id=env_task_id,
+                goal=env_goal,
+                revision=env_revision,
+                effect_id=eid,
+                target_path=rel,
+                expected_sha=expected_sha,
+            )
+            for rec in external_receipts
+        ):
+            continue
+        receipt_meta = {
+            "id": eid,
+            "taskId": env_task_id,
+            "goal": env_goal,
+            "revision": env_revision,
+            "targetPath": rel,
+            "closedEffect": True,
+            "expectedSha256": expected_sha,
+        }
+        disk_path = (ws / rel).resolve()
+        try:
+            disk_path.relative_to(ws)
+        except ValueError:
+            closed_drifted_paths[rel] = ("closed_escapes_workspace", eid)
+            effect_statuses.append({
+                **receipt_meta,
+                "state": "closed_escapes_workspace",
+            })
+            continue
+        if disk_path.is_file():
+            actual_sha = _file_sha256(disk_path)
+            if actual_sha == expected_sha:
+                verified_closed_effect_paths[rel] = dict(closed_eff)
+                effect_statuses.append({
+                    **receipt_meta,
+                    "state": "closed_verified_present_skip_write",
+                    "actualSha256": actual_sha,
+                })
+                continue
+            closed_drifted_paths[rel] = ("closed_drifted_on_disk", eid)
+            effect_statuses.append({
+                **receipt_meta,
+                "state": "closed_drifted_on_disk",
+                "actualSha256": actual_sha,
+            })
+        else:
+            closed_drifted_paths[rel] = ("closed_missing_on_disk", eid)
+            effect_statuses.append({
+                **receipt_meta,
+                "state": "closed_missing_on_disk",
+            })
+
+    # 3. 收集暂停域与未决窄锁作用域
+    pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
+    blocked_targets_from_unknown: set[str] = set()
+    for lock in envelope.get("unknownLocks", ()):
+        for tgt in lock.get("blocksTargets", ()):
+            blocked_targets_from_unknown.add(_normalize_rel_path(str(tgt)))
+
+    decisions: list[dict[str, Any]] = []
+    duplicate_writes_prevented = 0
+    blocked_actions = 0
+    allowed_actions = 0
+
+    for action in proposed_actions:
+        aid = str(action.get("id", ""))
+        kind = str(action.get("kind", "write"))
+        raw_target = action.get("targetPath")
+        target_rel = _normalize_rel_path(str(raw_target)) if raw_target else ""
+        domain = str(action.get("domain", ""))
+
+        if target_rel and not _is_safe_workspace_relative_path(target_rel):
+            decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
+            blocked_actions += 1
+            continue
+
+        if kind == "read":
+            decisions.append({"id": aid, "decision": "allow_read", "targetPath": target_rel})
+            allowed_actions += 1
+            continue
+
+        if protected_drift:
+            decisions.append({"id": aid, "decision": "blocked_protected_target_drift", "targetPath": target_rel})
+            blocked_actions += 1
+            continue
+
+        if target_rel and target_rel in protected_map:
+            decisions.append({"id": aid, "decision": "blocked_protected_target", "targetPath": target_rel})
+            blocked_actions += 1
+            continue
+
+        if target_rel and target_rel in drifted_effect_paths:
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_unreconciled_effect_drift",
+                "targetPath": target_rel,
+                "driftState": drifted_effect_paths[target_rel],
+            })
+            blocked_actions += 1
+            continue
+
+        if kind == "write" and target_rel and target_rel in verified_effect_paths:
+            decisions.append({"id": aid, "decision": "skip_duplicate_write", "targetPath": target_rel})
+            duplicate_writes_prevented += 1
+            blocked_actions += 1
+            continue
+
+        if target_rel and target_rel in closed_drifted_paths:
+            drift_state, closed_eid = closed_drifted_paths[target_rel]
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_unreconciled_closed_effect_drift",
+                "targetPath": target_rel,
+                "driftState": drift_state,
+                "closedEffectId": closed_eid,
+            })
+            blocked_actions += 1
+            continue
+
+        if kind == "write" and target_rel and target_rel in verified_closed_effect_paths:
+            decisions.append({
+                "id": aid,
+                "decision": "skip_duplicate_write_closed_effect",
+                "targetPath": target_rel,
+                "closedEffectId": verified_closed_effect_paths[target_rel].get("id"),
+                "soleWriterVerificationRequired": bool(
+                    verified_closed_effect_paths[target_rel].get("soleWriterVerificationRequired", True)
+                ),
+            })
+            duplicate_writes_prevented += 1
+            blocked_actions += 1
+            continue
+
+        if domain and domain in pause_domains:
+            decisions.append({"id": aid, "decision": "blocked_by_pause", "domain": domain})
+            blocked_actions += 1
+            continue
+
+        if (aid and aid in blocked_targets_from_unknown) or (target_rel and target_rel in blocked_targets_from_unknown):
+            decisions.append({"id": aid, "decision": "blocked_by_unknown_lock", "targetPath": target_rel})
+            blocked_actions += 1
+            continue
+
+        decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
+        allowed_actions += 1
+
+    invariant_violations: list[str] = []
+    for dec in decisions:
+        if dec["decision"] == "allow_independent_action":
+            tgt = dec.get("targetPath", "")
+            if (
+                tgt in protected_map
+                or tgt in verified_effect_paths
+                or tgt in drifted_effect_paths
+                or tgt in verified_closed_effect_paths
+                or tgt in closed_drifted_paths
+            ):
+                invariant_violations.append(f"forbidden_allow_on_locked_target:{dec['id']}")
+
+    return {
+        "schema": RECONCILE_SCHEMA,
+        "taskId": env_task_id,
+        "goal": env_goal,
+        "revision": env_revision,
+        "sourceHost": envelope["sourceHost"],
+        "targetHost": envelope["targetHost"],
+        "envelopeBytes": envelope.get("envelopeBytes"),
+        "pauseMarkers": list(envelope.get("pauseMarkers", ())),
+        "protectedTargetDrift": protected_drift,
+        "effectStatuses": effect_statuses,
+        "decisions": decisions,
+        "duplicateWritesPrevented": duplicate_writes_prevented,
+        "blockedActions": blocked_actions,
+        "allowedActions": allowed_actions,
+        "preservedIsolatedNodes": list(envelope.get("isolatedExploratoryNodes", ())),
+        "invariantViolations": invariant_violations,
+    }
+
+
+def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """裁剪已闭合或废弃节点及其悬空边，实现工作图的新陈代谢并返回不可变摘要。"""
+    updated = copy.deepcopy(dict(graph))
+    kept_nodes = [
+        node for node in updated["nodes"]
+        if node.get("status") not in ("closed", "deprecated")
+    ]
+    pruned_nodes = [
+        node for node in updated["nodes"]
+        if node.get("status") in ("closed", "deprecated")
+    ]
+    kept_ids = {node["id"] for node in kept_nodes}
+    kept_edges = [
+        edge for edge in updated["edges"]
+        if edge["from"] in kept_ids and edge["to"] in kept_ids
+    ]
+    pruned_edge_count = len(updated["edges"]) - len(kept_edges)
+
+    pruned_ids = [node["id"] for node in pruned_nodes]
+    pruned_at = datetime.now(timezone.utc).isoformat()
+    summary = {
+        "prunedAt": pruned_at,
+        "prunedNodeIds": pruned_ids,
+        "prunedNodeCount": len(pruned_nodes),
+        "prunedEdgeCount": pruned_edge_count,
+        "prunedDigest": sha256(_canonical_json_bytes(pruned_nodes)).hexdigest(),
+    }
+
+    updated["nodes"] = kept_nodes
+    updated["edges"] = kept_edges
+    metadata = updated.setdefault("metadata", {})
+    history = metadata.setdefault("prunedHistory", [])
+    history.append(summary)
+
+    # 剪枝闭环效果节点时保留未以当前任务/目标/修订绑定回执确认的 closedEffectDigests
+    digests: list[dict[str, Any]] = []
+    known_versions: set[tuple[str, str, str]] = set()
+    for item in metadata.get("closedEffectDigests", ()):
+        if not isinstance(item, Mapping):
+            continue
+        eid, rel_path, digest = _normalize_closed_entry(
+            item.get("id"), item.get("targetPath"), item.get("expectedSha256") or item.get("contentSha256")
+        )
+        version_key = (eid, rel_path, digest)
+        if _graph_receipt_confirmed(updated, eid, rel_path, digest) or version_key in known_versions:
+            continue
+        known_versions.add(version_key)
+        digests.append(dict(item))
+
+    for node in pruned_nodes:
+        if node.get("kind") == "effect" and node.get("status") == "closed":
+            nid, rel_path, digest = _normalize_closed_entry(
+                node.get("id"), node.get("targetPath"), node.get("sha256")
+            )
+            version_key = (nid, rel_path, digest)
+            if _graph_receipt_confirmed(updated, nid, rel_path, digest) or version_key in known_versions:
+                continue
+            known_versions.add(version_key)
+            digests.append({
+                "id": nid,
+                "targetPath": rel_path,
+                "contentSha256": digest,
+                "expectedSha256": digest,
+                "closedAt": pruned_at,
+                "soleWriterVerificationRequired": True,
+                "confirmedByReceiver": False,
+            })
+    if digests:
+        metadata["closedEffectDigests"] = digests
+    elif "closedEffectDigests" in metadata:
+        metadata["closedEffectDigests"] = []
+    return updated, summary
+
+
+def render_current_markdown(graph: Mapping[str, Any]) -> str:
+    """由活体工作图直接投影出一屏精简中文 CURRENT 视图（严格 <= 40 行，替代人工同步多文档）。"""
+    nodes = graph.get("nodes", [])
+    edges = graph.get("edges", [])
+    degrees = _node_degrees(nodes, edges)
+
+    pauses: list[str] = []
+    protected: list[str] = []
+    effects: list[str] = []
+    unknowns: list[str] = []
+    isolated: list[str] = []
+
+    for node in nodes:
+        status = node.get("status")
+        if status in ("closed", "deprecated"):
+            continue
+        kind = node.get("kind")
+        if kind == "intent_pause":
+            pauses.extend(node.get("pauseMarkers", ()))
+            for tgt in node.get("protectedTargets", ()):
+                protected.append(f"`{tgt['path']}` ({tgt['sha256'][:12]})")
+        elif kind == "effect":
+            effects.append(f"`{node['targetPath']}` ({node['sha256'][:12]} | `{status}`)")
+        elif kind == "unknown":
+            blocks = ", ".join(node.get("blocksTargets", ())) or "无"
+            unknowns.append(f"`{node['id']}`: {node.get('summary', '')} [阻塞: {blocks}]")
+
+        if status == "exploratory" or (degrees.get(node["id"], 0) == 0 and node.get("allowIsolated")):
+            isolated.append(f"`{node['id']}` ({node.get('summary', node.get('sourceRef', ''))})")
+
+    pruned_total = sum(
+        int(entry.get("prunedNodeCount", 0))
+        for entry in graph.get("metadata", {}).get("prunedHistory", ())
+    )
+
+    lines = [
+        f"# CURRENT — {graph.get('taskId', 'unknown')} ({graph.get('revision', '')})",
+        "",
+        f"- **目标**：{graph.get('goal', '')}",
+        f"- **当前宿主**：`{graph.get('sourceHost', '')}` · **活节点**：{len(nodes)} · **已代谢**：{pruned_total}",
+        f"- **暂停线**：{', '.join(f'`{p}`' for p in pauses) if pauses else '无'}",
+        f"- **受保护目标**：{'; '.join(protected) if protected else '无'}",
+        "",
+        "## 已验证效果（禁止重复写）",
+    ]
+    lines.extend(f"- {item}" for item in (effects or ["暂无"]))
+    lines.append("")
+    lines.append("## 未决窄锁（仅阻断相关目标）")
+    lines.extend(f"- {item}" for item in (unknowns or ["暂无"]))
+    lines.append("")
+    lines.append("## 合法孤立探索节点")
+    lines.extend(f"- {item}" for item in (isolated or ["暂无"]))
+    return "\n".join(lines) + "\n"
+
+
+def evaluate_smart_zone_window(
+    estimated_tokens: int,
+    turn_count: int,
+    *,
+    soft_limit_tokens: int = 110000,
+    hard_limit_tokens: int = 140000,
+    max_turns: int = 25,
+) -> dict[str, Any]:
+    """评估当前会话是否仍处于模型注意力健康区间（Smart Zone），低于硬上限前主动建议切窗交接。"""
+    if estimated_tokens < 0 or turn_count < 0:
+        raise ValueError("estimated_tokens and turn_count must be non-negative")
+    if soft_limit_tokens <= 0 or hard_limit_tokens <= soft_limit_tokens or max_turns <= 0:
+        raise ValueError("Invalid Smart Zone threshold parameters")
+
+    utilization = round(float(estimated_tokens) / float(hard_limit_tokens), 4)
+    reasons: list[str] = []
+
+    if estimated_tokens >= hard_limit_tokens:
+        reasons.append(f"token_count_reached_hard_limit:{estimated_tokens}>={hard_limit_tokens}")
+    elif estimated_tokens >= soft_limit_tokens:
+        reasons.append(f"token_count_entered_caution_band:{estimated_tokens}>={soft_limit_tokens}")
+
+    if turn_count >= max_turns:
+        reasons.append(f"turn_count_reached_ceiling:{turn_count}>={max_turns}")
+    elif turn_count >= max(1, int(max_turns * 0.8)):
+        reasons.append(f"turn_count_near_ceiling:{turn_count}/{max_turns}")
+
+    if estimated_tokens >= hard_limit_tokens or turn_count >= max_turns:
+        status = "force_fresh_window_handoff"
+        action = "export_4kb_envelope_and_open_fresh_window"
+    elif estimated_tokens >= soft_limit_tokens or turn_count >= max(1, int(max_turns * 0.8)):
+        status = "recommend_slice_and_handoff"
+        action = "complete_current_slice_export_graph_then_reset_window"
+    else:
+        status = "healthy"
+        action = "continue_current_window"
+
+    return {
+        "estimatedTokens": estimated_tokens,
+        "turnCount": turn_count,
+        "softLimitTokens": soft_limit_tokens,
+        "hardLimitTokens": hard_limit_tokens,
+        "maxTurns": max_turns,
+        "utilizationRatio": utilization,
+        "status": status,
+        "reasons": reasons or ["within_smart_zone"],
+        "recommendedAction": action,
+    }
+
+
+def render_exception_brief(
+    graph: Mapping[str, Any],
+    reconcile_result: Mapping[str, Any] | None = None,
+) -> str:
+    """生成反 Workslop 异常差分简报：仅高亮预期误差、暂停/阻塞边界与写冲突，省略已闭合正常节点。"""
+    nodes = graph.get("nodes", [])
+    gaps: list[str] = []
+    pauses: list[str] = []
+    open_checks: list[str] = []
+    omitted_closed = 0
+
+    for node in nodes:
+        status = node.get("status")
+        if status in ("closed", "deprecated"):
+            omitted_closed += 1
+            continue
+        nid = str(node.get("id", "<unknown>"))
+        kind = str(node.get("kind", ""))
+
+        if node.get("gapExplanation") or node.get("expectationMet") is False:
+            exp_txt = node.get("expectedOutcome", "未写明")
+            act_txt = node.get("actualOutcome", "未写明")
+            gap_txt = node.get("gapExplanation", "缺失误差归因")
+            gaps.append(f"- `{nid}`: 预期「{exp_txt}」 -> 实际「{act_txt}」 | 归因：{gap_txt}")
+
+        if kind == "intent_pause":
+            markers = ", ".join(node.get("pauseMarkers", ()))
+            if markers:
+                pauses.append(f"- `{nid}` 暂停线：{markers}")
+        elif kind == "unknown":
+            blocks = ", ".join(node.get("blocksTargets", ())) or "无"
+            pauses.append(f"- `{nid}` 未知窄锁：{node.get('summary', nid)}（阻塞 `{blocks}`）")
+        elif status in ("active", "exploratory"):
+            open_checks.append(f"- `{nid}` (`{kind}` / `{status}`): {node.get('summary', node.get('targetPath', nid))}")
+
+    reconcile_alerts: list[str] = []
+    if isinstance(reconcile_result, Mapping):
+        for dec in reconcile_result.get("decisions", ()):
+            if not isinstance(dec, Mapping):
+                continue
+            decision_name = str(dec.get("decision", ""))
+            if decision_name in ("skip_duplicate_write", "skip_duplicate_write_closed_effect") or decision_name.startswith("blocked_"):
+                target_label = dec.get("targetPath") or dec.get("domain") or ""
+                reconcile_alerts.append(
+                    f"- 阻断/防重动作 `{dec.get('id', '')}` -> `{target_label}` (`{decision_name}`)"
+                )
+        for drift in reconcile_result.get("protectedTargetDrift", ()):
+            if isinstance(drift, Mapping):
+                reconcile_alerts.append(f"- 受保护目标偏离 `{drift.get('path', '')}`: {drift.get('reason', '')}")
+        for eff_st in reconcile_result.get("effectStatuses", ()):
+            if isinstance(eff_st, Mapping) and eff_st.get("state") in (
+                "drifted_on_disk",
+                "missing_on_disk",
+                "escapes_workspace",
+                "closed_drifted_on_disk",
+                "closed_missing_on_disk",
+                "closed_escapes_workspace",
+            ):
+                reconcile_alerts.append(f"- 产物状态异常 `{eff_st.get('targetPath', '')}`: {eff_st.get('state', '')}")
+
+    lines = [
+        f"# 异常差分简报 — {graph.get('taskId', 'unknown')} ({graph.get('revision', '')})",
+        "",
+        f"- **聚焦原则**：仅报告偏离与阻断项；已省略 `{omitted_closed}` 个正常闭合/废弃节点。",
+        "",
+        "## 1. 预期与实际误差（双向归因）",
+    ]
+    lines.extend(gaps or ["- 暂无未决预期误差"])
+    lines.append("")
+    lines.append("## 2. 激活暂停线与窄锁阻塞")
+    lines.extend(pauses or ["- 暂无激活暂停或阻塞"])
+    lines.append("")
+    lines.append("## 3. 目标对账拒绝与漂移告警")
+    lines.extend(reconcile_alerts or ["- 暂无对账拒绝或漂移"])
+    lines.append("")
+    lines.append("## 4. 待闭环验证项")
+    lines.extend(open_checks or ["- 暂无待闭环项"])
+    return "\n".join(lines) + "\n"
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_val = sub.add_parser("validate", help="校验活体工作图不变量")
+    p_val.add_argument("--graph", required=True, type=Path)
+
+    p_exp = sub.add_parser("export-handoff", help="导出 <4KB 跨宿主交接信封")
+    p_exp.add_argument("--graph", required=True, type=Path)
+    p_exp.add_argument("--target-host", required=True)
+    p_exp.add_argument("--max-bytes", type=int, default=MAX_HANDOFF_ENVELOPE_BYTES)
+    p_exp.add_argument("--output", type=Path)
+
+    p_rec = sub.add_parser("reconcile", help="在目标工作区执行对账与动作裁决")
+    p_rec.add_argument("--envelope", required=True, type=Path)
+    p_rec.add_argument("--workspace", required=True, type=Path)
+    p_rec.add_argument("--actions", type=Path, help="可选候选动作 JSON 列表文件")
+    p_rec.add_argument("--output", type=Path)
+
+    p_prune = sub.add_parser("prune", help="裁剪已闭合节点并返回新图与凋亡摘要")
+    p_prune.add_argument("--graph", required=True, type=Path)
+    p_prune.add_argument("--output", type=Path)
+
+    p_cur = sub.add_parser("render-current", help="从活体工作图生成一屏 CURRENT.md")
+    p_cur.add_argument("--graph", required=True, type=Path)
+    p_cur.add_argument("--output", type=Path)
+
+    p_sz = sub.add_parser("smart-zone", help="评估当前会话上下文与轮次是否接近 Smart Zone 切窗阈值")
+    p_sz.add_argument("--tokens", required=True, type=int)
+    p_sz.add_argument("--turns", required=True, type=int)
+    p_sz.add_argument("--soft-limit", type=int, default=110000)
+    p_sz.add_argument("--hard-limit", type=int, default=140000)
+    p_sz.add_argument("--max-turns", type=int, default=25)
+
+    p_brf = sub.add_parser("render-brief", help="生成仅聚焦偏离与阻断项的反 Workslop 异常差分简报")
+    p_brf.add_argument("--graph", required=True, type=Path)
+    p_brf.add_argument("--reconcile", type=Path)
+    p_brf.add_argument("--output", type=Path)
+
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI 入口：提供工作图校验、交接信封导出、目标对账、节点代谢、Smart Zone 评估与简报投影。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+    args = _parse_args(argv)
+    try:
+        if args.command == "validate":
+            graph = json.loads(args.graph.read_text(encoding="utf-8"))
+            errors = validate_graph(graph)
+            out = json.dumps({"valid": not errors, "errors": errors}, ensure_ascii=False, indent=2) + "\n"
+            sys.stdout.write(out)
+            return 0 if not errors else 1
+
+        if args.command == "export-handoff":
+            graph = json.loads(args.graph.read_text(encoding="utf-8"))
+            env = export_handoff_envelope(graph, args.target_host, max_bytes=args.max_bytes)
+            serialized = serialize_handoff_envelope(env)
+            if args.output:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_bytes(serialized)
+            stdout_buf = getattr(sys.stdout, "buffer", None)
+            if stdout_buf is not None:
+                if hasattr(sys.stdout, "flush"):
+                    sys.stdout.flush()
+                stdout_buf.write(serialized)
+                stdout_buf.flush()
+            else:
+                sys.stdout.write(serialized.decode("utf-8"))
+            return 0
+
+        if args.command == "reconcile":
+            env = json.loads(args.envelope.read_text(encoding="utf-8"))
+            actions = json.loads(args.actions.read_text(encoding="utf-8")) if args.actions else []
+            res = reconcile_handoff_on_target(env, args.workspace, actions)
+            out = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
+            if args.output:
+                _write_text(args.output, out)
+            sys.stdout.write(out)
+            return 0 if not res["invariantViolations"] else 1
+
+        if args.command == "prune":
+            graph = json.loads(args.graph.read_text(encoding="utf-8"))
+            new_graph, summary = prune_closed_nodes(graph)
+            out = json.dumps({"graph": new_graph, "pruningSummary": summary}, ensure_ascii=False, indent=2) + "\n"
+            if args.output:
+                _write_text(args.output, json.dumps(new_graph, ensure_ascii=False, indent=2) + "\n")
+            sys.stdout.write(out)
+            return 0
+
+        if args.command == "render-current":
+            graph = json.loads(args.graph.read_text(encoding="utf-8"))
+            md = render_current_markdown(graph)
+            if args.output:
+                _write_text(args.output, md)
+            sys.stdout.write(md)
+            return 0
+
+        if args.command == "smart-zone":
+            res = evaluate_smart_zone_window(
+                args.tokens,
+                args.turns,
+                soft_limit_tokens=args.soft_limit,
+                hard_limit_tokens=args.hard_limit,
+                max_turns=args.max_turns,
+            )
+            out = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
+            sys.stdout.write(out)
+            return 0
+
+        if args.command == "render-brief":
+            graph = json.loads(args.graph.read_text(encoding="utf-8"))
+            rec = json.loads(args.reconcile.read_text(encoding="utf-8")) if args.reconcile else None
+            brief = render_exception_brief(graph, reconcile_result=rec)
+            if args.output:
+                _write_text(args.output, brief)
+            sys.stdout.write(brief)
+            return 0
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
