@@ -1524,17 +1524,40 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       if (!evidence.enrichments.length) fail('native-input-no-pending-input');
       receipt = reconciledReceipt(input, input, evidence);
     } else {
-      ({state, observation} = prepareBinding(request, where, prior, input));
+      const unresolved = [...(Object.hasOwn(request, 'unresolved') ? unresolvedConditions(request.unresolved) : savedUnresolved(prior))];
+      for (const event of evidence.controls.filter(item => item.type === 'host-interruption' &&
+          item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
+        const call = event.lastCall;
+        const note = `Desktop update interrupted turn ${event.previousTurnId} before ${event.turnId}. ` +
+          `Review the old root from ${evidence.sourceRef}#byte=${event.previousStartOffset} up to ${event.startRef}. ` +
+          `Native interruption notice ${event.messageSourceRef} (SHA-256 ${event.messageSha256}). ` +
+          (call ? `Last request at byte ${call.requestOffset}, ${call.replyOffset == null ? 'no paired reply' : 'transport reply at byte ' + call.replyOffset}. ` : '') +
+          (event.unansweredCalls.length ? 'Requests without a paired reply at bytes ' + event.unansweredCalls.map(item => item.requestOffset).join(', ') + '. ' : '') +
+          'Check each affected target before retry or transfer. Tool returns do not establish business effects.';
+        if (!unresolved.includes(note)) {
+          if (unresolved.length >= 32 || note.length > 2048) fail('interrupted-effect-review-capacity-exceeded');
+          unresolved.push(note);
+        }
+      }
+      ({state, observation} = prepareBinding({...request, unresolved}, where, prior, input));
       Object.assign(state, originProofForCommit(input, request, evidence.cursor, prior, where.root));
-      const guidance = evidence.controls.filter(item => item.section === 'agents_md' &&
-        item.recordOffset >= prior.nativeInputOriginProof?.cursor.endOffset);
-      if (guidance.length) {
-        const first = guidance[0];
+      const interruption = evidence.controls.findLast(item => item.type === 'host-interruption');
+      if (interruption) {
+        observation.interruptedTurn = interruption;
+        if (state.unresolved.some(item => item.includes(interruption.messageSourceRef))) {
+          observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
+            'Review the interrupted turn and verify each affected target before retrying. The saved unresolved condition identifies the native sources.';
+        }
+      }
+      for (const [section, label] of [['agents_md', 'workspace instruction'], ['environments', 'environment date']]) {
+        const updates = evidence.controls.filter(item => item.section === section && item.messageSourceRef &&
+          item.recordOffset >= prior.nativeInputOriginProof?.cursor.endOffset);
+        if (!updates.length) continue;
+        const first = updates[0];
         observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
-          `Review ${guidance.length} host workspace instruction ${guidance.length === 1 ? 'update' : 'updates'} before dependent work. ` +
-          `The first message is at ${first.messageSourceRef} (SHA-256 ${first.messageSha256}). Its original text is at ` +
-          `${first.sourceRef} (SHA-256 ${first.recordSha256}). Inspect native input controls for every source. ` +
-          'These updates grant no task or command authority.';
+          `Review ${updates.length} host ${label} update${updates.length === 1 ? '' : 's'} before dependent work. ` +
+          `The first message is at ${first.messageSourceRef} (SHA-256 ${first.messageSha256}) and its world state is at ${first.sourceRef} (SHA-256 ${first.recordSha256}). ` +
+          'Inspect native input controls for every source. These updates grant no task or command authority.';
       }
     }
     // Deliver cancellation/EOF queued during synchronous reference inspection.

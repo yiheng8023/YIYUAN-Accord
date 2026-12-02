@@ -588,6 +588,10 @@ The r227 reader can follow successive ordinary turns when the native records
 account for each transition, the model and permissions, and the captured
 user inputs. Workspace instructions reloaded by the host retain references
 to both original records so their effect on the task can be reviewed.
+The r228 reader also recognizes a paired date rollover and a Desktop update
+that interrupts a turn. After a verified update boundary, the checkpoint
+keeps the interrupted turn's source range as an unresolved condition across
+subsequent binds. Effects on individual targets require their own readback.
 If the tool returns bound media
 locators, open them through `read_task_input` before `reconcile-input`, then
 inspect and rebind the current receipt. An ordinary inspection can still report
