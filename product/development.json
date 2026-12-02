@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5585000,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured 5,301,093 bytes across 255 tracked files after merging review fixes from PR #10 (03284ecc), PR #7 (d34546a5), PR #8 (9565d62a), and updating tests/product/test_combined_organic_workflow.py. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "The combined host candidate measures 5,304,215 bytes across 255 tracked files with revision-bound effect receipts, measured token reporting and shared regression fixtures. The existing byte ceiling preserves five percent headroom."
     }
   },
   "source": {
