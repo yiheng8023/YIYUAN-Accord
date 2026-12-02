@@ -570,6 +570,16 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def read_rollout(path):
         return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
 
+    def read_current_rollout(self):
+        transcript = self.rollout_path()
+        return transcript, self.read_rollout(transcript)
+
+    def reset_current_input(self, meta):
+        for receipt in self.state.glob('*.input.json'):
+            receipt.unlink()
+        meta['turn_id'] = 'current-turn'
+        self.native_context()
+
     @staticmethod
     def write_rollout(path, rows):
         path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
@@ -966,8 +976,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
 
     def replace_anchor_png(self, data):
         self.native_context()
-        transcript = self.rollout_path()
-        rows = self.read_rollout(transcript)
+        transcript, rows = self.read_current_rollout()
         rows[2]['payload'] = self.wrapped_png(data)
         self.write_rollout(transcript, rows)
         return transcript
@@ -1206,6 +1215,12 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.assertFalse(result['isError'], result)
         return waiting
 
+    def start_minute_execution(self):
+        contract = self.execution_contract()
+        contract['deadlineMs'] = int(time.time() * 1000) + 60000
+        _, _, _, call = self.start_execution_wire()
+        return contract, call
+
     def execution_write_contract(self):
         contract = self.execution_contract()
         contract.update(sandbox='workspace-write', writeScope={'authoritySourceRef': 'drain.json',
@@ -1266,9 +1281,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         return fixture, [primary, {**primary, 'selection': selection}], policy
 
     def check_prestart_slot_reclamation(self, disposition):
-        contract = self.execution_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+60000
-        _, _, _, call = self.start_execution_wire()
+        contract, call = self.start_minute_execution()
         first = None
         for number in range(18):
             reply = call('prepare', **contract)
@@ -2679,8 +2692,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assert_pause_applied(before['epoch'], 1, reason='User pause')
         meta = self.turn_metadata
         meta['turn_id'] = 'multipart-turn'
-        transcript = self.rollout_path()
-        rows = self.read_rollout(transcript)
+        transcript, rows = self.read_current_rollout()
         context, message = deepcopy(rows[1:3])
         context['payload']['turn_id'] = meta['turn_id']
         rows.extend((context, message))
@@ -3234,8 +3246,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
     def test_v2_unsuffixed_child_metadata_still_rejected(self):
         self.native_context()
         meta = self.turn_metadata
-        transcript = self.rollout_path()
-        rows = self.read_rollout(transcript)
+        transcript, rows = self.read_current_rollout()
         rows[0]['payload'].update(multi_agent_version='v2', session_id='foreign-root-tree')
         self.write_rollout(transcript, rows)
         before = self.files()
@@ -3473,10 +3484,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         for change in ('new-input', 'same-epoch-receipt', 'failure-watermark', 'changing-transcript',
                        'final-proof-watermark', 'final-proof-receipt'):
             with self.subTest(change=change):
-                for receipt in self.state.glob('*.input.json'):
-                    receipt.unlink()
-                meta['turn_id'] = 'current-turn'
-                self.native_context()
+                self.reset_current_input(meta)
                 status = self.stored_status(meta['session_id'])
                 self.automatic_capacity_retry()
                 receipt = self.receipt_path()
@@ -3627,8 +3635,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.native_context()
         session = self.turn_metadata['session_id']
         status = self.stored_status(session)
-        transcript = self.rollout_path()
-        rows = self.read_rollout(transcript)
+        transcript, rows = self.read_current_rollout()
         rows.insert(2, rollout_item('message', role='developer',
             content=[{'type': 'input_text', 'text': 'Host timezone context'}]))
         self.write_rollout(transcript, rows)
@@ -3770,8 +3777,7 @@ process.stdout.write(JSON.stringify({result,changed}));
             with self.subTest(kind=kind):
                 self.setUp()
                 self.native_context()
-                transcript = self.rollout_path()
-                rows = self.read_rollout(transcript)
+                transcript, rows = self.read_current_rollout()
                 control = self.configuration_control('medium' if kind == 'other-effort' else 'xhigh')
                 control['timestamp'] = rows[1]['timestamp']
                 if kind == 'extra': control['payload']['permission'] = 'allow'
@@ -3912,8 +3918,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 meta = self.turn_metadata
                 original = self.stored_status(meta['thread_id'])
                 contract = output_contract('Preserve paused work', 'Wait for the user')
-                transcript = self.rollout_path()
-                rows = self.read_rollout(transcript)
+                transcript, rows = self.read_current_rollout()
                 payload = {'type': 'item_completed', 'thread_id': meta['thread_id'],
                     'turn_id': meta['turn_id'], 'item': {'type': 'ContextCompaction', 'id': 'compact-1'}}
                 if kind == 'foreign-thread': payload['thread_id'] = 'foreign-thread'
@@ -4758,8 +4763,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             with self.subTest(kind=kind):
                 self.native_context()
                 meta = self.turn_metadata
-                transcript = self.rollout_path()
-                rows = self.read_rollout(transcript)
+                transcript, rows = self.read_current_rollout()
                 payload = {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text',
                     'text': 'Earlier actual human' if kind == 'human' else '<external_codex_apps_open_page>{}</external_codex_apps_open_page>'}]}
                 if kind in ('wrong-turn', 'mixed-kinds'):
@@ -4830,10 +4834,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         meta = self.turn_metadata
         for change in ('human', 'old-bytes', 'control'):
             with self.subTest(change=change):
-                for receipt in self.state.glob('*.input.json'):
-                    receipt.unlink()
-                meta['turn_id'] = 'current-turn'
-                self.native_context()
+                self.reset_current_input(meta)
                 self.append_native_message(id='first-steering')
                 preview = self.native_input_preview()
                 transcript = self.rollout_path()
@@ -4854,10 +4855,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         meta = self.turn_metadata
         for condition in ('needsNativeReplay', 'needsResumeReconciliation', 'interrupted', 'attachment'):
             with self.subTest(condition=condition):
-                for receipt in self.state.glob('*.input.json'):
-                    receipt.unlink()
-                meta['turn_id'] = 'current-turn'
-                self.native_context()
+                self.reset_current_input(meta)
                 transcript = self.append_native_message(id='steer')
                 if condition == 'attachment':
                     rows = self.read_rollout(transcript)
@@ -4936,8 +4934,7 @@ process.stdout.write(JSON.stringify({response,changed}));
 
     def test_native_input_captured_attachment_is_text_only_and_cannot_authorize_mutation(self):
         self.native_context()
-        transcript = self.rollout_path()
-        rows = self.read_rollout(transcript)
+        transcript, rows = self.read_current_rollout()
         rows[2]['payload']['content'].extend([
             {'type': 'input_text', 'text': '<image name=[Image #1] path="C:\\fixture\\image.png">'},
             {'type': 'input_image', 'image_url': 'data:image/png;base64,fixture'},
@@ -7034,9 +7031,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
 
     def test_execution_invalid_effort_is_rejected_before_allocation_without_consuming_capacity(self):
         # OE-P2-02: whitespace previously allocated an INVALID_PLAN/new slot.
-        contract = self.execution_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+60000
-        _, _, _, call = self.start_execution_wire()
+        contract, call = self.start_minute_execution()
         for effort in [' ', '\t\r\n', '', None, 0, False, [], {}]*3:
             reply = call('prepare', **contract, effort=effort)
             self.assertTrue(reply['isError'], reply)
@@ -7075,9 +7070,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertFalse((self.root/'native-wire.jsonl').exists())
 
     def test_execution_does_not_evict_sixteen_unsettled_closed_peers(self):
-        contract = self.execution_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+60000
-        _, _, _, call = self.start_execution_wire()
+        contract, call = self.start_minute_execution()
         first = None
         for number in range(16):
             operation_id = self.execution_prepare(call, **{**contract, 'scopeRef': 'unsettled-'+str(number)})
@@ -7093,9 +7086,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIsNotNone(retained['reconciliationBasis'])
 
     def test_execution_completed_slot_reclaims_memory_but_keeps_persistent_evidence(self):
-        contract = self.execution_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+60000
-        _, _, _, call = self.start_execution_wire()
+        contract, call = self.start_minute_execution()
         completed_id = self.execution_intake(call, contract)
         call('commit', operationId=completed_id)
         self.execution_accept(call, completed_id, 'commit')
@@ -7554,8 +7545,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             for state, allowed in [(v, True) for v in valid] + [(v, False) for v in invalid]:
                 with self.subTest(placement=placement, state=state):
                     self.setUp(); self.native_context()
-                    transcript = self.rollout_path()
-                    rows = self.read_rollout(transcript)
+                    transcript, rows = self.read_current_rollout()
                     row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
                            'payload': {'full': False, 'state': state}}
                     rows.insert(2 if placement == 'early' else len(rows), row)
@@ -7570,8 +7560,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         for kind in ('old-time', 'wrong-full', 'extra'):
             with self.subTest(kind=kind):
                 self.setUp(); self.native_context()
-                transcript = self.rollout_path()
-                rows = self.read_rollout(transcript)
+                transcript, rows = self.read_current_rollout()
                 row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
                        'payload': {'full': False, 'state': valid[0]}}
                 if kind == 'old-time': row['timestamp'] = '2000-01-01T00:00:00Z'
@@ -7594,8 +7583,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             with self.subTest(change=change):
                 self.setUp()
                 self.native_context(v2=True)
-                transcript = self.rollout_path()
-                rows = self.read_rollout(transcript)
+                transcript, rows = self.read_current_rollout()
                 old_turn, old_model = self.turn_metadata['turn_id'], self.turn_metadata['model']
                 new_turn, new_model = 'composer-followup', 'switched-native-model'
                 if change == 'reused-earlier-turn':
@@ -7753,8 +7741,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             for kind in ('map', 'null', 'mixed', 'value', 'array', 'extra', 'permission', 'wrong-full', 'missing-state', 'old-time'):
                 with self.subTest(placement=placement, kind=kind):
                     self.setUp(); self.native_context()
-                    transcript = self.rollout_path()
-                    rows = self.read_rollout(transcript)
+                    transcript, rows = self.read_current_rollout()
                     state = {'tools': {'arbitrary.namespace': 'x' * 251, 'removed': None}}
                     if kind == 'null': state['tools'] = None
                     if kind == 'mixed': state['permissions'] = {}
