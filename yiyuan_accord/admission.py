@@ -230,6 +230,11 @@ _SUPPLEMENTAL_GOAL_POLICY = {"schema": "yiyuan-accord-obligation-execution-evide
     "obligation": "a01-ambiguous-goal-to-requirements",
     "baseCase": "v33-goal-authority-correction-steering-01"}
 
+_SUPPLEMENTAL_CONTINUITY_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v4",
+    "obligations": ["a05-unprompted-need-detection", "a05-necessary-independent-takeover",
+                    "a05-post-release-useful-continuation"],
+    "baseCase": "v33-autonomous-continuity-live-development-01"}
+
 
 def _independent_obligation(row, obligation=None):
     if row.get("evidenceKind") != _INDEPENDENT_OBLIGATION_POLICY["type"]:
@@ -529,14 +534,15 @@ def admission_contract_errors(contract):
     fields = {"schema", "rule", "reviewPolicy", "reviewMaxAgeSeconds", "requiredCoverage", "scopes", "cases"}
     if current:
         fields |= {"requiredHosts", "acceptanceRequirements"}
-        if "independentObligationEvidence" in policy:
-            fields.add("independentObligationEvidence")
-            if policy["independentObligationEvidence"] != _INDEPENDENT_OBLIGATION_POLICY:
-                return ["independent obligation evidence policy is invalid"]
-        if "supplementalGoalEvidence" in policy:
-            fields.add("supplementalGoalEvidence")
-            if policy["supplementalGoalEvidence"] != _SUPPLEMENTAL_GOAL_POLICY:
-                return ["supplemental goal evidence policy is invalid"]
+        for field, expected, name in (
+            ("independentObligationEvidence", _INDEPENDENT_OBLIGATION_POLICY, "independent obligation"),
+            ("supplementalGoalEvidence", _SUPPLEMENTAL_GOAL_POLICY, "supplemental goal"),
+            ("supplementalContinuityEvidence", _SUPPLEMENTAL_CONTINUITY_POLICY, "supplemental continuity"),
+        ):
+            if field in policy:
+                fields.add(field)
+                if policy[field] != expected:
+                    return [f"{name} evidence policy is invalid"]
     if (not isinstance(policy, dict) or set(policy) != fields
             or policy.get("schema") not in {SCHEMA, IMPACT_SCHEMA, CURRENT_SCHEMA} or not _text(policy.get("rule"))
             or type(policy.get("reviewMaxAgeSeconds")) is not int or policy["reviewMaxAgeSeconds"] <= 0
@@ -1246,6 +1252,20 @@ def _deferred_work_local_condition(original, case, selection):
     return None
 
 
+def _evidence_review(witness, policy, subject, now, earliest, require):
+    digest = _hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
+    review_policy = policy['reviewPolicy']
+    require(set(review_policy['requiredAxes']) == {'product', 'specification', 'implementation', 'standards'}
+            and review_policy['minimumReviewers'] >= 2
+            and any(set(pair) == {'specification', 'implementation'} for pair in review_policy['independentAxes']))
+    require(evaluate_review_bundle(witness['reviewBundle'], subject['revision'], subject['tree'],
+        policy=review_policy, expected_evidence_sha256=digest)['decision'] == 'pass')
+    require(all((at := _fresh(r['reviewedAt'], policy['reviewMaxAgeSeconds'], now)) is not None
+                and at.timestamp() >= earliest
+                for r in witness['reviewBundle']['reviews']))
+    return digest
+
+
 def _contemporary_review(section, original_contract, original, contract, differences, refs, require, *, derived=False):
     """Exact old effects under an explicit current source/impact judgment.
 
@@ -1464,16 +1484,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
         seen.add(pointer)
     if parent:
         _parent_bindings(material, record, case, refs, require, deferred_condition=deferred_condition)
-    digest = _hash({key: value for key, value in material.items() if key != "reviewBundle"})
-    review_policy = contract["acceptance"]["admission"]["reviewPolicy"]
-    require(set(review_policy["requiredAxes"]) == {"product", "specification", "implementation", "standards"}
-            and review_policy["minimumReviewers"] >= 2
-            and any(set(pair) == {"specification", "implementation"} for pair in review_policy["independentAxes"]))
-    review = material["reviewBundle"]
-    require(evaluate_review_bundle(review, subject["revision"], subject["tree"], policy=review_policy,
-                                  expected_evidence_sha256=digest)["decision"] == "pass")
-    require(all((at := _fresh(row["reviewedAt"], contract["acceptance"]["admission"]["reviewMaxAgeSeconds"], now))
-                is not None and at.timestamp() >= candidate_time for row in review["reviews"]))
+    digest = _evidence_review(material, contract['acceptance']['admission'], subject, now, candidate_time, require)
     if contemporary and not complete_contribution:
         # Preserve the caller's reviewed partial material without promoting it
         # to a whole original case or introducing partial-case coverage.

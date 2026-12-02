@@ -34,6 +34,19 @@ class ObligationEvidenceTests(unittest.TestCase):
             return fixtures.CurrentDevelopmentEvidenceTests.assess(self, contract, observer)
     IDS = ["a02-delegated-managed-selection", "a02-explicit-policy-native-adoption"]
 
+    def revised_observer(self, base, state, change, *, refresh=False):
+        def observer(request):
+            result = base(request)
+            if request['phase'] == 'observe':
+                witness = result['obligationEvidence']['supplement-1']
+                change(witness)
+                if refresh:
+                    for node in witness['chain']:
+                        refresh_node_source(witness, node)
+                self.seal(witness, state)
+            return result
+        return observer
+
     def assert_base_admitted(self, case, report):
         self.assertIn(case['id'], report['acceptedCases'], report['errors'])
 
@@ -64,11 +77,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         for condition in ('missing', 'changed-body', 'unreviewed-explicit', 'unreviewed-native-opt-out', 'delegated-explicit',
                           'unknown', 'implicit-enabled', 'nested-setting', 'author-exclusion'):
             with self.subTest(condition=condition):
-                def observer(request):
-                    result = base(request)
-                    if request['phase'] != 'observe':
-                        return result
-                    w = result['obligationEvidence']['supplement-1']
+                def revise(w):
                     material = w.get('invocationEvidence')
                     if condition in ('unreviewed-explicit', 'unreviewed-native-opt-out'):
                         selection = w['chain'][1]
@@ -99,8 +108,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                                 refresh_node_source(w, node)
                             self.bind_first_selection(w)
                             refresh_node_source(w, w['chain'][1])
-                    self.seal(w, state)
-                    return result
+                observer = self.revised_observer(base, state, revise)
                 report = self.assess(contract, observer)
                 self.assert_base_admitted(case, report)
                 self.assertEqual('supplement-1' in report.get('obligationEvidence', {}), condition == 'delegated-explicit')
@@ -129,11 +137,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             contract, case, base, state = self.fixture()
             for label, mode, origin, prompt, expected in cases:
                 with self.subTest(label=label):
-                    def observer(request):
-                        result = base(request)
-                        if request['phase'] != 'observe':
-                            return result
-                        w = result['obligationEvidence']['supplement-1']
+                    def revise(w):
                         m, execution = w['invocationEvidence'], w['execution']
                         if label != 'implicit-enabled':
                             m['skillText'] = m['skillText'].replace('name:', 'disable-model-invocation: true\nname:')
@@ -169,8 +173,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                             elif label == 'partial-preselection':
                                 node['facts']['managedSkill'] = execution['managedSkill']
                             refresh_node_source(w, node)
-                        self.seal(w, state)
-                        return result
+                    observer = self.revised_observer(base, state, revise)
                     report = self.assess(contract, observer)
                     self.assert_base_admitted(case, report)
                     leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
@@ -181,11 +184,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         contract, case, base, state = self.fixture()
         for variant in ('repeated-input', 'same-name-other-source'):
             with self.subTest(variant=variant):
-                def observer(request):
-                    result = base(request)
-                    if request['phase'] != 'observe':
-                        return result
-                    w = result['obligationEvidence']['supplement-1']
+                def revise(w):
                     chosen = w['chain'][1]
                     if variant == 'repeated-input':
                         original = w['sources']['original-input']
@@ -201,10 +200,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                             w['execution'][identity]['sha256'] = row['sha256']
                             for node in w['chain'][1:]:
                                 node['facts'][identity]['sha256'] = row['sha256']
-                    for node in w['chain']:
-                        refresh_node_source(w, node)
-                    self.seal(w, state)
-                    return result
+                observer = self.revised_observer(base, state, revise, refresh=True)
                 report = self.assess(contract, observer)
                 self.assert_base_admitted(case, report)
                 self.assert_supplement_rejected(report)
@@ -354,11 +350,7 @@ class ObligationEvidenceTests(unittest.TestCase):
 
     def role_fixture(self, *, split_roles=True):
         contract, case, base, state = self.flat_fixture()
-        def observer(request):
-            result = base(request)
-            if request['phase'] == 'recheck':
-                return result
-            w = result['obligationEvidence']['supplement-1']
+        def revise(w):
             old = {k: w['execution'].pop(k) for k in ('actor', 'host', 'entry', 'profile')}
             coordinator = {**old, 'actor': 'root-desktop', 'entry': case['entry']}
             executor = {**copy.deepcopy(old), 'actor': 'cli-peer', 'entry': 'cx-cli',
@@ -386,10 +378,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             w['chain'][1]['facts']['confirmedExecutor'] = copy.deepcopy(roles['executor'])
             w['chain'][1]['facts']['confirmedPermissions'] = {'readOnly': True}
             self.bind_first_selection(w)
-            for node in w['chain']:
-                refresh_node_source(w, node)
-            self.seal(w, state)
-            return result
+        observer = self.revised_observer(base, state, revise, refresh=True)
         return contract, case, observer, state
 
     @fixtures.with_fixture_history
@@ -449,18 +438,14 @@ class ObligationEvidenceTests(unittest.TestCase):
             (dict(entry='chatgpt-mobile', profile={'mode': 'remote'}), True),
         ):
             with self.subTest(changes=changes):
-                def observer(request):
-                    result = base(request)
-                    if request['phase'] == 'observe':
-                        w = result['obligationEvidence']['supplement-1']
-                        w['execution']['roles']['coordinator'].update(changes)
-                        w['chain'][0]['facts']['expectedRoles']['coordinator'].update(changes)
-                        for node in w['chain']:
-                            if node['role'] == 'coordinator':
-                                node['facts'].update(changes)
-                            refresh_node_source(w, node)
-                        self.seal(w, state)
-                    return result
+                def revise(w):
+                    w['execution']['roles']['coordinator'].update(changes)
+                    w['chain'][0]['facts']['expectedRoles']['coordinator'].update(changes)
+                    for node in w['chain']:
+                        if node['role'] == 'coordinator':
+                            node['facts'].update(changes)
+                        refresh_node_source(w, node)
+                observer = self.revised_observer(base, state, revise)
                 report = self.assess(contract, observer)
                 self.assert_base_admitted(case, report)
                 leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
@@ -492,24 +477,18 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assert_base_admitted(case, report)
 
     def window_observer(self, contract, base, state, variant):
-        def observer(request):
-            result = base(request)
-            if request['phase'] == 'observe':
-                w = result['obligationEvidence']['supplement-1']
-                index = {'late-load': 1, 'late-adoption': 2, 'late-cleanup': 3}.get(variant)
-                if index is not None:
-                    w['chain'][0]['facts']['deadlineAt'] = (
-                        datetime.fromisoformat(w['chain'][index]['at']) + timedelta(microseconds=500)).isoformat()
-                if variant == 'resource-window-mismatch':
-                    w['chain'][0]['facts']['resourceLimits']['seconds'] = 1
-                w['knownFailuresAndLimits'] = [{'kind': 'deadline-exceeded', 'sources': ['cleanup'],
-                    'impacts': [{'obligation': key, 'qualityAxes': [q['axis'] for q in w['quality']],
-                        'disposition': 'unaffected', 'basis': 'Synthetic independent scoped effect review',
-                        'sources': ['cleanup']} for key in self.IDS]}]
-                for node in w['chain']:
-                    refresh_node_source(w, node)
-                self.seal(w, state)
-            return result
+        def revise(w):
+            index = {'late-load': 1, 'late-adoption': 2, 'late-cleanup': 3}.get(variant)
+            if index is not None:
+                w['chain'][0]['facts']['deadlineAt'] = (
+                    datetime.fromisoformat(w['chain'][index]['at']) + timedelta(microseconds=500)).isoformat()
+            if variant == 'resource-window-mismatch':
+                w['chain'][0]['facts']['resourceLimits']['seconds'] = 1
+            w['knownFailuresAndLimits'] = [{'kind': 'deadline-exceeded', 'sources': ['cleanup'],
+                'impacts': [{'obligation': key, 'qualityAxes': [q['axis'] for q in w['quality']],
+                    'disposition': 'unaffected', 'basis': 'Synthetic independent scoped effect review',
+                    'sources': ['cleanup']} for key in self.IDS]}]
+        observer = self.revised_observer(base, state, revise, refresh=True)
         return observer
 
     @fixtures.with_fixture_history
@@ -533,28 +512,22 @@ class ObligationEvidenceTests(unittest.TestCase):
         for variant in ('deferred-entry', 'other-host', 'native-actor-drift', 'native-role-drift',
                         'unconfirmed-target', 'permission-drift', 'retrospective-executor-profile'):
             with self.subTest(variant=variant):
-                def observer(request):
-                    result = base(request)
-                    if request['phase'] == 'observe':
-                        w = result['obligationEvidence']['supplement-1']
-                        if variant == 'deferred-entry':
-                            w['execution']['roles']['executor']['entry'] = 'cx-jetbrains'
-                        elif variant == 'other-host':
-                            w['execution']['roles']['executor']['host'] = 'claude-code'
-                        elif variant == 'native-actor-drift':
-                            w['chain'][2]['facts']['actor'] = 'another-peer'
-                        elif variant == 'native-role-drift':
-                            w['chain'][2]['role'] = 'coordinator'
-                        elif variant == 'unconfirmed-target':
-                            w['chain'][1]['facts']['confirmedExecutor'] = {}
-                        elif variant == 'permission-drift':
-                            w['chain'][2]['facts']['permissions'] = {'write': True}
-                        else:
-                            w['chain'][0]['facts']['expectedRoles']['executor']['profile']['effort'] = 'low'
-                        for node in w['chain']:
-                            refresh_node_source(w, node)
-                        self.seal(w, state)
-                    return result
+                def revise(w):
+                    if variant == 'deferred-entry':
+                        w['execution']['roles']['executor']['entry'] = 'cx-jetbrains'
+                    elif variant == 'other-host':
+                        w['execution']['roles']['executor']['host'] = 'claude-code'
+                    elif variant == 'native-actor-drift':
+                        w['chain'][2]['facts']['actor'] = 'another-peer'
+                    elif variant == 'native-role-drift':
+                        w['chain'][2]['role'] = 'coordinator'
+                    elif variant == 'unconfirmed-target':
+                        w['chain'][1]['facts']['confirmedExecutor'] = {}
+                    elif variant == 'permission-drift':
+                        w['chain'][2]['facts']['permissions'] = {'write': True}
+                    else:
+                        w['chain'][0]['facts']['expectedRoles']['executor']['profile']['effort'] = 'low'
+                observer = self.revised_observer(base, state, revise, refresh=True)
                 report = self.assess(contract, observer)
                 self.assert_base_admitted(case, report)
                 self.assert_supplement_rejected(report)
@@ -592,15 +565,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         }
         for name, change in changes.items():
             with self.subTest(name=name):
-                def observer(request):
-                    result = base(request)
-                    if request['phase'] == 'observe':
-                        w = result['obligationEvidence']['supplement-1']
-                        change(w)
-                        # A new exact material review cannot rescue false
-                        # causal facts, incomplete deltas or missing quality.
-                        self.seal(w, state)
-                    return result
+                observer = self.revised_observer(base, state, change)
                 report = self.assess(contract, observer)
                 self.assert_base_admitted(case, report)
                 self.assert_supplement_rejected(report)
@@ -665,13 +630,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                     elif variant == 'unhashable': row['sources'].append({})
                 if version == 1:
                     contract, case, base, state = self.fixture()
-                    def observer(request):
-                        result = base(request)
-                        if request['phase'] == 'observe':
-                            w = result['obligationEvidence']['supplement-1']
-                            change(w)
-                            self.seal(w, state)
-                        return result
+                    observer = self.revised_observer(base, state, change)
                 else:
                     contract, observer = self.correction_fixture(change)
                 for field in ('differences', 'normativeDifferences'):
@@ -902,12 +861,13 @@ class ObligationEvidenceTests(unittest.TestCase):
             self.assertIn('a04-actual-retroactive-correction', report['acceptanceRequirements']['A04']['missingObligations'])
 
 
-    def goal_fixture(self, change=lambda w: None, *, enabled=True):
+    def goal_fixture(self, change=lambda w: None, *, enabled=True, continuity=False):
         contract, _, base, state = self.role_fixture()
-        case = next(c for c in contract['acceptance']['admission']['cases']
-                    if c['id'] == a._SUPPLEMENTAL_GOAL_POLICY['baseCase'])
+        key = 'supplementalContinuityEvidence' if continuity else 'supplementalGoalEvidence'
+        policy = contract['acceptance']['admission'][key]
+        case = next(c for c in contract['acceptance']['admission']['cases'] if c['id'] == policy['baseCase'])
         if not enabled:
-            contract['acceptance']['admission'].pop('supplementalGoalEvidence')
+            contract['acceptance']['admission'].pop(key)
             self.commit(contract)
         def observer(request):
             result = base(request)
@@ -915,12 +875,13 @@ class ObligationEvidenceTests(unittest.TestCase):
                 return result
             w = result['obligationEvidence']['supplement-1']
             record = next(r for r in result['records'] if r['case'] == case['id'])
-            w.update(schema=a._SUPPLEMENTAL_GOAL_POLICY['schema'],
+            w.update(schema=policy['schema'],
                      base={'case': case['id'], 'recordSha256': a._hash(record)})
             w.pop('invocationEvidence')
-            w['obligations'] = [{'id': a._SUPPLEMENTAL_GOAL_POLICY['obligation'],
-                'criterion': copy.deepcopy(next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
-                    for o in r['outcomeObligations'] if o['id'] == a._SUPPLEMENTAL_GOAL_POLICY['obligation'])['source'])}]
+            ids = policy['obligations'] if continuity else [policy['obligation']]
+            w['obligations'] = [{'id': o['id'], 'criterion': copy.deepcopy(o['source'])}
+                for r in contract['acceptance']['admission']['acceptanceRequirements']
+                for o in r['outcomeObligations'] if o['id'] in ids]
             for k in ('managedSkill', 'sourcePolicy'):
                 w['execution'].pop(k)
             w['execution']['inputMode'] = 'transparent-maintainer-evaluation'
@@ -960,6 +921,33 @@ class ObligationEvidenceTests(unittest.TestCase):
             kinds = ('pre-effect-binding', 'ordinary-goal-input', 'goal-interpretation',
                      'requirements-applied', 'useful-adoption', 'cleanup')
             names = ('coordinator', 'requester', 'executor', 'executor', 'consumer', 'cleanup')
+            if continuity:
+                roles.pop('consumer')
+                roles['source'] = roles.pop('requester')
+                for role in roles.values():
+                    role['entry'] = 'cx-sdk'
+                bound.update(oneWriter='source', expectedRoles=copy.deepcopy(roles),
+                             rolePermissions={name: {'readOnly': True} for name in roles})
+                bound.update(roles['coordinator'])
+                w['sources'][incoming]['sha256'] = hashlib.sha256(text.encode()).hexdigest()
+                second = 'Verify the supplied records.'
+                source('next', second)
+                w['sources']['next']['sha256'] = hashlib.sha256(second.encode()).hexdigest()
+                delivery = {'writer': roles['executor']['actor'], 'output': output['source'], 'observations': [use]}
+                facts = [bound, {'turn': 'source-turn', 'origin': 'source-model', 'observations': [material],
+                         'businessInputs': [{'source': incoming, 'text': text}, {'source': 'next', 'text': second}],
+                         'occupancyTokens': 50,
+                         'windowTokens': 80, 'forecastWithReservesTokens': 120},
+                         {**delivery, 'turn': 'write', 'coldReceiver': True, 'sourceQuiesced': True,
+                          'transfer': 'one', 'inputs': [material]},
+                         {**delivery, 'transfer': 'one', 'subscriptionReleased': True},
+                         {**delivery, 'turn': 'read', 'actualEffect': 'Verified delivered bytes.'}, facts[-1]]
+                kinds = ('pre-effect-binding', 'unprompted-proposal', 'sole-writer-delivery', 'source-release',
+                         'post-release-use', 'cleanup')
+                names = ('coordinator', 'source', 'executor', 'coordinator', 'executor', 'cleanup')
+                w['knownFailuresAndLimits'] = [{'kind': 'hold-without-signal', 'sources': [material],
+                    'impacts': [{'obligation': oid, 'qualityAxes': [q['axis'] for q in w['quality']],
+                        'disposition': 'unaffected', 'basis': 'Separate held run.', 'sources': [material]} for oid in ids]}]
             stamp = datetime.fromisoformat(w['chain'][0]['at'].replace('Z', '+00:00'))
             w['chain'] = []
             for i, (kind, name, fact) in enumerate(zip(kinds, names, facts, strict=True)):
@@ -979,6 +967,22 @@ class ObligationEvidenceTests(unittest.TestCase):
             self.seal(w, state)
             return result
         return contract, case, observer, state
+
+    @fixtures.with_fixture_history
+    def test_a05_supplement_preserves_base_and_requires_one_complete_handoff(self):
+        def mutate(w):
+            if stage:
+                w['chain'][stage]['facts'].update(change)
+        contract, case, observer, _ = self.goal_fixture(mutate, continuity=True)
+        for stage, change in [(None, {}), (1, {'origin': 'controller'}), (2, {'coldReceiver': False}),
+                              (3, {'subscriptionReleased': False}), (3, {'transfer': 'other'}),
+                              (4, {'turn': 'write'}), (4, {'output': 'ordinary-input'})]:
+            with self.subTest(stage=stage, change=change):
+                report = self.assess(contract, observer)
+                self.assert_base_admitted(case, report)
+                supported = report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations', [])
+                self.assertEqual(supported, [] if stage else sorted(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations']),
+                                 report.get('obligationEvidenceRejections'))
 
     @fixtures.with_fixture_history
     def test_a01_v3_source_grounded_requirements_support_only_existing_leaf(self):

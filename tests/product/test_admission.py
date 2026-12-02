@@ -27,6 +27,16 @@ FACTS = {"effect": {"total": 130}, "authority": {"inputPreserved": True},
                         "matchedConditions": True}}
 
 
+def admission_row(contract, collection, identifier):
+    return next(row for row in contract['acceptance']['admission'][collection] if row['id'] == identifier)
+
+
+def git_bytes(root, *args):
+    """Read exact bytes from the owned fixture with isolated Git routing."""
+    return subprocess.check_output(['git', '-C', str(root), *args],
+                                   env=development_fixtures.owned_git_environment(), timeout=30)
+
+
 def with_fixture_history(test):
     """Run one test in its temporary Git history and restore the original revision on exit."""
     @wraps(test)
@@ -516,7 +526,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
             with self.subTest(reason=reason, case=key), self.history():
                 contract = self.scoped_contract()
                 if reason == "expired":
-                    next(c for c in contract["acceptance"]["admission"]["cases"] if c["id"] == key)["maxAgeSeconds"] = 1
+                    admission_row(contract, "cases", key)["maxAgeSeconds"] = 1
                 self.commit_contract(contract)
                 Clock.offset = 0
 
@@ -779,7 +789,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                     result = self.observer(request)
                     if request["phase"] == "observe":
                         record = next(r for r in result["records"] if r["case"] == "codex")
-                        case = next(c for c in prior["acceptance"]["admission"]["cases"] if c["id"] == "codex")
+                        case = admission_row(prior, "cases", "codex")
                         record.update(evaluatedRevision=revision, definitionSha256=_definition(prior, case))
                     return result
 
@@ -954,17 +964,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     @classmethod
     def historical_contract(cls):
-        return json.loads(subprocess.check_output(['git', '-C', str(cls.root), 'show',
-            '062157711d6aa2cdab274757d54f0a73423d9201:product/development.json'],
-            env=development_fixtures.owned_git_environment(), timeout=30))
+        return json.loads(git_bytes(cls.root, 'show', '062157711d6aa2cdab274757d54f0a73423d9201:product/development.json'))
 
     def historical_fixture_case(self, case_id):
         # Only the isolated synthetic subject uses an ended sample. It never
         # returns to the repository's active acceptance gates.
         contract = copy.deepcopy(self.contract)
-        case = copy.deepcopy(next(c for c in self.historical_contract()['acceptance']['admission']['cases']
-                                  if c['id'] == case_id))
-        scope = next(s for s in contract['acceptance']['admission']['scopes'] if s['id'] == case['scope'])
+        case = copy.deepcopy(admission_row(self.historical_contract(), 'cases', case_id))
+        scope = admission_row(contract, 'scopes', case['scope'])
         # Current required semantics win only in this synthetic subject;
         # the exact historical case remains unchanged in its Git snapshot.
         case['conditions'] = {**case['conditions'], **copy.deepcopy(scope['conditions'])}
@@ -1009,7 +1016,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(record['historicalSource']['observationsSha256'], hashlib.sha256(json.dumps(
             old['developmentObservations'], sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
         for declaration in record['declarations']:
-            case = next(c for c in old['acceptance']['admission']['cases'] if c['id'] == declaration['caseId'])
+            case = admission_row(old, 'cases', declaration['caseId'])
             self.assertNotIn(case['id'], {c['id'] for c in policy['cases']})
             self.assertEqual(declaration['caseObjectSha256'], hashlib.sha256(json.dumps(
                 case, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
@@ -1023,7 +1030,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def test_new_coordination_conditions_do_not_force_old_sample_but_keep_control(self):
         from yiyuan_accord.admission import _conditions_match
         for sid in ('v33-goal-authority-correction', 'v33-paused-work-recovery'):
-            required = next(s['conditions'] for s in self.contract['acceptance']['admission']['scopes'] if s['id'] == sid)
+            required = admission_row(self.contract, 'scopes', sid)['conditions']
             actual = {**required, 'codexVersion': 'new-supported-host', 'model': 'current-model',
                       'reasoning': 'current-option', 'userConfigBaselineSha256': 'a' * 64,
                       'input': 'different ordinary input', 'turnCount': 2}
@@ -1036,8 +1043,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         from yiyuan_accord.admission import _entry_modes
         surfaces = self.contract["capabilityMap"]["entrySurfaces"]
         catalog = surfaces["modeCatalog"]
-        dispositions = next(row for row in self.contract["acceptance"]["admission"]["scopes"]
-                            if row["id"] == "v33-openai-entry-applicability")["conditions"]["entryDispositions"]
+        dispositions = admission_row(self.contract, "scopes", "v33-openai-entry-applicability")["conditions"]["entryDispositions"]
         self.assertEqual(set(_entry_modes(dispositions, catalog)), set(catalog))
         for change in (lambda x:x.pop("chatgpt-web"),
                        lambda x:x.update({"chatgpt-web": []}),
@@ -1053,8 +1059,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             ["git", "show", "dce00cc9dc7a1224c027a85f7f2b88c824139e35:product/development.json"],
             cwd=Path(__file__).resolve().parents[2],
             env=development_fixtures.owned_git_environment(), timeout=30))
-        dispositions = next(row for row in historical["acceptance"]["admission"]["scopes"]
-                            if row["id"] == "v33-openai-entry-applicability")["conditions"]["entryDispositions"]
+        dispositions = admission_row(historical, "scopes", "v33-openai-entry-applicability")["conditions"]["entryDispositions"]
         modes = _entry_modes(dispositions)
         self.assertEqual(set(modes["chatgpt-desktop"]), {"chat", "work-local", "work-cloud", "remote"})
         self.assertEqual(modes["chatgpt-desktop"]["work-cloud"]["status"], "deferred")
@@ -1224,9 +1229,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                          hookMode="native-package-hooks", timeoutSeconds=600,
                          turnTimeoutSeconds=180, recoveryTimeoutSeconds=20,
                          usageCaps={"outputTokens": 14000}, usageScope="synthetic test only")
-        fixture = subprocess.check_output(["git", "-C", str(self.root), "show",
-                                            "HEAD:" + execution["caseFile"]],
-                                            env=development_fixtures.owned_git_environment(), timeout=30)
+        fixture = git_bytes(self.root, 'show', 'HEAD:' + execution['caseFile'])
         execution["caseSha256"] = hashlib.sha256(fixture).hexdigest()
         case["conditions"]["execution"] = copy.deepcopy(execution)
         from yiyuan_accord.admission import _revision_package_snapshot
@@ -1243,8 +1246,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "execution case was not prebound"):
                 bind_evidence_execution(self.root, case["id"], execution, files)
             incomplete = copy.deepcopy(contract)
-            next(c for c in incomplete['acceptance']['admission']['cases']
-                 if c['id'] == case['id'])['conditions'].pop('execution')
+            admission_row(incomplete, 'cases', case['id'])['conditions'].pop('execution')
             self.commit(incomplete)
             with self.assertRaisesRegex(ValueError, "prebound case conditions"):
                 bind_evidence_execution(self.root, case["id"], execution, files)
@@ -1279,8 +1281,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         from yiyuan_accord.admission import bind_evidence_execution
         with self.history():
             contract, child, worker, files = self.execution_fixture()
-            scope = next(row for row in contract["acceptance"]["admission"]["scopes"]
-                         if row["id"] == "v33-dynamic-model-routing")
+            scope = admission_row(contract, "scopes", "v33-dynamic-model-routing")
             parent = copy.deepcopy(child)
             parent.update({key: copy.deepcopy(scope[key]) for key in
                            ("host", "entry", "duties", "qualityAxes", "scenarios", "claims")})
@@ -1356,18 +1357,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         projection = contract["delivery"]["hostProjections"][0]
         package = Path(projection["manifest"]).parents[1].as_posix()
         self.git("add", package)
-        listing = subprocess.check_output(
-            ["git", "-C", str(self.root), "ls-files", "-s", "-z", "--", package],
-            env=development_fixtures.owned_git_environment(), timeout=30)
+        listing = git_bytes(self.root, 'ls-files', '-s', '-z', '--', package)
         digest = hashlib.sha256()
         for row in (item for item in listing.split(b"\0") if item):
             metadata, locator = row.split(b"\t", 1)
             blob = metadata.split()[1].decode("ascii")
             digest.update(locator)
             digest.update(b"\0")
-            digest.update(hashlib.sha256(subprocess.check_output(
-                ["git", "-C", str(self.root), "cat-file", "blob", blob],
-                env=development_fixtures.owned_git_environment(), timeout=30)).digest())
+            digest.update(hashlib.sha256(git_bytes(self.root, 'cat-file', 'blob', blob)).digest())
         projection["packageSha256"] = digest.hexdigest()
 
     def capture(self):
@@ -1419,7 +1416,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             contract, case = self.historical_fixture_case("v33-goal-authority-correction-01")
         else:
             contract = copy.deepcopy(self.contract)
-            case = next(row for row in contract["acceptance"]["admission"]["cases"] if row["id"] == parent_case)
+            case = admission_row(contract, "cases", parent_case)
         if final:
             # Exercise the retained 3.3.0 transition, not a new patch promotion.
             contract['cycle']['targetVersion'] = contract['authority']['conditionalRelease']['target'] = '3.3.0'
@@ -1786,7 +1783,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         # large envelope; every original case, record and material stays bounded.
         contract = copy.deepcopy(self.contract)
         case_id = 'v33-system-integration-live-development-01'
-        case = next(row for row in contract['acceptance']['admission']['cases'] if row['id'] == case_id)
+        case = admission_row(contract, 'cases', case_id)
         case['conditions']['syntheticCapacity'] = {str(i): '界' * 800 for i in range(100)}
         twin_case = copy.deepcopy(case)
         twin_case['id'] += '-capacity-twin'
@@ -2217,15 +2214,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     if kind == "authority": contract["authority"]["basis"] += " Changed authority."
                     elif kind == "quality": contract["systemOptimization"]["qualityAxes"][0]["floor"] += " Changed floor."
                     elif kind == "scope":
-                        next(row for row in contract["acceptance"]["admission"]["scopes"]
-                             if row["id"] == case["scope"])["rule"] += " Changed rule."
+                        admission_row(contract, "scopes", case["scope"])["rule"] += " Changed rule."
                     elif kind == "condition": case["conditions"]["newCondition"] = True
                     elif kind == "expected": case["expected"]["effect"]["newPredicate"] = True
                     else: case["scenarios"] = case["scenarios"][:-1]
                     self.commit(contract)
                     self.assertNotIn(case_id, self.assess(contract, base)["acceptedCases"])
                     contract.clear(); contract.update(before)
-                    case = next(row for row in contract["acceptance"]["admission"]["cases"] if row["id"] == case_id)
+                    case = admission_row(contract, "cases", case_id)
 
     def test_parent_applicability_mixed_binding_responsibilities_preserve_actor_identity(self):
         case_id = "v33-system-integration-live-development-01"
@@ -2461,8 +2457,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             elif kind == "condition": target["conditions"]["other"] = True
             elif kind == "authority": changed["authority"] = {"other": True}
             elif kind == "quality": changed["systemOptimization"]["qualityAxes"][0]["rule"] = "changed"
-            elif kind == "scope": next(row for row in changed["acceptance"]["admission"]["scopes"]
-                                        if row["id"] == case["scope"])["rule"] = "changed"
+            elif kind == "scope": admission_row(changed, "scopes", case["scope"])["rule"] = "changed"
             else: target["packageFiles"] = []
             with self.subTest(kind=kind):
                 try: actual = a._impact_definition(changed, target)
@@ -2473,8 +2468,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             if kind == "claims": target["claims"].append("incremental-value")
             elif kind == "nested": target["conditions"]["nested"] = {"selectedModes": []}
             elif kind == "a08":
-                next(row for row in changed["acceptance"]["admission"]["acceptanceRequirements"]
-                     if row["id"] == "A08")["requiredCoverage"]["function"].append(target["scope"])
+                admission_row(changed, "acceptanceRequirements", "A08")["requiredCoverage"]["function"].append(target["scope"])
             else:
                 target["scope"] = "v33-admitted-entry-delivery" if kind == "parent" else "v33-codex-lifecycle"
             with self.subTest(excluded=kind):
@@ -2737,8 +2731,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual({key: value for key, value in continuity.items() if key != 'outcomeObligations'},
                          {"duties": ["recovery-and-rollback"], "qualityAxes": [],
                           "scenarios": ["capability-loss"]})
-        requirement = next(row for row in contract['acceptance']['admission']['acceptanceRequirements']
-                           if row['id'] == 'A05')
+        requirement = admission_row(contract, 'acceptanceRequirements', 'A05')
         self.assertEqual(set(continuity['outcomeObligations']),
                          {row['id'] for row in requirement['outcomeObligations']})
         # Historical executions do not supply replacement correction or
@@ -2893,10 +2886,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         return contract
 
     def test_ended_resource_cases_keep_their_exact_history_and_scope_floors(self):
-        historical = json.loads(subprocess.check_output([
-            'git', '-C', str(self.root), 'show',
-            '916ff322680ea5f0df6ee45b1fe326ec286a1603:product/development.json'],
-            env=development_fixtures.owned_git_environment(), timeout=30))
+        historical = json.loads(git_bytes(self.root, 'show', '916ff322680ea5f0df6ee45b1fe326ec286a1603:product/development.json'))
         record = next(r for r in self.historical_contract()['developmentObservations']
                       if r['id'] == 'resource-environment-ended-instance-disposition-20260930')
         policy = self.contract['acceptance']['admission']
@@ -2906,13 +2896,12 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for declaration in record['declarations']:
             with self.subTest(case=declaration['caseId']):
                 self.assertNotIn(declaration['caseId'], {r['id'] for r in policy['cases']})
-                old = next(r for r in historical['acceptance']['admission']['cases']
-                           if r['id'] == declaration['caseId'])
+                old = admission_row(historical, 'cases', declaration['caseId'])
                 digest = hashlib.sha256(json.dumps(old, sort_keys=True, separators=(',', ':'),
                                                    ensure_ascii=False).encode()).hexdigest()
                 self.assertEqual(digest, declaration['caseObjectSha256'])
                 scope = next(r for r in policy['scopes'] if r['id'] == old['scope'])
-                prior = next(r for r in historical['acceptance']['admission']['scopes'] if r['id'] == old['scope'])
+                prior = admission_row(historical, 'scopes', old['scope'])
                 # Preserve outcome floors and exact historical definitions,
                 # not the old sample's SDK/Windows implementation choices.
                 floor_keys = ('id', 'host', 'duties', 'qualityAxes', 'scenarios', 'claims')
@@ -3065,16 +3054,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         from yiyuan_accord.admission import _definition
         record = next(row for row in self.historical_contract()['developmentObservations']
                       if row['id'] == 'ended-fixed-sdk-case-disposition-20261005')
-        historical = json.loads(subprocess.check_output([
-            'git', '-C', str(self.root), 'show', record['declarations'][0]['declarationSnapshot']],
-            env=development_fixtures.owned_git_environment(), timeout=30))
+        historical = json.loads(git_bytes(self.root, 'show', record['declarations'][0]['declarationSnapshot']))
         policy = self.contract['acceptance']['admission']
         self.assertEqual(record['outcome'], 'not-admitted')
         self.assert_preserved_requirements_with_current_outcomes(historical['acceptance']['admission'])
         for declaration in record['declarations']:
             with self.subTest(case=declaration['caseId']):
-                old = next(row for row in historical['acceptance']['admission']['cases']
-                           if row['id'] == declaration['caseId'])
+                old = admission_row(historical, 'cases', declaration['caseId'])
                 digest = hashlib.sha256(json.dumps(old, sort_keys=True, separators=(',', ':'),
                                                    ensure_ascii=False).encode()).hexdigest()
                 self.assertEqual(digest, declaration['caseObjectSha256'])
@@ -3085,8 +3071,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(declaration['limits']['turnTimeoutSeconds'], 240)
                 self.assertEqual(declaration['limits']['recoveryTimeoutSeconds'], 20)
                 scope = next(row for row in policy['scopes'] if row['id'] == old['scope'])
-                prior = next(row for row in historical['acceptance']['admission']['scopes']
-                             if row['id'] == old['scope'])
+                prior = admission_row(historical, 'scopes', old['scope'])
                 # Routing prose may evolve.
                 scope, prior = copy.deepcopy((scope, prior))
                 if 'entryScope' in prior['conditions']:
@@ -3095,10 +3080,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     self.assertIsInstance(route, str)
                     self.assertIn('v33-openai-entry-applicability', route)
                 self.assertEqual(scope, prior)
-                prior_fixture = subprocess.check_output(['git', '-C', str(self.root), 'show',
-                                                        record['declarations'][0]['declarationSnapshot'].split(':')[0]
-                                                        + ':' + declaration['caseFile']],
-                                                        env=development_fixtures.owned_git_environment(), timeout=30)
+                prior_fixture = git_bytes(self.root, 'show',
+                    record['declarations'][0]['declarationSnapshot'].split(':')[0] + ':' + declaration['caseFile'])
                 self.assertEqual((self.root / declaration['caseFile']).read_bytes(), prior_fixture)
         report = self.assess()
         self.assertFalse(report['functionalCompletion'])
@@ -3118,15 +3101,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             'v33-codex-sdk-scoped-exposure-01': '4523db05acee328aa1510214744c84df90913673c3952f5572025d66952b466d',
         }
         def source_at(commit, path):
-            return subprocess.check_output(
-                ['git', '-C', str(self.root), 'show', commit + ':' + path],
-                env=development_fixtures.owned_git_environment(), timeout=30)
+            return git_bytes(self.root, 'show', commit + ':' + path)
 
         original = json.loads(source_at(revision, DEVELOPMENT_FILE))
         checked = set()
         for case in self.contract['acceptance']['admission']['cases']:
             if case['id'] in definitions:
-                bound = next(row for row in original['acceptance']['admission']['cases'] if row['id'] == case['id'])
+                bound = admission_row(original, 'cases', case['id'])
                 self.assertEqual(_definition(original, bound), definitions[case['id']])
                 expected = copy.deepcopy(bound)
                 execution = expected['conditions']['execution']
@@ -3160,12 +3141,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         record = next(row for row in self.historical_contract()['developmentObservations']
                       if row['id'] == 'ended-release-ack-case-disposition-20261006')
         declaration = record['declarations'][0]
-        historical = json.loads(subprocess.check_output([
-            'git', '-C', str(self.root), 'show', declaration['declarationSnapshot']],
-            env=development_fixtures.owned_git_environment(), timeout=30))
+        historical = json.loads(git_bytes(self.root, 'show', declaration['declarationSnapshot']))
         policy = self.contract['acceptance']['admission']
-        old = next(row for row in historical['acceptance']['admission']['cases']
-                   if row['id'] == declaration['caseId'])
+        old = admission_row(historical, 'cases', declaration['caseId'])
         self.assertNotIn(old['id'], {row['id'] for row in policy['cases']})
         self.assertEqual(record['executionVerdict'], 'failed')
         self.assertEqual(record['outcome'], 'not-admitted')
@@ -3177,9 +3155,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(declaration['definitionSha256'], _definition(historical, old))
         for key, value in declaration['limits'].items():
             self.assertEqual(value, old['conditions']['execution'][key])
-        original_file = subprocess.check_output(['git', '-C', str(self.root), 'show',
-            declaration['declarationSnapshot'].split(':')[0] + ':' + declaration['caseFile']],
-            env=development_fixtures.owned_git_environment(), timeout=30)
+        original_file = git_bytes(self.root, 'show',
+            declaration['declarationSnapshot'].split(':')[0] + ':' + declaration['caseFile'])
         self.assertEqual((self.root / declaration['caseFile']).read_bytes(), original_file)
         self.assertEqual(hashlib.sha256(original_file).hexdigest(), declaration['caseFileSha256'])
         self.assert_preserved_requirements_with_current_outcomes(historical['acceptance']['admission'])
@@ -3209,9 +3186,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         record = next(row for row in development_observations(self.root, self.contract)
                       if row['id'] == 'ended-ordinary-cli-case-disposition-20261017')
         policy = self.contract['acceptance']['admission']
-        historical = json.loads(subprocess.check_output(['git', '-C', str(self.root), 'show',
-            record['declarations'][0]['declarationSnapshot']],
-            env=development_fixtures.owned_git_environment(), timeout=30))
+        historical = json.loads(git_bytes(self.root, 'show', record['declarations'][0]['declarationSnapshot']))
         prior = historical['acceptance']['admission']
         ended = {row['caseId'] for row in record['declarations']}
         self.assertEqual(ended, {'v33-cli-action-diagnostics-01', 'v33-cli-tool-recovery-01'})
@@ -3225,9 +3200,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(row['caseObjectSha256'], hashlib.sha256(json.dumps(
                 old, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
             if 'caseFile' in row:
-                original = subprocess.check_output(['git', '-C', str(self.root), 'show',
-                    row['declarationSnapshot'].split(':')[0] + ':' + row['caseFile']],
-                    env=development_fixtures.owned_git_environment(), timeout=30)
+                original = git_bytes(self.root, 'show', row['declarationSnapshot'].split(':')[0] + ':' + row['caseFile'])
                 self.assertEqual((self.root / row['caseFile']).read_bytes(), original)
                 self.assertEqual(hashlib.sha256(original).hexdigest(), row['caseFileSha256'])
                 self.assertEqual(row['execution'], old['conditions']['execution'])
@@ -3913,21 +3886,18 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         )
         for package_files in variants:
             changed = copy.deepcopy(contract)
-            target = next(row for row in changed["acceptance"]["admission"]["cases"]
-                          if row["id"] == case["id"])
+            target = admission_row(changed, "cases", case["id"])
             target["packageFiles"] = package_files
             with self.subTest(packageFiles=package_files):
                 self.assertTrue(admission_contract_errors(changed))
         for claim in ("package-lifecycle", "impact-assessment"):
             changed = copy.deepcopy(contract)
-            target = next(row for row in changed["acceptance"]["admission"]["cases"]
-                          if row["id"] == case["id"])
+            target = admission_row(changed, "cases", case["id"])
             target["claims"] = [claim]
             with self.subTest(claim=claim):
                 self.assertTrue(admission_contract_errors(changed))
         a08 = copy.deepcopy(contract)
-        a08_requirement = next(row for row in a08["acceptance"]["admission"]["acceptanceRequirements"]
-                               if row["id"] == "A08")
+        a08_requirement = admission_row(a08, "acceptanceRequirements", "A08")
         a08_requirement["requiredCoverage"]["function"].append(case["scope"])
         self.assertTrue(admission_contract_errors(a08))
         aggregate = copy.deepcopy(self.contract)
@@ -3942,8 +3912,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         original = _reuse_definition(contract, case)
         for action in ("add", "remove"):
             changed = copy.deepcopy(contract)
-            target = next(row for row in changed["acceptance"]["admission"]["cases"]
-                          if row["id"] == case["id"])
+            target = admission_row(changed, "cases", case["id"])
             if action == "add":
                 target["packageFiles"].append(
                     "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md")
