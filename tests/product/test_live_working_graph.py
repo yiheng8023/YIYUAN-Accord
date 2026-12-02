@@ -646,3 +646,105 @@ class LiveWorkingGraphTests(unittest.TestCase):
             pruned_after_confirm, _ = lwg.prune_closed_nodes(confirmed_before_prune)
             final_env = lwg.export_handoff_envelope(pruned_after_confirm, target_host="antigravity")
             self.assertEqual([d for d in final_env["closedEffectDigests"] if d["id"] == "eff-step1"], [])
+
+    def test_closed_effect_receipt_binding_aba_and_expiry(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-receipt-bind-") as tmp:
+            ws = Path(tmp) / "ws"
+            ws.mkdir(parents=True, exist_ok=True)
+            base_graph, sha_a, _p = self._build_sample_workspace_and_graph(ws)
+            step1_file = ws / "step1-deliverable.md"
+            bytes_a = step1_file.read_bytes()
+            bytes_b = b"# Step 1 Deliverable B\n"
+            sha_b = _sha256_bytes(bytes_b)
+            write_act = [{"id": "w", "kind": "write", "targetPath": "step1-deliverable.md"}]
+
+            def make_graph(src: dict, **changes: str) -> dict:
+                copy_g = json.loads(json.dumps(src))
+                for key in ("taskId", "goal", "revision"):
+                    if key in changes:
+                        copy_g[key] = changes[key]
+                for node in copy_g["nodes"]:
+                    if node["id"] == "eff-step1":
+                        node["status"] = "closed"
+                        for key in ("sha256", "targetPath"):
+                            if key in changes:
+                                node[key] = changes[key]
+                return copy_g
+
+            def export_step1(g: dict) -> tuple[dict, list[dict]]:
+                env = lwg.export_handoff_envelope(g, target_host="antigravity")
+                return env, [d for d in env["closedEffectDigests"] if d["id"] == "eff-step1"]
+
+            graph_a = make_graph(base_graph, revision="r1")
+            env_a, _ = export_step1(graph_a)
+            rec_a = lwg.reconcile_handoff_on_target(env_a, ws, [])
+            conf_a = lwg.confirm_closed_effects(graph_a, ["eff-step1"], reconcile_result=rec_a)
+
+            # 1) 稳定未变化条目重复导出幂等
+            self.assertEqual(export_step1(conf_a)[1], [])
+            self.assertEqual(export_step1(conf_a)[1], [])
+
+            # 2) 已确认 A -> B -> A（跨修订 r1->r2->r3 与同修订 r2->r2）在磁盘仍是 B 时必导出并捕获漂移
+            step1_file.write_bytes(bytes_b)
+            graph_b = make_graph(conf_a, revision="r2", sha256=sha_b)
+            env_b, digests_b = export_step1(graph_b)
+            self.assertEqual([d["expectedSha256"] for d in digests_b], [sha_b])
+            conf_b = lwg.confirm_closed_effects(graph_b, ["eff-step1"], reconcile_result=lwg.reconcile_handoff_on_target(env_b, ws, []))
+            self.assertEqual(export_step1(conf_b)[1], [])
+
+            for label, rev in (("aba_new_rev", "r3"), ("aba_same_rev", "r2")):
+                with self.subTest(label):
+                    env_back_a, digests_back = export_step1(make_graph(conf_b, revision=rev, sha256=sha_a))
+                    self.assertEqual([d["expectedSha256"] for d in digests_back], [sha_a])
+                    rec_back = lwg.reconcile_handoff_on_target(env_back_a, ws, write_act)
+                    self.assertIn("closed_drifted_on_disk", [s["state"] for s in rec_back["effectStatuses"] if s["id"] == "eff-step1"])
+                    self.assertEqual(rec_back["decisions"][0]["decision"], "blocked_unreconciled_closed_effect_drift")
+
+            # 3) 异任务/修订过期/内容/目标/业务目标变更与剪枝后重现均须重核，且旧回执不得确认
+            step1_file.write_bytes(bytes_a)
+            other_rec = lwg.reconcile_handoff_on_target(export_step1(make_graph(graph_a, taskId="other-task"))[0], ws, [])
+            with self.assertRaises(ValueError):
+                lwg.confirm_closed_effects(graph_a, ["eff-step1"], reconcile_result=other_rec)
+
+            for label, patch in (
+                ("revision_expired", {"revision": "r2"}),
+                ("content_changed", {"sha256": sha_b}),
+                ("target_changed", {"targetPath": "step1-moved.md"}),
+                ("goal_changed", {"goal": "切换新目标"}),
+            ):
+                with self.subTest(label):
+                    mutated = make_graph(conf_a, **patch)
+                    self.assertEqual(len(export_step1(mutated)[1]), 1)
+                    with self.assertRaises(ValueError):
+                        lwg.confirm_closed_effects(mutated, ["eff-step1"], reconcile_result=rec_a)
+
+            pruned_a, _ = lwg.prune_closed_nodes(conf_a)
+            lwg.add_node(pruned_a, "eff-step1", "effect", "closed", f"sha256:{sha_b}", targetPath="step1-deliverable.md", sha256=sha_b)
+            self.assertEqual([d["expectedSha256"] for d in export_step1(lwg.prune_closed_nodes(pruned_a)[0])[1]], [sha_b])
+
+            # 4) 旧版裸 ID、confirmedByReceiver、旧修订/异任务回执均不免检；仅匹配绑定回执可免检；空 sha256 拒绝
+            bare_graph = make_graph(base_graph, revision="r1")
+            bare_graph["metadata"]["confirmedClosedEffectIds"] = ["eff-step1"]
+            self.assertEqual(len(export_step1(bare_graph)[1]), 1)
+
+            tampered_env = json.loads(json.dumps(env_a))
+            for item in tampered_env["closedEffectDigests"]:
+                if item["id"] == "eff-step1":
+                    item["confirmedByReceiver"] = True
+            matched = conf_a["metadata"]["confirmedClosedEffects"]["eff-step1"]
+            other_receipt = next(s for s in other_rec["effectStatuses"] if s["id"] == "eff-step1")
+            expired_env = {**env_a, "revision": "r2"}
+
+            for label, env_case, receipts, expected_dec in (
+                ("bare_and_other_task", tampered_env, ["eff-step1", other_receipt], "skip_duplicate_write_closed_effect"),
+                ("expired_revision", expired_env, [matched], "skip_duplicate_write_closed_effect"),
+                ("exact_bound", env_a, [matched], "allow_independent_action"),
+            ):
+                with self.subTest(label):
+                    res = lwg.reconcile_handoff_on_target(env_case, ws, write_act, confirmed_closed_effect_ids=receipts)
+                    self.assertEqual(res["decisions"][0]["decision"], expected_dec)
+
+            bad_env = json.loads(json.dumps(env_a))
+            bad_env["closedEffectDigests"][0]["expectedSha256"] = ""
+            with self.assertRaises(ValueError):
+                lwg.reconcile_handoff_on_target(bad_env, ws, [])

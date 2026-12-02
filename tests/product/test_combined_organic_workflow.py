@@ -196,11 +196,21 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(unobserved_readme_tax["injectionObservationStatus"], "unobserved_source_estimate_only")
             self.assertIsNone(unobserved_readme_tax["observedInjectedTokens"])
+            self.assertIsNone(unobserved_readme_tax["observedInjectedPartialTokens"])
             self.assertGreater(unobserved_readme_tax["sourceFileEstimateTokens"], 0)
+
+            loaded_only_tax = eco.audit_context_tax(
+                [
+                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident", "loadedEvidence": True},
+                    {"label": "code-review", "path": review_md, "loadingMode": "on_demand"},
+                ]
+            )
+            self.assertEqual(loaded_only_tax["injectionObservationStatus"], "loaded_evidence_tokens_unknown")
+            self.assertIsNone(loaded_only_tax["observedInjectedTokens"])
 
             clean_tax = eco.audit_context_tax(
                 [
-                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident", "loadedEvidence": True},
+                    {"label": "AGENTS.md", "path": resident_rules, "loadingMode": "resident", "loadedEvidence": True, "observedInjectedTokens": 18},
                     {"label": "code-review", "path": review_md, "loadingMode": "on_demand"},
                 ]
             )
@@ -320,6 +330,20 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
                 lwg.export_handoff_envelope(pruned_after_confirm, target_host="codex")["closedEffectDigests"],
                 [],
             )
+
+            # 确认后同 ID 内容版本变更，旧确认回执不得免除重新核对，旧回执也不得确认新版本
+            smoke_v2_sha = _sha256_bytes(b"smoke-report-v2\n")
+            mutated_after_confirm = json.loads(json.dumps(confirmed_unpruned))
+            for node in mutated_after_confirm["nodes"]:
+                if node["id"] == "eff-smoke":
+                    node["sha256"] = smoke_v2_sha
+            mutated_env = lwg.export_handoff_envelope(mutated_after_confirm, target_host="codex")
+            self.assertEqual(
+                [d["expectedSha256"] for d in mutated_env["closedEffectDigests"] if d["id"] == "eff-smoke"],
+                [smoke_v2_sha],
+            )
+            with self.assertRaises(ValueError):
+                lwg.confirm_closed_effects(mutated_after_confirm, ["eff-smoke"], reconcile_result=closed_rec)
 
             # 已关闭产物磁盘漂移 + 活跃态效用盘上漂移：仅阻断同目标写并进入异常简报，同时放行无关目标
             smoke_file.write_bytes(b"# drifted\n")

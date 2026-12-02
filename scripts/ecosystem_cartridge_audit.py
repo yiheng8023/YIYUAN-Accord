@@ -444,7 +444,7 @@ def audit_context_tax(
     *,
     resident_budget_tokens: int = 1000,
 ) -> dict[str, Any]:
-    """对常驻启动指令/配置文件执行只读上下文税审计：无宿主加载观测时严格返回 observedInjectedTokens=None，仅以独立字段报告源文件预算预估。"""
+    """对常驻启动指令/配置文件执行只读上下文税审计：loadedEvidence 仅证明加载而不替代真实 token 观测，严格区分零、部分观测、完整观测与估算。"""
     if resident_budget_tokens <= 0:
         raise ValueError("resident_budget_tokens must be positive")
 
@@ -459,6 +459,7 @@ def audit_context_tax(
     observed_partial_total = 0
     active_entry_count = 0
     observed_active_count = 0
+    loaded_evidence_count = 0
 
     for entry in entries:
         label = str(entry.get("label", entry.get("path", "<inline>")))
@@ -485,13 +486,14 @@ def audit_context_tax(
         explicit_obs = entry.get("observedInjectedTokens")
 
         if explicit_obs is not None:
-            entry_observed: int | None = int(explicit_obs)
-        elif loaded_evidence:
-            entry_observed = est_tokens
+            if isinstance(explicit_obs, bool) or not isinstance(explicit_obs, int) or explicit_obs < 0:
+                raise ValueError(f"observedInjectedTokens must be a non-negative integer for entry {label!r}")
+            entry_observed: int | None = explicit_obs
         else:
             entry_observed = None
 
-        projected_tokens = est_tokens if loading_mode == "resident" else (est_tokens if loaded_evidence or entry_observed else 0)
+        on_demand_loaded = loaded_evidence or (entry_observed is not None and entry_observed > 0)
+        projected_tokens = est_tokens if (loading_mode == "resident" or on_demand_loaded) else 0
 
         total_readable_bytes += byte_len
         source_file_estimate_total += est_tokens
@@ -501,10 +503,12 @@ def audit_context_tax(
             resident_bytes += byte_len
         else:
             on_demand_source_estimate_total += est_tokens
-            if projected_tokens > 0:
+            if on_demand_loaded:
                 resident_bytes += byte_len
 
-        if loading_mode == "resident" or entry_observed is not None:
+        if loaded_evidence:
+            loaded_evidence_count += 1
+        if loading_mode == "resident" or loaded_evidence or entry_observed is not None:
             active_entry_count += 1
             if entry_observed is not None:
                 observed_active_count += 1
@@ -526,17 +530,22 @@ def audit_context_tax(
     coverage_complete = len(missing_entries) == 0
     if observed_active_count == 0:
         observed_injected_out: int | None = None
-        injection_status = "unobserved_source_estimate_only"
+        observed_partial_out: int | None = None
+        injection_status = (
+            "loaded_evidence_tokens_unknown" if loaded_evidence_count > 0 else "unobserved_source_estimate_only"
+        )
         budget_eval_tokens = projected_resident_total
         budget_basis = "projected_resident_source_estimate"
     elif (not coverage_complete) or (observed_active_count < active_entry_count):
         observed_injected_out = None
+        observed_partial_out = observed_partial_total
         injection_status = "partial_observation_unknown"
         budget_eval_tokens = projected_resident_total
         budget_basis = "projected_resident_source_estimate"
     else:
         observed_injected_out = observed_partial_total
-        injection_status = "observed_with_evidence"
+        observed_partial_out = observed_partial_total
+        injection_status = "observed_zero" if observed_partial_total == 0 else "observed_with_evidence"
         budget_eval_tokens = observed_partial_total
         budget_basis = "observed_injected_tokens"
 
@@ -555,11 +564,11 @@ def audit_context_tax(
         "coverageComplete": coverage_complete,
         "totalBytes": resident_bytes,
         "totalReadableSourceBytes": total_readable_bytes,
-        "totalEstimatedTokens": budget_eval_tokens,
+        "totalEstimatedTokens": projected_resident_total,
         "sourceFileEstimateTokens": source_file_estimate_total,
         "projectedResidentEstimateTokens": projected_resident_total,
         "observedInjectedTokens": observed_injected_out,
-        "observedInjectedPartialTokens": observed_partial_total if observed_active_count > 0 else 0,
+        "observedInjectedPartialTokens": observed_partial_out,
         "injectionObservationStatus": injection_status,
         "budgetBasis": budget_basis,
         "residentEstimatedTokens": resident_estimate_total,

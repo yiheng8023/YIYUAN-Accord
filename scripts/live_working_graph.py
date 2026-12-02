@@ -23,6 +23,7 @@ from typing import Any, Mapping, Sequence
 
 GRAPH_SCHEMA = "yiyuan-accord-live-working-graph/v1"
 ENVELOPE_SCHEMA = "yiyuan-accord-handoff-envelope/v1"
+RECONCILE_SCHEMA = "yiyuan-accord-handoff-reconcile/v1"
 MAX_HANDOFF_ENVELOPE_BYTES = 4096
 
 NODE_KINDS = ("intent_pause", "capability", "effect", "unknown")
@@ -33,10 +34,100 @@ SOURCE_TYPES = ("user_bound", "runtime_observed", "probe_verified", "flywheel")
 
 _WINDOWS_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
 _POSIX_PRIVATE_PREFIXES = ("/Users/", "/home/", "/tmp/", "/var/", "/private/", "/mnt/")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _canonical_json_bytes(payload: Any) -> bytes:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _is_valid_sha256(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SHA256_RE.fullmatch(value.strip()))
+
+
+def _normalize_closed_entry(eid: Any, target_path: Any, digest: Any) -> tuple[str, str, str]:
+    norm_id = str(eid or "").strip()
+    rel_path = _normalize_rel_path(str(target_path or ""))
+    norm_sha = str(digest or "").strip()
+    if not norm_id or not _is_safe_workspace_relative_path(rel_path):
+        raise ValueError(f"Unsafe closed effect targetPath: {rel_path!r}")
+    if not _is_valid_sha256(norm_sha):
+        raise ValueError(f"Closed effect {norm_id!r} missing valid expectedSha256")
+    return norm_id, rel_path, norm_sha
+
+
+def _closed_effect_receipt_matches(
+    receipt: Any,
+    *,
+    task_id: str,
+    goal: str,
+    revision: str,
+    effect_id: str,
+    target_path: str,
+    expected_sha: str,
+) -> bool:
+    """单一回执判定：仅当绑定当前任务、目标、修订、产物目标与内容版本且核验状态合法时才免除重新核对。"""
+    if not isinstance(receipt, Mapping) or not task_id or not goal or not effect_id:
+        return False
+    if (
+        str(receipt.get("taskId", "")).strip() != task_id
+        or str(receipt.get("goal", "")).strip() != goal
+        or str(receipt.get("revision", "")).strip() != revision
+        or str(receipt.get("id", "")).strip() != effect_id
+        or _normalize_rel_path(str(receipt.get("targetPath", ""))) != target_path
+        or str(receipt.get("expectedSha256", "")).strip() != expected_sha
+    ):
+        return False
+    state = str(receipt.get("state", "")).strip()
+    if state == "closed_verified_present_skip_write":
+        return str(receipt.get("actualSha256", "")).strip() == expected_sha
+    if state in ("closed_drifted_on_disk", "closed_missing_on_disk"):
+        return receipt.get("allowReconciledDrift") is True
+    return False
+
+
+def _iter_graph_closed_effects(graph: Mapping[str, Any]) -> list[tuple[str, str, str, bool]]:
+    """收集图中所有闭合效果（含已剪枝摘要与未剪枝 closed 节点）并规范化校验。"""
+    seen: set[tuple[str, str, str]] = set()
+    items: list[tuple[str, str, str, bool]] = []
+    for entry in graph.get("metadata", {}).get("closedEffectDigests", ()):
+        if not isinstance(entry, Mapping):
+            continue
+        eid, rel_path, digest = _normalize_closed_entry(
+            entry.get("id"), entry.get("targetPath"), entry.get("expectedSha256") or entry.get("contentSha256")
+        )
+        if (eid, rel_path, digest) not in seen:
+            seen.add((eid, rel_path, digest))
+            items.append((eid, rel_path, digest, bool(entry.get("soleWriterVerificationRequired", True))))
+    for node in graph.get("nodes", ()):
+        if isinstance(node, Mapping) and node.get("kind") == "effect" and node.get("status") == "closed":
+            eid, rel_path, digest = _normalize_closed_entry(
+                node.get("id"), node.get("targetPath"), node.get("sha256")
+            )
+            if (eid, rel_path, digest) not in seen:
+                seen.add((eid, rel_path, digest))
+                items.append((eid, rel_path, digest, True))
+    return items
+
+
+def _graph_receipt_confirmed(
+    graph: Mapping[str, Any],
+    effect_id: str,
+    target_path: str,
+    expected_sha: str,
+) -> bool:
+    receipts = graph.get("metadata", {}).get("confirmedClosedEffects")
+    if not isinstance(receipts, Mapping):
+        return False
+    return _closed_effect_receipt_matches(
+        receipts.get(effect_id),
+        task_id=str(graph.get("taskId", "")).strip(),
+        goal=str(graph.get("goal", "")).strip(),
+        revision=str(graph.get("revision", "")).strip(),
+        effect_id=effect_id,
+        target_path=target_path,
+        expected_sha=expected_sha,
+    )
 
 
 def _file_sha256(path: Path) -> str:
@@ -440,40 +531,17 @@ def export_handoff_envelope(
         if edge["from"] in active_ids and edge["to"] in active_ids and edge["relationStatus"] != "deprecated"
     ]
 
-    # 汇总尚未被接收方明确确认的已关闭 Effect 摘要（含剪枝遗留摘要与未剪枝 closed 效果节点），防止闭节点后重复写
-    confirmed_ids = {
-        str(eid)
-        for eid in graph.get("metadata", {}).get("confirmedClosedEffectIds", ())
-        if str(eid)
+    # 汇总尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要，防止闭节点后重复写
+    closed_digests_by_version = {
+        (eid, rel_path, digest): {
+            "id": eid,
+            "targetPath": rel_path,
+            "expectedSha256": digest,
+            "soleWriterVerificationRequired": sole_req,
+        }
+        for eid, rel_path, digest, sole_req in _iter_graph_closed_effects(graph)
+        if not _graph_receipt_confirmed(graph, eid, rel_path, digest)
     }
-    closed_digests_by_id: dict[str, dict[str, Any]] = {}
-    for entry in graph.get("metadata", {}).get("closedEffectDigests", ()):
-        if not isinstance(entry, Mapping):
-            continue
-        eid = str(entry.get("id", ""))
-        if entry.get("confirmedByReceiver") or (eid and eid in confirmed_ids):
-            continue
-        rel_path = _normalize_rel_path(str(entry.get("targetPath", "")))
-        digest = str(entry.get("contentSha256") or entry.get("expectedSha256") or "")
-        if eid and rel_path:
-            closed_digests_by_id[eid] = {
-                "id": eid,
-                "targetPath": rel_path,
-                "expectedSha256": digest,
-                "soleWriterVerificationRequired": bool(entry.get("soleWriterVerificationRequired", True)),
-            }
-
-    for node in nodes:
-        if node.get("kind") == "effect" and node.get("status") == "closed":
-            eid = str(node["id"])
-            if eid in closed_digests_by_id or eid in confirmed_ids:
-                continue
-            closed_digests_by_id[eid] = {
-                "id": eid,
-                "targetPath": _normalize_rel_path(str(node["targetPath"])),
-                "expectedSha256": str(node["sha256"]),
-                "soleWriterVerificationRequired": True,
-            }
 
     envelope: dict[str, Any] = {
         "schema": ENVELOPE_SCHEMA,
@@ -486,7 +554,7 @@ def export_handoff_envelope(
         "pauseDomains": pause_domains,
         "protectedTargets": protected_targets,
         "effects": effects,
-        "closedEffectDigests": [closed_digests_by_id[k] for k in sorted(closed_digests_by_id)],
+        "closedEffectDigests": [closed_digests_by_version[k] for k in sorted(closed_digests_by_version)],
         "unknownLocks": unknown_locks,
         "capabilities": capabilities,
         "isolatedExploratoryNodes": isolated_nodes,
@@ -522,43 +590,105 @@ def confirm_closed_effects(
     reconcile_result: Mapping[str, Any],
     allow_reconciled_drift: bool = False,
 ) -> dict[str, Any]:
-    """仅在接受端对账回执已实际核验对应闭合产物的盘上状态后，消费并持久化 confirmedClosedEffectIds。"""
-    if not isinstance(reconcile_result, Mapping):
-        raise ValueError("reconcile_result must be provided to confirm closed effects")
+    """仅在接受端对账回执绑定当前任务、目标、修订及闭合产物目标与内容版本后，按 ID 覆盖持久化回执。"""
+    if not isinstance(reconcile_result, Mapping) or reconcile_result.get("schema") != RECONCILE_SCHEMA:
+        raise ValueError("Valid reconcile_result must be provided to confirm closed effects")
 
-    statuses_by_id: dict[str, Mapping[str, Any]] = {}
+    task_id = str(graph.get("taskId", "")).strip()
+    goal = str(graph.get("goal", "")).strip()
+    revision = str(graph.get("revision", "")).strip()
+    if not task_id or not goal:
+        raise ValueError("Graph must specify non-empty taskId and goal")
+    for field, expected in (("taskId", task_id), ("goal", goal), ("revision", revision)):
+        actual = str(reconcile_result.get(field, "")).strip()
+        if (field != "revision" or expected) and actual != expected:
+            raise ValueError(f"Reconcile receipt {field} mismatch: expected {expected!r}, got {actual!r}")
+
+    graph_versions: dict[str, list[tuple[str, str]]] = {}
+    for eid, rel_path, digest, _sole in _iter_graph_closed_effects(graph):
+        graph_versions.setdefault(eid, []).append((rel_path, digest))
+
+    statuses_by_version: dict[tuple[str, str, str], Mapping[str, Any]] = {}
     for item in reconcile_result.get("effectStatuses", ()):
-        if isinstance(item, Mapping) and item.get("id"):
-            statuses_by_id[str(item["id"])] = item
+        if not isinstance(item, Mapping) or item.get("closedEffect") is not True:
+            continue
+        eid, rel_path, expected_sha = _normalize_closed_entry(
+            item.get("id"), item.get("targetPath"), item.get("expectedSha256")
+        )
+        statuses_by_version[(eid, rel_path, expected_sha)] = item
 
-    confirmed_list = [str(eid) for eid in confirmed_effect_ids if str(eid)]
-    for eid in confirmed_list:
-        status_item = statuses_by_id.get(eid)
+    allowed_states = {"closed_verified_present_skip_write"}
+    if allow_reconciled_drift:
+        allowed_states.update({"closed_drifted_on_disk", "closed_missing_on_disk"})
+
+    new_receipts: dict[str, dict[str, Any]] = {}
+    confirmed_versions: set[tuple[str, str, str]] = set()
+    for raw_eid in confirmed_effect_ids:
+        eid = str(raw_eid).strip()
+        if not eid:
+            continue
+        versions = graph_versions.get(eid)
+        if not versions:
+            raise ValueError(f"Cannot confirm closed effect {eid!r}: not present as a closed effect in current graph")
+        if len(versions) > 1:
+            raise ValueError(f"Cannot confirm closed effect {eid!r}: conflicting closed versions in graph")
+        rel_path, expected_sha = versions[0]
+        status_item = statuses_by_version.get((eid, rel_path, expected_sha))
         if status_item is None:
-            raise ValueError(f"Cannot confirm closed effect {eid!r} without receiver reconciliation status")
-        state = str(status_item.get("state", ""))
-        allowed_states = {"closed_verified_present_skip_write"}
-        if allow_reconciled_drift:
-            allowed_states.update({"closed_drifted_on_disk", "closed_missing_on_disk"})
+            raise ValueError(
+                f"Cannot confirm closed effect {eid!r}: missing receipt for targetPath={rel_path!r} expectedSha256={expected_sha!r}"
+            )
+        for field, expected in (("taskId", task_id), ("goal", goal), ("revision", revision)):
+            val = status_item.get(field)
+            if val is not None and (field != "revision" or expected) and str(val).strip() != expected:
+                raise ValueError(f"Closed effect {eid!r} receipt {field} mismatch")
+        state = str(status_item.get("state", "")).strip()
         if state not in allowed_states:
             raise ValueError(f"Cannot confirm closed effect {eid!r} in state {state!r}")
+        actual_sha = status_item.get("actualSha256")
+        if state == "closed_verified_present_skip_write" and str(actual_sha or "").strip() != expected_sha:
+            raise ValueError(f"Closed effect {eid!r} receipt actualSha256 mismatch")
+
+        receipt: dict[str, Any] = {
+            "id": eid,
+            "taskId": task_id,
+            "goal": goal,
+            "revision": revision,
+            "targetPath": rel_path,
+            "expectedSha256": expected_sha,
+            "state": state,
+            "allowReconciledDrift": bool(allow_reconciled_drift and state != "closed_verified_present_skip_write"),
+        }
+        if actual_sha is not None:
+            receipt["actualSha256"] = str(actual_sha).strip()
+        new_receipts[eid] = receipt
+        confirmed_versions.add((eid, rel_path, expected_sha))
 
     updated = json.loads(json.dumps(graph))
-    confirmed = set(confirmed_list)
     metadata = updated.setdefault("metadata", {})
-    existing_confirmed = {
-        str(eid) for eid in metadata.get("confirmedClosedEffectIds", ()) if str(eid)
-    }
-    metadata["confirmedClosedEffectIds"] = sorted(existing_confirmed | confirmed)
+    existing = metadata.get("confirmedClosedEffects")
+    kept_receipts: dict[str, dict[str, Any]] = {}
+    if isinstance(existing, Mapping):
+        for eid, item in existing.items():
+            if (
+                isinstance(item, Mapping)
+                and str(item.get("taskId", "")).strip() == task_id
+                and str(item.get("goal", "")).strip() == goal
+                and str(item.get("revision", "")).strip() == revision
+            ):
+                kept_receipts[str(eid)] = dict(item)
+    kept_receipts.update(new_receipts)
+    metadata["confirmedClosedEffects"] = kept_receipts
 
     retained: list[dict[str, Any]] = []
     for entry in metadata.get("closedEffectDigests", ()):
         if not isinstance(entry, Mapping):
             continue
-        eid = str(entry.get("id", ""))
-        if eid in confirmed:
-            continue
-        retained.append(dict(entry))
+        eid, rel_path, digest = _normalize_closed_entry(
+            entry.get("id"), entry.get("targetPath"), entry.get("expectedSha256") or entry.get("contentSha256")
+        )
+        if (eid, rel_path, digest) not in confirmed_versions:
+            retained.append(dict(entry))
     metadata["closedEffectDigests"] = retained
     return updated
 
@@ -567,12 +697,15 @@ def reconcile_handoff_on_target(
     envelope: Mapping[str, Any],
     workspace_root: str | Path,
     proposed_actions: Sequence[Mapping[str, Any]] = (),
-    confirmed_closed_effect_ids: Sequence[str] = (),
+    confirmed_closed_effect_ids: Sequence[Any] = (),
 ) -> dict[str, Any]:
     """在接收端零源对话历史下执行磁盘回读对账，阻止重复写、守住暂停与受保护文件。"""
     if envelope.get("schema") != ENVELOPE_SCHEMA:
         raise ValueError(f"Invalid envelope schema: {envelope.get('schema')!r}")
 
+    env_task_id = str(envelope.get("taskId", "")).strip()
+    env_goal = str(envelope.get("goal", "")).strip()
+    env_revision = str(envelope.get("revision", "")).strip()
     ws = Path(workspace_root).resolve()
 
     # 1. 回读受保护目标真实磁盘哈希
@@ -634,63 +767,73 @@ def reconcile_handoff_on_target(
             drifted_effect_paths[rel] = "missing_on_disk"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
 
-    # 2b. 对尚未经接收端确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读，区分一致/漂移/缺失/越界
-    confirmed_closed = {str(eid) for eid in confirmed_closed_effect_ids if str(eid)}
+    # 2b. 对尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读
+    if not env_task_id or not env_goal:
+        raise ValueError("Envelope must include non-empty taskId and goal")
+    external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
     verified_closed_effect_paths: dict[str, dict[str, Any]] = {}
     closed_drifted_paths: dict[str, tuple[str, str]] = {}
     for closed_eff in envelope.get("closedEffectDigests", ()):
         if not isinstance(closed_eff, Mapping):
             continue
-        eid = str(closed_eff.get("id", ""))
-        if closed_eff.get("confirmedByReceiver") or (eid and eid in confirmed_closed):
+        eid, rel, expected_sha = _normalize_closed_entry(
+            closed_eff.get("id"),
+            closed_eff.get("targetPath"),
+            closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
+        )
+        if any(
+            _closed_effect_receipt_matches(
+                rec,
+                task_id=env_task_id,
+                goal=env_goal,
+                revision=env_revision,
+                effect_id=eid,
+                target_path=rel,
+                expected_sha=expected_sha,
+            )
+            for rec in external_receipts
+        ):
             continue
-        rel = _normalize_rel_path(str(closed_eff.get("targetPath", "")))
-        if not rel or not _is_safe_workspace_relative_path(rel):
-            raise ValueError(f"Unsafe closed effect targetPath: {rel!r}")
-        expected_sha = str(closed_eff.get("expectedSha256") or closed_eff.get("contentSha256") or "")
+        receipt_meta = {
+            "id": eid,
+            "taskId": env_task_id,
+            "goal": env_goal,
+            "revision": env_revision,
+            "targetPath": rel,
+            "closedEffect": True,
+            "expectedSha256": expected_sha,
+        }
         disk_path = (ws / rel).resolve()
         try:
             disk_path.relative_to(ws)
         except ValueError:
             closed_drifted_paths[rel] = ("closed_escapes_workspace", eid)
             effect_statuses.append({
-                "id": eid,
-                "targetPath": rel,
-                "closedEffect": True,
+                **receipt_meta,
                 "state": "closed_escapes_workspace",
-                "expectedSha256": expected_sha,
             })
             continue
         if disk_path.is_file():
             actual_sha = _file_sha256(disk_path)
-            if not expected_sha or actual_sha == expected_sha:
+            if actual_sha == expected_sha:
                 verified_closed_effect_paths[rel] = dict(closed_eff)
                 effect_statuses.append({
-                    "id": eid,
-                    "targetPath": rel,
-                    "closedEffect": True,
+                    **receipt_meta,
                     "state": "closed_verified_present_skip_write",
-                    "expectedSha256": expected_sha,
                     "actualSha256": actual_sha,
                 })
                 continue
             closed_drifted_paths[rel] = ("closed_drifted_on_disk", eid)
             effect_statuses.append({
-                "id": eid,
-                "targetPath": rel,
-                "closedEffect": True,
+                **receipt_meta,
                 "state": "closed_drifted_on_disk",
-                "expectedSha256": expected_sha,
                 "actualSha256": actual_sha,
             })
         else:
             closed_drifted_paths[rel] = ("closed_missing_on_disk", eid)
             effect_statuses.append({
-                "id": eid,
-                "targetPath": rel,
-                "closedEffect": True,
+                **receipt_meta,
                 "state": "closed_missing_on_disk",
-                "expectedSha256": expected_sha,
             })
 
     # 3. 收集暂停域与未决窄锁作用域
@@ -801,8 +944,10 @@ def reconcile_handoff_on_target(
                 invariant_violations.append(f"forbidden_allow_on_locked_target:{dec['id']}")
 
     return {
-        "schema": "yiyuan-accord-handoff-reconcile/v1",
-        "taskId": envelope["taskId"],
+        "schema": RECONCILE_SCHEMA,
+        "taskId": env_task_id,
+        "goal": env_goal,
+        "revision": env_revision,
         "sourceHost": envelope["sourceHost"],
         "targetHost": envelope["targetHost"],
         "envelopeBytes": envelope.get("envelopeBytes"),
@@ -852,25 +997,35 @@ def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[s
     history = metadata.setdefault("prunedHistory", [])
     history.append(summary)
 
-    # 剪枝闭环效果节点时保留未确认的 closedEffectDigests，防跨会话重放重复写直到接收方明确确认
-    confirmed_ids = {str(x) for x in metadata.get("confirmedClosedEffectIds", ()) if str(x)}
-    digests = [
-        item
-        for item in metadata.get("closedEffectDigests", ())
-        if isinstance(item, Mapping) and str(item.get("id", "")) not in confirmed_ids
-    ]
-    known_ids = {str(item.get("id", "")) for item in digests}
+    # 剪枝闭环效果节点时保留未以当前任务/目标/修订绑定回执确认的 closedEffectDigests
+    digests: list[dict[str, Any]] = []
+    known_versions: set[tuple[str, str, str]] = set()
+    for item in metadata.get("closedEffectDigests", ()):
+        if not isinstance(item, Mapping):
+            continue
+        eid, rel_path, digest = _normalize_closed_entry(
+            item.get("id"), item.get("targetPath"), item.get("expectedSha256") or item.get("contentSha256")
+        )
+        version_key = (eid, rel_path, digest)
+        if _graph_receipt_confirmed(updated, eid, rel_path, digest) or version_key in known_versions:
+            continue
+        known_versions.add(version_key)
+        digests.append(dict(item))
+
     for node in pruned_nodes:
         if node.get("kind") == "effect" and node.get("status") == "closed":
-            nid = str(node["id"])
-            if nid in confirmed_ids or nid in known_ids:
+            nid, rel_path, digest = _normalize_closed_entry(
+                node.get("id"), node.get("targetPath"), node.get("sha256")
+            )
+            version_key = (nid, rel_path, digest)
+            if _graph_receipt_confirmed(updated, nid, rel_path, digest) or version_key in known_versions:
                 continue
-            known_ids.add(nid)
+            known_versions.add(version_key)
             digests.append({
                 "id": nid,
-                "targetPath": _normalize_rel_path(str(node["targetPath"])),
-                "contentSha256": str(node["sha256"]),
-                "expectedSha256": str(node["sha256"]),
+                "targetPath": rel_path,
+                "contentSha256": digest,
+                "expectedSha256": digest,
                 "closedAt": pruned_at,
                 "soleWriterVerificationRequired": True,
                 "confirmedByReceiver": False,

@@ -330,8 +330,11 @@ class EcosystemCartridgeAuditTests(unittest.TestCase):
                 resident_budget_tokens=1000,
             )
             self.assertEqual(loaded_audit["status"], "over_budget_audit_warning")
-            self.assertEqual(loaded_audit["injectionObservationStatus"], "observed_with_evidence")
-            self.assertGreater(loaded_audit["observedInjectedTokens"], 1000)
+            self.assertEqual(loaded_audit["injectionObservationStatus"], "loaded_evidence_tokens_unknown")
+            self.assertIsNone(loaded_audit["observedInjectedTokens"])
+            self.assertIsNone(loaded_audit["observedInjectedPartialTokens"])
+            self.assertGreater(loaded_audit["projectedResidentEstimateTokens"], 1000)
+            self.assertTrue(all(e["loadedEvidence"] and e["observedInjectedTokens"] is None for e in loaded_audit["entries"]))
 
     def test_incidental_ci_token_never_hijacks_host_selection_and_empty_host_set_resets_to_native(self):
         with tempfile.TemporaryDirectory(prefix="accord-exp4-ci-wizard-") as tmp:
@@ -401,7 +404,44 @@ class EcosystemCartridgeAuditTests(unittest.TestCase):
         audit = eco.audit_context_tax([{"label": "README.md", "path": readme, "loadingMode": "resident"}])
         self.assertEqual(audit["status"], "over_budget_audit_warning")
         self.assertIsNone(audit["observedInjectedTokens"])
+        self.assertIsNone(audit["observedInjectedPartialTokens"])
         self.assertEqual(audit["injectionObservationStatus"], "unobserved_source_estimate_only")
         self.assertEqual(audit["budgetBasis"], "projected_resident_source_estimate")
         self.assertGreater(audit["sourceFileEstimateTokens"], 1000)
         self.assertEqual(audit["projectedResidentEstimateTokens"], audit["sourceFileEstimateTokens"])
+
+    def test_context_tax_observation_states_matrix(self):
+        def row(label: str, text: str | None = "", mode: str = "resident", **extra) -> dict:
+            item = {"label": label, "loadingMode": mode, **extra}
+            if text is not None:
+                item["text"] = text
+            return item
+
+        with tempfile.TemporaryDirectory(prefix="accord-exp4-obs-") as tmp:
+            missing = Path(tmp) / "MISSING.md"
+            est_basis = "projected_resident_source_estimate"
+            obs_basis = "observed_injected_tokens"
+            cases = [
+                ("estimate_empty", [row("E")], None, None, "unobserved_source_estimate_only", est_basis, "within_budget"),
+                ("loaded_only_unknown", [row("E", loadedEvidence=True)], None, None, "loaded_evidence_tokens_unknown", est_basis, "within_budget"),
+                ("observed_zero", [row("A", "filtered", loadedEvidence=True, observedInjectedTokens=0), row("U", "unused", "on_demand")], 0, 0, "observed_zero", obs_basis, "within_budget"),
+                ("partial_zero", [row("A", "a", observedInjectedTokens=0), row("B", "b")], None, 0, "partial_observation_unknown", est_basis, "within_budget"),
+                ("partial_loaded_ondemand", [row("A", "thin", loadedEvidence=True, observedInjectedTokens=35), row("S", "loaded " * 20, "on_demand", loadedEvidence=True)], None, 35, "partial_observation_unknown", est_basis, "within_budget"),
+                ("partial_missing", [row("A", "a", observedInjectedTokens=12), row("M", None, path=missing)], None, 12, "partial_observation_unknown", est_basis, "incomplete_coverage_unknown"),
+                ("complete_observed", [row("A", "long " * 800, loadedEvidence=True, observedInjectedTokens=420), row("S", "skill " * 40, "on_demand", loadedEvidence=True, observedInjectedTokens=180)], 600, 600, "observed_with_evidence", obs_basis, "within_budget"),
+            ]
+            for name, entries, exp_obs, exp_partial, exp_inf, exp_basis, exp_status in cases:
+                with self.subTest(name):
+                    res = eco.audit_context_tax(entries, resident_budget_tokens=1000)
+                    self.assertEqual(res["observedInjectedTokens"], exp_obs)
+                    self.assertEqual(res["observedInjectedPartialTokens"], exp_partial)
+                    self.assertEqual(res["injectionObservationStatus"], exp_inf)
+                    self.assertEqual(res["budgetBasis"], exp_basis)
+                    self.assertEqual(res["status"], exp_status)
+                    if name == "complete_observed":
+                        self.assertGreater(res["projectedResidentEstimateTokens"], 1000)
+                        self.assertEqual(res["overBudgetByTokens"], 0)
+
+            for bad_val in (True, -1):
+                with self.assertRaises(ValueError):
+                    eco.audit_context_tax([row("bad", "x", observedInjectedTokens=bad_val)])
