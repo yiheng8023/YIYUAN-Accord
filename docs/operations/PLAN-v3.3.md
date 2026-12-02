@@ -6,11 +6,11 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 本机 r227 的八项 Hook 均已受信，主27 的 MCP 已实载该版。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
+**待发布。** 本机 r228 的八项 Hook 均已受信，主27 的 MCP 已实载该版并完成正式续绑。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
 
-- **协作。** #3 至 #12 已进入宿主集成分支。#14 已修正交接信封的导出上限，目录级文件身份、接收端长度核验和动作 ID 匹配已反馈给 Gemini。集成 CI 的 Windows、Ubuntu 作业已通过，macOS 重试待结果。#13 跟进云端探索。[#14 复核意见](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7355529640) · [集成 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46903699555) · [云端探索](https://github.com/yiheng8023/YIYUAN-Accord/pull/13)
-- **主线验收。** A01 已完成已选入口交付，A03 已准入无催促恢复。A04、A07、A08 沿用原报告。A05 已有原位恢复交付。r228 对活动来源的只读核验到达第 187 条输入。隔离用例在下一普通回合仍能回读 31 项原未决、原暂停和中断责任。主27的正式检查点仍在修订 165，随后核活动入口续绑、实际必要交权、接收方首项交付及联合资格。[恢复原件](#r227-input-recovery) · [验收证据](#r223-acceptance-evidence)
-- **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期，Windows 默认沙箱单列。云端留作独立探索，可按宿主条件验证替代闭环或暂缓。3.3.20 的准入以本期选定入口为准。
+- **协作。** r228 已与纳入 #3 至 #12 的宿主分支本地试合。#14 已修正信封导出上限，文件身份、接收端长度与动作 ID 仍待修正。集成 CI 的 Windows、Ubuntu 作业已通过，macOS 重试待结果。#13 云端探索的产物核验已修，另三项已反馈。[#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7355529640) · [集成 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46903699555) · [#13 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7356009298)
+- **主线验收。** A01 已完成已选入口交付，A03 已准入无催促恢复。A04、A07、A08 沿用原报告。A05 本版按受限窗口实机接管、原位恢复和原登记义务逐项复核。原案已有三项正式支持，另外三项需要独立裁定。无外力的自然危机接管转为发布后长期观察。[本版裁定与续绑](#r228-continuity) · [验收证据](#r223-acceptance-evidence)
+- **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
 
@@ -45,6 +45,12 @@ r227 的输入读取器逐回合核对主27的连续记录、权限及 15 条 Ho
 r228 核对了宿主的午夜日期记录，以及客户端更新打断普通回合后的原生通知与新用户输入。从修订 165 和第 186 条游标出发，两种读取都到达第 187 条。隔离 stdio 绑定保留原 31 项未决与暂停，增加一项带来源的中断核查，随后在同回合及下一普通回合绑定时省略未决列表，仍能核回这 32 项和原暂停。旧动作的实际效果要按受影响的目标核对。单根分叉曾误收重复序号，修复后拒绝该变异，原字节分叉仍通过。Astra 复核发现单根恢复可漏检权限变化或无有效标识的调用。修复后，两类输入均被拒绝，检查点原字节保留。[定向回归](C:/t/accord-r228-maintenance/reader/r228-review-targeted.txt) · [压缩后活动来源只读核验](C:/t/accord-r228-maintenance/read-active-reviewed-source.json)。[读取、反例与定向回归](C:/t/accord-r228-maintenance/reader/r228-verification.json)
 
 本次宿主更新首次出现旧回合无完成事件而新回合继续的原件。维护者在同一任务核实中断的必要性、宿主身份、影响范围和下一回合持有的责任。此切片实现与回归增 17,690 字节，恢复夹具和五条交权结算共用校验省 2,105 字节。整合时统一了原生 Hook 来源判断，随后修复两项复核发现并保留下一普通回合的回归。按 r227 毛额度 5,445,000 字节复核，产品与测试实占 5,185,928 字节，距 5% 预留差 13,178 字节。这是修复两项复核发现前的实测。为这项宿主变化前置分配了 16 KiB，毛额度为 5,461,384，5% 预留为 273,070。两项修复后实占 5,187,695 字节，相对整合起点 8f802346 增 18,133 字节，相对 r227 阶段基线增 17,426 字节。其中 1,767 字节来自初审候选 8c0816a3 之后的两项修复和回归。按旧额度计算仍差 14,945 字节，按新额度计，预留以外余 619 字节。[修后实测](C:/t/accord-r228-maintenance/reviewed-product-preflight.json)。文件数、主要指导上限、行为验收及发行条件分别沿用原判据。[旧额度实测](C:/t/accord-r228-maintenance/original-limit-final-source.json)
+
+<a id="r228-continuity"></a>
+
+**A05 的 3.3.20 裁定。** 11 月 29 日，用户同意将 r223 受限窗口普通模型自行择时和冷接管、r223 原位恢复及 r196/r213 的原有义务作为本版有限依据。冷接收方核过五份来源，在源端释放前完成唯一一次写入，释放后在新回合回读。旧登记案的三项已接纳义务和三项未获支持的原判均保留。当前验收入口须能将另案的见证绑定到其真实业务、窗口及精确候选，再独立裁定主动察觉、必要接管、释放后有用续作与唯一写者所对应的三项义务。现有入口尚未消费这三项。无外力自然危机另作纵向观察，六项功能义务继续适用。[用户裁定的公开记录](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7257558895) · [受限窗口实测](C:/t/accord-r223-capacity-145/native-readback.json) · [原登记案](C:/t/accord-r223-a05-natural-148/a05-decision.json)
+
+**主27实际续绑与试合。** r228 的八项 Hook 均已受信。主27实载该版 MCP，第 188 条输入将修订 165 续至 166，保留原有 31 项并登记一次待核的中断效果。实际对账 Antigravity 讨论时，第 190 条输入续至 167。随后从本机原件核回同一目标、两个输入、发行输出条件及全部 32 项的原顺序。两次均由主27持有写权。本机试合提交 `36c8dd4e` 含主线 `70afc84d` 与截至 #12 的宿主集成结果，产品和开发静态检查通过。#13、#14 另行复核，试合尚无整版候选资格。[首次正式续绑](C:/t/accord-r228-maintenance/formal-checkpoint-166.json) · [本机试合](C:/t/r227-merge-prep/.git/r228-combined-trial.json) · [多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
 
 <a id="antigravity-collaboration"></a>
 
