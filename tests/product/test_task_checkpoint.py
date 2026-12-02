@@ -729,11 +729,12 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         package /= 'x' * max(1, 496 - len(str(package).encode()))
         shutil.copytree(RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex', package)
         entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
-        # Keep the relative-link path covered even when live guidance is shorter.
-        fixture = entry.read_bytes().rstrip()
-        if len(fixture) < 8300:
-            entry.write_bytes(fixture + b'\n' + b'x' * (8299 - len(fixture)))
         foundation = (entry.parent / 'references/meta-guidance.md').read_bytes()
+        # Keep the combined foundation and Skill fixture at its original 12,956 bytes.
+        fixture = entry.read_bytes().rstrip()
+        padding = 12956 - len(foundation) - len(fixture)
+        if padding > 0:
+            entry.write_bytes(fixture + b'\n' + b'x' * (padding - 1))
         body = entry.read_text(encoding='utf-8').split('\n---\n', 1)[1].strip()
         helper = package / 'runtime/task-checkpoint.cjs'
         helper_ref = os.path.relpath(helper, entry.parent)
@@ -764,9 +765,9 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         shutil.copytree(RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex', package)
         foundation = package / 'skills/deliver-demand-driven-outcome/references/meta-guidance.md'
         original = foundation.read_bytes()
-        self.assertEqual(len(original), 4656)
+        self.assertEqual(len(original), 5825)
         self.assertEqual(hashlib.sha256(original).hexdigest(),
-                         '14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026')
+                         '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff')
         module = package / 'runtime/task-checkpoint.cjs'
         def read():
             return subprocess.run([self.node, '-e',

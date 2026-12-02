@@ -1730,7 +1730,7 @@ function entryGuidance(eventContext = '', entryFile = __filename) {
   };
   const original = readGuidance(foundation, 8000);
   // Pin the approved English translation for this build, including its CRLFs.
-  if (sha(Buffer.from(original, 'utf8')) !== '14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026') fail('entry-guidance-unavailable');
+  if (sha(Buffer.from(original, 'utf8')) !== '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff') fail('entry-guidance-unavailable');
   if (!/^# Idea-Driven Long-Term Evolution Meta-Guidance Framework\r?\n/.test(original) ||
       !original.includes('Authority: Execution guidance only; not a fact source, release authority, or') ||
       !original.trimEnd().endsWith('refinement.')) fail('entry-guidance-unavailable');
