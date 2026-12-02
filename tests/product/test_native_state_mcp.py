@@ -4480,10 +4480,17 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         records = self.read_rollout(transcript)
         context = next(row for row in records if row['type'] == 'turn_context')
         initial_size = transcript.stat().st_size
-        for rebuilt in (False, True):
+        for rebuilt, pending in ((False, False), (False, True), (True, False)):
+            with transcript.open('r+b') as stream: stream.truncate(initial_size)
             if rebuilt:
-                with transcript.open('r+b') as stream: stream.truncate(initial_size)
                 _, rebuild_bytes = self.append_desktop_rebuild(context, records[-1])
+            if pending:
+                turn = self.turn_metadata['turn_id']
+                paired = self.response_usage_record(turn, 4700)
+                self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **paired})
+                self.append_context_usage(4700, paired['payload']['usage'])
+                self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(),
+                    **self.response_usage_record(turn, 4800)})
             short_source = transcript.read_bytes()
             preview = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True}}
             self.assertNotIn('recoveryAdvice', self.inspect(preview)['value']['context'])
@@ -4498,9 +4505,24 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             self.assertIn('fresh carrier', near['context']['recoveryAdvice'])
             self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': self.context_assessment(near)}
             forecast = self.inspect()['value']['contextAssessment']
-            self.assertEqual(forecast['decision'], 'prepare-handoff')
             span = 'last-rebuild' if rebuilt else 'response-span'
+            if pending:
+                self.assertEqual(near['context']['pendingUsage']['totalTokens'], 4800)
+                self.assertEqual(near['context']['reason'], 'previous-paired-response')
+                self.assertEqual(forecast['capacityFit'], 'unknown')
+                self.assertFalse(forecast['sourceReleaseAllowed'])
+                for change, reason in (({'contextGeneration': '0' * 64}, 'native-transcript-observation-changed-or-unavailable'),
+                                       ({'validUntilMs': 0}, 'assessment-expired-or-invalid-time')):
+                    params = {**self.params, 'arguments': {'cwd': str(self.work),
+                        'contextAssessment': self.context_assessment(near, **change)}}
+                    self.assertEqual(self.inspect(params)['value']['contextAssessment']['reasons'], [reason])
+            self.assertEqual(forecast['decision'], 'prepare-handoff', forecast)
             self.assertEqual(forecast['reasons'], [span + '-would-exhaust-input-verification-window'])
+            if pending:
+                with transcript.open('ab') as stream: stream.write(b'\n')
+                full_window = self.inspect()['value']['contextAssessment']
+                self.assertEqual(full_window['decision'], 'preserve-recovery')
+                self.assertEqual(full_window['reasons'], ['input-verification-window-full'])
         with transcript.open('ab') as stream: stream.write(b'\n')
         self.assertEqual(transcript.stat().st_size - anchor, 32 * 1024 * 1024)
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True,

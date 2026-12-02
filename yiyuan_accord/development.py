@@ -290,14 +290,17 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 "limits": "host-priority-and-user-authority-preserved; enabled-trusted-host-support-required; injection-is-not-behavior-or-all-surface-coverage",
             }
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
+                build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
+                if package_version == "3.3.20" or (build and int(build[1]) >= 78):
+                    en = "1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff", 5825
+                    zh = "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f", 4157
+                else:
+                    en = "14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026", 4656
+                    zh = "9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a", 3418
                 contract["ordinaryInputParticipation"]["metaGuidance"].update({
-                    "sourceSha256": "14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026",
-                    "sourceBytes": 4656,
-                    "sourceLanguage": "en",
+                    "sourceSha256": en[0], "sourceBytes": en[1], "sourceLanguage": "en",
                     "originalSource": "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
-                    "originalSourceSha256": "9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a",
-                    "originalSourceBytes": 3418,
-                    "originalSourceLanguage": "zh-CN",
+                    "originalSourceSha256": zh[0], "originalSourceBytes": zh[1], "originalSourceLanguage": "zh-CN",
                     "effect": "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand",
                 })
     if adapter_id == "codex" and native_onboarding:

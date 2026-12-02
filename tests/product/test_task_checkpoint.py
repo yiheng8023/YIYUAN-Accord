@@ -16,6 +16,11 @@ from datetime import datetime, timedelta, timezone
 
 
 RUNTIME = Path(__file__).resolve().parents[2] / "runtime/task-checkpoint.cjs"
+CODEX_PACKAGE = RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex'
+COORDINATION_ENTRY = Path('skills/deliver-demand-driven-outcome/SKILL.md')
+FOUNDATION = COORDINATION_ENTRY.parent / 'references/meta-guidance.md'
+SPECIALISTS = ('coordinate-capabilities', 'maintain-task-continuity',
+               'verify-and-close-outcome', 'manage-plugin-lifecycle')
 
 
 _MCP_FIXTURE_ROOT = Path(__file__).resolve().parents[2]
@@ -596,7 +601,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertTrue(current['needsNativeReplay'])
 
     def test_packaged_fork_start_matches_guidance_only(self):
-        hooks = json.loads((RUNTIME.parents[1]/'plugins/yiyuan-accord-codex/hooks/hooks.json').read_text('utf-8'))
+        hooks = json.loads((CODEX_PACKAGE / 'hooks/hooks.json').read_bytes())
         groups = hooks['hooks']['SessionStart']
         self.assertRegex('fork', groups[0]['matcher'])
         self.assertIn('accord-hook.cjs', groups[0]['hooks'][0]['command'])
@@ -613,111 +618,103 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertIn('Interpret input against the active goal, authority, pauses and unfinished work.', context)
             self.assertNotIn('Native input receipt:', context)
             self.assertIn(str(RUNTIME), context)
-            self.assertIn(str(RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/SKILL.md'), context)
+            self.assertIn(str(CODEX_PACKAGE / COORDINATION_ENTRY), context)
             self.assertLess(len(context.encode('utf-8')), 4000 * 4)
         error = self.invoke({'hook_event_name': 'UserPromptSubmit', 'prompt': 'Continue.'},
                             hook=True, success=False)
         self.assertIn('freshness is unknown', error)
         self.assertEqual(blocked.read_bytes(), b'protected original')
 
+    def read_packaged_guidance(self, package):
+        return self.run_node(['-e', 'process.stdout.write(require(process.argv[1]).entryGuidance())',
+                              str(package / 'runtime/task-checkpoint.cjs')], encoding=None)
+
+    def run_packaged_entry(self, package, source):
+        if source == 'subagent':
+            event = {'hook_event_name': 'SubagentStart', 'agent_id': 'child', 'agent_type': 'reviewer'}
+        else:
+            event = {'hook_event_name': 'SessionStart', 'source': source,
+                     'model': 'm' * 256, 'permission_mode': 'p' * 256}
+        return self.run_node([str(package / 'runtime/accord-hook.cjs')],
+                             input_data=json.dumps(event).encode(), encoding=None)
+
+    def packaged_context(self, package, source):
+        result = self.run_packaged_entry(package, source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+
+    def assert_specialist_links(self, package, context):
+        entry = package / COORDINATION_ENTRY
+        for name in SPECIALISTS:
+            target = package / 'skills' / name / 'SKILL.md'
+            if str(target) not in context:
+                relative = f'../{name}/SKILL.md'
+                self.assertIn('Resolve relative Skill links from the entry source file.', context)
+                self.assertIn(str(entry), context)
+                self.assertIn(f']({relative})', context)
+                self.assertTrue((entry.parent / relative).samefile(target))
+
     def test_hook_entry_reads_the_same_brief_skill_and_resolves_packaged_specialists(self):
-        import shutil
-        package = self.root / 'copied-package'
-        shutil.copytree(RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex', package)
-        entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
-        module = package / 'runtime/task-checkpoint.cjs'
+        package = shutil.copytree(CODEX_PACKAGE, self.root / 'copied-package')
+        entry = package / COORDINATION_ENTRY
         text = entry.read_text(encoding='utf-8')
         entry.write_text(text + '\nEntry-source-counterexample.\n', encoding='utf-8')
-        def read():
-            return subprocess.run([self.node, '-e',
-                'process.stdout.write(require(process.argv[1]).entryGuidance())', str(module)],
-                capture_output=True, text=True, encoding='utf-8', cwd=self.work, timeout=10)
-        result = read()
+        result = self.read_packaged_guidance(package)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Entry-source-counterexample.', result.stdout)
-        for name in ('coordinate-capabilities', 'maintain-task-continuity',
-                     'verify-and-close-outcome', 'manage-plugin-lifecycle'):
-            self.assertIn(str(package / 'skills' / name / 'SKILL.md'), result.stdout)
+        context = result.stdout.decode('utf-8')
+        self.assertIn('Entry-source-counterexample.', context)
+        for name in SPECIALISTS:
+            self.assertIn(str(package / 'skills' / name / 'SKILL.md'), context)
         entry.write_text('invalid entry', encoding='utf-8')
-        self.assertNotEqual(read().returncode, 0)
+        self.assertNotEqual(self.read_packaged_guidance(package).returncode, 0)
         entry.unlink()
-        self.assertNotEqual(read().returncode, 0)
+        self.assertNotEqual(self.read_packaged_guidance(package).returncode, 0)
 
     def test_long_install_paths_keep_full_entry_and_recovery_within_context_limit(self):
-        source = RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex'
-        original = (source / 'skills/deliver-demand-driven-outcome/references/meta-guidance.md').read_bytes()
+        original = (CODEX_PACKAGE / FOUNDATION).read_bytes()
         before = self.state_snapshot()
         for component in ('long-install-', '安装目录-'):
             with self.subTest(path=component):
                 package = self.root / component
                 while len(str(package).encode('utf-8')) < 200:
                     package /= component
-                shutil.copytree(source, package)
-                hook = package / 'runtime/accord-hook.cjs'
-                def invoke(source=None):
-                    request = ({'hook_event_name': 'SessionStart', 'source': source,
-                                'model': 'm' * 256, 'permission_mode': 'p' * 256}
-                               if source else {'hook_event_name': 'SubagentStart',
-                                               'agent_id': 'child', 'agent_type': 'reviewer'})
-                    return self.run_node([str(hook)],
-                        input_data=json.dumps(request).encode(), encoding=None)
-                for event in ('startup', 'clear', 'resume', 'compact', 'fork', None):
-                    result = invoke(event)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+                shutil.copytree(CODEX_PACKAGE, package)
+                for event in ('startup', 'clear', 'resume', 'compact', 'fork', 'subagent'):
+                    context = self.packaged_context(package, event)
                     self.assertEqual(context.encode().count(original), 1)
                     self.assertIn('State operations require the actual current native input receipt', context)
                     self.assertLessEqual(len(context.encode()), 16000)
-                    for name in ('coordinate-capabilities', 'maintain-task-continuity',
-                                 'verify-and-close-outcome', 'manage-plugin-lifecycle'):
-                        target = package / 'skills' / name / 'SKILL.md'
-                        if str(target) not in context:
-                            entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
-                            relative = f'../{name}/SKILL.md'
-                            self.assertIn('Resolve relative Skill links from the entry source file.', context)
-                            self.assertIn(str(entry), context)
-                            self.assertIn(f']({relative})', context)
-                            self.assertTrue((entry.parent / relative).samefile(target))
+                    self.assert_specialist_links(package, context)
                     if event == 'compact':
                         self.assertIn('Accord compaction review:', context)
                     if event == 'fork':
                         self.assertIn('Accord fork entry:', context)
-                entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
+                entry = package / COORDINATION_ENTRY
                 # Control the input size independently of the evolving production wording.
                 # Both link representations must be exercised at their exact boundaries.
                 header = entry.read_bytes().replace(b'\r\n', b'\n').split(b'\n---\n', 1)[0]
-                links = [f'[{name}](../{name}/SKILL.md)' for name in
-                         ('coordinate-capabilities', 'maintain-task-continuity',
-                          'verify-and-close-outcome', 'manage-plugin-lifecycle')]
+                links = [f'[{name}](../{name}/SKILL.md)' for name in SPECIALISTS]
                 entry.write_bytes(header + b'\n---\n\n' + '\n'.join(links).encode() + b'\n')
-                base = json.loads(invoke('startup').stdout)['hookSpecificOutput']['additionalContext']
+                base = self.packaged_context(package, 'startup')
                 self.assertNotIn('Resolve relative Skill links from the entry source file.', base)
                 entry.write_bytes(entry.read_bytes().rstrip(b'\r\n') + b'\n' +
                                   b'x' * (14000 - len(base.encode()) - 2) + b'!')
-                result = invoke('startup')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(json.loads(result.stdout)['hookSpecificOutput']['additionalContext'].encode()), 14000)
-                result = invoke('fork')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertLessEqual(len(json.loads(result.stdout)['hookSpecificOutput']['additionalContext'].encode()), 16000)
+                self.assertEqual(len(self.packaged_context(package, 'startup').encode()), 14000)
+                self.assertLessEqual(len(self.packaged_context(package, 'fork').encode()), 16000)
                 with entry.open('ab') as stream:
                     stream.write(b'y')
-                compact = invoke('startup')
-                self.assertEqual(compact.returncode, 0, compact.stderr)
-                full_body = json.loads(compact.stdout)['hookSpecificOutput']['additionalContext']
+                full_body = self.packaged_context(package, 'startup')
                 self.assertIn('Resolve relative Skill links from the entry source file.', full_body)
                 self.assertIn('!y', full_body)
                 self.assertIn(str(entry), full_body)
                 self.assertLessEqual(len(full_body.encode()), 14000)
-                fork = json.loads(invoke('fork').stdout)['hookSpecificOutput']['additionalContext']
+                fork = self.packaged_context(package, 'fork')
                 with entry.open('ab') as stream:
                     stream.write(b'z' * (16000 - len(fork.encode())))
-                result = invoke('fork')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(json.loads(result.stdout)['hookSpecificOutput']['additionalContext'].encode()), 16000)
+                self.assertEqual(len(self.packaged_context(package, 'fork').encode()), 16000)
                 with entry.open('ab') as stream:
                     stream.write(b'x')
-                result = invoke('fork')
+                result = self.run_packaged_entry(package, 'fork')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b'', 'never emit a truncated foundation or entry')
                 self.assertEqual(self.state_snapshot(), before)
@@ -727,24 +724,19 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         # 144 CJK characters and ASCII padding give a 497-byte root (209 characters
         # under an ordinary ASCII temporary directory). Each component fits NAME_MAX.
         package /= 'x' * max(1, 496 - len(str(package).encode()))
-        shutil.copytree(RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex', package)
-        entry = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
-        # Keep the relative-link path covered even when live guidance is shorter.
+        shutil.copytree(CODEX_PACKAGE, package)
+        entry = package / COORDINATION_ENTRY
+        foundation = (package / FOUNDATION).read_bytes()
+        # Keep the combined foundation and Skill fixture at its original 12,956 bytes.
         fixture = entry.read_bytes().rstrip()
-        if len(fixture) < 8300:
-            entry.write_bytes(fixture + b'\n' + b'x' * (8299 - len(fixture)))
-        foundation = (entry.parent / 'references/meta-guidance.md').read_bytes()
+        padding = 12956 - len(foundation) - len(fixture)
+        if padding > 0:
+            entry.write_bytes(fixture + b'\n' + b'x' * (padding - 1))
         body = entry.read_text(encoding='utf-8').split('\n---\n', 1)[1].strip()
         helper = package / 'runtime/task-checkpoint.cjs'
         helper_ref = os.path.relpath(helper, entry.parent)
         for source in ('startup', 'clear', 'resume', 'compact', 'fork', 'subagent'):
-            event = ({'hook_event_name': 'SubagentStart', 'agent_id': 'child', 'agent_type': 'reviewer'}
-                     if source == 'subagent' else {'hook_event_name': 'SessionStart', 'source': source,
-                                                   'model': 'm' * 256, 'permission_mode': 'p' * 256})
-            result = self.run_node([str(package / 'runtime/accord-hook.cjs')],
-                input_data=json.dumps(event).encode(), encoding=None)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+            context = self.packaged_context(package, source)
             self.assertIn(str(entry), context)
             self.assertIn('Resolve relative Skill links from the entry source file.', context)
             self.assertEqual(context.encode().count(foundation), 1)
@@ -752,27 +744,16 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertLessEqual(len(context.encode()), 16000)
             self.assertIn(f'Runtime helper: node "{helper_ref}" --help.', context)
             self.assertTrue((entry.parent / helper_ref).samefile(helper))
-            for name in ('coordinate-capabilities', 'maintain-task-continuity',
-                         'verify-and-close-outcome', 'manage-plugin-lifecycle'):
-                target = package / 'skills' / name / 'SKILL.md'
-                relative = '../' + name + '/SKILL.md'
-                self.assertTrue(str(target) in context or
-                                (relative in context and (entry.parent / relative).samefile(target)))
+            self.assert_specialist_links(package, context)
 
     def test_default_entry_includes_exact_translation_and_rejects_changed_foundation(self):
-        package = self.root / 'meta-package'
-        shutil.copytree(RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex', package)
-        foundation = package / 'skills/deliver-demand-driven-outcome/references/meta-guidance.md'
+        package = shutil.copytree(CODEX_PACKAGE, self.root / 'meta-package')
+        foundation = package / FOUNDATION
         original = foundation.read_bytes()
-        self.assertEqual(len(original), 4656)
+        self.assertEqual(len(original), 5825)
         self.assertEqual(hashlib.sha256(original).hexdigest(),
-                         '14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026')
-        module = package / 'runtime/task-checkpoint.cjs'
-        def read():
-            return subprocess.run([self.node, '-e',
-                'process.stdout.write(require(process.argv[1]).entryGuidance())', str(module)],
-                capture_output=True, timeout=10, cwd=self.work)
-        result = read()
+                         '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff')
+        result = self.read_packaged_guidance(package)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count(original), 1)
         chinese = foundation.with_name('meta-guidance.zh-CN.md').read_bytes()
@@ -783,13 +764,12 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                         original.replace(b'\r\n', b'\n'), b'\xffinvalid UTF8', original[:100]):
             with self.subTest(size=len(changed)):
                 foundation.write_bytes(changed)
-                self.assertNotEqual(read().returncode, 0)
+                self.assertNotEqual(self.read_packaged_guidance(package).returncode, 0)
         foundation.unlink()
-        self.assertNotEqual(read().returncode, 0)
+        self.assertNotEqual(self.read_packaged_guidance(package).returncode, 0)
 
     def test_prompt_notice_preserves_receipts_without_repeating_entry_guidance(self):
-        original = (RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex/skills/'
-                    'deliver-demand-driven-outcome/references/meta-guidance.md').read_bytes().decode('utf-8')
+        original = (CODEX_PACKAGE / FOUNDATION).read_bytes().decode('utf-8')
         startup = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
             input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
         self.assertEqual(startup.returncode, 0, startup.stderr)
@@ -807,9 +787,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertEqual(self.invoke({'op': 'read-native-input'})['entries'][-1]['text'], text)
 
     def test_missing_or_invalid_guidance_does_not_corrupt_input_capture(self):
-        package = self.root / 'independent-input-package'
-        shutil.copytree(RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex', package)
-        foundation = package / 'skills/deliver-demand-driven-outcome/references/meta-guidance.md'
+        package = shutil.copytree(CODEX_PACKAGE, self.root / 'independent-input-package')
+        foundation = package / FOUNDATION
         module = package / 'runtime/task-checkpoint.cjs'
         for missing in (False, True):
             if missing:
@@ -850,8 +829,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.bind(unresolved=['Root remains unfinished.'])
         self.pause('Root is paused.')
         before = self.state_snapshot()
-        original = (RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex/skills/'
-                    'deliver-demand-driven-outcome/references/meta-guidance.md').read_bytes().decode('utf-8')
+        original = (CODEX_PACKAGE / FOUNDATION).read_bytes().decode('utf-8')
         for identity in ({'agent_id':'synthetic-child','agent_type':'worker'},
                          {'agent_id':'','agent_type':'worker'}, {'agent_type':'worker'}):
             event = {'hook_event_name':'SubagentStart','session_id':'test-session',
@@ -876,7 +854,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(blocked.read_bytes(), b'original unrelated file')
 
     def test_meta_payload_limits_are_positive_for_each_full_entry_handler(self):
-        hooks = json.loads((RUNTIME.parents[1]/'plugins/yiyuan-accord-codex/hooks/hooks.json').read_text('utf-8'))['hooks']
+        hooks = json.loads((CODEX_PACKAGE / 'hooks/hooks.json').read_bytes())['hooks']
         for event in ('SessionStart', 'UserPromptSubmit', 'SubagentStart'):
             with self.subTest(event=event):
                 self.assertEqual(hooks[event][0]['hooks'][0]['additionalContextLimit'], 4000)
@@ -892,14 +870,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),'16000')
         # Oversized Skill bytes fail before the entry emits partial guidance.
-        package = self.root / 'large-entry'
-        shutil.copytree(RUNTIME.parents[1]/'plugins/yiyuan-accord-codex',package)
-        entry = package/'skills/deliver-demand-driven-outcome/SKILL.md'
+        package = shutil.copytree(CODEX_PACKAGE, self.root / 'large-entry')
+        entry = package / COORDINATION_ENTRY
         source = entry.read_bytes()
         entry.write_bytes(source + b'\n' + b'x' * (10000 - len(source)))
-        run = subprocess.run([self.node,'-e',
-            'process.stdout.write(require(process.argv[1]).entryGuidance())',
-            str(package/'runtime/task-checkpoint.cjs')],capture_output=True,cwd=self.work,timeout=10)
+        run = self.read_packaged_guidance(package)
         self.assertNotEqual(run.returncode,0)
         self.assertEqual(run.stdout,b'')
 
@@ -3085,18 +3060,18 @@ catch(e){process.stdout.write(e.message);}
         # fragments as a substitute for actual semantic behavior.
         isolated = self.root / 'package/runtime/task-checkpoint.cjs'
         isolated.parent.mkdir(parents=True)
-        isolated.write_bytes((RUNTIME.parents[1] / 'plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs').read_bytes())
+        isolated.write_bytes((CODEX_PACKAGE / 'runtime/task-checkpoint.cjs').read_bytes())
         # The brief coordination source remains available; all four optional
         # detailed Skills are absent. This is not a complete installed package.
         package = isolated.parent.parent
         (package / '.codex-plugin').mkdir()
         (package / '.codex-plugin/plugin.json').write_text('{}', encoding='utf-8')
-        brief = package / 'skills/deliver-demand-driven-outcome/SKILL.md'
+        brief = package / COORDINATION_ENTRY
         brief.parent.mkdir(parents=True)
-        brief.write_bytes((RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/SKILL.md').read_bytes())
+        brief.write_bytes((CODEX_PACKAGE / COORDINATION_ENTRY).read_bytes())
         foundation = brief.parent / 'references/meta-guidance.md'
         foundation.parent.mkdir()
-        foundation.write_bytes((RUNTIME.parent.parent / 'plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md').read_bytes())
+        foundation.write_bytes((CODEX_PACKAGE / FOUNDATION).read_bytes())
         request = {'hook_event_name': 'UserPromptSubmit', 'session_id': 'no-skill',
                    'cwd': str(self.work), 'prompt': 'What can I do with these orders?'}
         run = self.run_node([str(isolated), '--hook', 'UserPromptSubmit'],

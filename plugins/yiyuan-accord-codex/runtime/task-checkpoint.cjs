@@ -1059,7 +1059,7 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
     if (!Object.hasOwn(request, 'signals') && transcript?.reason === 'native-input-recovery-range-exceeded') {
       return stop('preserve-recovery', transcript.reason);
     }
-    if (!Object.hasOwn(request, 'signals') &&
+    if (!Object.hasOwn(request, 'signals') && transcript?.state !== 'observed' &&
         (transcript?.pendingUsage || transcript?.reason === 'native-window-report-pending')) {
       return stop('reassess', 'native-window-report-pending');
     }
@@ -1085,6 +1085,12 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   if (!text(assessment.sourceRef)) return stop('unknown', 'assessment-source-missing');
   if (assessment.integrity === 'degraded') return stop('reassess', 'resolve-observed-context-loss-or-drift');
   if (assessment.integrity !== 'verified') return stop('unknown', 'inheritance-integrity-unknown');
+  if (transcript?.pendingUsage) {
+    // The next token window is unknown. The verified transcript byte budget is current.
+    if (transcript.inputVerificationRemainingBytes === 0) return stop('preserve-recovery', 'input-verification-window-full');
+    const pressure = inputWindowPressure(transcript);
+    return pressure ? stop('prepare-handoff', pressure) : stop('reassess', 'native-window-report-pending');
+  }
   const native = assessment.usageEvent;
   if (!transcript && (native?.method !== 'thread/tokenUsage/updated' || native.params?.threadId !== scope.threadId ||
       native.params?.turnId !== scope.turnId)) return stop('unknown', 'matching-native-usage-unavailable');
@@ -1786,7 +1792,7 @@ function entryGuidance(eventContext = '', entryFile = __filename) {
   };
   const original = readGuidance(foundation, 8000);
   // Pin the approved English translation for this build, including its CRLFs.
-  if (sha(Buffer.from(original, 'utf8')) !== '14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026') fail('entry-guidance-unavailable');
+  if (sha(Buffer.from(original, 'utf8')) !== '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff') fail('entry-guidance-unavailable');
   if (!/^# Idea-Driven Long-Term Evolution Meta-Guidance Framework\r?\n/.test(original) ||
       !original.includes('Authority: Execution guidance only; not a fact source, release authority, or') ||
       !original.trimEnd().endsWith('refinement.')) fail('entry-guidance-unavailable');
