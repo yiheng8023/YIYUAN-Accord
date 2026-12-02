@@ -131,15 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.20-dev.80+r226",
+    "version": "3.3.20-dev.81+r227",
     "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
     "rule": "The developer package is selected separately from the public installation source. Verify installed bytes, actual Hook and MCP generations, unprompted selection and consequential task progress on the relevant entry. Public installation examples keep the published tag until final-candidate freeze.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.20-dev.80+r226",
-        "packageSha256": "9ce947510e17613db2f60f55f51bc31b0211af42dd91c1c4464b8547ba4a020b",
+        "packageVersion": "3.3.20-dev.81+r227",
+        "packageSha256": "bb3535a69ba8fa005eb926aace9196baf419021b2055a7d6cd9d6368c334d408",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -389,7 +389,7 @@
       "maxProductCodeAndTestBytes": 5445000,
       "maxTrackedFiles": 243,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The measured total is 5,172,466 bytes with the bilingual guidance update and native input-window assessment. The entry tests share their package fixtures. The existing limits retain the five percent reserve."
+      "rationale": "The verified multi-turn checkpoint reader and its tests bring the measured total to 5,170,269 bytes. The CLI, MCP, product and facade tests reuse their respective setup while retaining their independent expectations. The existing limits preserve the five percent reserve."
     }
   },
   "source": {
@@ -6506,7 +6506,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r226",
+    "revision": "r227",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

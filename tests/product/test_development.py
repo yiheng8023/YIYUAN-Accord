@@ -2483,14 +2483,12 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                     self.assertTrue(any(f"{label} module differs from canonical bytes" in error
                                         for error in report["errors"]), report["errors"])
 
-    def test_recorder_facade_is_bound_and_full_copy_source_compatibility_is_retained(self):
-        locator = "runtime/carrier-recorder.cjs"
+    def assert_carrier_facade(self, name):
+        locator = f"runtime/{name}.cjs"
         original = (self.root / locator).read_bytes()
-        implementation = (self.root / "plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs").read_bytes()
+        implementation = (self.root / "plugins/yiyuan-accord-codex" / locator).read_bytes()
         self.assertTrue(self.report()["valid"])
         with self.changed(locator, implementation):
-            # Source-form compatibility does not waive the current complexity
-            # budget. Whole-product admission of the facade is checked above.
             legacy = self.report()["hostChecks"]["codex"]
             self.assertTrue(legacy["staticReady"], legacy["errors"])
         for altered in (
@@ -2501,29 +2499,14 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             with self.subTest(altered=altered[-60:]), self.changed(locator, altered):
                 report = self.report()
                 self.assertFalse(report["valid"])
-                self.assertTrue(any("carrier-recorder module differs from canonical bytes" in error
+                self.assertTrue(any(f"{name} module differs from canonical bytes" in error
                                     for error in report["errors"]), report["errors"])
 
+    def test_recorder_facade_is_bound_and_full_copy_source_compatibility_is_retained(self):
+        self.assert_carrier_facade("carrier-recorder")
+
     def test_handoff_facade_preserves_source_compatibility_and_rejects_tampering(self):
-        locator = "runtime/carrier-handoff.cjs"
-        original = (self.root / locator).read_bytes()
-        implementation = (self.root / "plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs").read_bytes()
-        self.assertTrue(self.report()["valid"])
-        with self.changed(locator, implementation):
-            # Old full copies retain source compatibility, not a waiver of
-            # current whole-product complexity or release requirements.
-            legacy = self.report()["hostChecks"]["codex"]
-            self.assertTrue(legacy["staticReady"], legacy["errors"])
-        for altered in (
-            original.replace(b"plugins/yiyuan-accord-codex", b"plugins/unbound-adapter"),
-            original.replace(b"SHA256: ", b"SHA256: 0"),
-            original + b"process.exit(0);\n",
-        ):
-            with self.subTest(altered=altered[-60:]), self.changed(locator, altered):
-                report = self.report()
-                self.assertFalse(report["valid"])
-                self.assertTrue(any("carrier-handoff module differs from canonical bytes" in error
-                                    for error in report["errors"]), report["errors"])
+        self.assert_carrier_facade("carrier-handoff")
 
     def test_native_mcp_shared_entry_is_exact_and_preserves_source_binding(self):
         locator = "runtime/native-state-mcp.cjs"

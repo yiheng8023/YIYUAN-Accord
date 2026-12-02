@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r226 · 2026-12-02。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r227 · 2026-12-02。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -8,8 +8,8 @@
 
 **待发布。** 本机 r226 已加载 12 月 1 日的元指导，八项 Hook 已受信。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
-- **协作。** #3 至 #10 的代码和实测记录已随 #11 合入宿主集成分支，两轮 CI 共 18 项通过。维护包采用 #12 的双语原文。Antigravity 在 #13 修正云端回执与交付检查，主27复核新提交。[协作记录](#antigravity-collaboration) · [云端探索](https://github.com/yiheng8023/YIYUAN-Accord/pull/13)
-- **主线验收。** `b0985d07` 已准入已选入口交付并补齐 A01 所需证据。`2e5c3267` 已正式准入 A03 的无催促恢复，A03 其余三项沿用既有报告。A04、A07、A08 原报告可复核。A05 已见原位恢复。主27跨九个回合续绑时保留了旧检查点，必要交权后的同业务首项交付及联合资格待核。[验收证据](#r223-acceptance-evidence)
+- **协作。** #3 至 #11 已进入宿主集成分支。#12 的双语元指导已合入该分支，提交 `ad0099d9`。Antigravity 在 #13 修正回执与交付检查，主27复核新提交。[集成 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46903699555) · [协作记录](#antigravity-collaboration) · [云端探索](https://github.com/yiheng8023/YIYUAN-Accord/pull/13)
+- **主线验收。** A01 已完成已选入口交付，A03 已准入无催促恢复。A04、A07、A08 沿用原报告。A05 原位恢复已在同一业务上交付。r227 已核回九回合的原生输入；主线程正式续绑、必要交权后的首项交付和联合资格待核。[验收证据](#r223-acceptance-evidence)
 - **本版范围。** 按实际职责核 Codex CLI、桌面、共享 IDE、SDK 和 Remote 通信。Work Local 已延期，Windows 默认沙箱单列。云端留作独立探索，可按宿主条件验证替代闭环或暂缓。3.3.20 的准入以本期选定入口为准。
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
 - **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
@@ -37,6 +37,8 @@ r226 修正了 A05 的一个判断分歧。宿主有用量待回报时，观察�
 本机 Codex 开发包 `ecff2850` 的 30 个安装文件已对齐提交，当前主线程的 MCP 回报 r226。桌面运行时新建的临时本机会话收到来源为插件的 `SessionStart`，其中逐字节含一份 5,825 字节的新英文正文，随后的输入 Hook 只交付状态提示。该会话正确复述副标题及原则与事实的关系，完成后控制进程退出。15 项定向回归通过，提交的开发、产品、Codex 静态检查均通过。[安装回读](C:/t/accord-r226-maintenance/developer-install.json) · [主线程实载](C:/t/accord-r226-maintenance/active-runtime.json) · [新会话原生事件](C:/t/accord-r226-maintenance/fresh-entry.json) · [提交检查](C:/t/accord-r226-maintenance/committed/result.json)
 
 主27同一聊天压缩后也收到一份完整的新元指导。修订 165 之后新增 15 条输入，跨九个回合。r226 从旧检查点核到当前输入时，在初次校验返回 `native-input-recovery-range-exceeded`。原件在长程读取上限内，十条输入属于当前回合之前，现有相邻回合校验未接入长程读取。六次全量权限记录与原基线一致。回读确认修订仍为 165，31 项未决记录均保留，源端继续负责共享检出。[主线程原件定位与续绑回读](C:/t/accord-r226-maintenance/checkpoint-rebind.json)
+
+r227 的输入读取器逐回合核对主27的连续记录、权限及 15 条 Hook。宿主以用户角色重载的 AGENTS.md 已与相邻原文核对，保留两处位置和摘要，供维护者复核其影响。封存原件两次读出一致，九个单点变更均被拒绝，当前原件回读至字节 161202900 时也已完整匹配。以上观测保留源端写权。[续绑读取与反例](C:/t/accord-r227-maintenance/recovery-reader.json)
 
 <a id="antigravity-collaboration"></a>
 

@@ -4902,6 +4902,9 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
     def test_reviewed_attachment_checkpoint_binds_the_next_ordinary_turn(self):
         self.check_reviewed_attachment_next_turn()
 
+    def test_checkpoint_binds_two_ordinary_roots_after_reviewed_attachment(self):
+        self.check_reviewed_attachment_next_turn('multiple')
+
     def test_reviewed_attachment_checkpoint_rejects_a_late_old_turn_hook(self):
         self.check_reviewed_attachment_next_turn('late-old-input')
 
@@ -4955,33 +4958,75 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         before = self.read_checkpoint()
         if variant == 'late-old-input':
             self.submit_native_text('A further instruction in the earlier turn.')
-
-        next_turn = 'ordinary-turn-after-image-review'
+        if variant == 'multiple':
+            prompt = 'Keep the reviewed contract.'
+            self.append_timed_rows([dict(rollout_item('message', role='user',
+                content=[{'type': 'input_text', 'text': prompt}]), ordinal=199)])
+            self.submit_native_prompt(prompt, transcript, self.turn_metadata)
+            self.assertFalse(bind(self.read_receipt()['epoch'], before['revision'])['isError'])
+            before = self.read_checkpoint()
         direct = variant.startswith('app-server')
-        start = task_started(next_turn, next_turn, None if direct else 'composer')
-        start['payload'].update(started_at=2, collaboration_mode_kind='default')
-        boundary = [rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn,
-                                  completed_at=1, error=None)]
-        if not direct:
-            boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],
-                                          thread_settings={'model': model, 'cwd': str(self.work)}))
-        if variant == 'app-server-changed-permissions':
-            settings = {**settings, 'approval_policy': 'on-request'}
-        boundary.extend((
-            start,
-            rollout_record('turn_context', {'turn_id': next_turn, 'root_turn_id': next_turn,
-                                             **settings}),
-        ))
-        for ordinal, row in enumerate(boundary, 200):
-            row['ordinal'] = ordinal
-        self.append_timed_rows(boundary)
-        self.turn_metadata['turn_id'] = next_turn
-        self.submit_native_text('Continue with the verified material.')
+        ordinal = 200
+        edge_offsets = []
+        for n in range(2 if variant == 'multiple' else 1):
+            edge_offsets.append(transcript.stat().st_size)
+            turn = f'ordinary-root-{n}'
+            start = task_started(turn, turn, None if direct else 'composer')
+            start['payload'].update(started_at=2, collaboration_mode_kind='default')
+            boundary = [rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1)]
+            if not direct:
+                boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],
+                                              thread_settings=settings))
+            if variant == 'app-server-changed-permissions':
+                settings = {**settings, 'approval_policy': 'on-request'}
+            prompt = f'Continue in {turn}.'
+            boundary.extend([start, rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)),
+                             rollout_item('message', role='user', content=[{'type': 'input_text', 'text': prompt}])])
+            if n == 0 and variant == 'multiple':
+                host = self.environment_context_payload(turn)
+                host['internal_chat_message_metadata_passthrough'].update(content_item_kinds=['agents_md.instructions'],
+                    content_item_metadata=[{'provenance': {'type': 'agents_md'}}])
+                host['content'][0]['text'] = (f'# AGENTS.md instructions for {self.work}\n\n<INSTRUCTIONS>\n'
+                    'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n'
+                    'Retain the sources.\n</INSTRUCTIONS>')
+                boundary.extend([dict(rollout_record('response_item', host), metadata=dict(client_authored=False,
+                    history_sequence=1, sampled_through_sequence=1, model_search_state='unused')),
+                    rollout_record('world_state', {'full': False, 'state': {'agents_md': {'text': 'Retain the sources.'}}})])
+            for row in boundary:
+                row['ordinal'] = ordinal
+                ordinal += 1
+            self.append_timed_rows(boundary)
+            self.turn_metadata['turn_id'] = old_turn = turn
+            self.submit_native_prompt(prompt, transcript, self.turn_metadata)
         current = self.read_receipt()
         self.assertNotIn(reviewed_epoch, [item['epoch'] for item in current['nativeInputs']])
         self.assertNotIn('nativeInputReconciliation', current)
         self.assertGreater(transcript.stat().st_size -
                            before['nativeInputOriginProof']['cursor']['anchorOffset'], 32 * 1024**2)
+        if variant == 'multiple':
+            # Change only the world copy, then only the intermediate settings;
+            # the adjacent context and the retained originals stay identical.
+            changes = [
+                (0, b'"text": "Retain the sources."', b'"text": "Delete the sources."', 'control-unrecognized'),
+                (1, b'"approval_policy": "never"', b'"approval_policy": "on-request"', 'current-turn-conflict'),
+                (1, b'"type": "read-only"', b'"type": "disabled"', 'current-turn-conflict'),
+            ]
+            for edge, old, new, reason in changes:
+                at = edge_offsets[edge]
+                with transcript.open('r+b') as stream:
+                    stream.seek(at)
+                    original = stream.read()
+                    self.assertIn(old, original)
+                    stream.seek(at)
+                    stream.write(original.replace(old, new, 1))
+                    stream.truncate()
+                denied = bind(current['epoch'], before['revision'])['structuredContent']
+                self.assertEqual((denied['effect'], denied['reason']), ('not-requested', 'native-input-' + reason))
+                self.assertEqual(self.read_checkpoint(), before)
+                with transcript.open('r+b') as stream:
+                    stream.seek(at)
+                    stream.write(original)
+                    stream.truncate()
         resumed = bind(current['epoch'], before['revision'])
         if variant in ('late-old-input', 'app-server-changed-permissions'):
             self.assertTrue(resumed['isError'])
@@ -4991,6 +5036,14 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(self.read_checkpoint(), before)
             return
         self.assertFalse(resumed['isError'], resumed['structuredContent'])
+        if variant == 'multiple':
+            reread = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+            proof = reread['nativeInputEvidence']
+            self.assertTrue(proof['latestNativeInputsComplete'], proof)
+            control, = [item for item in proof['controls'] if item.get('section') == 'agents_md']
+            notice = resumed['structuredContent']['observation']['reviewAffectedWork']
+            for key in ('messageSourceRef', 'messageSha256', 'sourceRef', 'recordSha256'):
+                self.assertIn(control[key], notice)
         state = self.read_checkpoint()
         self.assertEqual((state['revision'], state['epoch']), (before['revision'] + 1, current['epoch']))
         self.assertEqual(state['unresolved'], before['unresolved'])

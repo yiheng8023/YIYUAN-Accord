@@ -592,9 +592,16 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assert_reconciled(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])
         return pending
 
+    def bind_checkpoint(self, epoch, revision, **contract):
+        return self.manage(action='bind', epoch=epoch, expectedRevision=revision, **contract)
+
+    def assert_bound(self, epoch, revision, **contract):
+        reply = self.bind_checkpoint(epoch, revision, **contract)
+        self.assertFalse(reply['isError'], reply)
+        return reply
+
     def assert_bound_and_paused(self, epoch, contract, *, reason):
-        bound = self.manage(action='bind', epoch=epoch, expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(epoch, 0, **contract)
         self.assert_pause_applied(epoch, 1, reason=reason)
 
     def assert_pause_applied(self, epoch, revision, *, reason):
@@ -716,8 +723,8 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         return self.inspect(params, operation='readTaskInput')
 
     def bind_output(self, epoch, *, result, next_action, output='report.txt', revision=0, can_continue=False):
-        return self.manage(action='bind', epoch=epoch, expectedRevision=revision,
-                           **output_contract(result, next_action, output=output, can_continue=can_continue))
+        contract = output_contract(result, next_action, output=output, can_continue=can_continue)
+        return self.bind_checkpoint(epoch, revision, **contract)
 
     def manage(self, **arguments):
         params = {**self.params, 'name': 'manage_task_state',
@@ -775,8 +782,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             outputs=[{'path': 'report.txt'}], nextAction='Continue bounded authorized work', canContinue=True)
         if unresolved is not None:
             contract['unresolved'] = unresolved
-        bound = self.manage(action='bind', epoch=status['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(status['epoch'], 0, **contract)
         return session, status, contract
 
     def append_unproved_composer(self, turn, *, finish_previous=False, context_fields=None):
@@ -838,10 +844,10 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         initial = self.native_input_preview()
         revision = 0
         if paused:
-            self.assertFalse(self.manage(action='bind', epoch=initial['epoch'], expectedRevision=0,
+            self.assert_bound(initial['epoch'], 0,
                 result='Preserve the authorized outcome', inputs=[], outputs=[{'path': 'out.json'}],
                 nextAction='Wait for user resume', canContinue=False,
-                unresolved=['unresolved-' + 'x' * 1900 + str(index) for index in range(32)])['isError'])
+                unresolved=['unresolved-' + 'x' * 1900 + str(index) for index in range(32)])
             self.assert_pause_applied(initial['epoch'], 1, reason='Real pause')
             revision = 2
         if control:
@@ -1136,10 +1142,9 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         write_fixture_json(self.work / 'drain.json', {'fixture': True,
             'meaning': 'independently checked fixture has no concurrent business writer'})
         preview = self.native_input_preview()
-        bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
+        self.assert_bound(preview['epoch'], 0,
             result='Review the authorized fixed candidate', inputs=['drain.json'],
             outputs=[{'path': 'review.json'}], nextAction='Perform the bounded review', canContinue=True)
-        self.assertFalse(bound['isError'], bound)
         status = self.native_input_preview()
         return dict(epoch=status['epoch'], expectedRevision=status['revision'], scopeRef='fixed-review',
             model='fixture', intake='Inspect this fixed candidate.', continuation='Review one portion.',
@@ -1318,6 +1323,14 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.assertEqual(result['structuredContent']['reason'], 'EXTERNAL_STOPPED_NOT_APPLICABLE')
         self.assertEqual((self.root/'native-wire.jsonl').read_bytes(), wire)
 
+    def recovery_turn(self, turn_id, prompt):
+        meta = self.turn_metadata
+        meta['turn_id'] = turn_id
+        self.append_rollout(self.rollout_path(), rollout_record('turn_context', {
+            'turn_id': turn_id, 'model': meta['model'], 'cwd': str(self.work)}))
+        self.submit_native_text(prompt)
+        return self.native_input_preview()
+
     def check_stopped_reconciliation(self, mode):
         contract = self.execution_contract()
         if mode == 'expired':
@@ -1334,18 +1347,11 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         wire_before = (self.root/'native-wire.jsonl').read_bytes()
         # A genuinely new native input/turn is appended; the old source is not
         # resurrected and its plan/deadline are not rewritten for recovery.
-        meta = self.turn_metadata
-        meta['turn_id'] = 'current-recovery-turn'
-        transcript = self.rollout_path()
-        self.append_rollout(transcript, rollout_record('turn_context', {
-                'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}))
-        self.append_native_message(text='Reconcile the stopped review and continue the same authorized scope.')
-        self.submit_native_prompt(
-            'Reconcile the stopped review and continue the same authorized scope.', transcript, meta)
-        current = self.native_input_preview()
-        self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
+        current = self.recovery_turn('current-recovery-turn',
+            'Reconcile the stopped review and continue the same authorized scope.')
+        self.assert_bound(current['epoch'], current['revision'],
             result='Review the authorized fixed candidate', inputs=['drain.json'], outputs=[{'path': 'review.json'}],
-            nextAction='Reconcile the stopped preparation', canContinue=True)['isError'])
+            nextAction='Reconcile the stopped preparation', canContinue=True)
         current = self.native_input_preview()
         original_deadline = contract['deadlineMs']
         contract.update(epoch=current['epoch'], expectedRevision=current['revision'])
@@ -1412,9 +1418,9 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 (self.work/name).write_text('Immutable fixture input %d' % index, encoding='utf-8')
                 protected_inputs.append(name)
             current = self.native_input_preview()
-            self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
+            self.assert_bound(current['epoch'], current['revision'],
                 result='Review the authorized fixed candidate', inputs=protected_inputs,
-                outputs=[{'path': 'review.json'}], nextAction='Read-only intake at full capacity', canContinue=True)['isError'])
+                outputs=[{'path': 'review.json'}], nextAction='Read-only intake at full capacity', canContinue=True)
             current = self.native_input_preview()
             self.assertEqual(len(current['checkpoint']['inputs']), 99)
             self.assertEqual(len(current['checkpoint']['outputs']), 1)
@@ -1514,15 +1520,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             except (OSError, NotImplementedError) as error:
                 self.skipTest('Fixture link creation unavailable: '+str(error))
             effect_ref = link.name
-        meta = self.turn_metadata
-        meta['turn_id'] = 'target-recovery-turn'
-        transcript = self.rollout_path()
-        self.append_rollout(transcript, rollout_record('turn_context', {
-                'turn_id': meta['turn_id'], 'model': meta['model'], 'cwd': str(self.work)}))
-        prompt = 'Review the stopped partial effects and take back the remaining current task.'
-        self.append_native_message(text=prompt)
-        self.submit_native_prompt(prompt, transcript, meta)
-        current = self.native_input_preview()
+        current = self.recovery_turn('target-recovery-turn',
+            'Review the stopped partial effects and take back the remaining current task.')
         revised_inputs = {}
         if mode in ('input-change', 'source-intake-capacity-input-change'):
             (self.work/'drain.json').write_text('A different current source does not erase the original invariant.', encoding='utf-8')
@@ -1531,10 +1530,10 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 'reason': 'Explicit fixture source revision; original recovery still must reject this unsupported change.'}]}
         if mode == 'source-intake-capacity-output-change':
             revised_inputs['revisionReason'] = 'Explicit fixture output revision; recovery must still preserve the original output contract.'
-        self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
+        self.assert_bound(current['epoch'], current['revision'],
             result='Review the authorized fixed candidate', inputs=protected_inputs if capacity else ['drain.json', 'effects.json'],
             outputs=[{'path': 'changed-review.json' if mode=='source-intake-capacity-output-change' else 'review.json'}],
-            nextAction='Reconcile actual effects without replay', canContinue=True, **revised_inputs)['isError'])
+            nextAction='Reconcile actual effects without replay', canContinue=True, **revised_inputs)
         current = self.native_input_preview()
         args = dict(operationId=operation_id, epoch=current['epoch'], expectedRevision=current['revision'],
             deadlineMs=int(time.time()*1000)+(60000 if capacity else 20000), writerDisposition='target-retained' if mode in ('target-retained', 'source-intake-grant-target') else 'source-current', effectSourceRef=effect_ref, **basis)
@@ -1832,7 +1831,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
             'response_id': 'synthetic-response-' + str(total), 'usage': counts,
             'turn_token_usage': dict(counts), 'thread_token_usage': dict(counts)})
 
-    def goal_record_fixture(self, kind):
+    def goal_record_fixture(self, kind, *, current_compaction=False):
         old = self.rows[2]['payload']['turn_id']
         session = self.turn_metadata['thread_id']
         if kind == 'token':
@@ -1849,13 +1848,16 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
                 'permissions': {'description': 'Synthetic snapshot is not an authorization.'},
             }})
         if kind == 'compaction':
+            turn, start = old, self.rows[1]
+            if current_compaction:
+                turn, start = self.turn_metadata['turn_id'], self.rows[-3]
             return rollout_record('compacted', {
                 'message': 'Synthetic summary is not a new instruction.',
                 'replacement_history': [{'type': 'message', 'role': 'assistant', 'content': []}],
                 'replacement_history_metadata': [{'client_authored': False}],
                 'retained_context': {'user_messages': [], 'incomplete': True},
-                'resume_metadata': {'multi_agent_version': 'v2', 'last_started_turn_id': old,
-                    'turn_attribution': dict(self.rows[1]['payload']['turn_attribution']),
+                'resume_metadata': {'multi_agent_version': 'v2', 'last_started_turn_id': turn,
+                    'turn_attribution': dict(start['payload']['turn_attribution']),
                     'previous_turn_settings': {'model': 'observed-model', 'realtime_active': False}},
             })
         items = {
@@ -1955,13 +1957,10 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         meta = self.turn_metadata
         turn = meta['turn_id']
         self.rows[-2]['payload']['root_turn_id'] = self.rows[-3]['payload']['root_turn_id']
-        record = self.goal_record_fixture(kind)
+        record = self.goal_record_fixture(kind, current_compaction=True)
         payload = record['payload']
         if 'turn_id' in payload:
             payload['turn_id'] = turn
-        if kind == 'compaction':
-            payload['resume_metadata'].update(last_started_turn_id=turn,
-                turn_attribution=dict(self.rows[-3]['payload']['turn_attribution']))
         if mutation:
             mutation(payload)
         self.rows.append(record)
@@ -2146,7 +2145,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 case = self._resume_control_fresh(); case.native_context()
                 initial = case.native_input_preview()
                 contract = output_contract('Keep original', 'Review actual reply', output='out.txt')
-                self.assertFalse(case.manage(action='bind', epoch=initial['epoch'], expectedRevision=0, **contract)['isError'])
+                case.assert_bound(initial['epoch'], 0, **contract)
                 meta = case.params['_meta']['x-codex-turn-metadata']; old = meta['turn_id']; new = 'human-control'
                 context = lambda turn: rollout_record('turn_context', {'turn_id': turn,
                     'root_turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)})
@@ -2201,7 +2200,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 for index in range(rounds):
                     append(case, f'answer-{index}', route != 'missing-provenance')
                     pending = case.native_input_preview(); evidence = pending['nativeInputEvidence']; before = case.files()
-                    self.assertTrue(case.manage(action='bind', epoch=pending['epoch'], expectedRevision=pending['revision'], **contract)['isError'])
+                    self.assertTrue(case.bind_checkpoint(pending['epoch'], pending['revision'], **contract)['isError'])
                     result = case.reconcile_input(pending['epoch'], pending['revision'], evidence['cursor'])
                     if route in ('missing-provenance', 'unproved-intermediate'):
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict'); self.assertEqual(case.files(), before); continue
@@ -2212,7 +2211,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     case.append_context_usage(4500)
                     context = case.inspect({**case.params, 'arguments': {'cwd': str(case.work), 'includeContext': True}})['value']['context']
                     self.assertEqual(context['state'], 'observed', context)
-                    self.assertFalse(case.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'], revisionReason='Reviewed real source', **contract)['isError'])
+                    case.assert_bound(current['epoch'], current['revision'], revisionReason='Reviewed real source', **contract)
                     self.assertEqual(case.native_input_preview()['mode'], 'paused')
                 if route == 'native':
                     case.automatic_capacity_retry('after-human')
@@ -2601,9 +2600,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         contract = {'result': 'Deliver the verified report', 'inputs': ['source.txt'],
                     'outputs': [{'path': 'report.txt'}], 'nextAction': 'Create and verify report.txt',
                     'canContinue': True}
-        bound = self.manage(action='bind', epoch=status['epoch'], expectedRevision=status['revision'],
-                            **contract)
-        self.assertFalse(bound['isError'], bound)
+        bound = self.assert_bound(status['epoch'], status['revision'], **contract)
         self.assertEqual(bound['value']['observation']['mode'], 'active')
         self.assertEqual(bound['value']['observation']['inspection']['status'], 'incomplete')
         self.assertFalse(output.exists())
@@ -2613,9 +2610,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                              reason='The user explicitly paused this task.')
         self.assertEqual(paused['value']['observation']['mode'], 'paused')
         current = self.stored_status()
-        inherited = self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
-                                **contract)
-        self.assertFalse(inherited['isError'], inherited)
+        inherited = self.assert_bound(current['epoch'], current['revision'], **contract)
         self.assertEqual(inherited['value']['observation']['mode'], 'paused')
         snapshot = self.stored_status()
         self.assertEqual(snapshot['mode'], 'paused')
@@ -2624,10 +2619,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assert_mcp_error(blocked, 'paused-task-cannot-retire')
 
         resume = self.receive_current_input('Resume this task and complete the report now.')
-        resumed = self.manage(action='bind', epoch=resume['epoch'], expectedRevision=resume['revision'],
-                              resumeReason='The latest user instruction explicitly resumes the paused work.',
-                              **contract)
-        self.assertFalse(resumed['isError'], resumed)
+        resumed = self.assert_bound(resume['epoch'], resume['revision'],
+            resumeReason='The latest user instruction explicitly resumes the paused work.',
+            **contract)
         self.assertEqual(resumed['value']['observation']['mode'], 'active')
         output.write_text('verified result', encoding='utf-8')
         current = self.stored_status()
@@ -2645,15 +2639,14 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     'inputs': ['source.txt'], 'outputs': [{'path': 'report.txt'}],
                     'unresolved': ['External acceptance is still unavailable.'],
                     'nextAction': 'Wait for the necessary external fact', 'canContinue': False}
-        bound = self.manage(action='bind', epoch=status['epoch'], expectedRevision=status['revision'],
-                            **contract)
+        bound = self.bind_checkpoint(status['epoch'], status['revision'], **contract)
         self.assertEqual(bound['value']['observation']['inspection']['status'], 'incomplete')
         self.assertNotIn('reviewAffectedWork', bound['value']['observation'])
         contract['nextAction'] = 'Use the verified local result while waiting for external acceptance'
         contract['unresolved'].append('Local result verified; update its active status record.')
         for advance in (True, False):
             saved = self.stored_status()
-            result = self.manage(action='bind', epoch=saved['epoch'], expectedRevision=saved['revision'], **contract)
+            result = self.bind_checkpoint(saved['epoch'], saved['revision'], **contract)
             self.assertEqual('reviewAffectedWork' in result['value']['observation'], advance)
         current = self.stored_status()
         self.assertEqual(self.manage(action='retire', epoch=current['epoch'],
@@ -2780,8 +2773,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.native_context()
         status = self.stored_status(self.turn_metadata['session_id'])
         contract = output_contract('Deliver required report', 'Write report', can_continue=True)
-        self.assertFalse(self.manage(action='bind', epoch=status['epoch'],
-            expectedRevision=0, **contract)['isError'])
+        self.assert_bound(status['epoch'], 0, **contract)
         state = self.checkpoint_path()
         damaged = json.loads(state.read_bytes())
         damaged['outputs'] = []
@@ -2898,9 +2890,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         contract = {'result': 'Deliver report version one', 'inputs': ['source.txt'],
                     'outputs': [{'path': 'report.txt'}], 'nextAction': 'Create report.txt',
                     'canContinue': True}
-        bound = self.manage(action='bind', epoch=first['epoch'], expectedRevision=first['revision'],
-                            **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(first['epoch'], first['revision'], **contract)
         current = self.stored_status()
         before = self.files()
         stale_revision = self.manage(action='pause', epoch=current['epoch'], expectedRevision=0,
@@ -2936,8 +2926,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(context['state'], 'observed', context)
         self.assertEqual(context['conditions']['turnId'], 'message-turn')
         self.assertEqual(context['lastResponseTokens'], 4500)
-        response = self.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
-        self.assertFalse(response['isError'], response)
+        self.assert_bound(status['epoch'], 1, **contract)
         current = self.stored_status(session)
         self.assertEqual(current['revision'], 2)
         self.assertEqual(current['checkpoint']['result'], contract['result'])
@@ -2958,8 +2947,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     context = case.inspect()['value']['context']
                     self.assertEqual(context['state'], 'observed', context)
                     self.assertEqual(context['conditions']['turnId'], 'edge-' + str(len(edges) - 1))
-                    result = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
-                    self.assertFalse(result['isError'], result)
+                    case.assert_bound(status['epoch'], 1, **contract)
                     self.assertEqual(receipt.read_bytes(), original)
                     self.assertEqual(case.stored_status(session)['revision'], 2)
 
@@ -2998,7 +2986,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     _, status, contract = case.app_message_contract()
                     case.append_app_message_edge('message-turn', alter=alter)
                     before = case.files()
-                    rejected = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
+                    rejected = case.bind_checkpoint(status['epoch'], 1, **contract)
                     self.assert_mcp_error(rejected, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before)
 
@@ -3008,7 +2996,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.append_app_message_edge('retry-turn', capacity=True,
             alter=lambda rows: rows[0]['payload'].update(error=None))
         before = self.files()
-        rejected = self.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
+        rejected = self.bind_checkpoint(status['epoch'], 1, **contract)
         self.assert_mcp_error(rejected, 'native-call-turn-conflict')
         self.assertEqual(self.files(), before)
 
@@ -3019,8 +3007,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertFalse(paused['isError'], paused)
         receipt = self.receipt_path(); original = receipt.read_bytes()
         self.append_app_message_edge('message-turn')
-        bound = self.manage(action='bind', epoch=status['epoch'], expectedRevision=2, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(status['epoch'], 2, **contract)
         current = self.stored_status(session)
         self.assertEqual(current['mode'], 'paused')
         self.assertEqual(current['checkpoint']['reason'], 'Actual user pause retained by the fixture.')
@@ -3028,7 +3015,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.helper({'hook_event_name': 'Interrupt'}, session=session, hook='Interrupt')
         interrupted = self.stored_status(session)
         before = self.files()
-        rejected = self.manage(action='bind', epoch=interrupted['epoch'], expectedRevision=3, **contract)
+        rejected = self.bind_checkpoint(interrupted['epoch'], 3, **contract)
         self.assertTrue(rejected['isError'], rejected)
         self.assertEqual(self.files(), before)
 
@@ -3061,7 +3048,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                         pending = case.inspect()['value']['checkpoint']['snapshot']['nativeInputEvidence']
                         self.assertEqual(len(pending['pendingInputs']), 1)
                     before = case.files()
-                    rejected = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
+                    rejected = case.bind_checkpoint(status['epoch'], 1, **contract)
                     self.assert_mcp_error(rejected, 'native-call-turn-conflict')
                     if name not in ('current-context', 'human-input', 'interruption'):
                         self.assertEqual(rejected['value']['nativeInputDiagnostic']['readerReason'],
@@ -3076,7 +3063,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     for index in range(count):
                         case.append_app_message_edge('message-' + str(index))
                     before = case.files()
-                    response = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
+                    response = case.bind_checkpoint(status['epoch'], 1, **contract)
                     self.assertEqual(response['isError'], count == 65, response)
                     if count == 65:
                         self.assertEqual(response['value']['nativeInputDiagnostic']['readerReason'],
@@ -3100,7 +3087,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                             ack(ordinary['payload']); rows.append(ordinary)
                     case.append_app_message_edge('message-turn', alter=alter)
                     before = case.files()
-                    result = case.manage(action='bind', epoch=status['epoch'], expectedRevision=1, **contract)
+                    result = case.bind_checkpoint(status['epoch'], 1, **contract)
                     self.assertEqual(result['isError'], ack_only, result)
                     if ack_only:
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
@@ -3200,14 +3187,11 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         receipt = self.receipt_path()
         original = receipt.read_bytes()
         contract = output_contract('Keep original scope', 'Verify the result', can_continue=True)
-        self.assertFalse(self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-            **contract)['isError'])
+        self.assert_bound(preview['epoch'], 0, **contract)
         # Rebinding consumes the retained cursor, whose anchor is after task_started.
-        self.assertFalse(self.manage(action='bind', epoch=preview['epoch'], expectedRevision=1,
-            **contract)['isError'])
+        self.assert_bound(preview['epoch'], 1, **contract)
         self.automatic_capacity_retry()
-        result = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=2, **contract)
-        self.assertFalse(result['isError'], result)
+        self.assert_bound(preview['epoch'], 2, **contract)
         self.assertEqual(receipt.read_bytes(), original)
 
     def test_v2_root_format_rejects_child_and_missing_identity_without_writes(self):
@@ -3239,7 +3223,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     self.write_rollout(transcript, rows)
                     status = f.helper({'op': 'status'}, session=meta['session_id'])
                     before = f.files()
-                    result = f.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
+                    result = f.bind_checkpoint(status['epoch'], 0,
                         result='Preserve root ownership', inputs=[], outputs=[{'path': 'report.txt'}],
                         nextAction='Keep unproven identity unresolved', canContinue=False)
                     self.assertTrue(result['isError'], result)
@@ -3263,8 +3247,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.native_context(v2=True)
         preview = self.native_input_preview()
         contract = output_contract('Keep original scope', 'Verify the result')
-        self.assertFalse(self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0,
-            **contract)['isError'])
+        self.assert_bound(preview['epoch'], 0, **contract)
         receipt = self.receipt_path(); original = receipt.read_bytes()
         for _ in range(9):
             self.append_long_tail_and_repeated_context()
@@ -3276,7 +3259,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         start = json.loads(rows[-2]); start['payload']['turn_attribution']['initiating_agent_path'] = '/root/child'
         rows[-2] = json.dumps(start).encode()+b'\n'; transcript.write_bytes(b''.join(rows))
         before = self.files()
-        result = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=1, **contract)
+        result = self.bind_checkpoint(preview['epoch'], 1, **contract)
         self.assert_mcp_error(result, 'native-call-turn-conflict')
         self.assertEqual(self.files(), before)
         self.assertEqual(receipt.read_bytes(), original)
@@ -3288,8 +3271,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         contract = output_contract(
             'Retain the bounded contract', 'Create and verify report.txt',
             can_continue=True)
-        self.assertFalse(self.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
-                                     **contract)['isError'])
+        self.assert_bound(status['epoch'], 0, **contract)
         receipt = self.receipt_path()
         original_input = receipt.read_bytes()
         self.automatic_capacity_retry()
@@ -3297,9 +3279,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         before = self.files()
         self.assertFalse(self.inspect()['isError'])
         self.assertEqual(self.files(), before)
-        response = self.manage(action='bind', epoch=status['epoch'], expectedRevision=1,
-                               **contract)
-        self.assertFalse(response['isError'], response)
+        self.assert_bound(status['epoch'], 1, **contract)
         current = self.stored_status(session)
         self.assertEqual((current['epoch'], current['revision'], current['mode']),
                          (status['epoch'], 2, 'active'))
@@ -3326,8 +3306,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 meta = f.params['_meta']['x-codex-turn-metadata']
                 status = f.helper({'op': 'status'}, session=meta['session_id'])
                 contract = output_contract('Retain original authorized task', 'Verify report', can_continue=True)
-                self.assertFalse(f.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
-                                          **contract)['isError'])
+                f.assert_bound(status['epoch'], 0, **contract)
                 if variant == 'paused':
                     f.assert_pause_applied(status['epoch'], 1, reason='User pause')
                 receipt = next(f.state.glob('*.input.json')); original_input = receipt.read_bytes()
@@ -3357,8 +3336,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                                                    'realtime_active': False}}}))
                 self.write_rollout(transcript, rows)
                 before = f.files()
-                result = f.manage(action='bind', epoch=status['epoch'],
-                                  expectedRevision=2 if variant == 'paused' else 1, **contract)
+                result = f.bind_checkpoint(status['epoch'], 2 if variant == 'paused' else 1, **contract)
                 if variant in ('automatic', 'manual', 'resume', 'paused'):
                     self.assertFalse(result['isError'], result)
                     current = f.helper({'op': 'status'}, session=meta['session_id'])
@@ -3418,7 +3396,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 change(rows, meta)
                 self.write_rollout(transcript, rows)
                 before = f.files()
-                response = f.manage(action='bind', epoch=status['epoch'], expectedRevision=0,
+                response = f.bind_checkpoint(status['epoch'], 0,
                     result='Retain original task', inputs=[], outputs=[{'path': 'report.txt'}],
                     nextAction='Create report.txt', canContinue=True)
                 self.assertEqual(response['value']['reason'], 'native-call-turn-conflict', response)
@@ -3447,8 +3425,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 'type': 'turn_context', 'payload': {'turn_id': 'retry-two',
                     'cwd': str(self.work), 'model': 'observed-model'}})+'\n')
         self.append_context_usage(3000)
-        response = self.manage(action='bind', epoch=status['epoch'], expectedRevision=2, **contract)
-        self.assertFalse(response['isError'], response)
+        self.assert_bound(status['epoch'], 2, **contract)
         current = self.stored_status(session)
         self.assertEqual((current['mode'], current['revision']), ('paused', 3))
         self.assertEqual(current['checkpoint']['reason'], 'User pause remains effective')
@@ -3640,11 +3617,10 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assertEqual(saved['nativeInputs'][:-1], original['nativeInputs'])
         self.assertEqual(saved['nativeInputBasis'], original['nativeInputBasis'])
         self.assertEqual(saved['nativeInputs'][-1]['nativeEvidence']['itemId'], 'steering-item')
-        self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=2,
-            revisionReason='Reviewed the actual same-text steering', **contract)['isError'])
+        self.assert_bound(current['epoch'], 2,
+            revisionReason='Reviewed the actual same-text steering', **contract)
         self.automatic_capacity_retry('capacity-after-same-turn-reconcile')
-        self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=3,
-            **contract)['isError'])
+        self.assert_bound(current['epoch'], 3, **contract)
         self.assertEqual(self.stored_status(session)['mode'], 'paused')
 
     def test_native_input_origin_host_context_and_mixed_retry_reuse_captured_prefix(self):
@@ -3750,7 +3726,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 before = f.files()
                 preview = f.native_input_preview()
                 self.assertEqual(f.files(), before)
-                result = f.manage(action='bind', epoch=preview['epoch'], expectedRevision=2, **contract)
+                result = f.bind_checkpoint(preview['epoch'], 2, **contract)
                 if kind in ('late', 'same-context'):
                     self.assertEqual(preview['nativeInputEvidence']['state'], 'observed', preview)
                     self.assertFalse(result['isError'], result)
@@ -3967,12 +3943,11 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assert_mcp_error(rejected, 'native-input-evidence-changed')
                     self.assertEqual(self.files(), before)
                     self.automatic_capacity_retry('retry-after-compaction')
-                    rebound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=2, **contract)
-                    self.assertFalse(rebound['isError'], rebound)
+                    self.assert_bound(preview['epoch'], 2, **contract)
                     self.assertEqual(self.stored_status(meta['thread_id'])['mode'], 'paused')
                 else:
                     self.assert_unknown(evidence, 'native-input-origin-unavailable')
-                    rejected = self.manage(action='bind', epoch=original['epoch'], expectedRevision=0, **contract)
+                    rejected = self.bind_checkpoint(original['epoch'], 0, **contract)
                     self.assertTrue(rejected['isError'])
                     self.assertEqual(self.files(), before)
 
@@ -4930,12 +4905,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'], preview)
         self.assertEqual(self.files(), before)
         contract = output_contract('Retain the actual recovered contract', 'Create report', can_continue=True)
-        bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(preview['epoch'], 0, **contract)
         self.automatic_capacity_retry('capacity-after-resume')
         self.append_context_usage(4500)
-        bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=1, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(preview['epoch'], 1, **contract)
         assert_continuation('capacity-after-resume')
         self.append_native_message(text='Actual same-turn post-resume steering', id='resume-steer')
         pending = self.native_input_preview()
@@ -4950,9 +4923,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual(compact['capturedInput']['coverage'], 'captured-native-input-records')
         self.automatic_capacity_retry('capacity-after-resumed-reconcile')
         self.append_context_usage(4600)
-        bound = self.manage(action='bind', epoch=reconciled['value']['observation']['epoch'],
-                            expectedRevision=2, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(reconciled['value']['observation']['epoch'], 2, **contract)
         assert_continuation('capacity-after-resumed-reconcile')
         self.append_unproved_composer('unproved-composer-after-recovery')
         self.append_native_message(text='Native input cannot prove this execution transition', id='unproved-steer')
@@ -5287,11 +5258,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         before = self.files()
         changed = self.input_evidence()
         self.assert_unknown(changed, 'native-input-evidence-changed')
-        self.assertTrue(self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **contract)['isError'])
+        self.assertTrue(self.bind_checkpoint(current['epoch'], 2, **contract)['isError'])
         self.assertEqual(self.files(), before)
         transcript.write_bytes(source)
-        rebound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **contract)
-        self.assertFalse(rebound['isError'], rebound)
+        self.assert_bound(current['epoch'], 2, **contract)
         saved = self.stored_status(session)
         self.assertEqual((saved['revision'], saved['mode'], saved['checkpoint']['outputs']), (3, 'paused', contract['outputs']))
         self.assertEqual(saved['checkpoint']['unresolved'], contract['unresolved'])
@@ -5425,7 +5395,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assert_reconciled(preview['epoch'], 2, preview['nativeInputEvidence']['cursor'])
         current = self.native_input_preview()
         self.assertEqual(current['mode'], 'paused')
-        self.assertFalse(self.manage(action='bind', epoch=current['epoch'], expectedRevision=2, **contract)['isError'])
+        self.assert_bound(current['epoch'], 2, **contract)
         self.assertEqual(self.stored_status(session)['mode'], 'paused')
 
     def test_manage_forwards_only_explicit_input_revision_evidence(self):
@@ -5435,21 +5405,19 @@ process.stdout.write(JSON.stringify({response,changed}));
         contract = {'result': 'Deliver report from the current source', 'inputs': ['source.txt'],
                     'outputs': [{'path': 'report.txt'}], 'nextAction': 'Update and verify report.txt',
                     'canContinue': True}
-        self.assertFalse(self.manage(action='bind', epoch=status['epoch'],
-                                     expectedRevision=status['revision'], **contract)['isError'])
+        self.assert_bound(status['epoch'], status['revision'], **contract)
         source.write_text('version two', encoding='utf-8')
         current = self.receive_current_input('Use the inspected version two source and update the report.')
         observed = current['inspection']['inputs'][0]['current']
         before = self.files()
-        missing = self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
-                              revisionReason='The current source changed the affected result.', **contract)
+        missing = self.bind_checkpoint(current['epoch'], current['revision'],
+            revisionReason='The current source changed the affected result.', **contract)
         self.assertEqual(missing['value']['reason'], 'input-revision-required')
         self.assertEqual(self.files(), before)
-        accepted = self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
+        accepted = self.assert_bound(current['epoch'], current['revision'],
             revisionReason='The latest user instruction adopts the inspected source revision.',
             inputRevisions=[{'path': 'source.txt', 'observed': observed,
                              'reason': 'The report must follow the inspected source revision.'}], **contract)
-        self.assertFalse(accepted['isError'], accepted)
         self.assertIn('protected input revision', accepted['value']['observation']['reviewAffectedWork'])
         saved = self.stored_status()['checkpoint']['inputRevisions'][0]
         self.assertEqual(saved['disposition'], 'refresh')
@@ -5477,7 +5445,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertEqual(rejected['value']['unknownFieldRanges'], [] if key == 'result' else [[5, 5]])
                 self.assertEqual(rejected['value']['effect'], 'not-requested')
                 self.assertEqual(self.files(), before)
-        invalid_binding = self.manage(action='bind', epoch=status['epoch'], expectedRevision=status['revision'],
+        invalid_binding = self.bind_checkpoint(status['epoch'], status['revision'],
             result='Deliver report', inputs=[], outputs=[{'path': 'report.txt', 'op': 'write'}],
             nextAction='Create report.txt', canContinue=True)
         self.assertEqual(invalid_binding['value']['reason'], 'invalid-task-state-binding')
@@ -5638,8 +5606,8 @@ process.stdout.write(JSON.stringify({response,changed}));
                         outputs=[{'path':'report.txt'}], nextAction='Complete report', canContinue=True)
                     revision = 0
                     if action not in ('bind', 'retire-unbound'):
-                        bound = f.manage(action='bind', epoch=status['epoch'], expectedRevision=0, **contract)
-                        self.assertFalse(bound['isError'], bound); revision = 1
+                        f.assert_bound(status['epoch'], 0, **contract)
+                        revision = 1
                     if retry: f.automatic_capacity_retry()
                     args = dict(cwd=str(f.work), action='retire' if action == 'retire-unbound' else action,
                                 epoch=status['epoch'], expectedRevision=revision)
@@ -7902,11 +7870,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             with self.subTest(kind=kind):
                 self.setUp()
                 self.goal_auto_source()
-                record = self.goal_record_fixture(kind)
-                if kind == 'compaction':
-                    record['payload']['resume_metadata'].update(
-                        last_started_turn_id='synthetic-goal-turn',
-                        turn_attribution=dict(self.rows[-3]['payload']['turn_attribution']))
+                record = self.goal_record_fixture(kind, current_compaction=True)
                 self.goal_record_check([record], accepted=True,
                                        insertion=len(self.rows) if kind == 'compaction' else 5)
 
@@ -7939,11 +7903,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             with self.subTest(case=name):
                 self.setUp()
                 self.goal_auto_source()
-                record = self.goal_record_fixture(kind)
-                if kind == 'compaction':
-                    record['payload']['resume_metadata'].update(
-                        last_started_turn_id='synthetic-goal-turn',
-                        turn_attribution=dict(self.rows[-3]['payload']['turn_attribution']))
+                record = self.goal_record_fixture(kind, current_compaction=True)
                 mutate(record['payload'])
                 self.goal_record_check([record], accepted=False,
                                        insertion=len(self.rows) if kind == 'compaction' else 5)
@@ -7978,15 +7938,12 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_goal_record_current_turn_snapshots_reconcile_then_bind(self):
         self.goal_auto_source()
         new = self.turn_metadata['turn_id']
-        attribution = dict(self.rows[-3]['payload']['turn_attribution'])
         records = []
         for kind in ('token', 'compaction', 'world', 'settings', 'clock', 'web', 'collab'):
-            record = self.goal_record_fixture(kind)
+            record = self.goal_record_fixture(kind, current_compaction=True)
             payload = record['payload']
             if 'turn_id' in payload:
                 payload['turn_id'] = new
-            if kind == 'compaction':
-                payload['resume_metadata'].update(last_started_turn_id=new, turn_attribution=attribution)
             records.append(record)
         self.goal_record_check(records, accepted=True, insertion=len(self.rows))
         preview = self.goal_preview()
@@ -8037,11 +7994,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 with self.subTest(kind=kind, field=field):
                     self.setUp()
                     self.goal_auto_source()
-                    record = self.goal_record_fixture(kind)
-                    if kind == 'compaction':
-                        record['payload']['resume_metadata'].update(
-                            last_started_turn_id='synthetic-goal-turn',
-                            turn_attribution=dict(self.rows[-3]['payload']['turn_attribution']))
+                    record = self.goal_record_fixture(kind, current_compaction=True)
                     record['payload'][field] = 'foreign'
                     self.goal_record_check([record], accepted=False, insertion=len(self.rows))
 

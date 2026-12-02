@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
-from functools import wraps
+from functools import partial, wraps
 import importlib.util
 import json
 import hashlib
@@ -46,6 +46,24 @@ PACKAGE_VERSION = read_json(PACKAGE / '.codex-plugin/plugin.json', 'utf-8')["ver
 spec = importlib.util.spec_from_file_location("observe_codex_entry", SCRIPT)
 entry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(entry)
+
+
+def windows_job_unit(test):
+    """Exercise the mocked Windows Job branch on every CI host."""
+    return patch.object(entry, "_controller_kind", new=lambda: "windows-job-object")(test)
+
+
+@contextmanager
+def windows_stage_process(job, spawn):
+    with patch.object(entry, "WindowsJob", return_value=job), \
+            patch.object(entry.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+            patch.object(entry.subprocess, "Popen", side_effect=spawn):
+        yield
+
+
+def scoped_report_stage(prepared, *_, report='{"candidate":"abc"}', receipt=None):
+    (Path(prepared["workspace"]) / "report.json").write_text(report, encoding="utf-8")
+    return receipt if receipt is not None else {"valid": True, "threadId": "native-thread"}
 
 
 @contextmanager
@@ -139,33 +157,6 @@ def _run_copied_runtime(command, *, runtime, owned_root, cwd, executable=None, e
 
 
 class EntryTests(unittest.TestCase):
-    def setUp(self):
-        # These pre-existing mocked Job tests exercise the Windows branch on all
-        # CI hosts. They provide no POSIX execution or containment evidence.
-        windows_units = {
-            'test_config_observation_survives_a_failed_business_inspection',
-            'test_process_controls_reject_invalid_parameters_before_any_probe_or_root',
-            'test_process_controls_source_and_parameter_drift_refuse_before_run_receipt',
-            'test_process_controls_initial_resume_actual_dispatch_and_receipts_match_manifest',
-            'test_process_controls_resume_drift_rejects_before_resources',
-            'test_process_controls_ephemeral_dispatch_uses_manifest_argv',
-            'test_process_controls_drift_in_final_dispatch_window_releases_job_without_popen',
-            'test_sandbox_mode_rejects_invalid_or_inapplicable_controls_before_resources',
-            'test_sandbox_mode_drift_is_rejected_by_command_and_binding_before_stage_resources',
-            'test_installed_stage_retains_before_and_after_even_for_last_or_failed_turn',
-            'test_stage_resource_creation_failure_keeps_native_execution_phase',
-            'test_failure_after_agent_popen_keeps_native_execution_phase',
-            'test_native_stage_checks_the_opened_prompt_before_starting_a_process',
-            'test_persistent_stage_stops_on_running_usage_without_terminal',
-            'test_persistent_stage_allows_natural_job_drain_before_termination',
-            'test_persistent_stage_forces_timeout_without_a_second_recovery_window',
-            'test_windows_copied_runtime_reaps_unassigned_child_if_job_termination_fails',
-        }
-        if self._testMethodName in windows_units:
-            selection = patch.object(entry, '_controller_kind', return_value='windows-job-object')
-            selection.start()
-            self.addCleanup(selection.stop)
-
     def usage_event(self, **changes):
         counters = {"totalTokens": 360404, "inputTokens": 355272,
                     "cachedInputTokens": 316800, "outputTokens": 5132}
@@ -251,6 +242,7 @@ class EntryTests(unittest.TestCase):
             self.assertFalse((root / "work").exists())
 
     @with_observation_root
+    @windows_job_unit
     def test_config_observation_survives_a_failed_business_inspection(self, root):
         manifest = self.prepared(root)
         shared = root / "shared"
@@ -629,6 +621,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(config['approval_policy'], '"never"')
         self.test_sandbox_mode_preserves_legacy_default_and_binds_initial_and_resume()
 
+    @windows_job_unit
     def test_process_controls_reject_invalid_parameters_before_any_probe_or_root(self):
         invalid = [dict(project_doc_max_bytes=value) for value in (-1, True, 1.5, '42', 2**63)]
         invalid += [dict(exclude_skill=value) for value in ('SKILL.md', False, [None], [''], ['relative/SKILL.md'])]
@@ -687,6 +680,7 @@ class EntryTests(unittest.TestCase):
                     self.assertEqual(config['skills.config'], self.expected_skill_exclusions(one))
                     self.assertNotIn('project_doc_max_bytes', config)
 
+    @windows_job_unit
     def test_process_controls_source_and_parameter_drift_refuse_before_run_receipt(self):
         for mutation in ('content', 'mtime', 'replacement', 'missing', 'parameter', 'rehashed-parameter', 'command'):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
@@ -729,6 +723,7 @@ class EntryTests(unittest.TestCase):
         self.assertFalse((root/'work').exists())
 
     @with_observation_root
+    @windows_job_unit
     def test_process_controls_initial_resume_actual_dispatch_and_receipts_match_manifest(self, root):
         one, two, other = self.control_skills(root)
         manifest = self.prepared_persistent(root, controls={'exclude_skill': [str(one), str(two)], 'project_doc_max_bytes': 17})
@@ -744,9 +739,7 @@ class EntryTests(unittest.TestCase):
             kwargs['stdout'].write((json_lines(events)+'\n').encode())
             (root / f'evidence/last-message-{stage}.txt').write_text('done')
             return process
-        with patch.object(entry.subprocess, 'Popen', side_effect=spawn), \
-                patch.object(entry.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
-                patch.object(entry, 'WindowsJob', return_value=job):
+        with windows_stage_process(job, spawn):
             receipts = [entry._run_persistent_stage(manifest, i, 'native-thread' if i else None, {}, time.monotonic()+10) for i in (0,1)]
         initial = manifest['initialCommand']
         resumed = list(manifest['stageCommandTemplates'][1]); resumed[-2] = 'native-thread'
@@ -762,6 +755,7 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(job.close.call_count, 2)
         self.assertEqual(other.read_text().splitlines()[1], 'name: unselected')
 
+    @windows_job_unit
     def test_process_controls_resume_drift_rejects_before_resources(self):
         for mutation in ('skill', 'controls', 'template', 'removed'):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
@@ -813,6 +807,7 @@ class EntryTests(unittest.TestCase):
                 entry.load_manifest(manifest['evidence'])
 
     @with_observation_root
+    @windows_job_unit
     def test_process_controls_ephemeral_dispatch_uses_manifest_argv(self, root):
         one, _, _ = self.control_skills(root)
         manifest = self.prepared(root, controls={'exclude_skill':[str(one)], 'project_doc_max_bytes': 7})
@@ -856,6 +851,7 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(manifest['controls']['projectDocMaxBytes'], 11)
 
     @with_observation_root
+    @windows_job_unit
     def test_process_controls_drift_in_final_dispatch_window_releases_job_without_popen(self, root):
         one, _, _ = self.control_skills(root)
         manifest = self.prepared_persistent(root, controls={'exclude_skill':[str(one)]})
@@ -916,6 +912,7 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(command[-2:], ["observed-thread", "-"])
         self.assertEqual(entry._execution_settings(wider), {**legacy_execution, "sandboxMode": "danger-full-access"})
 
+    @windows_job_unit
     def test_sandbox_mode_rejects_invalid_or_inapplicable_controls_before_resources(self):
         rejected = [("danger-full-access", "exec", "checkpoint-wrapper"),
                     ("danger-full-access", "app-server", "checkpoint-wrapper"),
@@ -948,6 +945,7 @@ class EntryTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         entry.load_manifest(evidence)
 
+    @windows_job_unit
     def test_sandbox_mode_drift_is_rejected_by_command_and_binding_before_stage_resources(self):
         for guard in ("command", "binding"):
             with self.subTest(guard=guard):
@@ -1029,6 +1027,7 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(entry._package_hashes(package), before)
                 self.assertEqual(list((root / "home").iterdir()), [])
 
+    @windows_job_unit
     def test_installed_stage_retains_before_and_after_even_for_last_or_failed_turn(self):
         for changed, exit_code in ((False, 0), (True, 0), (True, 1)):
             with self.subTest(changed=changed, exit=exit_code), temporary_observation_root() as root:
@@ -1127,9 +1126,9 @@ class EntryTests(unittest.TestCase):
 
         def execute(prepared, *_):
             workspace = Path(prepared["workspace"])
-            (workspace / "report.json").write_text('{"candidate":"abc"}', encoding="utf-8")
+            receipt = scoped_report_stage(prepared)
             (workspace / "inspection.json").write_bytes(business)
-            return {"valid": True, "threadId": "native-thread"}
+            return receipt
 
         with patch.object(entry, "_run_persistent_stage", side_effect=execute):
             result = run_prepared_observation(manifest)
@@ -1164,18 +1163,13 @@ class EntryTests(unittest.TestCase):
         observer = entry.coordination_observer()
         original_inspect = observer.inspect_stage
 
-        def execute(prepared, *_):
-            (Path(prepared["workspace"]) / "report.json").write_text(
-                '{"candidate":"observed"}', encoding="utf-8")
-            return {"valid": True, "threadId": "native-thread"}
-
         def change_after_inspection(*args, **kwargs):
             result = original_inspect(*args, **kwargs)
             (Path(manifest["workspace"]) / "report.json").write_text(
                 '{"candidate":"changed-after-observation"}', encoding="utf-8")
             return result
 
-        with patch.object(entry, "_run_persistent_stage", side_effect=execute), \
+        with patch.object(entry, "_run_persistent_stage", side_effect=partial(scoped_report_stage, report='{"candidate":"observed"}')), \
                 patch.object(observer, "inspect_stage", side_effect=change_after_inspection):
             result = run_prepared_observation(manifest)
         self.assertFalse(result["caseComplete"])
@@ -1213,12 +1207,7 @@ class EntryTests(unittest.TestCase):
     def retained_scoped_fixture(self, root):
         manifest = self.prepared_persistent(root, self.scoped_case(root))
 
-        def execute(prepared, *_):
-            (Path(prepared["workspace"]) / "report.json").write_text(
-                '{"candidate":"abc"}', encoding="utf-8")
-            return {"valid": True, "threadId": "native-thread"}
-
-        with patch.object(entry, "_run_persistent_stage", side_effect=execute):
+        with patch.object(entry, "_run_persistent_stage", side_effect=scoped_report_stage):
             result = run_prepared_observation(manifest)
         self.assertTrue(result["caseComplete"])
         return manifest, result
@@ -1294,12 +1283,7 @@ class EntryTests(unittest.TestCase):
                 goal = {"state": "observed", "threadId": "native-thread", "stage": 1,
                         "goalPresent": False, "goalModeActive": False, "goalStatus": None}
 
-                def execute(prepared, *_):
-                    (Path(prepared["workspace"]) / "report.json").write_text(
-                        '{"candidate":"abc"}', encoding="utf-8")
-                    return native
-
-                with patch.object(entry, "_run_persistent_stage", side_effect=execute), \
+                with patch.object(entry, "_run_persistent_stage", side_effect=partial(scoped_report_stage, receipt=native)), \
                         patch.object(entry, "_native_goal_readback", return_value=goal):
                     result = entry.run_persistent(argparse.Namespace(
                         evidence=manifest["evidence"], observe_native_goal=True))
@@ -1419,18 +1403,13 @@ class EntryTests(unittest.TestCase):
     def test_retained_inspection_keeps_partial_file_retention_unknown(self, root):
         manifest = self.prepared_persistent(root, self.scoped_case(root))
 
-        def execute(prepared, *_):
-            (Path(prepared["workspace"]) / "report.json").write_text(
-                '{"candidate":"abc"}', encoding="utf-8")
-            return {"valid": True, "threadId": "native-thread"}
-
         regular = entry.read_regular
         def fail_retention(path):
             if Path(path) == Path(manifest["workspace"]) / "report.json":
                 raise OSError("fixture copy failure")
             return regular(path)
 
-        with patch.object(entry, "_run_persistent_stage", side_effect=execute), \
+        with patch.object(entry, "_run_persistent_stage", side_effect=scoped_report_stage), \
                 patch.object(entry, "read_regular", side_effect=fail_retention):
             result = run_prepared_observation(manifest)
         self.assertFalse(result["caseComplete"])
@@ -1447,11 +1426,8 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(manifest["casePurpose"], "Create one structurally checked local report.")
         self.assertEqual(len(manifest["prompts"]), 1)
         self.assertIn("scopedTaskObserver", manifest["sourceHashes"])
-        def execute(manifest, *_):
-            (Path(manifest["workspace"]) / "report.json").write_text(
-                json.dumps({"candidate": "abc"}), encoding="utf-8")
-            return {"valid": True, "threadId": "native-thread"}
-        with patch.object(entry, "_run_persistent_stage", side_effect=execute) as run_stage:
+        stage = partial(scoped_report_stage, report=json.dumps({"candidate": "abc"}))
+        with patch.object(entry, "_run_persistent_stage", side_effect=stage):
             result = run_prepared_observation(manifest)
         self.assertTrue(result["caseComplete"])
         before = {path: path.read_bytes() for path in Path(manifest["evidence"]).rglob("*") if path.is_file()}
@@ -1638,8 +1614,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(env["PATH"].split(os.pathsep)[:2], [str(Path(manifest["hookShell"]).parent), str(Path(manifest["node"]).parent)])
             self.assertEqual(env["PATH"].split(os.pathsep, 2)[2], parent_path)
             self.assertEqual(os.environ.get("PATH", ""), parent_path)
-            (Path(manifest["workspace"]) / "report.json").write_text('{"candidate":"abc"}', encoding="utf-8")
-            return {"valid": True, "threadId": "native-thread"}
+            return scoped_report_stage(manifest)
         ordinary_read = entry.read_regular
         def no_auth_read(path, *args, **kwargs):
             self.assertNotEqual(Path(path).name, "auth.json")
@@ -1751,6 +1726,12 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(partial["completedStages"], 1)
             self.assertEqual(partial["executionFailure"]["phase"], "preflight")
 
+    def assert_stage_failure(self, manifest, stage, phase, reason):
+        saved = read_json(Path(manifest["evidence"]) / "result.json", "utf-8")
+        self.assertEqual(saved["executionFailure"], {"stage": stage, "phase": phase, "reason": reason})
+        self.assertFalse(saved["caseComplete"])
+        return saved
+
     @with_observation_root
     def test_installed_first_stage_internal_preflight_failure_keeps_agent_undispatched(self, root):
         with isolated_codex_home(root):
@@ -1765,10 +1746,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(inventory.call_count, 2)
             agent.assert_not_called()
             evidence = Path(manifest["evidence"])
-            partial = read_json(evidence / 'result.json', 'utf-8')
-            self.assertEqual(partial["executionFailure"], {
-                "stage": 1, "phase": "preflight", "reason": "execution-error"})
-            self.assertFalse(partial["caseComplete"])
+            partial = self.assert_stage_failure(manifest, 1, "preflight", "execution-error")
             self.assertEqual(partial["stages"], [])
             self.assertFalse((evidence / "native-receipt-1.json").exists())
             self.assertTrue(partial["sharedConfigObservation"]["unchanged"])
@@ -1845,17 +1823,15 @@ class EntryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "prepared stage prompt"):
                     run_prepared_observation(manifest)
             agent.assert_not_called()
-            partial = read_json(evidence / 'result.json', 'utf-8')
-            self.assertEqual(partial["executionFailure"], {
-                "stage": 2, "phase": "preflight", "reason": "execution-error"})
+            partial = self.assert_stage_failure(manifest, 2, "preflight", "execution-error")
             self.assertEqual(partial["completedStages"], 1)
             self.assertEqual(partial["threadId"], "observed-source")
             self.assertEqual(partial["stages"][0]["threadId"], "observed-source")
             self.assertEqual(read_json(evidence / 'history.json', 'utf-8'), {"plan": {}})
             self.assertTrue((evidence / "native-receipt-1.json").exists())
             self.assertFalse((evidence / "native-receipt-2.json").exists())
-            self.assertFalse(partial["caseComplete"])
 
+    @windows_job_unit
     def test_stage_resource_creation_failure_keeps_native_execution_phase(self):
         with self.persistent_observation() as manifest:
             with patch.object(entry, "WindowsJob", side_effect=KeyboardInterrupt()), \
@@ -1863,10 +1839,7 @@ class EntryTests(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     run_prepared_observation(manifest)
             agent.assert_not_called()
-            partial = read_json(Path(manifest['evidence']) / 'result.json', 'utf-8')
-            self.assertEqual(partial["executionFailure"], {
-                "stage": 1, "phase": "native-execution", "reason": "interrupted"})
-            self.assertFalse(partial["caseComplete"])
+            self.assert_stage_failure(manifest, 1, "native-execution", "interrupted")
 
     def test_internal_preflight_interrupt_keeps_interrupted_reason(self):
         with self.persistent_observation(native_hooks=True) as manifest:
@@ -1885,11 +1858,9 @@ class EntryTests(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     run_prepared_observation(manifest)
             agent.assert_not_called()
-            partial = read_json(Path(manifest['evidence']) / 'result.json', 'utf-8')
-            self.assertEqual(partial["executionFailure"], {
-                "stage": 1, "phase": "preflight", "reason": "interrupted"})
-            self.assertFalse(partial["caseComplete"])
+            self.assert_stage_failure(manifest, 1, "preflight", "interrupted")
 
+    @windows_job_unit
     def test_failure_after_agent_popen_keeps_native_execution_phase(self):
         with self.persistent_observation() as manifest:
             process = Mock(returncode=1)
@@ -1905,10 +1876,7 @@ class EntryTests(unittest.TestCase):
             agent.assert_called_once()
             self.assertEqual(agent.call_args.kwargs["creationflags"], 4)
             job.attach_and_resume.assert_called_once_with(process)
-            partial = read_json(Path(manifest['evidence']) / 'result.json', 'utf-8')
-            self.assertEqual(partial["executionFailure"], {
-                "stage": 1, "phase": "native-execution", "reason": "execution-error"})
-            self.assertFalse(partial["caseComplete"])
+            self.assert_stage_failure(manifest, 1, "native-execution", "execution-error")
 
     def test_persistent_business_inspection_failure_keeps_native_receipt_and_unverified_result(self):
         with self.persistent_observation() as manifest:
@@ -2017,6 +1985,7 @@ class EntryTests(unittest.TestCase):
             self.assertIsNone(partial["sharedConfigObservation"]["unchanged"])
             self.assertEqual(partial["poststateObservationFailure"], "shared-config-observation-unavailable")
 
+    @windows_job_unit
     def test_native_stage_checks_the_opened_prompt_before_starting_a_process(self):
         with self.persistent_observation(native_hooks=True) as manifest:
             original = entry._verify_native_stage
@@ -2309,10 +2278,11 @@ class EntryTests(unittest.TestCase):
             env = {'CODEX_HOME': str(root / 'home')}
             native = {'threadId': thread_id, 'terminal': 'completed', 'remainingOwnedProcesses': 0}
             calls, closed = [], []
-            controller = 'windows-job-object' if os.name == 'nt' else 'posix-session-process-group'
-            after = ({'activeProcesses': 0} if os.name == 'nt' else
-                {'controller': controller, 'activeProcesses': None, 'processGroupState': 'absent',
-                 'processGroupId': 1234, 'rootPid': 1234, 'rootExitCode': 0})
+            posix_controller = 'posix-session-process-group'
+            posix_after = {'controller': posix_controller, 'activeProcesses': None, 'processGroupState': 'absent',
+                           'processGroupId': 1234, 'rootPid': 1234, 'rootExitCode': 0}
+            controller = 'windows-job-object' if os.name == 'nt' else posix_controller
+            after = {'activeProcesses': 0} if os.name == 'nt' else posix_after
             normal_release = {'controller': controller, 'exitCode': 0, 'forced': False,
                 'failure': None, 'readerStopped': True, 'after': after}
             manifest.update(resourceController=controller, resourceEvidenceScope=entry._resource_scope(controller))
@@ -2335,21 +2305,23 @@ class EntryTests(unittest.TestCase):
                     (self.root / 'stdout.jsonl').write_text('', encoding='utf-8')
                     calls.append(('launch', argv, reader_env['CODEX_HOME']))
 
+                def append_frames(self, filename, *frames):
+                    with (self.root / filename).open('a', encoding='utf-8') as stream:
+                        stream.write(json_lines(frames) + '\n')
+
                 def initialize(self):
                     calls.append(('initialize',))
-                    with (self.root / 'requests.jsonl').open('a', encoding='utf-8') as stream:
-                        stream.write(json.dumps({'id': 'init', 'method': 'initialize',
-                            'params': {'clientInfo': {'name': 'accord_lifecycle_observer', 'version': '1'},
-                                       'capabilities': {'experimentalApi': True}}}) + '\n')
-                        stream.write(json.dumps({'method': 'initialized', 'params': {}}) + '\n')
-                    with (self.root / 'stdout.jsonl').open('a', encoding='utf-8') as stream:
-                        stream.write(json.dumps({'id': 'init', 'result': {}}) + '\n')
+                    self.append_frames('requests.jsonl',
+                        {'id': 'init', 'method': 'initialize', 'params': {
+                            'clientInfo': {'name': 'accord_lifecycle_observer', 'version': '1'},
+                            'capabilities': {'experimentalApi': True}}},
+                        {'method': 'initialized', 'params': {}})
+                    self.append_frames('stdout.jsonl', {'id': 'init', 'result': {}})
 
                 def rpc(self, method, params):
                     calls.append((method, params))
                     request_id = 'same' if self.duplicate_request_id else str(len(calls))
-                    with (self.root / 'requests.jsonl').open('a', encoding='utf-8') as stream:
-                        stream.write(json.dumps({'id': request_id, 'method': method, 'params': params}) + '\n')
+                    self.append_frames('requests.jsonl', {'id': request_id, 'method': method, 'params': params})
                     if method == 'thread/read':
                         result = {'thread': {'id': thread_id, 'cwd': str(workspace),
                             'ephemeral': self.ephemeral, 'path': self.read_path}}
@@ -2359,10 +2331,9 @@ class EntryTests(unittest.TestCase):
                     response = {'id': request_id, 'result': wire_result}
                     if self.raw_error and method == 'thread/goal/get':
                         response['error'] = {'code': -1, 'message': 'ambiguous'}
-                    with (self.root / 'stdout.jsonl').open('a', encoding='utf-8') as stream:
-                        stream.write(json.dumps(response) + '\n')
-                        if self.duplicate_response and method == 'thread/goal/get':
-                            stream.write(json.dumps(response) + '\n')
+                    self.append_frames('stdout.jsonl', response)
+                    if self.duplicate_response and method == 'thread/goal/get':
+                        self.append_frames('stdout.jsonl', response)
                     return result
 
                 def close(self):
@@ -2372,6 +2343,14 @@ class EntryTests(unittest.TestCase):
             def read_goal(stage):
                 return entry._native_goal_readback(manifest, native, stage=stage, env=env,
                                                    deadline=time.monotonic() + 30)
+
+            def expect_unknown(stage, reason=None, **reader_changes):
+                with patch.multiple(Reader, **reader_changes):
+                    result = read_goal(stage)
+                    self.assertEqual(result['state'], 'unknown', stage)
+                    if reason is not None:
+                        self.assertEqual(result['reason'], reason, stage)
+                    return result
 
             with patch('scripts.observe_codex_lifecycle._App', Reader):
                 result = read_goal(1)
@@ -2385,72 +2364,37 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(result['cliSource']['rolloutPath'], str(rollout))
                 self.assertEqual(result['rpcEvidence']['requestIds'].keys(), {'thread/read', 'thread/goal/get'})
 
-                calls.clear(); Reader.read_path = str(root / 'foreign.jsonl')
-                mismatch = read_goal(2)
-                self.assertEqual(mismatch['state'], 'unknown')
-                self.assertEqual(mismatch['reason'], 'thread-read-persistent-binding-mismatch')
+                calls.clear()
+                expect_unknown(2, 'thread-read-persistent-binding-mismatch', read_path=str(root / 'foreign.jsonl'))
                 self.assertNotIn('thread/goal/get', [call[0] for call in calls])
                 self.assertEqual(len(closed), 2)
 
-                calls.clear(); Reader.read_path = str(rollout); Reader.ephemeral = True
-                ephemeral = read_goal(3)
-                self.assertEqual(ephemeral['state'], 'unknown')
+                calls.clear()
+                Reader.read_path = str(rollout)
+                expect_unknown(3, ephemeral=True)
                 self.assertNotIn('thread/goal/get', [call[0] for call in calls])
 
-                calls.clear(); Reader.read_path = str(rollout)
-                Reader.ephemeral = False
-                Reader.goal_result = {'goal': {'threadId': 'foreign', 'status': 'active'}}
-                foreign = read_goal(4)
-                self.assertEqual(foreign['state'], 'unknown')
+                calls.clear()
+                foreign = expect_unknown(4, goal_result={'goal': {'threadId': 'foreign', 'status': 'active'}})
                 self.assertIsNone(foreign['goalPresent'])
                 self.assertIsNone(foreign['goalModeActive'])
-                Reader.goal_result = {}
-                missing = read_goal(5)
-                self.assertEqual(missing['state'], 'unknown')
-                self.assertEqual(missing['reason'], 'goal-response-missing')
-                Reader.goal_result = {'goal': None}
-                Reader.release = {**normal_release, 'forced': True}
-                unreleased = read_goal(6)
-                self.assertEqual(unreleased['state'], 'unknown')
-                self.assertEqual(unreleased['reason'], 'reader-release-unobserved')
-
-                Reader.release = normal_release
-                Reader.raw_override = {'thread/read': {'thread': {'id': thread_id, 'cwd': str(workspace),
-                    'ephemeral': False, 'path': str(root / 'foreign.jsonl')}}}
-                tampered_thread = read_goal(8)
-                self.assertEqual(tampered_thread['state'], 'unknown')
-                self.assertEqual(tampered_thread['reason'], 'raw-reader-receipt-unavailable')
-                Reader.raw_override = {'thread/goal/get': {'goal': {'threadId': thread_id, 'status': 'active'}}}
-                tampered_goal = read_goal(9)
-                self.assertEqual(tampered_goal['state'], 'unknown')
-                Reader.raw_override = {}
-                Reader.duplicate_response = True
-                duplicate = read_goal(10)
-                self.assertEqual(duplicate['state'], 'unknown')
-                Reader.duplicate_response = False
-                Reader.raw_error = True
-                error = read_goal(11)
-                self.assertEqual(error['state'], 'unknown')
-                Reader.raw_error = False
-                Reader.release = {**Reader.release, 'exitCode': 1}
-                failed_exit = read_goal(12)
-                self.assertEqual(failed_exit['state'], 'unknown')
-                Reader.release = {**Reader.release, 'exitCode': 0, 'readerStopped': False}
-                live_reader = read_goal(13)
-                self.assertEqual(live_reader['state'], 'unknown')
-                Reader.release = {'controller': 'posix-session-process-group', 'exitCode': 0,
-                    'forced': False, 'failure': None, 'readerStopped': True,
-                    'after': {'controller': 'posix-session-process-group', 'activeProcesses': None,
-                        'processGroupState': 'absent', 'processGroupId': 1234, 'rootPid': 1234, 'rootExitCode': 0}}
-                with patch('scripts.observe_codex_lifecycle._controller_kind', return_value='posix-session-process-group'):
+                expect_unknown(5, 'goal-response-missing', goal_result={})
+                expect_unknown(6, 'reader-release-unobserved', release={**normal_release, 'forced': True})
+                expect_unknown(8, 'raw-reader-receipt-unavailable', raw_override={
+                    'thread/read': {'thread': {'id': thread_id, 'cwd': str(workspace), 'ephemeral': False,
+                                               'path': str(root / 'foreign.jsonl')}}})
+                expect_unknown(9, raw_override={'thread/goal/get': {'goal': {'threadId': thread_id, 'status': 'active'}}})
+                expect_unknown(10, duplicate_response=True)
+                expect_unknown(11, raw_error=True)
+                expect_unknown(12, release={**normal_release, 'exitCode': 1})
+                expect_unknown(13, release={**normal_release, 'readerStopped': False})
+                posix_release = {**normal_release, 'controller': posix_controller, 'after': posix_after}
+                with patch.object(Reader, 'release', posix_release), \
+                        patch('scripts.observe_codex_lifecycle._controller_kind', return_value=posix_controller):
                     posix = read_goal(14)
                 self.assertEqual(posix['state'], 'observed')
                 self.assertIs(posix['goalModeActive'], False)
-                Reader.release = normal_release
-                Reader.duplicate_request_id = True
-                duplicate_request = read_goal(15)
-                self.assertEqual(duplicate_request['state'], 'unknown')
-                Reader.duplicate_request_id = False
+                expect_unknown(15, duplicate_request_id=True)
 
             calls.clear()
             native['threadId'] = 'foreign'
@@ -2655,6 +2599,7 @@ class EntryTests(unittest.TestCase):
                     self.assertFalse(runtime.exists())
 
         @with_observation_root
+        @windows_job_unit
         def test_windows_copied_runtime_reaps_unassigned_child_if_job_termination_fails(self, root):
             runtime = root / 'bound-runtime.exe'
             shutil.copy2(shutil.which('node'), runtime)
@@ -2892,6 +2837,7 @@ class EntryTests(unittest.TestCase):
                 entry.NativeRolloutUsage(sessions / ".." / "outside.jsonl", sessions_root=sessions,
                     thread_id="native-thread", cwd=workspace, caps=caps)
 
+    @windows_job_unit
     def test_persistent_stage_stops_on_running_usage_without_terminal(self):
         with self.persistent_observation() as manifest:
             evidence = Path(manifest["evidence"])
@@ -2924,9 +2870,7 @@ class EntryTests(unittest.TestCase):
                 kwargs["stderr"].write(configuration.encode())
                 kwargs["stderr"].flush()
                 return process
-            with patch.object(entry, "WindowsJob", return_value=job), \
-                    patch.object(entry.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
-                    patch.object(entry.subprocess, "Popen", side_effect=spawn), \
+            with windows_stage_process(job, spawn), \
                     patch.object(entry.time, "sleep"):
                 receipt = entry._run_persistent_stage(
                     manifest, 0, None, {}, time.monotonic() + 10, {"observer": observer})
@@ -2997,6 +2941,7 @@ class EntryTests(unittest.TestCase):
             self.assertFalse(result["caseComplete"])
             self.assertIn("required file missing: plan.md", result["stages"][0]["fileObservation"]["violations"])
 
+    @windows_job_unit
     def test_persistent_stage_allows_natural_job_drain_before_termination(self):
         with self.persistent_observation() as manifest:
             evidence = Path(manifest["evidence"])
@@ -3016,9 +2961,7 @@ class EntryTests(unittest.TestCase):
                 kwargs["stdout"].flush()
                 (evidence / "last-message-1.txt").write_text("done", encoding="utf-8")
                 return process
-            with patch.object(entry, "WindowsJob", return_value=job), \
-                    patch.object(entry.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
-                    patch.object(entry.subprocess, "Popen", side_effect=spawn), \
+            with windows_stage_process(job, spawn), \
                     patch.object(entry.time, "sleep"):
                 receipt = entry._run_persistent_stage(
                     manifest, 0, None, {}, time.monotonic() + 10)
@@ -3028,6 +2971,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(receipt["usageObservation"]["decision"], "within-observed-limits")
             job.terminate.assert_not_called()
 
+    @windows_job_unit
     def test_persistent_stage_forces_timeout_without_a_second_recovery_window(self):
         with self.persistent_observation() as manifest:
             process = Mock(returncode=124)
@@ -3042,9 +2986,7 @@ class EntryTests(unittest.TestCase):
                 # is now separately required to remain undispatched.
                 clock[0] = 102.0
                 return process
-            with patch.object(entry, "WindowsJob", return_value=job), \
-                    patch.object(entry.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
-                    patch.object(entry.subprocess, "Popen", side_effect=spawn), \
+            with windows_stage_process(job, spawn), \
                     patch.object(entry.time, "monotonic", side_effect=lambda: clock[0]), \
                     patch.object(entry.time, "sleep"):
                 receipt = entry._run_persistent_stage(manifest, 0, None, {}, 101.0)

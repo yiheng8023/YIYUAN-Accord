@@ -568,7 +568,7 @@ function composerModelDelta(line, includesPermissionDirectory = false, currentDa
   return model.model;
 }
 
-function composerModelInstruction(line, turnId, kinds) {
+function hostInstructionMessage(line, turnId, kinds) {
   const value = line?.payload, metadata = value?.internal_chat_message_metadata_passthrough, source = line?.metadata;
   const attributed = source?.mcp_attribution;
   const origins = metadata?.content_item_metadata;
@@ -584,13 +584,15 @@ function composerModelInstruction(line, turnId, kinds) {
     source.client_authored === false && integer(source.history_sequence) && integer(source.sampled_through_sequence) &&
     source.model_search_state === 'unused' &&
     producerKeys(value, ['type', 'id', 'role', 'content', 'internal_chat_message_metadata_passthrough']) &&
-    value.type === 'message' && value.role === 'developer' && boundedText(value.id, 200) &&
+    value.type === 'message' && value.role === (kinds[0] === 'agents_md.instructions' ? 'user' : 'developer') &&
+    boundedText(value.id, 200) &&
     producerKeys(metadata, ['turn_id', 'create_time', 'content_item_kinds', 'content_item_metadata']) &&
     metadata.turn_id === turnId && Number.isFinite(metadata.create_time) && metadata.create_time > 0 &&
     canonical(metadata.content_item_kinds) === canonical(kinds) &&
-    Array.isArray(origins) && origins.length === kinds.length && origins.every((origin, index) =>
-      kinds[index] === 'host_skills.instructions' ? canonical(origin) === canonical({provenance: {type: 'skills'}})
-        : isNonHookHostAttribution([origin])) &&
+    Array.isArray(origins) && origins.length === kinds.length && origins.every((origin, index) => {
+      const type = {'host_skills.instructions': 'skills', 'agents_md.instructions': 'agents_md'}[kinds[index]];
+      return type ? canonical(origin) === canonical({provenance: {type}}) : isNonHookHostAttribution([origin]);
+    }) &&
     Array.isArray(value.content) && value.content.length === kinds.length && value.content.every(item =>
       producerKeys(item, ['type', 'text']) && item.type === 'input_text' && typeof item.text === 'string');
 }
@@ -618,6 +620,24 @@ function composerSettingsIdentity({reasoning_effort, collaboration_mode, ...sett
 function consistentComposerEffort(settings) {
   const effort = settings.reasoning_effort, nested = settings.collaboration_mode?.settings?.reasoning_effort;
   return effort === undefined && nested === undefined || boundedText(effort, 100) && effort === nested;
+}
+
+function composerEnvironmentDate(line, turnId) {
+  const kinds = line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+  if (canonical(kinds) !== canonical(['environments.environment_context']) ||
+      line.metadata?.client_authored !== false || !typedAmbient(line, turnId, null)) return null;
+  const dates = [...line.payload.content[0].text.matchAll(/<current_date>(\d{4}-\d{2}-\d{2})<\/current_date>/gu)];
+  return dates.length === 1 ? dates[0][1] : null;
+}
+
+// An AGENTS.md refresh has a user-role carrier. Require the native producer,
+// the workspace wrapper and the adjacent world-state copy of its exact text.
+function workspaceGuidanceText(line, binding, turnId) {
+  if (!hostInstructionMessage(line, turnId, ['agents_md.instructions'])) return null;
+  const prefix = `# AGENTS.md instructions for ${binding.cwd}\n\n<INSTRUCTIONS>\n` +
+    'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n';
+  const full = line.payload.content[0].text, suffix = '\n</INSTRUCTIONS>';
+  return goalUtf8Text(full) && full.startsWith(prefix) && full.endsWith(suffix) ? full.slice(prefix.length, -suffix.length) : null;
 }
 
 function composerModelBoundary(prior, line, event, binding, turn, model, mode, sameModel = false) {
@@ -649,18 +669,14 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
   if (prior.instructions < 2) {
     const kind = ['model.instructions', 'collaboration_mode.instructions'][prior.instructions];
     const includesPermissionDirectory = prior.instructions === 1 &&
-      composerModelInstruction(line, prior.turnId, COMPOSER_PERMISSION_NOTES);
-    return includesPermissionDirectory || composerModelInstruction(line, prior.turnId, [kind])
+      hostInstructionMessage(line, prior.turnId, COMPOSER_PERMISSION_NOTES);
+    return includesPermissionDirectory || hostInstructionMessage(line, prior.turnId, [kind])
       ? {...next, instructions: prior.instructions + 1, includesPermissionDirectory} : null;
   }
   // At a date change the composer can emit the native environment message
   // between its instructions and the matching world-state delta.
-  const input = p?.internal_chat_message_metadata_passthrough;
-  if (!prior.currentDate && canonical(input?.content_item_kinds) === canonical(['environments.environment_context']) &&
-      line.metadata?.client_authored === false && typedAmbient(line, prior.turnId, null)) {
-    const dates = [...p.content[0].text.matchAll(/<current_date>(\d{4}-\d{2}-\d{2})<\/current_date>/gu)];
-    if (dates.length === 1) return {...next, currentDate: dates[0][1], dateOrdinal: line.ordinal};
-  }
+  const date = !prior.currentDate && composerEnvironmentDate(line, prior.turnId);
+  if (date) return {...next, currentDate: date, dateOrdinal: line.ordinal};
   const changed = composerModelDelta(line, prior.includesPermissionDirectory, prior.currentDate);
   return changed === prior.candidateModel ? {...next, changed} : null;
 }
@@ -683,69 +699,102 @@ function composerModelContext(boundary, line, binding) {
       p.collaboration_mode.settings.reasoning_effort === boundary.settings.reasoning_effort);
 }
 
+function checkpointPermissionsMatch(context, settings, required) {
+  return ['approval_policy', 'approvals_reviewer', 'permission_profile', 'sandbox_policy'].every(key =>
+    Object.hasOwn(settings ?? {}, key) ? context?.[key] != null && canonical(context[key]) === canonical(settings[key]) :
+      required !== 'context' && (required !== 'settings' || key === 'sandbox_policy'));
+}
+
 function sameCheckpointSettings(previous, current) {
-  if (!previous || !current || !['approval_policy', 'approvals_reviewer', 'permission_profile', 'sandbox_policy']
-    .every(key => previous[key] != null && current[key] != null)) return false;
+  if (!checkpointPermissionsMatch(previous, current, 'context')) return false;
   const settings = ({turn_id, root_turn_id, ...rest}) => rest;
   return canonical(settings(previous)) === canonical(settings(current));
 }
 
-// A new Hook in the next root cannot extend a long checkpoint by identity alone.
+function checkpointRootContext(edge, line, binding, previous) {
+  return composerModelContext({...edge, changed: edge.candidateModel}, line, binding) &&
+    (!edge.settings || checkpointPermissionsMatch(line.payload, edge.settings, edge.multipleRoots ? 'settings' : null)) &&
+    (!edge.direct || sameCheckpointSettings(previous, line.payload)) &&
+    (!edge.multipleRoots || checkpointPermissionsMatch(previous, line.payload, 'context') &&
+      (!edge.settings || consistentComposerEffort(edge.settings) && edge.settings.reasoning_effort === line.payload.effort &&
+        edge.settings.reasoning_effort === line.payload.collaboration_mode.settings.reasoning_effort));
+}
+
+// Each new ordinary root must start between the last covered Hook and the
+// next expected Hook. Neither a context nor a receipt alone proves the edge.
 function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previousTurn, suffix,
-    prefixMatched, lastClosure, seenTurns, previousContext) {
+    prefixMatched, lastClosure, seenTurns, previousContext, multipleRoots) {
   if (!edge && event !== 'task_complete') {
     // Ordinary output may follow the checkpoint before the old root closes.
     return line.type === 'turn_context' || line.type === 'response_item' && line.payload?.role === 'user' ||
       ['task_started', 'thread_settings_applied', 'model_rerouted'].includes(event) ? false : null;
   }
   const at = rolloutUtcTime(line.timestamp);
-  if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) || !at ||
+  const date = multipleRoots && edge?.turnId && !edge.currentDate && composerEnvironmentDate(line, edge.turnId);
+  if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], date ? ['metadata'] : []) || !at ||
       edge && (line.ordinal !== edge.ordinal + 1 || at < edge.at)) return false;
   if (!edge?.turnId) {
     // A native App Server turn/start may follow completion directly. Its
     // adjacent context must match the previous settings and permission fields.
-    if (edge && !edge.candidateModel && event === 'task_started') {
+    if (edge && !edge.settings && event === 'task_started') {
       const p = line.payload;
       return p?.turn_id === suffix.turnId && ordinaryRootStart(p, binding, edge, null)
-        ? {...edge, ordinal: line.ordinal, at, turnId: p.turn_id, direct: true, attribution: p.turn_attribution}
+        ? {...edge, ordinal: line.ordinal, at, turnId: p.turn_id, candidateModel: model,
+          direct: true, attribution: p.turn_attribution}
         : false;
     }
-    const expected = !edge ? 'task_complete' : edge.candidateModel ? 'task_started' : 'thread_settings_applied';
-    if (event !== expected || turn !== previousTurn || model !== suffix.model || !prefixMatched ||
-        !edge && lastClosure === turn || seenTurns.has(suffix.turnId)) return false;
-    const next = composerModelBoundary(edge, line, event, binding, turn, model, mode, true);
+    const settings = event === 'thread_settings_applied';
+    const expected = !edge ? event === 'task_complete' : settings ? !edge.settings || multipleRoots : event === 'task_started';
+    const applied = line.payload.thread_settings;
+    if (!expected || turn !== previousTurn || !multipleRoots && model !== suffix.model || !prefixMatched ||
+        !edge && lastClosure === turn || !text(suffix.turnId) || seenTurns.has(suffix.turnId) ||
+        settings && (!checkpointPermissionsMatch(previousContext, applied, multipleRoots ? 'settings' : null) ||
+          multipleRoots && (applied?.collaboration_mode?.mode !== mode ||
+            applied.collaboration_mode.settings?.model !== applied.model))) return false;
+    const next = composerModelBoundary(edge, line, event, binding, turn, model, mode,
+      !multipleRoots || edge?.candidateModel === model);
     if (!next || next.turnId && next.turnId !== suffix.turnId) return false;
     if (event === 'thread_settings_applied') next.settingsHash = sha(line.payload.thread_settings);
     if (event === 'task_started') next.attribution = line.payload.turn_attribution;
-    return next;
+    return {...next, multipleRoots};
   }
-  if (!edge.direct && !edge.directory && directoryDelta(line)) return {...edge, directory: true, ordinal: line.ordinal, at};
-  return composerModelContext({...edge, changed: suffix.model}, line, binding) &&
-    (!edge.direct || sameCheckpointSettings(previousContext, line.payload))
+  if (!edge.direct && date) return {...edge, ordinal: line.ordinal, at, currentDate: date, dateOrdinal: line.ordinal};
+  if (!edge.direct && !edge.directory && directoryDelta(line) &&
+      (!edge.currentDate || line.payload.state.environments?.current_date === edge.currentDate)) {
+    return {...edge, directory: true, ordinal: line.ordinal, at};
+  }
+  if (multipleRoots && !edge.direct && !edge.usageHash && line.type === 'token_usage_record' &&
+      nativeExecutionRecord(line, binding, edge.turnId, edge.turnId, edge.candidateModel)) {
+    return {...edge, ordinal: line.ordinal, at, usageHash: sha(line.payload)};
+  }
+  return edge.candidateModel === edge.fromModel && (!edge.currentDate || edge.directory) &&
+    checkpointRootContext(edge, line, binding, previousContext)
     ? {...edge, complete: true, context: line.payload} : false;
 }
 
 // A repeated context may reconstruct the same root only inside this complete
 // producer sequence. Keep replacement history opaque and compare the settings
 // and context with the originals, including permission and collaboration fields.
-function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash) {
+function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, previousContext) {
   const p = line.payload, at = rolloutUtcTime(line.timestamp), n = prior?.step ?? 0;
-  const turn = edge.turnId, model = edge.context.model;
+  const turn = edge.turnId, model = edge.candidateModel, original = edge.context ?? previousContext;
   if (!p || typeof p !== 'object' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
       !integer(line.ordinal) || !at || prior && (line.ordinal !== prior.ordinal + 1 || at < prior.at)) return false;
   if (n === 0) {
     const usage = p.latest_token_usage_record;
-    if (line.type !== 'compacted' || !nativeExecutionRecord(line, binding, turn, turn, model, edge.attribution) ||
+    if (line.type !== 'compacted' || !nativeExecutionRecord(line, binding, turn, turn, original.model, edge.attribution) ||
         !nativeExecutionRecord({type: 'token_usage_record', payload: usage}, binding, turn, turn, model) ||
+        !edge.complete && (line.ordinal !== edge.ordinal + 1 || at < edge.at || sha(usage) !== edge.usageHash) ||
         usage.response_id !== p.compaction_response_id || !permissionsHash ||
         !Object.entries(p.resume_metadata.previous_turn_settings).every(([key, value]) =>
-          Object.hasOwn(edge.context, key) && canonical(edge.context[key]) === canonical(value))) return false;
+          Object.hasOwn(original, key) && canonical(original[key]) === canonical(value))) return false;
   } else if (n === 1) {
     if (line.type !== 'world_state' || !nativeExecutionRecord(line, binding, turn, turn, model) ||
         p.state.collaboration_mode?.mode !== edge.mode || p.state.collaboration_mode?.model !== model ||
         !p.state.permissions || sha(p.state.permissions) !== permissionsHash) return false;
   } else if (n === 2) {
-    if (line.type !== 'turn_context' || canonical(p) !== canonical(edge.context)) return false;
+    if (edge.complete ? line.type !== 'turn_context' || canonical(p) !== canonical(edge.context) :
+        !checkpointRootContext({...edge, ordinal: prior.ordinal, at: prior.at}, line, binding, original)) return false;
   } else if (n === 3) {
     if (line.type !== 'event_msg' || p.type !== 'thread_settings_applied' ||
         !producerKeys(p, ['type', 'thread_id', 'thread_settings']) || p.thread_id !== binding.sessionId ||
@@ -1471,9 +1520,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
   const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding, ancestor = scan.adoptedAncestor;
-  let ancestorOrdinal = null;
+  let previousOrdinal = null;
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = null;
-  let previousContext = null, permissionsChanged = false;
+  let previousContext = null, permissionsChanged = false, guidance = null;
   const sameTurnFrom = ancestor ? null : extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
@@ -1489,13 +1538,15 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
-    if (ancestor) {
-      if (!integer(line.ordinal) || ancestorOrdinal !== null && line.ordinal !== ancestorOrdinal + 1) {
-        return empty('native-input-evidence-changed');
-      }
-      ancestorOrdinal = line.ordinal;
+    const freshRoot = extension?.previousTurn && row.offset >= sameTurnFrom;
+    const orderedSuffix = freshRoot && extension.multipleRoots;
+    if ((ancestor || orderedSuffix) && (!integer(line.ordinal) || orderedSuffix && previousOrdinal === null ||
+        previousOrdinal !== null && line.ordinal !== previousOrdinal + 1)) {
+      return empty('native-input-evidence-changed');
     }
+    previousOrdinal = line.ordinal ?? null;
     const user = line.type === 'response_item' && payload?.role === 'user';
+    const sealed = row.offset < scan.retainedCursor?.endOffset;
     const origin = matchOrigin?.(row, line);
     // A later turn can include a previously reconciled human record.
     if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
@@ -1506,7 +1557,27 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const event = line.type === 'event_msg' ? payload?.type : null;
     if (event === 'task_started') taskStart = line;
     const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
-    const freshRoot = extension?.previousTurn && row.offset >= sameTurnFrom;
+    if (guidance) {
+      if (line.type !== 'world_state' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
+          !producerKeys(payload, ['full', 'state']) || payload.full !== false ||
+          !producerKeys(payload.state, ['agents_md']) || !producerKeys(payload.state.agents_md, ['text']) ||
+          payload.state.agents_md.text !== guidance.text || !rolloutUtcTime(line.timestamp) ||
+          rolloutUtcTime(line.timestamp) < guidance.at) return empty('native-input-control-unrecognized');
+      signals.push([row.offset, digest]);
+      controls.push({turnId: turn, sourceRef: `${sourceRef}#byte=${row.offset}`, recordOffset: row.offset,
+        recordSha256: digest, type: 'world_state', section: 'agents_md', messageSourceRef: guidance.sourceRef,
+        messageSha256: guidance.digest, controlDisposition: 'host-workspace-instructions-require-review'});
+      guidance = null;
+      continue;
+    }
+    if ((sealed || freshRoot && extension.multipleRoots && rootEdge?.complete && !rebuild) && user &&
+        canonical(payload.internal_chat_message_metadata_passthrough?.content_item_kinds) === canonical(['agents_md.instructions'])) {
+      const body = workspaceGuidanceText(line, binding, turn), at = rolloutUtcTime(line.timestamp);
+      if (!body || !activeContextAt || !at || at < activeContextAt) return empty('native-input-control-unrecognized');
+      signals.push([row.offset, digest]);
+      guidance = {text: body, at, digest, sourceRef: `${sourceRef}#byte=${row.offset}`};
+      continue;
+    }
     if (extension?.previousTurn && line.type === 'world_state' && (payload?.full || Object.hasOwn(payload?.state ?? {}, 'permissions'))) {
       // A checked old prefix supplies the permission baseline. A later delta or
       // changed full snapshot invalidates it until a new checkpoint is bound.
@@ -1519,15 +1590,29 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         permissionsHash = null;
       }
     }
-    if (freshRoot && !rootEdge?.complete) {
-      rootEdge = nextCheckpointRoot(rootEdge, line, event, binding, turn, model, turnMode, extension.previousTurn,
-        suffix, prefixTurnMatched, lastComposerClosure, seenTurnContexts, previousContext);
-      if (rootEdge === false) return empty('native-input-current-turn-conflict');
-    } else if (freshRoot && (rebuild || line.type === 'compacted')) {
-      rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash);
+    if (freshRoot && extension.multipleRoots && (line.type === 'world_state' && payload?.full && rebuild?.step !== 1 ||
+        line.type === 'compacted' && !rootEdge?.turnId)) return empty('native-input-current-turn-conflict');
+    if (freshRoot && (rebuild || rootEdge?.complete && line.type === 'compacted' ||
+        !rootEdge?.complete && rootEdge?.usageHash)) {
+      const context = rebuild?.step === 2;
+      rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
+      if (context && !rootEdge.complete) rootEdge = {...rootEdge, complete: true, context: payload};
+    } else if (freshRoot && (!rootEdge?.complete || extension.multipleRoots && event === 'task_complete')) {
+      const previous = rootEdge?.closedTurn ?? extension.previousTurn;
+      const next = extension.multipleRoots ? {turnId: hooks[inputIndex]?.turnId} : suffix;
+      const closed = rootEdge?.complete ? rootEdge.turnId : previous;
+      rootEdge = nextCheckpointRoot(rootEdge?.complete ? null : rootEdge, line, event, binding, turn, model, turnMode,
+        closed, next, prefixTurnMatched, lastComposerClosure, seenTurnContexts, previousContext, extension.multipleRoots);
+      if (rootEdge === false) return empty('native-input-current-turn-conflict');
     } else if (freshRoot && line.type === 'turn_context') return empty('native-input-current-turn-conflict');
-    if (rootEdge?.direct && permissionsChanged) return empty('native-input-current-turn-conflict');
+    else if (freshRoot && extension.multipleRoots && event === 'thread_settings_applied' &&
+        (!rootEdge.settings || !nativeExecutionRecord(line, binding, turn, turn, model) ||
+          !consistentComposerEffort(payload.thread_settings) ||
+          canonical(composerSettingsIdentity(payload.thread_settings)) !== canonical(composerSettingsIdentity(rootEdge.settings)))) {
+      return empty('native-input-current-turn-conflict');
+    }
+    if ((rootEdge?.direct || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
     if (composerBoundary?.changed) {
       if (!composerModelContext(composerBoundary, line, binding)) return empty('native-input-control-unrecognized');
       composerBoundary = null;
@@ -1541,13 +1626,21 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else {
       composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
     }
-    if (composerBoundary?.dateOrdinal === line.ordinal && composerBoundary?.currentDate) {
+    // A previously verified same-root date message must reproduce its signal
+    // on the next read, before the new context becomes the active turn.
+    const sealedDate = sealed && user && activeContextAt === null && taskStart?.ordinal + 1 === line.ordinal &&
+      taskStart.payload.turn_attribution?.turn_trigger === 'composer' &&
+      composerEnvironmentDate(line, taskStart.payload.turn_id);
+    if (sealedDate || composerBoundary?.dateOrdinal === line.ordinal && composerBoundary?.currentDate ||
+        rootEdge?.dateOrdinal === line.ordinal && rootEdge?.currentDate) {
       signals.push([row.offset, digest]);
       continue;
     }
+    const expectedRoot = freshRoot ? rootEdge?.turnId : suffix.turnId;
+    const expectedModel = freshRoot ? rootEdge?.candidateModel : suffix.model;
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
-        (line.type === 'turn_context' && (payload?.turn_id !== suffix.turnId || payload?.model !== suffix.model) ||
-         event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== suffix.turnId ||
+        (line.type === 'turn_context' && (payload?.turn_id !== expectedRoot || payload?.model !== expectedModel) ||
+         event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== expectedRoot ||
          extension && (!freshRoot || rootEdge?.complete) && (event === 'task_started' || event === 'task_complete'))) {
       return empty('native-input-current-turn-conflict');
     }
@@ -1687,8 +1780,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       if (extension && hookMatch) {
         const inPrefix = row.offset < extension.cursor.endOffset;
-        const current = turn === suffix.turnId && model === suffix.model;
-        if (inPrefix) prefixTurnMatched = extension.previousTurn ? turn === extension.previousTurn && model === suffix.model : current;
+        const current = turn === expectedRoot && model === expectedModel;
+        if (inPrefix) prefixTurnMatched = extension.previousTurn ? turn === extension.previousTurn &&
+          (extension.multipleRoots || model === suffix.model) : current;
         if (!inPrefix && (!prefixTurnMatched || !current || (extension.previousTurn && !rootEdge?.complete)) ||
             extension.prefixInputs !== null && (inputIndex < extension.prefixInputs) !== inPrefix) {
           return empty('native-captured-input-prefix-mismatch');
@@ -1788,14 +1882,15 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
     }
   }
-  if (rebuild) return empty('native-input-current-turn-conflict');
+  if (guidance) return empty('native-input-control-unrecognized');
+  if (rebuild || extension?.previousTurn && !rootEdge?.complete) return empty('native-input-current-turn-conflict');
   if (composerBoundary?.changed) return empty('native-input-control-unrecognized');
   if (matchOrigin) return empty('native-input-origin-unavailable');
   if (pendingResume || resumeIndex !== resumes.length || scan.resumeControl &&
       (turn !== scan.resumeControl.turnId || model !== scan.resumeControl.model)) {
     return empty('native-input-control-needs-reconciliation');
   }
-  if (ancestor && ancestorOrdinal !== ancestor.endOrdinalExclusive - 1) return empty('native-input-evidence-changed');
+  if (ancestor && previousOrdinal !== ancestor.endOrdinalExclusive - 1) return empty('native-input-evidence-changed');
   if (extension && !prefixTurnMatched || !ancestor && (inputIndex !== hooks.length || matchedSources.size !== sourced.length)) {
     return empty('native-captured-input-prefix-incomplete');
   }

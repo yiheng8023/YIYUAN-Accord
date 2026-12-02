@@ -662,19 +662,21 @@ function checkpointExtension(input, request, state, basis, entries) {
   // A media-only reconciliation creates a receipt epoch, not a human input.
   // Its retained cursor and the checkpoint prefix are both verified by the reader.
   const from = boundary < 0 && crossTurn && review ? entries.findIndex(item => item.epoch === review.previousEpoch) : boundary;
-  // A checkpoint in the immediately preceding root turn locates its own
-  // Hook, not a Hook in the new turn. The native reader must prove the edge.
+  // An exact checkpoint Hook can locate several later ordinary roots. The
+  // reader must match each transition and Hook in physical order.
   const previousTurn = crossTurn && boundary >= 0 && entries[boundary].turnId !== input.turnId &&
     entries[boundary].source === 'native-input-event' && !entries[boundary].nativeEvidence?.recordSha256
     ? entries[boundary].turnId : null;
+  const suffix = entries.slice(previousTurn ? boundary + 1 : crossTurn ? from : 0);
+  const multipleRoots = Boolean(previousTurn && exactBoundary >= 0 && suffix.some(item => item.turnId !== input.turnId));
   if (from < 0 || (reviewedBoundary && !previousTurn) || boundary === entries.length - 1 ||
       last.epoch !== input.epoch && last.epoch !== review?.previousEpoch || last.promptSha256 !== input.promptSha256 ||
-      entries.slice(previousTurn ? boundary + 1 : crossTurn ? from : 0).some(item => item.source !== 'native-input-event' ||
-        item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
+      suffix.some(item => item.source !== 'native-input-event' || !text(item.turnId) ||
+        !multipleRoots && item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
   const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
-  return {cursor: proof.cursor, prefixInputs, previousTurn};
+  return {cursor: proof.cursor, prefixInputs, previousTurn, multipleRoots};
 }
 function originProofForCommit(input, request, cursor, prior, cwd, basis = null) {
   if (!cursor) {
@@ -1524,6 +1526,16 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     } else {
       ({state, observation} = prepareBinding(request, where, prior, input));
       Object.assign(state, originProofForCommit(input, request, evidence.cursor, prior, where.root));
+      const guidance = evidence.controls.filter(item => item.section === 'agents_md' &&
+        item.recordOffset >= prior.nativeInputOriginProof?.cursor.endOffset);
+      if (guidance.length) {
+        const first = guidance[0];
+        observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
+          `Review ${guidance.length} host workspace instruction ${guidance.length === 1 ? 'update' : 'updates'} before dependent work. ` +
+          `The first message is at ${first.messageSourceRef} (SHA-256 ${first.messageSha256}). Its original text is at ` +
+          `${first.sourceRef} (SHA-256 ${first.recordSha256}). Inspect native input controls for every source. ` +
+          'These updates grant no task or command authority.';
+      }
     }
     // Deliver cancellation/EOF queued during synchronous reference inspection.
     await new Promise(resolve => setImmediate(resolve));
