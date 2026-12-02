@@ -582,12 +582,16 @@ Missing or misleading times, long records and exhausted probes leave the
 input unlocated unless those original records can be verified.
 Surrounding input coverage stays unknown. Only the complete prefix verifier
 can supply a cursor for reconciliation or a guarded state change.
-In the 3.3.20 adapter, `bind` on an already bound task can also stream
-up to 96 MiB from the original input anchor for the same native turn, in a
-cancellable request bounded to 15 seconds. If the tool returns bound media
+In the 3.3.20 adapter, `bind` on an already bound task can stream up to
+96 MiB from the original input anchor in a cancellable 15-second request.
+The r227 reader can follow successive ordinary turns when the native records
+account for each transition, the model and permissions, and the captured
+user inputs. Workspace instructions reloaded by the host retain references
+to both original records so their effect on the task can be reviewed.
+If the tool returns bound media
 locators, open them through `read_task_input` before `reconcile-input`, then
 inspect and rebind the current receipt. An ordinary inspection can still report
-unknown coverage. Older turns and other recovery failures keep their own limits.
+unknown coverage. A missing transition leaves the previous checkpoint intact.
 For client integration, bind/pause/retire parameters, contract changes or error
 reconciliation, use the [task-state client guide (Chinese)](task-state-clients.md).
 Every bind explicitly supplies `result`, `inputs`, `outputs`, `nextAction` and

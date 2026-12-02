@@ -237,7 +237,9 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 3.3.20 开发候选在原生来源可核时，会用已绑定合同的历史锚点核对同一任务的多轮输入。停用或重装期间漏收的消息可能因此出现在 `pendingInputs`。用原件对账后重新核对原合同。对账本身不解除暂停或丢弃未决效果。跨普通轮次完整核验并成功绑定后，运行时可在检查点保存下一轮用的锚点。同轮核验仍沿用当时的锚点。锚点或字节覆盖无法核验时，保留未决并沿原恢复路径处理。[重装实测](operations/PLAN-v3.3.md#r182-work) · [跨轮核验](operations/PLAN-v3.3.md#r183-work)
 
-3.3.20 开发候选对已有合同和有效输入回执提供同一原生轮次的长输入核验。`bind` 可在可取消的 15 秒请求中流式核验自原始锚点起最多 96 MiB，保留原目标、输入、输出、`canContinue`、暂停及既有未决项。普通检查仍可能报告未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。该路径限当轮及返回的审阅范围。
+对已有合同和有效输入回执，`bind` 可在可取消的 15 秒请求中从原始锚点流式核验最多 96 MiB，保留原目标、输入、输出、`canContinue`、暂停及既有未决项。r227 也能跨多个普通回合核验长输入。它逐次核对回合衔接、模型、权限和输入回执。若宿主重新载入工作区指引，保留两处原件以供核对其影响。缺少可核的衔接时，检查点保留原修订。[主线程九回合的读取记录](operations/PLAN-v3.3.md#r227-input-recovery)
+
+普通检查仍可能报告输入覆盖未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。媒体审阅限于返回的来源范围。
 
 r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。如果原生记录能证明前一回合结束、同模型的新回合启动及其工作目录，助手可沿原锚点核对新输入。新回合内出现压缩时，还须核对恢复前后的权限、线程设置和压缩完成记录。消息标记属于另一回合、原记录缺失或附件尚待审阅时，应保留相应的未决状态。[实测与已知边界](operations/PLAN-v3.3.md#current-work)
 
