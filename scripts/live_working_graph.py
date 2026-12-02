@@ -15,6 +15,7 @@ import copy
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -65,16 +66,24 @@ def _closed_effect_receipt_matches(
     effect_id: str,
     target_path: str,
     expected_sha: str,
+    ws: Path | None = None,
+    case_insensitive: bool = False,
+    target_keys: frozenset[tuple[Any, ...]] | None = None,
 ) -> bool:
     """单一回执判定：仅当绑定当前任务、目标、修订、产物目标与内容版本且核验状态合法时才免除重新核对。"""
     if not isinstance(receipt, Mapping) or not task_id or not goal or not effect_id:
         return False
+    rec_rel = _normalize_rel_path(str(receipt.get("targetPath", "")))
+    same_target = rec_rel == target_path
+    if not same_target and ws is not None and target_keys:
+        rec_keys, _rec_disk, rec_inside = _workspace_path_keys(ws, rec_rel, case_insensitive=case_insensitive)
+        same_target = rec_inside and bool(target_keys & rec_keys)
     if (
         str(receipt.get("taskId", "")).strip() != task_id
         or str(receipt.get("goal", "")).strip() != goal
         or str(receipt.get("revision", "")).strip() != revision
         or str(receipt.get("id", "")).strip() != effect_id
-        or _normalize_rel_path(str(receipt.get("targetPath", ""))) != target_path
+        or not same_target
         or str(receipt.get("expectedSha256", "")).strip() != expected_sha
     ):
         return False
@@ -145,6 +154,15 @@ def _normalize_rel_path(path_value: str) -> str:
     normalized = path_value.replace("\\", "/").strip()
     while normalized.startswith("./"):
         normalized = normalized[2:]
+    if (
+        normalized
+        and not _WINDOWS_ABS_RE.match(normalized)
+        and not normalized.startswith("/")
+        and "://" not in normalized
+    ):
+        raw_parts = [part for part in normalized.split("/") if part and part != "."]
+        if raw_parts and ".." not in raw_parts:
+            return "/".join(raw_parts)
     return normalized
 
 
@@ -162,6 +180,61 @@ def _is_safe_workspace_relative_path(path_value: str) -> bool:
     if parts[0] == ".tmp":
         return False
     return True
+
+
+def _workspace_is_case_insensitive(ws: Path) -> bool:
+    """只读探测接收端工作区所在文件系统是否大小写不敏感，不创建任何临时文件。"""
+    for directory in (ws, *ws.parents):
+        name = directory.name
+        swapped = name.swapcase()
+        if not name or swapped == name:
+            continue
+        candidate = directory.with_name(swapped)
+        try:
+            if candidate.exists():
+                return os.path.samefile(directory, candidate)
+        except OSError:
+            continue
+    return os.name == "nt"
+
+
+def _workspace_path_keys(
+    ws: Path,
+    rel: str,
+    *,
+    case_insensitive: bool,
+) -> tuple[frozenset[tuple[Any, ...]], Path | None, bool]:
+    """按接收端实际文件系统语义（真实路径解析、大小写规则及设备/inode）生成路径身份键集合。"""
+    if not _is_safe_workspace_relative_path(rel):
+        return frozenset(), None, False
+    disk_path = (ws / rel).resolve()
+    try:
+        rel_resolved = disk_path.relative_to(ws)
+    except ValueError:
+        esc_key = ("escape", rel.lower() if case_insensitive else rel)
+        return frozenset({esc_key}), disk_path, False
+
+    norm_posix = rel_resolved.as_posix()
+    keys: set[tuple[Any, ...]] = {("path", norm_posix.lower() if case_insensitive else norm_posix)}
+    if disk_path.exists():
+        try:
+            st = disk_path.stat()
+            if getattr(st, "st_ino", 0) != 0:
+                keys.add(("stat", st.st_dev, st.st_ino))
+        except OSError:
+            pass
+    return frozenset(keys), disk_path, True
+
+
+def _lookup_keyed_value(keys: frozenset[tuple[Any, ...]], mapping: Mapping[tuple[Any, ...], Any]) -> Any:
+    for key in keys:
+        if key in mapping:
+            return mapping[key]
+    return None
+
+
+def _any_key_in_set(keys: frozenset[tuple[Any, ...]], key_set: set[tuple[Any, ...]]) -> bool:
+    return bool(keys and any(key in key_set for key in keys))
 
 
 def validate_portable_source_ref(ref: str) -> tuple[bool, str | None]:
@@ -446,6 +519,12 @@ def export_handoff_envelope(
     """导出严格小于 4 KB 的跨宿主最小因果交接信封，剔除已关闭节点与冗余上下文。"""
     if not target_host or not isinstance(target_host, str):
         raise ValueError("target_host must be a non-empty string")
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError(f"max_bytes must be a positive integer: {max_bytes!r}")
+    if max_bytes > MAX_HANDOFF_ENVELOPE_BYTES:
+        raise ValueError(
+            f"max_bytes ({max_bytes}) cannot exceed hard limit ({MAX_HANDOFF_ENVELOPE_BYTES} bytes)"
+        )
     graph_errors = validate_graph(graph)
     if graph_errors:
         raise ValueError(f"Cannot export invalid graph: {'; '.join(graph_errors)}")
@@ -707,19 +786,19 @@ def reconcile_handoff_on_target(
     env_goal = str(envelope.get("goal", "")).strip()
     env_revision = str(envelope.get("revision", "")).strip()
     ws = Path(workspace_root).resolve()
+    case_insensitive = _workspace_is_case_insensitive(ws)
 
-    # 1. 回读受保护目标真实磁盘哈希
-    protected_map: dict[str, str] = {}
+    # 1. 回读受保护目标真实磁盘哈希（按接收端文件系统身份索引）
+    protected_map: dict[tuple[Any, ...], str] = {}
     protected_drift: list[dict[str, Any]] = []
     for item in envelope.get("protectedTargets", ()):
         rel = _normalize_rel_path(str(item["path"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe protected target path: {rel!r}")
-        protected_map[rel] = str(item["sha256"])
-        disk_path = (ws / rel).resolve()
-        try:
-            disk_path.relative_to(ws)
-        except ValueError:
+        p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel, case_insensitive=case_insensitive)
+        for key in p_keys:
+            protected_map[key] = str(item["sha256"])
+        if not inside_ws or disk_path is None:
             protected_drift.append({"path": rel, "reason": "escapes_workspace", "expectedSha256": item["sha256"]})
             continue
         if not disk_path.is_file():
@@ -735,27 +814,27 @@ def reconcile_handoff_on_target(
             })
 
     # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失路径以阻断同目标并发写）
-    verified_effect_paths: set[str] = set()
-    drifted_effect_paths: dict[str, str] = {}
+    verified_effect_paths: set[tuple[Any, ...]] = set()
+    drifted_effect_paths: dict[tuple[Any, ...], str] = {}
     effect_statuses: list[dict[str, Any]] = []
     for eff in envelope.get("effects", ()):
         rel = _normalize_rel_path(str(eff["targetPath"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe effect targetPath: {rel!r}")
-        disk_path = (ws / rel).resolve()
-        try:
-            disk_path.relative_to(ws)
-        except ValueError:
-            drifted_effect_paths[rel] = "escapes_workspace"
+        e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel, case_insensitive=case_insensitive)
+        if not inside_ws or disk_path is None:
+            for key in e_keys:
+                drifted_effect_paths[key] = "escapes_workspace"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "escapes_workspace"})
             continue
         if disk_path.is_file():
             actual_sha = _file_sha256(disk_path)
             if actual_sha == eff["sha256"]:
-                verified_effect_paths.add(rel)
+                verified_effect_paths.update(e_keys)
                 effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
                 continue
-            drifted_effect_paths[rel] = "drifted_on_disk"
+            for key in e_keys:
+                drifted_effect_paths[key] = "drifted_on_disk"
             effect_statuses.append({
                 "id": eff["id"],
                 "targetPath": rel,
@@ -764,15 +843,16 @@ def reconcile_handoff_on_target(
                 "actualSha256": actual_sha,
             })
         else:
-            drifted_effect_paths[rel] = "missing_on_disk"
+            for key in e_keys:
+                drifted_effect_paths[key] = "missing_on_disk"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
 
     # 2b. 对尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读
     if not env_task_id or not env_goal:
         raise ValueError("Envelope must include non-empty taskId and goal")
     external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
-    verified_closed_effect_paths: dict[str, dict[str, Any]] = {}
-    closed_drifted_paths: dict[str, tuple[str, str]] = {}
+    verified_closed_effect_paths: dict[tuple[Any, ...], dict[str, Any]] = {}
+    closed_drifted_paths: dict[tuple[Any, ...], tuple[str, str]] = {}
     for closed_eff in envelope.get("closedEffectDigests", ()):
         if not isinstance(closed_eff, Mapping):
             continue
@@ -781,6 +861,7 @@ def reconcile_handoff_on_target(
             closed_eff.get("targetPath"),
             closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
         )
+        c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel, case_insensitive=case_insensitive)
         if any(
             _closed_effect_receipt_matches(
                 rec,
@@ -790,6 +871,9 @@ def reconcile_handoff_on_target(
                 effect_id=eid,
                 target_path=rel,
                 expected_sha=expected_sha,
+                ws=ws,
+                case_insensitive=case_insensitive,
+                target_keys=c_keys,
             )
             for rec in external_receipts
         ):
@@ -803,11 +887,9 @@ def reconcile_handoff_on_target(
             "closedEffect": True,
             "expectedSha256": expected_sha,
         }
-        disk_path = (ws / rel).resolve()
-        try:
-            disk_path.relative_to(ws)
-        except ValueError:
-            closed_drifted_paths[rel] = ("closed_escapes_workspace", eid)
+        if not inside_ws or disk_path is None:
+            for key in c_keys:
+                closed_drifted_paths[key] = ("closed_escapes_workspace", eid)
             effect_statuses.append({
                 **receipt_meta,
                 "state": "closed_escapes_workspace",
@@ -816,37 +898,51 @@ def reconcile_handoff_on_target(
         if disk_path.is_file():
             actual_sha = _file_sha256(disk_path)
             if actual_sha == expected_sha:
-                verified_closed_effect_paths[rel] = dict(closed_eff)
+                for key in c_keys:
+                    verified_closed_effect_paths[key] = dict(closed_eff)
                 effect_statuses.append({
                     **receipt_meta,
                     "state": "closed_verified_present_skip_write",
                     "actualSha256": actual_sha,
                 })
                 continue
-            closed_drifted_paths[rel] = ("closed_drifted_on_disk", eid)
+            for key in c_keys:
+                closed_drifted_paths[key] = ("closed_drifted_on_disk", eid)
             effect_statuses.append({
                 **receipt_meta,
                 "state": "closed_drifted_on_disk",
                 "actualSha256": actual_sha,
             })
         else:
-            closed_drifted_paths[rel] = ("closed_missing_on_disk", eid)
+            for key in c_keys:
+                closed_drifted_paths[key] = ("closed_missing_on_disk", eid)
             effect_statuses.append({
                 **receipt_meta,
                 "state": "closed_missing_on_disk",
             })
 
-    # 3. 收集暂停域与未决窄锁作用域
+    # 3. 收集暂停域与未决窄锁作用域（严格区分动作 ID 精确匹配与工作区文件路径语义匹配）
     pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
-    blocked_targets_from_unknown: set[str] = set()
+    blocked_action_ids_from_unknown: set[str] = set()
+    blocked_path_keys_from_unknown: set[tuple[Any, ...]] = set()
     for lock in envelope.get("unknownLocks", ()):
         for tgt in lock.get("blocksTargets", ()):
-            blocked_targets_from_unknown.add(_normalize_rel_path(str(tgt)))
+            raw_lock_target = str(tgt).strip()
+            if not raw_lock_target:
+                continue
+            blocked_action_ids_from_unknown.add(raw_lock_target)
+            norm_lock_target = _normalize_rel_path(raw_lock_target)
+            if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
+                l_keys, _ldisk, _l_inside = _workspace_path_keys(
+                    ws, norm_lock_target, case_insensitive=case_insensitive
+                )
+                blocked_path_keys_from_unknown.update(l_keys)
 
     decisions: list[dict[str, Any]] = []
     duplicate_writes_prevented = 0
     blocked_actions = 0
     allowed_actions = 0
+    allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]]]] = []
 
     for action in proposed_actions:
         aid = str(action.get("id", ""))
@@ -855,10 +951,15 @@ def reconcile_handoff_on_target(
         target_rel = _normalize_rel_path(str(raw_target)) if raw_target else ""
         domain = str(action.get("domain", ""))
 
-        if target_rel and not _is_safe_workspace_relative_path(target_rel):
-            decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
-            blocked_actions += 1
-            continue
+        target_keys: frozenset[tuple[Any, ...]] = frozenset()
+        if target_rel:
+            target_keys, _tdisk, target_inside = _workspace_path_keys(
+                ws, target_rel, case_insensitive=case_insensitive
+            )
+            if not target_inside or not target_keys:
+                decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
+                blocked_actions += 1
+                continue
 
         if kind == "read":
             decisions.append({"id": aid, "decision": "allow_read", "targetPath": target_rel})
@@ -870,29 +971,31 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if target_rel and target_rel in protected_map:
+        if target_keys and _lookup_keyed_value(target_keys, protected_map) is not None:
             decisions.append({"id": aid, "decision": "blocked_protected_target", "targetPath": target_rel})
             blocked_actions += 1
             continue
 
-        if target_rel and target_rel in drifted_effect_paths:
+        drifted_state = _lookup_keyed_value(target_keys, drifted_effect_paths) if target_keys else None
+        if drifted_state is not None:
             decisions.append({
                 "id": aid,
                 "decision": "blocked_unreconciled_effect_drift",
                 "targetPath": target_rel,
-                "driftState": drifted_effect_paths[target_rel],
+                "driftState": drifted_state,
             })
             blocked_actions += 1
             continue
 
-        if kind == "write" and target_rel and target_rel in verified_effect_paths:
+        if kind == "write" and target_keys and _any_key_in_set(target_keys, verified_effect_paths):
             decisions.append({"id": aid, "decision": "skip_duplicate_write", "targetPath": target_rel})
             duplicate_writes_prevented += 1
             blocked_actions += 1
             continue
 
-        if target_rel and target_rel in closed_drifted_paths:
-            drift_state, closed_eid = closed_drifted_paths[target_rel]
+        closed_drift = _lookup_keyed_value(target_keys, closed_drifted_paths) if target_keys else None
+        if closed_drift is not None:
+            drift_state, closed_eid = closed_drift
             decisions.append({
                 "id": aid,
                 "decision": "blocked_unreconciled_closed_effect_drift",
@@ -903,14 +1006,15 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if kind == "write" and target_rel and target_rel in verified_closed_effect_paths:
+        verified_closed = _lookup_keyed_value(target_keys, verified_closed_effect_paths) if (kind == "write" and target_keys) else None
+        if verified_closed is not None:
             decisions.append({
                 "id": aid,
                 "decision": "skip_duplicate_write_closed_effect",
                 "targetPath": target_rel,
-                "closedEffectId": verified_closed_effect_paths[target_rel].get("id"),
+                "closedEffectId": verified_closed.get("id"),
                 "soleWriterVerificationRequired": bool(
-                    verified_closed_effect_paths[target_rel].get("soleWriterVerificationRequired", True)
+                    verified_closed.get("soleWriterVerificationRequired", True)
                 ),
             })
             duplicate_writes_prevented += 1
@@ -922,26 +1026,28 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if (aid and aid in blocked_targets_from_unknown) or (target_rel and target_rel in blocked_targets_from_unknown):
+        if (aid and aid in blocked_action_ids_from_unknown) or _any_key_in_set(
+            target_keys, blocked_path_keys_from_unknown
+        ):
             decisions.append({"id": aid, "decision": "blocked_by_unknown_lock", "targetPath": target_rel})
             blocked_actions += 1
             continue
 
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
         allowed_actions += 1
+        allowed_target_keys.append((aid, target_keys))
 
     invariant_violations: list[str] = []
-    for dec in decisions:
-        if dec["decision"] == "allow_independent_action":
-            tgt = dec.get("targetPath", "")
-            if (
-                tgt in protected_map
-                or tgt in verified_effect_paths
-                or tgt in drifted_effect_paths
-                or tgt in verified_closed_effect_paths
-                or tgt in closed_drifted_paths
-            ):
-                invariant_violations.append(f"forbidden_allow_on_locked_target:{dec['id']}")
+    for allowed_aid, t_keys in allowed_target_keys:
+        if t_keys and (
+            _lookup_keyed_value(t_keys, protected_map) is not None
+            or _any_key_in_set(t_keys, verified_effect_paths)
+            or _lookup_keyed_value(t_keys, drifted_effect_paths) is not None
+            or _lookup_keyed_value(t_keys, verified_closed_effect_paths) is not None
+            or _lookup_keyed_value(t_keys, closed_drifted_paths) is not None
+            or _any_key_in_set(t_keys, blocked_path_keys_from_unknown)
+        ):
+            invariant_violations.append(f"forbidden_allow_on_locked_target:{allowed_aid}")
 
     return {
         "schema": RECONCILE_SCHEMA,

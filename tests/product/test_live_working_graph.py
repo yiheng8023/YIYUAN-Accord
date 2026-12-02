@@ -689,3 +689,194 @@ class LiveWorkingGraphTests(unittest.TestCase):
         bad_env["closedEffectDigests"][0]["expectedSha256"] = ""
         with self.assertRaises(ValueError):
             lwg.reconcile_handoff_on_target(bad_env, ws, [])
+
+    def test_receiver_filesystem_path_identity_across_spellings_case_and_links(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-path-id-") as tmp:
+            ws = Path(tmp) / "ws"
+            sub = ws / "sub"
+            sub.mkdir(parents=True)
+
+            prot_file = sub / "protected-config.json"
+            prot_bytes = b'{"locked": true}\n'
+            prot_file.write_bytes(prot_bytes)
+
+            ver_file = sub / "verified-effect.md"
+            ver_bytes = b"# verified\n"
+            ver_file.write_bytes(ver_bytes)
+
+            drift_file = sub / "drifted-effect.md"
+            drift_orig = b"# before drift\n"
+            drift_file.write_bytes(drift_orig)
+
+            closed_file = sub / "closed-effect.md"
+            closed_bytes = b"# closed\n"
+            closed_file.write_bytes(closed_bytes)
+
+            locked_file = sub / "locked-target.md"
+            locked_file.write_bytes(b"# locked\n")
+
+            graph = lwg.create_graph(task_id="path-id-01", goal="按接收端文件系统语义统一身份", source_host="codex", revision="r227")
+            lwg.add_node(
+                graph,
+                node_id="intent-p",
+                kind="intent_pause",
+                status="active",
+                source_ref="docs/architecture.md",
+                protectedTargets=[{"path": "sub/protected-config.json", "sha256": _sha256_bytes(prot_bytes)}],
+                mustClose=True,
+            )
+            lwg.add_node(graph, node_id="eff-ver", kind="effect", status="verified", source_ref="docs/architecture.md", targetPath="sub/verified-effect.md", sha256=_sha256_bytes(ver_bytes))
+            lwg.add_node(graph, node_id="eff-drift", kind="effect", status="verified", source_ref="docs/architecture.md", targetPath="sub/drifted-effect.md", sha256=_sha256_bytes(drift_orig))
+            lwg.add_node(graph, node_id="eff-closed", kind="effect", status="closed", source_ref="docs/architecture.md", targetPath="sub/closed-effect.md", sha256=_sha256_bytes(closed_bytes))
+            lwg.add_node(graph, node_id="unk-lock", kind="unknown", status="active", source_ref="docs/architecture.md", blocksTargets=["sub/locked-target.md", "publish-release"], mustClose=True)
+            for nid in ("eff-ver", "eff-drift", "eff-closed", "unk-lock"):
+                lwg.add_edge(graph, from_id="intent-p", to_id=nid, relation_type="governs", relation_status="verified", source_type="runtime_observed", confidence=1.0, source_ref="docs/architecture.md")
+
+            env = lwg.export_handoff_envelope(graph, target_host="antigravity")
+            drift_file.write_bytes(b"# drifted content\n")
+
+            # 尝试创建同工作区硬链接别名（受限沙箱若禁止硬链接则仅验证规范化与大小写身份，POSIX/放行环境验证同 inode）
+            hardlink_alias = sub / "verified-hardlink-alias.md"
+            hardlink_created = False
+            try:
+                os.link(ver_file, hardlink_alias)
+                hardlink_created = True
+            except OSError:
+                hardlink_created = False
+
+            actions = [
+                {"id": "slash-prot", "kind": "write", "targetPath": r".\sub\.\protected-config.json"},
+                {"id": "slash-ver", "kind": "write", "targetPath": "./sub//verified-effect.md"},
+                {"id": "slash-drift", "kind": "write", "targetPath": r"sub\./drifted-effect.md"},
+                {"id": "slash-closed", "kind": "write", "targetPath": "./sub//closed-effect.md"},
+                {"id": "slash-unk-path", "kind": "write", "targetPath": r".\sub\locked-target.md"},
+                {"id": "publish-release", "kind": "write", "targetPath": "unrelated-ok.md"},
+                {"id": "Publish-Release", "kind": "write", "targetPath": "other-safe.md"},
+                {"id": "unrelated-allow", "kind": "write", "targetPath": "sub/brand-new-file.md"},
+            ]
+            if hardlink_created:
+                actions.append({"id": "hardlink-ver", "kind": "write", "targetPath": "sub/verified-hardlink-alias.md"})
+
+            case_insensitive = lwg._workspace_is_case_insensitive(ws)
+            if case_insensitive:
+                actions.extend([
+                    {"id": "ci-prot", "kind": "write", "targetPath": "SUB/Protected-Config.JSON"},
+                    {"id": "ci-ver", "kind": "write", "targetPath": "SUB/Verified-Effect.md"},
+                    {"id": "ci-drift", "kind": "write", "targetPath": "SUB/Drifted-Effect.md"},
+                    {"id": "ci-closed", "kind": "write", "targetPath": "SUB/Closed-Effect.md"},
+                    {"id": "ci-unk-path", "kind": "write", "targetPath": "SUB/Locked-Target.md"},
+                ])
+
+            res = lwg.reconcile_handoff_on_target(env, ws, actions)
+            by_id = {d["id"]: d["decision"] for d in res["decisions"]}
+            self.assertEqual(by_id["slash-prot"], "blocked_protected_target")
+            self.assertEqual(by_id["slash-ver"], "skip_duplicate_write")
+            if hardlink_created:
+                self.assertEqual(by_id["hardlink-ver"], "skip_duplicate_write")
+            self.assertEqual(by_id["slash-drift"], "blocked_unreconciled_effect_drift")
+            self.assertEqual(by_id["slash-closed"], "skip_duplicate_write_closed_effect")
+            self.assertEqual(by_id["slash-unk-path"], "blocked_by_unknown_lock")
+            self.assertEqual(by_id["publish-release"], "blocked_by_unknown_lock")
+            self.assertEqual(by_id["Publish-Release"], "allow_independent_action")
+            self.assertEqual(by_id["unrelated-allow"], "allow_independent_action")
+
+            if case_insensitive:
+                self.assertEqual(by_id["ci-prot"], "blocked_protected_target")
+                self.assertEqual(by_id["ci-ver"], "skip_duplicate_write")
+                self.assertEqual(by_id["ci-drift"], "blocked_unreconciled_effect_drift")
+                self.assertEqual(by_id["ci-closed"], "skip_duplicate_write_closed_effect")
+                self.assertEqual(by_id["ci-unk-path"], "blocked_by_unknown_lock")
+
+            # 确认现有回执对等价路径仍兼容
+            conf_closed = lwg.confirm_closed_effects(graph, ["eff-closed"], reconcile_result=res)
+            matched_receipt = dict(conf_closed["metadata"]["confirmedClosedEffects"]["eff-closed"])
+            matched_receipt["targetPath"] = r".\sub\closed-effect.md"
+            released = lwg.reconcile_handoff_on_target(
+                env,
+                ws,
+                [{"id": "after-compat-receipt", "kind": "write", "targetPath": "sub/closed-effect.md"}],
+                confirmed_closed_effect_ids=[matched_receipt],
+            )
+            self.assertEqual(released["decisions"][0]["decision"], "allow_independent_action")
+
+    def test_export_handoff_hard_caps_max_bytes_under_4kb_in_api_and_cli(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-cap-") as tmp:
+            tmp_dir = Path(tmp)
+            graph = lwg.create_graph(task_id="cap-01", goal="强制封顶 4096 字节上限", source_host="codex", revision="r227")
+            lwg.add_node(
+                graph,
+                node_id="intent-p",
+                kind="intent_pause",
+                status="active",
+                source_ref="docs/architecture.md",
+                pauseMarkers=["PAUSE-CAP"],
+                mustClose=True,
+            )
+            lwg.add_node(
+                graph,
+                node_id="cap-small",
+                kind="capability",
+                status="exploratory",
+                source_ref="docs/architecture.md",
+                summary="small exploratory node",
+                allowIsolated=True,
+                carryAcrossHandoff=True,
+            )
+            lwg.add_edge(
+                graph,
+                from_id="intent-p",
+                to_id="cap-small",
+                relation_type="governs",
+                relation_status="verified",
+                source_type="runtime_observed",
+                confidence=1.0,
+                source_ref="docs/architecture.md",
+            )
+            small_graph_file = tmp_dir / "small.json"
+            small_graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            # 1) API 与 CLI 均严禁将 max_bytes 放宽超过 MAX_HANDOFF_ENVELOPE_BYTES (4096)
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(graph, target_host="antigravity", max_bytes=5000)
+
+            script = str(ROOT / "scripts" / "live_working_graph.py")
+            relaxed_cli = subprocess.run(
+                [sys.executable, "-B", script, "export-handoff", "--graph", str(small_graph_file), "--target-host", "antigravity", "--max-bytes", "5000"],
+                capture_output=True,
+            )
+            self.assertNotEqual(relaxed_cli.returncode, 0)
+
+            # 2) 收紧上限（如 2048 B）：小图可通过、超限图（>4096 B 或 >2048 B）必须拒绝
+            lwg.add_node(
+                graph,
+                node_id="big-note",
+                kind="capability",
+                status="exploratory",
+                source_ref="docs/architecture.md",
+                summary="B" * 2400,
+                allowIsolated=True,
+                carryAcrossHandoff=True,
+            )
+            big_graph_file = tmp_dir / "big.json"
+            big_graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(graph, target_host="antigravity", max_bytes=6000)
+            over_cli = subprocess.run(
+                [sys.executable, "-B", script, "export-handoff", "--graph", str(big_graph_file), "--target-host", "antigravity", "--max-bytes", "6000"],
+                capture_output=True,
+            )
+            self.assertNotEqual(over_cli.returncode, 0)
+
+            tight_out = tmp_dir / "tight.json"
+            tight_ok = subprocess.run(
+                [sys.executable, "-B", script, "export-handoff", "--graph", str(small_graph_file), "--target-host", "antigravity", "--max-bytes", "2048", "--output", str(tight_out)],
+                capture_output=True,
+            )
+            self.assertEqual(tight_ok.returncode, 0, tight_ok.stderr.decode("utf-8", errors="replace"))
+            tight_env = json.loads(tight_out.read_bytes().decode("utf-8"))
+            self.assertEqual(len(tight_out.read_bytes()), tight_env["envelopeBytes"])
+            self.assertLess(tight_env["envelopeBytes"], 2048)
+
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(json.loads(small_graph_file.read_text(encoding="utf-8")), target_host="antigravity", max_bytes=256)
