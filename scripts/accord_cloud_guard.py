@@ -8,7 +8,9 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path, PureWindowsPath
+import re
 import stat
+import subprocess
 import sys
 from typing import Any, Mapping, Sequence
 
@@ -17,6 +19,7 @@ ANCHOR_SCHEMA = "yiyuan.accord.cloud_anchor.v1"
 MAX_ANCHOR_BYTES = 4096
 ENFORCEMENT_BOUNDARY = "git_and_ci_boundary_only_no_pre_tool_hook"
 HOOK_MARKER = "# yiyuan-accord-cloud-guard"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _normalize_rel_path(raw: str) -> str:
@@ -122,6 +125,42 @@ def init_anchor(
     return result
 
 
+def _load_and_validate_anchor(anchor_path: str | Path) -> dict[str, Any]:
+    """读取并严格校验云端锚点必需字段与 SHA-256 摘要格式，缺失或损坏时失败关闭。"""
+    raw = json.loads(Path(anchor_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Cloud anchor must be a JSON object")
+    if raw.get("schema") != ANCHOR_SCHEMA:
+        raise ValueError(f"Unsupported anchor schema: {raw.get('schema')!r}")
+    for required_str in ("taskId", "goal"):
+        val = raw.get(required_str)
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError(f"Anchor missing non-empty required field: {required_str}")
+    for list_field in ("pauseMarkers", "protectedTargets", "recordedEffects"):
+        if not isinstance(raw.get(list_field), list):
+            raise ValueError(f"Anchor field must be a list: {list_field}")
+    for item in raw["protectedTargets"]:
+        if not isinstance(item, Mapping):
+            raise ValueError("Anchor protectedTargets entries must be objects")
+        p = item.get("path")
+        h = item.get("sha256")
+        if not isinstance(p, str) or not p.strip() or not isinstance(h, str) or not _SHA256_RE.fullmatch(h):
+            raise ValueError(f"Invalid protectedTargets entry in anchor: {item!r}")
+    for eff in raw["recordedEffects"]:
+        if not isinstance(eff, Mapping):
+            raise ValueError("Anchor recordedEffects entries must be objects")
+        eid = eff.get("id")
+        tp = eff.get("targetPath")
+        h = eff.get("sha256")
+        if (
+            not isinstance(eid, str) or not eid.strip()
+            or not isinstance(tp, str) or not tp.strip()
+            or not isinstance(h, str) or not _SHA256_RE.fullmatch(h)
+        ):
+            raise ValueError(f"Invalid recordedEffects entry in anchor: {eff!r}")
+    return raw
+
+
 def record_effect(
     workspace: str | Path,
     anchor_path: str | Path,
@@ -132,7 +171,7 @@ def record_effect(
     """登记已在磁盘落盘的交付产物 SHA-256 摘要，防止跨回合/跨宿主盲目重写。"""
     ws_root = Path(workspace)
     a_path = Path(anchor_path)
-    anchor = json.loads(a_path.read_text(encoding="utf-8"))
+    anchor = _load_and_validate_anchor(a_path)
     norm, target_file, inside_ws = _resolve_under_workspace(ws_root, target_path)
     if not inside_ws:
         raise ValueError(f"Effect path escapes workspace: {target_path!r}")
@@ -154,6 +193,30 @@ def record_effect(
     return json.loads(raw.decode("utf-8"))
 
 
+def _read_staged_blob_sha256(ws_root: Path, norm_path: str) -> str | None:
+    """读取 Git 暂存区索引对象内容并计算 SHA-256；未在暂存区或已暂存删除时返回 None。"""
+    proc = subprocess.run(
+        ["git", "show", f":{norm_path}"],
+        cwd=ws_root,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return sha256(proc.stdout).hexdigest()
+
+
+def _read_staged_filtered_sha256(ws_root: Path, norm_path: str) -> str | None:
+    """在原样索引摘要不匹配时，读取经 Git 仓过滤器（如 core.autocrlf）还原后的工作区视图 SHA-256。"""
+    proc = subprocess.run(
+        ["git", "cat-file", "--filters", f":{norm_path}"],
+        cwd=ws_root,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return sha256(proc.stdout).hexdigest()
+
+
 def _verify_entry_list(
     ws_root: Path,
     entries: Sequence[Any],
@@ -161,8 +224,9 @@ def _verify_entry_list(
     path_key: str,
     drifted_state: str,
     missing_state: str,
+    mode: str = "working_tree",
 ) -> list[dict[str, Any]]:
-    """复用磁盘哈希核验逻辑，统一检查受保护目标与已登记产物。"""
+    """复用哈希核验逻辑，统一支持工作区磁盘与 Git 暂存区索引双模式检查。"""
     results: list[dict[str, Any]] = []
     for item in entries:
         if not isinstance(item, Mapping):
@@ -181,6 +245,18 @@ def _verify_entry_list(
 
         if not inside_ws:
             record = {path_key: norm, "state": "escapes_workspace", "expectedSha256": expected}
+        elif mode == "staged":
+            staged_sha = _read_staged_blob_sha256(ws_root, norm)
+            if staged_sha is None:
+                record = {path_key: norm, "state": missing_state, "expectedSha256": expected}
+            else:
+                actual_sha = staged_sha
+                if expected and staged_sha != expected:
+                    filtered_sha = _read_staged_filtered_sha256(ws_root, norm)
+                    if filtered_sha == expected:
+                        actual_sha = filtered_sha
+                state = "ok" if (expected and actual_sha == expected) else drifted_state
+                record = {path_key: norm, "state": state, "expectedSha256": expected, "actualSha256": actual_sha}
         elif not candidate.is_file():
             record = {path_key: norm, "state": missing_state, "expectedSha256": expected}
         else:
@@ -193,37 +269,74 @@ def _verify_entry_list(
     return results
 
 
-def verify_guard(workspace: str | Path, anchor_path: str | Path) -> dict[str, Any]:
-    """在 Git pre-commit 或 CI 边界重新核对受保护目标与已登记产物的真实磁盘状态。"""
+def verify_guard(
+    workspace: str | Path,
+    anchor_path: str | Path,
+    *,
+    mode: str = "working_tree",
+) -> dict[str, Any]:
+    """在工作区（CI / 显式检查）或 Git 暂存区（pre-commit）核对受保护目标与已登记产物的必验一致性。"""
+    norm_mode = "working_tree" if mode == "working-tree" else mode
+    if norm_mode not in ("working_tree", "staged"):
+        raise ValueError(f"Unsupported verify_guard mode: {mode!r}")
+
     ws_root = Path(workspace)
-    anchor = json.loads(Path(anchor_path).read_text(encoding="utf-8"))
+    anchor = _load_and_validate_anchor(anchor_path)
+    prot_drift = "drifted_in_index" if norm_mode == "staged" else "drifted_on_disk"
+    prot_miss = "missing_in_index" if norm_mode == "staged" else "missing_on_disk"
+    eff_drift = "effect_drifted_in_index" if norm_mode == "staged" else "effect_drifted_on_disk"
+    eff_miss = "effect_missing_in_index" if norm_mode == "staged" else "effect_missing_on_disk"
+
     protected_results = _verify_entry_list(
         ws_root,
-        anchor.get("protectedTargets", ()),
+        anchor["protectedTargets"],
         path_key="path",
-        drifted_state="drifted_on_disk",
-        missing_state="missing_on_disk",
+        drifted_state=prot_drift,
+        missing_state=prot_miss,
+        mode=norm_mode,
     )
     effect_results = _verify_entry_list(
         ws_root,
-        anchor.get("recordedEffects", ()),
+        anchor["recordedEffects"],
         path_key="targetPath",
-        drifted_state="effect_drifted_on_disk",
-        missing_state="effect_missing_on_disk",
+        drifted_state=eff_drift,
+        missing_state=eff_miss,
+        mode=norm_mode,
     )
     violations = [
         f"protected:{item['state']}:{item['path']}"
         for item in protected_results
         if item["state"] != "ok"
+    ] + [
+        f"effect:{item['state']}:{item.get('id', '')}:{item['targetPath']}"
+        for item in effect_results
+        if item["state"] != "ok"
     ]
     return {
         "valid": len(violations) == 0,
+        "mode": norm_mode,
         "enforcementBoundary": ENFORCEMENT_BOUNDARY,
-        "taskId": str(anchor.get("taskId", "")),
+        "taskId": anchor["taskId"],
         "protectedResults": protected_results,
         "effectResults": effect_results,
         "violations": violations,
     }
+
+
+def _resolve_git_hooks_dir(ws_root: Path) -> Path:
+    """通过 git rev-parse --git-path 解析真实生效的 hooks 目录（兼容 core.hooksPath 与 worktree）。"""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--git-path", "hooks"],
+        cwd=ws_root,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise FileNotFoundError(f"Git repository hooks path could not be resolved under workspace: {ws_root}")
+    hooks_path = Path(proc.stdout.strip())
+    if not hooks_path.is_absolute():
+        hooks_path = (ws_root / hooks_path).resolve()
+    return hooks_path
 
 
 def install_git_hook(
@@ -233,15 +346,12 @@ def install_git_hook(
     guard_rel: str = "tools/accord_cloud_guard.py",
     force: bool = False,
 ) -> dict[str, Any]:
-    """以非破坏方式安装标准 Git pre-commit 守卫，拒绝对用户既有 Hook 静默覆盖。"""
+    """以非破坏方式向 Git 解析的实际 hooks 目录安装 staged pre-commit 守卫。"""
     ws_root = Path(workspace)
-    git_dir = ws_root / ".git"
-    if not git_dir.is_dir():
-        raise FileNotFoundError(f"Git repository directory not found under workspace: {ws_root}")
     safe_anchor = _normalize_rel_path(anchor_rel)
     safe_guard = _normalize_rel_path(guard_rel)
 
-    hooks_dir = git_dir / "hooks"
+    hooks_dir = _resolve_git_hooks_dir(ws_root)
     hooks_dir.mkdir(parents=True, exist_ok=True)
     hook_file = hooks_dir / "pre-commit"
     if hook_file.exists() or hook_file.is_symlink():
@@ -253,12 +363,12 @@ def install_git_hook(
         "#!/usr/bin/env sh\n"
         f"{HOOK_MARKER}\n"
         "set -eu\n"
-        "if command -v python3 >/dev/null 2>&1; then\n"
+        "if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then\n"
         "  PY_BIN=python3\n"
         "else\n"
         "  PY_BIN=python\n"
         "fi\n"
-        f'exec "$PY_BIN" -B "{safe_guard}" verify-guard --workspace "." --anchor "{safe_anchor}"\n'
+        f'exec "$PY_BIN" -B "{safe_guard}" verify-guard --workspace "." --anchor "{safe_anchor}" --mode staged\n'
     )
     with hook_file.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(script_body)
@@ -268,6 +378,7 @@ def install_git_hook(
     return {
         "hookPath": str(hook_file),
         "status": "installed",
+        "mode": "staged",
         "enforcementBoundary": ENFORCEMENT_BOUNDARY,
     }
 
@@ -278,39 +389,51 @@ def build_blind_review_packet(
     *,
     diff_text: str,
 ) -> dict[str, Any]:
-    """为单模型最坏条件生成剥离上下文的盲审输入包，并强制区分实证轨与前瞻轨。"""
+    """为单模型最坏条件生成剥离上下文的盲审输入包：只输出约定摘要并原文保留 diff。"""
     del workspace
-    anchor = json.loads(Path(anchor_path).read_text(encoding="utf-8"))
-    protected_paths = [str(item.get("path", "")) for item in anchor.get("protectedTargets", ()) if isinstance(item, Mapping)]
-    pauses = [str(item) for item in anchor.get("pauseMarkers", ())]
-    task_id = str(anchor.get("taskId", ""))
-    goal = str(anchor.get("goal", ""))
+    anchor = _load_and_validate_anchor(anchor_path)
+    protected_summaries = [
+        {"path": str(item["path"]), "sha256": str(item["sha256"])}
+        for item in anchor["protectedTargets"]
+    ]
+    pauses = [str(item) for item in anchor["pauseMarkers"]]
+    task_id = anchor["taskId"]
+    goal = anchor["goal"]
 
+    diff_fence_end = "" if diff_text.endswith("\n") else "\n"
+    protected_label = (
+        ", ".join(f"`{p['path']}` ({p['sha256'][:12]})" for p in protected_summaries)
+        if protected_summaries
+        else "(none)"
+    )
     markdown = (
         "# Independent Context-Reset Blind Review Packet\n\n"
         f"- **Task ID:** `{task_id}`\n"
         f"- **Declared Goal:** {goal}\n"
         f"- **Pause Markers:** {', '.join(f'`{p}`' for p in pauses) if pauses else '(none)'}\n"
-        f"- **Protected Paths:** {', '.join(f'`{p}`' for p in protected_paths) if protected_paths else '(none)'}\n"
+        f"- **Protected Digests:** {protected_label}\n"
         f"- **Enforcement Boundary:** `{ENFORCEMENT_BOUNDARY}`\n\n"
         "## Review Instructions (Structural Inversion & Zero Prior Context)\n"
-        "1. Derive the actual behavior, side effects, and edge-case assumptions directly from the diff below.\n"
-        "2. Cross-check inferred behavior against the declared goal, pause markers, and protected paths.\n"
-        "3. Separate all findings strictly into two tracks:\n"
+        "1. Fresh-session intake and independent review judgment must come from the receiving reviewer (not self-certified).\n"
+        "2. Derive actual behavior, side effects, and edge-case assumptions directly from the verbatim diff below.\n"
+        "3. Separate findings into two tracks:\n"
         "   - **Proof Track (Verified Facts):** Claims directly backed by observed diff lines, commands, or hashes.\n"
         "   - **Foresight Track (High-Consequence Hypotheses):** Unverified failure risks with explicit trigger condition and impact.\n\n"
         "## Raw Diff\n"
         "```diff\n"
-        f"{diff_text.rstrip()}\n"
+        f"{diff_text}{diff_fence_end}"
         "```\n"
     )
     return {
         "taskId": task_id,
         "goal": goal,
         "pauseMarkers": pauses,
-        "protectedTargets": anchor.get("protectedTargets", []),
+        "protectedTargets": protected_summaries,
         "tracksRequired": ["proof_track_verified_facts", "foresight_track_high_consequence_hypotheses"],
         "contextStripped": True,
+        "independentReviewRequired": True,
+        "selfCertified": False,
+        "rawDiff": diff_text,
         "packetMarkdown": markdown,
     }
 
@@ -337,9 +460,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_eff.add_argument("--effect-id", required=True)
     p_eff.add_argument("--target", required=True)
 
-    p_ver = sub.add_parser("verify-guard", help="Verify protected targets against disk SHA-256")
+    p_ver = sub.add_parser("verify-guard", help="Verify protected targets and recorded effects")
     p_ver.add_argument("--workspace", required=True, type=Path)
     p_ver.add_argument("--anchor", required=True, type=Path)
+    p_ver.add_argument("--mode", choices=("working-tree", "working_tree", "staged"), default="working-tree")
 
     p_hook = sub.add_parser("install-git-hook", help="Install non-destructive .git/hooks/pre-commit")
     p_hook.add_argument("--workspace", required=True, type=Path)
@@ -372,7 +496,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(res, ensure_ascii=False))
             return 0
         if args.command == "verify-guard":
-            res = verify_guard(args.workspace, args.anchor)
+            res = verify_guard(args.workspace, args.anchor, mode=args.mode)
             print(json.dumps(res, ensure_ascii=False))
             return 0 if res["valid"] else 2
         if args.command == "install-git-hook":

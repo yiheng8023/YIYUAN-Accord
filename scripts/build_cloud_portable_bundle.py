@@ -6,7 +6,6 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import shutil
 import sys
 from typing import Any, Sequence
 
@@ -25,51 +24,70 @@ GUARD_SOURCE = "scripts/accord_cloud_guard.py"
 MAX_AGENTS_MD_BYTES = 8500
 ENFORCEMENT_BOUNDARY = "git_and_ci_boundary_only_no_pre_tool_hook"
 OTHER_SKILLS = ("coordinate-capabilities", "maintain-task-continuity", "verify-and-close-outcome")
+INSTALL_LEDGER_REL = ".accord/cloud-bundle-installed.json"
 
 CLOUD_ENTRY = """Follow the full meta-guidance embedded in `AGENTS.md` alongside this portable bundle.
 Use [references/meta-guidance.md](references/meta-guidance.md) and
 [references/meta-guidance.zh-CN.md](references/meta-guidance.zh-CN.md) when referencing the foundation text.
 
 Understand the request in the user's language, prefer native host tools, inspect relevant files on
-demand under `.agents/skills/`, preserve user-owned instructions (`AGENTS.md`, `CLAUDE.md`) and
-personal permissions, and keep `Proof Track` verified facts strictly separated from `Foresight Track` hypotheses."""
+demand under `.agents/skills/` (or `.claude/skills/` when Claude projection is included), preserve
+user-owned instructions (`AGENTS.md`, `CLAUDE.md`) and personal permissions, and keep `Proof Track`
+verified facts strictly separated from `Foresight Track` hypotheses."""
 
 CLOUD_LIFECYCLE_REPLACEMENT = b"host-specific plugin Hook or MCP loaders"
 
-CLAUDE_POINTER_MD = (
-    "@AGENTS.md\n\n"
-    "On-demand workflow Skills are located under `.agents/skills/`.\n"
-    "Deterministic protected-file checks run at Git `pre-commit` / CI via `tools/accord_cloud_guard.py`.\n"
+NATIVE_CAPABILITIES_MD = """# Cloud-Portable Host Capabilities
+
+Use the host's native file, shell, search, and repository-level instruction/Skill discovery
+(`AGENTS.md`, `.agents/skills/`, `.claude/skills/` when present, `.github/hooks/` when supported).
+Keep `tools/accord_cloud_guard.py` limited to deterministic artifact and Git index boundary checks.
+
+Respect `disable-model-invocation: true`, user-owned `AGENTS.md` / `CLAUDE.md`, and personal
+permissions; report unsupported host hooks or missing MCP capabilities explicitly as boundaries.
+"""
+
+CLAUDE_POINTER_BODY = (
+    "On-demand workflow Skills are located under `.claude/skills/` and `.agents/skills/`.\n"
+    "Deterministic protected-file checks run at Git `pre-commit` (`--mode staged`) / CI via `tools/accord_cloud_guard.py`.\n"
 )
 
 SETUP_SCRIPT_SH = """#!/usr/bin/env sh
 # Setup helper for cloud coding environments (Codex Cloud, Claude Code on the Web, Copilot coding agent)
 set -eu
-if command -v python3 >/dev/null 2>&1; then
+if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
   PY_BIN=python3
 else
   PY_BIN=python
 fi
 echo "YIYUAN Accord cloud bundle ready. Open standard files: AGENTS.md (or AGENTS.accord.md), .agents/skills/, tools/accord_cloud_guard.py"
 if [ -f ".accord/cloud-anchor.json" ] && [ -f "tools/accord_cloud_guard.py" ]; then
-  "$PY_BIN" -B tools/accord_cloud_guard.py verify-guard --workspace "." --anchor ".accord/cloud-anchor.json"
+  "$PY_BIN" -B tools/accord_cloud_guard.py verify-guard --workspace "." --anchor ".accord/cloud-anchor.json" --mode working-tree
 fi
 """
 
 
+def _render_claude_pointer(entry_file: str) -> bytes:
+    return f"@{entry_file}\n\n{CLAUDE_POINTER_BODY}".encode("utf-8")
+
+
 def _compose_agents_md(meta_guidance_en: str) -> bytes:
-    """将定稿英文元指导直接内联进 AGENTS.md，并附带渐进式 Skill 路由与云端真实降级声明。"""
-    header = "# YIYUAN Accord — Cloud-Portable Entry Guidance\n\n"
+    """将定稿英文元指导与中文原件索引内联进 AGENTS.md，并附带渐进式路由与云端降级边界。"""
+    header = (
+        "# YIYUAN Accord — Cloud-Portable Entry Guidance\n\n"
+        "> Chinese meta-guidance source: `.agents/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md` "
+        "(attribution: `.accord/LICENSE`, `.accord/NOTICE`).\n\n"
+    )
     footer = (
         "\n\n## Cloud Progressive Routing & Degradation Boundary\n\n"
-        "- **On-demand Skills (`.agents/skills/`):** Read the relevant `SKILL.md` only when the task needs it:\n"
+        "- **On-demand Skills (`.agents/skills/`, and `.claude/skills/` when wired):** Read the relevant `SKILL.md` only when needed:\n"
         "  - Task coordination & entry duties: `.agents/skills/deliver-demand-driven-outcome/SKILL.md`\n"
         "  - Capability discovery & delegation boundaries: `.agents/skills/coordinate-capabilities/SKILL.md`\n"
         "  - Interruption recovery & sole-writer reconciliation: `.agents/skills/maintain-task-continuity/SKILL.md`\n"
         "  - Plugin/extension setup & rollback hygiene: `.agents/skills/manage-plugin-lifecycle/SKILL.md`\n"
         "  - Verification & completion closure: `.agents/skills/verify-and-close-outcome/SKILL.md`\n"
         "- **Zero-Hook / Zero-MCP Cloud Boundary:** In cloud sandboxes without command hooks or local stdio MCP, "
-        "`AGENTS.md` handles turn-0 guidance delivery while `tools/accord_cloud_guard.py` (`pre-commit` / CI) "
+        "`AGENTS.md` handles turn-0 guidance delivery while `tools/accord_cloud_guard.py` (`pre-commit` `--mode staged` / CI) "
         "enforces protected-file `SHA-256` checks before commit/merge; no mid-turn `PreToolUse` interception is active.\n"
         "- **Dual-Track Honesty & Single-Model Blind Review:** Keep verified `Proof Track` facts separate from "
         "unverified `Foresight Track` hypotheses, and use `tools/accord_cloud_guard.py blind-review-packet` for "
@@ -79,6 +97,26 @@ def _compose_agents_md(meta_guidance_en: str) -> bytes:
     if len(rendered) >= MAX_AGENTS_MD_BYTES:
         raise ValueError(f"Generated AGENTS.md exceeds {MAX_AGENTS_MD_BYTES}-byte limit: {len(rendered)} bytes")
     return rendered
+
+
+def _add_skill_tree(
+    files: dict[str, bytes],
+    prefix: str,
+    *,
+    entry_skill_bytes: bytes,
+    lifecycle_bytes: bytes,
+    meta_en_bytes: bytes,
+    meta_zh_bytes: bytes,
+    other_skill_map: dict[str, bytes],
+) -> None:
+    """将完整五项 Skill 及所需参考资料写入指定开放标准目录前缀（.agents/skills 或 .claude/skills）。"""
+    files[f"{prefix}/{ENTRY}/SKILL.md"] = entry_skill_bytes
+    files[f"{prefix}/{ENTRY}/references/meta-guidance.md"] = meta_en_bytes
+    files[f"{prefix}/{ENTRY}/references/meta-guidance.zh-CN.md"] = meta_zh_bytes
+    files[f"{prefix}/coordinate-capabilities/references/native-capabilities.md"] = NATIVE_CAPABILITIES_MD.encode("utf-8")
+    files[f"{prefix}/manage-plugin-lifecycle/SKILL.md"] = lifecycle_bytes
+    for name, body in other_skill_map.items():
+        files[f"{prefix}/{name}/SKILL.md"] = body
 
 
 def build_cloud_bundle_files(*, include_claude_md: bool = False) -> dict[str, bytes]:
@@ -104,23 +142,38 @@ def build_cloud_bundle_files(*, include_claude_md: bool = False) -> dict[str, by
     if lifecycle_raw.count(placeholder) != 1:
         raise ValueError("Expected one {{setup_mechanism}} marker in manage-plugin-lifecycle.md")
     lifecycle_bytes = lifecycle_raw.replace(placeholder, CLOUD_LIFECYCLE_REPLACEMENT)
+    other_skill_map = {name: sources[f"product/skill-sources/{name}.md"].replace(b"\r\n", b"\n") for name in OTHER_SKILLS}
 
     agents_md_bytes = _compose_agents_md(meta_en_bytes.decode("utf-8"))
     files: dict[str, bytes] = {
         "LICENSE": sources["LICENSE"],
         "NOTICE": sources["NOTICE"],
+        ".accord/LICENSE": sources["LICENSE"],
+        ".accord/NOTICE": sources["NOTICE"],
         "AGENTS.md": agents_md_bytes,
-        f".agents/skills/{ENTRY}/SKILL.md": entry_skill_bytes,
-        f".agents/skills/{ENTRY}/references/meta-guidance.md": meta_en_bytes,
-        f".agents/skills/{ENTRY}/references/meta-guidance.zh-CN.md": meta_zh_bytes,
-        ".agents/skills/manage-plugin-lifecycle/SKILL.md": lifecycle_bytes,
         "tools/accord_cloud_guard.py": sources[GUARD_SOURCE].replace(b"\r\n", b"\n"),
         "tools/setup-accord-cloud.sh": SETUP_SCRIPT_SH.encode("utf-8"),
     }
-    for name in OTHER_SKILLS:
-        files[f".agents/skills/{name}/SKILL.md"] = sources[f"product/skill-sources/{name}.md"].replace(b"\r\n", b"\n")
+    _add_skill_tree(
+        files,
+        ".agents/skills",
+        entry_skill_bytes=entry_skill_bytes,
+        lifecycle_bytes=lifecycle_bytes,
+        meta_en_bytes=meta_en_bytes,
+        meta_zh_bytes=meta_zh_bytes,
+        other_skill_map=other_skill_map,
+    )
     if include_claude_md:
-        files["CLAUDE.md"] = CLAUDE_POINTER_MD.encode("utf-8")
+        files["CLAUDE.md"] = _render_claude_pointer("AGENTS.md")
+        _add_skill_tree(
+            files,
+            ".claude/skills",
+            entry_skill_bytes=entry_skill_bytes,
+            lifecycle_bytes=lifecycle_bytes,
+            meta_en_bytes=meta_en_bytes,
+            meta_zh_bytes=meta_zh_bytes,
+            other_skill_map=other_skill_map,
+        )
 
     metadata = json.loads(sources[METADATA_SOURCE])
     manifest = {
@@ -131,8 +184,8 @@ def build_cloud_bundle_files(*, include_claude_md: bool = False) -> dict[str, by
         "agentsMdBytes": len(agents_md_bytes),
         "cloudSubstitutionMap": {
             "turn0Guidance": "AGENTS.md (or AGENTS.accord.md when user AGENTS.md exists)",
-            "onDemandWorkflows": ".agents/skills/*/SKILL.md",
-            "deterministicGuard": "tools/accord_cloud_guard.py via .git/hooks/pre-commit & CI",
+            "onDemandWorkflows": ".agents/skills/*/SKILL.md (plus .claude/skills/*/SKILL.md when CLAUDE wiring enabled)",
+            "deterministicGuard": "tools/accord_cloud_guard.py --mode staged via .git hooks & CI",
             "environmentBootstrap": "tools/setup-accord-cloud.sh",
             "singleModelBlindReview": "tools/accord_cloud_guard.py blind-review-packet",
         },
@@ -140,6 +193,43 @@ def build_cloud_bundle_files(*, include_claude_md: bool = False) -> dict[str, by
     }
     files["manifest.json"] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     return files
+
+
+def _verify_bundle_manifest(bundle: Path) -> tuple[dict[str, Any], bytes, dict[str, bytes]]:
+    """装配前先行校验便携包 manifest 与全部成员 SHA-256 摘要。"""
+    manifest_path = bundle / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing manifest.json in bundle: {bundle}")
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    if manifest.get("schema") != "yiyuan.accord.cloud_portable_bundle.v1":
+        raise ValueError(f"Unsupported cloud bundle manifest schema: {manifest.get('schema')!r}")
+    file_hashes = manifest.get("files")
+    if not isinstance(file_hashes, dict) or "AGENTS.md" not in file_hashes:
+        raise ValueError("Invalid manifest files map in bundle")
+
+    loaded: dict[str, bytes] = {}
+    for rel, expected_sha in file_hashes.items():
+        rel_path = Path(rel)
+        if not rel_path.parts or rel_path.anchor or ".." in rel_path.parts:
+            raise ValueError(f"Unsafe manifest path: {rel!r}")
+        member = bundle / rel_path
+        if not member.is_file():
+            raise FileNotFoundError(f"Missing bundle member listed in manifest: {rel}")
+        data = member.read_bytes()
+        actual_sha = sha256(data).hexdigest()
+        if actual_sha != expected_sha:
+            raise ValueError(f"Bundle integrity mismatch at {rel}: expected {expected_sha}, got {actual_sha}")
+        loaded[rel] = data
+    return manifest, manifest_bytes, loaded
+
+
+def _load_install_ledger(ws: Path) -> dict[str, Any]:
+    ledger_path = ws / INSTALL_LEDGER_REL
+    if not ledger_path.is_file():
+        return {}
+    raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, dict) else {}
 
 
 def build(output_dir: str | Path, *, include_claude_md: bool = False) -> dict[str, Any]:
@@ -152,43 +242,124 @@ def build(output_dir: str | Path, *, include_claude_md: bool = False) -> dict[st
 
 
 def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dict[str, Any]:
-    """将云端便携包安全装配进目标工作区，存在用户既有 AGENTS.md 时保留原文件并使用 AGENTS.accord.md。"""
+    """前置核验清单、所有权与冲突后再写入；保留既有团队规则且重复执行幂等收敛至同一入口。"""
     bundle = Path(bundle_dir)
     ws = Path(workspace_dir)
+    manifest, manifest_bytes, bundle_members = _verify_bundle_manifest(bundle)
     ws.mkdir(parents=True, exist_ok=True)
 
+    ledger = _load_install_ledger(ws)
+    owned_files_raw = ledger.get("ownedFiles", {})
+    owned_files: dict[str, str] = {
+        str(k): str(v) for k, v in owned_files_raw.items()
+    } if isinstance(owned_files_raw, dict) else {}
+
+    agents_bytes = bundle_members["AGENTS.md"]
+    prev_entry = ledger.get("entryFile")
     user_agents = ws / "AGENTS.md"
-    if user_agents.exists() or user_agents.is_symlink():
-        entry_file = "AGENTS.accord.md"
-        status = "preserved_existing_user_agents_md"
-    else:
+
+    if (
+        prev_entry in ("AGENTS.md", "AGENTS.accord.md")
+        and (ws / prev_entry).is_file()
+        and (
+            (ws / prev_entry).read_bytes() == agents_bytes
+            or sha256((ws / prev_entry).read_bytes()).hexdigest() == owned_files.get(prev_entry)
+        )
+    ):
+        entry_file = str(prev_entry)
+        base_status = "already_up_to_date" if (ws / entry_file).read_bytes() == agents_bytes else "updated_existing_accord_entry"
+    elif not user_agents.exists() and not user_agents.is_symlink():
         entry_file = "AGENTS.md"
-        status = "installed_agents_md"
+        base_status = "installed_agents_md"
+    elif user_agents.is_file() and user_agents.read_bytes() == agents_bytes:
+        entry_file = "AGENTS.md"
+        base_status = "already_up_to_date"
+    else:
+        entry_file = "AGENTS.accord.md"
+        base_status = "preserved_existing_user_agents_md"
 
-    (ws / entry_file).write_bytes((bundle / "AGENTS.md").read_bytes())
+    planned: dict[str, bytes] = {entry_file: agents_bytes}
+    for rel, data in bundle_members.items():
+        if rel.startswith((".agents/skills/", ".claude/skills/", "tools/", ".accord/")):
+            planned[rel] = data
 
-    copied_paths: list[str] = [entry_file]
-    for subtree in (".agents/skills", "tools"):
-        src_root = bundle / subtree
-        if not src_root.is_dir():
-            continue
-        for item in sorted(src_root.rglob("*")):
-            if not item.is_file():
-                continue
-            rel = item.relative_to(bundle)
-            dest = ws / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(item, dest)
-            copied_paths.append(rel.as_posix())
-
-    claude_src = bundle / "CLAUDE.md"
-    if claude_src.is_file():
+    claude_wiring: dict[str, Any] = {"status": "not_requested"}
+    if "CLAUDE.md" in bundle_members:
+        claude_bytes = _render_claude_pointer(entry_file)
         claude_dest = ws / "CLAUDE.md"
-        if not claude_dest.exists() and not claude_dest.is_symlink():
-            shutil.copyfile(claude_src, claude_dest)
-            copied_paths.append("CLAUDE.md")
+        if claude_dest.is_symlink() or claude_dest.exists():
+            is_owned = (
+                claude_dest.is_file()
+                and (
+                    claude_dest.read_bytes() == claude_bytes
+                    or sha256(claude_dest.read_bytes()).hexdigest() == owned_files.get("CLAUDE.md")
+                )
+            )
+            if is_owned:
+                planned["CLAUDE.md"] = claude_bytes
+                claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
+            else:
+                claude_wiring = {
+                    "status": "preserved_existing_claude_md",
+                    "recommendedInclude": f"@{entry_file}",
+                }
+        else:
+            planned["CLAUDE.md"] = claude_bytes
+            claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
 
-    return {"status": status, "entryFile": entry_file, "installedFiles": copied_paths}
+    # 写入前一次性对所有计划目标做未归属内容冲突检查；任一冲突即零写入退出
+    conflicts: list[str] = []
+    for rel, expected_bytes in sorted(planned.items()):
+        dest = ws / rel
+        if not (dest.exists() or dest.is_symlink()):
+            continue
+        if not dest.is_file() or dest.is_symlink():
+            conflicts.append(rel)
+            continue
+        disk_bytes = dest.read_bytes()
+        if disk_bytes == expected_bytes:
+            continue
+        if sha256(disk_bytes).hexdigest() != owned_files.get(rel):
+            conflicts.append(rel)
+
+    if conflicts:
+        raise FileExistsError(
+            "Refusing to overwrite existing non-Accord workspace files: " + ", ".join(conflicts)
+        )
+
+    written_files: list[str] = []
+    for rel, expected_bytes in sorted(planned.items()):
+        dest = ws / rel
+        if dest.is_file() and dest.read_bytes() == expected_bytes:
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(expected_bytes)
+        written_files.append(rel)
+
+    next_owned = dict(owned_files)
+    for rel, data in planned.items():
+        next_owned[rel] = sha256(data).hexdigest()
+
+    ledger_payload = {
+        "schema": "yiyuan.accord.cloud_install_ledger.v1",
+        "accordVersion": manifest.get("accordVersion", ""),
+        "entryFile": entry_file,
+        "manifestSha256": sha256(manifest_bytes).hexdigest(),
+        "ownedFiles": next_owned,
+    }
+    ledger_path = ws / INSTALL_LEDGER_REL
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_bytes((json.dumps(ledger_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+    status = "already_up_to_date" if (not written_files and base_status != "preserved_existing_user_agents_md") else base_status
+    return {
+        "status": status,
+        "entryFile": entry_file,
+        "claudeWiring": claude_wiring,
+        "writtenFiles": written_files,
+        "installedFiles": sorted(planned.keys()),
+        "ledgerPath": INSTALL_LEDGER_REL,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:

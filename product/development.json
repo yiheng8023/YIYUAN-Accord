@@ -392,10 +392,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5456000,
+      "maxProductCodeAndTestBytes": 5462000,
       "maxTrackedFiles": 249,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured ~5,178,900 bytes across 249 tracked files after adding scripts/accord_cloud_guard.py, scripts/build_cloud_portable_bundle.py, tests/product/test_cloud_portable_bundle.py, and research/reviews/2026-12-02-cloud-hosts-and-zero-hook-workarounds.md on top of c0fa435e. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Measured ~5,183,600 bytes across 249 tracked files after completing the P1 cloud guard, idempotent bundle application, and host research corrections on top of c0fa435e. Keep five percent headroom and the existing primary-instruction limit."
     }
   },
   "source": {
