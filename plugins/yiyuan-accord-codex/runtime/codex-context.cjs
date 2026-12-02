@@ -795,7 +795,7 @@ function updateFrame(update, line, binding) {
     return kind === 'hooks.additional_context' && hostInstructionMessage(line, update.turnId, [kind], true);
   }
   if (line.type === 'turn_context') {
-    if (!update.directory || !checkpointRootContext({...update, ...previous, direct: true}, line, binding, update.previousContext)) return false;
+    if (!update.directory || !checkpointRootContext({...update, ...previous}, line, binding, update.previousContext)) return false;
     update.context = p;
     return true;
   }
@@ -1610,16 +1610,17 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const location = `${sourceRef}#byte=${row.offset}`;
     // A paired transport reply does not settle a business effect. Expose only
     // unanswered requests, the last exchange and the complete interrupted range.
-    if (stream && line.type === 'response_item' && boundedText(payload?.call_id, 200)) {
+    if (stream && line.type === 'response_item' && payload) {
       const id = payload.call_id;
       if (['function_call', 'custom_tool_call'].includes(payload.type)) {
-        if (unanswered.has(id) || unanswered.size >= 64 || payload.internal_chat_message_metadata_passthrough?.turn_id !== turn) {
+        if (!boundedText(id, 200) || unanswered.has(id) || unanswered.size >= 64 ||
+            payload.internal_chat_message_metadata_passthrough?.turn_id !== turn) {
           ambiguousCalls = true;
         } else {
           lastCall = {id, kind: payload.type, requestOffset: row.offset, requestSha256: digest};
           unanswered.set(id, lastCall);
         }
-      } else {
+      } else if (id) {
         const request = unanswered.get(id);
         if (request && payload.type === request.kind + '_output' && payload.internal_chat_message_metadata_passthrough?.turn_id === turn) {
           request.replyOffset = row.offset; request.replySha256 = digest;
@@ -1693,7 +1694,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           !ordinaryRootStart(payload, binding, {mode: turnMode}, UPDATE_TRIGGER) ||
           !checkpointPermissionsMatch(previousContext, settings, 'settings') || !consistentComposerEffort(settings) ||
           settings.model !== model || !samePath(settings.cwd, binding.cwd)) return empty('native-input-update-unproven');
-      update = {turnId: payload.turn_id, candidateModel: model, mode: turnMode, settings, multipleRoots: true,
+      update = {turnId: payload.turn_id, candidateModel: model, mode: turnMode, settings, multipleRoots: true, direct: true,
         attribution: payload.turn_attribution, settingsHash: sha(settings), previousContext, previousTurn: turn,
         previousStartOffset: activeRootOffset, lastCall, unanswered: [...unanswered.values()],
         startRef: location, startHash: digest, startOrdinal: line.ordinal, at, ordinal: line.ordinal};

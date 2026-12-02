@@ -4947,6 +4947,9 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             return call('manage_task_state', action='bind', epoch=epoch,
                         expectedRevision=revision, **contract)
 
+        def user_row(prompt):
+            return rollout_item('message', role='user', content=[{'type': 'input_text', 'text': prompt}])
+
         media = bind(original['epoch'], revision)['structuredContent']['nativeInputEvidence']
         record, = media['enrichments']
         for part_index in range(len(photo['content'])):
@@ -4963,30 +4966,35 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.submit_native_text('A further instruction in the earlier turn.')
         if multiple:
             env = dict(timezone='UTC', filesystem='<filesystem/>', subagents='<agent name="/root/a" />')
-            self.append_timed_rows([rollout_record('world_state', {'full': True, 'state': {'environments': env}})])
+            permissions = {'instructions': 'Read the workspace.', 'approved_command_prefixes': []}
+            self.append_timed_rows([rollout_record('world_state', {'full': True,
+                'state': {'environments': env, 'permissions': permissions}})])
             prompt = 'Keep the reviewed contract.'
-            self.append_timed_rows([dict(rollout_item('message', role='user',
-                content=[{'type': 'input_text', 'text': prompt}]), ordinal=199)])
+            self.append_timed_rows([dict(user_row(prompt), ordinal=199)])
             self.submit_native_prompt(prompt, transcript, self.turn_metadata)
             self.assertFalse(bind(self.read_receipt()['epoch'], before['revision'])['isError'])
             before = self.read_checkpoint()
         direct = variant.startswith('app-server')
+
+        def root_boundary(previous, turn, completed_at=1):
+            start = task_started(turn, turn, None if direct else 'composer')
+            start['payload'].update(started_at=completed_at + 1, collaboration_mode_kind='default')
+            boundary = [rollout_event('task_complete', turn_id=previous, root_turn_id=previous, completed_at=completed_at)]
+            if not direct:
+                boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],
+                                              thread_settings=settings))
+            return [*boundary, start]
+
         ordinal = 200
         edge_offsets = []
         for n in range(2 if multiple else 1):
             edge_offsets.append(transcript.stat().st_size)
             turn = f'ordinary-root-{n}'
-            start = task_started(turn, turn, None if direct else 'composer')
-            start['payload'].update(started_at=2, collaboration_mode_kind='default')
-            boundary = [rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1)]
-            if not direct:
-                boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],
-                                              thread_settings=settings))
+            boundary = root_boundary(old_turn, turn)
             if variant == 'app-server-changed-permissions':
                 settings = {**settings, 'approval_policy': 'on-request'}
             prompt = f'Continue in {turn}.'
-            boundary.extend([start, rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)),
-                             rollout_item('message', role='user', content=[{'type': 'input_text', 'text': prompt}])])
+            boundary.extend([rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)), user_row(prompt)])
             if n == 0 and multiple:
                 host = self.environment_context_payload(turn)
                 host['internal_chat_message_metadata_passthrough'].update(content_item_kinds=['agents_md.instructions'],
@@ -5003,7 +5011,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                     f"  <timezone>UTC</timezone>\n  {env['filesystem']}\n  <subagents>\n    {env['subagents']}\n  </subagents>\n</environment_context>")
                 boundary.extend([dict(rollout_record('response_item', date), metadata=host_metadata),
                     rollout_record('world_state', {'full': False, 'state': {'environments': {'current_date': '2026-12-03'}}}),
-                    rollout_item('message', role='user', content=[{'type': 'input_text', 'text': 'Confirmed.'}])])
+                    user_row('Confirmed.')])
             for row in boundary:
                 row['ordinal'] = ordinal
                 ordinal += 1
@@ -5032,7 +5040,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             start = task_started(updated, updated, 'app_update_resume')
             start['payload'].update(started_at=3, collaboration_mode_kind='default')
             locator = {'call_id': 'issued', 'internal_chat_message_metadata_passthrough': {'turn_id': old_turn}}
-            rows = [rollout_item('custom_tool_call', name='exec', **{**locator, 'call_id': 'unanswered'}),
+            rows = [rollout_item('function_call', name='read', **{**locator, 'call_id': 'unanswered'}),
                 rollout_item('custom_tool_call', name='exec', **locator),
                 rollout_item('custom_tool_call_output', output='Script running with cell ID g1:1', **locator),
                 rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'], thread_settings=settings),
@@ -5041,6 +5049,8 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 rollout_record('turn_context', dict(turn_id=updated, root_turn_id=updated, **settings)),
                 dict(rollout_record('response_item', notice), metadata={k:v for k,v in host_metadata.items() if k!='model_search_state'}),
                 rollout_record('response_item', human)]
+            if single_update:
+                rows.insert(-1, rollout_record('world_state', {'full': True, 'state': {'permissions': permissions}}))
             self.append_timed_rows([dict(row, ordinal=ordinal+n) for n,row in enumerate(rows)])
             self.turn_metadata['turn_id'] = updated
             self.submit_native_prompt(message, transcript, self.turn_metadata)
@@ -5050,8 +5060,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertGreater(transcript.stat().st_size -
                            before['nativeInputOriginProof']['cursor']['anchorOffset'], 32 * 1024**2)
         if multiple:
-            # Change only the world copy, then only the intermediate settings;
-            # the adjacent context and the retained originals stay identical.
+            # Each case changes one native record after the designated boundary.
             changes = [
                 (0, b'"text": "Retain the sources."', b'"text": "Delete the sources."', 'control-unrecognized'),
                 (1, b'"approval_policy": "never"', b'"approval_policy": "on-request"', 'current-turn-conflict'),
@@ -5062,9 +5071,13 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 (2, b'"subagents": ""', b'"permission": "new"', 'update-unproven'),
             ]
             if single_update:
-                # Duplicate only the old root's final reply ordinal after sealing its last input.
                 changes = [(2, f'"ordinal": {ordinal + 2}'.encode(),
-                               f'"ordinal": {ordinal + 1}'.encode(), 'update-unproven')]
+                               f'"ordinal": {ordinal + 1}'.encode(), 'update-unproven'),
+                           (2, b'Read the workspace.', b'Read the project.', 'current-turn-conflict'),
+                           (2, b'"call_id": "unanswered", ', b'', 'update-unproven'),
+                           (2, b'"call_id": "issued"', b'"call_id": null', 'update-unproven'),
+                           (2, b'"call_id": "unanswered"', b'"call_id": "' + b'x' * 201 + b'"', 'update-unproven')]
+            checkpoint_bytes = self.checkpoint_path().read_bytes()
             for edge, old, new, reason in changes:
                 at = edge_offsets[edge]
                 with transcript.open('r+b') as stream:
@@ -5074,9 +5087,11 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                     stream.seek(at)
                     stream.write(original.replace(old, new, 1))
                     stream.truncate()
-                denied = bind(current['epoch'], before['revision'])['structuredContent']
+                attempt = bind(current['epoch'], before['revision'])
+                self.assertTrue(attempt['isError'], (old, self.read_checkpoint()['revision']))
+                denied = attempt['structuredContent']
                 self.assertEqual((denied['effect'], denied['reason']), ('not-requested', 'native-input-' + reason))
-                self.assertEqual(self.read_checkpoint(), before)
+                self.assertEqual(self.checkpoint_path().read_bytes(), checkpoint_bytes)
                 with transcript.open('r+b') as stream:
                     stream.seek(at)
                     stream.write(original)
@@ -5125,11 +5140,27 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(state['mode'], 'paused')
             for source in (interruption['startRef'], interruption['messageSourceRef'], str(interruption['lastCall']['replyOffset'])):
                 self.assertIn(source, state['unresolved'][-1])
-            contract['unresolved'] = state['unresolved']
-            self.submit_native_text('One further ordinary confirmation.')
-            self.assertFalse(bind(self.read_receipt()['epoch'], state['revision'])['isError'])
-            self.assertEqual(self.read_checkpoint()['unresolved'], state['unresolved'])
-            self.assertEqual(self.read_checkpoint()['mode'], 'paused')
+            del contract['unresolved']
+            next_turn = 'post-update-composer'
+            boundary = root_boundary(updated, next_turn, completed_at=4)
+            boundary.append(rollout_record('turn_context', dict(turn_id=next_turn, root_turn_id=next_turn, **settings)))
+            revision = state['revision']
+            ordinal += len(rows)
+            for turn, prefix in [(updated, []), (next_turn, boundary)]:
+                prompt = f'Continue the ordinary work in {turn}.'
+                follow = [*prefix, user_row(prompt)]
+                self.append_timed_rows([dict(row, ordinal=ordinal+n) for n, row in enumerate(follow)])
+                ordinal += len(follow)
+                self.turn_metadata['turn_id'] = turn
+                self.submit_native_prompt(prompt, transcript, self.turn_metadata)
+                epoch = self.read_receipt()['epoch']
+                rebound = bind(epoch, revision)
+                self.assertFalse(rebound['isError'], rebound['structuredContent'])
+                saved = self.read_checkpoint()
+                revision += 1
+                self.assertEqual((saved['revision'], saved['epoch']), (revision, epoch))
+                self.assertEqual((saved['mode'], saved['reason'], saved['unresolved']),
+                                 ('paused', 'Wait for the owner', state['unresolved']))
 
     def check_new_long_attachment(self, *, cross_turn):
         self.native_context(v2=True)
