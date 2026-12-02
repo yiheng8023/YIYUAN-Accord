@@ -6,7 +6,7 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 本机维护开发包 r226 在 r223 运行时上采用 12 月 1 日的双语元指导。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
+**待发布。** 本机 r226 已加载 12 月 1 日的元指导，八项 Hook 已受信。主27负责共享检出和发行。Gemini 的协作事项全部闭环后再考虑发布。
 
 - **协作。** #3 至 #10 的代码和实测记录已随 #11 合入宿主集成分支，两轮 CI 共 18 项通过。维护包采用 #12 的双语原文。Antigravity 在 #13 修正云端回执与交付检查，主27复核新提交。[协作记录](#antigravity-collaboration) · [云端探索](https://github.com/yiheng8023/YIYUAN-Accord/pull/13)
 - **主线验收。** `b0985d07` 已准入已选入口交付并补齐 A01 所需证据。`2e5c3267` 已正式准入 A03 的无催促恢复，A03 其余三项沿用既有报告。A04、A07、A08 原报告可复核。A05 已见原位恢复，仍缺必要交权后的同业务首项交付，联合资格待核。[验收证据](#r223-acceptance-evidence)
@@ -33,6 +33,8 @@
 12 月 2 日，临时个人元指导的投放范围收至 ChatGPT/Codex、Antigravity、Claude Code、Pi 和 DeepSeek Harness。ZCode 恢复原有文件，Grok Build、Kimi Code CLI 撤回预置，OpenCode 沿用宿主已有的 Claude 回退。正式版在对应入口实装后只清除重复的个人元指导，逐一保留并核对用户其他规则。Codex Cloud 和 Antigravity Remote Agents 的同一次仓库检查已有回读，云端探索可随独立 PR 继续。[临时规则处置](C:/t/accord-r226-maintenance/temporary-guidance-scope.json) · [双端观测](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7343787119)
 
 r226 修正了 A05 的一个判断分歧。宿主有用量待回报时，观察接口已能读出输入核验余量，评估接口此前会遗漏这一信号。现在，在相同代次的有效收据上，下一段已观测长度足以耗尽余量时建议准备接管，余量为零时优先保留恢复资料。两种结果都保留源端写权。主27 的新增记录出现三次原位压缩，Antigravity 同一原件新增 106 条记录。正式准入仍需自然必要的交权与接收方同业务首项交付。[观测与定向回归](C:/t/accord-a05-dec02-_etolx2x/event-delta-and-r226-check.json)
+
+本机 Codex 开发包 `ecff2850` 的 30 个安装文件已对齐提交，当前主线程的 MCP 回报 r226。桌面运行时新建的临时本机会话收到来源为插件的 `SessionStart`，其中逐字节含一份 5,825 字节的新英文正文，随后的输入 Hook 只交付状态提示。该会话正确复述副标题及原则与事实的关系，完成后控制进程退出。15 项定向回归通过，提交的开发、产品、Codex 静态检查均通过。[安装回读](C:/t/accord-r226-maintenance/developer-install.json) · [主线程实载](C:/t/accord-r226-maintenance/active-runtime.json) · [新会话原生事件](C:/t/accord-r226-maintenance/fresh-entry.json) · [提交检查](C:/t/accord-r226-maintenance/committed/result.json)
 
 <a id="antigravity-collaboration"></a>
 
