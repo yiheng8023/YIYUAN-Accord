@@ -12,7 +12,7 @@
 - **主线验收。** A01 已完成已选入口交付，A03 已准入无催促恢复。A04、A07、A08 沿用原报告。A05 本版按受限窗口实机接管、原位恢复和原登记义务逐项复核。原案已有三项正式支持，另外三项需要独立裁定。无外力的自然危机接管转为发布后长期观察。[本版裁定与续绑](#r228-continuity) · [验收证据](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
-- **持续工作。** 普通任务按需选用能力并复用已核效果。[图及配套](#dynamic-graph-work)随主线推进。[长期对照](../../research/evaluations/accord-toggle-v1.md)继续保留。
+- **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md) · [研究与反馈](#pr4-follow-through)
 
 [逐轮记录与证据](#r223-work-evidence) · [验收规则](ACCEPTANCE-v3.3.md) · [接续索引](CONTINUATION.md)
 
@@ -53,6 +53,12 @@ r228 核对了宿主的午夜日期记录，以及客户端更新打断普通回
 **主27实际续绑与试合。** r228 的八项 Hook 均已受信。主27实载该版 MCP，第 188 条输入将修订 165 续至 166，保留原有 31 项并登记一次待核的中断效果。实际对账 Antigravity 讨论时，第 190 条输入续至 167。随后从本机原件核回同一目标、两个输入、发行输出条件及全部 32 项的原顺序。两次均由主27持有写权。本机试合提交 `36c8dd4e` 含主线 `70afc84d` 与截至 #12 的宿主集成结果，产品和开发静态检查通过。#13、#14 另行复核，试合尚无整版候选资格。[首次正式续绑](C:/t/accord-r228-maintenance/formal-checkpoint-166.json) · [本机试合](C:/t/r227-merge-prep/.git/r228-combined-trial.json) · [多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
 
 <a id="antigravity-collaboration"></a>
+
+<a id="pr4-follow-through"></a>
+
+**多日协作讨论的取舍（12 月 3 日）。** 用已有意图、约束和暂停解释新输入，遇到重述可以继续原任务，遇到纠正则核受影响的决定。只有影响执行且不能由已有上下文解决的冲突才需用户裁决。首次使用材料优先从已获审阅的真实启停样本中选择，保留反例、额外开销和复核入口。新增配额可用于提前核对、简化或取消工作，排期计入人工关注、审阅、集成和长期维护成本。[多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
+
+沿[现有长期对照](../../research/evaluations/accord-toggle-v1.md)观察普通任务中外部能力从推荐、授权、采用到保留或退役的实际价值。对无法直接回读的中断效果，保留具体目标、未知状态及可追溯的责任人处置。评审者共有的盲区、图外影响、用户延迟反馈、何时结束或凭何种新证据重开，随实案研究。发行后小范围征集反例仍待实际条件与传播决定；这批研究沿用唯一计划索引。
 
 12 月 3 日，主27核实 `c2349288` 的 30 个安装文件和 8 项 Hook 信任。第 186 条输入确认 r227，当前 MCP 自报该版本。实际调用在同一回合的日期更新处要求核对输入，回读检查点仍为修订 165，31 项未决完整。宿主环境提示的下一条原件仅更新日期，稍后的真实用户确认独立匹配第 186 条收据。[实载](C:/t/accord-r227-maintenance/active-runtime.json) · [正式调用和三条原件](C:/t/accord-r227-maintenance/midnight-rebind.json)
 
