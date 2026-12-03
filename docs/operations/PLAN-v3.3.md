@@ -8,7 +8,7 @@
 
 **待发布。** 本机 r228 的八项 Hook 均已受信，主27 的 MCP 已实载该版。最近一次正式续绑到第 190 条输入、修订 167。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
 
-- **协作。** 含 A05 改动的主线与截至 #12 的宿主集成已在本机试合，产品和开发静态检查通过。#14 已修正信封导出上限，文件身份、接收端长度与动作 ID 仍待修正。集成 CI 的 Windows、Ubuntu 作业已通过，macOS 重试待结果。#13 云端探索的产物核验已修，另三项已反馈。[试合回读](C:/t/a05191/combined-trial.json) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7355529640) · [集成 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46903699555) · [#13 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7356009298)
+- **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 已核准动作 ID 的精确匹配，来件原始长度和不确定的文件身份仍待修正。#15 首用说明已审，等托管结果。主线 #16 已修正生命周期采集与复核的退出判据。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7366706416) · [#15](https://github.com/yiheng8023/YIYUAN-Accord/pull/15) · [#16](https://github.com/yiheng8023/YIYUAN-Accord/pull/16)
 - **主线验收。** A05 在候选 `186b608a` 正式准入，原登记业务与受限窗口接管实测各支持三项，六项义务已齐。无外力的自然危机接管持续观察。A01 已完成已选入口交付，A03 已准入无催促恢复，A04、A07、A08 沿用原报告。[A05 裁定与续绑](#r228-continuity) · [验收证据](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
@@ -55,6 +55,10 @@ r228 核对了宿主的午夜日期记录，以及客户端更新打断普通回
 本次裁定两次核回了主27的原生调用身份、当前用户输入及修订 167。第 191、192 条输入已与原行核对。自旧锚点到第 192 条原行的跨度已超出正式读取上限 96 MiB，主线程的全历史检查点仍以第 190 条为止，保留 32 项未决及源端写权。[主线程核对范围](C:/t/a05191/root-tail-reviewed.json)
 
 同日复核了 #13 的一次 macOS 宿主升级。暂停任务已恢复，七个生命周期阶段中六个通过。中断阶段进程退出码为 0，进程组也已消失，首次确认比宽限期晚 66.343 毫秒，独立复核据此拒绝该阶段。该观察器与集成分支代码一致，两个工作流使用相同的原生生命周期作业。集成分支已请求重试三个未获 runner 的 macOS 作业，其中包含此项。[失败作业](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46950143924/job/143708764935) · [原始工件](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46950143924/artifacts/15644708019) · [集成重试](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46903699555)
+
+含正式 A05 的主线与截至 #12 的宿主集成已在 `ec831a85` 试合，产品及开发静态检查通过。集成 CI 的 Windows、Ubuntu 作业已通过。#13 的云端原型已修正产物核验，另三项意见仍在原 PR 跟进。[试合回读](C:/t/a05191/combined-trial.json) · [#13 意见](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7356009298)
+
+主线 `f83754a0` 与宿主集成 PR #16 的观察器相同。采集器现在在启动下一阶段和登记替换宿主之前复核时限与退出结果。用上述 macOS 记录的时间差做定向实验，采集停在发现阶段，派发模型回合数为零。独立复核还覆盖了提前自然退出、强制回收和健康包重试失败。包重试退出码为 2 时停止卸载，退出码为 0 且内容相同时才派发卸载。两个分支均归还五个临时根。71 项相关测试与主线、集成分支的静态检查通过。[修复及托管检查](https://github.com/yiheng8023/YIYUAN-Accord/pull/16) · [时间差回读](C:/t/accord-main195-ptclblwb/producer-result.json) · [重试对照](C:/t/a05191/base/healthy-retry-review-195/healthy-retry-producer-check.json)
 
 **主27实际续绑与试合。** r228 的八项 Hook 均已受信。主27实载该版 MCP，第 188 条输入将修订 165 续至 166，保留原有 31 项并登记一次待核的中断效果。实际对账 Antigravity 讨论时，第 190 条输入续至 167。随后从本机原件核回同一目标、两个输入、发行输出条件及全部 32 项的原顺序。两次均由主27持有写权。本机试合提交 `36c8dd4e` 含主线 `70afc84d` 与截至 #12 的宿主集成结果，产品和开发静态检查通过。#13、#14 另行复核，试合尚无整版候选资格。[首次正式续绑](C:/t/accord-r228-maintenance/formal-checkpoint-166.json) · [本机试合](C:/t/r227-merge-prep/.git/r228-combined-trial.json) · [多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
 
