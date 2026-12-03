@@ -4443,68 +4443,81 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 self.turn_metadata['model'] = 'observed-model'
 
     def test_retained_cursor_exact_32mib_budget_measures_reads_and_locked_recheck(self):
-        self.native_context()
+        self.native_context(age=90)
         transcript = self.rollout_path()
         lines = transcript.read_bytes().splitlines(keepends=True)
         prefix = b'{"type":"response_item","payload":{"type":"message","role":"assistant","content":"'
         suffix = b'"}}\n'
-        with transcript.open('wb') as stream:
-            stream.write(lines[0])
-            for _ in range(3): stream.write(prefix + b'x' * (1024 * 1024) + suffix)
-            stream.write(b''.join(lines[1:]))
+        mib = 1024 * 1024
+        padding = prefix + b'x' * mib + suffix
+        transcript.write_bytes(lines[0] + padding * 3 + b''.join(lines[1:]))
         self.append_native_message(id='source-before-long-tail')
         self.reconcile_initial_input()
         receipt = self.receipt_path(); original = receipt.read_bytes()
         anchor = json.loads(original)['nativeInputReconciliation']['cursor']['anchorOffset']
+        limit = anchor + 32 * mib
+        def inspect(**arguments):
+            return self.inspect({**self.params, 'arguments': {'cwd': str(self.work), **(arguments or {'includeContext': True})}})['value']
+        def assess(basis, decision, reason, **changes):
+            result = inspect(contextAssessment={**basis, **changes})['contextAssessment']
+            self.assertEqual((result['decision'], result['reasons']), (decision, [reason]))
+            self.assertFalse(result['sourceReleaseAllowed'])
+            return result
+        def typed(total, stamp=None):
+            record = self.response_usage_record(self.turn_metadata['turn_id'], total)
+            self.append_rollout(transcript, {'timestamp': stamp or datetime.now(timezone.utc).isoformat(), **record})
+            return record['payload']['usage']
+        def fill_to(remaining):
+            full, rest = divmod(limit - transcript.stat().st_size - remaining, mib)
+            if 0 < rest < len(prefix) + len(suffix): full -= 1; rest += mib
+            with transcript.open('ab') as stream:
+                for size in [mib] * full + ([rest] if rest else []):
+                    stream.write(prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
         self.append_context_usage(4700)
         records = self.read_rollout(transcript)
         context = next(row for row in records if row['type'] == 'turn_context')
-        initial_size = transcript.stat().st_size
-        for rebuilt, pending in ((False, False), (False, True), (True, False)):
-            with transcript.open('r+b') as stream: stream.truncate(initial_size)
+        baseline = transcript.read_bytes()
+        for rebuilt, pending in ((False, None), (False, 'paired'), (False, 'first'), (True, None)):
+            transcript.write_bytes(baseline)
             if rebuilt:
                 _, rebuild_bytes = self.append_desktop_rebuild(context, records[-1])
-            if pending:
-                turn = self.turn_metadata['turn_id']
-                paired = self.response_usage_record(turn, 4700)
-                self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **paired})
-                self.append_context_usage(4700, paired['payload']['usage'])
-                self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(),
-                    **self.response_usage_record(turn, 4800)})
+            if pending == 'paired': self.append_context_usage(4700, typed(4700))
+            if pending == 'first': self.append_rollout(transcript, context)
+            if pending: typed(4800)
             short_source = transcript.read_bytes()
-            preview = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True}}
-            self.assertNotIn('recoveryAdvice', self.inspect(preview)['value']['context'])
-            remaining = anchor + 32 * 1024 * 1024 - len(short_source) - 1
-            full, rest = divmod(remaining, 1024 * 1024)
-            if 0 < rest < len(prefix) + len(suffix): full -= 1; rest += 1024 * 1024
-            with transcript.open('ab') as stream:
-                for size in [1024 * 1024] * full + ([rest] if rest else []):
-                    stream.write(prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
-            near = self.inspect(preview)['value']
+            roomy = inspect()
+            self.assertNotIn('recoveryAdvice', roomy['context'])
+            if pending == 'first':
+                self.assertIsNone(roomy['context']['windowTokens'])
+                assess(self.context_assessment(roomy), 'reassess', 'native-window-report-pending')
+            fill_to(1)
+            near = inspect()
             self.assertEqual(near['context']['inputVerificationRemainingBytes'], 1)
             self.assertIn('fresh carrier', near['context']['recoveryAdvice'])
-            self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': self.context_assessment(near)}
-            forecast = self.inspect()['value']['contextAssessment']
+            basis = self.context_assessment(near)
             span = 'last-rebuild' if rebuilt else 'response-span'
+            forecast = assess(basis, 'prepare-handoff', span + '-would-exhaust-input-verification-window')
             if pending:
                 self.assertEqual(near['context']['pendingUsage']['totalTokens'], 4800)
-                self.assertEqual(near['context']['reason'], 'previous-paired-response')
+                reason = 'previous-paired-response' if pending == 'paired' else 'native-window-report-pending'
+                self.assertEqual(near['context']['reason'], reason)
                 self.assertEqual(forecast['capacityFit'], 'unknown')
-                self.assertFalse(forecast['sourceReleaseAllowed'])
                 for change, reason in (({'contextGeneration': '0' * 64}, 'native-transcript-observation-changed-or-unavailable'),
                                        ({'validUntilMs': 0}, 'assessment-expired-or-invalid-time')):
-                    params = {**self.params, 'arguments': {'cwd': str(self.work),
-                        'contextAssessment': self.context_assessment(near, **change)}}
-                    self.assertEqual(self.inspect(params)['value']['contextAssessment']['reasons'], [reason])
-            self.assertEqual(forecast['decision'], 'prepare-handoff', forecast)
-            self.assertEqual(forecast['reasons'], [span + '-would-exhaust-input-verification-window'])
-            if pending:
+                    assess(basis, 'reassess', reason, **change)
                 with transcript.open('ab') as stream: stream.write(b'\n')
-                full_window = self.inspect()['value']['contextAssessment']
-                self.assertEqual(full_window['decision'], 'preserve-recovery')
-                self.assertEqual(full_window['reasons'], ['input-verification-window-full'])
+                assess(basis, 'preserve-recovery', 'input-verification-window-full')
+                transcript.write_bytes(short_source)
+                if pending == 'first':
+                    self.append_rollout(transcript, context)
+                    self.append_context_usage(4700, typed(4700, context['timestamp']))
+                fill_to(128 * 1024)
+                usage = typed(4900)
+                if pending == 'first': self.append_context_usage(4900, usage)
+                else: typed(5000)
+                self.assertEqual('recoveryAdvice' in inspect()['context'], pending == 'first')
         with transcript.open('ab') as stream: stream.write(b'\n')
-        self.assertEqual(transcript.stat().st_size - anchor, 32 * 1024 * 1024)
+        self.assertEqual(transcript.stat().st_size, limit)
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeContext': True,
                                              'includeNativeInputs': True}}
         script = r"""
@@ -4547,38 +4560,32 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         self.assertEqual(observed['lastResponseTokens'], 4700)
         self.assertEqual(observed['compaction']['sourceBytes'], rebuild_bytes)
         self.assertEqual(observed['inputVerificationRemainingBytes'], 0)
-        self.params['arguments'] = {'cwd': str(self.work), 'includeContext': True}
-        assessment = self.context_assessment(self.inspect()['value'])
-        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
-        decision = self.inspect()['value']['contextAssessment']
-        self.assertEqual((decision['capacityFit'], decision['decision']), ('fits', 'preserve-recovery'))
-        self.assertFalse(decision['sourceReleaseAllowed'])
+        assessment = self.context_assessment(inspect())
+        self.assertEqual(assess(assessment, 'preserve-recovery', 'input-verification-window-full')['capacityFit'], 'fits')
         self.assertGreaterEqual(len(result['scans']), 4)
         for scan in result['scans']:
-            self.assertEqual(scan['bytes'], 32 * 1024 * 1024 + 64 * 1024, scan)
-            self.assertLessEqual(scan['maxRead'], 1024 * 1024)
+            self.assertEqual(scan['bytes'], 32 * mib + 64 * 1024, scan)
+            self.assertLessEqual(scan['maxRead'], mib)
             self.assertEqual(scan['priorReads'], 0)
         self.assertTrue(any(scan['inputLockedBytes'] > 0 for scan in result['scans']))
         self.assertEqual(receipt.read_bytes(), original)
         print('retained-32mib-measurement=' + json.dumps({key: result[key] for key in (
             'scans', 'holds', 'inspectMs', 'bindMs', 'memory', 'maxRssKiB')}, separators=(',', ':')))
         budget_source = transcript.read_bytes()
-        size = anchor + 32 * 1024 * 1024 - 64 * 1024 - 8192 - len(short_source)
+        size = limit - 64 * 1024 - 8192 - len(short_source)
         transcript.write_bytes(short_source + prefix + b'x' * (size - len(prefix) - len(suffix)) + suffix)
         measured = self.run_node_json(['-e', script, str(BRIDGE)],
             {**request, 'reader': str(ROOT / 'runtime' / 'codex-context.cjs')})
         limited = self.json_output(measured)
         self.assertTrue(limited['changed'], limited)
         self.assertEqual(limited['inspected']['state'], 'unknown')
-        self.assertLessEqual(sum(scan['bytes'] for scan in limited['scans']), 32 * 1024 * 1024)
+        self.assertLessEqual(sum(scan['bytes'] for scan in limited['scans']), 32 * mib)
         transcript.write_bytes(budget_source)
         with transcript.open('ab') as stream: stream.write(b'\n')
-        self.assertEqual(self.input_evidence()['reason'],
-                         'native-input-recovery-range-exceeded')
-        self.params['arguments'] = {'cwd': str(self.work), 'includeContext': True}
-        self.assertEqual(self.inspect()['value']['context']['reason'], 'native-input-recovery-range-exceeded')
-        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
-        self.assertEqual(self.inspect()['value']['contextAssessment']['reasons'], ['native-input-recovery-range-exceeded'])
+        exceeded = 'native-input-recovery-range-exceeded'
+        self.assertEqual(self.input_evidence()['reason'], exceeded)
+        self.assertEqual(inspect()['context']['reason'], exceeded)
+        assess(assessment, 'preserve-recovery', exceeded)
 
     def test_capacity_only_observation_preserves_out_of_range_input_gate(self):
         self.native_context()

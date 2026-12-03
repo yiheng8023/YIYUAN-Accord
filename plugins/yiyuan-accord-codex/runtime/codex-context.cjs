@@ -3180,11 +3180,13 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (line.type === 'token_usage_record') {
       const at = Date.parse(line.timestamp);
+      const previousAt = typedUsage?.at ?? latestToken?.observedAtMs;
+      const spanStart = at >= previousAt ? typedUsage?.offset ?? latestToken.offset : row.offset;
       requiresPairedUsage = true;
       typedUsage = boundedText(currentRoot, 200) && integer(at) && at >= targetContext.at && at <= now &&
         (!latestToken || at >= latestToken.sampleAtMs) &&
         nativeExecutionRecord(line, binding, binding.turnId, currentRoot)
-        ? {at, offset: row.offset, usage: line.payload.usage} : null;
+        ? {at, spanStart, offset: row.offset, usage: line.payload.usage} : null;
       if (!typedUsage) latestToken = null;
       pendingGeneration = 'native-response-usage-unmatched';
       continue;
@@ -3223,7 +3225,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       continue;
     }
     rebuildPending ||= beforeCompletion;
-    responseSpanBytes = latestToken ? row.offset - latestToken.offset : 0;
+    responseSpanBytes = row.offset - (responseUsage?.spanStart ?? latestToken?.offset ?? row.offset);
     latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
       sampleAtMs, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
@@ -3240,20 +3242,20 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const pendingUsage = typedUsage && now - typedUsage.at < maxAgeMs
     ? {totalTokens: typedUsage.usage.total_tokens, observedAtMs: typedUsage.at,
       sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`} : null;
-  if (pendingUsage && (latestToken?.typedUsageOffset === undefined || now - latestToken.observedAtMs >= maxAgeMs)) {
-    return finish({...empty('native-window-report-pending'), pendingUsage});
-  }
-  if (!latestToken) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),
+  const unpaired = pendingUsage && (latestToken?.typedUsageOffset === undefined || now - latestToken.observedAtMs >= maxAgeMs);
+  const sample = unpaired ? typedUsage : latestToken;
+  if (!sample) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),
     ...(compaction ? {compaction} : {})};
-  if (capacitySourceCursor && (!integer(targetContext.at) || targetContext.at > latestToken.observedAtMs)) {
+  const observedAtMs = sample.at ?? sample.observedAtMs;
+  if (capacitySourceCursor && (!integer(targetContext.at) || targetContext.at > observedAtMs)) {
     return empty('token-count-precedes-turn-context');
   }
-  if (latestToken.observedAtMs > now || latestToken.sampleAtMs > now) return empty('token-count-from-future');
-  const validUntilMs = latestToken.observedAtMs + maxAgeMs;
+  if (observedAtMs > now || latestToken?.sampleAtMs > now) return empty('token-count-from-future');
+  const validUntilMs = observedAtMs + maxAgeMs;
   if (!Number.isSafeInteger(validUntilMs) || validUntilMs <= now) {
-    return {...empty('token-count-expired'), observedAtMs: latestToken.observedAtMs,
+    return {...empty('token-count-expired'), observedAtMs,
       validUntilMs: Number.isSafeInteger(validUntilMs) ? validUntilMs : null,
-      sampleAgeMs: now - latestToken.observedAtMs};
+      sampleAgeMs: now - observedAtMs};
   }
 
   const conditions = {
@@ -3267,24 +3269,24 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         model: liveHost.host.model, hostVersion: liveHost.host.hostVersion,
       },
       model: binding.model, sourceIdentity: {dev: identity.dev, ino: identity.ino},
-      windowTokens: latestToken.window, turnContextOffset: targetContext.offset, generationEvents}),
+      windowTokens: unpaired ? null : latestToken.window, turnContextOffset: targetContext.offset, generationEvents}),
   };
-  const sourceRef = `${rolloutRef}#byte=${latestToken.offset}`;
-  const observationId = sha({conditions, identity, latestToken, sourceRef,
+  const sourceRef = `${rolloutRef}#byte=${sample.offset}`;
+  const observationId = sha({conditions, identity, latestToken: sample, sourceRef,
     recordedHostVersion: meta.cli_version, hostSourceRef: liveHost.host?.sourceRef ?? null});
+  const basis = {conditions, observationId, sourceRef, observedAtMs, validUntilMs, ...(compaction ? {compaction} : {}),
+    ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length,
+      responseSpanSourceBytes: Math.max(pendingUsage ? typedUsage.offset - typedUsage.spanStart : responseSpanBytes,
+        tailOffset + tail.length - (pendingUsage ? typedUsage.offset : latestToken.offset))} : {})};
+  if (unpaired) return finish({...empty('native-window-report-pending'), pendingUsage, ...(retainedOrigin ? basis : {})});
   return finish({
-    state: 'observed', reason: pendingUsage ? 'previous-paired-response' : 'native-last-response-boundary', conditions,
+    ...basis, state: 'observed', reason: pendingUsage ? 'previous-paired-response' : 'native-last-response-boundary',
     lastResponseTokens: latestToken.last,
     lastResponseScope: pendingUsage ? 'paired-response-before-pending-window' : 'last-native-response-boundary',
     ...(pendingUsage ? {pendingUsage} : {}),
     cumulativeTokens: latestToken.cumulative, cumulativeScope: 'session-cumulative-not-occupancy',
-    windowTokens: latestToken.window, observedAtMs: latestToken.observedAtMs, validUntilMs,
-    sampleAgeMs: now - latestToken.observedAtMs,
-    observationId, sourceRef, recordedHostVersion: meta.cli_version,
+    windowTokens: latestToken.window, sampleAgeMs: now - observedAtMs, recordedHostVersion: meta.cli_version,
     ...(latestToken.typedUsageOffset !== undefined ? {typedUsageSourceRef: `${rolloutRef}#byte=${latestToken.typedUsageOffset}`} : {}),
-    ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length,
-      responseSpanSourceBytes: Math.max(responseSpanBytes, tailOffset + tail.length - latestToken.offset)} : {}),
-    ...(compaction ? {compaction} : {}),
     hostSourceRef: liveHost.host?.sourceRef ?? null,
     ...(association ? {turnAssociation: association} : {}),
   });

@@ -1077,23 +1077,24 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   }
   let nativeRemaining = null;
   let transcript = null;
+  const hasSignals = Object.hasOwn(request, 'signals');
   if (request.nativeContext === true) {
     transcript = transcriptObservation;
-    if (!Object.hasOwn(request, 'signals') && transcript?.reason === 'native-input-recovery-range-exceeded') {
+    if (!hasSignals && transcript?.reason === 'native-input-recovery-range-exceeded') {
       return stop('preserve-recovery', transcript.reason);
     }
-    if (!Object.hasOwn(request, 'signals') && transcript?.state !== 'observed' &&
-        (transcript?.pendingUsage || transcript?.reason === 'native-window-report-pending')) {
+    const unpaired = transcript?.reason === 'native-window-report-pending' && transcript.pendingUsage;
+    if (!hasSignals && unpaired && !transcript.conditions) {
       return stop('reassess', 'native-window-report-pending');
     }
-    if (Object.hasOwn(request, 'signals') || transcript?.state !== 'observed' ||
+    if (hasSignals || (transcript?.state !== 'observed' && !unpaired) ||
         canonical(transcript.conditions) !== canonical(scope) || transcript.validUntilMs <= now) {
       return stop('reassess', 'native-transcript-observation-changed-or-unavailable');
     }
     result.observationId = transcript.observationId;
     result.nativeSourceRef = transcript.sourceRef;
   }
-  if (Object.hasOwn(request, 'signals')) {
+  if (hasSignals) {
     const current = observeContext(request.signals, now);
     if (current.state !== 'window-observed' || current.observationId !== assessment.observationId ||
         canonical(current.conditions) !== canonical(scope) ||
