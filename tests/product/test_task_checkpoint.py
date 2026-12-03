@@ -5091,7 +5091,8 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 date = self.environment_context_payload(turn)
                 date['content'][0]['text'] = ('<environment_context>\n  <current_date>2026-12-03</current_date>\n'
                     f"  <timezone>UTC</timezone>\n  {env['filesystem']}\n  <subagents>\n    {env['subagents']}\n  </subagents>\n</environment_context>")
-                boundary.extend([dict(rollout_record('response_item', date), metadata=host_metadata),
+                date_metadata = host_metadata if single_update else producer
+                boundary.extend([dict(rollout_record('response_item', date), metadata=date_metadata),
                     rollout_record('world_state', {'full': False, 'state': {'environments': {'current_date': '2026-12-03'}}}),
                     rollout_text_message('Confirmed.')])
             submit_turn(turn, prompt, boundary)

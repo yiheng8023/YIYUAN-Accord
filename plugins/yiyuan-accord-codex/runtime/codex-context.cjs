@@ -1752,7 +1752,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       guidance = {section: 'agents_md', state: {agents_md: {text: body}}, disposition: 'host-workspace-instructions-require-review'};
     } else if (stream && environment && hookAt !== null && !pendingResume && !rebuild && (!freshRoot || rootEdge?.complete) &&
         kind === 'environments.environment_context' &&
-        !sourced.some(record => record.sourceRef === location) && hostInstructionMessage(line, turn, [kind])) {
+        !sourced.some(record => record.sourceRef === location) &&
+        hostInstructionMessage(line, turn, [kind], line.metadata?.model_search_state === undefined)) {
       const date = composerEnvironmentDate(line, turn), {timezone, filesystem, subagents} = environment;
       if (!rolloutUtcTime(date + 'T00:00:00Z') || rolloutUtcTime(line.timestamp) < hookAt ||
           ![timezone, filesystem, subagents].every(text) || payload.content[0].text !==
