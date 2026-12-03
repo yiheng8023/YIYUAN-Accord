@@ -96,6 +96,8 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 
 **两份实案的适用范围。** 工作图在 #14 首次编辑前已返回保护目标和未决锁，提交后查到了预算文件漂移。实际编辑早于同目标解锁，三项修复也早在读图前选定。DeepSeek Harness 首轮写入的 11,073 字节报告与保留件哈希完全相同。次轮从自然中文请求自主加载三项项目英文 Skill，读取了首轮报告。两轮均缺正常结束事件。分别采信交付、选用和漂移发现，默认显式 Skill 对成品的作用仍按同一会话核实。[原作者回报](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377306424) · [独立核回与新分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171)
 
+Antigravity 原会话在第 4282 步压缩，第 4283 步继续查代码。到第 4641 步，期间没有新用户输入，宿主已返回 #17、#18、#19 三个 PR 的创建结果。这支持同一会话在压缩后继续交付。跨会话移交写权仍需核接收方。#18 的 DeepSeek Harness 子任务在一次会话中完成三份文档编辑并正常结束。97 次工具调用中，一次普通 `read` 返回了 `verify-and-close-outcome/SKILL.md` 的前 20 行，全文 160 行，原生 `skill` 调用为零。父执行者随后修订并提交。按实际读取范围和交付结果记账，技能选择对成品的增益留给对照任务判断。[恢复提醒修复](https://github.com/yiheng8023/YIYUAN-Accord/pull/17) · [首用任务与复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/18#issuecomment-7382769820) · [公开证据索引](https://github.com/yiheng8023/YIYUAN-Accord/pull/19)
+
 | 建议 | 3.3.20 的取舍 | 后续何时扩大 |
 | --- | --- | --- |
 | 轻任务直接完成 | 沿用简单任务直达与按需读 Skill。r176 的一对任务均通过盲评，启用多用 3,716 token，耗时略短。r229 本轮一段原生记录包含六个失败事件和十一条相同恢复提醒。先查重复送达，同时保留独立失败的首次提醒、暂停与恢复。[观察口径](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) | r229 五份 Skill 正文在包内共 44,855 字节，实际进入模型的用量须在宿主测量。重组 Skill、删除同步 Hook 或设固定换窗阈值，须先比较同任务的质量、时间、用量和保护效果。 |
