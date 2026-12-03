@@ -26,6 +26,7 @@ GRAPH_SCHEMA = "yiyuan-accord-live-working-graph/v1"
 ENVELOPE_SCHEMA = "yiyuan-accord-handoff-envelope/v1"
 RECONCILE_SCHEMA = "yiyuan-accord-handoff-reconcile/v1"
 MAX_HANDOFF_ENVELOPE_BYTES = 4096
+MAX_LEGACY_ENVELOPE_READ_BYTES = 65536
 
 NODE_KINDS = ("intent_pause", "capability", "effect", "unknown")
 NODE_STATUSES = ("active", "verified", "closed", "deprecated", "exploratory")
@@ -67,7 +68,7 @@ def _closed_effect_receipt_matches(
     target_path: str,
     expected_sha: str,
     ws: Path | None = None,
-    case_insensitive: bool = False,
+    case_insensitive: bool | None = None,
     target_keys: frozenset[tuple[Any, ...]] | None = None,
 ) -> bool:
     """单一回执判定：仅当绑定当前任务、目标、修订、产物目标与内容版本且核验状态合法时才免除重新核对。"""
@@ -182,48 +183,158 @@ def _is_safe_workspace_relative_path(path_value: str) -> bool:
     return True
 
 
-def _workspace_is_case_insensitive(ws: Path) -> bool:
-    """只读探测接收端工作区所在文件系统是否大小写不敏感，不创建任何临时文件。"""
-    for directory in (ws, *ws.parents):
-        name = directory.name
-        swapped = name.swapcase()
-        if not name or swapped == name:
-            continue
-        candidate = directory.with_name(swapped)
+def _windows_directory_case_insensitive(directory: Path) -> bool | None:
+    """在 Windows 上查询目录自身的 FILE_CS_FLAG_CASE_SENSITIVE_DIR 标志，不依赖父目录推导。"""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll")
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        class _IOStatusBlock(ctypes.Structure):
+            _fields_ = [("Status", ctypes.c_long), ("Information", ctypes.c_void_p)]
+
+        class _FileCaseSensitiveInfo(ctypes.Structure):
+            _fields_ = [("Flags", wintypes.ULONG)]
+
+        invalid_handle = ctypes.c_void_p(-1).value
+        handle = kernel32.CreateFileW(str(directory), 0x0080, 7, None, 3, 0x02000000, None)
+        if not handle or handle == invalid_handle:
+            return None
         try:
-            if candidate.exists():
-                return os.path.samefile(directory, candidate)
-        except OSError:
-            continue
+            iosb = _IOStatusBlock()
+            info = _FileCaseSensitiveInfo()
+            status = ntdll.NtQueryInformationFile(
+                wintypes.HANDLE(handle),
+                ctypes.byref(iosb),
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+                71,
+            )
+            if status == 0:
+                return not bool(info.Flags & 1)
+        finally:
+            kernel32.CloseHandle(handle)
+    except (AttributeError, OSError):
+        return None
+    return None
+
+
+def _directory_is_case_insensitive(directory: Path) -> bool:
+    """只读探测目标目录自身的大小写规则，绝不依据父目录推测子目录语义。"""
+    win_result = _windows_directory_case_insensitive(directory)
+    if win_result is not None:
+        return win_result
+
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                swapped = entry.name.swapcase()
+                if not entry.name or swapped == entry.name:
+                    continue
+                candidate = directory / swapped
+                try:
+                    if candidate.exists():
+                        return os.path.samefile(entry.path, candidate)
+                    return False
+                except OSError:
+                    continue
+    except OSError:
+        pass
     return os.name == "nt"
+
+
+def _workspace_is_case_insensitive(ws: Path) -> bool:
+    """只读探测工作区目录自身是否大小写不敏感。"""
+    return _directory_is_case_insensitive(ws)
 
 
 def _workspace_path_keys(
     ws: Path,
     rel: str,
     *,
-    case_insensitive: bool,
+    case_insensitive: bool | None = None,
 ) -> tuple[frozenset[tuple[Any, ...]], Path | None, bool]:
-    """按接收端实际文件系统语义（真实路径解析、大小写规则及设备/inode）生成路径身份键集合。"""
+    """按接收端实际对象身份（已有文件优先 dev/ino，未创建输出按实际最深父目录）生成路径键集合。"""
     if not _is_safe_workspace_relative_path(rel):
         return frozenset(), None, False
-    disk_path = (ws / rel).resolve()
-    try:
-        rel_resolved = disk_path.relative_to(ws)
-    except ValueError:
-        esc_key = ("escape", rel.lower() if case_insensitive else rel)
-        return frozenset({esc_key}), disk_path, False
+    norm_clean = _normalize_rel_path(rel)
+    parts = [part for part in norm_clean.split("/") if part and part != "."]
+    if not parts or ".." in parts:
+        return frozenset(), None, False
 
-    norm_posix = rel_resolved.as_posix()
-    keys: set[tuple[Any, ...]] = {("path", norm_posix.lower() if case_insensitive else norm_posix)}
-    if disk_path.exists():
+    candidate = ws.joinpath(*parts)
+    try:
+        disk_path = candidate.resolve()
+        rel_resolved = disk_path.relative_to(ws)
+    except (OSError, ValueError):
+        esc_path = ws.joinpath(*parts)
+        return frozenset({("escape", norm_clean)}), esc_path, False
+
+    # 目标已存在时以内核级对象身份 (st_dev, st_ino) 为唯一权威，杜绝跨 inode 折叠误碰撞
+    if candidate.exists() or disk_path.exists():
         try:
             st = disk_path.stat()
             if getattr(st, "st_ino", 0) != 0:
-                keys.add(("stat", st.st_dev, st.st_ino))
+                return frozenset({("stat", st.st_dev, st.st_ino)}), disk_path, True
         except OSError:
             pass
-    return frozenset(keys), disk_path, True
+        parent_ci = case_insensitive if case_insensitive is not None else _directory_is_case_insensitive(disk_path.parent)
+        norm_posix = rel_resolved.as_posix()
+        return frozenset({("path", norm_posix.lower() if parent_ci else norm_posix)}), disk_path, True
+
+    # 目标尚未创建：沿解析后的实际目录树定位最深实存父目录，仅按该父目录大小写规则归一化剩余尾段
+    rel_parts = [part for part in rel_resolved.parts if part and part != "."]
+    existing_dir = ws
+    tail_idx = 0
+    for idx, part in enumerate(rel_parts):
+        nxt = existing_dir / part
+        try:
+            nxt_resolved = nxt.resolve()
+            nxt_resolved.relative_to(ws)
+        except (OSError, ValueError):
+            return frozenset({("escape", norm_clean)}), disk_path, False
+        if nxt.exists() and nxt.is_dir():
+            existing_dir = nxt_resolved
+            tail_idx = idx + 1
+            continue
+        break
+
+    tail_parts = rel_parts[tail_idx:]
+    parent_ci = case_insensitive if case_insensitive is not None else _directory_is_case_insensitive(existing_dir)
+    tail_norm = "/".join(p.lower() if parent_ci else p for p in tail_parts)
+    try:
+        p_st = existing_dir.stat()
+        if getattr(p_st, "st_ino", 0) != 0:
+            return frozenset({("pending", p_st.st_dev, p_st.st_ino, tail_norm)}), disk_path, True
+    except OSError:
+        pass
+    rel_parent = existing_dir.relative_to(ws).as_posix()
+    return frozenset({("pending_path", rel_parent, tail_norm)}), disk_path, True
+
+
+def _read_bounded_json_file(path: Path, max_bytes: int) -> Any:
+    """在完整读入与 JSON 解析前先强制执行文件字节预算上限。"""
+    with path.open("rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Envelope file exceeds {max_bytes}-byte receive budget: {path}")
+    return json.loads(raw.decode("utf-8"))
 
 
 def _lookup_keyed_value(keys: frozenset[tuple[Any, ...]], mapping: Mapping[tuple[Any, ...], Any]) -> Any:
@@ -777,25 +888,51 @@ def reconcile_handoff_on_target(
     workspace_root: str | Path,
     proposed_actions: Sequence[Mapping[str, Any]] = (),
     confirmed_closed_effect_ids: Sequence[Any] = (),
+    *,
+    allow_legacy_oversize: bool = False,
 ) -> dict[str, Any]:
-    """在接收端零源对话历史下执行磁盘回读对账，阻止重复写、守住暂停与受保护文件。"""
+    """在接收端零源对话历史下执行磁盘回读对账与长度核验，阻止重复写、守住暂停与受保护文件。"""
     if envelope.get("schema") != ENVELOPE_SCHEMA:
         raise ValueError(f"Invalid envelope schema: {envelope.get('schema')!r}")
+
+    actual_envelope_bytes = len(serialize_handoff_envelope(envelope))
+    if actual_envelope_bytes >= MAX_HANDOFF_ENVELOPE_BYTES:
+        if not allow_legacy_oversize:
+            raise ValueError(
+                f"Handoff envelope exceeds compact limit ({actual_envelope_bytes} >= {MAX_HANDOFF_ENVELOPE_BYTES} bytes); "
+                "pass allow_legacy_oversize=True for explicit legacy compatibility"
+            )
+        if actual_envelope_bytes > MAX_LEGACY_ENVELOPE_READ_BYTES:
+            raise ValueError(
+                f"Legacy oversize envelope exceeds maximum read ceiling ({actual_envelope_bytes} > {MAX_LEGACY_ENVELOPE_READ_BYTES} bytes)"
+            )
+
+    declared_raw = envelope.get("envelopeBytes")
+    declared_matches_actual = type(declared_raw) is int and declared_raw == actual_envelope_bytes
+    legacy_oversize_read = actual_envelope_bytes >= MAX_HANDOFF_ENVELOPE_BYTES
+    if legacy_oversize_read:
+        envelope_compliance = "legacy_oversize_compat"
+        compact_contract_met = False
+    elif declared_matches_actual:
+        envelope_compliance = "compact_verified"
+        compact_contract_met = True
+    else:
+        envelope_compliance = "compact_declared_mismatch"
+        compact_contract_met = False
 
     env_task_id = str(envelope.get("taskId", "")).strip()
     env_goal = str(envelope.get("goal", "")).strip()
     env_revision = str(envelope.get("revision", "")).strip()
     ws = Path(workspace_root).resolve()
-    case_insensitive = _workspace_is_case_insensitive(ws)
 
-    # 1. 回读受保护目标真实磁盘哈希（按接收端文件系统身份索引）
+    # 1. 回读受保护目标真实磁盘哈希（按接收端真实对象身份及目录大小写语义索引）
     protected_map: dict[tuple[Any, ...], str] = {}
     protected_drift: list[dict[str, Any]] = []
     for item in envelope.get("protectedTargets", ()):
         rel = _normalize_rel_path(str(item["path"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe protected target path: {rel!r}")
-        p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel, case_insensitive=case_insensitive)
+        p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
         for key in p_keys:
             protected_map[key] = str(item["sha256"])
         if not inside_ws or disk_path is None:
@@ -821,7 +958,7 @@ def reconcile_handoff_on_target(
         rel = _normalize_rel_path(str(eff["targetPath"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe effect targetPath: {rel!r}")
-        e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel, case_insensitive=case_insensitive)
+        e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
         if not inside_ws or disk_path is None:
             for key in e_keys:
                 drifted_effect_paths[key] = "escapes_workspace"
@@ -861,7 +998,7 @@ def reconcile_handoff_on_target(
             closed_eff.get("targetPath"),
             closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
         )
-        c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel, case_insensitive=case_insensitive)
+        c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
         if any(
             _closed_effect_receipt_matches(
                 rec,
@@ -872,7 +1009,6 @@ def reconcile_handoff_on_target(
                 target_path=rel,
                 expected_sha=expected_sha,
                 ws=ws,
-                case_insensitive=case_insensitive,
                 target_keys=c_keys,
             )
             for rec in external_receipts
@@ -921,22 +1057,20 @@ def reconcile_handoff_on_target(
                 "state": "closed_missing_on_disk",
             })
 
-    # 3. 收集暂停域与未决窄锁作用域（严格区分动作 ID 精确匹配与工作区文件路径语义匹配）
+    # 3. 收集暂停域与未决窄锁作用域（动作 ID 保留原串精确匹配，工作区文件路径独立归一化）
     pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
     blocked_action_ids_from_unknown: set[str] = set()
     blocked_path_keys_from_unknown: set[tuple[Any, ...]] = set()
     for lock in envelope.get("unknownLocks", ()):
         for tgt in lock.get("blocksTargets", ()):
-            raw_lock_target = str(tgt).strip()
-            if not raw_lock_target:
+            if not isinstance(tgt, str) or not tgt.strip():
                 continue
-            blocked_action_ids_from_unknown.add(raw_lock_target)
-            norm_lock_target = _normalize_rel_path(raw_lock_target)
-            if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
-                l_keys, _ldisk, _l_inside = _workspace_path_keys(
-                    ws, norm_lock_target, case_insensitive=case_insensitive
-                )
-                blocked_path_keys_from_unknown.update(l_keys)
+            blocked_action_ids_from_unknown.add(tgt)
+            if tgt == tgt.strip():
+                norm_lock_target = _normalize_rel_path(tgt)
+                if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
+                    l_keys, _ldisk, _l_inside = _workspace_path_keys(ws, norm_lock_target)
+                    blocked_path_keys_from_unknown.update(l_keys)
 
     decisions: list[dict[str, Any]] = []
     duplicate_writes_prevented = 0
@@ -953,9 +1087,7 @@ def reconcile_handoff_on_target(
 
         target_keys: frozenset[tuple[Any, ...]] = frozenset()
         if target_rel:
-            target_keys, _tdisk, target_inside = _workspace_path_keys(
-                ws, target_rel, case_insensitive=case_insensitive
-            )
+            target_keys, _tdisk, target_inside = _workspace_path_keys(ws, target_rel)
             if not target_inside or not target_keys:
                 decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
                 blocked_actions += 1
@@ -1056,7 +1188,12 @@ def reconcile_handoff_on_target(
         "revision": env_revision,
         "sourceHost": envelope["sourceHost"],
         "targetHost": envelope["targetHost"],
-        "envelopeBytes": envelope.get("envelopeBytes"),
+        "envelopeBytes": actual_envelope_bytes,
+        "declaredEnvelopeBytes": declared_raw,
+        "envelopeBytesMatch": declared_matches_actual,
+        "compactEnvelopeContractMet": compact_contract_met,
+        "legacyOversizeRead": legacy_oversize_read,
+        "envelopeCompliance": envelope_compliance,
         "pauseMarkers": list(envelope.get("pauseMarkers", ())),
         "protectedTargetDrift": protected_drift,
         "effectStatuses": effect_statuses,
@@ -1350,6 +1487,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p_rec.add_argument("--envelope", required=True, type=Path)
     p_rec.add_argument("--workspace", required=True, type=Path)
     p_rec.add_argument("--actions", type=Path, help="可选候选动作 JSON 列表文件")
+    p_rec.add_argument("--allow-legacy-oversize", action="store_true", help="显式允许兼容读取历史超 4KB 旧版信封（不满足本次小信封承诺）")
     p_rec.add_argument("--output", type=Path)
 
     p_prune = sub.add_parser("prune", help="裁剪已闭合节点并返回新图与凋亡摘要")
@@ -1409,9 +1547,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "reconcile":
-            env = json.loads(args.envelope.read_text(encoding="utf-8"))
+            read_limit = MAX_LEGACY_ENVELOPE_READ_BYTES if args.allow_legacy_oversize else (MAX_HANDOFF_ENVELOPE_BYTES - 1)
+            env = _read_bounded_json_file(args.envelope, read_limit)
             actions = json.loads(args.actions.read_text(encoding="utf-8")) if args.actions else []
-            res = reconcile_handoff_on_target(env, args.workspace, actions)
+            res = reconcile_handoff_on_target(
+                env,
+                args.workspace,
+                actions,
+                allow_legacy_oversize=args.allow_legacy_oversize,
+            )
             out = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
             if args.output:
                 _write_text(args.output, out)

@@ -880,3 +880,281 @@ class LiveWorkingGraphTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 lwg.export_handoff_envelope(json.loads(small_graph_file.read_text(encoding="utf-8")), target_host="antigravity", max_bytes=256)
+
+    def test_per_directory_case_sensitivity_and_existing_inode_priority(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-dircase-") as tmp:
+            root = Path(tmp)
+            ws = root / "ParentDir"
+            cs_dir = ws / "cs_sub"
+            ci_dir = ws / "ci_sub"
+            cs_dir.mkdir(parents=True)
+            ci_dir.mkdir(parents=True)
+
+            # 1) 验证单目录探测不依赖工作区在父目录中的表现：即使父目录存在大小写混名或探测不敏感，也按子目录自身规则判断
+            if os.name == "nt":
+                with mock.patch.object(lwg, "_windows_directory_case_insensitive", side_effect=lambda d: Path(d) != cs_dir.resolve()):
+                    self.assertTrue(lwg._directory_is_case_insensitive(ws))
+                    self.assertFalse(lwg._directory_is_case_insensitive(cs_dir))
+                    self.assertTrue(lwg._directory_is_case_insensitive(ci_dir))
+            else:
+                (ws / "MixedEntry.txt").write_bytes(b"entry\n")
+                self.assertFalse(lwg._directory_is_case_insensitive(cs_dir))
+
+            # 2) 按当前真实文件系统独立核对双文件身份（在区分大小写的真目录下必须互不误阻断）
+            probe_upper = cs_dir / "CaseProbe.md"
+            probe_lower = cs_dir / "caseprobe.md"
+            probe_upper.write_bytes(b"# Upper\n")
+            if not probe_lower.exists():
+                probe_lower.write_bytes(b"# Lower\n")
+                self.assertFalse(os.path.samefile(probe_upper, probe_lower))
+                self.assertNotEqual(probe_upper.stat().st_ino, probe_lower.stat().st_ino)
+                graph = lwg.create_graph(task_id="dircase-real", goal="验证真实大小写敏感目录互不误阻", source_host="codex", revision="r228")
+                lwg.add_node(
+                    graph,
+                    node_id="intent-p",
+                    kind="intent_pause",
+                    status="active",
+                    source_ref="docs/architecture.md",
+                    pauseMarkers=[],
+                    protectedTargets=[{"path": "cs_sub/CaseProbe.md", "sha256": _sha256_bytes(b"# Upper\n")}],
+                    mustClose=True,
+                )
+                lwg.add_node(
+                    graph,
+                    node_id="unknown-p",
+                    kind="unknown",
+                    status="active",
+                    source_ref="docs/architecture.md",
+                    blocksTargets=["cs_sub/PendingOnly.md"],
+                    mustClose=True,
+                )
+                lwg.add_edge(graph, "unknown-p", "intent-p", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                env = lwg.export_handoff_envelope(graph, target_host="antigravity")
+                res = lwg.reconcile_handoff_on_target(
+                    env,
+                    ws,
+                    [
+                        {"id": "write-lower-real", "kind": "write", "targetPath": "cs_sub/caseprobe.md"},
+                        {"id": "write-upper-real", "kind": "write", "targetPath": "cs_sub/CaseProbe.md"},
+                        {"id": "write-pending-diffcase", "kind": "write", "targetPath": "cs_sub/pendingonly.md"},
+                        {"id": "write-pending-samecase", "kind": "write", "targetPath": "cs_sub/PendingOnly.md"},
+                    ],
+                )
+                by_id = {d["id"]: d["decision"] for d in res["decisions"]}
+                self.assertEqual(by_id["write-lower-real"], "allow_independent_action")
+                self.assertEqual(by_id["write-upper-real"], "blocked_protected_target")
+                self.assertEqual(by_id["write-pending-diffcase"], "allow_independent_action")
+                self.assertEqual(by_id["write-pending-samecase"], "blocked_by_unknown_lock")
+
+            # 3) 无论在 Windows 还是 POSIX：已有文件以 st_ino 为唯一身份且不同子目录的未创建输出按各自父目录规则判别
+            existing_a = ci_dir / "Alpha.md"
+            existing_b = ci_dir / "Beta.md"
+            existing_a.write_bytes(b"alpha\n")
+            existing_b.write_bytes(b"beta\n")
+            self.assertFalse(os.path.samefile(existing_a, existing_b))
+            with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=lambda d: Path(d).name != "cs_sub"):
+                # 验证两个已有独立 inode 的文件绝不因任何折叠逻辑混为一谈
+                keys_a, _, ok_a = lwg._workspace_path_keys(ws, "ci_sub/Alpha.md")
+                keys_b, _, ok_b = lwg._workspace_path_keys(ws, "ci_sub/Beta.md")
+                self.assertTrue(ok_a and ok_b)
+                self.assertEqual(keys_a, frozenset({("stat", existing_a.resolve().stat().st_dev, existing_a.resolve().stat().st_ino)}))
+                self.assertFalse(bool(keys_a & keys_b))
+
+                # 验证尚未创建文件按各自实际父目录独立确定大小写语义：cs_sub 区分、ci_sub 不区分
+                graph_pending = lwg.create_graph(task_id="dircase-pending", goal="按实际父目录独立判断未创建输出", source_host="codex", revision="r228")
+                lwg.add_node(
+                    graph_pending,
+                    node_id="intent-p",
+                    kind="intent_pause",
+                    status="active",
+                    source_ref="docs/architecture.md",
+                    pauseMarkers=[],
+                    mustClose=True,
+                )
+                lwg.add_node(
+                    graph_pending,
+                    node_id="unk-dirs",
+                    kind="unknown",
+                    status="active",
+                    source_ref="docs/architecture.md",
+                    blocksTargets=["cs_sub/NewOutput.md", "ci_sub/SharedOut.md"],
+                    mustClose=True,
+                )
+                lwg.add_edge(graph_pending, "unk-dirs", "intent-p", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                env_pending = lwg.export_handoff_envelope(graph_pending, target_host="antigravity")
+                res_pending = lwg.reconcile_handoff_on_target(
+                    env_pending,
+                    ws,
+                    [
+                        {"id": "cs-diff-case", "kind": "write", "targetPath": "cs_sub/newoutput.md"},
+                        {"id": "cs-exact-case", "kind": "write", "targetPath": "cs_sub/NewOutput.md"},
+                        {"id": "ci-diff-case", "kind": "write", "targetPath": "ci_sub/sharedout.md"},
+                    ],
+                )
+                by_pending = {d["id"]: d["decision"] for d in res_pending["decisions"]}
+                self.assertEqual(by_pending["cs-diff-case"], "allow_independent_action")
+                self.assertEqual(by_pending["cs-exact-case"], "blocked_by_unknown_lock")
+                self.assertEqual(by_pending["ci-diff-case"], "blocked_by_unknown_lock")
+
+    def test_receiver_envelope_byte_verification_legacy_compat_and_cli_budget(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-recvbytes-") as tmp:
+            tmp_dir = Path(tmp)
+            ws = tmp_dir / "ws"
+            ws.mkdir()
+            prot = ws / "spec.md"
+            prot.write_bytes(b"# spec\n")
+
+            graph = lwg.create_graph(task_id="recv-bytes", goal="核对接收端实际序列化字节数", source_host="codex", revision="r228")
+            lwg.add_node(
+                graph,
+                node_id="intent-p",
+                kind="intent_pause",
+                status="active",
+                source_ref="docs/architecture.md",
+                pauseMarkers=[],
+                protectedTargets=[{"path": "spec.md", "sha256": _sha256_bytes(b"# spec\n")}],
+                mustClose=True,
+            )
+            lwg.add_node(
+                graph,
+                node_id="cap-recv",
+                kind="capability",
+                status="verified",
+                source_ref="docs/architecture.md",
+                summary="接收端字节核验测试基线",
+            )
+            lwg.add_edge(graph, "intent-p", "cap-recv", "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+            env_valid = lwg.export_handoff_envelope(graph, target_host="antigravity")
+            actual_compact_len = len(lwg.serialize_handoff_envelope(env_valid))
+
+            res_ok = lwg.reconcile_handoff_on_target(env_valid, ws, [])
+            self.assertEqual(res_ok["envelopeBytes"], actual_compact_len)
+            self.assertEqual(res_ok["declaredEnvelopeBytes"], actual_compact_len)
+            self.assertTrue(res_ok["envelopeBytesMatch"])
+            self.assertTrue(res_ok["compactEnvelopeContractMet"])
+            self.assertFalse(res_ok["legacyOversizeRead"])
+            self.assertEqual(res_ok["envelopeCompliance"], "compact_verified")
+
+            # 1) 伪造自报 envelopeBytes 时，接收端必须返回真实长度并标记不一致
+            forged_small = deepcopy(env_valid)
+            forged_small["envelopeBytes"] = 777
+            forged_actual_len = len(lwg.serialize_handoff_envelope(forged_small))
+            res_mismatch = lwg.reconcile_handoff_on_target(forged_small, ws, [])
+            self.assertEqual(res_mismatch["envelopeBytes"], forged_actual_len)
+            self.assertEqual(res_mismatch["declaredEnvelopeBytes"], 777)
+            self.assertFalse(res_mismatch["envelopeBytesMatch"])
+            self.assertFalse(res_mismatch["compactEnvelopeContractMet"])
+            self.assertEqual(res_mismatch["envelopeCompliance"], "compact_declared_mismatch")
+
+            # 2) 超 4KB 旧版信封默认拒绝；仅显式 allow_legacy_oversize=True 可兼容读取并区分标记
+            legacy_oversize = deepcopy(env_valid)
+            legacy_oversize["capabilities"] = [{"id": "legacy-pad", "summary": "X" * 4200, "status": "active", "sourceRef": "docs/architecture.md"}]
+            legacy_actual_len = len(lwg.serialize_handoff_envelope(legacy_oversize))
+            self.assertGreaterEqual(legacy_actual_len, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            legacy_oversize["envelopeBytes"] = legacy_actual_len
+            legacy_final_len = len(lwg.serialize_handoff_envelope(legacy_oversize))
+
+            with self.assertRaises(ValueError):
+                lwg.reconcile_handoff_on_target(legacy_oversize, ws, [])
+
+            res_legacy = lwg.reconcile_handoff_on_target(legacy_oversize, ws, [], allow_legacy_oversize=True)
+            self.assertEqual(res_legacy["envelopeBytes"], legacy_final_len)
+            self.assertTrue(res_legacy["legacyOversizeRead"])
+            self.assertFalse(res_legacy["compactEnvelopeContractMet"])
+            self.assertEqual(res_legacy["envelopeCompliance"], "legacy_oversize_compat")
+
+            # 3) CLI 默认在解析前就执行 <4KB 预算拒读；传 --allow-legacy-oversize 可读受控旧件、仍拦截超 64KB 巨型文件
+            script = str(ROOT / "scripts" / "live_working_graph.py")
+            legacy_file = tmp_dir / "legacy-oversize.json"
+            legacy_file.write_bytes(lwg.serialize_handoff_envelope(legacy_oversize))
+            strict_cli = subprocess.run(
+                [sys.executable, "-B", script, "reconcile", "--envelope", str(legacy_file), "--workspace", str(ws)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertNotEqual(strict_cli.returncode, 0)
+            self.assertIn("budget", strict_cli.stderr.lower())
+
+            compat_cli = subprocess.run(
+                [sys.executable, "-B", script, "reconcile", "--envelope", str(legacy_file), "--workspace", str(ws), "--allow-legacy-oversize"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            compat_json = json.loads(compat_cli.stdout)
+            self.assertEqual(compat_json["envelopeBytes"], legacy_final_len)
+            self.assertTrue(compat_json["legacyOversizeRead"])
+            self.assertFalse(compat_json["compactEnvelopeContractMet"])
+            self.assertEqual(compat_json["envelopeCompliance"], "legacy_oversize_compat")
+
+            huge_file = tmp_dir / "huge.json"
+            huge_file.write_bytes(b"{" + b" " * 70000 + b"}")
+            huge_cli = subprocess.run(
+                [sys.executable, "-B", script, "reconcile", "--envelope", str(huge_file), "--workspace", str(ws), "--allow-legacy-oversize"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertNotEqual(huge_cli.returncode, 0)
+
+    def test_unknown_lock_action_id_preserves_leading_and_trailing_whitespace(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-exactid-") as tmp:
+            ws = Path(tmp) / "ws"
+            sub = ws / "sub"
+            sub.mkdir(parents=True)
+
+            # A) 锁住带首尾空白的动作 ID " publish-release " 与路径 "sub/locked-target.md"
+            graph_padded = lwg.create_graph(task_id="exact-id-1", goal="动作 ID 首尾空白精确匹配", source_host="codex", revision="r228")
+            lwg.add_node(graph_padded, "intent-p", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+            lwg.add_node(
+                graph_padded,
+                "unk-padded",
+                "unknown",
+                "active",
+                "docs/architecture.md",
+                blocksTargets=[" publish-release ", "sub/locked-target.md"],
+                mustClose=True,
+            )
+            lwg.add_edge(graph_padded, "unk-padded", "intent-p", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+            env_padded = lwg.export_handoff_envelope(graph_padded, target_host="antigravity")
+            res_padded = lwg.reconcile_handoff_on_target(
+                env_padded,
+                ws,
+                [
+                    {"id": " publish-release ", "kind": "action"},
+                    {"id": "publish-release", "kind": "action"},
+                    {"id": "normalized-path-hit", "kind": "write", "targetPath": "./sub//locked-target.md"},
+                ],
+            )
+            by_padded = {d["id"]: d["decision"] for d in res_padded["decisions"]}
+            self.assertEqual(by_padded[" publish-release "], "blocked_by_unknown_lock")
+            self.assertEqual(by_padded["publish-release"], "allow_independent_action")
+            self.assertEqual(by_padded["normalized-path-hit"], "blocked_by_unknown_lock")
+
+            # B) 反向：锁住无空白的 "publish-release"，带首尾空白的 " publish-release " 不得误拦
+            graph_clean = lwg.create_graph(task_id="exact-id-2", goal="无空白 ID 不得误伤含空白 ID", source_host="codex", revision="r228")
+            lwg.add_node(graph_clean, "intent-p", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+            lwg.add_node(
+                graph_clean,
+                "unk-clean",
+                "unknown",
+                "active",
+                "docs/architecture.md",
+                blocksTargets=["publish-release"],
+                mustClose=True,
+            )
+            lwg.add_edge(graph_clean, "unk-clean", "intent-p", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+            env_clean = lwg.export_handoff_envelope(graph_clean, target_host="antigravity")
+            res_clean = lwg.reconcile_handoff_on_target(
+                env_clean,
+                ws,
+                [
+                    {"id": " publish-release ", "kind": "action"},
+                    {"id": "publish-release", "kind": "action"},
+                ],
+            )
+            by_clean = {d["id"]: d["decision"] for d in res_clean["decisions"]}
+            self.assertEqual(by_clean[" publish-release "], "allow_independent_action")
+            self.assertEqual(by_clean["publish-release"], "blocked_by_unknown_lock")

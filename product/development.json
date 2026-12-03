@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5600000,
+      "maxProductCodeAndTestBytes": 5618000,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured ~5,315,800 bytes across 255 tracked files after adding receiver filesystem-semantic path identity matching and hard 4096-byte export ceiling checks in EXP-3. Preserves five percent headroom."
+      "rationale": "Measured ~5,331,500 bytes across 255 tracked files after adding per-directory path identity probing, receiver envelope byte verification/legacy compat checks, and exact unknown action ID matching in EXP-3. Preserves five percent headroom."
     }
   },
   "source": {
