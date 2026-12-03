@@ -395,7 +395,7 @@
       "maxProductCodeAndTestBytes": 5475000,
       "maxTrackedFiles": 249,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured ~5,195,800 bytes across 249 tracked files after adding staged-index anchor source checks, pre-existing team file ownership protection, and multi-worktree hook scope isolation on top of c0fa435e. Keep five percent headroom and the existing primary-instruction limit."
+      "rationale": "Measured 5,199,297 bytes across 249 tracked files after R3 review fixes (no auto git config mutation, fail-closed hook exit-10/Python check, staged-deleted anchor guard, legacy v1 ownershipProvenance + incremental ledger writes, and 9 regression tests) on top of c0fa435e. Minimal ceiling 5,475,000 (+13,000 over 5,462,000) keeps 5% headroom; shrinking below 5,188,900 would drop R3 regression coverage."
     }
   },
   "source": {

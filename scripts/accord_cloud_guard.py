@@ -293,16 +293,16 @@ def _resolve_anchor_for_guard(
     norm_mode: str,
     anchor_source: str,
 ) -> tuple[dict[str, Any], str]:
-    """按校验模式与显式锚点来源读取锚点：staged 默认同读 index 内暂存锚点，仓外/未暂存本地策略显式标出。"""
+    """按校验模式与显式锚点来源读取锚点：相对路径一律按工作区解析，已暂存删除不回落本地副本。"""
     norm_source = "working_tree" if anchor_source == "working-tree" else anchor_source
     if norm_source not in ("auto", "staged", "working_tree"):
         raise ValueError(f"Unsupported anchor_source: {anchor_source!r}")
 
     ws_resolved = ws_root.resolve()
     a_path = Path(anchor_path)
-    a_resolved = a_path if a_path.is_absolute() else (ws_resolved / a_path)
+    a_target = a_path if a_path.is_absolute() else (ws_resolved / a_path)
     try:
-        rel_anchor = a_resolved.resolve().relative_to(ws_resolved).as_posix()
+        rel_anchor = a_target.resolve().relative_to(ws_resolved).as_posix()
         inside_ws = bool(rel_anchor and rel_anchor != ".")
     except (OSError, ValueError):
         rel_anchor = None
@@ -311,9 +311,8 @@ def _resolve_anchor_for_guard(
     if norm_mode == "working_tree":
         if norm_source == "staged":
             raise ValueError("anchor_source='staged' requires mode='staged'")
-        anchor = _load_and_validate_anchor(a_path)
-        label = "working_tree_file" if inside_ws else "external_local_policy"
-        return anchor, label
+        anchor = _load_and_validate_anchor(a_target)
+        return anchor, ("working_tree_file" if inside_ws else "external_local_policy")
 
     if norm_source == "staged":
         if not inside_ws or rel_anchor is None:
@@ -325,21 +324,19 @@ def _resolve_anchor_for_guard(
         return anchor, "staged_index"
 
     if norm_source == "working_tree":
-        anchor = _load_and_validate_anchor(a_path)
-        label = "explicit_working_tree_policy" if inside_ws else "external_local_policy"
-        return anchor, label
+        anchor = _load_and_validate_anchor(a_target)
+        return anchor, ("explicit_working_tree_policy" if inside_ws else "external_local_policy")
 
-    # auto 模式：工作区内且已入 Git index 时同源读取 index；否则回退本地文件并显式声明范围
     if inside_ws and rel_anchor is not None:
         staged_bytes = _read_staged_blob_bytes(ws_resolved, rel_anchor)
         if staged_bytes is not None:
             anchor = _validate_anchor_object(json.loads(staged_bytes.decode("utf-8")))
             return anchor, "staged_index"
-        anchor = _load_and_validate_anchor(a_path)
-        return anchor, "local_untracked_policy"
+        if _git_stdout(ws_resolved, "diff", "--cached", "--name-only", "--diff-filter=D", "--", rel_anchor):
+            raise FileNotFoundError(f"Anchor is staged for deletion in Git index: {rel_anchor}")
+        return _load_and_validate_anchor(a_target), "local_untracked_policy"
 
-    anchor = _load_and_validate_anchor(a_path)
-    return anchor, "external_local_policy"
+    return _load_and_validate_anchor(a_target), "external_local_policy"
 
 
 def verify_guard(
@@ -445,7 +442,7 @@ def _resolve_git_hooks_dir(
     *,
     allow_shared_hooks: bool = False,
 ) -> tuple[Path, str, Path]:
-    """解析并收敛 Hook 安装目录：多 worktree 自动走工作树私有隔离目录，仓外共享目录未获授权时拒绝写入。"""
+    """解析 Hook 目录但不自动改写 Git 配置；多 worktree/complex 配置下未授权则拒绝并给出显式入口。"""
     top_raw = _git_stdout(ws_root, "rev-parse", "--show-toplevel")
     git_dir_raw = _git_stdout(ws_root, "rev-parse", "--git-dir")
     common_dir_raw = _git_stdout(ws_root, "rev-parse", "--git-common-dir")
@@ -453,52 +450,54 @@ def _resolve_git_hooks_dir(
     if not top_raw or not git_dir_raw or not hooks_raw:
         raise FileNotFoundError(f"Git repository hooks path could not be resolved under workspace: {ws_root}")
 
+    def _abs_under_ws(raw: str) -> Path:
+        p = Path(raw)
+        return (p if p.is_absolute() else (ws_root / p)).resolve()
+
     top_path = Path(top_raw).resolve()
-    git_dir = Path(git_dir_raw) if Path(git_dir_raw).is_absolute() else (ws_root / git_dir_raw).resolve()
-    common_dir = (
-        (Path(common_dir_raw) if Path(common_dir_raw).is_absolute() else (ws_root / common_dir_raw).resolve())
-        if common_dir_raw
-        else git_dir
-    )
-    hooks_path = (Path(hooks_raw) if Path(hooks_raw).is_absolute() else (ws_root / hooks_raw)).resolve()
+    git_dir = _abs_under_ws(git_dir_raw)
+    common_dir = _abs_under_ws(common_dir_raw) if common_dir_raw else git_dir
+    hooks_path = _abs_under_ws(hooks_raw)
 
     wt_list_raw = _git_stdout(ws_root, "worktree", "list", "--porcelain") or ""
-    worktree_count = sum(1 for line in wt_list_raw.splitlines() if line.startswith("worktree "))
-    is_multi_worktree = worktree_count > 1 or not _is_path_within(git_dir, common_dir) or git_dir != common_dir
+    wt_roots = [Path(line[9:]) for line in wt_list_raw.splitlines() if line.startswith("worktree ")]
+    shares_sibling_hooks = False
+    for wt in wt_roots:
+        try:
+            if wt.resolve() == top_path:
+                continue
+            other_raw = _git_stdout(wt, "rev-parse", "--git-path", "hooks")
+            if other_raw:
+                other_p = Path(other_raw)
+                other_resolved = (other_p if other_p.is_absolute() else (wt / other_p)).resolve()
+                if other_resolved == hooks_path:
+                    shares_sibling_hooks = True
+                    break
+        except OSError:
+            shares_sibling_hooks = True
+            break
 
+    is_multi_worktree = len(wt_roots) > 1 or git_dir != common_dir or not _is_path_within(git_dir, common_dir)
+    core_bare = (_git_stdout(ws_root, "config", "--get", "core.bare") or "").lower() == "true"
+    core_worktree = _git_stdout(ws_root, "config", "--get", "core.worktree")
     configured_all = _git_stdout(ws_root, "config", "--get", "core.hooksPath")
     configured_wt = _git_stdout(ws_root, "config", "--worktree", "--get", "core.hooksPath")
-    if configured_all:
-        if configured_wt and (_is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)):
-            return hooks_path, "worktree_isolated_hooks", top_path
-        in_current_repo = _is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)
-        if not in_current_repo or (is_multi_worktree and not configured_wt):
-            if not allow_shared_hooks:
-                raise PermissionError(
-                    f"Refusing to write shared Git hooks directory ({hooks_path}) without explicit authorization; "
-                    "pass allow_shared_hooks=True (--allow-shared-hooks) to confirm shared scope"
-                )
-            return hooks_path, "authorized_shared_hooks", top_path
-        return hooks_path, "repo_local_hooks_path", top_path
+    in_current_repo = _is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)
 
-    if is_multi_worktree:
-        if allow_shared_hooks:
-            return hooks_path, "authorized_shared_hooks", top_path
-        isolated_dir = (git_dir / "accord-hooks").resolve()
-        isolated_dir.mkdir(parents=True, exist_ok=True)
-        fmt_ver = _git_stdout(ws_root, "config", "--get", "core.repositoryformatversion") or "0"
-        if fmt_ver == "0":
-            subprocess.run(["git", "config", "core.repositoryformatversion", "1"], cwd=ws_root, check=True, capture_output=True)
-        subprocess.run(["git", "config", "extensions.worktreeConfig", "true"], cwd=ws_root, check=True, capture_output=True)
-        subprocess.run(
-            ["git", "config", "--worktree", "core.hooksPath", isolated_dir.as_posix()],
-            cwd=ws_root,
-            check=True,
-            capture_output=True,
+    if configured_wt and in_current_repo and not shares_sibling_hooks and not core_bare and not core_worktree:
+        return hooks_path, "worktree_isolated_hooks", top_path
+
+    if allow_shared_hooks:
+        return hooks_path, "authorized_shared_hooks", top_path
+
+    if core_bare or core_worktree or is_multi_worktree or shares_sibling_hooks or (configured_all and not in_current_repo):
+        raise PermissionError(
+            f"Refusing to mutate shared Git config or write shared hooks ({hooks_path}); configure "
+            "worktree-local core.hooksPath manually, run verify-guard in CI (--mode staged --anchor-source staged), "
+            "or pass allow_shared_hooks=True (--allow-shared-hooks)"
         )
-        return isolated_dir, "worktree_isolated_hooks", top_path
 
-    return hooks_path, "single_worktree_git_hooks", top_path
+    return hooks_path, ("repo_local_hooks_path" if configured_all else "single_worktree_git_hooks"), top_path
 
 
 def install_git_hook(
@@ -509,7 +508,7 @@ def install_git_hook(
     force: bool = False,
     allow_shared_hooks: bool = False,
 ) -> dict[str, Any]:
-    """以作用域受控且非破坏的方式安装 staged pre-commit 守卫，不波及未授权兄弟工作树或共享目录。"""
+    """在安全作用域安装 staged pre-commit 守卫；不改动 Git 配置、不覆盖已有钩子且缺解释器时失败关闭。"""
     ws_root = Path(workspace)
     safe_anchor = _normalize_rel_path(anchor_rel)
     safe_guard = _normalize_rel_path(guard_rel)
@@ -518,13 +517,13 @@ def install_git_hook(
         ws_root,
         allow_shared_hooks=allow_shared_hooks,
     )
-    hooks_dir.mkdir(parents=True, exist_ok=True)
     hook_file = hooks_dir / "pre-commit"
     if hook_file.exists() or hook_file.is_symlink():
         existing = hook_file.read_text(encoding="utf-8", errors="replace")
         if HOOK_MARKER not in existing and not force:
             raise FileExistsError(f"Refusing to overwrite existing user pre-commit hook: {hook_file}")
 
+    hooks_dir.mkdir(parents=True, exist_ok=True)
     target_top_posix = target_toplevel.as_posix().replace('"', '\\"')
     script_body = (
         "#!/usr/bin/env sh\n"
@@ -532,14 +531,22 @@ def install_git_hook(
         "set -eu\n"
         "if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then\n"
         "  PY_BIN=python3\n"
-        "else\n"
+        "elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then\n"
         "  PY_BIN=python\n"
+        "else\n"
+        '  echo "YIYUAN Accord guard error: Python executable not found." >&2\n'
+        "  exit 1\n"
         "fi\n"
-        'if ! "$PY_BIN" -c \'import os, pathlib, sys; sys.exit(0 if os.path.samefile(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(".").resolve()) else 1)\' '
-        f'"{target_top_posix}" 2>/dev/null; then\n'
+        "rc=0\n"
+        '"$PY_BIN" -c \'import os, pathlib, sys; sys.exit(0 if os.path.samefile(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(".").resolve()) else 10)\' '
+        f'"{target_top_posix}" || rc=$?\n'
+        'if [ "$rc" -eq 10 ]; then\n'
         "  exit 0\n"
         "fi\n"
-        f'exec "$PY_BIN" -B "{safe_guard}" verify-guard --workspace "." --anchor "{safe_anchor}" --mode staged --anchor-source auto\n'
+        'if [ "$rc" -ne 0 ]; then\n'
+        '  exit "$rc"\n'
+        "fi\n"
+        f'exec "$PY_BIN" -B "{safe_guard}" verify-guard --workspace "." --anchor "{safe_anchor}" --mode staged --anchor-source staged\n'
     )
     with hook_file.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(script_body)
@@ -553,6 +560,7 @@ def install_git_hook(
         "crossWorktreeGuard": True,
         "status": "installed",
         "mode": "staged",
+        "anchorSource": "staged",
         "enforcementBoundary": ENFORCEMENT_BOUNDARY,
     }
 

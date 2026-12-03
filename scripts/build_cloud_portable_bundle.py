@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -226,8 +227,16 @@ def _verify_bundle_manifest(bundle: Path) -> tuple[dict[str, Any], bytes, dict[s
     return manifest, manifest_bytes, loaded
 
 
+def _validate_ledger_rel(rel: Any, label: str) -> None:
+    if not isinstance(rel, str) or not rel.strip() or rel.startswith("/") or ":" in rel:
+        raise ValueError(f"Unsafe {label} key in install ledger: {rel!r}")
+    parts = PurePosixPath(rel.replace("\\", "/")).parts
+    if not parts or ".." in parts:
+        raise ValueError(f"Invalid relative {label} path in install ledger: {rel!r}")
+
+
 def _load_install_ledger(ws: Path) -> dict[str, Any]:
-    """读取并严格校验既有 Accord 安装账本的 schema 与所有权条目；损坏或非 Accord 文件拒绝继续覆盖。"""
+    """读取并严格校验既有 Accord 安装账本的 schema、所有权与来源字段；缺少来源的旧 v1 账本降级为只读保护。"""
     ledger_path = ws / INSTALL_LEDGER_REL
     if not (ledger_path.exists() or ledger_path.is_symlink()):
         return {}
@@ -247,14 +256,44 @@ def _load_install_ledger(ws: Path) -> dict[str, Any]:
     if not isinstance(owned, dict):
         raise ValueError("Install ledger missing ownedFiles object")
     for rel, digest in owned.items():
-        if not isinstance(rel, str) or not rel.strip() or rel.startswith("/") or ":" in rel:
-            raise ValueError(f"Unsafe ownedFiles key in install ledger: {rel!r}")
-        parts = PurePosixPath(rel.replace("\\", "/")).parts
-        if not parts or ".." in parts:
-            raise ValueError(f"Invalid relative ownedFiles path in install ledger: {rel!r}")
+        _validate_ledger_rel(rel, "ownedFiles")
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise ValueError(f"Invalid SHA-256 digest in install ledger for {rel!r}")
+    prov_raw = raw.get("ownershipProvenance")
+    if prov_raw is None:
+        raw["ownershipProvenance"] = {rel: "legacy_unverified" for rel in owned}
+    elif not isinstance(prov_raw, dict):
+        raise ValueError("Invalid ownershipProvenance object in install ledger")
+    else:
+        for rel, prov in prov_raw.items():
+            _validate_ledger_rel(rel, "ownershipProvenance")
+            if prov not in ("accord_written", "legacy_unverified"):
+                raise ValueError(f"Invalid provenance value in install ledger for {rel!r}: {prov!r}")
     return raw
+
+
+def _write_install_ledger(
+    ws: Path,
+    *,
+    accord_version: str,
+    entry_file: str,
+    manifest_sha: str,
+    owned_files: dict[str, str],
+    ownership_provenance: dict[str, str],
+) -> None:
+    payload = {
+        "schema": "yiyuan.accord.cloud_install_ledger.v1",
+        "accordVersion": accord_version,
+        "entryFile": entry_file,
+        "manifestSha256": manifest_sha,
+        "ownedFiles": dict(sorted(owned_files.items())),
+        "ownershipProvenance": dict(sorted(ownership_provenance.items())),
+    }
+    ledger_path = ws / INSTALL_LEDGER_REL
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = ledger_path.with_name(f".{ledger_path.name}.{os.getpid()}.tmp")
+    tmp_path.write_bytes((json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    os.replace(tmp_path, ledger_path)
 
 
 def build(output_dir: str | Path, *, include_claude_md: bool = False) -> dict[str, Any]:
@@ -278,6 +317,18 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
     owned_files: dict[str, str] = {
         str(k): str(v) for k, v in owned_files_raw.items()
     } if isinstance(owned_files_raw, dict) else {}
+    provenance_raw = ledger.get("ownershipProvenance", {})
+    ownership_provenance: dict[str, str] = {
+        str(k): str(v) for k, v in provenance_raw.items()
+    } if isinstance(provenance_raw, dict) else {}
+    legacy_unverified = [k for k, v in ownership_provenance.items() if v == "legacy_unverified"]
+
+    def _is_verified_owned(rel: str, disk: bytes) -> bool:
+        return (
+            rel in owned_files
+            and ownership_provenance.get(rel) == "accord_written"
+            and sha256(disk).hexdigest() == owned_files.get(rel)
+        )
 
     agents_bytes = bundle_members["AGENTS.md"]
     prev_entry = ledger.get("entryFile")
@@ -286,10 +337,10 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
     if (
         prev_entry in ("AGENTS.md", "AGENTS.accord.md")
         and (ws / prev_entry).is_file()
-        and prev_entry in owned_files
+        and ownership_provenance.get(str(prev_entry)) == "accord_written"
         and (
             (ws / prev_entry).read_bytes() == agents_bytes
-            or sha256((ws / prev_entry).read_bytes()).hexdigest() == owned_files.get(prev_entry)
+            or _is_verified_owned(str(prev_entry), (ws / prev_entry).read_bytes())
         )
     ):
         entry_file = str(prev_entry)
@@ -314,32 +365,27 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         claude_bytes = _render_claude_pointer(entry_file)
         claude_dest = ws / "CLAUDE.md"
         if claude_dest.is_symlink() or claude_dest.exists():
-            is_owned = (
-                claude_dest.is_file()
-                and not claude_dest.is_symlink()
-                and "CLAUDE.md" in owned_files
-                and (
-                    claude_dest.read_bytes() == claude_bytes
-                    or sha256(claude_dest.read_bytes()).hexdigest() == owned_files.get("CLAUDE.md")
-                )
-            )
-            if is_owned:
-                planned["CLAUDE.md"] = claude_bytes
-                claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
-            elif claude_dest.is_file() and not claude_dest.is_symlink() and claude_dest.read_bytes() == claude_bytes:
-                planned["CLAUDE.md"] = claude_bytes
-                claude_wiring = {"status": "reused_existing_claude_md", "target": f"@{entry_file}"}
+            if claude_dest.is_file() and not claude_dest.is_symlink():
+                claude_disk = claude_dest.read_bytes()
+                if ownership_provenance.get("CLAUDE.md") == "accord_written" and (
+                    claude_disk == claude_bytes or _is_verified_owned("CLAUDE.md", claude_disk)
+                ):
+                    planned["CLAUDE.md"] = claude_bytes
+                    claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
+                elif claude_disk == claude_bytes:
+                    planned["CLAUDE.md"] = claude_bytes
+                    claude_wiring = {"status": "reused_existing_claude_md", "target": f"@{entry_file}"}
+                else:
+                    claude_wiring = {"status": "preserved_existing_claude_md", "recommendedInclude": f"@{entry_file}"}
             else:
-                claude_wiring = {
-                    "status": "preserved_existing_claude_md",
-                    "recommendedInclude": f"@{entry_file}",
-                }
+                claude_wiring = {"status": "preserved_existing_claude_md", "recommendedInclude": f"@{entry_file}"}
         else:
             planned["CLAUDE.md"] = claude_bytes
             claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
 
-    # 写入前一次性对所有计划目标做未归属内容冲突检查；任一冲突即零写入退出，并区分新建/更新/复用同内容团队原件
+    # 写入前对计划目标做归属与冲突检查；缺来源旧 v1 账本条目仅在内容一致时复用，不同内容保留团队原件并报错
     conflicts: list[str] = []
+    legacy_conflicts: list[str] = []
     created_files: list[str] = []
     updated_files: list[str] = []
     reused_existing_files: list[str] = []
@@ -353,9 +399,9 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
             conflicts.append(rel)
             continue
         disk_bytes = dest.read_bytes()
-        disk_sha = sha256(disk_bytes).hexdigest()
-        if rel in owned_files:
-            if disk_sha == owned_files[rel]:
+        prov = ownership_provenance.get(rel)
+        if rel in owned_files and prov == "accord_written":
+            if sha256(disk_bytes).hexdigest() == owned_files[rel]:
                 if disk_bytes == expected_bytes:
                     unchanged_owned_files.append(rel)
                 else:
@@ -365,16 +411,22 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
             else:
                 conflicts.append(rel)
         elif disk_bytes == expected_bytes:
-            # 首次安装命中与包内字节完全相同的已有团队文件：复用但不夺取归属权
             reused_existing_files.append(rel)
         else:
             conflicts.append(rel)
+            if prov == "legacy_unverified":
+                legacy_conflicts.append(rel)
 
     if conflicts:
-        raise FileExistsError(
-            "Refusing to overwrite existing non-Accord workspace files: " + ", ".join(conflicts)
-        )
+        msg = "Refusing to overwrite existing non-Accord workspace files: " + ", ".join(conflicts)
+        if legacy_conflicts:
+            msg += f" (legacy v1 ledger lacks ownershipProvenance; preserving potential team files: {', '.join(legacy_conflicts)})"
+        raise FileExistsError(msg)
 
+    accord_version = str(manifest.get("accordVersion", ""))
+    manifest_sha = sha256(manifest_bytes).hexdigest()
+    next_owned = dict(owned_files)
+    next_prov = dict(ownership_provenance)
     written_files: list[str] = []
     for rel in sorted([*created_files, *updated_files]):
         expected_bytes = planned[rel]
@@ -382,21 +434,29 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(expected_bytes)
         written_files.append(rel)
+        next_owned[rel] = sha256(expected_bytes).hexdigest()
+        next_prov[rel] = "accord_written"
+        _write_install_ledger(
+            ws,
+            accord_version=accord_version,
+            entry_file=entry_file,
+            manifest_sha=manifest_sha,
+            owned_files=next_owned,
+            ownership_provenance=next_prov,
+        )
 
-    next_owned = dict(owned_files)
-    for rel in [*created_files, *updated_files, *unchanged_owned_files]:
+    for rel in unchanged_owned_files:
         next_owned[rel] = sha256(planned[rel]).hexdigest()
-
-    ledger_payload = {
-        "schema": "yiyuan.accord.cloud_install_ledger.v1",
-        "accordVersion": manifest.get("accordVersion", ""),
-        "entryFile": entry_file,
-        "manifestSha256": sha256(manifest_bytes).hexdigest(),
-        "ownedFiles": next_owned,
-    }
-    ledger_path = ws / INSTALL_LEDGER_REL
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    ledger_path.write_bytes((json.dumps(ledger_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        next_prov[rel] = "accord_written"
+    if not written_files or unchanged_owned_files:
+        _write_install_ledger(
+            ws,
+            accord_version=accord_version,
+            entry_file=entry_file,
+            manifest_sha=manifest_sha,
+            owned_files=next_owned,
+            ownership_provenance=next_prov,
+        )
 
     status = "already_up_to_date" if (not written_files and base_status != "preserved_existing_user_agents_md") else base_status
     return {
@@ -406,6 +466,7 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         "createdFiles": sorted(created_files),
         "updatedFiles": sorted(updated_files),
         "reusedExistingFiles": sorted(reused_existing_files),
+        "legacyUnverifiedFiles": sorted(legacy_unverified),
         "writtenFiles": written_files,
         "installedFiles": sorted(planned.keys()),
         "ledgerPath": INSTALL_LEDGER_REL,
