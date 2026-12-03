@@ -29,7 +29,7 @@ if str(_MCP_FIXTURE_ROOT) not in sys.path:
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
-    task_started,
+    hook_input_provenance, host_input_provenance, task_started,
 )
 
 
@@ -5022,14 +5022,14 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             return [*boundary, start]
 
         producer = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
-        harness, user = {'type': 'harness', 'hook': False}, {'type': 'user'}
+        user = {'provenance': {'type': 'user'}}
 
         def message(turn, body, kind, origin, role):
             payload = self.environment_context_payload(turn)
             payload['role'] = role
             payload['content'][0]['text'] = body
             payload['internal_chat_message_metadata_passthrough'].update(
-                content_item_kinds=[kind], content_item_metadata=[{'provenance': origin}])
+                content_item_kinds=[kind], content_item_metadata=[origin])
             return rollout_record('response_item', payload)
 
         def replace_tail(at, data):
@@ -5043,17 +5043,17 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         if variant == 'ordinary-interrupt':
             interrupted, resumed = 'ordinary-source', 'interrupted-resume'
             prompt, first, second = 'Inspect the input.', 'Retain the earlier result.', 'Also retain its source.'
-            def host_message(turn, body, kind, origin):
+            def native_message(turn, body, kind, origin):
                 role = 'user' if kind == 'user.text' else 'developer'
                 return dict(message(turn, body, kind, origin, role), metadata=producer)
 
             def catalog(turn):
-                return host_message(turn, 'Deferred tools.', 'tools.deferred_namespaces',
-                                    {'type': 'tool', 'namespace': 'tool_search'})
+                return native_message(turn, 'Deferred tools.', 'tools.deferred_namespaces',
+                                    {'provenance': {'type': 'tool', 'namespace': 'tool_search'}})
             directory = rollout_record('world_state', {'full': False, 'state': {'tools': {}}})
             start_offset = transcript.stat().st_size
             received = submit_turn(interrupted, prompt, [*root_boundary(old_turn, interrupted), catalog(interrupted),
-                directory, root_context(interrupted), host_message(interrupted, prompt, 'user.text', user)])
+                directory, root_context(interrupted), native_message(interrupted, prompt, 'user.text', user)])
             notice = received['hookSpecificOutput']['additionalContext']
             thread = self.turn_metadata['thread_id']
             complete = rollout_event('item_completed', thread_id=thread, turn_id=interrupted,
@@ -5063,16 +5063,16 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             start['payload'].update(started_at=4, collaboration_mode_kind='default')
             call_id = {'call_id': 'before-new-input', 'internal_chat_message_metadata_passthrough': {'turn_id': resumed}}
             submit_turn(resumed, first, [complete,
-                host_message(interrupted, notice, 'hooks.additional_context', {'type': 'harness', 'hook': True}),
+                native_message(interrupted, notice, 'hooks.additional_context', hook_input_provenance()),
                 rollout_event('token_count', info=None, rate_limits=None),
-                host_message(interrupted, 'Interrupted.', 'generic.turn_aborted', harness),
+                native_message(interrupted, 'Interrupted.', 'generic.turn_aborted', host_input_provenance()),
                 rollout_event('turn_aborted', turn_id=interrupted, root_turn_id=interrupted, reason='interrupted',
                               started_at=2, completed_at=3, duration_ms=1000),
                 rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
                 start, catalog(resumed), directory, root_context(resumed),
                 rollout_item('function_call', name='read', arguments='{}', **call_id),
-                rollout_item('function_call_output', output='retained', **call_id), host_message(resumed, first, 'user.text', user)])
-            submit_turn(resumed, second, [host_message(resumed, second, 'user.text', user)])
+                rollout_item('function_call_output', output='retained', **call_id), native_message(resumed, first, 'user.text', user)])
+            submit_turn(resumed, second, [native_message(resumed, second, 'user.text', user)])
             epoch = self.read_receipt()['epoch']
             with transcript.open('rb') as source:
                 source.seek(start_offset)
@@ -5130,7 +5130,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 instructions = (f'# AGENTS.md instructions for {self.work}\n\n<INSTRUCTIONS>\n'
                     'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n'
                     'Retain the sources.\n</INSTRUCTIONS>')
-                host = message(turn, instructions, 'agents_md.instructions', {'type': 'agents_md'}, 'user')
+                host = message(turn, instructions, 'agents_md.instructions', {'provenance': {'type': 'agents_md'}}, 'user')
                 host_metadata = dict(producer, model_search_state='unused')
                 boundary.extend([dict(host, metadata=host_metadata),
                     rollout_record('world_state', {'full': False, 'state': {'agents_md': {'text': 'Retain the sources.'}}})])
@@ -5155,7 +5155,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             prompt = 'Continue after the update.'
             update_text = ("<app_update_resume>Codex Desktop restarted for an update and interrupted the previous turn. "
                 "Continue the user's unfinished task from where it stopped.</app_update_resume>")
-            notice = message(updated, update_text, 'additional_content.app_update_resume', harness, 'developer')
+            notice = message(updated, update_text, 'additional_content.app_update_resume', host_input_provenance(), 'developer')
             human = message(updated, prompt, 'user.text', user, 'user')
             start = task_started(updated, updated, 'app_update_resume')
             start['payload'].update(started_at=3, collaboration_mode_kind='default')
