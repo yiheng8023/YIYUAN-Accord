@@ -712,7 +712,7 @@ function originProofForCommit(input, request, cursor, prior, cwd, basis = null) 
 }
 function capturedForScan(entries) {
   return entries.filter(item => item.source !== 'retained-native-replay')
-    .map(item => ({promptSha256: item.promptSha256, turnId: item.turnId,
+    .map(item => ({epoch: item.epoch, promptSha256: item.promptSha256, turnId: item.turnId,
       recordSha256: item.nativeEvidence?.recordSha256, sourceRef: item.nativeEvidence?.sourceRef,
       ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})}));
 }
@@ -1077,23 +1077,24 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   }
   let nativeRemaining = null;
   let transcript = null;
+  const hasSignals = Object.hasOwn(request, 'signals');
   if (request.nativeContext === true) {
     transcript = transcriptObservation;
-    if (!Object.hasOwn(request, 'signals') && transcript?.reason === 'native-input-recovery-range-exceeded') {
+    if (!hasSignals && transcript?.reason === 'native-input-recovery-range-exceeded') {
       return stop('preserve-recovery', transcript.reason);
     }
-    if (!Object.hasOwn(request, 'signals') && transcript?.state !== 'observed' &&
-        (transcript?.pendingUsage || transcript?.reason === 'native-window-report-pending')) {
+    const unpaired = transcript?.reason === 'native-window-report-pending' && transcript.pendingUsage;
+    if (!hasSignals && unpaired && !transcript.conditions) {
       return stop('reassess', 'native-window-report-pending');
     }
-    if (Object.hasOwn(request, 'signals') || transcript?.state !== 'observed' ||
+    if (hasSignals || (transcript?.state !== 'observed' && !unpaired) ||
         canonical(transcript.conditions) !== canonical(scope) || transcript.validUntilMs <= now) {
       return stop('reassess', 'native-transcript-observation-changed-or-unavailable');
     }
     result.observationId = transcript.observationId;
     result.nativeSourceRef = transcript.sourceRef;
   }
-  if (Object.hasOwn(request, 'signals')) {
+  if (hasSignals) {
     const current = observeContext(request.signals, now);
     if (current.state !== 'window-observed' || current.observationId !== assessment.observationId ||
         canonical(current.conditions) !== canonical(scope) ||
@@ -1585,9 +1586,10 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     } else {
       const unresolved = [...(Object.hasOwn(request, 'unresolved') ? unresolvedConditions(request.unresolved) : savedUnresolved(prior))];
       for (const event of evidence.controls.filter(item => item.type === 'host-interruption' &&
-          item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
+          item.businessEffects !== 'no-tool-execution-observed' && item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
         const call = event.lastCall;
-        const note = `Desktop update interrupted turn ${event.previousTurnId} before ${event.turnId}. ` +
+        const cause = event.section === 'app_update_resume' ? 'Desktop update interrupted' : 'Codex interrupted';
+        const note = `${cause} turn ${event.previousTurnId} before ${event.turnId}. ` +
           `Review the old root from ${evidence.sourceRef}#byte=${event.previousStartOffset} up to ${event.startRef}. ` +
           `Native interruption notice ${event.messageSourceRef} (SHA-256 ${event.messageSha256}). ` +
           (call ? `Last request at byte ${call.requestOffset}, ${call.replyOffset == null ? 'no paired reply' : 'transport reply at byte ' + call.replyOffset}. ` : '') +
