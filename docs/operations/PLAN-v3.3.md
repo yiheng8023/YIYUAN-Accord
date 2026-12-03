@@ -8,7 +8,7 @@
 
 **待发布。** 主27 已实载 r231，八项 Hook 受信。跨午夜后，第 204 条输入已正式绑定到检查点修订 172，原目标、两份保护输入、发行输出条件和 32 项未决均保留。主27 负责共享检出和发行，待 Gemini 本期事项闭环后复核发布条件。[续绑回读](#r231-midnight-rebind)
 
-- **协作。** #14 在三种系统的 Python 3.13 遇到同一文件查询错误。#17 九项 CI 通过，另有新失败提醒被抑制的反例待修。#18 首用说明与 #19 公开证据索引已给出复核意见。跨宿主交接继续按各入口职责实测，云端 #13 独立探索。[讨论及研究安排](#pr4-follow-through) · [#14 终态](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7381449807) · [#17 行为复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#pullrequestreview-6172407360)
+- **协作。** #14 在三个系统的 Python 3.13 遇到同一文件查询错误。#17 九项 CI 通过，新失败的提醒仍可能被抑制。#18 首用说明和 #19 公开证据索引待修订，两者均有八项 CI 通过，macOS Python 3.15 均因未获托管运行器而取消。跨宿主交接按入口职责实测，云端 #13 单独探索。[协作安排](#pr4-follow-through) · [#14 故障](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7381449807) · [#17 行为复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#pullrequestreview-6172407360) · [#18 检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47128093610) · [#19 检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47129558185/attempts/2)
 - **主线验收。** A05 在 `186b608a` 正式准入，普通使用中何时应主动交接继续核实。A06 的 B28 环境适应案在 `a1c8e1a0` 正式通过。A02 按需选用能力和 A06 其余生命周期义务继续推进。A01、A03、A04、A07、A08 沿用各自裁定。[A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle) · [已核各案](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
@@ -95,6 +95,8 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 该次长读已核全输入。同时查询容量时，常规读取达到了同步区间上限，宿主的窗口报告还在等待配对，所以当时是否该发起新交接仍为未知。源端继续承担原工作。
 
 A02 的 r196 SDK 原业务留下八条客户端请求和通知。用 npm Codex CLI 0.173.0 导出的协议核对，八条均能通过，七个有参数的请求所用字段均有定义。`retro` 和 `writing-for-agents` 两份原文的摘要仍与当时一致。那次实际采用沿原模型、显式 MXC 和只读授权判断。本机新版默认 Windows 沙箱在读取验收文档前报告预配置服务不可用，返回零字节，所属进程归零。
+
+一次真实的桌面协作跟进中，用户用中文提出目标，主线程自行选用 `code-review`，对 #14 和 #17 分别从规格和编码标准两个角度审查。GitHub 留下三条和四条行意见。该 Skill 采用宿主默认调用策略，这次记录支持 A02 的桌面按需采用。显式调用受限的 Skill 沿各自原案核验。[原始选择与审查结果](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7382602750)
 
 <a id="r229-lifecycle"></a>
 
