@@ -270,7 +270,7 @@ class CloudPortableBundleTests(unittest.TestCase):
                 protected_paths=["crlf_note.txt"],
                 output_path=anchor_file,
             )
-            subprocess.run(["git", "add", "crlf_note.txt"], cwd=ws, check=True, capture_output=True)
+            subprocess.run(["git", "add", ".accord/cloud-anchor.json", "crlf_note.txt"], cwd=ws, check=True, capture_output=True)
             autocrlf_ok = guard.verify_guard(ws, anchor_file, mode="staged")
             self.assertTrue(autocrlf_ok["valid"], autocrlf_ok)
 
@@ -354,6 +354,182 @@ class CloudPortableBundleTests(unittest.TestCase):
             )
             parsed = json.loads(init_proc.stdout.decode("utf-8"))
             self.assertEqual(parsed["goal"], "测试中文字符在 cp1252 管道下不乱码")
+
+    def test_staged_anchor_reads_from_index_explicit_policy_and_empty_registration_scope(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="accord-cloud-staged-anchor-") as tmp:
+            tmp_dir = Path(tmp)
+            ws = tmp_dir / "ws"
+            ws.mkdir()
+            subprocess.run(["git", "init"], cwd=ws, check=True, capture_output=True)
+
+            locked = ws / "locked.txt"
+            locked.write_bytes(b"v1-locked\n")
+            anchor_file = ws / ".accord" / "cloud-anchor.json"
+            guard.init_anchor(
+                ws,
+                task_id="anchor-index-01",
+                goal="同一次提交的暂存锚点应从 index 读取",
+                protected_paths=["locked.txt"],
+                output_path=anchor_file,
+            )
+            subprocess.run(["git", "add", ".accord/cloud-anchor.json", "locked.txt"], cwd=ws, check=True, capture_output=True)
+
+            # 工作区继续编辑锚点（去掉 protectedTargets，但不 git add）且 index 中篡改 locked.txt
+            guard.init_anchor(
+                ws,
+                task_id="anchor-wt-v2",
+                goal="工作区未暂存修订",
+                protected_paths=[],
+                output_path=anchor_file,
+            )
+            locked.write_bytes(b"tampered-in-index\n")
+            subprocess.run(["git", "add", "locked.txt"], cwd=ws, check=True, capture_output=True)
+
+            staged_res = guard.verify_guard(ws, anchor_file, mode="staged")
+            self.assertEqual(staged_res["anchorSource"], "staged_index")
+            self.assertEqual(staged_res["taskId"], "anchor-index-01")
+            self.assertEqual(staged_res["verificationScope"], "protected_only")
+            self.assertEqual(staged_res["registeredTargetCount"], 1)
+            self.assertEqual(staged_res["registeredEffectCount"], 0)
+            self.assertFalse(staged_res["valid"])
+            self.assertEqual(staged_res["protectedResults"][0]["state"], "drifted_in_index")
+
+            # 显式选择 working-tree 本地策略与仓外本地策略时应明确报告来源与空登记集范围
+            explicit_wt = guard.verify_guard(ws, anchor_file, mode="staged", anchor_source="working-tree")
+            self.assertEqual(explicit_wt["anchorSource"], "explicit_working_tree_policy")
+            self.assertEqual(explicit_wt["taskId"], "anchor-wt-v2")
+            self.assertEqual(explicit_wt["verificationScope"], "no_registered_targets_or_effects")
+            self.assertEqual(explicit_wt["registeredTargetCount"], 0)
+            self.assertEqual(explicit_wt["registeredEffectCount"], 0)
+            self.assertTrue(explicit_wt["valid"])
+
+            ext_anchor = tmp_dir / "external-policy-anchor.json"
+            guard.init_anchor(ws, task_id="ext-01", goal="仓外策略锚点", protected_paths=["locked.txt"], output_path=ext_anchor)
+            ext_res = guard.verify_guard(ws, ext_anchor, mode="staged")
+            self.assertEqual(ext_res["anchorSource"], "external_local_policy")
+
+    def test_team_owned_identical_files_keep_ownership_across_v1_v2_and_corrupt_ledger_blocks(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="accord-cloud-v1v2-") as tmp:
+            tmp_dir = Path(tmp)
+            v1_bundle = tmp_dir / "bundle-v1"
+            v2a_bundle = tmp_dir / "bundle-v2a"
+            v2b_bundle = tmp_dir / "bundle-v2b"
+            ws = tmp_dir / "ws"
+            ws.mkdir()
+
+            builder.build(v1_bundle, include_claude_md=True)
+            v1_agents = (v1_bundle / "AGENTS.md").read_bytes()
+            v1_claude = (v1_bundle / "CLAUDE.md").read_bytes()
+            v1_notice = (v1_bundle / ".accord" / "NOTICE").read_bytes()
+
+            # 首次安装前工作区已有内容恰好与 V1 相同的团队 AGENTS.md / CLAUDE.md / .accord/NOTICE
+            (ws / "AGENTS.md").write_bytes(v1_agents)
+            (ws / "CLAUDE.md").write_bytes(v1_claude)
+            (ws / ".accord").mkdir(parents=True, exist_ok=True)
+            (ws / ".accord" / "NOTICE").write_bytes(v1_notice)
+
+            res1 = builder.apply_to_workspace(v1_bundle, ws)
+            self.assertIn("AGENTS.md", res1["reusedExistingFiles"])
+            self.assertIn("CLAUDE.md", res1["reusedExistingFiles"])
+            self.assertIn(".accord/NOTICE", res1["reusedExistingFiles"])
+            ledger1 = json.loads((ws / ".accord" / "cloud-bundle-installed.json").read_text(encoding="utf-8"))
+            self.assertNotIn("AGENTS.md", ledger1["ownedFiles"])
+            self.assertNotIn("CLAUDE.md", ledger1["ownedFiles"])
+            self.assertNotIn(".accord/NOTICE", ledger1["ownedFiles"])
+
+            # 构造 V2a 包（更新 AGENTS.md）并装配：原有团队 AGENTS.md 与 CLAUDE.md 必须保留且入口切到 AGENTS.accord.md
+            import shutil
+
+            shutil.copytree(v1_bundle, v2a_bundle)
+            v2_agents = v1_agents + b"\n<!-- v2-update -->\n"
+            (v2a_bundle / "AGENTS.md").write_bytes(v2_agents)
+            m2a = json.loads((v2a_bundle / "manifest.json").read_text(encoding="utf-8"))
+            m2a["files"]["AGENTS.md"] = sha256(v2_agents).hexdigest()
+            (v2a_bundle / "manifest.json").write_text(json.dumps(m2a, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            res2a = builder.apply_to_workspace(v2a_bundle, ws)
+            self.assertEqual(res2a["entryFile"], "AGENTS.accord.md")
+            self.assertEqual(res2a["status"], "preserved_existing_user_agents_md")
+            self.assertEqual(res2a["claudeWiring"]["status"], "preserved_existing_claude_md")
+            self.assertEqual(res2a["claudeWiring"]["recommendedInclude"], "@AGENTS.accord.md")
+            self.assertEqual((ws / "AGENTS.md").read_bytes(), v1_agents)
+            self.assertEqual((ws / "CLAUDE.md").read_bytes(), v1_claude)
+            self.assertEqual((ws / "AGENTS.accord.md").read_bytes(), v2_agents)
+
+            # 构造 V2b 包（再改动 .accord/NOTICE）并装配：原有团队 .accord/NOTICE 不在 ownedFiles 中，必须拒绝覆盖
+            shutil.copytree(v2a_bundle, v2b_bundle)
+            v2_notice = v1_notice + b"\nTeam notice preservation check\n"
+            (v2b_bundle / ".accord" / "NOTICE").write_bytes(v2_notice)
+            m2b = json.loads((v2b_bundle / "manifest.json").read_text(encoding="utf-8"))
+            m2b["files"][".accord/NOTICE"] = sha256(v2_notice).hexdigest()
+            (v2b_bundle / "manifest.json").write_text(json.dumps(m2b, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            with self.assertRaises(FileExistsError):
+                builder.apply_to_workspace(v2b_bundle, ws)
+            self.assertEqual((ws / ".accord" / "NOTICE").read_bytes(), v1_notice)
+
+            # 损坏/非 Accord 账本必须拒写，不得基于不受信任账本继续覆盖
+            (ws / ".accord" / "cloud-bundle-installed.json").write_text('{"schema": "other.tool.v1", "ownedFiles": {}}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                builder.apply_to_workspace(v2a_bundle, ws)
+
+    def test_multi_worktree_isolates_hooks_guard_and_denies_shared_path_by_default(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="accord-cloud-wt-scope-") as tmp:
+            tmp_dir = Path(tmp)
+            wt1 = tmp_dir / "wt1"
+            wt2 = tmp_dir / "wt2"
+            bundle_dir = tmp_dir / "bundle"
+            builder.build(bundle_dir)
+
+            wt1.mkdir()
+            subprocess.run(["git", "init"], cwd=wt1, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=wt1, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.name", "Test User"], cwd=wt1, check=True, capture_output=True)
+            (wt1 / "shared.txt").write_bytes(b"base\n")
+            subprocess.run(["git", "add", "shared.txt"], cwd=wt1, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=wt1, check=True, capture_output=True)
+            subprocess.run(["git", "worktree", "add", str(wt2), "-b", "wt2-branch"], cwd=wt1, check=True, capture_output=True)
+
+            try:
+                builder.apply_to_workspace(bundle_dir, wt1)
+                (wt1 / "protected.txt").write_bytes(b"v1\n")
+                anchor_path = wt1 / ".accord" / "cloud-anchor.json"
+                guard.init_anchor(wt1, task_id="wt-scope-01", goal="隔离双 worktree 钩子", protected_paths=["protected.txt"], output_path=anchor_path)
+                subprocess.run(["git", "add", ".accord/cloud-anchor.json", "protected.txt"], cwd=wt1, check=True, capture_output=True)
+
+                hook_res = guard.install_git_hook(wt1)
+                self.assertEqual(hook_res["scope"], "worktree_isolated_hooks")
+                self.assertTrue(hook_res["crossWorktreeGuard"])
+                shared_pre_commit = wt1 / ".git" / "hooks" / "pre-commit"
+                self.assertFalse(shared_pre_commit.exists())
+
+                if os.name != "nt":
+                    (wt2 / "wt2-file.txt").write_bytes(b"sibling clean\n")
+                    subprocess.run(["git", "add", "wt2-file.txt"], cwd=wt2, check=True, capture_output=True)
+                    wt2_commit = subprocess.run(["git", "commit", "-m", "sibling ok"], cwd=wt2, capture_output=True)
+                    self.assertEqual(wt2_commit.returncode, 0, wt2_commit.stderr.decode("utf-8", errors="replace"))
+
+                    (wt1 / "protected.txt").write_bytes(b"tampered\n")
+                    subprocess.run(["git", "add", "protected.txt"], cwd=wt1, check=True, capture_output=True)
+                    wt1_commit = subprocess.run(["git", "commit", "-m", "wt1 tamper blocked"], cwd=wt1, capture_output=True)
+                    self.assertNotEqual(wt1_commit.returncode, 0)
+
+                # 验证仓外共享 core.hooksPath 默认被拒；仅显式 allow_shared_hooks=True 允许写入
+                solo = tmp_dir / "solo"
+                ext_hooks = tmp_dir / "external-shared-hooks"
+                solo.mkdir()
+                ext_hooks.mkdir()
+                subprocess.run(["git", "init"], cwd=solo, check=True, capture_output=True)
+                subprocess.run(["git", "config", "core.hooksPath", ext_hooks.as_posix()], cwd=solo, check=True, capture_output=True)
+                with self.assertRaises(PermissionError):
+                    guard.install_git_hook(solo)
+                self.assertFalse((ext_hooks / "pre-commit").exists())
+
+                auth_res = guard.install_git_hook(solo, allow_shared_hooks=True)
+                self.assertEqual(auth_res["scope"], "authorized_shared_hooks")
+                self.assertTrue((ext_hooks / "pre-commit").is_file())
+            finally:
+                subprocess.run(["git", "worktree", "remove", "--force", str(wt2)], cwd=wt1, capture_output=True)
 
 
 if __name__ == "__main__":

@@ -125,9 +125,8 @@ def init_anchor(
     return result
 
 
-def _load_and_validate_anchor(anchor_path: str | Path) -> dict[str, Any]:
-    """读取并严格校验云端锚点必需字段与 SHA-256 摘要格式，缺失或损坏时失败关闭。"""
-    raw = json.loads(Path(anchor_path).read_text(encoding="utf-8"))
+def _validate_anchor_object(raw: Any) -> dict[str, Any]:
+    """严格校验已解析的云端锚点 JSON 对象必需字段与 SHA-256 格式。"""
     if not isinstance(raw, dict):
         raise ValueError("Cloud anchor must be a JSON object")
     if raw.get("schema") != ANCHOR_SCHEMA:
@@ -159,6 +158,24 @@ def _load_and_validate_anchor(anchor_path: str | Path) -> dict[str, Any]:
         ):
             raise ValueError(f"Invalid recordedEffects entry in anchor: {eff!r}")
     return raw
+
+
+def _load_and_validate_anchor(anchor_path: str | Path) -> dict[str, Any]:
+    """从磁盘文件读取并严格校验云端锚点，缺失或损坏时失败关闭。"""
+    raw = json.loads(Path(anchor_path).read_text(encoding="utf-8"))
+    return _validate_anchor_object(raw)
+
+
+def _read_staged_blob_bytes(ws_root: Path, norm_path: str) -> bytes | None:
+    """读取 Git 暂存区索引对象原始字节；未在暂存区或已暂存删除时返回 None。"""
+    proc = subprocess.run(
+        ["git", "show", f":{norm_path}"],
+        cwd=ws_root,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
 
 
 def record_effect(
@@ -269,11 +286,68 @@ def _verify_entry_list(
     return results
 
 
+def _resolve_anchor_for_guard(
+    ws_root: Path,
+    anchor_path: str | Path,
+    *,
+    norm_mode: str,
+    anchor_source: str,
+) -> tuple[dict[str, Any], str]:
+    """按校验模式与显式锚点来源读取锚点：staged 默认同读 index 内暂存锚点，仓外/未暂存本地策略显式标出。"""
+    norm_source = "working_tree" if anchor_source == "working-tree" else anchor_source
+    if norm_source not in ("auto", "staged", "working_tree"):
+        raise ValueError(f"Unsupported anchor_source: {anchor_source!r}")
+
+    ws_resolved = ws_root.resolve()
+    a_path = Path(anchor_path)
+    a_resolved = a_path if a_path.is_absolute() else (ws_resolved / a_path)
+    try:
+        rel_anchor = a_resolved.resolve().relative_to(ws_resolved).as_posix()
+        inside_ws = bool(rel_anchor and rel_anchor != ".")
+    except (OSError, ValueError):
+        rel_anchor = None
+        inside_ws = False
+
+    if norm_mode == "working_tree":
+        if norm_source == "staged":
+            raise ValueError("anchor_source='staged' requires mode='staged'")
+        anchor = _load_and_validate_anchor(a_path)
+        label = "working_tree_file" if inside_ws else "external_local_policy"
+        return anchor, label
+
+    if norm_source == "staged":
+        if not inside_ws or rel_anchor is None:
+            raise ValueError(f"Staged anchor must live inside workspace: {anchor_path}")
+        staged_bytes = _read_staged_blob_bytes(ws_resolved, rel_anchor)
+        if staged_bytes is None:
+            raise FileNotFoundError(f"Anchor is not staged in Git index: {rel_anchor}")
+        anchor = _validate_anchor_object(json.loads(staged_bytes.decode("utf-8")))
+        return anchor, "staged_index"
+
+    if norm_source == "working_tree":
+        anchor = _load_and_validate_anchor(a_path)
+        label = "explicit_working_tree_policy" if inside_ws else "external_local_policy"
+        return anchor, label
+
+    # auto 模式：工作区内且已入 Git index 时同源读取 index；否则回退本地文件并显式声明范围
+    if inside_ws and rel_anchor is not None:
+        staged_bytes = _read_staged_blob_bytes(ws_resolved, rel_anchor)
+        if staged_bytes is not None:
+            anchor = _validate_anchor_object(json.loads(staged_bytes.decode("utf-8")))
+            return anchor, "staged_index"
+        anchor = _load_and_validate_anchor(a_path)
+        return anchor, "local_untracked_policy"
+
+    anchor = _load_and_validate_anchor(a_path)
+    return anchor, "external_local_policy"
+
+
 def verify_guard(
     workspace: str | Path,
     anchor_path: str | Path,
     *,
     mode: str = "working_tree",
+    anchor_source: str = "auto",
 ) -> dict[str, Any]:
     """在工作区（CI / 显式检查）或 Git 暂存区（pre-commit）核对受保护目标与已登记产物的必验一致性。"""
     norm_mode = "working_tree" if mode == "working-tree" else mode
@@ -281,7 +355,12 @@ def verify_guard(
         raise ValueError(f"Unsupported verify_guard mode: {mode!r}")
 
     ws_root = Path(workspace)
-    anchor = _load_and_validate_anchor(anchor_path)
+    anchor, resolved_anchor_source = _resolve_anchor_for_guard(
+        ws_root,
+        anchor_path,
+        norm_mode=norm_mode,
+        anchor_source=anchor_source,
+    )
     prot_drift = "drifted_in_index" if norm_mode == "staged" else "drifted_on_disk"
     prot_miss = "missing_in_index" if norm_mode == "staged" else "missing_on_disk"
     eff_drift = "effect_drifted_in_index" if norm_mode == "staged" else "effect_drifted_on_disk"
@@ -312,9 +391,24 @@ def verify_guard(
         for item in effect_results
         if item["state"] != "ok"
     ]
+    prot_count = len(anchor["protectedTargets"])
+    eff_count = len(anchor["recordedEffects"])
+    if prot_count and eff_count:
+        verification_scope = "protected_and_effects"
+    elif prot_count:
+        verification_scope = "protected_only"
+    elif eff_count:
+        verification_scope = "effects_only"
+    else:
+        verification_scope = "no_registered_targets_or_effects"
+
     return {
         "valid": len(violations) == 0,
         "mode": norm_mode,
+        "anchorSource": resolved_anchor_source,
+        "verificationScope": verification_scope,
+        "registeredTargetCount": prot_count,
+        "registeredEffectCount": eff_count,
         "enforcementBoundary": ENFORCEMENT_BOUNDARY,
         "taskId": anchor["taskId"],
         "protectedResults": protected_results,
@@ -323,20 +417,88 @@ def verify_guard(
     }
 
 
-def _resolve_git_hooks_dir(ws_root: Path) -> Path:
-    """通过 git rev-parse --git-path 解析真实生效的 hooks 目录（兼容 core.hooksPath 与 worktree）。"""
+def _git_stdout(ws_root: Path, *args: str) -> str | None:
     proc = subprocess.run(
-        ["git", "rev-parse", "--git-path", "hooks"],
+        ["git", *args],
         cwd=ws_root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
-    if proc.returncode != 0 or not proc.stdout.strip():
+    if proc.returncode != 0:
+        return None
+    val = proc.stdout.strip()
+    return val if val else None
+
+
+def _is_path_within(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _resolve_git_hooks_dir(
+    ws_root: Path,
+    *,
+    allow_shared_hooks: bool = False,
+) -> tuple[Path, str, Path]:
+    """解析并收敛 Hook 安装目录：多 worktree 自动走工作树私有隔离目录，仓外共享目录未获授权时拒绝写入。"""
+    top_raw = _git_stdout(ws_root, "rev-parse", "--show-toplevel")
+    git_dir_raw = _git_stdout(ws_root, "rev-parse", "--git-dir")
+    common_dir_raw = _git_stdout(ws_root, "rev-parse", "--git-common-dir")
+    hooks_raw = _git_stdout(ws_root, "rev-parse", "--git-path", "hooks")
+    if not top_raw or not git_dir_raw or not hooks_raw:
         raise FileNotFoundError(f"Git repository hooks path could not be resolved under workspace: {ws_root}")
-    hooks_path = Path(proc.stdout.strip())
-    if not hooks_path.is_absolute():
-        hooks_path = (ws_root / hooks_path).resolve()
-    return hooks_path
+
+    top_path = Path(top_raw).resolve()
+    git_dir = Path(git_dir_raw) if Path(git_dir_raw).is_absolute() else (ws_root / git_dir_raw).resolve()
+    common_dir = (
+        (Path(common_dir_raw) if Path(common_dir_raw).is_absolute() else (ws_root / common_dir_raw).resolve())
+        if common_dir_raw
+        else git_dir
+    )
+    hooks_path = (Path(hooks_raw) if Path(hooks_raw).is_absolute() else (ws_root / hooks_raw)).resolve()
+
+    wt_list_raw = _git_stdout(ws_root, "worktree", "list", "--porcelain") or ""
+    worktree_count = sum(1 for line in wt_list_raw.splitlines() if line.startswith("worktree "))
+    is_multi_worktree = worktree_count > 1 or not _is_path_within(git_dir, common_dir) or git_dir != common_dir
+
+    configured_all = _git_stdout(ws_root, "config", "--get", "core.hooksPath")
+    configured_wt = _git_stdout(ws_root, "config", "--worktree", "--get", "core.hooksPath")
+    if configured_all:
+        if configured_wt and (_is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)):
+            return hooks_path, "worktree_isolated_hooks", top_path
+        in_current_repo = _is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)
+        if not in_current_repo or (is_multi_worktree and not configured_wt):
+            if not allow_shared_hooks:
+                raise PermissionError(
+                    f"Refusing to write shared Git hooks directory ({hooks_path}) without explicit authorization; "
+                    "pass allow_shared_hooks=True (--allow-shared-hooks) to confirm shared scope"
+                )
+            return hooks_path, "authorized_shared_hooks", top_path
+        return hooks_path, "repo_local_hooks_path", top_path
+
+    if is_multi_worktree:
+        if allow_shared_hooks:
+            return hooks_path, "authorized_shared_hooks", top_path
+        isolated_dir = (git_dir / "accord-hooks").resolve()
+        isolated_dir.mkdir(parents=True, exist_ok=True)
+        fmt_ver = _git_stdout(ws_root, "config", "--get", "core.repositoryformatversion") or "0"
+        if fmt_ver == "0":
+            subprocess.run(["git", "config", "core.repositoryformatversion", "1"], cwd=ws_root, check=True, capture_output=True)
+        subprocess.run(["git", "config", "extensions.worktreeConfig", "true"], cwd=ws_root, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "config", "--worktree", "core.hooksPath", isolated_dir.as_posix()],
+            cwd=ws_root,
+            check=True,
+            capture_output=True,
+        )
+        return isolated_dir, "worktree_isolated_hooks", top_path
+
+    return hooks_path, "single_worktree_git_hooks", top_path
 
 
 def install_git_hook(
@@ -345,13 +507,17 @@ def install_git_hook(
     anchor_rel: str = ".accord/cloud-anchor.json",
     guard_rel: str = "tools/accord_cloud_guard.py",
     force: bool = False,
+    allow_shared_hooks: bool = False,
 ) -> dict[str, Any]:
-    """以非破坏方式向 Git 解析的实际 hooks 目录安装 staged pre-commit 守卫。"""
+    """以作用域受控且非破坏的方式安装 staged pre-commit 守卫，不波及未授权兄弟工作树或共享目录。"""
     ws_root = Path(workspace)
     safe_anchor = _normalize_rel_path(anchor_rel)
     safe_guard = _normalize_rel_path(guard_rel)
 
-    hooks_dir = _resolve_git_hooks_dir(ws_root)
+    hooks_dir, hook_scope, target_toplevel = _resolve_git_hooks_dir(
+        ws_root,
+        allow_shared_hooks=allow_shared_hooks,
+    )
     hooks_dir.mkdir(parents=True, exist_ok=True)
     hook_file = hooks_dir / "pre-commit"
     if hook_file.exists() or hook_file.is_symlink():
@@ -359,6 +525,7 @@ def install_git_hook(
         if HOOK_MARKER not in existing and not force:
             raise FileExistsError(f"Refusing to overwrite existing user pre-commit hook: {hook_file}")
 
+    target_top_posix = target_toplevel.as_posix().replace('"', '\\"')
     script_body = (
         "#!/usr/bin/env sh\n"
         f"{HOOK_MARKER}\n"
@@ -368,7 +535,11 @@ def install_git_hook(
         "else\n"
         "  PY_BIN=python\n"
         "fi\n"
-        f'exec "$PY_BIN" -B "{safe_guard}" verify-guard --workspace "." --anchor "{safe_anchor}" --mode staged\n'
+        'if ! "$PY_BIN" -c \'import os, pathlib, sys; sys.exit(0 if os.path.samefile(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(".").resolve()) else 1)\' '
+        f'"{target_top_posix}" 2>/dev/null; then\n'
+        "  exit 0\n"
+        "fi\n"
+        f'exec "$PY_BIN" -B "{safe_guard}" verify-guard --workspace "." --anchor "{safe_anchor}" --mode staged --anchor-source auto\n'
     )
     with hook_file.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(script_body)
@@ -377,6 +548,9 @@ def install_git_hook(
         hook_file.chmod(current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return {
         "hookPath": str(hook_file),
+        "scope": hook_scope,
+        "targetWorkspace": str(target_toplevel),
+        "crossWorktreeGuard": True,
         "status": "installed",
         "mode": "staged",
         "enforcementBoundary": ENFORCEMENT_BOUNDARY,
@@ -464,12 +638,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_ver.add_argument("--workspace", required=True, type=Path)
     p_ver.add_argument("--anchor", required=True, type=Path)
     p_ver.add_argument("--mode", choices=("working-tree", "working_tree", "staged"), default="working-tree")
+    p_ver.add_argument("--anchor-source", choices=("auto", "staged", "working-tree", "working_tree"), default="auto")
 
-    p_hook = sub.add_parser("install-git-hook", help="Install non-destructive .git/hooks/pre-commit")
+    p_hook = sub.add_parser("install-git-hook", help="Install scope-bounded .git pre-commit guard")
     p_hook.add_argument("--workspace", required=True, type=Path)
     p_hook.add_argument("--anchor-rel", default=".accord/cloud-anchor.json")
     p_hook.add_argument("--guard-rel", default="tools/accord_cloud_guard.py")
     p_hook.add_argument("--force", action="store_true")
+    p_hook.add_argument("--allow-shared-hooks", action="store_true")
 
     p_rev = sub.add_parser("blind-review-packet", help="Emit a single-model context-reset blind review packet")
     p_rev.add_argument("--workspace", required=True, type=Path)
@@ -496,11 +672,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(res, ensure_ascii=False))
             return 0
         if args.command == "verify-guard":
-            res = verify_guard(args.workspace, args.anchor, mode=args.mode)
+            res = verify_guard(args.workspace, args.anchor, mode=args.mode, anchor_source=args.anchor_source)
             print(json.dumps(res, ensure_ascii=False))
             return 0 if res["valid"] else 2
         if args.command == "install-git-hook":
-            res = install_git_hook(args.workspace, anchor_rel=args.anchor_rel, guard_rel=args.guard_rel, force=args.force)
+            res = install_git_hook(
+                args.workspace,
+                anchor_rel=args.anchor_rel,
+                guard_rel=args.guard_rel,
+                force=args.force,
+                allow_shared_hooks=args.allow_shared_hooks,
+            )
             print(json.dumps(res, ensure_ascii=False))
             return 0
         if args.command == "blind-review-packet":
@@ -508,7 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             res = build_blind_review_packet(args.workspace, args.anchor, diff_text=diff_str)
             print(json.dumps(res, ensure_ascii=False))
             return 0
-    except (OSError, ValueError, FileExistsError) as error:
+    except (OSError, ValueError, FileExistsError, PermissionError) as error:
         print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
         return 1
     return 0

@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import sys
 from typing import Any, Sequence
 
@@ -25,6 +26,7 @@ MAX_AGENTS_MD_BYTES = 8500
 ENFORCEMENT_BOUNDARY = "git_and_ci_boundary_only_no_pre_tool_hook"
 OTHER_SKILLS = ("coordinate-capabilities", "maintain-task-continuity", "verify-and-close-outcome")
 INSTALL_LEDGER_REL = ".accord/cloud-bundle-installed.json"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 CLOUD_ENTRY = """Follow the full meta-guidance embedded in `AGENTS.md` alongside this portable bundle.
 Use [references/meta-guidance.md](references/meta-guidance.md) and
@@ -225,11 +227,34 @@ def _verify_bundle_manifest(bundle: Path) -> tuple[dict[str, Any], bytes, dict[s
 
 
 def _load_install_ledger(ws: Path) -> dict[str, Any]:
+    """读取并严格校验既有 Accord 安装账本的 schema 与所有权条目；损坏或非 Accord 文件拒绝继续覆盖。"""
     ledger_path = ws / INSTALL_LEDGER_REL
-    if not ledger_path.is_file():
+    if not (ledger_path.exists() or ledger_path.is_symlink()):
         return {}
-    raw = json.loads(ledger_path.read_text(encoding="utf-8"))
-    return raw if isinstance(raw, dict) else {}
+    if ledger_path.is_symlink() or not ledger_path.is_file():
+        raise FileExistsError(f"Refusing to use non-regular existing install ledger: {INSTALL_LEDGER_REL}")
+    try:
+        raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid JSON in existing Accord install ledger {INSTALL_LEDGER_REL}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"Existing Accord install ledger must be a JSON object: {INSTALL_LEDGER_REL}")
+    if raw.get("schema") != "yiyuan.accord.cloud_install_ledger.v1":
+        raise ValueError(f"Untrusted or unsupported install ledger schema: {raw.get('schema')!r}")
+    if raw.get("entryFile") not in ("AGENTS.md", "AGENTS.accord.md"):
+        raise ValueError(f"Invalid entryFile in install ledger: {raw.get('entryFile')!r}")
+    owned = raw.get("ownedFiles")
+    if not isinstance(owned, dict):
+        raise ValueError("Install ledger missing ownedFiles object")
+    for rel, digest in owned.items():
+        if not isinstance(rel, str) or not rel.strip() or rel.startswith("/") or ":" in rel:
+            raise ValueError(f"Unsafe ownedFiles key in install ledger: {rel!r}")
+        parts = PurePosixPath(rel.replace("\\", "/")).parts
+        if not parts or ".." in parts:
+            raise ValueError(f"Invalid relative ownedFiles path in install ledger: {rel!r}")
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise ValueError(f"Invalid SHA-256 digest in install ledger for {rel!r}")
+    return raw
 
 
 def build(output_dir: str | Path, *, include_claude_md: bool = False) -> dict[str, Any]:
@@ -261,6 +286,7 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
     if (
         prev_entry in ("AGENTS.md", "AGENTS.accord.md")
         and (ws / prev_entry).is_file()
+        and prev_entry in owned_files
         and (
             (ws / prev_entry).read_bytes() == agents_bytes
             or sha256((ws / prev_entry).read_bytes()).hexdigest() == owned_files.get(prev_entry)
@@ -290,6 +316,8 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         if claude_dest.is_symlink() or claude_dest.exists():
             is_owned = (
                 claude_dest.is_file()
+                and not claude_dest.is_symlink()
+                and "CLAUDE.md" in owned_files
                 and (
                     claude_dest.read_bytes() == claude_bytes
                     or sha256(claude_dest.read_bytes()).hexdigest() == owned_files.get("CLAUDE.md")
@@ -298,6 +326,9 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
             if is_owned:
                 planned["CLAUDE.md"] = claude_bytes
                 claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
+            elif claude_dest.is_file() and not claude_dest.is_symlink() and claude_dest.read_bytes() == claude_bytes:
+                planned["CLAUDE.md"] = claude_bytes
+                claude_wiring = {"status": "reused_existing_claude_md", "target": f"@{entry_file}"}
             else:
                 claude_wiring = {
                     "status": "preserved_existing_claude_md",
@@ -307,19 +338,36 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
             planned["CLAUDE.md"] = claude_bytes
             claude_wiring = {"status": "wired", "target": f"@{entry_file}"}
 
-    # 写入前一次性对所有计划目标做未归属内容冲突检查；任一冲突即零写入退出
+    # 写入前一次性对所有计划目标做未归属内容冲突检查；任一冲突即零写入退出，并区分新建/更新/复用同内容团队原件
     conflicts: list[str] = []
+    created_files: list[str] = []
+    updated_files: list[str] = []
+    reused_existing_files: list[str] = []
+    unchanged_owned_files: list[str] = []
     for rel, expected_bytes in sorted(planned.items()):
         dest = ws / rel
         if not (dest.exists() or dest.is_symlink()):
+            created_files.append(rel)
             continue
         if not dest.is_file() or dest.is_symlink():
             conflicts.append(rel)
             continue
         disk_bytes = dest.read_bytes()
-        if disk_bytes == expected_bytes:
-            continue
-        if sha256(disk_bytes).hexdigest() != owned_files.get(rel):
+        disk_sha = sha256(disk_bytes).hexdigest()
+        if rel in owned_files:
+            if disk_sha == owned_files[rel]:
+                if disk_bytes == expected_bytes:
+                    unchanged_owned_files.append(rel)
+                else:
+                    updated_files.append(rel)
+            elif disk_bytes == expected_bytes:
+                unchanged_owned_files.append(rel)
+            else:
+                conflicts.append(rel)
+        elif disk_bytes == expected_bytes:
+            # 首次安装命中与包内字节完全相同的已有团队文件：复用但不夺取归属权
+            reused_existing_files.append(rel)
+        else:
             conflicts.append(rel)
 
     if conflicts:
@@ -328,17 +376,16 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         )
 
     written_files: list[str] = []
-    for rel, expected_bytes in sorted(planned.items()):
+    for rel in sorted([*created_files, *updated_files]):
+        expected_bytes = planned[rel]
         dest = ws / rel
-        if dest.is_file() and dest.read_bytes() == expected_bytes:
-            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(expected_bytes)
         written_files.append(rel)
 
     next_owned = dict(owned_files)
-    for rel, data in planned.items():
-        next_owned[rel] = sha256(data).hexdigest()
+    for rel in [*created_files, *updated_files, *unchanged_owned_files]:
+        next_owned[rel] = sha256(planned[rel]).hexdigest()
 
     ledger_payload = {
         "schema": "yiyuan.accord.cloud_install_ledger.v1",
@@ -356,6 +403,9 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         "status": status,
         "entryFile": entry_file,
         "claudeWiring": claude_wiring,
+        "createdFiles": sorted(created_files),
+        "updatedFiles": sorted(updated_files),
+        "reusedExistingFiles": sorted(reused_existing_files),
         "writtenFiles": written_files,
         "installedFiles": sorted(planned.keys()),
         "ledgerPath": INSTALL_LEDGER_REL,
