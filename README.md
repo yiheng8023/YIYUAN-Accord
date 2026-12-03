@@ -30,7 +30,7 @@ The 3.3.20 development work adds a relation graph for people and agents. In a ta
 | **Claude Code** | **Source preview.** Build the adapter separately. CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **Source preview.** Load the extension for one local session. Pi 1.6.1 sent all four guidance sections in a local comparison. The extension has also been used to draft release notes. [Current comparison](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Session results](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **Host observations.** In a headless session with fixed responses, 0.2.2-rc.5 read a shared Skill through its native tool and sent the full body in the next model request. [Skill delivery trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Recovery after interruption](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) |
-| **Google Antigravity** | **Experimental.** CLI 1.5.18 discovered five Accord Skills. An ordinary model correctly held release with Accord enabled and disabled. Strict permissions blocked an explicit request to read the Skill body. [Task and permission results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Installation guide review](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+| **Google Antigravity** | **Source preview.** CLI 1.5.18 found five Skills. Both groups held the release while CI was running. Strict permissions blocked an explicit Skill read. ACP 1.5.19 honored write approvals and denials. In a project-scoped test, Desktop 2.36.0 remembered a pause after interruption and stopped on a denied write. [CLI comparison](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [ACP and Desktop results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) · [Installation guide review](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
 
 ## Get started
 
@@ -41,6 +41,8 @@ For a first installation, download and open the ChatGPT desktop app, select Code
 After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review them. Hooks let the host load Accord when a task starts.
 
 If the app asks for a new task, open it in the same Codex entry you used for installation. Once the assistant verifies the loaded version and its tools, try asking “I’ll send Lin the quote by Friday. Lin still needs to confirm the acceptance date. Turn those notes into a to-do list.” Check that the list keeps your Friday deadline and marks the acceptance date as pending. Accord and the tools already in your host are enough for this task.
+
+For a task run both ways, compare what each assistant delivered and the time and tokens it used. [Ordinary-use evaluation](#ordinary-use-evaluation)
 
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
@@ -104,6 +106,8 @@ In one Codex CLI 0.170 comparison, each configuration delivered a usable trouble
 | Accord 3.3.17 | 43.8 s | 182,445 |
 
 The evaluation keeps the two outputs and the conditions of this run together. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+
+In a separate Windows CLI review of bilingual release notes, the enabled r195 run inherited a flag that called for rechecking earlier workspace input. It timed out at 105.3 seconds without delivering. The next run, with Accord disabled for that process, delivered in 43.5 seconds. [Review outputs and starting conditions](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
 
 ## Before you use it
 
