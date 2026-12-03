@@ -61,8 +61,12 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+function sha256(content) {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
 function sha(value) {
-  return crypto.createHash('sha256').update(canonical(value)).digest('hex');
+  return sha256(canonical(value));
 }
 
 function empty(reason) {
@@ -362,7 +366,7 @@ function multipartText(payload, binding, expectedHash) {
   const parts = content.map(item => item.text);
   for (const separator of ['', '\n']) {
     const prompt = parts.join(separator);
-    if (crypto.createHash('sha256').update(prompt).digest('hex') === expectedHash) return {prompt};
+    if (sha256(prompt) === expectedHash) return {prompt};
   }
   return null;
 }
@@ -370,16 +374,15 @@ function multipartText(payload, binding, expectedHash) {
 function inputHash(line, binding, expectedHash) {
   const payload = line?.type === 'response_item' ? line.payload : null;
   const content = payload?.content;
-  const multiText = multipartText(payload, binding, expectedHash);
-  if (multiText) return crypto.createHash('sha256').update(multiText.prompt).digest('hex');
+  if (multipartText(payload, binding, expectedHash)) return expectedHash;
   if (payload?.type === 'message' && payload.role === 'user' && wrappedImage(content)) {
-    return crypto.createHash('sha256').update(content[0].text).digest('hex');
+    return sha256(content[0].text);
   }
   return payload?.type === 'message' && payload.role === 'user' &&
     Array.isArray(content) && content.some(item => item?.type === 'input_text') &&
     content.filter(item => item?.type === 'input_text').every(item => typeof item.text === 'string')
-    ? crypto.createHash('sha256').update(content.filter(item => item?.type === 'input_text')
-      .map(item => item.text).join('\n')).digest('hex') : null;
+    ? sha256(content.filter(item => item?.type === 'input_text')
+      .map(item => item.text).join('\n')) : null;
 }
 
 function pngData(value) {
@@ -394,7 +397,7 @@ function pngData(value) {
   // Verify the encoding, MIME signature and byte identity, not pixels/meaning.
   // The native image consumer owns PNG decoding; no custom PNG parser here.
   return {data: encoded, mimeType: 'image/png', bytes: bytes.length,
-    sha256: crypto.createHash('sha256').update(bytes).digest('hex')};
+    sha256: sha256(bytes)};
 }
 
 function contentEvidence(payload, binding, expectedHash) {
@@ -408,7 +411,7 @@ function contentEvidence(payload, binding, expectedHash) {
   for (let partIndex = 0; partIndex < content.length; partIndex++) {
     const item = content[partIndex];
     if (item.type === 'input_text') parts.push({partIndex, type: 'text', textChars: [...item.text].length,
-      sha256: crypto.createHash('sha256').update(item.text).digest('hex')});
+      sha256: sha256(item.text)});
     else {
       const image = pngData(item.image_url);
       if (!image || (mediaBytes += image.bytes) > MAX_NATIVE_MEDIA_BYTES) return {supported: false, parts};
@@ -1408,7 +1411,7 @@ function goalChain(rows, binding, host, sourceRef, scan, accepted = null) {
     // Reuse the same-snapshot input proof. The directory proves no Goal edge.
     if (line.type === 'world_state' && integer(at) && at >= boundary && scan.controls.some(item =>
         item.controlDisposition === APPROVED_PREFIX_REVIEW && item.turnId === turn &&
-        item.recordOffset === row.offset && item.recordSha256 === crypto.createHash('sha256').update(row.bytes).digest('hex'))) continue;
+        item.recordOffset === row.offset && item.recordSha256 === sha256(row.bytes))) continue;
     if (integer(at) && at >= boundary && nativeExecutionRecord(line, binding, turn, root, model, attribution, human,
         anchorRoot !== null && turn === execution.turnId)) {
       if (line.type === 'compacted' || p?.item?.type === 'UserMessage') human = null;
@@ -1640,7 +1643,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
     if (event === 'task_started') { taskStart = line; startOffset = row.offset; }
-    const digest = crypto.createHash('sha256').update(row.bytes).digest('hex');
+    const digest = sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
     // A paired transport reply does not settle a business effect. Expose only
     // unanswered requests, the last exchange and the complete interrupted range.
@@ -2101,8 +2104,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   }
   if (scan.expectedTurnId && scan.expectedTurnId !== turn) return empty('native-input-current-turn-conflict');
   const cursorAt = (offset, scoped) => ({sourceId: `${identity.dev}:${identity.ino}`, headSha256: headHash, anchorOffset: offset,
-    endOffset: tailOffset + tail.length, prefixSha256: stream ? stream.hashAt(tailOffset + tail.length) : crypto.createHash('sha256')
-      .update(tail.subarray(offset - tailOffset)).digest('hex'), signalsSha256: sha(scoped)});
+    endOffset: tailOffset + tail.length,
+    prefixSha256: stream ? stream.hashAt(tailOffset + tail.length) : sha256(tail.subarray(offset - tailOffset)),
+    signalsSha256: sha(scoped)});
   const cursor = cursorAt(anchorOffset, signals);
   for (const expected of [scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
     const prefix = stream ? null : tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
@@ -2115,7 +2119,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (expected.sourceId !== cursor.sourceId || expected.headSha256 !== cursor.headSha256 ||
         expected.anchorOffset !== anchorOffset || expected.endOffset > cursor.endOffset ||
         expected.endOffset < anchorOffset || expected.signalsSha256 !== sha(scoped) && !legacy ||
-        expected.prefixSha256 !== (stream ? stream.hashAt(expected.endOffset) : crypto.createHash('sha256').update(prefix).digest('hex'))) {
+        expected.prefixSha256 !== (stream ? stream.hashAt(expected.endOffset) : sha256(prefix))) {
       return empty('native-input-evidence-changed');
     }
   }
@@ -2260,7 +2264,7 @@ async function verifyLongInput(source, publish) {
       if (!stable()) throw new Error('native-input-evidence-changed');
       const first = completeLines(readSlice(fd, 0, Math.min(size, HEAD_BYTES)), 0, false)[0];
       rehash(offset, reviewedEnd - offset);
-      if (!first || crypto.createHash('sha256').update(first.bytes).digest('hex') !== headHash ||
+      if (!first || sha256(first.bytes) !== headHash ||
           digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
       if (origin) Object.assign(origin, {observedSize: Number(checkedIdentity.size),
         cursor: {...evidence.cursor, anchorOffset: origin.offset, signalsSha256: origin.signalsSha256, prefixSha256: suffixHash.digest('hex')}});
@@ -2345,7 +2349,7 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
   }
   if (!firstContext || started !== turns.length || completed !== turns.length - 1) fail();
   const first = {...current, turnId: entries[0].turnId, model: firstContext.model};
-  const headSha256 = crypto.createHash('sha256').update(head.bytes).digest('hex');
+  const headSha256 = sha256(head.bytes);
   const sourceRef = snapshot.sourceRef;
   const evidence = scanNativeInputs(rows, bytes, 0, first,
     {anchorHash: entries[0].promptSha256, captured: entries, host, collectSignals: true}, identity, headSha256, sourceRef);
@@ -2365,7 +2369,7 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
   // Ordinary tool output after the Hook does not change the review digest.
   // The complete scan above and the file identity at commit still fence writes.
   const prefix = {sourceId: evidence.cursor.sourceId, headSha256, endOffset,
-    prefixSha256: crypto.createHash('sha256').update(bytes.subarray(0, endOffset)).digest('hex'),
+    prefixSha256: sha256(bytes.subarray(0, endOffset)),
     laterSignalsSha256: sha(evidence.signals.filter(([offset]) => offset >= endOffset))};
   const currentEntries = entries.filter(entry => entry.turnId === current.turnId);
   const root = scanNativeInputs(rows, bytes, 0, current,
@@ -2403,14 +2407,14 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
   if (oldHead?.payload?.history_mode !== 'paginated' ||
       old.identity.dev === next.identity.dev && old.identity.ino === next.identity.ino) throw new Error('native-input-evidence-changed');
   const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`,
-    headSha256: crypto.createHash('sha256').update(first.bytes).digest('hex')};
+    headSha256: sha256(first.bytes)};
   next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
   return proof.verify((evidence, verifyPrefix) => {
     let review, reviewUnavailable;
     if (scan.adoptedReceipts) {
       try {
         review = {...reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host),
-          discardedSha256: crypto.createHash('sha256').update(old.discarded).digest('hex')};
+          discardedSha256: sha256(old.discarded)};
       } catch (error) {
         reviewUnavailable = /^native-(?:adopted|input)-[a-z-]+$/.test(error.message)
           ? error.message : 'native-adopted-review-unavailable';
@@ -2531,7 +2535,7 @@ function inspectNativeRolloutRotation(previous, current, scan, nextScan) {
         .some(line => !baseline || permissions(line) !== baseline) ||
       !latest || discarded === false ||
       !next.sourceUnchanged() || !previousFile.sourceUnchanged()) return null;
-  const parent = {...previousEvidence.cursor, discardedSha256: crypto.createHash('sha256').update(previousFile.discarded).digest('hex')};
+  const parent = {...previousEvidence.cursor, discardedSha256: sha256(previousFile.discarded)};
   // A caller can name its turn trigger. A different prompt requires review of
   // two independent originals, even when that name says the caller edited it.
   if (discarded && discarded.promptSha256 !== latest.promptSha256) {
@@ -2611,9 +2615,9 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
     return {scope: 'one-hook-captured-human-input', receiptEpoch: scan.recentReceipt.epoch,
       inputIndex: scan.recentReceipt.inputIndex, promptSha256: scan.recentReceipt.promptSha256,
       turnId: binding.turnId, itemId: human.payload.id, sourceRef: sourceRef + '#byte=' + row.offset,
-      recordSha256: crypto.createHash('sha256').update(row.bytes).digest('hex'),
+      recordSha256: sha256(row.bytes),
       hookSourceRef: sourceRef + '#byte=' + rows[i].offset,
-      hookRecordSha256: crypto.createHash('sha256').update(rows[i].bytes).digest('hex'),
+      hookRecordSha256: sha256(rows[i].bytes),
       surroundingInputCoverage: 'unknown', sourceReleaseAllowed: false};
   }
   return null;
@@ -2908,7 +2912,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
           sourceCursor.endOffset <= sourceCursor.anchorOffset || sourceCursor.endOffset > size ||
           sourceCursor.sourceId !== `${before.dev}:${before.ino}` || !first ||
           !['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(sourceCursor[key])) ||
-          sourceCursor.headSha256 !== crypto.createHash('sha256').update(first.bytes).digest('hex')) {
+          sourceCursor.headSha256 !== sha256(first.bytes)) {
         return empty('native-input-evidence-changed');
       }
     }
@@ -3023,7 +3027,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
 
   if (longRecovery || inputScan?.adoptedAncestor || inputScan?.renewOrigin) {
     return {verify: publish => verifyLongInput({size: inputScan.rolloutEnd ?? Number(before.size), tailOffset, binding, scan: inputScan,
-      identity, headHash: crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'), sourceRef: rolloutRef,
+      identity, headHash: sha256(headRows[0].bytes), sourceRef: rolloutRef,
       transcriptPath, sourceUnchanged: expected => sourceUnchanged(expected) && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};
   }
   if (receiptMarker) {
@@ -3036,13 +3040,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (tailRows.length === 0) return empty('bounded-tail-unavailable');
   if (inputScan) return finish(scanNativeInputs(tailRows, tail, tailOffset, binding, inputScan, identity,
-    crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'),
-    rolloutRef));
+    sha256(headRows[0].bytes), rolloutRef));
   let recoveredInterruptOffsets = [], inputProof = null;
   if (options.retryInputScan) {
     const evidence = scanNativeInputs(tailRows, tail, tailOffset, binding, options.retryInputScan, identity,
-      crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'),
-      rolloutRef);
+      sha256(headRows[0].bytes), rolloutRef);
     if (evidence.state !== 'observed' || !evidence.latestInputReconciled) return finish(empty('native-input-evidence-changed'));
     recoveredInterruptOffsets = evidence.recoveredInterruptOffsets || [];
     inputProof = evidence;
