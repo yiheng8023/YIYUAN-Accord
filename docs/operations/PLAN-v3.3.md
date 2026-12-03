@@ -6,10 +6,10 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 主27 已实载 r229，八项 Hook 全部受信，第 198 条输入已正式续绑至修订 169。主27 负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。[续绑回读](#r229-root-rebind)
+**待发布。** 主27 实载 r229，八项 Hook 受信。第 198 条输入已正式绑定。收到第 201 条后，读取起点已更新至修订 170，跨中断的绑定仍待核。主27 负责共享检出和发行，待 Gemini 本期事项闭环后复核发布条件。[续绑回读](#r229-root-rebind)
 
-- **协作。** Antigravity 已交工作图与 DeepSeek Harness 实案。下一批分工是 #14 返修、宿主首用说明、轻任务开销和公开证据导航。#14 原提交五项通过，四项路径测试失败。#15、#16 及各自合入提交均通过九项检查。云端 #13 的安装与 Git 作用范围另在探索分支修订。[实案与分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) · [#14 返修](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7377861942) · [#13 审查](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#pullrequestreview-6169531012)
-- **主线验收。** A05 在候选 `186b608a` 正式准入，原业务和受限窗口各支持三项。无外力的自然危机接管持续观察。A01 已完成已选入口交付，A03 已准入无催促恢复，A04、A07、A08 沿用原报告。A02 按需选用能力和 A06 生命周期继续按各自原案核验。[A05 裁定](#r228-continuity) · [A06 适用范围](#r229-lifecycle) · [验收证据](#r223-acceptance-evidence)
+- **协作。** Antigravity 已交工作图与 DeepSeek Harness 实案，接续核对跨宿主交接。#14 新提交仍有目标身份和待核效果的处置问题。#15、#16 及合入提交均已通过九项检查。云端 #13 在探索分支修订。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) · [交接核查](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7381056022) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#pullrequestreview-6171119385) · [#13 审查](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#pullrequestreview-6169531012)
+- **主线验收。** A05 在 `186b608a` 正式准入，普通使用中何时应主动交接继续核实。A06 的 B28 环境适应案在 `a1c8e1a0` 正式通过。A02 按需选用能力和 A06 其余生命周期义务继续推进。A01、A03、A04、A07、A08 沿用各自裁定。[A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle) · [已核各案](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
 - **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md) · [研究与反馈](#pr4-follow-through)
@@ -76,9 +76,13 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 
 试合提交 `86e9f83e` 含 r229、A05、#12、#15 和 #16，保留两份首用说明、生命周期修复和完整 Codex 开发包，产品与开发契约检查均通过。组合实占 5,356,860 字节，计入 5% 预留后仍余 1,869 字节。试合检出已归还。[试合检查](C:/t/accord-main195-ptclblwb/r229-hosts-verify.json)
 
+同一 ChatGPT/Codex 生态已有使用者反馈多次交接，也有长期使用 3.3.19 却从未观察到交接的反馈。两者都缺少可独立核对的必要交接次数。3.3.19 已随包分发交接工具，是否需要转移由当前任务判断。源端原位恢复后能交付，以及确需转移时接收方能独立续作，分别观察。主27 的第 199 条输入所在回合中断，第 200、201 条属于同一恢复回合。r229 重定位原件后仍在宿主更新工具目录处拒绝续绑，源端保留 32 项未决和写权。[3.3.19 接口](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.19/plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) · [主线程原生回读](C:/t/accord-main199-h6iwq7aq/current-source.json)
+
 <a id="r229-lifecycle"></a>
 
 **A06 生命周期。** #16 合入提交 `547da23e` 的文件树与预核相同，保留 #15 两份首用说明。两台 POSIX 主机各有七个原生阶段，六次固定请求未调用模型。Windows 自定义入口的 r229 安装、信任和实际任务采用分别取证。B28 原普通任务在预算从 160 MiB 降至 96 MiB 后复用前两项、交付八行成品，两次 Windows Job 均归零。实际批处理工具与 r229 逐字节一致，Job 实现也相同。r229 的 Hook 失败提示可能改变模型所见上下文。原案可用于最终候选的环境适应复核，默认及自定义入口的实际使用仍按各自证据判断。[托管双端原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/16#issuecomment-7367454784) · [五项义务与入口](C:/t/accord-a06-r229-map-p135avpr/a06-source-map.json) · [B28 适用性](C:/t/accord-a06-r229-map-p135avpr/b28-dc7badbe-applicability.json)
+
+在候选 `a1c8e1a0` 上，两位独立评审者核对 B28 的八份原始压缩文件、缓存复用和两个 Job 的退出。普通验收入口通过初核和复核，正式支持 A06 的环境变化适应义务。该批仅消费 B28。默认及自定义入口采用、停用退出、无关状态保护和更新失败恢复继续沿各自原案核验。[正式报告](C:/t/b6199-y6dojqf7/run-01/report.json) · [两阶段回读](C:/t/b6199-y6dojqf7/run-01/readback.json)
 
 <a id="antigravity-collaboration"></a>
 

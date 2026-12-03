@@ -63,7 +63,9 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 有时助手能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，助手应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
-例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。交给下一聊天时，应沿用你已给的授权，核实接收方接对了哪项工作、哪些操作还要暂停。[开发版维护记录](operations/PLAN-v3.3.md#current-work)
+例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
+
+**长聊天什么时候会交接？** 压缩后还能保留目标、暂停和未完事项，并完成下一步时，可以留在原聊天。如果继续工作会丢失这些信息，或剩余空间不足以完成下一步和必要的恢复，助手应主动准备交接。入口须能在你的授权内启动接收方。接收方核对原件，交付首项实际结果或说明有据可查的暂停，才算接管。任务涉及写入时，还要确认同一份工作只有一方在写。入口受限时，助手应说明具体卡在哪一步，并保留源端恢复能力。[开发版的实测与限制](operations/PLAN-v3.3.md#r228-continuity)
 
 **一次任务里，助手具体帮了什么？** 在一次开发维护中，受托助手要回答“命令失败后，能否更早提醒”。它自行查阅宿主文档、试了两种退出结果。维护者随后把有效的方法接入开发包。在桌面内核使用预设收尾回复的试验中，失败提示已进入该回复的输入。另一次，作者先提醒留意可用的 Skill，协调者才代选平时需要点名的复盘方法，交出了用例漏检原因。两次记录分别说明了谁先提出方法、实际改进了什么。日常任务可以直接说目标。[维护实证与适用范围](operations/PLAN-v3.3.md#r158-work)
 
@@ -225,9 +227,8 @@ work moves from diagnosis to writing or review. If two investigations need the
 same history and separate checks can change the choice, it can use an authorized
 host fork and bring verified findings back. Simple work can stay in one chat.
 A missing capability or repeated workaround can justify checking alternatives.
-During a handoff it should use your existing authorization and verify which
-work the receiver took up and which actions remain on hold. The
-[maintenance record](operations/PLAN-v3.3.md#current-work) tracks observations on the development build.
+
+**When should a long chat hand off work?** Work can stay in the same chat when compaction preserves the goal, pauses and unfinished work and the assistant can finish the next step. If continuing would lose that information or leave too little room for the next step and recovery, the assistant should prepare a handoff. The entry point must be able to start a receiver within your existing authorization. The receiver checks the original sources, takes responsibility for any writes and delivers a first useful result or a verified reason to pause. If the entry point cannot complete a step, the assistant should identify it and keep the source available for recovery. [Development observations and limits](operations/PLAN-v3.3.md#r228-continuity)
 
 **What did the assistant contribute?** In one development task, a delegated assistant was asked whether a failed command could be reported sooner. It looked up the host documentation and tested two exit codes. The maintainer then added the working method to the development build. In a desktop test with a preset final answer, the failure notice reached the model input for that answer. In a separate review, the author had already asked the coordinator to consider available Skills. The coordinator chose a normally explicit retrospective and used it to explain a missed test condition. The records show who chose each method and what it changed. You can start an ordinary task by describing your goal. [Maintenance observations and limits](operations/PLAN-v3.3.md#r158-work)
 
