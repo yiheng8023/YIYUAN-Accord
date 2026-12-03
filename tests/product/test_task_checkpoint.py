@@ -5162,14 +5162,18 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 refusal = bind(epoch, rev)['structuredContent']
                 self.assertEqual(refusal.get('nativeInputDiagnostic', {}).get('readerReason', refusal.get('reason')),
                                  'native-input-recovery-range-exceeded', refusal)
-                # The Hook receipt and a delayed MCP call can agree after the
-                # native host has already started another root.
+                # The Hook receipt and a delayed MCP call can still agree after
+                # the host has changed roots or shut down.
                 size = transcript.stat().st_size
-                self.append_rollout(transcript, task_started('later-root', 'later-root', 'composer'))
-                self.assertTrue(renew(rev)['isError'])
-                self.assertEqual(self.read_checkpoint(), saved)
-                with transcript.open('r+b') as stream:
-                    stream.truncate(size)
+                for event in (task_started('later-root', 'later-root', 'composer'), rollout_event('shutdown_complete')):
+                    self.append_rollout(transcript, event)
+                    result = renew(rev)
+                    self.assertTrue(result['isError'], (event['payload']['type'], result['structuredContent']))
+                    self.assertEqual(result['structuredContent']['nativeInputDiagnostic']['readerReason'],
+                                     'native-input-current-turn-conflict')
+                    self.assertEqual(self.read_checkpoint(), saved)
+                    with transcript.open('r+b') as stream:
+                        stream.truncate(size)
 
                 self.assertTrue(renew(rev - 1)['isError'])
                 original = change_byte(first_padding, b'Y')

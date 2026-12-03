@@ -19,6 +19,7 @@ const ROLLOUT_NAME = new RegExp(
   'i',
 );
 const CURRENT_HOST_FIELDS = ['threadId', 'turnId', 'model', 'hostVersion', 'sourceRef'];
+const NATIVE_INTERRUPTION_EVENTS = new Set(['task_interrupted', 'turn_aborted', 'task_cancelled', 'shutdown_complete']);
 
 function text(value) {
   return typeof value === 'string' && value.length > 0;
@@ -485,7 +486,8 @@ function latestRootContext(bytes, offset, binding) {
     if (!line || !p) return false;
     if (line.type === 'turn_context') return p.turn_id === binding.turnId && p.model === binding.model &&
       text(p.cwd) && samePath(p.cwd, binding.cwd) && executionIdsMatch(p, binding.sessionId, binding.turnId, binding.turnId);
-    if (line.type === 'event_msg' && ['task_started', 'task_complete', 'task_cancelled', 'task_interrupted', 'turn_aborted', 'model_rerouted'].includes(p.type)) return false;
+    if (line.type === 'event_msg' && (NATIVE_INTERRUPTION_EVENTS.has(p.type) ||
+        ['task_started', 'task_complete', 'model_rerouted'].includes(p.type))) return false;
   }
   return null;
 }
@@ -1063,8 +1065,7 @@ function capacityRetry(rows, origin, binding, host, promptHash, sourceRef, captu
       if (inputHash(line, {...binding, turnId: inputTurn}, captured[inputIndex]) !== captured[inputIndex++]) return empty('capacity-retry-input-or-interruption-conflict');
       continue;
     }
-    if (line.type === 'event_msg' && ['user_message', 'task_interrupted', 'turn_aborted',
-          'task_cancelled', 'shutdown_complete'].includes(payload?.type)) {
+    if (line.type === 'event_msg' && (payload?.type === 'user_message' || NATIVE_INTERRUPTION_EVENTS.has(payload?.type))) {
       if (index < start && recovered.includes(rows[index].offset)) continue;
       return empty('capacity-retry-input-or-interruption-conflict');
     }
@@ -1176,8 +1177,7 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
       if (inputHash(line, {...binding, turnId: inputTurn}, captured[inputIndex]) !== captured[inputIndex++]) return reject();
       continue;
     }
-    if (line.type === 'event_msg' && ['user_message', 'task_interrupted', 'turn_aborted',
-          'task_cancelled', 'shutdown_complete'].includes(value?.type)) {
+    if (line.type === 'event_msg' && (value?.type === 'user_message' || NATIVE_INTERRUPTION_EVENTS.has(value?.type))) {
       if (index < start && recovered.includes(row.offset)) continue;
       return reject();
     }
@@ -2050,8 +2050,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (line.type === 'compacted' || event === 'context_compacted' ||
         completedCompaction(line, binding.sessionId, turn)) signals.push([row.offset, digest]);
     if (event && /^(?:task_|turn_|thread_settings_|model_rerouted|interrupt|shutdown|user_message)/u.test(event)) {
-      if (!['task_started', 'task_complete', 'task_interrupted', 'turn_aborted', 'task_cancelled',
-          'thread_settings_applied', 'model_rerouted', 'shutdown_complete', 'user_message'].includes(event)) {
+      if (!NATIVE_INTERRUPTION_EVENTS.has(event) &&
+          !['task_started', 'task_complete', 'thread_settings_applied', 'model_rerouted', 'user_message'].includes(event)) {
         return empty('native-input-control-unrecognized');
       }
       signals.push([row.offset, digest]);
@@ -2078,7 +2078,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         }
         pendingResume = {at, started: true};
       }
-      if (['task_interrupted', 'turn_aborted', 'task_cancelled', 'shutdown_complete', 'user_message'].includes(event)) {
+      if (event === 'user_message' || NATIVE_INTERRUPTION_EVENTS.has(event)) {
         return empty('native-input-control-needs-reconciliation');
       }
     }
