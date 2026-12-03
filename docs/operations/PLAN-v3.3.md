@@ -6,9 +6,9 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 本机已安装 r229，八项 Hook 均已启用，等个人信任确认。主27 最近实载的 MCP 为 r228，正式检查点在第 190 条输入、修订 167。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
+**待发布。** 主27 已实载 r229，八项 Hook 全部受信，第 198 条输入已正式续绑至修订 169。主27 负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。[续绑回读](#r229-root-rebind)
 
-- **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 五项通过，Windows 和 macOS 四项在同一路径用例失败，原始字节上限和文件身份不确定时的处置待修。#15 首用说明、#16 生命周期修复已合入宿主集成分支。两个 PR 和各自的合入提交均通过全部九项检查。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 失败与反馈](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7368470290) · [#15 合入检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47033217686) · [#16 合入检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47042991827)
+- **协作。** Antigravity 已交工作图与 DeepSeek Harness 实案。下一批分工是 #14 返修、宿主首用说明、轻任务开销和公开证据导航。#14 原提交五项通过，四项路径测试失败。#15、#16 及各自合入提交均通过九项检查。云端 #13 的安装与 Git 作用范围另在探索分支修订。[实案与分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) · [#14 返修](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7377861942) · [#13 审查](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#pullrequestreview-6169531012)
 - **主线验收。** A05 在候选 `186b608a` 正式准入，原业务和受限窗口各支持三项。无外力的自然危机接管持续观察。A01 已完成已选入口交付，A03 已准入无催促恢复，A04、A07、A08 沿用原报告。A02 按需选用能力和 A06 生命周期继续按各自原案核验。[A05 裁定](#r228-continuity) · [A06 适用范围](#r229-lifecycle) · [验收证据](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
@@ -68,7 +68,11 @@ PR #16 的托管试合 `fc2304c4` 在 macOS、Ubuntu 各完成七个原生阶段
 
 r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核回同一文件已封存的内容和当前根，只移动读取起点。第二步由普通 `bind` 按当前回执提交合同。每遍封存段最多读 96 MiB，判断迟到请求时按需独立读最多 16 MiB 文件尾。两遍封存段、一次尾读及两个文件头共计最多 208 MiB 加 128 KiB，沿用 15 秒取消时限。图片审阅、中断、文件轮换及宿主关闭后的迟到请求均有修后结果。主27 的 214,242,728 字节原件可只读核至第 195 条，正式检查点和收据保持原值。相对 `9b1b5644`，产品与测试净增 15,285 字节。复用既有哈希结果、有序回合夹具与成功绑定断言后，距阶段可用上限尚余 321 字节。[客户端用法](../task-state-clients.md) · [正常输入与摘要对照](C:/t/accord-r228-verified-segment-topic/.git/sha-submit-equivalence.jsonl) · [关闭后拒绝](C:/t/accord-r228-verified-segment-topic/.git/shutdown-renewal-green.txt) · [第 195 条只读核验](C:/t/accord-r228-verified-segment-topic/.git/sha-renew-readback.jsonl)
 
-本机维护入口的 30 个 r229 文件与提交 `dc7badbe` 一致。八项 Hook 全部启用、待信任。新启动的桌面控制器列出五个 MCP 工具，其中 `manage_task_state` 支持 `renew-input-origin`。主27 正在使用的 MCP 仍为 r228。检查点 167 的两份受保护输入中，只有验收文档新增了 A05 的受限窗口条款，与正式裁定相符。32 项未决均保留。[安装回读](C:/t/accord-main195-ptclblwb/dev229/developer-install.json) · [Hook 清单](C:/t/accord-main195-ptclblwb/dev229/hooks-after-install.json) · [新控制器工具清单](C:/t/accord-main195-ptclblwb/dev229/fresh-mcp-catalog.json) · [主线程实载](C:/t/accord-main195-ptclblwb/dev229/active-runtime-before-trust.json) · [保护输入差异](C:/t/accord-main195-ptclblwb/dev229/protected-acceptance-diff.json)
+本机维护入口的 30 个 r229 文件与提交 `dc7badbe` 一致。安装当时八项 Hook 全部启用、待信任。新启动的桌面控制器列出五个 MCP 工具，其中 `manage_task_state` 支持 `renew-input-origin`。当时主27 仍在使用 r228。检查点 167 的两份受保护输入中，只有验收文档新增了 A05 的受限窗口条款，与正式裁定相符。[安装回读](C:/t/accord-main195-ptclblwb/dev229/developer-install.json) · [安装时清单](C:/t/accord-main195-ptclblwb/dev229/hooks-after-install.json) · [新控制器工具清单](C:/t/accord-main195-ptclblwb/dev229/fresh-mcp-catalog.json) · [原主线程实载](C:/t/accord-main195-ptclblwb/dev229/active-runtime-before-trust.json) · [保护输入差异](C:/t/accord-main195-ptclblwb/dev229/protected-acceptance-diff.json)
+
+<a id="r229-root-rebind"></a>
+
+**主27 正式续绑。** 用户确认信任后，Codex 列出八项受信 Hook，八项哈希均与当前包匹配。主27 实载 r229，先在修订 168 移动已核原件的读取起点，再将第 198 条输入绑定到修订 169。回读确认原目标、正式版输出条件和 32 项未决的顺序都保留。应用图从已修订的 A05 验收文档追到插件版本条件，实装仍为开发版。这一回合提供了自定义桌面入口真实采用的原件。[正式回执及图查询](C:/t/accord-main197-55fk5dan/formal-rebind-169.json)
 
 试合提交 `86e9f83e` 含 r229、A05、#12、#15 和 #16，保留两份首用说明、生命周期修复和完整 Codex 开发包，产品与开发契约检查均通过。组合实占 5,356,860 字节，计入 5% 预留后仍余 1,869 字节。试合检出已归还。[试合检查](C:/t/accord-main195-ptclblwb/r229-hosts-verify.json)
 
@@ -82,9 +86,18 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 
 **多日协作讨论的取舍（12 月 3 日）。** PR 供双方参与讨论和审阅协作改动。已共同消化的结论直接落实到对应计划或实现，同一结论只登记一次。用已有意图、约束和暂停解释新输入，遇到重述可以继续原任务，遇到纠正则核受影响的决定。只有影响执行且不能由已有上下文解决的冲突才需用户裁决。新增配额可用于提前核对、简化或取消工作，排期计入人工关注、审阅、集成和长期维护成本。[多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
 
-双语首页已有首用任务和排障卡的启停对照。Antigravity 提供了文案初稿，主线核对后提交 #15，将首用入口连到实测，补入一次超时未交付的反例，并按版本列明 Antigravity CLI、ACP 和桌面结果。#15 待集成。Antigravity 的两项分工是用现有工作图接续真实维护交付，以及在 DeepSeek Harness 的普通任务中核清按需选择 Skill 对成果的影响。双方已核清工作图脚本可从源码检出调用，Antigravity 预览包的 13 个文件中没有该脚本。两项实作沿用既有原件，实际采用与交付结果待回读。[双语首页 #15](https://github.com/yiheng8023/YIYUAN-Accord/pull/15) · [工程分工和首项核对](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811)
+双语首页的首用任务、超时反例及按入口列明的宿主观察已随 #15 合入。#16 的原生生命周期修复也已合入，两个合入提交分别通过九项托管检查。[#15 合入](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47033217686) · [#16 合入](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47042991827)
 
-沿[现有长期对照](../../research/evaluations/accord-toggle-v1.md)观察普通任务中外部能力从推荐、授权、采用到保留或退役的实际价值。对无法直接回读的中断效果，保留具体目标、未知状态及可追溯的责任人处置。评审者共有的盲区、图外影响、用户延迟反馈、何时结束或凭何种新证据重开，随实案研究。发行后小范围征集反例仍待实际条件与传播决定；这批研究沿用唯一计划索引。
+**两份实案的适用范围。** 工作图在 #14 首次编辑前已返回保护目标和未决锁，提交后查到了预算文件漂移。实际编辑早于同目标解锁，三项修复也早在读图前选定。DeepSeek Harness 首轮写入的 11,073 字节报告与保留件哈希完全相同。次轮从自然中文请求自主加载三项项目英文 Skill，读取了首轮报告。两轮均缺正常结束事件。分别采信交付、选用和漂移发现，默认显式 Skill 对成品的作用仍按同一会话核实。[原作者回报](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377306424) · [独立核回与新分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171)
+
+| 建议 | 3.3.20 的取舍 | 后续何时扩大 |
+| --- | --- | --- |
+| 轻任务直接完成 | 沿用简单任务直达与按需读 Skill。r176 的一对任务均通过盲评，启用多用 3,716 token，耗时略短。r229 本轮一段原生记录包含六个失败事件和十一条相同恢复提醒。先查重复送达，同时保留独立失败的首次提醒、暂停与恢复。[观察口径](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) | r229 五份 Skill 正文在包内共 44,855 字节，实际进入模型的用量须在宿主测量。重组 Skill、删除同步 Hook 或设固定换窗阈值，须先比较同任务的质量、时间、用量和保护效果。 |
+| 工作图、能力组合和宿主适配 | 维护侧用现有图查影响、核目标和复用成品。应用侧只带任务所需事实。能力按实际委托与宿主职责选用，未决写入依目标核销。小信封的字节和文件身份由 #14 收尾。 | 普通安装用户确实缺入口时再接入。主动推荐、盲审和宿主原生替代都要有真实采用或等价结果。长期跟踪适用条件、误报和退役成本。 |
+| 治理、体积和首次使用 | 继续只维护一份当前工作。`e21577d4` 的计划为 3,189 行、788,514 字节，两份首页均有公开入口，计划内有 298 处指向维护机 `C:/t/` 的 Markdown 链接。先提供按节读取和现行主张的公开依据。体积调额先估必要开销，独立审阅后再决定。 | 汰换历史载体前核原件、读者和锚点。仓库总字节、实际注入用量和功能质量分别计量，再判断哪些门槛适合改为趋势。 |
+| 自举、验证和发行节奏 | 维护者核实已发生的效果，前瞻建议标明触发条件。按已授权入口、已知限制、独立审核与精确托管结果发版。云端 Git 或 CI 原型只承担当时能核验的边界。 | 沿长期对照做分层重复，再决定大样本投入。宿主已能接替一项职责时，用隔离、可回退的试删验证新陈代谢。云端回合内控制、无人改写规则和固定发版列车各需独立依据。 |
+
+沿[现有长期对照](../../research/evaluations/accord-toggle-v1.md)观察普通任务中能力推荐、授权、采用和退役的价值。处置中断时，按调用的实际效果识别纯读取。有可靠回执的写入核对目标，无法回读的效果只约束同目标和依赖动作，保留责任人和核销依据。单模型盲审、评审者共盲、图外影响、用户延迟反馈和重开条件随实案研究。公开征集反例仍依实际条件和传播决定。[架构讨论与实验边界](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 
 12 月 3 日，主27核实 `c2349288` 的 30 个安装文件和 8 项 Hook 信任。第 186 条输入确认 r227，当前 MCP 自报该版本。实际调用在同一回合的日期更新处要求核对输入，回读检查点仍为修订 165，31 项未决完整。宿主环境提示的下一条原件仅更新日期，稍后的真实用户确认独立匹配第 186 条收据。[实载](C:/t/accord-r227-maintenance/active-runtime.json) · [正式调用和三条原件](C:/t/accord-r227-maintenance/midnight-rebind.json)
 

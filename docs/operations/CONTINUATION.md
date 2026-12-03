@@ -2,6 +2,16 @@
 
 当前目标、进度、写者及未完责任统一维护在[计划的当前工作](PLAN-v3.3.md#current-work)。本页保留旧入口，不再重复维护状态。
 
+在源码检出中，用 Git Bash 或 POSIX 终端可只读当前工作一节。命令在下一同级标题处停止。
+
+```sh
+awk '
+  /^<a id="current-work">/ { active = 1; next }
+  active && /^## / && ++headings == 2 { exit }
+  active { print }
+' docs/operations/PLAN-v3.3.md
+```
+
 历史观察保持原主体、原时点、失败与限制，不能作为当前待办或后继资格。原正文可在[固定 Git 版本](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md)查阅，本地也可运行：
 
 ```sh
