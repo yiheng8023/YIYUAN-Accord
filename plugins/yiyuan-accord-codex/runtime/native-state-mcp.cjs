@@ -108,10 +108,10 @@ const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
 }, required: ['present'], additionalProperties: false});
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: 'Manage this root checkpoint with the observed epoch and revision and native caller identity. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue. Preserve pauses, recovery flags and unresolved effects. Retire retains its output requirements. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts, reconcile-input with its evidenceCursor and rebind at the new epoch. A same-turn bind can use a larger cancellable read. For nativeInputEvidence.enrichments, use read_task_input with returned cursors before reconciliation. A successful advance may return reviewAffectedWork. Only checkpoint state is writable.',
+  description: 'Manage this root checkpoint with the observed epoch and revision and native caller identity. For bind, explicitly provide result, inputs, outputs, nextAction and canContinue. Preserve pauses, recovery flags and unresolved effects. Retire retains its output requirements. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts, reconcile-input with its evidenceCursor and rebind at the new epoch. A same-turn bind can use a larger cancellable read. For nativeInputEvidence.enrichments, use read_task_input with returned cursors before reconciliation. A successful advance may return reviewAffectedWork. After an over-budget cross-turn bind, renew-input-origin can relocate the sealed checkpoint origin without binding new inputs. Then inspect and bind with the new revision. Only checkpoint state is writable.',
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
-    action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input']},
+    action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin']},
     evidenceCursor: {...CURSOR_SCHEMA, description: 'Exact prior inspect nativeInputEvidence.cursor; benign later tool/assistant append is permitted, changed input/control or old bytes is rejected.'},
     reviewedDiscardedInputSha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
       description: 'Optional for bind. When inspect returns rotationReview, read both original text entries using their inputIndex at the current epoch. Reconcile their meaning within actual user authority and keep the prior contract, pauses and unresolved effects. Then pass rotationReview.discardedInput.recordSha256. The digest identifies evidence and grants no permission.'},
@@ -610,11 +610,12 @@ function manageTaskState(params, recover = null) {
     pause: ['reason'],
     retire: ['disposition', 'reason'],
     'reconcile-input': ['evidenceCursor'],
+    'renew-input-origin': [],
   };
   const boundedText = (value, max) => typeof value === 'string' && value.trim().length > 0
     && value.length <= max;
   if (!record(params) || params.name !== MANAGE_TOOL.name || !record(args)
-      || !['bind', 'pause', 'retire', 'reconcile-input'].includes(args.action)) {
+      || !['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin'].includes(args.action)) {
     return rejected('invalid-task-state-operation');
   }
   const unsupportedFields = Object.keys(args)
@@ -726,6 +727,12 @@ function manageTaskState(params, recover = null) {
     }
     return {isError: false, value};
   };
+  if (request.op === 'renew-input-origin') {
+    if (!recover) return rejected('native-input-recovery-basis-required');
+    let publishing = false;
+    return recover(request, () => { publishing = true; }).then(success,
+      error => failure(error, publishing ? 'unknown-check-post-state' : 'not-requested'));
+  }
   try { return success(operate(request)); }
   catch (error) {
     const diagnostic = nativeInputDiagnostic(error);

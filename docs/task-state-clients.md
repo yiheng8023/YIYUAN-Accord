@@ -245,6 +245,8 @@ r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。
 
 r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。旧回合缺少完成记录时，需由同一原生记录中的连续序号、原设置、更新事件、宿主通知和新输入回执共同定位两端。成功绑定后，检查点的 `unresolved` 会保留旧回合的来源区间及待核调用，后续普通绑定沿用该项。只在核清具体目标后处置对应效果。若记录不全或无法保存新增的未决项，维持原检查点。[读取与绑定实测](operations/PLAN-v3.3.md#r227-input-recovery)
 
+同一原生文件持续增长、原锚至今超过 96 MiB 时，可用当前回执 epoch 和检查点修订调用 `manage_task_state(action="renew-input-origin")`。这次操作只在旧检查点已封存的 96 MiB 范围内核实原件，选择可独立核验的普通回合起点，并保留旧检查点摘要和来源。成功时检查点修订加一，当前输入仍待绑定，原暂停、授权和未决效果继续有效。用新修订按原合同调用 `bind`，从新锚重新核对至当期。已退役前缀的核验时点为首次事务。若找不到符合条件的起点、仍有效的已封存字节变化、来源被换掉或可见长度缩短，保留待核状态。
+
 遇到原生分页回退，且已分别核到被移出当前历史的单次中断输入和不同的当前输入时，状态返回 `nativeInputEvidence.rotationReview`。用其中两条 `inputIndex` 和同一 `expectedReceiptEpoch` 逐条调用 `read_task_input`。先理解两份原件对当前任务的影响，保留原授权、暂停和未决效果。随后按原合同调用 `bind`，将 `rotationReview.discardedInput.recordSha256` 作为 `reviewedDiscardedInputSha256` 传入。运行时在落盘前核对两份来源。先前输入、当前输入、权限状态和效果各自以其依据为准。出现旧回合工具执行、权限变更或来源不完整时，继续持有相关未决。[分页续绑与实测](operations/PLAN-v3.3.md#current-work)
 
 如果分页后已经发生多个普通回合，`inspect_task_state` 可以返回 `nativeInputEvidence.adoptedReview`。核对父段回读、被回退的原文（如有）、新段从 `firstInput.inputIndex` 到 `latestInput.inputIndex` 的收据和受影响的目标。用同一收据与修订调用 `bind`，传入 `reviewedAdoptedHistorySha256` 与原合同。起点移到当前原生回合，检查点保留暂停、输出谓词和原未决项。保护文件已经变化时，用现有 `inputRevisions` 明确核对变更。输入缺失、最新回合再添输入、原件变化或被回退的回合可能已有动作时，续绑须重新核实。该操作更新检查点输入依据。交权与源端释放仍通过各自的写者核验。

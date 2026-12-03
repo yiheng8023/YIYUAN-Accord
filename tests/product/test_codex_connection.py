@@ -634,7 +634,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         })
         manage_tool = tools[2]
         fields = manage_tool['inputSchema']['properties']
-        self.assertEqual(fields['action']['enum'], ['bind', 'pause', 'retire', 'reconcile-input'])
+        self.assertEqual(fields['action']['enum'], ['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin'])
         self.assertIn('For bind, explicitly provide result, inputs, outputs, nextAction and canContinue',
                       manage_tool['description'])
         for field in ('result', 'inputs', 'outputs', 'nextAction', 'canContinue'):

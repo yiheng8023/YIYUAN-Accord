@@ -1575,6 +1575,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let startOffset = null, activeRootOffset = null, lastCall = null, update = null, applied = null, latestSettings = null;
   const unanswered = new Map();
   let ambiguousCalls = false;
+  let renewalCandidate = null, independentOrigin = null, previousOrigin = null, closedForRenewal = null, unresolvedBoundary = false;
   let turnMode = null, composerBoundary = null, lastComposerClosure = null;
   let adoptedBoundary = null;
   const seenTurnContexts = new Set([turn]);
@@ -1587,6 +1588,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
+    if (renewalCandidate) {
+      const matched = renewalCandidate.match(row, line);
+      if (matched === true) {
+        previousOrigin = independentOrigin;
+        independentOrigin = renewalCandidate.origin;
+      }
+      if (matched !== null) renewalCandidate = null;
+    }
     const freshRoot = extension?.previousTurn && row.offset >= sameTurnFrom;
     const orderedSuffix = freshRoot && extension.multipleRoots;
     const gap = !integer(line.ordinal) || previousOrdinal !== null && line.ordinal !== previousOrdinal + 1;
@@ -1685,6 +1694,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const preparingUpdate = freshRoot && !rootEdge && event === 'thread_settings_applied' && activeContextAt !== null;
     if (applied?.required && !startingUpdate) return empty('native-input-current-turn-conflict');
     if (startingUpdate) {
+      // An interrupted source needs its actual task_started, which precedes its context.
+      if (independentOrigin?.source.turnId === turn) independentOrigin = previousOrigin;
       const settings = applied?.settings, next = hooks[inputIndex], at = rolloutUtcTime(line.timestamp);
       if (!stream || update || !applied?.unchanged || !at || at < applied.at || applied.ordinal + 1 !== line.ordinal ||
           !activeContextAt || !hookAt || activeRootOffset === null || lastOrdinalGap >= activeRootOffset ||
@@ -1719,6 +1730,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (preparingUpdate && !applied) return empty('native-input-update-unproven');
       latestSettings = applied?.settings;
     } else applied = null;
+    // The still-running, sealed source can compact before its first successor.
+    // Recover the already established root from this scan, then check the same six native frames.
+    if (scan.renewedSourceSize !== undefined && freshRoot && extension.multipleRoots && !rootEdge &&
+        line.type === 'compacted' && turn === extension.previousTurn && prefixTurnMatched &&
+        previousContext?.turn_id === turn && taskStart?.payload.turn_id === turn &&
+        activeRootOffset !== null && lastComposerClosure !== turn && latestSettings?.model === model &&
+        consistentComposerEffort(latestSettings) && checkpointPermissionsMatch(previousContext, latestSettings, 'settings')) {
+      rootEdge = {turnId: turn, candidateModel: model, complete: true, context: previousContext, mode: turnMode,
+        attribution: taskStart.payload.turn_attribution, settings: latestSettings, settingsHash: sha(latestSettings)};
+    }
     if (freshRoot && extension.multipleRoots && (line.type === 'world_state' && payload?.full && rebuild?.step !== 1 ||
         line.type === 'compacted' && !rootEdge?.turnId)) return empty('native-input-current-turn-conflict');
     const ordinaryRoot = freshRoot && !verifyingUpdate && !preparingUpdate;
@@ -1749,6 +1770,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else if (event === 'task_complete' && payload.turn_id === turn) {
       composerBoundary = lastComposerClosure === turn ? null :
         composerModelBoundary(null, line, event, binding, turn, model, turnMode);
+      if (scan.renewOrigin) closedForRenewal = composerBoundary ? turn : null;
       if (scan.adoptedReceipts) adoptedBoundary = composerBoundary && {...composerBoundary, context: previousContext};
       lastComposerClosure = turn;
     } else if (event === 'task_started' && seenTurnContexts.has(payload.turn_id)) {
@@ -1796,6 +1818,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         resumeIndex++; pendingResume = null;
       }
       if (payload.turn_id !== turn) {
+        const nextHook = hooks[inputIndex];
+        if (scan.renewOrigin && (unanswered.size || ambiguousCalls)) unresolvedBoundary = true;
+        if (scan.renewOrigin && closedForRenewal === turn && !unresolvedBoundary &&
+            !pendingResume && !update && !rebuild && !guidance && !seenTurnContexts.has(payload.turn_id) &&
+            taskStart?.payload.turn_id === payload.turn_id && nextHook?.turnId === payload.turn_id &&
+            [null, 'composer'].some(trigger => ordinaryRootStart(taskStart.payload, binding, {mode: turnMode}, trigger)) &&
+            boundedText(payload.model, 200)) {
+          const next = {...binding, turnId: payload.turn_id, model: payload.model};
+          // Prove the next origin without depending on records before this context.
+          renewalCandidate = {origin: {source: next, promptSha256: nextHook.promptSha256, offset: row.offset},
+            match: originMatcher(line, null, next, nextHook.promptSha256, scan.retainedCursor.endOffset)};
+        }
         turn = payload.turn_id;
         activeRootOffset = taskStart?.payload.turn_id === turn ? startOffset : null;
         lastCall = null; unanswered.clear(); ambiguousCalls = false;
@@ -2065,6 +2099,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const supported = records.every(record => record.supported);
   const complete = pendingInputs.length === 0 && enrichments.length === 0 && supported;
   const next = scan.nextBasis;
+  if (scan.renewOrigin && (!complete || resumes.length || !independentOrigin)) return empty('native-input-origin-unavailable');
   const nextIndex = !stream && complete && !resumes.length && next?.source.turnId === turn && next.source.model === model
     ? retryOrigin(rows, next.source, next.promptSha256) : -1;
   // The future reader starts at this context and cannot use older attribution.
@@ -2072,6 +2107,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     ? rows[nextIndex].offset : null;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
     ...(scan.adoptedReceipts ? {adoptedBoundary: adoptedBoundary?.closedTurn === turn ? adoptedBoundary : null} : {}),
+    ...(scan.renewOrigin ? {independentOrigin: {...independentOrigin,
+      signalsSha256: sha(signals.filter(([offset]) => offset >= independentOrigin.offset))}} : {}),
     ...(scan.collectSignals ? {signals} : {}),
     ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
       cursor: cursorAt(nextOffset, signals.filter(([offset]) => offset >= nextOffset))}} : {}),
@@ -2143,7 +2180,7 @@ async function verifyLongInput(source, publish) {
     const refreshUsage = () => {
       const current = descriptorIdentity();
       if (canonical(current) === canonical(checkedIdentity)) return false;
-      if (scan.adoptedAncestor) throw new Error('native-input-evidence-changed');
+      if (scan.adoptedAncestor || scan.renewOrigin) throw new Error('native-input-evidence-changed');
       const end = Number(current.size), growth = end - size;
       if (checkedIdentity !== identity || !['dev', 'ino', 'mode'].every(key => current[key] === identity[key]) ||
           !Number.isSafeInteger(end) || growth <= 0 || growth > TAIL_BYTES || end - tailOffset > MAX_LONG_BYTES ||
@@ -2165,10 +2202,18 @@ async function verifyLongInput(source, publish) {
     // Rehash the entire reviewed prefix including the extension. Restart this
     // read at most once, outside the lock, within the original 96 MiB budget.
     let digest = crypto.createHash('sha256'), offset = tailOffset, rereadBytes = 0;
+    const origin = evidence.independentOrigin;
+    if (origin && Number(identity.size) - origin.offset > MAX_LONG_BYTES) throw new Error('native-input-recovery-range-exceeded');
+    const suffixHash = origin && crypto.createHash('sha256');
+    function rehash(position, count) {
+      const bytes = readSlice(fd, position, count);
+      digest.update(bytes);
+      if (suffixHash && position + count > origin.offset) suffixHash.update(bytes.subarray(Math.max(0, origin.offset - position)));
+    }
     refreshUsage();
     while (reviewedEnd - offset > HEAD_BYTES) {
       const count = Math.min(TAIL_BYTES, reviewedEnd - offset - HEAD_BYTES);
-      digest.update(readSlice(fd, offset, count));
+      rehash(offset, count);
       offset += count;
       rereadBytes += count;
       await nextFrame();
@@ -2185,9 +2230,11 @@ async function verifyLongInput(source, publish) {
       scan.recover();
       if (!stable()) throw new Error('native-input-evidence-changed');
       const first = completeLines(readSlice(fd, 0, Math.min(size, HEAD_BYTES)), 0, false)[0];
-      digest.update(readSlice(fd, offset, reviewedEnd - offset));
+      rehash(offset, reviewedEnd - offset);
       if (!first || crypto.createHash('sha256').update(first.bytes).digest('hex') !== headHash ||
           digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
+      if (origin) Object.assign(origin, {observedSize: Number(checkedIdentity.size),
+        cursor: {...evidence.cursor, anchorOffset: origin.offset, signalsSha256: origin.signalsSha256, prefixSha256: suffixHash.digest('hex')}});
     }, () => sourceUnchanged(checkedIdentity));
   } finally { fs.closeSync(fd); }
 }
@@ -2785,7 +2832,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (!integer(physicalSize) || !integer(size) || size === 0 || size > physicalSize) return empty('transcript-empty-or-too-large');
     const requiredScan = inputScan || options.retryInputScan;
     const retained = requiredScan?.retainedCursor;
-    if (inputScan?.rolloutEnd !== undefined) {
+    if (inputScan?.renewOrigin) {
+      if (!retained || size !== retained.endOffset || size - retained.anchorOffset > MAX_LONG_BYTES ||
+          physicalSize - retained.anchorOffset <= MAX_LONG_BYTES) return empty('native-input-recovery-range-exceeded');
+    } else if (inputScan?.rolloutEnd !== undefined) {
       const ancestor = inputScan.adoptedAncestor;
       const verifiedLength = (ancestor ? size : physicalSize) - (retained?.anchorOffset ?? 0);
       if (!snapshot || !retained || verifiedLength > (ancestor ? MAX_LONG_BYTES : MAX_RETAINED_BYTES)) {
@@ -2830,19 +2880,22 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       }
     }
     const exceedsRetainedRange = retained && size - retained.anchorOffset > MAX_RETAINED_BYTES;
-    if (exceedsRetainedRange) {
+    if (inputScan?.renewedSourceSize !== undefined && (!integer(inputScan.renewedSourceSize) || physicalSize < inputScan.renewedSourceSize)) {
+      return empty('native-input-evidence-changed');
+    }
+    if (exceedsRetainedRange || inputScan?.renewedSourceSize !== undefined) {
       const execution = inputScan?.recoveryExecution ?? binding;
       longRecovery = inputScan?.adoptedAncestor || inputScan?.recover && size - retained.anchorOffset <= MAX_LONG_BYTES &&
         inputScan.expectedTurnId === execution.turnId &&
         currentHost(execution, {currentHost: inputScan.host}).host;
     }
-    if (inputScan?.recentOnly || exceedsRetainedRange && !longRecovery) {
+    if (inputScan?.recentOnly || exceedsRetainedRange && !longRecovery && !inputScan?.renewOrigin) {
       if (!inputScan?.recentReceipt || !currentHost(binding, {currentHost: inputScan.host}).host) {
         return empty('native-input-recovery-range-exceeded');
       }
       receiptMarker = recentReceiptMarker(binding, inputScan.recentReceipt);
     }
-    if (longRecovery || inputScan?.adoptedAncestor) {
+    if (longRecovery || inputScan?.adoptedAncestor || inputScan?.renewOrigin) {
       tailOffset = retained.anchorOffset;
       tail = Buffer.alloc(0);
     } else if (receiptMarker) {
@@ -2941,7 +2994,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
   }
 
-  if (longRecovery || inputScan?.adoptedAncestor) {
+  if (longRecovery || inputScan?.adoptedAncestor || inputScan?.renewOrigin) {
     return {verify: publish => verifyLongInput({size: inputScan.rolloutEnd ?? Number(before.size), tailOffset, binding, scan: inputScan,
       identity, headHash: crypto.createHash('sha256').update(headRows[0].bytes).digest('hex'), sourceRef: rolloutRef,
       transcriptPath, sourceUnchanged: expected => sourceUnchanged(expected) && samePath(realPath(defaultSessionsRoot()), sessionsRoot)}, publish)};

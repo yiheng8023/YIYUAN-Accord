@@ -611,9 +611,19 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
       !['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(cursor[key]))) {
     fail('invalid-native-input-origin-proof');
   }
+  const renewal = state.originRenewal;
+  if (renewal && canonical(renewal.inputBasis) === canonical(basis)) {
+    const old = renewal.previousProof?.cursor;
+    const original = retainedInputs(input)?.find(entry => entry.turnId === source.turnId);
+    if (!old || old.sourceId !== cursor.sourceId || old.headSha256 !== cursor.headSha256 ||
+        !(old.anchorOffset < cursor.anchorOffset && cursor.anchorOffset < old.endOffset && old.endOffset <= cursor.endOffset) ||
+        !Number.isSafeInteger(renewal.observedSize) || renewal.observedSize < old.endOffset ||
+        !/^[a-f0-9]{64}$/.test(renewal.previousCheckpointSha256) || original?.source !== 'native-input-event' ||
+        original.epoch !== basis.anchorEpoch || original.promptSha256 !== basis.promptSha256) fail('invalid-native-input-origin-proof');
+  }
   if (needsInput(input) || input?.interrupted || (!historical && (proof.epoch !== input?.epoch ||
       proof.inputSha256 !== sha(canonical(input)) ||
-      ![inputBasis(input), capturedInputBasis(input), currentRootInputBasis(input)]
+      ![inputBasis(input), capturedInputBasis(input), currentRootInputBasis(input), state.originRenewal?.inputBasis]
         .some(candidate => canonical(basis) === canonical(candidate))))) return null;
   return proof;
 }
@@ -681,15 +691,16 @@ function checkpointExtension(input, request, state, basis, entries) {
 function originProofForCommit(input, request, cursor, prior, cwd, basis = null) {
   if (!cursor) {
     const proof = checkpointOriginProof(input, request, prior);
-    return proof ? {nativeInputOriginProof: proof} : {};
+    return proof ? {nativeInputOriginProof: proof, ...(prior.originRenewal ? {originRenewal: prior.originRenewal} : {})} : {};
   }
+  const renewal = prior?.originRenewal;
   const proof = {schema: 'yiyuan-accord-native-input-origin-proof/v1',
     epoch: input.epoch, sessionId: request.session_id, cwd,
-    inputBasis: basis ?? checkpointOriginProof(input, request, prior)?.inputBasis ?? inputBasis(input),
+    inputBasis: basis ?? checkpointOriginProof(input, request, prior)?.inputBasis ?? renewal?.inputBasis ?? inputBasis(input),
     inputSha256: sha(canonical(input)), cursor};
   checkpointOriginProof(input, request, {schema: 1, revision: (prior?.revision || 0) + 1,
-    epoch: input.epoch, session: request.session_id, cwd, nativeInputOriginProof: proof});
-  return {nativeInputOriginProof: proof};
+    epoch: input.epoch, session: request.session_id, cwd, nativeInputOriginProof: proof, originRenewal: renewal});
+  return {nativeInputOriginProof: proof, ...(renewal ? {originRenewal: renewal} : {})};
 }
 function capturedForScan(entries) {
   return entries.filter(item => item.source !== 'retained-native-replay')
@@ -700,7 +711,13 @@ function capturedForScan(entries) {
 
 function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null,
     recover = null, {advance = false, bindAppendRetry = false} = {}) {
-  const currentProof = checkpointOriginProof(input, request, state), basis = currentProof?.inputBasis ?? inputBasis(input);
+  const currentProof = checkpointOriginProof(input, request, state);
+  const renewal = state?.originRenewal;
+  const renewingEpoch = renewal && state.epoch === renewal.previousProof.epoch && state.epoch !== input.epoch &&
+    !input.nativeInputReconciliation && !input.nativeControlRecovery &&
+    canonical(renewal.inputBasis) === canonical(state.nativeInputOriginProof?.inputBasis) &&
+    sameTranscript(renewal.inputBasis.source.transcriptPath, input.nativeContextSource?.transcriptPath);
+  const basis = currentProof?.inputBasis ?? (renewingEpoch ? historicalOriginProof(input, request, state)?.inputBasis : null) ?? inputBasis(input);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
   const source = input.nativeContextSource;
@@ -746,6 +763,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
       pendingInputs: [], ...(recent ? {recentCapturedInput: recent, ...(savedSourceId ? {adoptedAncestorCheckRequired: true} : {})} : {})};
   }
   if (!nativeInputReader) return {state: 'unknown', reason: 'native-input-reader-unavailable', pendingInputs: []};
+  if (renewingEpoch && !recover) return {state: 'unknown', reason: 'native-input-recovery-range-exceeded', pendingInputs: []};
   const start = entries?.findIndex(item => item.epoch === basis.anchorEpoch);
   if (start === undefined || start < 0 || basis.source.sessionId !== request.session_id ||
       !samePath(path.resolve(basis.source.cwd), path.resolve(request.cwd))) {
@@ -779,7 +797,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     ...(execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recover,
     recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
-    coverage: reviewedRecords(input), readPart, nextBasis, bindAppendRetry});
+    coverage: reviewedRecords(input), readPart, nextBasis, bindAppendRetry,
+    ...(renewingEpoch ? {renewedSourceSize: renewal.observedSize} : {})});
 }
 function projectInputEvidence(evidence) {
   let remaining = 4000;
@@ -806,7 +825,7 @@ function retryBinding(input, request) {
 }
 function turnProofBasis(input, request, evidence, state = null) {
   const execution = retryBinding(input, request),
-    basis = evidence.rotatedBasis ?? checkpointOriginProof(input, request, state)?.inputBasis ?? inputBasis(input);
+    basis = evidence.rotatedBasis ?? checkpointOriginProof(input, request, state)?.inputBasis ?? state?.originRenewal?.inputBasis ?? inputBasis(input);
   if (!execution || !basis || evidence.state !== 'observed') return null;
   const entries = retainedInputs(input), start = entries.findIndex(item => item.epoch === basis.anchorEpoch);
   if (start < 0) return null;
@@ -1442,7 +1461,8 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   const paging = request.op === 'review-long-media-page';
   const reading = paging || request.op === 'read-native-input', reconciling = request.op === 'reconcile-native-input';
   const inspecting = request.op === 'status';
-  if (!where || !reading && !reconciling && !inspecting && request.op !== 'bind') fail('native-input-recovery-basis-required');
+  const renewing = request.op === 'renew-input-origin';
+  if (!where || !renewing && !reading && !reconciling && !inspecting && request.op !== 'bind') fail('native-input-recovery-basis-required');
   const {input, state: prior, inputHash, stateHash} = recoveryBasis(where);
   validateRecoveryIdentity(request, where, input, prior);
   if (!prior || !input || needsInput(input) || input.interrupted ||
@@ -1451,8 +1471,45 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
     fail('native-input-recovery-basis-required');
   }
-  const basis = checkpointOriginProof(input, request, prior)?.inputBasis ?? inputBasis(input),
+  const basis = checkpointOriginProof(input, request, prior)?.inputBasis ?? prior?.originRenewal?.inputBasis ?? inputBasis(input),
     currentSource = input.nativeContextSource;
+  if (renewing) {
+    const proof = checkpointOriginProof(input, request, prior, {historical: true});
+    const entries = retainedInputs(input), root = retryBinding(input, request);
+    if (!proof || !root || root.turnId !== input.turnId || !Number.isSafeInteger(prior.revision + 1) || request.currentHost.threadId !== request.session_id ||
+        request.currentHost.turnId !== root.turnId || request.currentHost.model !== root.model ||
+        !currentSource || !sameTranscript(currentSource.transcriptPath, proof.inputBasis.source.transcriptPath) ||
+        input.nativeControlRecovery || input.nativeInputReconciliation || input.inputSource !== 'native-input-event' ||
+        prior.epoch === input.epoch || !entries) fail('native-input-recovery-basis-required');
+    const first = entries.findIndex(item => item.epoch === proof.inputBasis.anchorEpoch);
+    const last = entries.findIndex(item => item.epoch === prior.epoch);
+    if (first < 0 || last <= first || entries[last].source !== 'native-input-event') fail('native-input-recovery-basis-required');
+    const sealed = entries.slice(first, last + 1);
+    const evidence = nativeInputReader(proof.inputBasis.source, {renewOrigin: true, retainedCursor: proof.cursor,
+      rolloutEnd: proof.cursor.endOffset, anchorHash: proof.inputBasis.promptSha256, recover: check,
+      captured: capturedForScan(sealed), coverage: reviewedRecords(input)?.filter(row => row.recordOffset < proof.cursor.endOffset)});
+    if (!evidence.verify) failNativeInput('initial-validation', evidence.reason);
+    return evidence.verify((result, verify, sourceUnchanged) => locked(where, () => inputLocked(where, () => {
+      const origin = result.independentOrigin;
+      const entry = sealed.find(item => item.turnId === origin?.source.turnId);
+      if (!entry || entry.source !== 'native-input-event' || entry.nativeEvidence ||
+          entry.promptSha256 !== origin.promptSha256) fail('native-input-origin-unavailable');
+      verify();
+      const nextBasis = {source: origin.source, anchorEpoch: entry.epoch, promptSha256: entry.promptSha256};
+      const {nextNativeInputOrigin: retiredLocator, ...checkpoint} = prior;
+      const next = {...checkpoint, revision: prior.revision + 1,
+        nativeInputOriginProof: {...proof, inputBasis: nextBasis, cursor: origin.cursor},
+        originRenewal: {previousCheckpointSha256: stateHash, previousProof: proof, inputBasis: nextBasis, observedSize: origin.observedSize}};
+      atomic(where.state, next, undefined, () => {
+        check();
+        if (sha(regular(where.state, 128 * 1024)) !== stateHash || sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash ||
+            canonical(inputFailures(where)) !== canonical(input.failures || {}) || !sourceUnchanged()) fail('recovery-source-changed');
+        publishing();
+      });
+      return {revision: next.revision, mode: next.mode, state: 'verified-origin-renewed',
+        anchorOffset: origin.cursor.anchorOffset, sealedEnd: origin.cursor.endOffset, currentInputBound: false};
+    }, false, false)));
+  }
   if (inspecting && (request.checkpointSha256 !== stateHash || !basis ||
       (!watchExecutionSource && basis.source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
   if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
