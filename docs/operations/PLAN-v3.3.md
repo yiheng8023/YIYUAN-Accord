@@ -88,6 +88,8 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 
 双语首页的首用任务、超时反例及按入口列明的宿主观察已随 #15 合入。#16 的原生生命周期修复也已合入，两个合入提交分别通过九项托管检查。[#15 合入](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47033217686) · [#16 合入](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47042991827)
 
+云端探索分支沿用旧工作流，#13 的同一提交触发了两组九项 CI。主线已采用 #9 审过的触发规则。普通协作分支由 PR 触发全套检查，主线、集成分支、候选验证分支和发行标签保留推送检查，仍可手动运行。[#9 的六行改动](https://github.com/yiheng8023/YIYUAN-Accord/pull/9/files) · [#13 推送](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47094838136) · [#13 PR](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47094849011)
+
 **两份实案的适用范围。** 工作图在 #14 首次编辑前已返回保护目标和未决锁，提交后查到了预算文件漂移。实际编辑早于同目标解锁，三项修复也早在读图前选定。DeepSeek Harness 首轮写入的 11,073 字节报告与保留件哈希完全相同。次轮从自然中文请求自主加载三项项目英文 Skill，读取了首轮报告。两轮均缺正常结束事件。分别采信交付、选用和漂移发现，默认显式 Skill 对成品的作用仍按同一会话核实。[原作者回报](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377306424) · [独立核回与新分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171)
 
 | 建议 | 3.3.20 的取舍 | 后续何时扩大 |
