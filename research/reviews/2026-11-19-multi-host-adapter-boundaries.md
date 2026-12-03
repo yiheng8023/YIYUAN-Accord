@@ -2,6 +2,50 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r229-deepseek-first-use"></a>
+
+## 2026-12-03 DeepSeek CLI（dsh 0.2.2-rc.5）首用边界
+
+本节说明在本仓库 Windows 工作区首次使用 DeepSeek Harness 入口的实测条件和顺序。它是宿主观察说明，不把该宿主列入正式发行适配，也不把一次无头会话的结果外推为普通模型采用、Web 入口或其它版本的行为。
+
+先核对实际入口版本：`dsh --version` 应输出 `0.2.2-rc.5`；版本不符时，下面的观察边界不适用。
+
+### 项目级 Skill 的发现根
+
+在本仓库工作区，`dsh` 的项目级 Skill 放在工作区根下的 `.dsh/skills/`，而不是 `.agents/skills/`。`0.2.2-rc.5` 的本地 Skill 提供方按 rank 合并两个项目根：`.dsh/skills` 为 100，`.agents/skills` 为 200；同名 Skill 由 rank 100 遮蔽 rank 200。因此在本仓库按 `.dsh/skills/` 安装和核对，不要按其它宿主的约定只写 `.agents/skills/`。本地演练或试点时将五项共享 Skill（`coordinate-capabilities`、`deliver-demand-driven-outcome`、`maintain-task-continuity`、`manage-plugin-lifecycle`、`verify-and-close-outcome`）装配到 `.dsh/skills/`；仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`。
+
+发现顺序与结构参见 [DeepSeek Harness 架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) 与上游仓库中的 skills 说明文档。
+
+`.dsh/` 是宿主本地目录，不属于本仓库的受版本控制内容；它会以未追踪目录出现在 `git status` 中。`python -B -m yiyuan_accord verify --root . --json` 的干净检出检查使用 `git status --porcelain=v1 --untracked-files=all`，所以 `.dsh/` 存在时该次报告会把 `checkoutClean` 记为 false，`repositoryCandidateReady` 也不能成立。要在干净检出上运行该核验，先结束所有使用该目录的会话，再把 `.dsh/` 移出工作区或删除；需要再次使用项目 Skill 时，按同一来源重建 `.dsh/skills/`。清理前核对没有正在写入的会话或后台作业。
+
+### Windows 无头会话的隔离前提
+
+Windows 的 ACL 沙箱在命令启动前检查主机临时根。临时根位于工作区内时，宿主以 `SANDBOX_INVALID_TEMP_ROOT` 拒绝，命令不会运行；至少把 `TEMP` 和 `TMP` 指向工作区之外的同一私有目录，并把 `TMPDIR` 一并指向该目录，避免子工具回落到别处。`DSH_HOME` 也应指向独立的空目录：`0.2.2-rc.5` 会按随附无头模板在该目录下生成配置档，而不读取或改写个人的 `~/.dsh`。个人目录通常含凭据、配置覆盖、会话和日志，不应复制进仓库。随附无头模板也不使用 GUI 保存的登录凭据；API key 路由依次读取启动环境、运行目录的 `.env` 和 `$DSH_HOME/.env`，DeepSeek 路由使用 `DEEPSEEK_API_KEY`。隔离主目录后若要调用真实模型，需在这三处之一显式提供，或改用本地固定响应端点。若本机还有用户级 `~/.agents` 源，可同时设置 `DSH_AGENTS_HOME`，避免用户级 Skill 或 `AGENTS.md` 混入。
+
+无头入口与沙箱配置边界参见 [DeepSeek Harness 仓库](https://github.com/deepseek-ai/deepseek-harness) 与 [CLI 说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)。
+
+先把工作区恢复到干净检出：记录 `git status --porcelain=v1 --untracked-files=all` 和 `git diff`，确认没有未提交修改、未追踪的 `.dsh/`、上次运行的输出或临时文件。然后在该工作区根启动一次无头任务：
+
+```powershell
+$root = Join-Path $env:USERPROFILE 'dsh-first-use'
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'home'), (Join-Path $root 'tmp') | Out-Null
+$env:DSH_HOME = Join-Path $root 'home'
+$env:TEMP = Join-Path $root 'tmp'
+$env:TMP = $env:TEMP
+$env:TMPDIR = $env:TEMP
+dsh --profile headless --json --permission-mode workspace-write --approval-policy never "<任务>"
+```
+
+`--json` 输出以 `session` 开始、以 `final` 结束的事件流；`--permission-mode workspace-write` 选择工作区写入预设；`--approval-policy never` 让需要人工审批的调用被拒绝，而不是等待无人可答的输入。位置参数是要执行的任务，含空白的任务作为一个参数传入；以 `-` 代替任务文本时从 stdin 读取。恢复同一会话时传入 `--session-id <id>`，并重复 `--permission-mode` 与 `--approval-policy`。
+
+### 超时后的核对顺序
+
+命令或无头会话超时后，不要先删除工作区或直接重跑。宿主超时只说明等待结束，不能证明没有写入。先确认原进程已退出且没有仍能写同一目标的后台作业，再检查 `git status --porcelain=v1 --untracked-files=all`、`git diff` 和任务点名的输出文件；把实际内容与运行前基线对照，区分完整结果、部分写入和未产生效果。`--json` 事件流若没有收到 `final`，不能当作完成回执；进程退出码也不是任务结果的替代品。
+
+只有确认没有并发写者、且残留确属本次任务后，才清理任务自有的临时目录或半成品。需要续接时，用事件流开头报告的 `sessionId` 作为 `--session-id` 恢复；先读实际产物与 diff，再决定补写还是结束。无法确认写者终态或产出归属时，保留现场和恢复路径，等获得更多证据后再处理。
+
+首用顺序可压成四步：核对 `dsh --version`；隔离 `DSH_HOME` 与临时根并恢复干净工作区；用上述参数运行一次无头任务；超时或异常后先核对产物与 diff，再清理或续接。
+
 <a id="r224-antigravity-acp-and-acl"></a>
 
 ## 2026-11-29 共用跨宿主安全发布契约与 Antigravity 1.5.19 ACP 运行实测（PR #3）
