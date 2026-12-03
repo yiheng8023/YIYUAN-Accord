@@ -164,7 +164,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 "transport": "host-managed-stdio", "tool": "inspect_task_state",
                 "inputTool": "read_task_input",
                 "stateTool": "manage_task_state",
-                "stateWrite": "root-native-metadata-bound bind/pause/retire/reconcile-input; caller epoch/revision retained; native turn checked at read and publication; reasons are not authorization; no business-file write or host-mode change",
+                "stateWrite": "root-native-metadata-bound bind/pause/retire/reconcile-input/renew-input-origin; caller epoch/revision retained; native turn checked at read and publication; reasons are not authorization; no business-file write or host-mode change",
                 "inputRead": "root-native-metadata-bound bounded Unicode pages and selected native source parts with receipt-bound cursors; preserve input-loss/resume/interruption flags; captured input is not complete history, replay or authority",
                 "scope": "calling-thread-metadata-and-explicit-caller-selected-workspace",
                 "effect": "read-or-manage-existing-task-checkpoint; optional-context-assessment-is-read-only",

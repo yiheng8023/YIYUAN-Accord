@@ -543,8 +543,8 @@ the full contract, and recheck current input, revision, digest and recovery flag
 before dependent effects. The saved file contains baselines and predicates, not
 the omitted current business-file observations; inspect those files separately
 when needed. This fallback neither empties unresolved duties nor raises the bound.
-The separate `manage_task_state` tool reuses `bind`, `pause`, `retire` and
-`reconcile-input` in that same runtime and storage. It accepts only their declared fields, caller-observed
+The separate `manage_task_state` tool supports `bind`, `pause`, `retire`,
+`reconcile-input` and `renew-input-origin` in that same runtime and storage. It accepts only their declared fields, caller-observed
 epoch/revision and workspace; native root identity and `nativeTurnId` come from
 MCP metadata. The helper checks the turn initially and again under the input lock
 before publication/deletion, including host continuation that retains the human

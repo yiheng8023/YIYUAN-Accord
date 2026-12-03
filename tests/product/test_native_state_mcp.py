@@ -5456,6 +5456,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             'pause': {'canContinue': False, 'result': 'PRIVATE_RESULT'},
             'retire': {'inputs': ['PRIVATE_PATH'], 'resumeReason': 'PRIVATE_RESUME'},
             'reconcile-input': {'reason': 'PRIVATE_REASON', 'outputs': [{'path': 'PRIVATE_PATH'}]},
+            'renew-input-origin': {'evidenceCursor': 'PRIVATE_CURSOR', 'reason': 'PRIVATE_REASON'},
         }
         for action, fields in cases.items():
             with self.subTest(action=action):
@@ -5569,7 +5570,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 'clientInfo': {'name': 'diagnostic-test', 'version': '1'}}},
             {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
         ]
-        for index, action in enumerate(('bind', 'pause', 'retire', 'reconcile-input'), 1):
+        for index, action in enumerate(('bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin'), 1):
             messages.append({'jsonrpc': '2.0', 'id': index, 'method': 'tools/call',
                 'params': {**self.params, 'name': 'manage_task_state', 'arguments': {
                     'cwd': str(self.work), 'action': action, 'epoch': 'PRIVATE_EPOCH',
@@ -5579,7 +5580,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(process.stderr, b'')
         responses = [json.loads(line) for line in process.stdout.splitlines()]
-        self.assertEqual(len(responses), 5)
+        self.assertEqual(len(responses), len(messages) - 1)
         for response in responses[1:]:
             result = response['result']
             self.assertTrue(result['isError'])

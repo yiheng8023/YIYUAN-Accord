@@ -4913,11 +4913,14 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
     def test_over_budget_origin_can_renew_sealed_prefix_then_bind(self):
         self.check_reviewed_attachment_next_turn('renew-origin')
 
+    def test_reviewed_image_keeps_the_renewed_origin_for_binding(self):
+        self.check_reviewed_attachment_next_turn('renew-image')
+
     def test_over_budget_origin_rejects_an_unanswered_call_at_the_only_cut(self):
         self.check_reviewed_attachment_next_turn('renew-unanswered')
 
     def check_reviewed_attachment_next_turn(self, variant='composer'):
-        renewal = variant in ('renew-origin', 'renew-unanswered')
+        renewal = variant.startswith('renew-')
         single_update = variant == 'single-update'
         multiple = variant == 'multiple' or single_update
         self.native_context(v2=True)
@@ -4957,16 +4960,19 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         def user_row(prompt):
             return rollout_item('message', role='user', content=[{'type': 'input_text', 'text': prompt}])
 
-        media = bind(original['epoch'], revision)['structuredContent']['nativeInputEvidence']
-        record, = media['enrichments']
-        for part_index in range(len(photo['content'])):
-            opened = call('read_task_input', sourcePart=source_part(media, record, part_index),
-                          expectedReceiptEpoch=original['epoch'])
-            self.assertFalse(opened['isError'], opened)
-        reconciled = call('manage_task_state', action='reconcile-input',
-                          epoch=original['epoch'], expectedRevision=revision, evidenceCursor=media['cursor'])
-        self.assertFalse(reconciled['isError'], reconciled)
-        reviewed_epoch = reconciled['structuredContent']['observation']['epoch']
+        def review_image(epoch, revision):
+            media = bind(epoch, revision)['structuredContent']['nativeInputEvidence']
+            record, = media['enrichments']
+            for part_index in range(len(record['parts'])):
+                opened = call('read_task_input', sourcePart=source_part(media, record, part_index),
+                              expectedReceiptEpoch=epoch)
+                self.assertFalse(opened['isError'], opened)
+            reconciled = call('manage_task_state', action='reconcile-input',
+                              epoch=epoch, expectedRevision=revision, evidenceCursor=media['cursor'])
+            self.assertFalse(reconciled['isError'], reconciled)
+            return reconciled['structuredContent']['observation']['epoch']
+
+        reviewed_epoch = review_image(original['epoch'], revision)
         self.assertFalse(bind(reviewed_epoch, revision)['isError'])
         before = self.read_checkpoint()
         if variant == 'late-old-input':
@@ -4996,7 +5002,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.append_timed_rows([rollout_item('function_call', call_id='still-pending', name='write', arguments='{}')])
         ordinal = 200
         edge_offsets = []
-        for n in range(2 if multiple else 1):
+        for n in range(2 if multiple or variant == 'renew-origin' else 1):
             edge_offsets.append(transcript.stat().st_size)
             turn = f'ordinary-root-{n}'
             boundary = root_boundary(old_turn, turn)
@@ -5014,7 +5020,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 host_metadata = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1, model_search_state='unused')
                 boundary.extend([dict(rollout_record('response_item', host), metadata=host_metadata),
                     rollout_record('world_state', {'full': False, 'state': {'agents_md': {'text': 'Retain the sources.'}}})])
-            if n == 1:
+            if n == 1 and multiple:
                 date = self.environment_context_payload(turn)
                 date['content'][0]['text'] = ('<environment_context>\n  <current_date>2026-12-03</current_date>\n'
                     f"  <timezone>UTC</timezone>\n  {env['filesystem']}\n  <subagents>\n    {env['subagents']}\n  </subagents>\n</environment_context>")
@@ -5027,7 +5033,11 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.append_timed_rows(boundary)
             self.turn_metadata['turn_id'] = old_turn = turn
             self.submit_native_prompt(prompt, transcript, self.turn_metadata)
-            if n == 1:
+            if n == 0 and variant == 'renew-origin':
+                sealed = bind(self.read_receipt()['epoch'], before['revision'])
+                self.assertFalse(sealed['isError'], sealed)
+                before = self.read_checkpoint()
+            if n == 1 and multiple:
                 self.submit_native_prompt('Confirmed.', transcript, self.turn_metadata)
         if multiple:
             if single_update:
@@ -5130,16 +5140,16 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             boundary = root_boundary(turn, 'after-sealed-range', completed_at=3)
             boundary.append(rollout_record('turn_context', dict(turn_id='after-sealed-range', root_turn_id='after-sealed-range', **settings)))
             prompt = 'Review the new input with prior effects retained.'
-            self.append_timed_rows([dict(row, ordinal=ordinal+n) for n,row in enumerate([*boundary, user_row(prompt)])])
+            new_input = (rollout_record('response_item', self.wrapped_png(self.png_fixture(), text=prompt))
+                         if variant == 'renew-image' else user_row(prompt))
+            self.append_timed_rows([dict(row, ordinal=ordinal+n) for n,row in enumerate([*boundary, new_input])])
             self.turn_metadata['turn_id'] = 'after-sealed-range'
             self.submit_native_prompt(prompt, transcript, self.turn_metadata)
             receipt = self.read_receipt()
             epoch = receipt['epoch']
-            refusal = bind(epoch, rev)['structuredContent']
-            self.assertEqual(refusal.get('nativeInputDiagnostic', {}).get('readerReason', refusal.get('reason')),
-                             'native-input-recovery-range-exceeded', refusal)
             def renew(revision):
                 return call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=revision)
+
             def change_byte(position, after):
                 with transcript.open('r+b') as stream:
                     stream.seek(position)
@@ -5147,11 +5157,25 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                     stream.seek(position)
                     stream.write(after)
                     return previous
-            self.assertTrue(renew(rev - 1)['isError'])
-            original = change_byte(first_padding, b'Y')
-            self.assertTrue(renew(rev)['isError'])
-            change_byte(first_padding, original)
-            self.assertEqual(self.read_checkpoint(), saved)
+
+            if variant == 'renew-origin':
+                refusal = bind(epoch, rev)['structuredContent']
+                self.assertEqual(refusal.get('nativeInputDiagnostic', {}).get('readerReason', refusal.get('reason')),
+                                 'native-input-recovery-range-exceeded', refusal)
+                # The Hook receipt and a delayed MCP call can agree after the
+                # native host has already started another root.
+                size = transcript.stat().st_size
+                self.append_rollout(transcript, task_started('later-root', 'later-root', 'composer'))
+                self.assertTrue(renew(rev)['isError'])
+                self.assertEqual(self.read_checkpoint(), saved)
+                with transcript.open('r+b') as stream:
+                    stream.truncate(size)
+
+                self.assertTrue(renew(rev - 1)['isError'])
+                original = change_byte(first_padding, b'Y')
+                self.assertTrue(renew(rev)['isError'])
+                change_byte(first_padding, original)
+                self.assertEqual(self.read_checkpoint(), saved)
             renewed = renew(rev)
             if variant == 'renew-unanswered':
                 self.assertTrue(renewed['isError'])
@@ -5163,24 +5187,28 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(self.read_receipt(), receipt)
             self.assertGreater(relocated['nativeInputOriginProof']['cursor']['anchorOffset'],
                                saved['nativeInputOriginProof']['cursor']['anchorOffset'])
-            cursor = relocated['nativeInputOriginProof']['cursor']
-            original = change_byte(cursor['endOffset'] - 2, b'X')
-            self.assertTrue(bind(epoch, rev + 1)['isError'])
-            change_byte(cursor['endOffset'] - 2, original)
-            with transcript.open('r+b') as stream:
-                stream.seek(-1, os.SEEK_END)
-                tail = stream.read(1)
-                stream.truncate(stream.tell() - 1)
-            self.assertTrue(bind(epoch, rev + 1)['isError'])
-            with transcript.open('ab') as stream:
-                stream.write(tail)
-            held = transcript.with_suffix('.original')
-            transcript.rename(held)
-            shutil.copyfile(held, transcript)
-            try:
+            self.assertEqual(relocated['nativeInputOriginProof']['inputBasis']['source']['turnId'], 'ordinary-root-0')
+            if variant == 'renew-image':
+                epoch = review_image(epoch, rev + 1)
+            else:
+                cursor = relocated['nativeInputOriginProof']['cursor']
+                original = change_byte(cursor['endOffset'] - 2, b'X')
                 self.assertTrue(bind(epoch, rev + 1)['isError'])
-            finally:
-                held.replace(transcript)
+                change_byte(cursor['endOffset'] - 2, original)
+                with transcript.open('r+b') as stream:
+                    stream.seek(-1, os.SEEK_END)
+                    tail = stream.read(1)
+                    stream.truncate(stream.tell() - 1)
+                self.assertTrue(bind(epoch, rev + 1)['isError'])
+                with transcript.open('ab') as stream:
+                    stream.write(tail)
+                held = transcript.with_suffix('.original')
+                transcript.rename(held)
+                shutil.copyfile(held, transcript)
+                try:
+                    self.assertTrue(bind(epoch, rev + 1)['isError'])
+                finally:
+                    held.replace(transcript)
             self.assertEqual(self.read_checkpoint(), relocated)
             rebound = bind(epoch, rev + 1)
             self.assertFalse(rebound['isError'], rebound['structuredContent'])
@@ -5189,6 +5217,18 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(self.read_checkpoint()['unresolved'], saved['unresolved'])
             reread = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
             self.assertTrue(reread['nativeInputEvidence']['latestNativeInputsComplete'])
+            if variant == 'renew-origin':
+                return
+            next_turn = 'next-ordinary-root'
+            later = 'Continue the existing paused contract.'
+            rows = [*root_boundary(self.turn_metadata['turn_id'], next_turn, completed_at=5),
+                    rollout_record('turn_context', dict(turn_id=next_turn, root_turn_id=next_turn, **settings)), user_row(later)]
+            self.append_timed_rows([dict(row, ordinal=ordinal+len(boundary)+1+n) for n,row in enumerate(rows)])
+            self.turn_metadata['turn_id'] = next_turn
+            self.submit_native_prompt(later, transcript, self.turn_metadata)
+            result = bind(self.read_receipt()['epoch'], self.read_checkpoint()['revision'])
+            self.assertFalse(result['isError'], result['structuredContent'])
+            self.assertEqual(self.read_checkpoint()['unresolved'], saved['unresolved'])
             return
         if multiple:
             reread = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']

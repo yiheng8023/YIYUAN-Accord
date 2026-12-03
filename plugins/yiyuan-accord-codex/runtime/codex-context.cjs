@@ -476,6 +476,31 @@ function contextTailReady(rows, binding) {
   return true;
 }
 
+// A delayed call can still match its old Hook receipt. Require the latest
+// complete native root context with no later start, termination or reroute.
+function latestRootContext(bytes, offset, binding) {
+  if (!binding || bytes.at(-1) !== 10) return false;
+  for (const row of completeLines(bytes, offset, offset > 0).reverse()) {
+    const line = parseRow(row), p = line?.payload;
+    if (!line || !p) return false;
+    if (line.type === 'turn_context') return p.turn_id === binding.turnId && p.model === binding.model &&
+      text(p.cwd) && samePath(p.cwd, binding.cwd) && executionIdsMatch(p, binding.sessionId, binding.turnId, binding.turnId);
+    if (line.type === 'event_msg' && ['task_started', 'task_complete', 'task_cancelled', 'task_interrupted', 'turn_aborted', 'model_rerouted'].includes(p.type)) return false;
+  }
+  return null;
+}
+
+function boundedTail(fd, size, inspect) {
+  let bytes = Buffer.alloc(0);
+  for (let span = TAIL_BYTES; ; span = Math.min(2 * span, MAX_TAIL_BYTES)) {
+    const offset = Math.max(0, size - span);
+    const prefix = readSlice(fd, offset, size - offset - bytes.length, TAIL_BYTES);
+    bytes = bytes.length ? Buffer.concat([prefix, bytes]) : prefix;
+    const result = inspect(bytes, offset);
+    if (result !== null || offset === 0 || span === MAX_TAIL_BYTES) return {bytes, offset, result};
+  }
+}
+
 // Typed directory merge patches are source evidence, never permission or invocation.
 function directoryDelta(line) {
   const p = line?.payload, state = p?.state;
@@ -2099,6 +2124,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const supported = records.every(record => record.supported);
   const complete = pendingInputs.length === 0 && enrichments.length === 0 && supported;
   const next = scan.nextBasis;
+  // The open root can be interrupted after this seal. Keep its settings and
+  // task_started in the next scan when the previous origin still fits.
+  if (independentOrigin?.source.turnId === turn && previousOrigin &&
+      Number(identity.size) - previousOrigin.offset <= MAX_LONG_BYTES) independentOrigin = previousOrigin;
   if (scan.renewOrigin && (!complete || resumes.length || !independentOrigin)) return empty('native-input-origin-unavailable');
   const nextIndex = !stream && complete && !resumes.length && next?.source.turnId === turn && next.source.model === model
     ? retryOrigin(rows, next.source, next.promptSha256) : -1;
@@ -2835,6 +2864,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (inputScan?.renewOrigin) {
       if (!retained || size !== retained.endOffset || size - retained.anchorOffset > MAX_LONG_BYTES ||
           physicalSize - retained.anchorOffset <= MAX_LONG_BYTES) return empty('native-input-recovery-range-exceeded');
+      const latest = boundedTail(fd, physicalSize, (bytes, offset) => latestRootContext(bytes, offset, inputScan.renewOrigin));
+      if (!latest.result) {
+        return empty('native-input-current-turn-conflict');
+      }
     } else if (inputScan?.rolloutEnd !== undefined) {
       const ancestor = inputScan.adoptedAncestor;
       const verifiedLength = (ancestor ? size : physicalSize) - (retained?.anchorOffset ?? 0);
@@ -2915,25 +2948,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       tail = readSlice(fd, tailOffset, size - tailOffset, TAIL_BYTES);
       retainedOrigin = true;
     } else if (!options.toolFailure) {
-      tailOffset = Math.max(0, size - TAIL_BYTES);
-      tail = readSlice(fd, tailOffset, size - tailOffset);
       // A long native turn can exceed the initial chunk well before capacity
       // pressure. Extend only until its latest turn boundary is visible, within
       // a fixed local I/O budget and the same file snapshot.
-      let tailBytes = TAIL_BYTES;
-      const hasBoundary = () => {
-        const rows = completeLines(tail, tailOffset, tailOffset > 0);
+      const found = boundedTail(fd, size, (bytes, offset) => {
+        if (offset === 0 || bytes.length === MAX_TAIL_BYTES) return true;
+        const rows = completeLines(bytes, offset, offset > 0);
         // Context after reconciliation also verifies the original input prefix.
-        return requiredScan ? retryOrigin(rows, binding, requiredScan.anchorHash) >= 0
+        const boundary = requiredScan ? retryOrigin(rows, binding, requiredScan.anchorHash) >= 0
           : retry ? retryOrigin(rows, binding, options.retryInputSha256) >= 0
           : contextTailReady(rows, execution);
-      };
-      while (tailOffset > 0 && tailBytes < MAX_TAIL_BYTES && !hasBoundary()) {
-        tailBytes *= 2;
-        const expandedOffset = Math.max(0, size - tailBytes);
-        tail = Buffer.concat([readSlice(fd, expandedOffset, tailOffset - expandedOffset), tail]);
-        tailOffset = expandedOffset;
-      }
+        return boundary || null;
+      });
+      tail = found.bytes; tailOffset = found.offset;
     }
     after = fs.fstatSync(fd, {bigint: true});
   } catch (_) {

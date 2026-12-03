@@ -727,20 +727,18 @@ function manageTaskState(params, recover = null) {
     }
     return {isError: false, value};
   };
-  if (request.op === 'renew-input-origin') {
-    if (!recover) return rejected('native-input-recovery-basis-required');
+  const recoverState = () => {
     let publishing = false;
     return recover(request, () => { publishing = true; }).then(success,
       error => failure(error, publishing ? 'unknown-check-post-state' : 'not-requested'));
-  }
+  };
+  if (request.op === 'renew-input-origin') return recover ? recoverState() : rejected('native-input-recovery-basis-required');
   try { return success(operate(request)); }
   catch (error) {
     const diagnostic = nativeInputDiagnostic(error);
     if (recover && ['bind', 'reconcile-native-input'].includes(request.op) && diagnostic?.stage === 'initial-validation' &&
         ['native-input-recovery-range-exceeded', 'native-adopted-history-review-required'].includes(diagnostic.readerReason)) {
-      let publishing = false;
-      return recover(request, () => { publishing = true; }).then(success,
-        error => failure(error, publishing ? 'unknown-check-post-state' : 'not-requested'));
+      return recoverState();
     }
     // A bind's native input proof runs before checkpoint publication.
     const beforePublish = request.op === 'bind' &&
