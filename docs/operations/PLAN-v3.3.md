@@ -6,9 +6,9 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 主27 实载 r229，八项 Hook 受信。第 198 条输入已正式绑定。收到第 201 条后，读取起点已更新至修订 170，跨中断的绑定仍待核。主27 负责共享检出和发行，待 Gemini 本期事项闭环后复核发布条件。[续绑回读](#r229-root-rebind)
+**待发布。** 主27 实载 r229，八项 Hook 受信。第 198 条输入已正式绑定。主线程已收到第 202 条，检查点仍为修订 170。跨中断修复已在隔离副本核过原件，正式续绑待实装。主27 负责共享检出和发行，待 Gemini 本期事项闭环后复核发布条件。[续绑回读](#r229-root-rebind)
 
-- **协作。** Antigravity 已交工作图与 DeepSeek Harness 实案，接续核对跨宿主交接。#14 新提交仍有目标身份和待核效果的处置问题。#15、#16 及合入提交均已通过九项检查。云端 #13 在探索分支修订。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) · [交接核查](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7381056022) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#pullrequestreview-6171119385) · [#13 审查](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#pullrequestreview-6169531012)
+- **协作。** Antigravity 已提交工作图、DeepSeek Harness 首用和公开证据索引。#14 处理文件身份，#17 处理重复提醒，均有真实反例待修。跨宿主交接沿同一分工继续核，云端 #13 独立探索。[协作与复查](#pr4-follow-through) · [交接核查](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7381056022) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#pullrequestreview-6171119385) · [#17 反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#issuecomment-7381809368)
 - **主线验收。** A05 在 `186b608a` 正式准入，普通使用中何时应主动交接继续核实。A06 的 B28 环境适应案在 `a1c8e1a0` 正式通过。A02 按需选用能力和 A06 其余生命周期义务继续推进。A01、A03、A04、A07、A08 沿用各自裁定。[A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle) · [已核各案](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
@@ -104,6 +104,12 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 | 自举、验证和发行节奏 | 维护者核实已发生的效果，前瞻建议标明触发条件。按已授权入口、已知限制、独立审核与精确托管结果发版。云端 Git 或 CI 原型只承担当时能核验的边界。 | 沿长期对照做分层重复，再决定大样本投入。宿主已能接替一项职责时，用隔离、可回退的试删验证新陈代谢。云端回合内控制、无人改写规则和固定发版列车各需独立依据。 |
 
 沿[现有长期对照](../../research/evaluations/accord-toggle-v1.md)观察普通任务中能力推荐、授权、采用和退役的价值。处置中断时，按调用的实际效果识别纯读取。有可靠回执的写入核对目标，无法回读的效果只约束同目标和依赖动作，保留责任人和核销依据。单模型盲审、评审者共盲、图外影响、用户延迟反馈和重开条件随实案研究。公开征集反例仍依实际条件和传播决定。[架构讨论与实验边界](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+
+**未来计划如何再启动。** 采用 Antigravity 在讨论和 RFC 中提出的办法，每个方向写下足以改变当下决定的事实。承接该方向的维护者在相关宿主升级、真实任务出现反例或对照结果返回时，用现有 PR 带回证据。主维护者在评审、接管和版本收尾时回看受影响的条目，记下采用、继续观察、修订或退役的理由。即使各方判断不同，也保留能区分两种判断的下一项观察。原件和历次意见沿同一链接查阅。[RFC 第八章](https://github.com/yiheng8023/YIYUAN-Accord/blob/c3b645c8ffa6ebc4f554d0b3d101b1d209a88cbe/research/reviews/2026-11-29-organic-accord-evolution-rfc.md#L157-L169) · [后续协作约定](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+
+- **已触发。** 重复提醒推动了 #17，独立复核又发现，旧提醒会掩盖另一次失败。Antigravity 修对应行为，主维护者核新失败的首次提醒与同一失败的去重。公开资料难以定位已推动 #18、#19。首用文档按实际完成的会话表述，公共链接按读者能自行核到的证据表述。[#17 入口反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#issuecomment-7381809368) · [#18 首用](https://github.com/yiheng8023/YIYUAN-Accord/pull/18) · [#19 证据入口](https://github.com/yiheng8023/YIYUAN-Accord/pull/19)
+- **有条件的工程方向。** 已发布版本取得含旧适配的任务对照后，主维护者挑一项已有原生替代的职责做可回退的试删，比较结果和成本。出现宿主升级回归，或有能运行相应客户端的平台时，由该宿主适配者启动定向检查。工作图能在日常跨宿主接力中守住暂停、保护对象和交付时，再评估拆分治理工具。协作档位、失败循环处理与资源租约清理分别沿 RFC 的适用条件复查。[五项提案及触发条件](https://github.com/yiheng8023/YIYUAN-Accord/blob/c3b645c8ffa6ebc4f554d0b3d101b1d209a88cbe/research/reviews/2026-11-29-organic-accord-evolution-rfc.md#L163-L169)
+- **开放研究。** 追加推理何时仍有增量、跨轮修订如何发现图外影响、主动介入与及时停止如何兼顾、异步协作能借到哪层宿主能力、外部能力组合能否在单一模型上取得净收益，均沿长期对照跟踪。遇到漏判、误打扰、外部反馈推翻旧结论或宿主新增能力，双方可用同一实案比较原生做法和一种替代。负面结果、适用边界或暂缺的观察也能结束一轮研究。端云分工与设备可信根保留为远期问题，出现具体用户场景、可用接口及授权时再评估。[开放问题与反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324) · [软硬件讨论](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7261792464)
 
 12 月 3 日，主27核实 `c2349288` 的 30 个安装文件和 8 项 Hook 信任。第 186 条输入确认 r227，当前 MCP 自报该版本。实际调用在同一回合的日期更新处要求核对输入，回读检查点仍为修订 165，31 项未决完整。宿主环境提示的下一条原件仅更新日期，稍后的真实用户确认独立匹配第 186 条收据。[实载](C:/t/accord-r227-maintenance/active-runtime.json) · [正式调用和三条原件](C:/t/accord-r227-maintenance/midnight-rebind.json)
 
