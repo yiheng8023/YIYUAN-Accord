@@ -1,6 +1,6 @@
 import argparse
 import ast
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import io
 import hashlib
 import http.client
@@ -17,7 +17,7 @@ import textwrap
 
 from scripts import observe_codex_lifecycle as lifecycle
 from tests.product.git_fixture import owned_git_environment
-from tests.product.test_codex_entry import with_observation_root
+from tests.product.test_codex_entry import read_json, with_observation_root
 
 
 def legacy_close_helper_sources(root, *, env=None):
@@ -44,7 +44,7 @@ def legacy_close_helper_sources(root, *, env=None):
 class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
     """Only fake time/Popen/Job; exercise the existing CLI resource boundary."""
     def run_owner(self, *, close=600, start=579.8, natural_exit=583,
-                  force_release_delay=0, attach_error=False, late_preflight=False):
+                  force_release_delay=0, terminate_delay=0, attach_error=False, late_preflight=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'commands').mkdir()
@@ -81,6 +81,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
                 def terminate(self):
                     kills.append(clock[0])
                     process.kill()
+                    sleep(terminate_delay)
                 def sample(self):
                     released = process.poll() is not None and (not kills or clock[0] >= kills[0] + force_release_delay)
                     return {'controller': 'windows-job-object', 'activeProcesses': 0 if released else 1}
@@ -108,7 +109,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
                 except Exception as caught:
                     error, record = caught, None
                 path = root / 'commands/owner/record.json'
-                if path.exists(): record = json.loads(path.read_text(encoding='utf-8'))
+                if path.exists(): record = read_json(path, 'utf-8')
             return {'clock': clock[0], 'kills': kills, 'record': record, 'error': error,
                     'spawns': spawned.call_count, 'controllers': controller.call_count,
                     'labelCreated': (root / 'commands/owner').exists(), 'closed': job.closed}
@@ -134,7 +135,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
         self.assertLessEqual(observation['after']['at'], observation['recoveryDeadline'])
 
     def test_force_at_595_preserves_time_to_observe_release(self):
-        result = self.run_owner(natural_exit=None, force_release_delay=3)
+        result = self.run_owner(natural_exit=None, force_release_delay=3, terminate_delay=0.001)
         self.assertIsNone(result['error'])
         self.assertTrue(result['record']['forced'])
         self.assertAlmostEqual(result['kills'][0], 595)
@@ -477,7 +478,7 @@ class CodexLifecycleTests(unittest.TestCase):
         workflow = (lifecycle.ROOT / ".github/workflows/sdk-lifecycle-case.yml").read_text(encoding="utf-8")
         step = workflow.split("      - name: Recheck bindings before native execution\n", 1)[1]
         code = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
-        contract = json.loads((lifecycle.ROOT / "product/development.json").read_text(encoding="utf-8"))
+        contract = read_json(lifecycle.ROOT / "product/development.json", "utf-8")
         ids = ["v33-codex-sdk-lifecycle-01", "v33-codex-sdk-scoped-exposure-01"]
         cases = {c["id"]: c["conditions"]["execution"] for c in
                  contract["acceptance"]["admission"]["cases"] if c["id"] in ids}
@@ -649,7 +650,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 self.assertEqual(job.attached, not attachment_failure)
                 self.assertTrue(job.closed)
                 evidence = Path(manifest['evidence'])
-                record = json.loads((evidence / 'helpers/000001/resources.json').read_text())
+                record = read_json(evidence / 'helpers/000001/resources.json')
                 rows = [json.loads(line) for line in (evidence / 'retained/helper.jsonl').read_text().splitlines()]
                 self.assertEqual(record['exitCode'], 124 if timeout or attachment_failure else 7)
                 self.assertEqual(rows[0]['invocation'], rows[1]['invocation'])
@@ -1020,7 +1021,7 @@ class CodexLifecycleTests(unittest.TestCase):
                              "codex-cli 1.2.3")
         self.assertTrue(controller.attached)
         self.assertTrue(controller.closed)
-        receipt = json.loads((evidence / "retained/version-probes/source/record.json").read_text())
+        receipt = read_json(evidence / "retained/version-probes/source/record.json")
         self.assertTrue(lifecycle._record_released(receipt, manifest))
         self.assertEqual(receipt["arguments"], [str(binary), "--version"])
         self.assertEqual(receipt["version"], "codex-cli 1.2.3")
@@ -1045,7 +1046,7 @@ class CodexLifecycleTests(unittest.TestCase):
                     else:
                         lifecycle.prepare(args)
                 evidence = Path(args.evidence)
-                residue = json.loads((evidence / 'retained/version-probes/owned-root-residue.json').read_text())
+                residue = read_json(evidence / 'retained/version-probes/owned-root-residue.json')
                 self.assertIn('native-arg0.txt', residue['home'])
                 self.assertFalse((evidence / 'home/native-arg0.txt').exists())
 
@@ -1159,7 +1160,7 @@ class CodexLifecycleTests(unittest.TestCase):
         read_record.assert_not_called()
         ledger.write_text(original_ledger, encoding="utf-8")
         interrupted = evidence / "native/interrupted/resources.json"
-        original = json.loads(interrupted.read_text(encoding="utf-8"))
+        original = read_json(interrupted, "utf-8")
         replacement_path = Path(manifest["hostReplacement"]["replacement"]["path"])
         replacement_path.write_bytes(b"replacement changed after prepare")
         with self.assertRaisesRegex(ValueError, "prepared Codex executable changed: replacement"):
@@ -1187,7 +1188,7 @@ class CodexLifecycleTests(unittest.TestCase):
         lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
 
         probe = evidence / "retained/version-probes/replacement/record.json"
-        probe_record = json.loads(probe.read_text(encoding="utf-8"))
+        probe_record = read_json(probe, "utf-8")
         lifecycle.save(probe, {**probe_record, "version": "codex-cli forged"})
         with self.assertRaisesRegex(ValueError, "version probe receipt differs"):
             lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
@@ -1713,9 +1714,8 @@ class CodexLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "separate non-nested"):
             lifecycle.prepare(nested)
 
-    @with_observation_root
-    def test_attach_failure_kills_suspended_root_and_records_failure(self, root):
-        _, manifest = self.fixture(root)
+    @contextmanager
+    def rejected_attachment(self):
         class Process:
             returncode = None
             def poll(self): return self.returncode
@@ -1731,34 +1731,27 @@ class CodexLifecycleTests(unittest.TestCase):
                 patch.object(lifecycle.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
                 patch.object(lifecycle, "_new_controller", return_value=Job()), \
                 self.assertRaisesRegex(RuntimeError, "attach failed"):
+            yield process
+
+    @with_observation_root
+    def test_attach_failure_kills_suspended_root_and_records_failure(self, root):
+        _, manifest = self.fixture(root)
+        with self.rejected_attachment() as process:
             lifecycle._run_cli(manifest, "attach-control", ["plugin", "list", "--json"], {},
                                lifecycle.time.monotonic() + 10)
         self.assertEqual(process.returncode, 1)
-        recorded = json.loads((Path(manifest["evidence"]) / "commands/attach-control/record.json").read_text())
+        recorded = read_json(Path(manifest["evidence"]) / "commands/attach-control/record.json")
         self.assertTrue(recorded["forced"])
         self.assertEqual(recorded["failure"], "job-attach")
 
     @with_observation_root
     def test_app_attach_failure_kills_suspended_root_and_writes_resource_receipt(self, root):
         _, manifest = self.fixture(root)
-        class Process:
-            returncode = None
-            def poll(self): return self.returncode
-            def kill(self): self.returncode = 1
-            def wait(self, timeout=None): return self.returncode
-        class Job:
-            def attach_and_resume(self, _process): raise RuntimeError("attach failed")
-            def terminate(self): pass
-            def sample(self): return {"activeProcesses": 0}
-            def close(self): pass
-        process = Process()
-        with patch.object(lifecycle.subprocess, "Popen", return_value=process), \
-                patch.object(lifecycle.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
-                patch.object(lifecycle, "_new_controller", return_value=Job()), \
-                self.assertRaisesRegex(RuntimeError, "attach failed"):
+        with self.rejected_attachment() as process:
             lifecycle._App(manifest, "discovery", [manifest["codex"], "app-server"], {},
                            lifecycle.time.monotonic() + 10)
-        recorded = json.loads((Path(manifest["evidence"]) / "native/discovery/resources.json").read_text())
+        self.assertEqual(process.returncode, 1)
+        recorded = read_json(Path(manifest["evidence"]) / "native/discovery/resources.json")
         self.assertTrue(recorded["forced"])
         self.assertEqual(recorded["failure"], "job-attach")
 

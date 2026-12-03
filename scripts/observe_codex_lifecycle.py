@@ -154,7 +154,7 @@ def _observed_release(record, manifest, *, owner_work_deadline=None):
         # is fixed before shutdown; forced recovery never renews that allowance.
         recovery_start = before["at"] if owner_work_deadline is None else owner_work_deadline
         return (times[0] <= times[1] <= times[2] <= times[4]
-                and times[0] <= times[3] <= times[4]
+                and recovery_start <= times[3] <= times[4]
                 and times[4] - recovery_start <= manifest["limits"]["recoverySeconds"] + 0.01
                 and (record["forced"] or times[1] <= times[3])
                 and after["sample"] == record["after"]
