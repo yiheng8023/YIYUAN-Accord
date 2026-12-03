@@ -8,7 +8,7 @@
 
 **待发布。** 本机 r228 的八项 Hook 均已受信，主27 的 MCP 已实载该版。最近一次正式续绑到第 190 条输入、修订 167。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
 
-- **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 已核准动作 ID 的精确匹配，来件原始长度和不确定的文件身份仍待修正。#15 首用说明已审，等托管结果。主线 #16 已修正生命周期采集与复核的退出判据。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7366706416) · [#15](https://github.com/yiheng8023/YIYUAN-Accord/pull/15) · [#16](https://github.com/yiheng8023/YIYUAN-Accord/pull/16)
+- **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 的动作 ID 已核准，来件原始长度与不确定的文件身份待修正。#15 的九项托管检查通过，中英文首用说明已合入宿主集成分支 `0226d849`。#16 的退出判据已在 macOS 和 Ubuntu 原生作业核回。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7366706416) · [#15](https://github.com/yiheng8023/YIYUAN-Accord/pull/15) · [#16](https://github.com/yiheng8023/YIYUAN-Accord/pull/16)
 - **主线验收。** A05 在候选 `186b608a` 正式准入，原登记业务与受限窗口接管实测各支持三项，六项义务已齐。无外力的自然危机接管持续观察。A01 已完成已选入口交付，A03 已准入无催促恢复，A04、A07、A08 沿用原报告。[A05 裁定与续绑](#r228-continuity) · [验收证据](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
