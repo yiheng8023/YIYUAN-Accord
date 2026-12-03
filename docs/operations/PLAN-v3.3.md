@@ -6,7 +6,7 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 本机 r228 的八项 Hook 均已受信，主27 的 MCP 已实载该版。最近一次正式续绑到第 190 条输入、修订 167。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
+**待发布。** 本机已安装 r229，八项 Hook 均已启用，等个人信任确认。主27 最近实载的 MCP 为 r228，正式检查点在第 190 条输入、修订 167。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
 
 - **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 的动作 ID 已核准，来件原始长度与不确定的文件身份待修正。#15 的九项托管检查通过，中英文首用说明已合入宿主集成分支。#16 的退出判据已在 macOS 和 Ubuntu 原生作业核回。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7366706416) · [#15 合入提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/0226d849fcbd3909ffc7dae7b0c81664c2c724a6) · [#16 双端核验](https://github.com/yiheng8023/YIYUAN-Accord/pull/16#issuecomment-7367454784)
 - **主线验收。** A05 在候选 `186b608a` 正式准入，原登记业务与受限窗口接管实测各支持三项，六项义务已齐。无外力的自然危机接管持续观察。A01 已完成已选入口交付，A03 已准入无催促恢复，A04、A07、A08 沿用原报告。[A05 裁定与续绑](#r228-continuity) · [验收证据](#r223-acceptance-evidence)
@@ -67,6 +67,8 @@ PR #16 的托管试合 `fc2304c4` 在 macOS、Ubuntu 各完成七个原生阶段
 同一原生文件已超过 200 MiB。修订 167 已逐字节核过的区间为 99,479,235 字节，后续输入需要安全移动读取起点。原型只读核到第 195 条，正式检查点仍在第 190 条。这个切片按 r227 同职责改动的 12,004 字节和 r228 独审修复的 1,767 字节单独估算，计入 5% 预留后按 4 KiB 取整，毛额度最多增加 16 KiB。相对 `9b1b5644`，代码与测试可净增 15,606 字节。96 MiB 单次读取、时限、原文和权限核验、暂停和未决保全均沿用原要求。图片审阅、中断、换文件与迟到的写请求须在正常入口复核。超过额度须重新裁定。[历史读取器](C:/t/accord-r227-maintenance/recovery-reader.json) · [历史复核](C:/t/accord-r228-maintenance/reviewed-product-preflight.json) · [基线实占](C:/t/accord-main195-ptclblwb/main-final-verify.json)
 
 r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核回同一文件已封存的内容和当前根，只移动读取起点。第二步由普通 `bind` 按当前回执提交合同。每遍封存段最多读 96 MiB，判断迟到请求时按需独立读最多 16 MiB 文件尾。两遍封存段、一次尾读及两个文件头共计最多 208 MiB 加 128 KiB，沿用 15 秒取消时限。图片审阅、中断、文件轮换及宿主关闭后的迟到请求均有修后结果。主27 的 214,242,728 字节原件可只读核至第 195 条，正式检查点和收据保持原值。相对 `9b1b5644`，产品与测试净增 15,285 字节。复用既有哈希结果、有序回合夹具与成功绑定断言后，距阶段可用上限尚余 321 字节。[客户端用法](../task-state-clients.md) · [正常输入与摘要对照](C:/t/accord-r228-verified-segment-topic/.git/sha-submit-equivalence.jsonl) · [关闭后拒绝](C:/t/accord-r228-verified-segment-topic/.git/shutdown-renewal-green.txt) · [第 195 条只读核验](C:/t/accord-r228-verified-segment-topic/.git/sha-renew-readback.jsonl)
+
+本机维护入口的 30 个 r229 文件与提交 `dc7badbe` 一致。安装后，Codex 列出的八项 Hook 全部启用、待信任，主27 的运行进程仍回报 r228。另在隔离检出将 r229 与含 A05、#12、#15、#16 的试合合并。提交 `86e9f83e` 保留两份首用说明、生命周期修复和完整 Codex 开发包，产品与开发契约检查均通过。组合实占 5,356,860 字节，保留 5% 余量后仍余 1,869 字节，试合检出已归还。[安装回读](C:/t/accord-main195-ptclblwb/dev229/developer-install.json) · [Hook 清单](C:/t/accord-main195-ptclblwb/dev229/hooks-after-install.json) · [主线程实载](C:/t/accord-main195-ptclblwb/dev229/active-runtime-before-trust.json) · [试合检查](C:/t/accord-main195-ptclblwb/r229-hosts-verify.json)
 
 <a id="antigravity-collaboration"></a>
 
