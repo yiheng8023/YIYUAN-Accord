@@ -1162,14 +1162,14 @@ class CodexLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "prepared Codex executable changed: replacement"):
             lifecycle._activate_host_replacement(manifest, "paused-thread")
         replacement_path.write_bytes(b"replacement codex fixture")
-        changed = json.loads(json.dumps(original))
-        if manifest["resourceController"] == "posix-session-process-group":
-            changed["after"]["processGroupState"] = "present"
-        else:
-            changed["after"]["activeProcesses"] = 1
-        lifecycle.save(interrupted, changed)
-        with self.assertRaisesRegex(RuntimeError, "release unobserved"):
-            lifecycle._activate_host_replacement(manifest, "paused-thread")
+        grace_sample = original["releaseObservation"]["afterGrace"]["at"]
+        occupied = ({"processGroupState": "alive"} if manifest["resourceController"] == "posix-session-process-group"
+                    else {"activeProcesses": 1})
+        for key, change in (("releaseObservation", {"gracefulDeadline": grace_sample - 0.066343}), ("after", occupied)):
+            lifecycle.save(interrupted, {**original, key: {**original[key], **change}})
+            with self.assertRaisesRegex(RuntimeError, "release unobserved"):
+                lifecycle._activate_host_replacement(manifest, "paused-thread")
+        self.assertFalse((evidence / "retained/host-replacement-switch.json").exists())
         lifecycle.save(interrupted, original)
         resources["interrupted"] = original
         lifecycle._activate_host_replacement(manifest, "paused-thread")
@@ -2014,7 +2014,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 def __init__(self, _manifest, label, *_args, **_kwargs):
                     self.label, self.arguments = label, _args[0]
                 def initialize(self): pass
-                def close(self, _manifest): return {}
+                close = staticmethod(self.resource_record)
                 def rpc(self, method, _params):
                     if method == "hooks/list":
                         row = {**hook, **(discovered or {})} if self.label == "discovery" else {

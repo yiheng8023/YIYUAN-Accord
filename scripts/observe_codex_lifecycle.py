@@ -1109,10 +1109,10 @@ def _wait_job(job, deadline, *, exact_deadline=False):
 def _run_cli(manifest, label, arguments, env, work_deadline, *, auth_store_override="file", codex_role="source", close_deadline=None):
     _remaining(work_deadline)
     query_deadline = min(work_deadline, time.monotonic() + manifest["limits"]["requestSeconds"])
+    recovery = manifest["limits"]["recoverySeconds"]
     # Opt-in owner already stops business/initiates EOF at work_deadline. Its
     # remaining shutdown must fit the existing recovery allowance, never renew it.
     if close_deadline is not None:
-        recovery = manifest["limits"]["recoverySeconds"]
         if (any(type(value) not in (int, float) or not math.isfinite(value)
                 for value in (work_deadline, close_deadline, recovery))
                 or not 0 < close_deadline - work_deadline <= recovery):
@@ -1166,17 +1166,17 @@ def _run_cli(manifest, label, arguments, env, work_deadline, *, auth_store_overr
             except (subprocess.TimeoutExpired, TimeoutError):
                 forced, failure = True, ("owner-close-deadline" if close_deadline is not None and query_deadline == owner_graceful_deadline else "work-deadline")
                 job.terminate()
-        recovery_deadline = close_deadline if close_deadline is not None else time.monotonic() + manifest["limits"]["recoverySeconds"]
-        graceful_deadline = owner_graceful_deadline if close_deadline is not None else recovery_deadline - manifest["limits"]["recoverySeconds"] / 2
+        recovery_deadline = close_deadline if close_deadline is not None else time.monotonic() + recovery
+        graceful_deadline = owner_graceful_deadline if close_deadline is not None else recovery_deadline - recovery / 2
         release = _begin_release(job, graceful_deadline, recovery_deadline)
         if process is not None and process.poll() is None:
             process.wait(timeout=max(0 if close_deadline is not None else 0.001, recovery_deadline - time.monotonic()))
-        after = _wait_job(job, recovery_deadline if forced else graceful_deadline, exact_deadline=close_deadline is not None)
+        after = _wait_job(job, recovery_deadline if forced else graceful_deadline)
         after_grace = {"at": time.monotonic(), "sample": after}
         if not _released(after):
             forced = True
             job.terminate()
-            after = _wait_job(job, recovery_deadline, exact_deadline=close_deadline is not None)
+            after = _wait_job(job, recovery_deadline)
         record = {"arguments": arguments, **launch_fields,
                   **_resource_record(manifest, process, forced, after, failure)}
         _complete_release(record, release, after_grace, after)
@@ -1185,9 +1185,8 @@ def _run_cli(manifest, label, arguments, env, work_deadline, *, auth_store_overr
             raise RuntimeError("native command process release unobserved within recovery deadline")
         raw = read_regular(stdout_path, 4 * 1024 * 1024)
         parsed = json.loads(raw) if raw.strip() else None
-        return record, parsed
     except BaseException:
-        recovery_deadline = close_deadline if close_deadline is not None else recovery_deadline or time.monotonic() + manifest["limits"]["recoverySeconds"]
+        recovery_deadline = close_deadline if close_deadline is not None else recovery_deadline or time.monotonic() + recovery
         if process is not None and process.poll() is None:
             forced = True
             try:
@@ -1199,7 +1198,7 @@ def _run_cli(manifest, label, arguments, env, work_deadline, *, auth_store_overr
                 process.wait(timeout=max(0 if close_deadline is not None else 0.001, recovery_deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 pass
-        after = _wait_job(job, recovery_deadline, exact_deadline=close_deadline is not None)
+        after = _wait_job(job, recovery_deadline)
         record = {"arguments": arguments, **launch_fields,
                   **_resource_record(manifest, process, forced, after, failure or "native-command")}
         if release is not None:
@@ -1208,6 +1207,9 @@ def _run_cli(manifest, label, arguments, env, work_deadline, *, auth_store_overr
         raise
     finally:
         job.close()
+    if not _observed_release(record, manifest):
+        raise RuntimeError("native command release unobserved within its deadlines")
+    return record, parsed
 
 
 class _Fixture:
@@ -1632,7 +1634,7 @@ def _helper(manifest, installed, env, work_deadline, thread, op, **fields):
                 terminal["result"] = json.loads(terminal["stdout"])
             except (ValueError, UnicodeError):
                 terminal["parseError"] = True
-            if not _record_released(record, manifest):
+            if not _observed_release(record, manifest):
                 terminal.setdefault("releaseError", "helper controller release unobserved")
         except BaseException as release_error:
             terminal["releaseError"] = type(release_error).__name__ + ": " + str(release_error)[:1024]
@@ -1790,7 +1792,7 @@ def _validate_host_launch_rows(manifest, rows, resources=None, commands=None):
         if record is not None:
             expected_arguments = row["arguments"] if area == "native" else row["arguments"][1:]
             if (record.get("arguments") != expected_arguments or record.get("executable") != identity["path"]
-                    or record.get("hostVersion") != identity["version"] or not _record_released(record, manifest)):
+                    or record.get("hostVersion") != identity["version"] or not _observed_release(record, manifest)):
                 raise ValueError("host replacement process receipt differs")
 
 
@@ -1811,7 +1813,7 @@ def _activate_host_replacement(manifest, thread_id):
     try:
         _validate_host_launch_rows(manifest, rows, resources, commands)
     except ValueError as error:
-        if any(not _record_released(record, manifest) for record in (*resources.values(), *commands.values())):
+        if any(not _observed_release(record, manifest) for record in (*resources.values(), *commands.values())):
             raise RuntimeError("source host process release unobserved before replacement") from error
         raise
     save(Path(manifest["evidence"]) / "retained/host-replacement-switch.json", {
@@ -1861,6 +1863,14 @@ def run(args):
         result["hostReplacementVersionProbesReleased"] = True
     fixture, apps = None, []
     installed = None
+
+    def finish_app(app):
+        record = app.close(manifest)
+        apps.remove(app)
+        if not _observed_release(record, manifest) or record["exitCode"] != 0:
+            raise RuntimeError("native app stage requires timely release and exit code 0")
+        return record
+
     try:
         market = manifest["ownedRoots"]["marketplace"]
         result["failureStage"] = "marketplace-add"
@@ -1891,7 +1901,7 @@ def run(args):
         skills = app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True})
         save(evidence / "retained/hooks-before.json", hooks)
         save(evidence / "retained/skills-before.json", skills)
-        result["discoveryResources"] = app.close(manifest); apps.remove(app)
+        result["discoveryResources"] = finish_app(app)
         owned = _bound_hook_rows(hooks, manifest, installed)
         package_skills = [skill for skill in _skill_rows(skills) if Path(skill["path"]).is_relative_to(installed)]
         expected_skills = _expected_skill_paths(manifest, installed)
@@ -1957,7 +1967,7 @@ def run(args):
             before_at = time.monotonic()
             app.rpc("thread/unsubscribe", {"threadId": thread})
             ack_at = time.monotonic()
-            app.close(manifest); apps.remove(app)
+            finish_app(app)
             state_after = _tree_hashes(manifest["ownedRoots"]["state"]) if any(Path(manifest["ownedRoots"]["state"]).iterdir()) else {}
             save(evidence / "retained" / (label + ".json"), {"threadId": thread,
                 "hookKey": matches[0], "states": states, "before": state_before, "after": state_after,
@@ -1999,7 +2009,8 @@ def run(args):
             raise RuntimeError("interrupt did not invalidate observation")
         save(evidence / "retained/after-interrupt.json", after_interrupt)
         result["nativeInterruptInvalidatesReadiness"] = True
-        app.rpc("thread/unsubscribe", {"threadId": thread}); app.close(manifest); apps.remove(app)
+        app.rpc("thread/unsubscribe", {"threadId": thread})
+        finish_app(app)
         after_exit = _helper(manifest, installed, env, work_deadline, thread, "status")
         if (not _checkpoint_matches(after_exit, source_hash, 1)
                 or after_exit.get("checkpoint") != after_interrupt.get("checkpoint")
@@ -2040,7 +2051,8 @@ def run(args):
             result["failureStage"] = "hot-reload-upgrade-rollback"
             installed = _run_hot_reload(manifest, app, fixture, installed, env, work_deadline, thread, after_resume, trust)
             result["hotReloadObserved"] = True
-        app.rpc("thread/unsubscribe", {"threadId": thread}); app.close(manifest); apps.remove(app)
+        app.rpc("thread/unsubscribe", {"threadId": thread})
+        finish_app(app)
 
         result["providerRequests"] = len(fixture.requests)
         result["standaloneSkillPathAbsentFromProviderInput"] = not _contains_path(fixture.requests, standalone_path)
@@ -2067,7 +2079,7 @@ def run(args):
         cleared = _skill_rows(cleared_catalog)
         result["standaloneExposureCleared"] = not any(Path(s["path"]).resolve() == Path(standalone_path) for s in cleared)
         result["standaloneSkillBytesUnchanged"] = _tree_hashes(manifest["standaloneSkill"]["root"]) == standalone_before
-        app.close(manifest); apps.remove(app)
+        finish_app(app)
 
         market = Path(manifest["ownedRoots"]["marketplace"])
         source = market / MARKETPLACE_MANIFEST
@@ -2121,7 +2133,7 @@ def run(args):
         skills_after = _skill_rows(app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True}))
         result["nativeUninstallRemovesCacheAndDiscovery"] = (not _package_hook_rows(hooks_after, installed)
             and not any(Path(s["path"]).is_relative_to(installed) for s in skills_after))
-        app.close(manifest); apps.remove(app)
+        finish_app(app)
         result["unfinishedStatePreservedAcrossExitAndUninstall"] = _tree_hashes(manifest["ownedRoots"]["state"]) == state_before
         save(evidence / "retained/state-after-uninstall.json", _tree_hashes(manifest["ownedRoots"]["state"]))
         result["sourceHashAfter"] = digest(Path(manifest["ownedRoots"]["workspace"]) / "source.json")
