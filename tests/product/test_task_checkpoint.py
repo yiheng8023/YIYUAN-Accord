@@ -4983,7 +4983,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             self.append_timed_rows([dict(row, ordinal=index) for index, row in enumerate(rows, ordinal)])
             ordinal += len(rows)
             self.turn_metadata['turn_id'] = turn
-            self.submit_native_prompt(prompt, transcript, self.turn_metadata)
+            return self.submit_native_prompt(prompt, transcript, self.turn_metadata)
 
         def review_image(epoch, revision):
             media = bind(epoch, revision)['structuredContent']['nativeInputEvidence']
@@ -5021,65 +5021,65 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                                               thread_settings=settings))
             return [*boundary, start]
 
+        producer = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
+        harness, user = {'type': 'harness', 'hook': False}, {'type': 'user'}
+
+        def message(turn, body, kind, origin, role):
+            payload = self.environment_context_payload(turn)
+            payload['role'] = role
+            payload['content'][0]['text'] = body
+            payload['internal_chat_message_metadata_passthrough'].update(
+                content_item_kinds=[kind], content_item_metadata=[{'provenance': origin}])
+            return rollout_record('response_item', payload)
+
+        def replace_tail(at, data):
+            with transcript.open('r+b') as stream:
+                stream.seek(at)
+                stream.write(data)
+                stream.truncate()
+
         if variant == 'renew-unanswered':
             self.append_timed_rows([rollout_item('function_call', call_id='still-pending', name='write', arguments='{}')])
         if variant == 'ordinary-interrupt':
             interrupted, resumed = 'ordinary-source', 'interrupted-resume'
             prompt, first, second = 'Inspect the input.', 'Retain the earlier result.', 'Also retain its source.'
-            native = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
+            def host_message(turn, body, kind, origin):
+                role = 'user' if kind == 'user.text' else 'developer'
+                return dict(message(turn, body, kind, origin, role), metadata=producer)
 
-            def message(turn, body, kind, origin):
-                payload = self.environment_context_payload(turn)
-                payload['role'] = 'user' if kind == 'user.text' else 'developer'
-                payload['content'][0]['text'] = body
-                payload['internal_chat_message_metadata_passthrough'].update(
-                    content_item_kinds=[kind], content_item_metadata=[{'provenance': origin}])
-                return dict(rollout_record('response_item', payload), metadata=native)
-
-            def append(rows):
-                nonlocal ordinal
-                self.append_timed_rows([dict(row, ordinal=i) for i, row in enumerate(rows, ordinal)])
-                ordinal += len(rows)
-
-            harness, user = {'type': 'harness', 'hook': False}, {'type': 'user'}
             def catalog(turn):
-                return message(turn, 'Deferred tools.', 'tools.deferred_namespaces', {'type': 'tool', 'namespace': 'tool_search'})
+                return host_message(turn, 'Deferred tools.', 'tools.deferred_namespaces',
+                                    {'type': 'tool', 'namespace': 'tool_search'})
             directory = rollout_record('world_state', {'full': False, 'state': {'tools': {}}})
             start_offset = transcript.stat().st_size
-            append([*root_boundary(old_turn, interrupted), catalog(interrupted), directory, root_context(interrupted),
-                    message(interrupted, prompt, 'user.text', user)])
-            meta = self.turn_metadata
-            meta['turn_id'] = interrupted
-            notice = self.submit_native_prompt(prompt, transcript, meta)['hookSpecificOutput']['additionalContext']
-            complete = rollout_event('item_completed', thread_id=meta['thread_id'], turn_id=interrupted,
+            received = submit_turn(interrupted, prompt, [*root_boundary(old_turn, interrupted), catalog(interrupted),
+                directory, root_context(interrupted), host_message(interrupted, prompt, 'user.text', user)])
+            notice = received['hookSpecificOutput']['additionalContext']
+            thread = self.turn_metadata['thread_id']
+            complete = rollout_event('item_completed', thread_id=thread, turn_id=interrupted,
                 started_at_ms=1, completed_at_ms=2, item={'type': 'UserMessage', 'id': 'ui-user',
                 'content': [{'type': 'text', 'text': prompt, 'text_elements': []}]})
             start = task_started(resumed, resumed, 'resume_interrupted_task')
             start['payload'].update(started_at=4, collaboration_mode_kind='default')
             call_id = {'call_id': 'before-new-input', 'internal_chat_message_metadata_passthrough': {'turn_id': resumed}}
-            append([complete, message(interrupted, notice, 'hooks.additional_context', {'type': 'harness', 'hook': True}),
+            submit_turn(resumed, first, [complete,
+                host_message(interrupted, notice, 'hooks.additional_context', {'type': 'harness', 'hook': True}),
                 rollout_event('token_count', info=None, rate_limits=None),
-                message(interrupted, 'Interrupted.', 'generic.turn_aborted', harness),
+                host_message(interrupted, 'Interrupted.', 'generic.turn_aborted', harness),
                 rollout_event('turn_aborted', turn_id=interrupted, root_turn_id=interrupted, reason='interrupted',
                               started_at=2, completed_at=3, duration_ms=1000),
-                rollout_event('thread_settings_applied', thread_id=meta['thread_id'], thread_settings=settings),
+                rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
                 start, catalog(resumed), directory, root_context(resumed),
                 rollout_item('function_call', name='read', arguments='{}', **call_id),
-                rollout_item('function_call_output', output='retained', **call_id), message(resumed, first, 'user.text', user)])
-            meta['turn_id'] = resumed
-            self.submit_native_prompt(first, transcript, meta)
-            append([message(resumed, second, 'user.text', user)])
-            self.submit_native_prompt(second, transcript, meta)
+                rollout_item('function_call_output', output='retained', **call_id), host_message(resumed, first, 'user.text', user)])
+            submit_turn(resumed, second, [host_message(resumed, second, 'user.text', user)])
             epoch = self.read_receipt()['epoch']
             with transcript.open('rb') as source:
                 source.seek(start_offset)
                 original = source.read()
 
-            def replace(rows):
-                with transcript.open('r+b') as stream:
-                    stream.seek(start_offset)
-                    stream.write(rows)
-                    stream.truncate()
+            def replace_rows(rows):
+                replace_tail(start_offset, b''.join(json.dumps(row).encode() + b'\n' for row in rows))
 
             for index, field, value, reason in [
                 (3, 'role', 'user', 'native-input-current-turn-conflict'),
@@ -5092,17 +5092,17 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 (19, 'content', [{'type': 'input_text', 'text': 'Uncaptured input.'}], 'native-captured-input-prefix-mismatch')]:
                 rows = [json.loads(row) for row in original.splitlines()]
                 rows[index]['payload'][field] = value
-                replace(b''.join(json.dumps(row).encode() + b'\n' for row in rows))
+                replace_rows(rows)
                 denial = bind(epoch, before['revision'])['structuredContent']
                 self.assertEqual(denial.get('nativeInputDiagnostic', {}).get('readerReason', denial.get('reason')), reason)
                 self.assertEqual(self.read_checkpoint(), before)
             rows = [json.loads(row) for row in original.splitlines()]
             rows[9].update(rollout_item('function_call', call_id='unsettled', name='write',
                 internal_chat_message_metadata_passthrough={'turn_id': interrupted}))
-            replace(b''.join(json.dumps(row).encode() + b'\n' for row in rows))
+            replace_rows(rows)
             self.assertEqual(bind(epoch, before['revision'])['structuredContent']['reason'], 'interrupted-effect-review-capacity-exceeded')
             self.assertEqual(self.read_checkpoint(), before)
-            replace(original)
+            replace_tail(start_offset, original)
             outcome = bind(epoch, before['revision'])
             self.assertFalse(outcome['isError'], outcome['structuredContent'])
             recovered = outcome['structuredContent']['observation']['interruptedTurn']
@@ -5127,14 +5127,12 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             prompt = f'Continue in {turn}.'
             boundary.extend([root_context(turn), user_row(prompt)])
             if n == 0 and multiple:
-                host = self.environment_context_payload(turn)
-                host['internal_chat_message_metadata_passthrough'].update(content_item_kinds=['agents_md.instructions'],
-                    content_item_metadata=[{'provenance': {'type': 'agents_md'}}])
-                host['content'][0]['text'] = (f'# AGENTS.md instructions for {self.work}\n\n<INSTRUCTIONS>\n'
+                instructions = (f'# AGENTS.md instructions for {self.work}\n\n<INSTRUCTIONS>\n'
                     'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n'
                     'Retain the sources.\n</INSTRUCTIONS>')
-                host_metadata = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1, model_search_state='unused')
-                boundary.extend([dict(rollout_record('response_item', host), metadata=host_metadata),
+                host = message(turn, instructions, 'agents_md.instructions', {'type': 'agents_md'}, 'user')
+                host_metadata = dict(producer, model_search_state='unused')
+                boundary.extend([dict(host, metadata=host_metadata),
                     rollout_record('world_state', {'full': False, 'state': {'agents_md': {'text': 'Retain the sources.'}}})])
             if n == 1 and multiple:
                 date = self.environment_context_payload(turn)
@@ -5154,16 +5152,11 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 before = seal(before['revision'])
             edge_offsets.append(transcript.stat().st_size)
             updated = 'desktop-restart-root'
-            message = 'Continue after the update.'
-            notice = self.environment_context_payload(updated)
-            notice['role'] = 'developer'
-            notice['content'][0]['text'] = ("<app_update_resume>Codex Desktop restarted for an update and interrupted the previous turn. "
+            prompt = 'Continue after the update.'
+            update_text = ("<app_update_resume>Codex Desktop restarted for an update and interrupted the previous turn. "
                 "Continue the user's unfinished task from where it stopped.</app_update_resume>")
-            notice['internal_chat_message_metadata_passthrough']['content_item_kinds'] = ['additional_content.app_update_resume']
-            human = self.environment_context_payload(updated)
-            human['content'][0]['text'] = message
-            human['internal_chat_message_metadata_passthrough'].update(content_item_kinds=['user.text'],
-                content_item_metadata=[{'provenance': {'type': 'user'}}])
+            notice = message(updated, update_text, 'additional_content.app_update_resume', harness, 'developer')
+            human = message(updated, prompt, 'user.text', user, 'user')
             start = task_started(updated, updated, 'app_update_resume')
             start['payload'].update(started_at=3, collaboration_mode_kind='default')
             locator = {'call_id': 'issued', 'internal_chat_message_metadata_passthrough': {'turn_id': old_turn}}
@@ -5174,12 +5167,11 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 start, rollout_record('world_state', {'full': False, 'state': {'environments': {'subagents': ''},
                     'host_skills': {'body': 'updated'}, 'tools': {}, 'top_level_tools': {}}}),
                 root_context(updated),
-                dict(rollout_record('response_item', notice), metadata={k:v for k,v in host_metadata.items() if k!='model_search_state'}),
-                rollout_record('response_item', human)]
+                dict(notice, metadata=producer), human]
             if single_update:
                 rows.insert(-1, rollout_record('world_state', {'full': True, 'state': {'permissions': permissions}}))
             restart_ordinal = ordinal
-            submit_turn(updated, message, rows)
+            submit_turn(updated, prompt, rows)
         current = self.read_receipt()
         self.assertNotIn(reviewed_epoch, [item['epoch'] for item in current['nativeInputs']])
         self.assertNotIn('nativeInputReconciliation', current)
@@ -5218,10 +5210,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 denied = attempt['structuredContent']
                 self.assertEqual((denied['effect'], denied['reason']), ('not-requested', 'native-input-' + reason))
                 self.assertEqual(self.checkpoint_path().read_bytes(), checkpoint_bytes)
-                with transcript.open('r+b') as stream:
-                    stream.seek(at)
-                    stream.write(original)
-                    stream.truncate()
+                replace_tail(at, original)
         if single_update:
             restored = bind(current['epoch'], before['revision'])
             self.assertFalse(restored['isError'], restored)
