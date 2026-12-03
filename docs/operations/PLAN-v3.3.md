@@ -8,7 +8,7 @@
 
 **待发布。** 本机已安装 r229，八项 Hook 均已启用，等个人信任确认。主27 最近实载的 MCP 为 r228，正式检查点在第 190 条输入、修订 167。主27负责共享检出和发行，待 Gemini 本期协作事项全部闭环后复核发布条件。
 
-- **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 托管检查五项通过，Windows 和 macOS 四项均在同一路径用例失败。原始字节上限和文件身份不确定时的处置仍待修正。#15 首用说明、#16 生命周期修复各自九项通过，均已合入宿主集成分支。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 失败行与修复反馈](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7368470290) · [宿主集成提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/547da23efec8ce747a8e5209eeb6f71463bf6321)
+- **协作。** Antigravity 继续做工作图与 DeepSeek Harness 的真实任务。#14 五项通过，Windows 和 macOS 四项在同一路径用例失败，原始字节上限和文件身份不确定时的处置待修。#15 首用说明、#16 生命周期修复已合入宿主集成分支。两个 PR 和各自的合入提交均通过全部九项检查。[分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7365614811) · [#14 失败与反馈](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7368470290) · [#15 合入检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47033217686) · [#16 合入检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47042991827)
 - **主线验收。** A05 在候选 `186b608a` 正式准入，原业务和受限窗口各支持三项。无外力的自然危机接管持续观察。A01 已完成已选入口交付，A03 已准入无催促恢复，A04、A07、A08 沿用原报告。A02 按需选用能力和 A06 生命周期继续按各自原案核验。[A05 裁定](#r228-continuity) · [A06 适用范围](#r229-lifecycle) · [验收证据](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
@@ -68,11 +68,13 @@ PR #16 的托管试合 `fc2304c4` 在 macOS、Ubuntu 各完成七个原生阶段
 
 r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核回同一文件已封存的内容和当前根，只移动读取起点。第二步由普通 `bind` 按当前回执提交合同。每遍封存段最多读 96 MiB，判断迟到请求时按需独立读最多 16 MiB 文件尾。两遍封存段、一次尾读及两个文件头共计最多 208 MiB 加 128 KiB，沿用 15 秒取消时限。图片审阅、中断、文件轮换及宿主关闭后的迟到请求均有修后结果。主27 的 214,242,728 字节原件可只读核至第 195 条，正式检查点和收据保持原值。相对 `9b1b5644`，产品与测试净增 15,285 字节。复用既有哈希结果、有序回合夹具与成功绑定断言后，距阶段可用上限尚余 321 字节。[客户端用法](../task-state-clients.md) · [正常输入与摘要对照](C:/t/accord-r228-verified-segment-topic/.git/sha-submit-equivalence.jsonl) · [关闭后拒绝](C:/t/accord-r228-verified-segment-topic/.git/shutdown-renewal-green.txt) · [第 195 条只读核验](C:/t/accord-r228-verified-segment-topic/.git/sha-renew-readback.jsonl)
 
-本机维护入口的 30 个 r229 文件与提交 `dc7badbe` 一致。安装后，Codex 列出的八项 Hook 全部启用、待信任，主27 的运行进程仍回报 r228。另在隔离检出将 r229 与含 A05、#12、#15、#16 的试合合并。提交 `86e9f83e` 保留两份首用说明、生命周期修复和完整 Codex 开发包，产品与开发契约检查均通过。组合实占 5,356,860 字节，保留 5% 余量后仍余 1,869 字节，试合检出已归还。[安装回读](C:/t/accord-main195-ptclblwb/dev229/developer-install.json) · [Hook 清单](C:/t/accord-main195-ptclblwb/dev229/hooks-after-install.json) · [主线程实载](C:/t/accord-main195-ptclblwb/dev229/active-runtime-before-trust.json) · [试合检查](C:/t/accord-main195-ptclblwb/r229-hosts-verify.json)
+本机维护入口的 30 个 r229 文件与提交 `dc7badbe` 一致。八项 Hook 全部启用、待信任。新启动的桌面控制器列出五个 MCP 工具，其中 `manage_task_state` 支持 `renew-input-origin`。主27 正在使用的 MCP 仍为 r228。检查点 167 的两份受保护输入中，只有验收文档新增了 A05 的受限窗口条款，与正式裁定相符。32 项未决均保留。[安装回读](C:/t/accord-main195-ptclblwb/dev229/developer-install.json) · [Hook 清单](C:/t/accord-main195-ptclblwb/dev229/hooks-after-install.json) · [新控制器工具清单](C:/t/accord-main195-ptclblwb/dev229/fresh-mcp-catalog.json) · [主线程实载](C:/t/accord-main195-ptclblwb/dev229/active-runtime-before-trust.json) · [保护输入差异](C:/t/accord-main195-ptclblwb/dev229/protected-acceptance-diff.json)
+
+试合提交 `86e9f83e` 含 r229、A05、#12、#15 和 #16，保留两份首用说明、生命周期修复和完整 Codex 开发包，产品与开发契约检查均通过。组合实占 5,356,860 字节，计入 5% 预留后仍余 1,869 字节。试合检出已归还。[试合检查](C:/t/accord-main195-ptclblwb/r229-hosts-verify.json)
 
 <a id="r229-lifecycle"></a>
 
-**A06 生命周期。** #16 合入提交 `547da23e` 的文件树与预核相同，保留 #15 两份首用说明。两台 POSIX 主机各有七个原生阶段，六次固定请求未调用模型。Windows 自定义入口的 r229 安装、信任和实际任务采用分别取证。B28 原普通任务在预算从 160 MiB 降至 96 MiB 后复用前两项、交付八行成品，两次 Windows Job 均归零。实际批处理工具与 r229 逐字节一致，Job 实现也相同。新 Hook 会提供失败提示，可能改变模型所见上下文。原案可用于最终候选的环境适应复核，默认及自定义入口的实际使用仍按各自证据判断。[托管双端原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/16#issuecomment-7367454784) · [五项义务与入口](C:/t/accord-a06-r229-map-p135avpr/a06-source-map.json) · [B28 适用性](C:/t/accord-a06-r229-map-p135avpr/b28-dc7badbe-applicability.json)
+**A06 生命周期。** #16 合入提交 `547da23e` 的文件树与预核相同，保留 #15 两份首用说明。两台 POSIX 主机各有七个原生阶段，六次固定请求未调用模型。Windows 自定义入口的 r229 安装、信任和实际任务采用分别取证。B28 原普通任务在预算从 160 MiB 降至 96 MiB 后复用前两项、交付八行成品，两次 Windows Job 均归零。实际批处理工具与 r229 逐字节一致，Job 实现也相同。r229 的 Hook 失败提示可能改变模型所见上下文。原案可用于最终候选的环境适应复核，默认及自定义入口的实际使用仍按各自证据判断。[托管双端原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/16#issuecomment-7367454784) · [五项义务与入口](C:/t/accord-a06-r229-map-p135avpr/a06-source-map.json) · [B28 适用性](C:/t/accord-a06-r229-map-p135avpr/b28-dc7badbe-applicability.json)
 
 <a id="antigravity-collaboration"></a>
 
