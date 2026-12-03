@@ -139,7 +139,7 @@ def _complete_release(record, release, after_grace, after):
     return record
 
 
-def _observed_release(record, manifest):
+def _observed_release(record, manifest, *, owner_work_deadline=None):
     if not _record_released(record, manifest):
         return False
     observation = record.get("releaseObservation", {})
@@ -152,9 +152,10 @@ def _observed_release(record, manifest):
         controller = manifest.get("resourceController", "windows-job-object")
         # A graceful phase can finish early after observed release. Its deadline
         # is fixed before shutdown; forced recovery never renews that allowance.
+        recovery_start = before["at"] if owner_work_deadline is None else owner_work_deadline
         return (times[0] <= times[1] <= times[2] <= times[4]
                 and times[0] <= times[3] <= times[4]
-                and times[4] - times[0] <= manifest["limits"]["recoverySeconds"] + 0.01
+                and times[4] - recovery_start <= manifest["limits"]["recoverySeconds"] + 0.01
                 and (record["forced"] or times[1] <= times[3])
                 and after["sample"] == record["after"]
                 and all(_valid_after(value["sample"], controller)
@@ -1207,7 +1208,7 @@ def _run_cli(manifest, label, arguments, env, work_deadline, *, auth_store_overr
         raise
     finally:
         job.close()
-    if not _observed_release(record, manifest):
+    if not _observed_release(record, manifest, owner_work_deadline=work_deadline if close_deadline is not None else None):
         raise RuntimeError("native command release unobserved within its deadlines")
     return record, parsed
 
@@ -1792,7 +1793,8 @@ def _validate_host_launch_rows(manifest, rows, resources=None, commands=None):
         if record is not None:
             expected_arguments = row["arguments"] if area == "native" else row["arguments"][1:]
             if (record.get("arguments") != expected_arguments or record.get("executable") != identity["path"]
-                    or record.get("hostVersion") != identity["version"] or not _observed_release(record, manifest)):
+                    or record.get("hostVersion") != identity["version"] or not _observed_release(record, manifest)
+                    or role == "source" and record["exitCode"] != 0):
                 raise ValueError("host replacement process receipt differs")
 
 
@@ -1863,6 +1865,13 @@ def run(args):
         result["hostReplacementVersionProbesReleased"] = True
     fixture, apps = None, []
     installed = None
+    workspace = manifest["ownedRoots"]["workspace"]
+    state_root = manifest["ownedRoots"]["state"]
+    codex_role = "source"
+
+    def plugin_command(label, *arguments):
+        result["failureStage"] = label
+        return _run_cli(manifest, label, ["plugin", *arguments, "--json"], env, work_deadline, codex_role=codex_role)
 
     def finish_app(app):
         record = app.close(manifest)
@@ -1873,12 +1882,10 @@ def run(args):
 
     try:
         market = manifest["ownedRoots"]["marketplace"]
-        result["failureStage"] = "marketplace-add"
-        record, _ = _run_cli(manifest, "marketplace-add", ["plugin", "marketplace", "add", market, "--json"], env, work_deadline)
+        record, _ = plugin_command("marketplace-add", "marketplace", "add", market)
         if record["exitCode"]:
             raise RuntimeError("marketplace add failed")
-        result["failureStage"] = "package-add"
-        record, payload = _run_cli(manifest, "package-add", ["plugin", "add", manifest["pluginId"], "--json"], env, work_deadline)
+        record, payload = plugin_command("package-add", "add", manifest["pluginId"])
         if record["exitCode"] or not isinstance(payload, dict) or not payload.get("installedPath"):
             raise RuntimeError("package add failed")
         installed = _ordinary_dir(payload["installedPath"])
@@ -1891,14 +1898,13 @@ def run(args):
         result["installedPackageHashes"] = _tree_hashes(installed)
         _settings_snapshot(manifest, "after-package-add")
         fixture = _Fixture(manifest)
-        codex_role = "source"
         base = _argv(manifest, fixture, codex_role=codex_role)
 
         result["failureStage"] = "discovery"
         app = _App(manifest, "discovery", base, env, work_deadline); apps.append(app); app.initialize()
         app.rpc("skills/extraRoots/set", {"extraRoots": [manifest["standaloneSkill"]["root"]]})
-        hooks = app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]})
-        skills = app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True})
+        hooks = app.rpc("hooks/list", {"cwds": [workspace]})
+        skills = app.rpc("skills/list", {"cwds": [workspace], "forceReload": True})
         save(evidence / "retained/hooks-before.json", hooks)
         save(evidence / "retained/skills-before.json", skills)
         result["discoveryResources"] = finish_app(app)
@@ -1931,7 +1937,7 @@ def run(args):
                     (*common, "-c", "hooks.state=" + _toml(states))), "trust": states})
             apps.append(app); app.initialize()
             app.rpc("skills/extraRoots/set", {"extraRoots": [manifest["standaloneSkill"]["root"]]})
-            hooks = app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]})
+            hooks = app.rpc("hooks/list", {"cwds": [workspace]})
             replacing = label == "resumed" and codex_role == "replacement"
             if _validate_hook_states(hooks, manifest, installed, states,
                                      replacement_package=installed if replacing else None):
@@ -1939,7 +1945,7 @@ def run(args):
                 shutil.copytree(installed, retained)
                 if _tree_hashes(retained) != manifest["packageHashes"]:
                     raise ValueError("retained replacement package differs")
-            visible = _skill_rows(app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True}))
+            visible = _skill_rows(app.rpc("skills/list", {"cwds": [workspace], "forceReload": True}))
             selected = [s for s in visible if Path(s["path"]).resolve() == Path(standalone_path)]
             if len(selected) != 1 or selected[0].get("enabled"):
                 raise RuntimeError("standalone Skill exposure mismatch")
@@ -1963,12 +1969,12 @@ def run(args):
                            or ":session_end:" in hook["key"]]
                 if len(matches) != 1:
                     raise RuntimeError("SessionEnd hook identity ambiguous")
-            state_before = _tree_hashes(manifest["ownedRoots"]["state"])
+            state_before = _tree_hashes(state_root)
             before_at = time.monotonic()
             app.rpc("thread/unsubscribe", {"threadId": thread})
             ack_at = time.monotonic()
             finish_app(app)
-            state_after = _tree_hashes(manifest["ownedRoots"]["state"]) if any(Path(manifest["ownedRoots"]["state"]).iterdir()) else {}
+            state_after = _tree_hashes(state_root) if any(Path(state_root).iterdir()) else {}
             save(evidence / "retained" / (label + ".json"), {"threadId": thread,
                 "hookKey": matches[0], "states": states, "before": state_before, "after": state_after,
                 "beforeAt": before_at, "ackAt": ack_at, "afterAt": time.monotonic()})
@@ -1993,7 +1999,7 @@ def run(args):
         _helper(manifest, installed, env, work_deadline, thread, "pause", epoch=status["epoch"],
                 expectedRevision=bound["revision"], reason="user explicitly paused pending decision")
         before_pause = _helper(manifest, installed, env, work_deadline, thread, "status")
-        source_hash = digest(Path(manifest["ownedRoots"]["workspace"]) / "source.json")
+        source_hash = digest(Path(workspace) / "source.json")
         if not _checkpoint_matches(before_pause, source_hash, 1) or before_pause.get("currentInputReconciled") is not True:
             raise RuntimeError("paused checkpoint contract differs")
         save(evidence / "retained/before-pause.json", before_pause)
@@ -2022,7 +2028,7 @@ def run(args):
             _activate_host_replacement(manifest, thread)
             codex_role = "replacement"
         app = launch("resumed")
-        resumed = app.rpc("thread/resume", {"threadId": thread, "cwd": manifest["ownedRoots"]["workspace"],
+        resumed = app.rpc("thread/resume", {"threadId": thread, "cwd": workspace,
             "model": "fixture-no-model", "modelProvider": "accord_fixture", "sandbox": "read-only",
             "approvalPolicy": "never"})
         resumed_before = _helper(manifest, installed, env, work_deadline, thread, "status")
@@ -2040,7 +2046,7 @@ def run(args):
                 or after_resume.get("currentInputReconciled") is not False
                 or after_resume.get("hostObservationCurrent") is not True
                 or after_resume.get("epoch") == after_exit.get("epoch")
-                or (Path(manifest["ownedRoots"]["workspace"]) / "pending.json").exists()):
+                or (Path(workspace) / "pending.json").exists()):
             raise RuntimeError("continue silently resumed paused work")
         save(evidence / "retained/after-resume.json", after_resume)
         save(evidence / "retained/paused-thread.json", {"threadId": thread})
@@ -2068,13 +2074,13 @@ def run(args):
                    codex_role=codex_role); apps.append(app); app.initialize()
         app.rpc("skills/extraRoots/set", {"extraRoots": [manifest["standaloneSkill"]["root"]]})
         restored_catalog = app.rpc("skills/list", {
-            "cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True})
+            "cwds": [workspace], "forceReload": True})
         save(evidence / "retained/skills-restored.json", restored_catalog)
         restored = [s for s in _skill_rows(restored_catalog)
             if Path(s["path"]).resolve() == Path(standalone_path)]
         result["originalExposureRestored"] = len(restored) == 1 and restored[0].get("enabled") is True
         app.rpc("skills/extraRoots/set", {"extraRoots": []})
-        cleared_catalog = app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True})
+        cleared_catalog = app.rpc("skills/list", {"cwds": [workspace], "forceReload": True})
         save(evidence / "retained/skills-cleared.json", cleared_catalog)
         cleared = _skill_rows(cleared_catalog)
         result["standaloneExposureCleared"] = not any(Path(s["path"]).resolve() == Path(standalone_path) for s in cleared)
@@ -2089,15 +2095,14 @@ def run(args):
             raise RuntimeError("marketplace differs before the malformed-catalog check")
         original = read_regular(source)
         installed_before = _tree_hashes(installed)
-        state_before = _tree_hashes(manifest["ownedRoots"]["state"])
+        state_before = _tree_hashes(state_root)
         try:
             source.write_bytes(MALFORMED_MARKETPLACE)
             market_malformed = _tree_hashes(market)
             if market_malformed != _malformed_marketplace_hashes(market_before):
                 raise RuntimeError("malformed-catalog fixture changed an unexpected file")
-            bad, _ = _run_cli(manifest, "invalid-candidate", ["plugin", "add", manifest["pluginId"], "--json"],
-                              env, work_deadline, codex_role=codex_role)
-            if bad["exitCode"] == 0 or _tree_hashes(installed) != installed_before or _tree_hashes(manifest["ownedRoots"]["state"]) != state_before:
+            bad, _ = plugin_command("invalid-candidate", "add", manifest["pluginId"])
+            if bad["exitCode"] == 0 or _tree_hashes(installed) != installed_before or _tree_hashes(state_root) != state_before:
                 raise RuntimeError("malformed candidate changed healthy state")
         finally:
             source.write_bytes(original)
@@ -2105,23 +2110,19 @@ def run(args):
         if market_restored != market_before:
             raise RuntimeError("marketplace byte restoration differed")
         save(evidence / "retained/invalid-candidate-preserved.json", {
-            "package": _tree_hashes(installed), "state": _tree_hashes(manifest["ownedRoots"]["state"]),
+            "package": _tree_hashes(installed), "state": _tree_hashes(state_root),
             "marketplace": [market_before, market_malformed, market_restored],
         })
         result["malformedCandidateRejectedWithoutReplacement"] = True
-        result["failureStage"] = "healthy-retry"
-        healthy, _ = _run_cli(manifest, "healthy-retry", ["plugin", "add", manifest["pluginId"], "--json"],
-                              env, work_deadline, codex_role=codex_role)
+        healthy, _ = plugin_command("healthy-retry", "add", manifest["pluginId"])
         result["healthyRetryExact"] = healthy["exitCode"] == 0 and _tree_hashes(installed) == installed_before
+        if not result["healthyRetryExact"]:
+            raise RuntimeError("healthy retry did not restore the exact package")
         _settings_snapshot(manifest, "after-healthy-retry")
-        result["failureStage"] = "package-remove"
-        removed, _ = _run_cli(manifest, "package-remove", ["plugin", "remove", manifest["pluginId"], "--json"],
-                              env, work_deadline, codex_role=codex_role)
+        removed, _ = plugin_command("package-remove", "remove", manifest["pluginId"])
         if removed["exitCode"] or installed.exists():
             raise RuntimeError("native uninstall failed")
-        result["failureStage"] = "package-list-after-remove"
-        listed, inventory = _run_cli(manifest, "package-list-after-remove", ["plugin", "list", "--json"],
-                                     env, work_deadline, codex_role=codex_role)
+        listed, inventory = plugin_command("package-list-after-remove", "list")
         if (listed["exitCode"] or not isinstance(inventory, dict) or not isinstance(inventory.get("installed"), list)
                 or any(row.get("pluginId") == manifest["pluginId"] for row in inventory["installed"]
                        if isinstance(row, dict))):
@@ -2129,14 +2130,14 @@ def run(args):
         result["failureStage"] = "after-remove"
         app = _App(manifest, "after-remove", current_base, env, work_deadline,
                    codex_role=codex_role); apps.append(app); app.initialize()
-        hooks_after = app.rpc("hooks/list", {"cwds": [manifest["ownedRoots"]["workspace"]]})
-        skills_after = _skill_rows(app.rpc("skills/list", {"cwds": [manifest["ownedRoots"]["workspace"]], "forceReload": True}))
+        hooks_after = app.rpc("hooks/list", {"cwds": [workspace]})
+        skills_after = _skill_rows(app.rpc("skills/list", {"cwds": [workspace], "forceReload": True}))
         result["nativeUninstallRemovesCacheAndDiscovery"] = (not _package_hook_rows(hooks_after, installed)
             and not any(Path(s["path"]).is_relative_to(installed) for s in skills_after))
         finish_app(app)
-        result["unfinishedStatePreservedAcrossExitAndUninstall"] = _tree_hashes(manifest["ownedRoots"]["state"]) == state_before
-        save(evidence / "retained/state-after-uninstall.json", _tree_hashes(manifest["ownedRoots"]["state"]))
-        result["sourceHashAfter"] = digest(Path(manifest["ownedRoots"]["workspace"]) / "source.json")
+        result["unfinishedStatePreservedAcrossExitAndUninstall"] = _tree_hashes(state_root) == state_before
+        save(evidence / "retained/state-after-uninstall.json", _tree_hashes(state_root))
+        result["sourceHashAfter"] = digest(Path(workspace) / "source.json")
         result["sourceUnchanged"] = result["sourceHashAfter"] == manifest["initialRootHashes"]["workspace"]["source.json"]
         result["providerBound"] = len(fixture.requests) == manifest["limits"]["providerRequests"] and not fixture.auth_seen
         if replacement is not None:
@@ -2159,7 +2160,7 @@ def run(args):
         if not result["mechanismComplete"]:
             raise RuntimeError("one or more observed lifecycle predicates failed")
         result["failureStage"] = "retain-state"
-        shutil.copytree(manifest["ownedRoots"]["state"], evidence / "retained/unfinished-state")
+        shutil.copytree(state_root, evidence / "retained/unfinished-state")
         result["failureStage"] = None
     except BaseException as error:
         result["failure"] = type(error).__name__
@@ -2178,7 +2179,7 @@ def run(args):
                 result["loopbackListenerClosed"] = False
                 result.setdefault("cleanupErrors", []).append("loopback-listener")
             result["credentialHeaderSeen"] = fixture.auth_seen
-        state = Path(manifest["ownedRoots"]["state"])
+        state = Path(state_root)
         retained_state = evidence / "retained/unfinished-state"
         if state.exists() and not retained_state.exists():
             try:

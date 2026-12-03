@@ -113,7 +113,10 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
                     'spawns': spawned.call_count, 'controllers': controller.call_count,
                     'labelCreated': (root / 'commands/owner').exists(), 'closed': job.closed}
 
-    def test_work_complete_at_579_8_allows_natural_exit_at_583(self):
+    def test_owner_allows_natural_exit_before_and_after_work_deadline(self):
+        early = self.run_owner(start=578, natural_exit=579)
+        self.assertIsNone(early['error'])
+        self.assertLess(early['clock'], 580)
         result = self.run_owner()
         self.assertIsNone(result['error'])
         self.assertEqual(result['record']['exitCode'], 0)
@@ -1169,6 +1172,9 @@ class CodexLifecycleTests(unittest.TestCase):
             lifecycle.save(interrupted, {**original, key: {**original[key], **change}})
             with self.assertRaisesRegex(RuntimeError, "release unobserved"):
                 lifecycle._activate_host_replacement(manifest, "paused-thread")
+        lifecycle.save(interrupted, {**original, **self.resource_record(manifest, 2)})
+        with self.assertRaisesRegex(ValueError, "process receipt differs"):
+            lifecycle._activate_host_replacement(manifest, "paused-thread")
         self.assertFalse((evidence / "retained/host-replacement-switch.json").exists())
         lifecycle.save(interrupted, original)
         resources["interrupted"] = original
