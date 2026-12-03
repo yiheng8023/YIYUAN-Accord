@@ -712,7 +712,7 @@ function originProofForCommit(input, request, cursor, prior, cwd, basis = null) 
 }
 function capturedForScan(entries) {
   return entries.filter(item => item.source !== 'retained-native-replay')
-    .map(item => ({promptSha256: item.promptSha256, turnId: item.turnId,
+    .map(item => ({epoch: item.epoch, promptSha256: item.promptSha256, turnId: item.turnId,
       recordSha256: item.nativeEvidence?.recordSha256, sourceRef: item.nativeEvidence?.sourceRef,
       ...(item.nativeEvidence?.sourceCategory ? {sourceCategory: item.nativeEvidence.sourceCategory} : {})}));
 }
@@ -1586,9 +1586,10 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     } else {
       const unresolved = [...(Object.hasOwn(request, 'unresolved') ? unresolvedConditions(request.unresolved) : savedUnresolved(prior))];
       for (const event of evidence.controls.filter(item => item.type === 'host-interruption' &&
-          item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
+          item.businessEffects !== 'no-tool-execution-observed' && item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
         const call = event.lastCall;
-        const note = `Desktop update interrupted turn ${event.previousTurnId} before ${event.turnId}. ` +
+        const cause = event.section === 'app_update_resume' ? 'Desktop update interrupted' : 'Codex interrupted';
+        const note = `${cause} turn ${event.previousTurnId} before ${event.turnId}. ` +
           `Review the old root from ${evidence.sourceRef}#byte=${event.previousStartOffset} up to ${event.startRef}. ` +
           `Native interruption notice ${event.messageSourceRef} (SHA-256 ${event.messageSha256}). ` +
           (call ? `Last request at byte ${call.requestOffset}, ${call.replyOffset == null ? 'no paired reply' : 'transport reply at byte ' + call.replyOffset}. ` : '') +

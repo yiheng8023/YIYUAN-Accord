@@ -4901,6 +4901,9 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
     def test_checkpoint_binds_two_ordinary_roots_after_reviewed_attachment(self):
         self.check_reviewed_attachment_next_turn('multiple')
 
+    def test_ordinary_interrupt_recovery_preserves_pause_inputs_and_full_effect_register(self):
+        self.check_reviewed_attachment_next_turn('ordinary-interrupt')
+
     def test_single_update_root_rejects_duplicate_ordinal_after_sealed_confirmation(self):
         self.check_reviewed_attachment_next_turn('single-update')
 
@@ -4925,7 +4928,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
     def check_reviewed_attachment_next_turn(self, variant='composer'):
         renewal = variant.startswith('renew-')
         single_update = variant == 'single-update'
-        multiple = variant == 'multiple' or single_update
+        multiple = variant in ('multiple', 'ordinary-interrupt') or single_update
         self.native_context(v2=True)
         transcript = self.rollout_path()
         old_turn, model = self.turn_metadata['turn_id'], self.turn_metadata['model']
@@ -4944,6 +4947,8 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             output='result.txt', unresolved=['Retain the preceding unknown effect'])
         if multiple:
             contract['unresolved'].extend(f'Prior unknown {n}' for n in range(30))
+            if variant == 'ordinary-interrupt':
+                contract['unresolved'].append('Another independent unknown')
         self.assert_bound(initial['epoch'], 0, **contract)
         revision = 1
         if multiple or renewal:
@@ -5018,6 +5023,100 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
 
         if variant == 'renew-unanswered':
             self.append_timed_rows([rollout_item('function_call', call_id='still-pending', name='write', arguments='{}')])
+        if variant == 'ordinary-interrupt':
+            interrupted, resumed = 'ordinary-source', 'interrupted-resume'
+            prompt, first, second = 'Inspect the input.', 'Retain the earlier result.', 'Also retain its source.'
+            native = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
+
+            def message(turn, body, kind, origin):
+                payload = self.environment_context_payload(turn)
+                payload['role'] = 'user' if kind == 'user.text' else 'developer'
+                payload['content'][0]['text'] = body
+                payload['internal_chat_message_metadata_passthrough'].update(
+                    content_item_kinds=[kind], content_item_metadata=[{'provenance': origin}])
+                return dict(rollout_record('response_item', payload), metadata=native)
+
+            def append(rows):
+                nonlocal ordinal
+                self.append_timed_rows([dict(row, ordinal=i) for i, row in enumerate(rows, ordinal)])
+                ordinal += len(rows)
+
+            harness, user = {'type': 'harness', 'hook': False}, {'type': 'user'}
+            def catalog(turn):
+                return message(turn, 'Deferred tools.', 'tools.deferred_namespaces', {'type': 'tool', 'namespace': 'tool_search'})
+            directory = rollout_record('world_state', {'full': False, 'state': {'tools': {}}})
+            start_offset = transcript.stat().st_size
+            append([*root_boundary(old_turn, interrupted), catalog(interrupted), directory, root_context(interrupted),
+                    message(interrupted, prompt, 'user.text', user)])
+            meta = self.turn_metadata
+            meta['turn_id'] = interrupted
+            notice = self.submit_native_prompt(prompt, transcript, meta)['hookSpecificOutput']['additionalContext']
+            complete = rollout_event('item_completed', thread_id=meta['thread_id'], turn_id=interrupted,
+                started_at_ms=1, completed_at_ms=2, item={'type': 'UserMessage', 'id': 'ui-user',
+                'content': [{'type': 'text', 'text': prompt, 'text_elements': []}]})
+            start = task_started(resumed, resumed, 'resume_interrupted_task')
+            start['payload'].update(started_at=4, collaboration_mode_kind='default')
+            call_id = {'call_id': 'before-new-input', 'internal_chat_message_metadata_passthrough': {'turn_id': resumed}}
+            append([complete, message(interrupted, notice, 'hooks.additional_context', {'type': 'harness', 'hook': True}),
+                rollout_event('token_count', info=None, rate_limits=None),
+                message(interrupted, 'Interrupted.', 'generic.turn_aborted', harness),
+                rollout_event('turn_aborted', turn_id=interrupted, root_turn_id=interrupted, reason='interrupted',
+                              started_at=2, completed_at=3, duration_ms=1000),
+                rollout_event('thread_settings_applied', thread_id=meta['thread_id'], thread_settings=settings),
+                start, catalog(resumed), directory, root_context(resumed),
+                rollout_item('function_call', name='read', arguments='{}', **call_id),
+                rollout_item('function_call_output', output='retained', **call_id), message(resumed, first, 'user.text', user)])
+            meta['turn_id'] = resumed
+            self.submit_native_prompt(first, transcript, meta)
+            append([message(resumed, second, 'user.text', user)])
+            self.submit_native_prompt(second, transcript, meta)
+            epoch = self.read_receipt()['epoch']
+            with transcript.open('rb') as source:
+                source.seek(start_offset)
+                original = source.read()
+
+            def replace(rows):
+                with transcript.open('r+b') as stream:
+                    stream.seek(start_offset)
+                    stream.write(rows)
+                    stream.truncate()
+
+            for index, field, value, reason in [
+                (3, 'role', 'user', 'native-input-current-turn-conflict'),
+                (8, 'content', [{'type': 'input_text', 'text': 'Missing receipt.'}], 'native-input-update-unproven'),
+                (9, 'type', 'unrecognized_control', 'native-input-update-unproven'),
+                (11, 'root_turn_id', 'another-root', 'native-input-control-needs-reconciliation'),
+                (13, 'root_turn_id', 'child-root', 'native-input-update-unproven'),
+                (16, 'approval_policy', 'on-request', 'native-input-update-unproven'),
+                (17, 'type', 'unrecognized_work', 'native-input-update-unproven'),
+                (19, 'content', [{'type': 'input_text', 'text': 'Uncaptured input.'}], 'native-captured-input-prefix-mismatch')]:
+                rows = [json.loads(row) for row in original.splitlines()]
+                rows[index]['payload'][field] = value
+                replace(b''.join(json.dumps(row).encode() + b'\n' for row in rows))
+                denial = bind(epoch, before['revision'])['structuredContent']
+                self.assertEqual(denial.get('nativeInputDiagnostic', {}).get('readerReason', denial.get('reason')), reason)
+                self.assertEqual(self.read_checkpoint(), before)
+            rows = [json.loads(row) for row in original.splitlines()]
+            rows[9].update(rollout_item('function_call', call_id='unsettled', name='write',
+                internal_chat_message_metadata_passthrough={'turn_id': interrupted}))
+            replace(b''.join(json.dumps(row).encode() + b'\n' for row in rows))
+            self.assertEqual(bind(epoch, before['revision'])['structuredContent']['reason'], 'interrupted-effect-review-capacity-exceeded')
+            self.assertEqual(self.read_checkpoint(), before)
+            replace(original)
+            outcome = bind(epoch, before['revision'])
+            self.assertFalse(outcome['isError'], outcome['structuredContent'])
+            recovered = outcome['structuredContent']['observation']['interruptedTurn']
+            self.assertEqual((recovered['previousTurnId'], recovered['turnId'], recovered['businessEffects']),
+                             (interrupted, resumed, 'no-tool-execution-observed'))
+            saved = self.read_checkpoint()
+            self.assertEqual((saved['mode'], saved['unresolved'], saved['outputs']), ('paused', before['unresolved'], before['outputs']))
+            self.assertEqual(saved['epoch'], epoch)
+            following, prompt = 'following-root', 'Continue to preserve the pause.'
+            submit_turn(following, prompt, [*root_boundary(resumed, following, completed_at=5),
+                                           catalog(following), directory, root_context(following), user_row(prompt)])
+            next_state = seal(saved['revision'])
+            self.assertEqual((next_state['mode'], next_state['unresolved']), ('paused', saved['unresolved']))
+            return
         edge_offsets = []
         for n in range(2 if multiple or variant == 'renew-origin' else 1):
             edge_offsets.append(transcript.stat().st_size)
