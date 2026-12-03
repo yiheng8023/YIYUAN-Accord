@@ -153,6 +153,89 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             unknown = observe([receipt('failed'), long])
             self.assertEqual((unknown['sizes'], unknown['output']), ([16384], {}))
 
+    def test_live_handler_suppresses_repeated_failure_notices_until_new_failure(self):
+        runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
+        session = '00000000-0000-4000-8000-000000000001'
+        turn = '00000000-0000-4000-8000-000000000002'
+        next_turn = '00000000-0000-4000-8000-000000000003'
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'sessions/2026/11/22'
+            base.mkdir(parents=True)
+            transcript = base / f'rollout-2026-11-22T10-00-00-{session}.jsonl'
+            meta = {'type': 'session_meta', 'payload': {'id': session, 'cwd': folder, 'cli_version': 'test'}}
+            def completion(item, bound_turn=turn):
+                return {'type': 'event_msg', 'payload': {'type': 'item_completed',
+                    'thread_id': session, 'turn_id': bound_turn, 'item': item}}
+            def cmd(command_id, status='failed', bound_turn=turn):
+                return completion({'type': 'CommandExecution', 'id': command_id, 'status': status}, bound_turn)
+            def mcp(status='failed', bound_turn=turn):
+                return completion({'type': 'McpToolCall', 'status': status,
+                    'result': {'content': [{'type': 'text', 'text': 'private failure text'}]}}, bound_turn)
+            def write_rows(rows):
+                transcript.write_bytes(''.join(json.dumps(x) + '\n' for x in [meta, *rows]).encode())
+            write_rows([cmd('exec-7')])
+            script = r"""
+const fs = require('node:fs'), handle = require(process.argv[1]).createHandler('fixture');
+const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+handle({jsonrpc:'2.0', id:1, method:'initialize', params:{
+  protocolVersion:'2025-06-18', clientInfo:{name:'fixture',version:'1'}, capabilities:{}}});
+handle({jsonrpc:'2.0', method:'notifications/initialized'});
+let nextId = 1, results = [];
+const call = (args) => {
+  const res = handle({jsonrpc:'2.0', id:++nextId, method:'tools/call', params:{
+    name:'inspect_tool_failure', arguments:{...payload.base, ...args}, _meta:{threadId: payload.base.session_id}}});
+  results.push(res.result.structuredContent);
+};
+const sync = (rows) => fs.writeFileSync(payload.base.transcript_path,
+  [payload.meta, ...rows].map(x => JSON.stringify(x)).join('\n') + '\n');
+(async () => {
+  call({hook_event_name:'PostToolUse', tool_use_id:'exec-7'});
+  for (let i = 0; i < 3; i++) call({});
+  call({hook_event_name:'PostToolUse', tool_use_id:'exec-7'});
+  sync([payload.cmd7, payload.cmd8]);
+  call({});
+  call({hook_event_name:'PostToolUse', tool_use_id:'exec-8'});
+  call({});
+  sync([payload.cmd7, payload.cmd8, payload.mcp1]);
+  for (let i = 0; i < 4; i++) call({});
+  sync([payload.cmd7, payload.cmd8, payload.mcp1, payload.mcp2]);
+  call({});
+  call({});
+  sync([payload.cmd7, payload.cmd8, payload.mcp1, payload.mcp2, payload.otherTurn]);
+  call({turn_id:payload.nextTurn});
+  call({turn_id:payload.nextTurn});
+  await handle.close();
+  console.log(JSON.stringify(results));
+})().catch(err => { console.error(err); process.exitCode = 1; });
+"""
+            payload = {
+                'meta': meta,
+                'base': {'session_id': session, 'turn_id': turn, 'cwd': folder, 'transcript_path': str(transcript)},
+                'cmd7': cmd('exec-7'), 'cmd8': cmd('exec-8'),
+                'mcp1': mcp(), 'mcp2': mcp(),
+                'otherTurn': cmd('exec-9', bound_turn=next_turn), 'nextTurn': next_turn,
+            }
+            observed = subprocess.run(['node', '-e', script, str(runtime)], input=json.dumps(payload),
+                text=True, capture_output=True, check=True, env={**os.environ, 'CODEX_HOME': folder})
+            results = json.loads(observed.stdout)
+            contexts = [r.get('hookSpecificOutput', {}).get('additionalContext') for r in results]
+            # 16 calls: Post('exec-7') [notice], 3x Pre + Post repeat [None x4],
+            # cmd8 Pre [notice], Post('exec-8') + Pre [None x2],
+            # mcp1 Pre [notice], 3x Pre [None x3],
+            # mcp2 Pre [notice], Pre [None],
+            # nextTurn Pre [notice], Pre [None]
+            self.assertEqual([c is not None for c in contexts], [
+                True, False, False, False, False,
+                True, False, False,
+                True, False, False, False,
+                True, False,
+                True, False,
+            ])
+            self.assertEqual(results[0]['hookSpecificOutput']['hookEventName'], 'PostToolUse')
+            for idx in (5, 8, 12, 14):
+                self.assertEqual(results[idx]['hookSpecificOutput']['hookEventName'], 'PreToolUse')
+                self.assertEqual(results[idx]['hookSpecificOutput']['additionalContext'], contexts[0])
+
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
         from yiyuan_accord.guardrails import hook_repository_entry
         development = json.loads((ROOT / 'product/development.json').read_bytes())
