@@ -580,8 +580,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                          [('actual-human', hashlib.sha256(prompt.encode()).hexdigest())])
         self.assertEqual(evidence['pendingInputs'], [])
         contract = output_contract('Use real receipt', 'Wait')
-        bound = self.manage(action='bind', epoch=preview['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(preview['epoch'], 0, **contract)
         if variant == 'next-human' or variant in self.foreign_edges:
             saved = self.read_checkpoint()
             prior_receipt = self.read_receipt()
@@ -625,8 +624,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
             self.assertNotEqual(current['epoch'], pending['epoch'])
             self.assertEqual(self.read_receipt()['nativeInputs'][:1], prior_receipt['nativeInputs'])
-            rebound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=1, **contract)
-            self.assertFalse(rebound['isError'], rebound)
+            self.assert_bound(current['epoch'], 1, **contract)
             self.assertEqual(self.read_checkpoint()['revision'], 2)
 
         if variant == 'retained-stream':
@@ -658,8 +656,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         contract = output_contract('Deliver the result', 'Finish the report', can_continue=True,
                                    unresolved=['Await delivery evidence', 'Review the source'])
         contract['inputs'] = ['source.txt']
-        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(snapshot['epoch'], 0, **contract)
         before = self.state_snapshot()
         messages = [
             {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
@@ -736,8 +733,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         contract['inputs'] = [source.name, 'facts.md']
         contract['outputs'] = [{'path': 'report.json', 'json': {'/status': 'ready'}},
                                {'path': 'summary.txt'}]
-        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(snapshot['epoch'], 0, **contract)
         before = self.state_snapshot()
 
         def files(graph):
@@ -785,8 +781,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         contract = output_contract('Keep the larger saved task', 'Review unresolved items', can_continue=True,
                                    unresolved=items)
         contract['inputs'] = ['protected.txt']
-        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(snapshot['epoch'], 0, **contract)
         before = self.state_snapshot()
         graph = self.graph()
         self.assertEqual(graph['state'], 'observed')
@@ -817,8 +812,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         result = 'Verify the scoped report ' + '核' * 12000
         next_action = 'Read the checked result ' + '\\' * 12000
         contract = output_contract(result, next_action, can_continue=True)
-        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(snapshot['epoch'], 0, **contract)
         before = self.state_snapshot()
         graph = self.graph(applicationGraphFocus='report.txt')
         self.assertEqual(graph['state'], 'observed')
@@ -838,8 +832,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         contract['outputs'] = [{'path': 'output-' + str(index) + '.txt'} for index in range(50)]
         for name in contract['inputs']:
             (self.work / name).write_text('protected', encoding='utf-8')
-        bound = self.manage(action='bind', epoch=snapshot['epoch'], expectedRevision=0, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(snapshot['epoch'], 0, **contract)
         before = self.state_snapshot()
 
         full = self.graph()
@@ -861,8 +854,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         self.append_unproved_composer('next-human-turn', finish_previous=True)
         self.submit_native_text('Continue editing the report.')
         receipt = self.read_receipt()
-        bound = self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=1, **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_bound(receipt['epoch'], 1, **contract)
         append_assistant_padding(transcript, 5, 512 * 1024)
         snapshot = self.native_input_preview()
         self.assertEqual(snapshot['nativeInputEvidence']['reason'], 'native-input-recovery-range-exceeded')
@@ -924,8 +916,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
                 contract = dict(result='Retain the original work', inputs=[],
                     outputs=[{'path': 'report.txt'}], nextAction='Verify the report',
                     canContinue=False, unresolved=['Keep the unmet condition'])
-                self.assertFalse(self.manage(action='bind', epoch=first['epoch'], expectedRevision=0,
-                    **contract)['isError'])
+                self.assert_bound(first['epoch'], 0, **contract)
                 revision = 1
                 if kind == 'paused':
                     self.assertFalse(self.manage(action='pause', epoch=first['epoch'], expectedRevision=1,
@@ -967,7 +958,7 @@ class ConfigurationControlMetadataTests(NativeStateMcpFixture, unittest.TestCase
         first = self.native_input_preview()
         contract = dict(result='Deliver the original report', inputs=[], outputs=[{'path': 'report.txt'}],
                         nextAction='Verify the report', canContinue=False)
-        self.assertFalse(self.manage(action='bind', epoch=first['epoch'], expectedRevision=0, **contract)['isError'])
+        self.assert_bound(first['epoch'], 0, **contract)
         (self.work / 'report.txt').write_text('verified original result', encoding='utf-8')
         control = self.sequenced_control()
         self.append_timed_rows([control])
@@ -1543,7 +1534,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         receipt = self.read_receipt()
         self.assertEqual(receipt['nativeInputBasis']['source']['turnId'], old_turn)
         self.assertEqual(receipt['turnId'], 'next-human-turn')
-        self.assertFalse(self.manage(action='bind', epoch=receipt['epoch'], expectedRevision=2, **contract)['isError'])
+        self.assert_bound(receipt['epoch'], 2, **contract)
         state = self.read_checkpoint()
         self.assertEqual((state['epoch'], state['revision']), (receipt['epoch'], 3))
         append_assistant_padding(transcript, 5, 512 * 1024)
