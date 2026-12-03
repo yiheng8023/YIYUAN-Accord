@@ -62,6 +62,10 @@ r228 核对了宿主的午夜日期记录，以及客户端更新打断普通回
 
 **主27实际续绑与试合。** r228 的八项 Hook 均已受信。主27实载该版 MCP，第 188 条输入将修订 165 续至 166，保留原有 31 项并登记一次待核的中断效果。实际对账 Antigravity 讨论时，第 190 条输入续至 167。随后从本机原件核回同一目标、两个输入、发行输出条件及全部 32 项的原顺序。两次均由主27持有写权。本机试合提交 `36c8dd4e` 含主线 `70afc84d` 与截至 #12 的宿主集成结果，产品和开发静态检查通过。#13、#14 另行复核，试合尚无整版候选资格。[首次正式续绑](C:/t/accord-r228-maintenance/formal-checkpoint-166.json) · [本机试合](C:/t/r227-merge-prep/.git/r228-combined-trial.json) · [多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
 
+PR #16 的托管试合 `fc2304c4` 在 macOS、Ubuntu 各完成七个原生阶段。两台主机的观察器均与主线修复相同。中断阶段的进程组分别在宽限截止前 7.295 秒、7.379 秒确认退出，健康包重试退出码均为 0。卸载后未完状态仍在，五个临时根均已回收。含 A05、#12、#15 和 #16 的本机试合 `36fd7329` 通过产品与开发检查。各阶段的固定响应和进程组观测范围见原件。[托管作业](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47028164614) · [双端成品回读](C:/t/accord-main195-ptclblwb/hosted-lifecycle-readback.json) · [试合结果](C:/t/accord-main195-ptclblwb/combined-trial.json)
+
+同一原生文件已超过 200 MiB。修订 167 已逐字节核过的区间为 99,479,235 字节，后续输入需要安全移动读取起点。原型只读核到第 195 条，正式检查点仍在第 190 条。这个切片按 r227 同职责改动的 12,004 字节和 r228 独审修复的 1,767 字节单独估算，计入 5% 预留后按 4 KiB 取整，毛额度最多增加 16 KiB。相对 `9b1b5644`，代码与测试可净增 15,606 字节。96 MiB 单次读取、时限、原文和权限核验、暂停和未决保全均沿用原要求。图片审阅、中断、换文件与迟到的写请求须在正常入口复核。超过额度须重新裁定。[历史读取器](C:/t/accord-r227-maintenance/recovery-reader.json) · [历史复核](C:/t/accord-r228-maintenance/reviewed-product-preflight.json) · [基线实占](C:/t/accord-main195-ptclblwb/main-final-verify.json)
+
 <a id="antigravity-collaboration"></a>
 
 <a id="pr4-follow-through"></a>
