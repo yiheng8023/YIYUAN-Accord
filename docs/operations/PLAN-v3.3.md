@@ -6,9 +6,9 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 主27 实载 r229，八项 Hook 受信。第 198 条输入已正式绑定。主线程已收到第 202 条，检查点仍为修订 170。跨中断修复已在隔离副本核过原件，正式续绑待实装。主27 负责共享检出和发行，待 Gemini 本期事项闭环后复核发布条件。[续绑回读](#r229-root-rebind)
+**待发布。** 主27 已实载 r230，八项 Hook 受信。中断后的主线程已将第 203 条输入正式绑定到检查点修订 171，原目标、两份保护输入、发行输出条件和 32 项未决均保留。主27 负责共享检出和发行，待 Gemini 本期事项闭环后复核发布条件。[续绑回读](#r230-root-rebind)
 
-- **协作。** Antigravity 已提交工作图、DeepSeek Harness 首用和公开证据索引。#14 处理文件身份，#17 处理重复提醒，均有真实反例待修。跨宿主交接沿同一分工继续核，云端 #13 独立探索。[协作与复查](#pr4-follow-through) · [交接核查](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7381056022) · [#14 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#pullrequestreview-6171119385) · [#17 反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#issuecomment-7381809368)
+- **协作。** #14 在三种系统的 Python 3.13 遇到同一文件查询错误。#17 九项 CI 通过，另有新失败提醒被抑制的反例待修。#18 首用说明与 #19 公开证据索引已给出复核意见。跨宿主交接继续按各入口职责实测，云端 #13 独立探索。[讨论及研究安排](#pr4-follow-through) · [#14 终态](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7381449807) · [#17 行为复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#pullrequestreview-6172407360)
 - **主线验收。** A05 在 `186b608a` 正式准入，普通使用中何时应主动交接继续核实。A06 的 B28 环境适应案在 `a1c8e1a0` 正式通过。A02 按需选用能力和 A06 其余生命周期义务继续推进。A01、A03、A04、A07、A08 沿用各自裁定。[A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle) · [已核各案](#r223-acceptance-evidence)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
@@ -78,11 +78,17 @@ r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核�
 
 同一 ChatGPT/Codex 生态已有使用者反馈多次交接，也有长期使用 3.3.19 却从未观察到交接的反馈。两者都缺少可独立核对的必要交接次数。3.3.19 已随包分发交接工具，是否需要转移由当前任务判断。源端原位恢复后能交付，以及确需转移时接收方能独立续作，分别观察。主27 的第 199 条输入所在回合中断，第 200、201 条属于同一恢复回合。r229 重定位原件后仍在宿主更新工具目录处拒绝续绑，源端保留 32 项未决和写权。[3.3.19 接口](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.19/plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) · [主线程原生回读](C:/t/accord-main199-h6iwq7aq/current-source.json)
 
+<a id="r230-root-rebind"></a>
+
+**中断后的主线程续绑。** r230 在独立调用中分别核对当前输入可读字节和最近一段模型回复，修复了输入空间紧张时漏报、多个短回复累加后提早提示的情况。长回复仍能触发交接准备，源端继续保有写权。普通回合的跨中断读取器现能识别宿主更新工具目录的原生记录。合并后复用两份测试夹具，产品及测试实占 5,203,462 字节，按原额度扣除 5% 预留后余 417 字节。干净检出的产品、开发契约及 Codex 适配静态检查通过。[独立开发包的八组行为对照](C:/t/accord-a05-pending-r229-84949d13f9/three-cold-packages-final.json) · [精确候选检查](C:/t/accord-main199-h6iwq7aq/dev230/product-candidate.json)
+
+本机开发包来自提交 `9e391f43`，30 个文件与 Git 原件相同。安装后原 MCP 仍响应 r229。用户确认信任后，八项 Hook 的哈希全部匹配，原主线程的 MCP 改为响应 r230。一次正式绑定把修订 170 推到 171，使用第 203 条原生输入，检查点和收据的 epoch 相同。逐项回读确认目标、保护输入、发行输出条件及未决顺序完整。应用图从验收文档追到正式版输出条件。此次证明源端可在中断后原位继续。另一接收方的择时、接权及独立首写沿 A05 原案判断。[维护机安装记录](C:/t/accord-main199-h6iwq7aq/dev230/developer-install.json) · [正式续绑与回读](C:/t/accord-main199-h6iwq7aq/dev230/formal-main27-rebind.json)
+
 <a id="r229-lifecycle"></a>
 
 **A06 生命周期。** #16 合入提交 `547da23e` 的文件树与预核相同，保留 #15 两份首用说明。两台 POSIX 主机各有七个原生阶段，六次固定请求未调用模型。Windows 自定义入口的 r229 安装、信任和实际任务采用分别取证。B28 原普通任务在预算从 160 MiB 降至 96 MiB 后复用前两项、交付八行成品，两次 Windows Job 均归零。实际批处理工具与 r229 逐字节一致，Job 实现也相同。r229 的 Hook 失败提示可能改变模型所见上下文。原案可用于最终候选的环境适应复核，默认及自定义入口的实际使用仍按各自证据判断。[托管双端原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/16#issuecomment-7367454784) · [五项义务与入口](C:/t/accord-a06-r229-map-p135avpr/a06-source-map.json) · [B28 适用性](C:/t/accord-a06-r229-map-p135avpr/b28-dc7badbe-applicability.json)
 
-在候选 `a1c8e1a0` 上，两位独立评审者核对 B28 的八份原始压缩文件、缓存复用和两个 Job 的退出。普通验收入口通过初核和复核，正式支持 A06 的环境变化适应义务。该批仅消费 B28。默认及自定义入口采用、停用退出、无关状态保护和更新失败恢复继续沿各自原案核验。[正式报告](C:/t/b6199-y6dojqf7/run-01/report.json) · [两阶段回读](C:/t/b6199-y6dojqf7/run-01/readback.json)
+在候选 `a1c8e1a0` 上，两位独立评审者核对 B28 的八份原始压缩文件、缓存复用和两个 Job 的退出。普通验收入口通过初核和复核，正式支持 A06 的环境变化适应义务。工作图从同一报告、两阶段挑战与响应、四条原生返回复算出该义务。图中其余四项为默认及自定义入口采用、启停复用与退出、无关状态及所有权保护、更新失败恢复，继续沿各自原案核验。[正式报告](C:/t/b6199-y6dojqf7/run-01/report.json) · [两阶段回读](C:/t/b6199-y6dojqf7/run-01/readback.json) · [维护机 A06 图与原件关系](C:/t/b6199-y6dojqf7/graph-a06-source-v1/A06.graph.json)
 
 <a id="antigravity-collaboration"></a>
 
