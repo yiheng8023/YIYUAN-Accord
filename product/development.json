@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20-dev.78+guidance.31cb607",
-        "packageSha256": "6c7464cd8ee29d9237f3b8b43472ce4ba4da537ae280a6cdbc896f754b11c3fa",
+        "packageSha256": "3c66e10230eac7966ef0f007c4b5ddfd0f6c0dfb505e63485265debc263be342",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5595000,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The combined host candidate measures 5,315,065 bytes across 255 tracked files after addressing PR #17 R2 findings (settled-prior-only persisted advice boundary, multi-failure batch delivery, progress-scoped lost-delivery recovery, and unused wrapper removal) with regression tests. The 5,595,000 ceiling preserves five percent headroom."
+      "rationale": "The combined host candidate measures 5,313,781 bytes across 255 tracked files after addressing PR #17 R3 findings (persisted-notice settlement keeps unreleased same-batch failures while stopping 16 KiB expansion on clean decisive advice) and compacting test fixtures. The 5,595,000 ceiling preserves five percent headroom."
     }
   },
   "source": {
