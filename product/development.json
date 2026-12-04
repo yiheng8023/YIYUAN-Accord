@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5618000,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The combined host candidate keeps PR #14 path-identity/4KB-cap fixes and PR #17 R4 failure-notice settlement within the existing 5,618,000 byte and 255 file ceilings."
+      "rationale": "The 5-PR combined host candidate (#14 + #17 + #18 + #19 + #20) measures 5,335,251 bytes across 255 tracked files with 1,849 bytes remaining under the 5,337,100 headroom threshold (keeping the 5,618,000 byte and 255 file ceilings)."
     }
   },
   "source": {
