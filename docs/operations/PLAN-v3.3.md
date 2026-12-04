@@ -6,10 +6,10 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 主27 持有共享检出和发行写权。第 204 条输入已正式绑定至修订 172。第 205 条在 r231 遇到续绑冲突，r232 已从同一原件核回完整输入，实际绑定待本机采用新版。原保护条件、32 项未决及 Gemini 本期事项闭环的发行条件继续适用。[本轮结果](#r232-ordinary-handoff)
+**待发布。** 主27 持有共享检出和发行写权。r232 的八项 Hook 已受信，原主线程实际加载新版 MCP，将第 205 至 207 条输入续绑至修订 173。回读核实两份保护输入、32 项未决和正式版输出条件。[本轮结果](#r232-ordinary-handoff)
 
-- **协作。** #14 在三个系统的 Python 3.13 遇到同一文件查询错误。#17 九项 CI 通过，新失败的提醒仍可能被抑制。#18 首用说明和 #19 公开证据索引待修订，两者均有八项 CI 通过，macOS Python 3.15 均因未获托管运行器而取消。跨宿主交接按入口职责实测，云端 #13 单独探索。[协作安排](#pr4-follow-through) · [#14 故障](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7381449807) · [#17 行为复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#pullrequestreview-6172407360) · [#18 检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47128093610) · [#19 检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47129558185/attempts/2)
-- **主线验收。** A02 两项入口事实获交叉认可，新 IDE 的业务采用仍未知。A06 在 `e55b45ae` 新接收两个 Windows SDK 案，B28 环境适应沿用原裁定。A05 的受限窗口已通过，普通用户自然触发的稳定性待核。其余五项沿用各自裁定。[入口与生命周期](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
+- **协作。** Antigravity 已更新，用户先适配汉化，随后恢复协作。#14 的 Python 3.13 文件查询、#17 对新失败的提醒、#18 首用说明和 #19 公开证据索引仍待修订。新版按实际变化补验。本期协作事项闭环后再发行，云端 #13 单独探索。[协作安排](#pr4-follow-through) · [#14 故障](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7381449807) · [#17 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#pullrequestreview-6172407360)
+- **主线验收。** A02 的 CLI 职责范围、原业务采用和 IDE 控件边界获独立支持，新 IDE 业务采用待证。A06 在 `e55b45ae` 正式接收两个 Windows SDK 案及作用域内启停、复用、退出义务。B28 保留原候选的环境适应裁定。A05 的受限窗口已通过，普通用户自然触发的稳定性待核。[本轮结果](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
 - **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md) · [研究与反馈](#pr4-follow-through)
@@ -27,6 +27,12 @@ r232 在根回合的压缩 Hook 中回读最近一次完成事件的耗时。相
 主27 上一回合在已绑定输入之后压缩，下一回合又有原生 Skill 目录刷新。r231 将这一组合判为回合冲突。r232 核对原回合重建序列、权限、目录来源和相邻状态后，同一份第 205 条输入的原生读取已通过，待核输入为零。实读时检查点仍为 172。[主线程前后回读](C:/t/accord-m205-86ax6503/rebind-readback.json)
 
 **A02 与 A06。** A02 的产品、规格、实现、标准均支持按原边界采用 IDE 控件和 CLI 的两项实际任务。新版 IDE 记录能确定后端选择与收到初始化回复，缺少业务任务及其权限和工具调用。独审分歧保留在该项，六入口整案未增计。A06 的 Windows/base SDK 两案在 `e55b45ae` 用注册的 0.172.0 和当前观察器执行。四个固定请求中第三个在中断时关闭传输，25 个 Job 均在时限内自然归零，五个测试根已归还。两案已通过主线程初核和复核。独立 CLI 0.173.0 的默认沙箱在读取业务前退出，沿用原边界。[A02 实现审查](C:/t/a2v231-c22i8ln1/implementation-standards-adjudication.json) · [A02 产品审查](C:/t/s231-sdk-prod-spec-buu4qy96/a02-product-specification.json) · [A06 正式报告](C:/t/s231-lvbolber/run-01/report.json)
+
+CLI 发现范围已对照 0.173.0 固定版本的上游源码、32 份本机帮助、U1/U2 的实际参数及本轮插件维护。独审支持这一职责范围；两项业务的原效果仍归 0.163.0。A06 两位独审从同一 SDK 原案核回独立 Skill 的启用、按进程禁用、新进程恢复、清除和退出。正式观察者用第 206 条输入完成初核与复核，支持 `a06-enable-reuse-disable-exit`。维护图也从同一报告和四条原生返回核回这一义务。前一次观察调用早于取证窗口，未入账，随后复用原业务证据完成核验。默认及自定义入口的完整采用、更新失败恢复、无关状态及所有权保护继续按各自原案验收。[A02 独审](C:/t/accord-a02-cli-review206-0w63pyxk/independent-discovery-review.json) · [A06 原始结果](C:/t/s231-lvbolber/episode/inspection.json) · [A06 单项正式报告](C:/t/s231-lvbolber/run-03/report.json) · [A06 维护图](C:/t/s231g-37zrtfpw/A06.graph.json)
+
+r232 的 30 个已装文件与 `ed0c71de` 逐字节一致。安装前后主线程修订、输入记录、无关设置和 r231 回退来源均核对一致。用户允许后，宿主回报八项 Hook 的来源和信任摘要全部匹配。原主线程由 r232 MCP 将修订 172 续至 173，独立回读显示输入全部核对、待核为零、原 32 项未决完整。应用图能从验收文件追到同一检查点。[安装回读](C:/t/accord-m205-86ax6503/developer-install.json) · [主线程与应用图回读](C:/t/accord-m205-86ax6503/r232-native-readback.json)
+
+主线与已审宿主集成 `547da23e` 的试合 `d59981b5` 通过产品和开发契约检查，临时检出已归还。开放 PR 按各自的新提交复核。[试合核对](C:/t/accord-m205-86ax6503/host-trial.json) · [九项托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47254641771)
 
 <a id="r223-work-evidence"></a>
 
