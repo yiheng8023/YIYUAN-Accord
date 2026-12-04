@@ -2294,32 +2294,37 @@ const TOOL_RECOVERY_NOTICE = 'Accord tool recovery: a recent tool failed. Check 
 
 // null requests one bounded lookback when only this turn's model progress is visible.
 function recentToolFailureState(rows, binding) {
-  let failed = false, failureKey = null, progress = false;
+  let failed = false, progress = false, latestProgressOffset = null;
+  const failures = [];
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
-    if (!p) return {failed: false, failureKey: null};
+    if (!p) return {failed: false, failures: []};
     if (p.role === 'user' || line.type === 'compacted' || line.type === 'session_meta' ||
         line.type === 'turn_context' || line.type === 'event_msg' &&
         ['context_compacted', 'model_rerouted', 'task_started', 'task_complete', 'turn_aborted', 'task_interrupted', 'task_cancelled'].includes(p.type)) {
-      return {failed, failureKey};
+      return {failed, failures};
     }
     if (line.type === 'event_msg' && p.type === 'item_completed') {
       const item = p.item;
-      if (p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId) return {failed, failureKey};
+      if (p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId) return {failed, failures};
       if (item?.type === 'Reasoning' || item?.type === 'AgentMessage' && item.phase === 'commentary') {
         progress = true;
+        if (latestProgressOffset === null) latestProgressOffset = rows[i].offset;
         continue;
       }
-      if (!['McpToolCall', 'CommandExecution'].includes(item?.type)) return {failed, failureKey};
+      if (!['McpToolCall', 'CommandExecution'].includes(item?.type)) return {failed, failures};
       if (binding.commandId) {
         if (item.id === binding.commandId) {
           const matched = item.type === 'CommandExecution' && item.status === 'failed';
-          return {failed: matched, failureKey: matched ? `CommandExecution:${item.id}` : null};
+          return {failed: matched, failures: matched ? [{key: `CommandExecution:${item.id}`, progressOffset: latestProgressOffset}] : []};
         }
         continue;
       }
-      if (item.status !== 'failed') return {failed, failureKey};
-      if (!failed) failureKey = item.id ? `${item.type}:${item.id}` : `offset:${rows[i].offset}`;
+      if (item.status !== 'failed') return {failed, failures};
+      failures.push({
+        key: item.id ? `${item.type}:${item.id}` : `offset:${rows[i].offset}`,
+        progressOffset: latestProgressOffset,
+      });
       failed = true;
     }
     if (line.type === 'response_item' && p.role === 'developer' &&
@@ -2327,15 +2332,10 @@ function recentToolFailureState(rows, binding) {
         Array.isArray(p.internal_chat_message_metadata_passthrough.content_item_kinds) &&
         p.internal_chat_message_metadata_passthrough.content_item_kinds.includes('hooks.additional_context') &&
         Array.isArray(p.content) && p.content.some(part => part?.text === TOOL_RECOVERY_NOTICE)) {
-      return {failed: false, failureKey: null};
+      return {failed, failures};
     }
   }
-  return failed ? {failed: true, failureKey} : (progress ? null : {failed: false, failureKey: null});
-}
-
-function recentToolFailure(rows, binding) {
-  const state = recentToolFailureState(rows, binding);
-  return state === null ? null : state.failed;
+  return failed ? {failed: true, failures} : (progress ? null : {failed: false, failures: []});
 }
 
 function toolRecoveryNotice(event, commandId, notifiedFailures = null) {
@@ -2345,11 +2345,15 @@ function toolRecoveryNotice(event, commandId, notifiedFailures = null) {
     turnId: event.turn_id, cwd: event.cwd, commandId};
   const result = readNativeTranscript(binding, {toolFailure: true});
   if (result.recentToolFailure !== true) return null;
-  if (notifiedFailures && result.failureKey) {
-    const dedupKey = `${event.session_id}\0${event.turn_id}\0${result.failureKey}`;
-    if (notifiedFailures.has(dedupKey)) return null;
+  if (notifiedFailures && Array.isArray(result.failures) && result.failures.length) {
+    let selected = null;
+    for (const item of result.failures) {
+      const dedupKey = JSON.stringify([event.session_id, event.turn_id, item.progressOffset ?? null, item.key]);
+      if (!notifiedFailures.has(dedupKey)) { selected = dedupKey; break; }
+    }
+    if (!selected) return null;
     if (notifiedFailures.size >= 64) notifiedFailures.delete(notifiedFailures.keys().next().value);
-    notifiedFailures.add(dedupKey);
+    notifiedFailures.add(selected);
   }
   return TOOL_RECOVERY_NOTICE;
 }
@@ -2415,7 +2419,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tailOffset;
   let retainedOrigin = false;
   let lookbehind = 0;
-  let receiptMarker = null, recentInput = null, longRecovery = false, toolFailureKey = null;
+  let receiptMarker = null, recentInput = null, longRecovery = false, toolFailures = null;
   const rolloutRef = `codex-rollout:${relative.split(path.sep).join('/')}`;
   try {
     fd = fs.openSync(transcriptPath, 'r');
@@ -2452,7 +2456,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         if (tailOffset === 0) head = tail;
       }
       if (!failure?.failed) return {recentToolFailure: false};
-      toolFailureKey = failure.failureKey;
+      toolFailures = failure.failures;
     }
     head ??= readSlice(fd, 0, Math.min(size, HEAD_BYTES));
     const sourceCursor = retained ?? capacitySourceCursor;
@@ -2565,7 +2569,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     return empty('session-meta-mismatch');
   }
   if (!samePath(meta.cwd, binding.cwd)) return empty('session-cwd-mismatch');
-  if (options.toolFailure) return finish({recentToolFailure: true, failureKey: toolFailureKey});
+  if (options.toolFailure) return finish({recentToolFailure: true, failures: toolFailures});
   // v2 root rollouts can have a UUID suffix; children can be unsuffixed.
   // The shared session/tree ID must equal the bound thread, independently of
   // the filename suffix. Keep the native caller's thread/tree isolation and
