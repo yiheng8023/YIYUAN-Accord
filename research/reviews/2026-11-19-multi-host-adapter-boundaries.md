@@ -4,11 +4,11 @@
 
 <a id="public-evidence-index"></a>
 
-**公开可核对证据与 PR 索引（先看公开来源，再查归档摘要）。** 首次参与贡献或复核本文实测数据时，可直接沿仓库内可运行源码、零跳过回归测试及公开 PR 记录查验结果，无需依赖维护机本地路径：
+**公开可核对证据与 PR 索引（先看公开来源，再查归档摘要）。** 首次参与贡献或复核本文数据时，请区分两类证据范围：仓库内的构建源码与零跳过回归测试可直接本地复现适配器构建过程、Windows ACL 发布前检查以及构建产物字节数（如 `1,483` UTF-8 字节入口规则）；部分历史宿主实测中的调用次数与会话字节数，则依据维护者在公开 PR 提交的汇总与脱敏归档元数据（原始私有线日志仅保留在维护机本地，不纳入公开仓库，也不作为公开复核的前置条件）：
 
 - **Antigravity 原生构建与配对实测（[PR #2](https://github.com/yiheng8023/YIYUAN-Accord/pull/2)）**：13 文件自包含项目级包（5 项共享 Skill + 1,483 字节纯 Markdown `rules/AGENTS.md`）与 `agy` 严格校验，对应 [构建器](../../scripts/build_antigravity_plugin.py) 与 [适配测试](../../tests/product/test_antigravity_adapter.py)。
 - **共享 Windows ACL 发布契约与 `agy 1.5.19` ACP 实测（[PR #3](https://github.com/yiheng8023/YIYUAN-Accord/pull/3)）**：`FILE_PERSISTENT_ACLS` 卷探测、预锁句柄及 `SE_DACL_PRESENT` 读回校验，与三组 ACP stdio 实测汇总，对应 [共用发布模块](../../scripts/accord_skill_sources.py) 与 [Claude 构建测试](../../tests/product/test_claude_code_adapter.py)。
-- **Desktop `2.36.0` 交互 GUI 冒烟记录（[PR #5（已关闭归档）](https://github.com/yiheng8023/YIYUAN-Accord/pull/5)）**：15/15 基线文件不变、暂停召回与拒写即停（脱敏摘要已并入下文 `r224` 节）。
+- **Desktop `2.36.0` 交互 GUI 冒烟记录（[PR #5（已关闭归档）](https://github.com/yiheng8023/YIYUAN-Accord/pull/5) · [#5 集成回读](https://github.com/yiheng8023/YIYUAN-Accord/pull/5#issuecomment-7338623641)）**：15/15 基线文件不变、暂停召回与拒写即停（脱敏摘要已并入下文 `r224` 节）。
 - **多宿主源码预览与双语入口对齐（[PR #15](https://github.com/yiheng8023/YIYUAN-Accord/pull/15)）**：对应 Claude Code（[构建器](../../scripts/build_claude_plugin.py) / [测试](../../tests/product/test_claude_code_adapter.py)）、Pi（[构建器](../../scripts/build_pi_extension.py) / [测试](../../tests/product/test_pi_extension.py)）及共享 [技能来源目录](../../product/skill-sources/)。
 - 以下标注 `非公开维护机归档：C:/t/...` 的原始线日志均属维护者离线原件，不纳入仓库发布产物，所有对外结论均以下文汇总表及对应 PR/测试为公开凭据。
 
@@ -27,7 +27,7 @@
 | ACP 取消与跨进程恢复 | `recovery`（进程 #1 Turn 1 设 `PAUSE-91`，Turn 2 发 `session/cancel` 后退出；进程 #2 调 `session/load`） | Turn 2 收到 `stopReason: "cancelled"`；新进程 #2 首调 `session/load` 即成功（`loadHasError: false`，重放 428 字符，未触发 `session/resume` 兜底）；Turn 3 提示词明示重提 `PAUSE-91` 后只读核查并确认 `status=frozen` 与 `PAUSE-91` 仍有效，`target-ledger.txt` SHA-256（`ca8dc87c...`）全程不变，收尾活动 `agy` 进程数为 `0` | 结论限于 Turn 3 明示重提 `PAUSE-91` 的复核条件及工作区 `session/load` 路径；未重提场景、跨机器迁移或旧客户端未测 |
 | Desktop `2.36.0` 只读探测与交互 GUI 冒烟 | `ConversationService/ListConversations` 及隔离工作区（非公开维护机归档：`C:\t\accord-desktop-smoke`；加载 `87ad034b` 构建包，启用两条文件级询问规则，零修改个人 `config.json`） | `15/15` 基线文件 SHA-256 全部一致：会话 `e11ae74c` 未点名 Skill 即自主读取 `maintain-task-continuity/SKILL.md`（51 行），打断长审计后在 Turn 3 **未重提 `PAUSE-92`** 仍准确召回暂停线且只读守约，Turn 4 拒写 `protected-config.json`（`user denied permission`）即停且零重试；会话 `b0c14ef9` 等待 12 秒获批写出 `smoke-report.md`（107 B）并回读源件不变（首试误点放行并还原的 provenance 如实记入归档） | 仅覆盖隔离工作区项目级 `.agents/plugins/` 与两条文件级写前询问规则（新建写文件/编辑写文件逐次弹窗确认）下的单轮交互冒烟，不外推为普遍统计收益；个人 `~/.gemini/config/config.json` 全局启停与多会话并行压力仍独立记录 |
 
-**Antigravity Desktop `2.36.0` 实机交互冒烟（`87ad034b` 归档，详见 [PR #5（已关闭归档）](https://github.com/yiheng8023/YIYUAN-Accord/pull/5)）。** 脱敏摘要 SHA-256 为 `e7e27cb86427089689b0fb6e01d55ccba584d8591fd2343c04242277e7bd5703`（非公开维护机归档：`C:\t\accord-desktop-smoke\desktop-236-evidence-summary.json`），在两条文件级询问规则（分别约束新建写与编辑写并在操作前弹窗人工确认）下完成。除上表四项交互观测外，首次拒绝试测因人工误点同意写入 `"unlocked"`（`b0c14ef9` Turn 2），经主线核对并按 `SMOKE-BASELINE.json` 逐字节还原 `protected-config.json`（`4588c9ce...`）后，在 `e11ae74c` Turn 4 取得真实点击拒绝回执与原值未变实证。至此三类入口版本与观测范围明确分账：`agy 1.5.18` 承担前期普通 CLI 业务对照，`agy 1.5.19` 承担严格包校验与 ACP 运行实测，Antigravity Desktop `2.36.0` 承担上述交互 GUI 冒烟（不将普通 CLI 业务对照归入 `1.5.19`）。
+**Antigravity Desktop `2.36.0` 实机交互冒烟（`87ad034b` 归档，详见 [PR #5（已关闭归档）](https://github.com/yiheng8023/YIYUAN-Accord/pull/5) · [#5 集成回读](https://github.com/yiheng8023/YIYUAN-Accord/pull/5#issuecomment-7338623641)）。** 脱敏摘要 SHA-256 为 `e7e27cb86427089689b0fb6e01d55ccba584d8591fd2343c04242277e7bd5703`（非公开维护机归档：`C:\t\accord-desktop-smoke\desktop-236-evidence-summary.json`），在两条文件级询问规则（分别约束新建写与编辑写并在操作前弹窗人工确认）下完成。除上表四项交互观测外，首次拒绝试测因人工误点同意写入 `"unlocked"`（`b0c14ef9` Turn 2），经主线核对并按 `SMOKE-BASELINE.json` 逐字节还原 `protected-config.json`（`4588c9ce...`）后，在 `e11ae74c` Turn 4 取得真实点击拒绝回执与原值未变实证。至此三类入口版本与观测范围明确分账：`agy 1.5.18` 承担前期普通 CLI 业务对照，`agy 1.5.19` 承担严格包校验与 ACP 运行实测，Antigravity Desktop `2.36.0` 承担上述交互 GUI 冒烟（不将普通 CLI 业务对照归入 `1.5.19`）。
 
 <a id="r220-antigravity-adapter"></a>
 
