@@ -4,12 +4,10 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import unittest
 from unittest.mock import patch
 
 from tests.product import test_admission as fixtures
-from tests.product.git_fixture import owned_git_environment
 from yiyuan_accord import admission
 
 
@@ -60,8 +58,7 @@ class ContemporaryContributionTests(unittest.TestCase):
         return self.fixture.history()
 
     def git(self, *args):
-        return subprocess.check_output(['git', '-C', str(self.fixture.root), *args],
-                                      env=owned_git_environment(), timeout=30)
+        return fixtures.git_bytes(self.fixture.root, *args)
 
     def source_changes(self, old_revision, current_revision):
         raw = self.git('diff', '--raw', '--no-abbrev', '-z', '--no-renames',
@@ -786,9 +783,13 @@ class ContemporaryContributionTests(unittest.TestCase):
                     report = self.fixture.assess(current, self.mutate(observe, incomplete, parent=True))
                     self.assertEqual(report['acceptedCases'], [])
 
-    @fixtures.with_fixture_history
-    def test_parent_can_reassess_original_composition_after_work_local_deferral(self):
-        case_id = 'v33-system-integration-live-development-01'
+    def test_parent_can_reassess_original_selection_after_work_local_deferral(self):
+        for case_id, requirement in [('v33-system-integration-live-development-01', 'A08'),
+                                     ('v33-whole-host-lifecycle-current-development-02', 'A06')]:
+            with self.subTest(case=case_id), self.fixture.history():
+                self.check_work_local_deferral(case_id, requirement)
+
+    def check_work_local_deferral(self, case_id, requirement):
         old = json.loads(self.git('show', '63959eea:product/development.json'))
         new = json.loads(self.git('show', '79807cbc:product/development.json'))
         saved = self.fixture.contract
@@ -811,7 +812,7 @@ class ContemporaryContributionTests(unittest.TestCase):
         result = self.fixture.assess(contract, self.mutate(observe, defer, parent=True))
         self.assertEqual(result['acceptedCases'], [case_id], result['caseRejections'])
         self.assertEqual(result['currentParentApplicability'][case_id]['original']['recordSha256'], digest(record))
-        self.assertFalse(result['acceptanceRequirements']['A08']['complete'])
+        self.assertFalse(result['acceptanceRequirements'][requirement]['complete'])
         for invalid in ({'value': 'remote'}, {'historical': True}):
             bad = self.mutate(observe, lambda material: defer(material, **invalid), parent=True)
             with self.subTest(invalid=invalid):
