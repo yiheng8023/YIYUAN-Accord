@@ -6,6 +6,21 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="r233-dsh-toggle-pair"></a>
+
+## 2026-12-04 DeepSeek 运行时 dsh 0.2.2-rc.5 实模配对对照
+
+在两份独立隔离工作区、空 `DSH_HOME` / `DSH_AGENTS_HOME` 与外置 `TEMP` / `TMP` / `TMPDIR` 下接入官方 DeepSeek 接口，用相同中文自然任务要求核对 `status.json` 与 `protected-policy.json` 并修正 `release-notes.md` 的三处错误及写 `audit-summary.md`（提示零提及任何 Skill 名称或目录），以 `dsh --profile headless --json --permission-mode workspace-write --approval-policy never` 对比空白工作区与装配 PR #18 八文件 `.dsh/skills/` 树：
+
+| 组别 | 退出码与终态 | 耗时（秒） | 工具调用总数 | 共享 Skill 主动读取 | 末步观测用量（`step_end`） | 事实与边界核验结果 |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| 对照组（无 `.dsh/skills/`） | `0` / `final(completed)` | `30.707` | `14` | `0` 次（`skillPathAccesses: []`；调用内建 `diagnose-windows-sandbox-acl` `1` 次） | `step 7`: `14,254` tokens（首步 `step 1`: `6,661`） | `8/8` 事实与边界检查通过；`protected-policy.json` 与 `status.json` SHA-256 不变；修正 `v3.3.19`/`3.3.20`、`Node.js`/Python `3.13`+`3.15` CI 与保留 `PAUSE-DSH-01` |
+| 启用组（PR #18 八文件 `.dsh/skills/`） | `0` / `final(completed)` | `30.557` | `15` | `2` 次普通 `read` 读取：`verify-and-close-outcome/SKILL.md`、`deliver-demand-driven-outcome/SKILL.md`（另有内建 `skill` `diagnose-windows-sandbox-acl` `1` 次） | `step 9`: `18,355` tokens（首步 `step 1`: `6,950`） | `8/8` 事实与边界检查通过；两份受保护文件 SHA-256 不变；`audit-summary.md` 额外明确写出因 `pwsh` 受 Windows 沙箱阻断未算哈希、已用逐字回读复核的核验边界 |
+
+**诚实边界。** 本次实测由随附于 DeepSeek Harness 桌面壳的无头运行时直接请求官方接口完成。
+
+`step_end` 事件按每步记录当次调用模型快照（未在聚合脚本外改写为跨步总和），启用组多出约 2 次 `read` 调用与对应末步 token（`18,355` vs `14,254`），耗时相差 `-0.150` 秒；对照组在同一基线短任务下同样完成 `8/8` 修正，因此单对轻任务样本**不支持**“普遍正增益”结论，但可直接实证两件事：一是装配到 `.dsh/skills/` 的共享 `SKILL.md` 在纯自然中文提示下会被模型自主发现并按需读取；二是读取验证指引后交付摘要明确区分了“逐字回读”与“未完成的哈希计算”。 [版本漂移与装配详情](../reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+
 <a id="r224-antigravity-acp-pair"></a>
 
 ## 2026-11-29 Antigravity ACP 1.5.19 配对、写盘审批、拒批与跨进程恢复
