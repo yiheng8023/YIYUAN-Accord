@@ -2,6 +2,18 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r233-multi-host-recheck"></a>
+
+## 2026-12-04 多宿主版本漂移复验（Antigravity 2.38.0 / agy 1.5.24、Pi 1.8.0、dsh 0.2.2-rc.5、Claude 静态包）
+
+为核对截至 `2026-12-04` 本机已安装各宿主的最新版本行为，本节在零修改主线及 Codex 开发包的前提下完成多宿主隔离复验（未改写任何历史版本实测结论，按宿主版本与观测日期分账）：
+
+- **四宿主只读能力探针（`scripts/probe_host_capabilities.py --hosts codex,agy,pi,dsh --json`）**：在隔离配置目录与 `PI_OFFLINE=1`、零读取凭据条件下，实时检出 Codex CLI `0.174.0`（同时识别窗口阴影路径 `0.173.0-alpha.4.1`）、Antigravity CLI `1.5.24`（配合 Desktop `2.38.0`）、Pi `1.8.0` 与 DeepSeek CLI `0.2.2-rc.5`；四端均评定为 `tier_2_native_acceleration`、`errors: []`、`invariantViolations: []`。
+- **Antigravity Desktop `2.38.0` / `agy 1.5.24`**：通过 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 在隔离目录生成 13 文件候选包 `yiyuan-accord-antigravity`（`rules/AGENTS.md` 仍为 `1,483` UTF-8 字节纯 Markdown），`agy plugin validate --strict --json` 返回退出码 `0`（`rules: 1`、`skills: 5`、`0` error、`0` warning，仅 `no logo` 提示）；[Antigravity 适配测试](../../tests/product/test_antigravity_adapter.py) `13/13` 通过（`0` 跳过）。随后执行无登录 `agy acp --stdio --disable-telemetry` 协议探针，`initialize` 返回 `Antigravity ACP Server` `1.5.24`、`sessionCapabilities.fork: {}` 及 `_meta.antigravity: {"tier": true, "systemPrompt": {"append": true}}`（仍未暴露上下文窗口用量字段）；`session/list` 返回 `0` 项且不包含当前桌面会话 ID；因当前 CLI 配置尚未登录，`session/new`、`session/load`、`session/fork` 及 `agy models` / `agy usage` 均返回 `-32000 Authentication required` 或登录提示。故 `1.5.24` 上带真实模型的 `session/fork` 与冷 `session/new` 交接实测继续记为待登录实盘项，此前 `1.5.19` / `2.36.0` 原案保留历史边界。
+- **Pi `1.8.0` 真实扩展报文实测**：使用 [Pi 构建器](../../scripts/build_pi_extension.py) 由模板生成 `entry.mjs`，在隔离 `--agent-dir` / `--session-dir` 与 `PI_OFFLINE=1` 条件下连接 `127.0.0.1` 本地一次性 OpenAI 兼容模拟服务端，实跑 `pi 1.8.0 --mode json`（对比 `1.6.0` 新增 `--agent-dir`、`--fork`、`pi mcp`、`MCP 2026-07-28` 与 `pi.appendUsage()`）。实测 `Turn 1`、同会话 `--continue` 与 `--fork`（会话文件 `1 -> 2`）三组均返回退出码 `0`，出站 `system` 消息均为 `8,602` UTF-8 字节且四段编译指引各自精确出现 `1` 次（`[1, 1, 1, 1]`，零重复）；`--no-extensions` 对照组为 `1,617` UTF-8 字节（`[0, 0, 0, 0]`），净增量 `6,985` 字节（`6,977` 字节指引正文加 `8` 字节段间换行）。[Pi 扩展测试](../../tests/product/test_pi_extension.py) 同步通过。
+- **DeepSeek CLI `dsh 0.2.2-rc.5` 零模型 8 文件发现实测**：在含 `.git` 标记的隔离工作区与独立 `dshHome` / `agentsHome` 中直接调用本机安装的 `@deepseek-ai/dsh-skill` 与 `@deepseek-ai/dsh-skill-filesystem`，实测空工作区返回 `0` 项（`complete: true`）；按 PR #18 装配顺序写入 `8` 份 `.md` 文件到 `.dsh/skills/` 后，`snapshot` 与逐项 `get` 发现并加载全部 `5` 项共享 Skill（`coordinate-capabilities` `9,848` B 含 `references/native-capabilities.md`、`deliver-demand-driven-outcome` `5,081` B、`maintain-task-continuity` `1,106` B、`manage-plugin-lifecycle` `6,531` B、`verify-and-close-outcome` `10,009` B，全部 `source: project-dsh`、`0` 处未替换模板占位符），并实测 `.dsh/skills/`（rank `100`）遮蔽 `.agents/skills/`（rank `200`）同名项。实模开关对照待提供显式 `DEEPSEEK_API_KEY` 后单列。
+- **Claude Code 离线静态包与多宿主回归**：离线运行 [Claude 构建器](../../scripts/build_claude_plugin.py) 生成 16 文件独立候选包并对 `accord-hook.cjs` 执行 `node --check`（退出码 `0`）；离线执行 [Claude 构建测试](../../tests/product/test_claude_code_adapter.py)、[Pi 扩展测试](../../tests/product/test_pi_extension.py)、[能力探针测试](../../tests/product/test_host_capability_probe.py)、[基准种子测试](../../tests/product/test_accord_bench_seed.py) 与 [生态盒测试](../../tests/product/test_ecosystem_cartridge_audit.py) 合计 **`50` 项 `6.055s` 全过（`0` 跳过）**。本轮未发起任何在线或认证 CLI 调用，桌面端实装继续待对应正式发布与人工授权后核对。
+
 <a id="r224-antigravity-acp-and-acl"></a>
 
 ## 2026-11-29 共用跨宿主安全发布契约与 Antigravity 1.5.19 ACP 运行实测（PR #3）
