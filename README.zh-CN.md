@@ -30,7 +30,7 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.6.1 本地对照送达了四段指引。扩展也曾用于试写发行说明。[当期对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **宿主观察**。0.2.2-rc.5 在固定响应的无头会话中通过原生工具读取共享 Skill，将完整正文送入下一次模型请求。[正文送达对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [中断接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) |
-| **Google Antigravity** | **实验验证**。CLI 1.5.18 发现五项 Accord Skill。普通模型在启用和停用两种条件下均正确判断 CI 尚未完成。严格权限下，显式读取正文被宿主拒绝。[普通任务与权限实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [安装说明审阅](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+| **Google Antigravity** | **源码预览**。CLI 1.5.18 发现五项 Skill，启停两组都在 CI 未完成时暂缓发行。严格权限下，显式读取 Skill 正文被拒。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后即停止。[CLI 对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) · [安装说明审阅](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
 
 ## 开始使用
 
@@ -41,6 +41,8 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 首次安装或更新后，点击桌面对话输入框旁的钩子（Hook）提示，或打开「设置 → 钩子 → YIYUAN Accord」。逐项审阅，对你同意的项点击界面显示的「允许」或「信任」。在 CLI 中输入 `/hooks` 即可审阅。钩子让宿主能在任务开始等时机加载 Accord。
 
 如果界面提示新建任务，就在刚才安装 Accord 的 Codex 入口新建。助手核实实际加载的版本和可用工具后，可以试一句“周五前我把报价发给小林，验收日期还等小林确认。请整理成待办。” 看看结果是否保留了报价的截止时间，并把验收日期列为待确认。这件事用宿主原有工具和 Accord 就能完成。
+
+想看同一项任务在启用和停用时分别交付了什么、花了多少时间和 token，可以看本页的[普通任务的对照结果](#普通任务的对照结果)。
 
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
@@ -104,6 +106,8 @@ flowchart TD
 | 启用 Accord 3.3.17 | 43.8 秒 | 182,445 |
 
 对照记录保留了两份成品和这次运行的条件。[查看两组结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+
+另一次 Windows CLI 双语发版文案审阅中，启用 r195 的会话继承了要求重核早先工作区输入的标记，105.3 秒后超时，未能交稿。随后在进程内停用 Accord 的一组用 43.5 秒交稿。[两组交付与起始条件](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
 
 ## 使用前需要知道
 

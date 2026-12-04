@@ -6181,7 +6181,6 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
 
     def test_execution_default_factory_deadline_stops_initializing_owner(self):
         contract = self.execution_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+5000
         marker = self.work/'deadline-initialize.json'
         cli = self.work/'deadline-initialize.cjs'
         cli.write_text("const fs=require('node:fs');if(process.argv.includes('--version')){console.log('codex-cli fixed-fixture');}"
@@ -6189,6 +6188,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             "rl.on('line',line=>fs.writeFileSync("+json.dumps(str(marker))+",line));}", encoding='utf-8')
         self.env['CODEX_CLI_PATH'] = str(cli)
         _, _, _, call = self.start_execution_wire(direct=True, contain=True)
+        contract['deadlineMs'] = int(time.time()*1000)+5000
         operation_id = self.execution_prepare(call, **contract)
         self.execution_accept(call, operation_id, 'prepare')
         deadline = time.monotonic()+4

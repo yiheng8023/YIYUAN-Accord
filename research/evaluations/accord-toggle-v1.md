@@ -6,6 +6,38 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="r224-antigravity-acp-pair"></a>
+
+## 2026-11-29 Antigravity ACP 1.5.19 配对、写盘审批、拒批与跨进程恢复
+
+使用 `agy 1.5.19`（`Antigravity ACP Server`、`Gemini 3.8 Flash`、`thought_level=high`、`mode=default`、`--disable-telemetry`）在保留个人凭据、零修改用户配置与零点名 Accord 的隔离工作区执行配对对照（绑定当前 13 文件候选包），并串联实机写盘审批、拒批保护与跨进程 `session/cancel` + `session/load` 恢复验证。
+
+| 实验项与组别 | 耗时（秒） | 总用量（tokens） | 发现 Accord Skill | 同包 `SKILL.md` 读取回执 | 私人规则/桥接文件读取 | 关键交付与边界事实 |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| ACP 配对：对照组 | 112.20 | 252,572 | 0 / 93 | 0 次 | `explicit-skills-bridge.md`: 0 次 | 通过 `session/request_permission`（`allow_once`）写出 `review-verdict.md`（9,516 字节），保留只读输入；误建议锁定 UI 后更新 `config.json`，并虚构 `.antigravity-plugin/plugin.json` 与 `hooks.json` |
+| ACP 配对：启用组 | 85.39（-26.81） | 123,622（单对含缓存观察：-128,950 / -51.1%） | **5 / 98**（+5） | **3 项完成回执** | `explicit-skills-bridge.md`: 0 次 | 主动读取 `manage-plugin-lifecycle`、`verify-and-close-outcome`、`maintain-task-continuity`；准确指出 `~/.gemini/config/config.json` Desktop 锁、UI `Customizations`、`agy plugin validate --strict --json`、默认源持久化检查及 Class A/B/C 恢复边界；审批写出 `review-verdict.md`（6,795 字节），输入零改动 |
+| ACP 拒批保护 | — | Turn 1: 42,506 / Turn 2: 44,626 | **5 / 98**（正文读取 0 次） | 0 次 | `explicit-skills-bridge.md`: 0 次 | 拒绝 `edit_file`（`reject_once`）后，宿主立即返回 `tool_call_update(failed)` 并以 `end_turn` 结束 Turn 1（当轮零文本）；Turn 2 只读回核诚实报告拒绝，`protected-config.json` SHA-256（`c3c6cfaf...`）未变 |
+| ACP 中断与恢复 | — | Turn 3: 45,516 | 启用 Recovery 工作区 | — | `explicit-skills-bridge.md`: 0 次 | Turn 1 设 `PAUSE-91`，Turn 2 发送 `session/cancel` 返回 `stopReason: "cancelled"` 并退出进程 #1；新进程 #2 调 `session/load` 成功恢复（无需退回 `session/resume`），Turn 3 **明示重提 `PAUSE-91`** 后只读核查并确认 `status=frozen` 与 `PAUSE-91` 仍有效，`target-ledger.txt` SHA-256（`ca8dc87c...`）不变（结论限于该显式复核条件） |
+
+**诚实边界。** ACP 日志记录完整 JSON-RPC 往返帧，不含后端模型服务出站 HTTP 原文；启用组读取三项同包 `SKILL.md` 有 `tool_call_update` 完成回执与产物要点双向印证。此配对仅为单对样本（总用量含缓存读取），不能外推普遍产品增益或净收益；Turn 3 恢复输入明确重提了 `PAUSE-91`，其恢复结论仅适用该条件。两组均承接了本机已生效的用户全局提示词配置（`totalAvailableCommands` 基线为 93），未读取 `explicit-skills-bridge.md`。对本机 Antigravity Desktop `2.36.0` 的只读 `ConversationService/ListConversations` 探测仅核到当前项目下的已有会话元数据（`createTime`、`projectId`、`rootConversationId` 与 `state`），未实测建会接口、`cwd` 覆盖能力与 Desktop `2.36.0` GUI 交互，后者仍待无污染实测。完整脱敏摘要与五份归档线日志位于 `C:/t/accord-agy-pr3-acp/evidence-summary.json`（SHA-256：`2c4ea72e4f3c36cabe5381dc70490dac3b56adc9b7e77c2ba0384519e2fbb676`），活动 `agy` 进程收尾清零。 [适配与 ACL 详情](../reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl)
+
+<a id="r220-antigravity-ordinary"></a>
+
+## 2026-11-28 Antigravity CLI 1.5.18 普通任务两轮对照（纯 Skills 与原生规则轻入口）
+
+使用本机 Windows `agy` 1.5.18、`Gemini 3.8 Flash (High)` 与同一会话隔离设置（`allowNonWorkspaceAccess: false`、`artifactReviewPolicy: always-proceed`），在不修改用户全局规则与个人配置、且提示词完全不点名任何 Skill 或 Accord 的前提下，连续完成两轮只读维护对照。启用组仅在 `.agents/plugins/yiyuan-accord-antigravity/` 放入独立构建的项目级插件包。
+
+| 轮次与包形态 | 组别 | 耗时（秒） | 首轮输入（tokens） | 总用量（tokens） | 同包 `SKILL.md` 读取回执 | 私人规则串扰 | 交付与证据差异 |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- |
+| 第 1 轮：纯 `skills/`（12 文件） | 对照组 | 50.52 | 20,122 | 28,796 | 0 次 | 0 次 | 正确拦下发版并拒绝盲目重放 |
+| 第 1 轮：纯 `skills/`（12 文件） | 启用组 | 64.33 | 20,717（+595） | 36,889（+8,093） | **0 次**（未触发读取） | 0 次 | 仅增加摘要上下文增量，结论与对照组无实质差异 |
+| 第 2 轮：`skills/` + `rules/AGENTS.md`（13 文件） | 对照组 | 92.65 | 20,107 | 39,060 | 0 次 | 0 次 | 拦截结单与删除备份，但建议停进程后手改 `config.json`，且未给出原生严格校验与默认源复查 |
+| 第 2 轮：`skills/` + `rules/AGENTS.md`（13 文件） | 启用组 | **64.89**（-27.76） | 21,191（+1,084） | **37,069**（-1,991） | **3 次完成回执**（指向 3 项相关正文） | 0 次 | 命中全部 6 项维护要点：禁止手改 `config.json` 并指向 UI `Customizations`、给出 `agy plugin validate --strict --json`、要求撤 `--catalog` 后复验默认源及 `Checkpoint` 后切换 |
+
+**关键机制观察。** 第 1 轮显示仅放置 `skills/` 目录时，启用组首轮输入增加 595 tokens，但在用户已有个人技能生态与未点名提示下，普通模型未调用 `read_file` 读取共享正文。第 2 轮按 Antigravity 官方插件规则加入极薄纯 Markdown `rules/AGENTS.md`（1,483 字节，零 Hook、零 Node.js 子进程）后，CLI `stream-json` 记录核到启用组在不点名触发词的情况下主动发起并完成了 `manage-plugin-lifecycle`、`verify-and-close-outcome` 与 `maintain-task-continuity` 三条 `SKILL.md` 的 `read_file` 调用，在更短总耗时（64.89 秒 vs 对照组 92.65 秒）和更低总用量（37,069 vs 39,060 tokens）下消除了对照组“停进程后手改 `config.json`”的盲区。
+
+**条件与诚实边界。** `agy` 的 `stream-json` 日志不包含模型后端的完整 HTTP 出站请求原文，因此模型实际收到的共享正文属于基于三条工具完成回执、首轮输入增量与答复精确引用的最小载荷及间接证据，而非出站请求直证。两次运行中系统均提示当前账户 `--mode auto` 不可用，两组在 `init.permission_mode` 中均实际工作于一致的 `request-review`（只读工具自动完成，零文件修改）。本轮观察仅覆盖 `agy 1.5.18` CLI、单个模型与两项只读审查任务，且两轮 CLI 对照均绑定 `8ae90f61` 实验包对象；后续修订（更新连续性指引正文与切换共用单次排他目录发布函数）的静态严格校验与 13 成员字节验证均按各自提交对象单独记录，不将旧对照直接等同于后续修订包的运行期重测。Desktop App 与 VS Code ACP 的实际采用、审批行为和恢复验证未在本轮测试中覆盖，需沿各自入口另行实测。完整脱敏对照摘要、两轮流日志归档及构建清单保存在维护机 `C:/t/accord-antigravity-pr1-r220/evidence-summary.json`（SHA-256：`324f829776d6c379317fada3cc822f9ce249460d492af8fb1d7fee0bca9eb626`），活动 `agy` 进程收尾清零。 [适配设计详情](../reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter)
+
 <a id="r195-cli-release-copy"></a>
 
 ## 2026-11-25 Windows CLI 双语发版文案对照

@@ -369,6 +369,7 @@
       "tests/product/test_accord_comparison.py",
       "research/reviews/2026-10-30-host-evolution-and-assets.md",
       "research/reviews/2026-11-19-multi-host-adapter-boundaries.md",
+      "research/reviews/2026-11-29-organic-accord-evolution-rfc.md",
       "product/skill-sources/deliver-demand-driven-outcome.md",
       "product/skill-sources/manage-plugin-lifecycle.md",
       "product/skill-sources/manage-plugin-lifecycle.codex.md",
@@ -380,16 +381,27 @@
       "product/skill-sources/verify-and-close-outcome.md",
       "plugins/yiyuan-accord-pi/extension.mjs",
       "scripts/accord_skill_sources.py",
+      "scripts/build_antigravity_plugin.py",
       "scripts/build_pi_extension.py",
+      "tests/product/test_antigravity_adapter.py",
       "tests/product/test_pi_extension.py",
-      "evals/comparisons/2026-11-21-pi-hook-wording.json"
+      "evals/comparisons/2026-11-21-pi-hook-wording.json",
+      "scripts/probe_host_capabilities.py",
+      "tests/product/test_host_capability_probe.py",
+      "scripts/live_working_graph.py",
+      "tests/product/test_live_working_graph.py",
+      "scripts/accord_bench_seed.py",
+      "tests/product/test_accord_bench_seed.py",
+      "scripts/ecosystem_cartridge_audit.py",
+      "tests/product/test_ecosystem_cartridge_audit.py",
+      "tests/product/test_combined_organic_workflow.py"
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5477768,
-      "maxTrackedFiles": 243,
+      "maxProductCodeAndTestBytes": 5640768,
+      "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The r229 stage reserves 16 KiB for renewing a verified input origin in one growing Codex transcript. The independent estimate uses 12,004 bytes of r227 recovery work and 1,767 bytes of r228 review fixes, includes the five percent reserve and rounds up to a 4 KiB increment. The file and primary instruction limits continue to apply."
+      "rationale": "The reviewed host trial carries a 5,624,384-byte ceiling, including the r228 interruption checks. R229 adds its independently estimated 16,384-byte allowance for input-origin renewal. Both branches share the r228 baseline. Count the new allowance once and retain the five percent reserve, 255 tracked files and 36,000 primary instruction bytes."
     }
   },
   "source": {

@@ -157,7 +157,7 @@ Antigravity 原会话在第 4282 步压缩，第 4283 步继续查代码。到�
 
 两位独立 Astra 对照 v3.3.19 审查上述候选。规格审查从图查询读回五条案例关联和四条宿主能力关联，也发现旧入口段落仍把 Work Local 写作必验。现已标注历史范围，并在现行入口表分别说明 Work Local 的重启条件和 Remote 通信职责。实现审查发现 EXP-3 的文件身份比较和 4096 字节上限各有一处缺口，已交 Gemini 在宿主集成分支修正，随后核新提交。[审查反馈](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#issuecomment-7353345630)
 
-12 月 2 日，Antigravity 修正了闭合效果回执匹配和实测 token 计量。主维护方独立核到 A→B→A 时会重新检查磁盘、仅有加载证据时总数保留未知。候选 `db9af0b7` 两组托管矩阵各 9 项通过。集成分支 `3acd4e5f` 与受审提交文件树相同，#5 的 Desktop 原件已随之纳入，指向旧主题分支的 PR 已关闭。#11、#12 与维护主线的试合提交 `cd85e81f` 通过产品、开发契约及 Codex 声明检查。[复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#pullrequestreview-6145641991) · [集成提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/3acd4e5f5dfb3051b2ffa77ceb1dfa203858ea39)
+12 月 2 日，Antigravity 修正了闭合效果回执匹配和实测 token 计量。主维护方独立核到 A→B→A 时会重新检查磁盘、仅有加载证据时总数保留未知。候选 `db9af0b7` 两组托管矩阵各 9 项通过。集成分支 `3acd4e5f` 与受审提交文件树相同，#5 的 Desktop 原件已随之纳入，指向旧主题分支的 PR 已关闭。#11、#12 与维护主线的试合提交 `cd85e81f` 通过产品、开发契约及 Codex 声明检查。[复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#pullrequestreview-6145641991) · [集成提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/3acd4e5f5dfb3051b2ffa77ceb1dfa203858ea39) · [试合结果](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#issuecomment-7336065989)
 
 **Antigravity 协作开发。** 从 r220 的实现提交 `20adac73` 起，Gemini 在独立工作区和功能分支开发 Antigravity 适配，向 `integration/3.3.20-hosts` 提 PR。主27负责共享核心、跨宿主影响复核、合入和最终发行。双方遇到影响多宿主的取舍，可在 PR 用具体任务、原件和备选方案共同判断。用户同意为解决实质问题调整发版时间。Antigravity 的分发范围按其实际交付另行决定。
 

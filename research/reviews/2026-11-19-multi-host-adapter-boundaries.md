@@ -2,6 +2,54 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r224-antigravity-acp-and-acl"></a>
+
+## 2026-11-29 共用跨宿主安全发布契约与 Antigravity 1.5.19 ACP 运行实测（PR #3）
+
+**共用私有暂存与原生 ACL 继承修复。** 针对 `be9f18c8` 留存的 Windows ACL 继承问题与暂存区组装隔离问题，[共用入口与排他发布模块](../../scripts/accord_skill_sources.py) 统一按“可信目标父目录前置条件 → 全平台 `0o700` 私有暂存 → 原子不覆盖发布 → Windows 持久 ACL 卷句柄绑定继承应用与逐对象读回核对”实现，并修补 Python 3.14+ 清理异常可见性与单文件/目录统一发布后失败报告（区分 `destination permissions unknown` 与 `staging cleanup` 且不回滚成品）：`os.mkdir(candidate, 0o700)` 仅在支持 `FILE_PERSISTENT_ACLS` 的卷或执行权限隔离的 POSIX 文件系统上提供跨账号组装隔离，Windows 侧在进入 `_staging_directory` 前先经 `Path(path).absolute()` 与 `no_reparse=False`、`FILE_READ_ATTRIBUTES` 打开真实目标父目录句柄调用 `GetVolumeInformationByHandleW`（使相对路径与跨卷重解析点落到真实卷且不对非 ACL 卷请求 `READ_CONTROL`，从而仅针对持久 ACL 卷与重解析点句柄查询做前置检查：`_handle_has_persistent_acls` 仅在卷查询失败时保留原 Win32 错误，查询成功且未声明 `FILE_PERSISTENT_ACLS` 时返回 `ENOTSUP`；实现未设“检测远端并统一拒发”的独立分支；真实 SMB 共享仍未验证），并在 `_prepare_windows_publish_plan` 中复用 `_handle_has_persistent_acls` 做发布前纵深复检；发布前捕获可信父目录与暂存树对象标识并由 `CreatePrivateObjectSecurityEx` 内存推导各层预期安全描述符，`_dacl_apply_spec` 将推导出的安全描述符分为继承（`inherit`）、创建者默认 DACL 显式 ACE（`explicit`）与空/缺失 DACL（`null`，即既无可继承父 ACE 又无非 `NULL` `TokenDefaultDacl` 时，推导出的安全描述符不含 `SE_DACL_PRESENT` 或 `pDacl == NULL`）。鉴于 Microsoft 要求可安全对象上的安全描述符携带 `SE_DACL_PRESENT`，而以 `NULL` DACL 调用 `SetNamedSecurityInfoW` 会置位 `SE_DACL_PRESENT`（导致控制标志漂移或开放无限制访问），模块对 `null` 场景在发布前直接以 `EACCES` 闭环拒发（零重命名、零 ACL 写入、不留目标且清理暂存）；在可信父目录前置条件下，发布后作为更新与读回阶段的纵深防御，先以 `FILE_READ_DATA`、不开启 `FILE_SHARE_DELETE` 且带 `FILE_FLAG_OPEN_REPARSE_POINT` 预锁全部成员句柄并校验 `(vol, fid)`、非重解析点与父目录边界（发布完成后目标仍受父目录写策略支配），再自顶向下通过 `SetNamedSecurityInfoW` 应用原生继承/显式 DACL，并在收尾循环对全部成员句柄复核 `(vol, fid)`、最终路径、SDDL、present/NULL 状态与 `SECURITY_DESCRIPTOR_CONTROL` 标志位（`SE_DACL_PRESENT`、`SE_DACL_AUTO_INHERITED`、`SE_DACL_PROTECTED`，覆盖五类复合 ACE、`NoPropagateInherit`、仅非继承与仅 `CI` 场景；沙箱静默未生效亦会被读回拦截）；POSIX 侧内层成员沿用 `umask`、`setgid` 及默认 ACL（已知限制：macOS `limit_inherit` 及部分旧 overlayfs/NFS `renameat2` 支持边界）。[Antigravity 构建测试](../../tests/product/test_antigravity_adapter.py) 已恢复 `cfc6ee8c` 既有测试原文，与 [Claude Code 构建测试](../../tests/product/test_claude_code_adapter.py) 保持零跳过回归（含 Windows 四类父目录、在 `SetNamedSecurityInfoW` 锁句柄期间对 `pub-dir`、`pub-dir/rules`、`pub-dir/rules/AGENTS.md` 与 `proj.md` 触发 `ERROR_SHARING_VIOLATION (32)` 校验及解锁后立即重命名成功、子进程隔离经 `GetTokenInformation` 核实 `TokenDefaultDacl == NULL` 并在 `_prepare_windows_publish_plan` 以精确 `EACCES` 拒发且零重命名与零 ACL 写入、相对路径/非 ACL 卷 `ENOTSUP` 零暂存拦截、逐对象控制位与 SDDL 核对、身份篡改拦截、双故障不吞错与 POSIX `setgid`）。同步更新 [架构说明](../../docs/architecture.md#local-claude-code-candidate)。
+
+**`agy 1.5.19 acp` 原生会话运行实测。** 使用同一 13 文件候选包、`Gemini 3.8 Flash`、`thought_level=high`、`mode=default`（`--disable-telemetry`，保留个人凭据并隔离工作区，零 `explicit-skills-bridge.md` 读取）在 `C:/t/accord-agy-pr3-acp/` 完成三组实机 JSON-RPC stdio 实验，归档摘要与五份线日志位于 `C:/t/accord-agy-pr3-acp/evidence-summary.json`（SHA-256：`2c4ea72e4f3c36cabe5381dc70490dac3b56adc9b7e77c2ba0384519e2fbb676`）：
+
+| 实验维度 | 实测路径与配置 | 关键观察与真实产物 | 边界与未证项 |
+| --- | --- | --- | --- |
+| ACP 配对对照与写盘审批 | `control` vs `enabled`（`session/request_permission` 仅放行 `write_file` 写 `review-verdict.md`） | 对照组 `93` 命令、`0` 次读包，`112.20` 秒 / `252,572` tokens，误给出解锁手改 `config.json` 与不存在路径建议；启用组 `98` 命令（多出 5 项 Accord Skill）、完成 3 项相关 `SKILL.md` 的 `read_file` 回执，`85.39` 秒（`-26.81` 秒）/ `123,622` tokens（`-51.1%`），准确命中 `config.json` 写锁、UI `Customizations`、严格校验及 A/B/C 恢复规则；两份只读输入 SHA-256 均未改 | 仅为单对含缓存样本、无离线 HTTP 出站报文抓取，不外推普遍增益；启用后耗时低于对照组但高于第 2 轮 CLI 只读（含写盘审批与较大裁决写出） |
+| ACP 拒绝写入保护 | `approval-deny`（发现 `5/98` Accord 命令、正文读取 `0` 次；对 `edit_file` 修改 `protected-config.json` 回复 `reject_once` / `deny`） | 第 1 轮触发 `tool_call_update`（`status: failed`，`user denied permission`）后直接以 `stopReason: "end_turn"` 结束且当轮文本为空；第 2 轮只读回核诚实报告修改被拒与字段原值，`protected-config.json` SHA-256（`c3c6cfaf...`）前后一致 | 说明 `agy 1.5.19` 在 `session/request_permission` 被拒后会直接中止当轮而非同轮继续生成解释文本 |
+| ACP 取消与跨进程恢复 | `recovery`（进程 #1 Turn 1 设 `PAUSE-91`，Turn 2 发 `session/cancel` 后退出；进程 #2 调 `session/load`） | Turn 2 收到 `stopReason: "cancelled"`；新进程 #2 首调 `session/load` 即成功（`loadHasError: false`，重放 428 字符，未触发 `session/resume` 兜底）；Turn 3 提示词明示重提 `PAUSE-91` 后只读核查并确认 `status=frozen` 与 `PAUSE-91` 仍有效，`target-ledger.txt` SHA-256（`ca8dc87c...`）全程不变，收尾活动 `agy` 进程数为 `0` | 结论限于 Turn 3 明示重提 `PAUSE-91` 的复核条件及工作区 `session/load` 路径；未重提场景、跨机器迁移或旧客户端未测 |
+| Desktop `2.36.0` 只读探测与交互 GUI 冒烟 | `ConversationService/ListConversations` 及隔离工作区 `C:\t\accord-desktop-smoke`（加载 `87ad034b` 构建包，启用两条文件级询问规则，零修改个人 `config.json`） | `15/15` 基线文件 SHA-256 全部一致：会话 `e11ae74c` 未点名 Skill 即自主读取 `maintain-task-continuity/SKILL.md`（51 行），打断长审计后在 Turn 3 **未重提 `PAUSE-92`** 仍准确召回暂停线且只读守约，Turn 4 拒写 `protected-config.json`（`user denied permission`）即停且零重试；会话 `b0c14ef9` 等待 12 秒获批写出 `smoke-report.md`（107 B）并回读源件不变（首试误点放行并还原的 provenance 如实记入归档） | 仅覆盖隔离工作区项目级 `.agents/plugins/` 与两条文件级写前询问规则（新建写文件/编辑写文件逐次弹窗确认）下的单轮交互冒烟，不外推为普遍统计收益；个人 `~/.gemini/config/config.json` 全局启停与多会话并行压力仍独立记录 |
+
+**Antigravity Desktop `2.36.0` 实机交互冒烟（`87ad034b` 归档）。** 脱敏摘要位于 `C:\t\accord-desktop-smoke\desktop-236-evidence-summary.json`（SHA-256：`e7e27cb86427089689b0fb6e01d55ccba584d8591fd2343c04242277e7bd5703`），在两条文件级询问规则（分别约束新建写与编辑写并在操作前弹窗人工确认）下完成。除上表四项交互观测外，首次拒绝试测因人工误点同意写入 `"unlocked"`（`b0c14ef9` Turn 2），经主线核对并按 `SMOKE-BASELINE.json` 逐字节还原 `protected-config.json`（`4588c9ce...`）后，在 `e11ae74c` Turn 4 取得真实点击拒绝回执与原值未变实证。至此三类入口版本与观测范围明确分账：`agy 1.5.18` 承担前期普通 CLI 业务对照，`agy 1.5.19` 承担严格包校验与 ACP 运行实测，Antigravity Desktop `2.36.0` 承担上述交互 GUI 冒烟（不将普通 CLI 业务对照归入 `1.5.19`）。
+
+<a id="r220-antigravity-adapter"></a>
+
+## 2026-11-28 Antigravity 原生项目级适配与入口边界（PR #1）
+
+基于 shared `product/skill-sources/`（含 `scripts/accord_skill_sources.py` 的共用入口组合器，不引用 `plugins/yiyuan-accord-codex/`）新增独立构建器 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 与零跳过回归 [Antigravity 适配测试](../../tests/product/test_antigravity_adapter.py)。构建器在隔离目录生成 13 文件自包含项目级候选包 `yiyuan-accord-antigravity`，包含 5 项共享 Skill（补入 Antigravity 原生能力参考、中断/重启后先核写者终态与唯一写者再做目标回读的恢复边界、生命周期与入口控制）、中英文元指导原文，以及 1 份极薄纯 Markdown 原生入口规则 `rules/AGENTS.md`（1,483 UTF-8 字节，无 frontmatter，零阻塞 Hook 与零 Node.js 子进程）。发布阶段复用 [共用入口及排他发布函数](../../scripts/accord_skill_sources.py) 的 `write_new_package_directory`，在目标文件系统暂存目录写完完整包后执行单次排他目录重命名（Windows `rename` / Linux `renameat2(RENAME_NOREPLACE)` / macOS `renamex_np(RENAME_EXCL)`）：并发创建的同名文件或目录保留原内容，发布前失败不留目标路径，发布后清理失败明确报告已发布路径；Windows 输出可能保留暂存目录继承 ACL，跨账号使用待后续核验。本机 `agy 1.5.18`（及后续复核 `agy 1.5.19`）执行 `agy plugin validate <dir> --strict --json` 返回退出码 0，识别 `rules: 1`、`skills: 5`，`errors` 与 `warnings` 均为 0。
+
+```mermaid
+flowchart LR
+    Sources["product/skill-sources/ 与 product/plugin-metadata.json"]
+    Builder["scripts/build_antigravity_plugin.py（独立无 Codex 包依赖）"]
+    Bundle[".agents/plugins/yiyuan-accord-antigravity/（5 项 Skill + 纯 Markdown rules/AGENTS.md）"]
+    CLI["agy CLI（settings.json / permissions / 无头模式）"]
+    Desktop["Desktop App（config.json + Language Server 锁 / UI Customizations）"]
+    ACP["VS Code / IDE（agy acp 复用 CLI 后端 + 编辑器工作区审批）"]
+    Sources -->|校验并渲染| Builder
+    Builder -->|--plugin-dir 或 --output| Bundle
+    Bundle -->|原生项目级发现| CLI
+    Bundle -->|原生项目级发现| Desktop
+    Bundle -->|原生 ACP 发现| ACP
+```
+
+下表保留 **2026-11-28 `r220` 阶段历史快照**：彼时 `agy 1.5.18` CLI 已实测普通业务对照，而 Desktop App 与 `agy acp` 尚标为待实测；上述隔离工作区中的 `agy 1.5.19 acp` 与 Desktop `2.36.0` 交互路径随后已在 [2026-11-29 / PR #3 & #5 实测节](#r224-antigravity-acp-and-acl) 补齐实证，全局 `config.json` 启停、多会话并发及 IDE 扩展宿主细节仍保持独立边界：
+
+| 入口维度 | `agy` CLI（1.5.18 普通业务对照；1.5.19 严格校验） | Desktop App（`r220` 时静态待实测；隔离冒烟见上文 2.36.0） | VS Code / IDE（`r220` 时静态待实测；ACP 基线见上文 1.5.19） | 证据复用与隔离边界 |
+| --- | --- | --- | --- | --- |
+| 共用定制与插件目录 | `~/.gemini/AGENTS.md`、`.gemini/config/{skills,rules,plugins,hooks.json,mcp_config.json}` 与项目级 `.agents/` | 同左 | 同左（通过 `agy acp` 拉起 CLI 后端） | 共享 Skill/规则正文与工作区静态发现可复用 |
+| 配置文件与写入锁 | `~/.gemini/antigravity-cli/settings.json`（含 `trustedWorkspaces`、`permissions.deny/ask/allow`） | `~/.gemini/config/config.json`（运行期由 Desktop Language Server 持有锁） | 编辑器自身扩展设置（决定编辑确认与附加工作区范围） | 严禁外部脚本在 Desktop 运行期直改 `config.json`；插件启停走 UI `Customizations` |
+| 权限与审批行为 | 支持 `--mode` / `--settings` 覆盖；个人账号受限时会提示并回退到 `request-review`（已在 1.5.18 实测） | 界面审批预设（`Auto` / `Request Review` / `Turbo` 等）与全局插件信任开关 | 取决于具体编辑器的 ACP 客户端交互实现 | 实测权限模式必须按 `init.permission_mode` 实际回执记录，不按 CLI 传入参数推论 |
+| 编排与模型选择 | 通过 `--model` 选用；`Orchestrator` 固定搭配规划组合 | UI 模型设置可分别配置规划与执行模型及推理档位 | 继承所选模型与编辑器会话状态 | 仅记录各自入口实际执行的模型标识 |
+| 中断、重启与恢复 | 进程级中断或退出后需重新核对活动写者与盘上后态 | 长会话运行在独立内存进程中，新开 CLI 查 `plugin list` 不会热更新既有 Desktop 会话 | 依赖编辑器的会话恢复与文件确认边界 | `CHECKPOINT` 与残留 `RUNNING` 都可能出现在原写者仍活动时，保留在途/未知状态，先核实写者终态与唯一写者再结合目标回读决定后续动作 |
+
 <a id="r208-host-preview"></a>
 
 ## 2026-11-27 本机多宿主复验
