@@ -209,6 +209,12 @@ async function runSeq(steps) {
     postThenPreBatch: await flags([{rows:[p.cmd7, p.mcpId1], ...p7}, {rows:[p.cmd7, p.mcpId1, advice]}, pre]),
     lostDelivery: await flags([{rows:[p.cmd7], ...p7}, pre, {rows:[p.cmd7, p.commentary]}, pre,
       {rows:[p.cmd7, p.commentary, p.reasoning]}, pre, {rows:[p.cmd7, p.commentary, p.reasoning, advice, p.commentary2]}]),
+    interleavedPersist: await flags([{rows:[p.mcpId1, p.mcpId2]}, pre,
+      {rows:[p.mcpId1, p.mcpId2, advice, p.mcpId3, advice]}, pre,
+      {rows:[p.mcpId1, p.mcpId2, advice, p.mcpId3, advice, advice]}, pre]),
+    targetedPostAfterSiblingPersist: await flags([{rows:[p.cmd7, p.cmd8], ...p7}, {rows:[p.cmd7, p.cmd8, advice], ...p8}, p8, pre]),
+    coldTargetedPost: await flags([{rows:[p.cmd7, p.cmd8, advice], ...p8}, pre]),
+    reversePostPersist: await flags([{rows:[p.cmd7, p.cmd8], ...p8}, {rows:[p.cmd7, p.cmd8, advice], ...p8}, p7, {rows:[p.cmd7, p.cmd8, advice, advice], ...p7}, pre]),
   }));
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
@@ -216,7 +222,7 @@ async function runSeq(steps) {
                 'meta': meta,
                 'base': {'session_id': session, 'turn_id': turn, 'cwd': folder, 'transcript_path': str(transcript)},
                 'cmd7': cmd('exec-7'), 'cmd8': cmd('exec-8'), 'mcp1': mcp(), 'mcp2': mcp(),
-                'mcpId1': mcp('mcp-1'), 'mcpId2': mcp('mcp-2'),
+                'mcpId1': mcp('mcp-1'), 'mcpId2': mcp('mcp-2'), 'mcpId3': mcp('mcp-3'),
                 'otherTurn': cmd('exec-7', bound_turn=next_turn), 'nextTurn': next_turn,
                 'commentary': completion({'type': 'AgentMessage', 'phase': 'commentary'}),
                 'reasoning': completion({'type': 'Reasoning'}),
@@ -236,6 +242,10 @@ async function runSeq(steps) {
             self.assertEqual(out['batchNoPersist'], [True, True, False])
             self.assertEqual(out['postThenPreBatch'], [True, True, False])
             self.assertEqual(out['lostDelivery'], [True, False, True, False, True, False, False])
+            self.assertEqual(out['interleavedPersist'], [True, True, True, False, False, False])
+            self.assertEqual(out['targetedPostAfterSiblingPersist'], [True, True, False, False])
+            self.assertEqual(out['coldTargetedPost'], [True, False])
+            self.assertEqual(out['reversePostPersist'], [True, False, True, False, False])
 
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
         from yiyuan_accord.guardrails import hook_repository_entry

@@ -748,7 +748,7 @@ function runtimeVersion(root = path.resolve(__dirname, '..')) {
 function createHandler(version = runtimeVersion(), executionOptions = {}) {
   let initialized = false, ready = false, recovery = null;
   const catalogWorkspaces = new Map();
-  const notifiedToolFailures = new Set();
+  const notifiedToolFailures = new Map();
   const checkpointBindRecovery = new Map();
   const workspaceKey = (sessionId, turnId) => JSON.stringify([sessionId, turnId]);
   const activeIds = new Set();

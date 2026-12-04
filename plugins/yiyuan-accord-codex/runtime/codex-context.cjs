@@ -2294,57 +2294,37 @@ const TOOL_RECOVERY_NOTICE = 'Accord tool recovery: a recent tool failed. Check 
 
 // null requests one bounded lookback when only this turn's model progress is visible.
 function recentToolFailureState(rows, binding) {
-  let adviceBudget = 0, progress = false, latestProgressOffset = null;
-  let currentGroup = [];
-  const groups = [];
-  const flushGroup = () => {
-    if (!currentGroup.length) return;
-    const consumed = Math.min(currentGroup.length, adviceBudget);
-    const remaining = currentGroup.length - consumed;
-    adviceBudget -= consumed;
-    if (remaining > 0) {
-      groups.push({items: currentGroup, remaining, settled: consumed, anchor: currentGroup[0].offset});
-    }
-    currentGroup = [];
+  let progress = false, latestProgressOffset = null;
+  const failures = [], notices = [];
+  const done = () => {
+    failures.reverse(); notices.reverse();
+    return {failed: failures.length > 0, failures, notices};
   };
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
-    if (!p) return {failed: false, groups: []};
+    if (!p) return {failed: false, failures: [], notices: []};
     if (p.role === 'user' || line.type === 'compacted' || line.type === 'session_meta' ||
         line.type === 'turn_context' || line.type === 'event_msg' &&
         ['context_compacted', 'model_rerouted', 'task_started', 'task_complete', 'turn_aborted', 'task_interrupted', 'task_cancelled'].includes(p.type)) {
-      flushGroup();
-      return {failed: groups.length > 0, groups};
+      return done();
     }
     if (line.type === 'event_msg' && p.type === 'item_completed') {
       const item = p.item;
-      if (p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId) {
-        flushGroup();
-        return {failed: groups.length > 0, groups};
-      }
+      if (p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId) return done();
       if (item?.type === 'Reasoning' || item?.type === 'AgentMessage' && item.phase === 'commentary') {
         progress = true;
         if (latestProgressOffset === null) latestProgressOffset = rows[i].offset;
         continue;
       }
-      if (!['McpToolCall', 'CommandExecution'].includes(item?.type)) {
-        flushGroup();
-        return {failed: groups.length > 0, groups};
-      }
-      if (binding.commandId) {
-        if (item.id === binding.commandId) {
-          const matched = item.type === 'CommandExecution' && item.status === 'failed' && adviceBudget === 0;
-          return {failed: matched, groups: matched ? [{items: [{key: `CommandExecution:${item.id}`, offset: rows[i].offset, progressOffset: latestProgressOffset}], remaining: 1, settled: 0, anchor: rows[i].offset}] : []};
-        }
-        if (item.status === 'failed' && adviceBudget > 0) adviceBudget -= 1;
-        continue;
-      }
+      if (!['McpToolCall', 'CommandExecution'].includes(item?.type)) return done();
       if (item.status !== 'failed') {
-        flushGroup();
-        return {failed: groups.length > 0, groups};
+        if (binding.commandId) continue;
+        return done();
       }
-      currentGroup.push({
+      failures.push({
         key: item.id ? `${item.type}:${item.id}` : `offset:${rows[i].offset}`,
+        type: item.type,
+        id: item.id ?? null,
         offset: rows[i].offset,
         progressOffset: latestProgressOffset,
       });
@@ -2354,12 +2334,42 @@ function recentToolFailureState(rows, binding) {
         Array.isArray(p.internal_chat_message_metadata_passthrough.content_item_kinds) &&
         p.internal_chat_message_metadata_passthrough.content_item_kinds.includes('hooks.additional_context') &&
         Array.isArray(p.content) && p.content.some(part => part?.text === TOOL_RECOVERY_NOTICE)) {
-      flushGroup();
-      adviceBudget += 1;
+      notices.push({offset: rows[i].offset});
     }
   }
-  flushGroup();
-  return groups.length ? {failed: true, groups} : (progress && adviceBudget === 0 ? null : {failed: false, groups: []});
+  if (failures.length) return done();
+  return progress && notices.length === 0 ? null : {failed: false, failures: [], notices};
+}
+
+function selectPendingToolFailure(failures, notices, delivered, commandId) {
+  const settledKeys = new Set(), usedDelivered = new Set();
+  const presentKeys = new Set(failures.map(f => f.key));
+  for (const notice of notices) {
+    let matched = false;
+    for (let j = 0; j < delivered.length; j++) {
+      const d = delivered[j];
+      if (!usedDelivered.has(j) && d.offset < notice.offset && d.afterNoticeOffset < notice.offset &&
+          presentKeys.has(d.key) && !settledKeys.has(d.key)) {
+        usedDelivered.add(j); settledKeys.add(d.key); matched = true; break;
+      }
+    }
+    if (matched) continue;
+    for (let j = 0; j < delivered.length; j++) {
+      if (!usedDelivered.has(j) && delivered[j].offset < notice.offset && delivered[j].afterNoticeOffset < notice.offset) {
+        usedDelivered.add(j); matched = true; break;
+      }
+    }
+    if (matched) continue;
+    const fifo = failures.find(f => f.offset < notice.offset && !settledKeys.has(f.key));
+    if (fifo) settledKeys.add(fifo.key);
+  }
+  const candidate = failures.find(f => {
+    if (commandId && (f.type !== 'CommandExecution' || f.id !== commandId)) return false;
+    if (settledKeys.has(f.key)) return false;
+    const targetProgress = f.progressOffset ?? null;
+    return !delivered.some(d => d.key === f.key && (d.progressOffset ?? null) === targetProgress);
+  });
+  return candidate || null;
 }
 
 function toolRecoveryNotice(event, commandId, notifiedFailures = null) {
@@ -2369,26 +2379,19 @@ function toolRecoveryNotice(event, commandId, notifiedFailures = null) {
     turnId: event.turn_id, cwd: event.cwd, commandId};
   const result = readNativeTranscript(binding, {toolFailure: true});
   if (result.recentToolFailure !== true) return null;
-  if (notifiedFailures && Array.isArray(result.groups)) {
-    let selectedSlot = null, selectedItem = null;
-    for (const group of result.groups) {
-      let freeSlot = null;
-      for (let slot = 0; slot < group.remaining; slot++) {
-        const slotKey = JSON.stringify(['slot', event.session_id, event.turn_id,
-          group.items[0]?.progressOffset ?? null, group.anchor, group.settled, slot]);
-        if (!notifiedFailures.has(slotKey)) { freeSlot = slotKey; break; }
-      }
-      if (!freeSlot) continue;
-      for (const item of group.items) {
-        const itemKey = JSON.stringify([event.session_id, event.turn_id, item.progressOffset ?? null, item.key]);
-        if (!notifiedFailures.has(itemKey)) { selectedSlot = freeSlot; selectedItem = itemKey; break; }
-      }
-      if (selectedSlot) break;
+  const turnKey = JSON.stringify([event.session_id, event.turn_id]);
+  const notices = result.notices || [];
+  const delivered = notifiedFailures instanceof Map ? (notifiedFailures.get(turnKey) ?? []) : [];
+  const selected = selectPendingToolFailure(result.failures || [], notices, delivered, commandId);
+  if (!selected) return null;
+  if (notifiedFailures instanceof Map) {
+    const afterNoticeOffset = notices.at(-1)?.offset ?? -1;
+    const next = [...delivered, {key: selected.key, offset: selected.offset, afterNoticeOffset,
+      progressOffset: selected.progressOffset ?? null}].slice(-64);
+    if (!notifiedFailures.has(turnKey) && notifiedFailures.size >= 32) {
+      notifiedFailures.delete(notifiedFailures.keys().next().value);
     }
-    if (!selectedSlot) return null;
-    while (notifiedFailures.size >= 126) notifiedFailures.delete(notifiedFailures.keys().next().value);
-    notifiedFailures.add(selectedSlot);
-    notifiedFailures.add(selectedItem);
+    notifiedFailures.set(turnKey, next);
   }
   return TOOL_RECOVERY_NOTICE;
 }
@@ -2454,7 +2457,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tailOffset;
   let retainedOrigin = false;
   let lookbehind = 0;
-  let receiptMarker = null, recentInput = null, longRecovery = false, toolFailureGroups = null;
+  let receiptMarker = null, recentInput = null, longRecovery = false, toolFailureState = null;
   const rolloutRef = `codex-rollout:${relative.split(path.sep).join('/')}`;
   try {
     fd = fs.openSync(transcriptPath, 'r');
@@ -2491,7 +2494,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         if (tailOffset === 0) head = tail;
       }
       if (!failure?.failed) return {recentToolFailure: false};
-      toolFailureGroups = failure.groups;
+      toolFailureState = failure;
     }
     head ??= readSlice(fd, 0, Math.min(size, HEAD_BYTES));
     const sourceCursor = retained ?? capacitySourceCursor;
@@ -2604,7 +2607,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     return empty('session-meta-mismatch');
   }
   if (!samePath(meta.cwd, binding.cwd)) return empty('session-cwd-mismatch');
-  if (options.toolFailure) return finish({recentToolFailure: true, groups: toolFailureGroups});
+  if (options.toolFailure) return finish({recentToolFailure: true, failures: toolFailureState.failures, notices: toolFailureState.notices});
   // v2 root rollouts can have a UUID suffix; children can be unsuffixed.
   // The shared session/tree ID must equal the bound thread, independently of
   // the filename suffix. Keep the native caller's thread/tree isolation and
