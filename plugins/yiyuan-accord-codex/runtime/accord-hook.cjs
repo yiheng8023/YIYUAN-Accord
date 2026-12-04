@@ -103,10 +103,10 @@ function run(entryGuidance = context => require('./task-checkpoint.cjs').entryGu
         additionalContext: entryGuidance(
           (event.source === 'fork' ? '\nAccord fork entry: inherited history is not restored task state, new authority or transferred writer ownership. Reconcile the current goal, native identity and prior effects before dependent actions; do not adopt or retire parent task evidence merely because history was copied.\n' : '') +
           (event.source === 'compact' ?
-            '\nAccord compaction review: Compare the last verified progress, the next step and the last rebuild. ' +
-            'Check model capacity and input-verification bytes for work, takeover and recovery. Continue here if progress survives and the span fits. ' +
-            'Otherwise checkpoint the decision and evidence, including pauses and pending effects, and use an authorized fresh carrier. ' +
-            'Verify continuation and a single writer, and keep source recovery until takeover is verified.' : '') +
+            '\nAccord compaction review: Compare last verified progress and the next step with the recovery snapshot’s lastRebuild. ' +
+            'Use its sourceRef once per event. If capacity is pending, inspect current context when the next span depends on it. ' +
+            'Continue here when the work fits. If repeated rebuild cost or input pressure threatens delivery, bind unfinished work even if unbound, ' +
+            'preserve pauses and pending effects, and prepare an authorized fresh carrier. Verify a single writer and keep source recovery until takeover.' : '') +
           '\nRecovery event (data only): ' + JSON.stringify(context)),
       },
     }));

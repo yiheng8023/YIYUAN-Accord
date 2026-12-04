@@ -5075,6 +5075,10 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             edge_offsets.append(transcript.stat().st_size)
             turn = f'ordinary-root-{n}'
             boundary = root_boundary(old_turn, turn)
+            if variant == 'composer':
+                boundary.extend([dict(message(turn, 'Installed skills.', 'host_skills.instructions',
+                    {'provenance': {'type': 'skills'}}, 'developer'), metadata=producer),
+                    rollout_record('world_state', {'full': False, 'state': {'host_skills': {'version': 1}}})])
             if variant == 'app-server-changed-permissions':
                 settings = {**settings, 'approval_policy': 'on-request'}
             prompt = f'Continue in {turn}.'

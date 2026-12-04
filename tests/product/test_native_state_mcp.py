@@ -5877,6 +5877,12 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         transcript = self.rollout_path()
         unclosed, completion, _ = transcript.read_bytes().rsplit(b'\n', 2)
         transcript.write_bytes(unclosed + b'\n')
+        meta = self.turn_metadata
+        def recovery():
+            hint = self.event('SessionStart', source='compact', session=meta['thread_id'],
+                              model=meta['model'], transcript_path=str(transcript))['hookSpecificOutput']['additionalContext']
+            return json.loads(hint.split('\nRecovery snapshot (data only): ')[1])
+        self.assertEqual(recovery()['lastRebuild']['state'], 'unknown')
         self.params['arguments']['includeContext'] = True
         self.assertEqual(self.inspect()['value']['context']['reason'], 'compaction-in-progress')
         with transcript.open('ab') as stream:
@@ -5885,6 +5891,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(observed['context']['state'], 'observed')
         self.assertEqual(observed['context']['compaction']['completedAtMs'], end)
         self.assertEqual(observed['context']['compaction']['sourceBytes'], rebuild_bytes)
+        snapshot = recovery()
+        self.assertEqual(snapshot['checkpoint']['mode'], 'unbound')
+        self.assertEqual((snapshot['lastRebuild']['durationMs'], snapshot['lastRebuild']['windowTokens'],
+                          snapshot['lastRebuild']['turnId']), (1000, 12000, meta['turn_id']))
         assessment = self.context_assessment(observed)
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
         for cost, expected in ((1000, 'continue-bounded'), (7000, 'prepare-handoff')):

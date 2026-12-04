@@ -771,8 +771,9 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   }
   const at = rolloutUtcTime(line.timestamp);
   const date = multipleRoots && edge?.turnId && !edge.currentDate && composerEnvironmentDate(line, edge.turnId);
-  const catalog = edge?.turnId && !edge.direct && !edge.directory &&
-    !edge.usageHash && toolDirectoryFrame(line, edge.turnId);
+  const directoryOpen = edge?.turnId && !edge.direct && !edge.directory && !edge.usageHash;
+  const catalog = directoryOpen && (toolDirectoryFrame(line, edge.turnId) ? 'tools' :
+    hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) && 'host_skills');
   if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], date || catalog ? ['metadata'] : []) || !at ||
       edge && (line.ordinal !== edge.ordinal + 1 || at < edge.at)) return false;
   if (!edge?.turnId) {
@@ -805,10 +806,10 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
     return line.ordinal - first < 16 && settings?.collaboration_mode?.mode === edge.mode &&
       settings.collaboration_mode.settings?.model === settings.model && checkpointPermissionsMatch(previousContext, settings, 'settings') &&
-      {...edge, catalogOrdinal: first, ordinal: line.ordinal, at};
+      {...edge, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), catalog], ordinal: line.ordinal, at};
   }
   if (!edge.direct && !edge.directory && directoryDelta(line) &&
-      (edge.catalogOrdinal == null || Object.hasOwn(line.payload.state, 'tools')) &&
+      (edge.catalogs || []).every(key => Object.hasOwn(line.payload.state, key)) &&
       (!edge.currentDate || line.payload.state.environments?.current_date === edge.currentDate)) {
     return {...edge, directory: true, ordinal: line.ordinal, at};
   }
@@ -1859,7 +1860,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else applied = null;
     // The still-running, sealed source can compact before its first successor.
     // Recover the already established root from this scan, then check the same six native frames.
-    if (scan.renewedSourceSize !== undefined && freshRoot && extension.multipleRoots && !rootEdge &&
+    if (freshRoot && !rootEdge &&
         line.type === 'compacted' && turn === extension.previousTurn && prefixTurnMatched &&
         previousContext?.turn_id === turn && taskStart?.payload.turn_id === turn &&
         activeRootOffset !== null && lastComposerClosure !== turn && latestSettings?.model === model &&
@@ -1876,7 +1877,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
       if (context && !rootEdge.complete) rootEdge = {...rootEdge, complete: true, context: payload};
-    } else if (ordinaryRoot && (!rootEdge?.complete || extension.multipleRoots && event === 'task_complete')) {
+    } else if (ordinaryRoot && (!rootEdge?.complete ||
+        (extension.multipleRoots || rootEdge.turnId === extension.previousTurn) && event === 'task_complete')) {
       const previous = rootEdge?.closedTurn ?? extension.previousTurn;
       const next = extension.multipleRoots ? {turnId: hooks[inputIndex]?.turnId} : suffix;
       const closed = rootEdge?.complete ? rootEdge.turnId : previous;
@@ -3065,6 +3067,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       }
       tail = readSlice(fd, tailOffset, size - tailOffset, TAIL_BYTES);
       retainedOrigin = true;
+    } else if (options.compactHook) {
+      tailOffset = Math.max(0, size - HEAD_BYTES);
+      tail = readSlice(fd, tailOffset, size - tailOffset);
     } else if (!options.toolFailure) {
       // A long native turn can exceed the initial chunk well before capacity
       // pressure. Extend only until its latest turn boundary is visible, within
@@ -3130,7 +3135,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   // the filename suffix. Keep the native caller's thread/tree isolation and
   // all subsequent input/continuation checks. The retained cursor starts at
   // turn_context, so a preceding task_started need not remain in its window.
-  if (retry || inputScan || capacitySourceCursor) {
+  if (retry || inputScan || capacitySourceCursor || options.compactHook) {
     if (!['cli', 'vscode', 'exec', 'appServer'].includes(meta.source)) return empty('capacity-retry-root-source-unproven');
     if (match[5] && meta.multi_agent_version !== 'v2') return empty('capacity-retry-subagent-rollout');
     if (meta.multi_agent_version === 'v2' && (meta.session_id !== binding.sessionId ||
@@ -3186,11 +3191,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let targetContext = null;
   let latestToken = null;
   let typedUsage = null;
-  let requiresPairedUsage = Boolean(capacitySourceCursor);
+  let requiresPairedUsage = Boolean(capacitySourceCursor || options.compactHook);
   let rebuildPending = false;
   let responseSpanBytes = 0;
   let pendingGeneration = null;
   let compaction = null;
+  let precedingWindowReport = null;
   let lastCompactionId = null;
   let sawEarlierCompaction = false;
   const generationEvents = [];
@@ -3208,7 +3214,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const payloadType = event?.type;
     const completed = completedCompaction(line, binding.sessionId, binding.turnId);
     if (event?.turn_id === binding.turnId) {
-      if (!beforeAnchor && capacitySourceCursor && (payloadType === 'task_complete' || payloadType === 'turn_aborted')) {
+      if (!beforeAnchor && (capacitySourceCursor || options.compactHook) && (payloadType === 'task_complete' || payloadType === 'turn_aborted')) {
         return empty('current-turn-not-observed-active');
       }
       if (event.thread_id === binding.sessionId && payloadType === 'item_started' &&
@@ -3332,6 +3338,17 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     // Desktop reports a rebuilt window before proving completion.
     const beforeCompletion = !responseUsage && !capacitySourceCursor &&
       rebuiltSampleOffset(contextRows, index + 1, binding, null, tailOffset) !== null;
+    if (options.compactHook && integer(line.ordinal) && index >= 2 && index + 1 < contextRows.length &&
+        targetContext?.offset === contextRows[index - 2].offset) {
+      const settings = parseRow(contextRows[index - 1]), at = Date.parse(settings?.timestamp);
+      const next = parseRow(contextRows[index + 1]);
+      if (parseRow(contextRows[index - 2]).ordinal === line.ordinal - 2 && settings?.ordinal === line.ordinal - 1 &&
+          settings.type === 'event_msg' && settings.payload?.type === 'thread_settings_applied' && settings.payload.thread_id === binding.sessionId &&
+          completedCompaction(next, binding.sessionId, binding.turnId) && next.ordinal === line.ordinal + 1 &&
+          targetContext.at <= at && at <= sampleAtMs && sampleAtMs <= Date.parse(next.timestamp)) {
+        precedingWindowReport = {completionRef: `${rolloutRef}#byte=${contextRows[index + 1].offset}`, windowTokens: window, lastResponseTokens: last};
+      }
+    }
     if (!beforeCompletion && requiresPairedUsage && (!responseUsage || responseUsage.at > sampleAtMs ||
         canonical(responseUsage.usage) !== canonical(info.last_token_usage))) {
       latestToken = null;
@@ -3353,6 +3370,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
   if (rebuildPending || openCompactions.size) return empty('compaction-in-progress');
+  if (options.compactHook) {
+    if (currentRoot !== binding.turnId || compaction?.completedAtMs == null || now - compaction.completedAtMs >= maxAgeMs)
+      return empty('recent-root-compaction-unobserved');
+    return finish({compaction, windowTokens: latestToken?.window ?? null, lastResponseTokens: latestToken?.last ?? null,
+      precedingWindowReport: precedingWindowReport?.completionRef === compaction.sourceRef ? precedingWindowReport : null});
+  }
   const pendingUsage = typedUsage && now - typedUsage.at < maxAgeMs
     ? {totalTokens: typedUsage.usage.total_tokens, observedAtMs: typedUsage.at,
       sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`} : null;
