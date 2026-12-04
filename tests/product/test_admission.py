@@ -2540,7 +2540,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_current_applicability_window_covers_observe_recheck_and_final_checks(self):
         from yiyuan_accord import admission
-        limit = min(case['maxAgeSeconds'] for case in self.contract['acceptance']['admission']['cases'])
+        limit = max(case['maxAgeSeconds'] for case in self.contract['acceptance']['admission']['cases'])
         for stage in ('observe', 'recheck', 'final', 'criterion-source'):
             clock = [0]
             rechecked = [False]

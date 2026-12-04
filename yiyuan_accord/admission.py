@@ -1240,7 +1240,7 @@ def _normative_differences(original, current, pointer=""):
 
 
 def _deferred_work_local_condition(original, case, selection):
-    if (case["scope"] != "v33-system-integration" or not selection
+    if (case["scope"] not in _SELECTED_SUBJECT_SCOPES or not selection
             or not (selection["final"] and selection["workLocalDeferred"])):
         return None
     pointer = "/selectedModes/chatgpt-desktop"
