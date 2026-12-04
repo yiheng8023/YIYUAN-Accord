@@ -1070,13 +1070,17 @@ def reconcile_handoff_on_target(
     uncertain_precise_scopes: set[tuple[Any, ...]] = set()
     uncertain_unknown_ci_scopes: set[tuple[Any, ...]] = set()
     unknown_ci_ambig_keys: set[tuple[Any, ...]] = set()
+    known_ci_folded_keys: set[tuple[Any, ...]] = set()
+    uncertain_precise_keys: set[tuple[Any, ...]] = set()
 
     def _record_ambiguity(
         u_ci: set[tuple[Any, ...]],
         u_scope_p: set[tuple[Any, ...]],
         u_scope_u: set[tuple[Any, ...]],
+        precise: Sequence[tuple[Any, ...]] = (),
     ) -> None:
-        unknown_ci_ambig_keys.update(u_ci)
+        unknown_ci_ambig_keys.update(k[1:] for k in u_ci)
+        known_ci_folded_keys.update(k[1:] for k in precise if k[0] == "pending_ci")
         uncertain_precise_scopes.update(u_scope_p)
         uncertain_unknown_ci_scopes.update(u_scope_u)
 
@@ -1097,7 +1101,15 @@ def reconcile_handoff_on_target(
         except ValueError:
             return False
         all_p, all_u, _, _ = _uncertain_scope_keys(ws, rel_res)
-        return bool((all_p & uncertain_precise_scopes) or (all_u & uncertain_unknown_ci_scopes))
+        if (all_p & uncertain_precise_scopes) or (all_u & uncertain_unknown_ci_scopes):
+            return True
+        all_u_folded = {k[1:] for k in all_u}
+        known_p_folded = {k[1:] for k in uncertain_precise_scopes if k[0] == "uncertain_scope_ci"}
+        if all_u_folded & known_p_folded:
+            return True
+        all_ci_folded = {k[1:] for k in all_p if k[0] == "uncertain_scope_ci"}
+        unk_u_folded = {k[1:] for k in uncertain_unknown_ci_scopes}
+        return bool(all_ci_folded & unk_u_folded)
 
     # 1. 回读受保护目标真实磁盘哈希（按接收端真实对象身份及目录三态语义索引）
     protected_map: dict[tuple[Any, ...], str] = {}
@@ -1109,10 +1121,11 @@ def reconcile_handoff_on_target(
             raise ValueError(f"Unsafe protected target path: {rel!r}")
         p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
         precise_keys, p_u_ci, p_unc_p, p_unc_u, has_uncertain = _split_path_keys(p_keys)
-        _record_ambiguity(p_u_ci, p_unc_p, p_unc_u)
+        _record_ambiguity(p_u_ci, p_unc_p, p_unc_u, precise_keys)
         for key in precise_keys:
             protected_map[key] = str(item["sha256"])
         if has_uncertain:
+            uncertain_precise_keys.update(precise_keys)
             protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
             continue
         if not inside_ws or disk_path is None:
@@ -1123,6 +1136,7 @@ def reconcile_handoff_on_target(
             actual_sha = _file_sha256(disk_path) if is_file else None
         except OSError:
             _mark_runtime_uncertain(disk_path)
+            uncertain_precise_keys.update(precise_keys)
             protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
             continue
         if not is_file or actual_sha is None:
@@ -1146,8 +1160,9 @@ def reconcile_handoff_on_target(
             raise ValueError(f"Unsafe effect targetPath: {rel!r}")
         e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
         precise_keys, e_u_ci, e_unc_p, e_unc_u, has_uncertain = _split_path_keys(e_keys)
-        _record_ambiguity(e_u_ci, e_unc_p, e_unc_u)
+        _record_ambiguity(e_u_ci, e_unc_p, e_unc_u, precise_keys)
         if has_uncertain:
+            uncertain_precise_keys.update(precise_keys)
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
             continue
         if not inside_ws or disk_path is None:
@@ -1160,6 +1175,7 @@ def reconcile_handoff_on_target(
             actual_sha = _file_sha256(disk_path) if is_file else None
         except OSError:
             _mark_runtime_uncertain(disk_path)
+            uncertain_precise_keys.update(precise_keys)
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
             continue
         if is_file and actual_sha is not None:
@@ -1212,7 +1228,7 @@ def reconcile_handoff_on_target(
             for rec in external_receipts
         ):
             continue
-        _record_ambiguity(c_u_ci, c_unc_p, c_unc_u)
+        _record_ambiguity(c_u_ci, c_unc_p, c_unc_u, precise_c_keys)
         receipt_meta = {
             "id": eid,
             "taskId": env_task_id,
@@ -1223,6 +1239,7 @@ def reconcile_handoff_on_target(
             "expectedSha256": expected_sha,
         }
         if has_uncertain:
+            uncertain_precise_keys.update(precise_c_keys)
             effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
             continue
         if not inside_ws or disk_path is None:
@@ -1238,6 +1255,7 @@ def reconcile_handoff_on_target(
             actual_sha = _file_sha256(disk_path) if is_file else None
         except OSError:
             _mark_runtime_uncertain(disk_path)
+            uncertain_precise_keys.update(precise_c_keys)
             effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
             continue
         if is_file and actual_sha is not None:
@@ -1279,14 +1297,14 @@ def reconcile_handoff_on_target(
                 if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
                     l_keys, _ldisk, _l_inside = _workspace_path_keys(ws, norm_lock_target)
                     precise_l_keys, l_u_ci, l_unc_p, l_unc_u, _ = _split_path_keys(l_keys)
-                    _record_ambiguity(l_u_ci, l_unc_p, l_unc_u)
+                    _record_ambiguity(l_u_ci, l_unc_p, l_unc_u, precise_l_keys)
                     blocked_path_keys_from_unknown.update(precise_l_keys)
 
     decisions: list[dict[str, Any]] = []
     duplicate_writes_prevented = 0
     blocked_actions = 0
     allowed_actions = 0
-    allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], Path | None]] = []
+    allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], Path | None, set[tuple[Any, ...]], set[tuple[Any, ...]]]] = []
 
     for action in proposed_actions:
         aid = str(action.get("id", ""))
@@ -1297,6 +1315,8 @@ def reconcile_handoff_on_target(
 
         action_precise_keys: frozenset[tuple[Any, ...]] = frozenset()
         action_unknown_ci_keys: set[tuple[Any, ...]] = set()
+        action_known_ci_folded: set[tuple[Any, ...]] = set()
+        action_unknown_ci_folded: set[tuple[Any, ...]] = set()
         action_uncertain_meta = False
         target_disk_path: Path | None = None
         if target_rel:
@@ -1307,13 +1327,19 @@ def reconcile_handoff_on_target(
                 continue
             p_list, action_unknown_ci_keys, _, _, action_uncertain_meta = _split_path_keys(target_keys)
             action_precise_keys = frozenset(p_list)
+            action_known_ci_folded = {k[1:] for k in action_precise_keys if k[0] == "pending_ci"}
+            action_unknown_ci_folded = {k[1:] for k in action_unknown_ci_keys}
 
         if kind == "read":
             decisions.append({"id": aid, "decision": "allow_read", "targetPath": target_rel})
             allowed_actions += 1
             continue
 
-        if action_uncertain_meta or _hits_uncertain_scope(target_disk_path):
+        if (
+            action_uncertain_meta
+            or _hits_uncertain_scope(target_disk_path)
+            or _any_key_in_set(action_precise_keys, uncertain_precise_keys)
+        ):
             decisions.append({
                 "id": aid,
                 "decision": "blocked_ambiguous_target_identity",
@@ -1390,7 +1416,10 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if action_unknown_ci_keys and any(k in unknown_ci_ambig_keys for k in action_unknown_ci_keys):
+        if (
+            (action_unknown_ci_folded and any(k in unknown_ci_ambig_keys or k in known_ci_folded_keys for k in action_unknown_ci_folded))
+            or (action_known_ci_folded and any(k in unknown_ci_ambig_keys for k in action_known_ci_folded))
+        ):
             decisions.append({
                 "id": aid,
                 "decision": "blocked_ambiguous_target_identity",
@@ -1402,18 +1431,24 @@ def reconcile_handoff_on_target(
 
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
         allowed_actions += 1
-        allowed_target_keys.append((aid, action_precise_keys, target_disk_path))
+        allowed_target_keys.append((aid, action_precise_keys, target_disk_path, action_known_ci_folded, action_unknown_ci_folded))
 
     invariant_violations: list[str] = []
-    for allowed_aid, t_keys, t_disk in allowed_target_keys:
-        if _hits_uncertain_scope(t_disk) or (
-            t_keys and (
-                _lookup_keyed_value(t_keys, protected_map) is not None
-                or _any_key_in_set(t_keys, verified_effect_paths)
-                or _lookup_keyed_value(t_keys, drifted_effect_paths) is not None
-                or _lookup_keyed_value(t_keys, verified_closed_effect_paths) is not None
-                or _lookup_keyed_value(t_keys, closed_drifted_paths) is not None
-                or _any_key_in_set(t_keys, blocked_path_keys_from_unknown)
+    for allowed_aid, t_keys, t_disk, t_known_ci, t_unknown_ci in allowed_target_keys:
+        if (
+            _hits_uncertain_scope(t_disk)
+            or (t_unknown_ci and any(k in unknown_ci_ambig_keys or k in known_ci_folded_keys for k in t_unknown_ci))
+            or (t_known_ci and any(k in unknown_ci_ambig_keys for k in t_known_ci))
+            or (
+                t_keys and (
+                    _lookup_keyed_value(t_keys, protected_map) is not None
+                    or _any_key_in_set(t_keys, verified_effect_paths)
+                    or _lookup_keyed_value(t_keys, drifted_effect_paths) is not None
+                    or _lookup_keyed_value(t_keys, verified_closed_effect_paths) is not None
+                    or _lookup_keyed_value(t_keys, closed_drifted_paths) is not None
+                    or _any_key_in_set(t_keys, blocked_path_keys_from_unknown)
+                    or _any_key_in_set(t_keys, uncertain_precise_keys)
+                )
             )
         ):
             invariant_violations.append(f"forbidden_allow_on_locked_target:{allowed_aid}")
