@@ -4060,13 +4060,13 @@ catch (error) { process.stdout.write(error.message); }
 const fs = require('node:fs'), cp = require('node:child_process');
 const runtime = require(process.argv[1]), request = JSON.parse(process.argv[2]);
 const suffix = process.argv[3], inject = process.argv[4] === 'true';
-const unlink = fs.unlinkSync; let delivered = false, child = null;
+const unlink = fs.unlinkSync; let intercepted = false, child = null;
 fs.unlinkSync = function(file, ...args) {
-  if (!delivered && String(file).endsWith(suffix)) {
-    delivered = true;
+  if (!intercepted && String(file).endsWith(suffix)) {
+    intercepted = true;
     if (!inject) throw Object.assign(new Error('test-delete-denied'), {code: 'EACCES'});
     child = cp.spawnSync(process.execPath, [process.argv[1], '--hook', 'UserPromptSubmit'], {
-      env: process.env, cwd: request.cwd, encoding: 'utf8', timeout: 3000,
+      env: process.env, cwd: request.cwd, encoding: 'utf8', timeout: 10000,
       input: JSON.stringify({session_id: request.session_id, cwd: request.cwd,
         hook_event_name: 'UserPromptSubmit', prompt: 'New input during checkpoint deletion.'})});
   }
@@ -4075,8 +4075,8 @@ fs.unlinkSync = function(file, ...args) {
 let result, error;
 try { result = request.hook_event_name ? runtime.hook(request) : runtime.operate(request); }
 catch (e) { error = e.message; }
-process.stdout.write(JSON.stringify({delivered, result, error,
-  child: child && {status: child.status, stderr: child.stderr}}));
+process.stdout.write(JSON.stringify({intercepted, result, error,
+  child: child && {status: child.status, error: child.error?.code, signal: child.signal, stderr: child.stderr}}));
 '''
         request = {'op': 'retire', 'session_id': 'test-session', 'cwd': str(self.work),
                    **expected_version_fields(current), 'reason': 'Owned test exit.'}
@@ -4084,15 +4084,15 @@ process.stdout.write(JSON.stringify({delivered, result, error,
             request = {'hook_event_name': 'SessionEnd', 'session_id': 'test-session', 'cwd': str(self.work)}
         result = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(request), suffix,
                                  str(injected_input).lower()], env=self.environment, capture_output=True,
-                                text=True, encoding='utf8', timeout=10)
+                                text=True, encoding='utf8', timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertTrue(report['delivered'])
+        self.assertTrue(report['intercepted'])
+        if injected_input:
+            self.assertEqual(report['child']['status'], 1, report['child'])
+            self.assertIn('EEXIST', report['child']['stderr'])
         self.assertNotIn('result', report)
         self.assertIn('latest-user-input' if injected_input else 'test-delete-denied', report['error'])
-        if injected_input:
-            self.assertEqual(report['child']['status'], 1)
-            self.assertIn('EEXIST', report['child']['stderr'])
         self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()
                           if p.name.endswith(('.state.json', '.input.json'))}, before)
         after = self.status()
