@@ -2,6 +2,57 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="r229-deepseek-first-use"></a>
+
+## 2026-12-03 DeepSeek CLI（dsh 0.2.2-rc.5）首用边界
+
+本节说明在本仓库 Windows 工作区首次使用 DeepSeek Harness 入口的实测条件和顺序。它是宿主观察说明，不把该宿主列入正式发行适配，也不把一次无头会话的结果外推为普通模型采用、Web 入口或其它版本的行为。
+
+先核对实际入口版本：`dsh --version` 应输出 `0.2.2-rc.5`；版本不符时，下面的观察边界不适用。
+
+### 项目级 Skill 的发现根
+
+在本仓库工作区，`dsh 0.2.2-rc.5` 的原生文件系统 Skill 提供方同时承认两个项目级发现根：`.dsh/skills/`（`project-dsh`，rank `100`）与 `.agents/skills/`（`project-agents`，rank `200`）。在本机对 `dsh 0.2.2-rc.5` 的零模型调用探测中，空工作区返回 `0` 项；仅放入 `.agents/skills/` 时返回 `project-agents`（rank `200`）；同时放入 `.dsh/skills/` 与 `.agents/skills/` 时两者均被发现，且同名 Skill 由 rank `100` 遮蔽 rank `200`。仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`；做项目级试点时，优先装配到 `.dsh/skills/`（若按其它宿主约定单独放入 `.agents/skills/` 也能被发现，只需留意同名会被 `.dsh/skills/` 遮蔽）。
+
+从 `product/skill-sources/` 装配五项共享 Skill（`deliver-demand-driven-outcome` 及四项兄弟 Skill：`coordinate-capabilities`、`maintain-task-continuity`、`manage-plugin-lifecycle`、`verify-and-close-outcome`）时，需同步完成三项宿主适配处理，使示例产物可直接发现并完整使用：(1) `deliver-demand-driven-outcome` 经 [共用入口组合器](../../scripts/accord_skill_sources.py) 的 `compose_entry` 剥除源码分段标记并附带中英文元指导参考文件；(2) `coordinate-capabilities` 附带对应的 `references/native-capabilities.md`（说明 `dsh 0.2.2-rc.5` 的双根发现、无头参数、环境变量隔离、`--session-id` 续接与实盘核验）；(3) `manage-plugin-lifecycle` 将正文模板中的 `{{setup_mechanism}}` 替换为本宿主真实操作路径（`.dsh/skills/` / `.agents/skills/` 项目装配与隔离 `DSH_HOME`）。请在**新建隔离副本**或**未使用目标路径**中执行装配；下方命令在首次写入前会统一预检全部 8 个目标文件及父目录路径，若检测到任何已有文件或路径冲突即非零退出、零写入并完整保留原件，同时提示改用新建隔离副本或独立 `$skillRoot` 目标路径（零模型调用；如需验证 rank `200` 可将 `$skillRoot` 改为未使用的 `.agents/skills` 副本）：
+
+```powershell
+$skillRoot = '.dsh/skills'
+python -B -c "import pathlib, shutil, sys; from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry; root = pathlib.Path(sys.argv[1]); names = ('coordinate-capabilities', 'maintain-task-continuity', 'verify-and-close-outcome'); ed = root / ENTRY; cc_ref = root / 'coordinate-capabilities' / 'references'; ml = root / 'manage-plugin-lifecycle'; targets = [*(root / n / 'SKILL.md' for n in names), cc_ref / 'native-capabilities.md', ed / 'SKILL.md', *(ed / 'references' / r for r in ('meta-guidance.md', 'meta-guidance.zh-CN.md')), ml / 'SKILL.md']; dirs = [root.parent, root, *(root / n for n in names), ed, ed / 'references', cc_ref, ml]; conflicts = [str(p) for p in targets if p.exists() or p.is_symlink()] + [str(d) for d in dirs if (d.exists() or d.is_symlink()) and not d.is_dir()]; conflicts and sys.exit(f'ABORT (no files modified; existing targets preserved): {conflicts}. Re-run in a clean isolated copy or change skillRoot to an unused target path (e.g. .dsh/skills-accord-trial).'); [((root / n).mkdir(parents=True, exist_ok=True), shutil.copyfile(f'product/skill-sources/{n}.md', root / n / 'SKILL.md')) for n in names]; (ed / 'references').mkdir(parents=True, exist_ok=True); (ed / 'SKILL.md').write_bytes(compose_entry(pathlib.Path(ENTRY_SOURCE).read_bytes())[0]); [shutil.copyfile(f'product/skill-sources/{r}', ed / 'references' / r) for r in ('meta-guidance.md', 'meta-guidance.zh-CN.md')]; cc_ref.mkdir(parents=True, exist_ok=True); (cc_ref / 'native-capabilities.md').write_text('# dsh Native Capabilities (0.2.2-rc.5)\n\nUse project Skill roots `.dsh/skills/` (rank 100) or `.agents/skills/` (rank 200), isolate `DSH_HOME` / `DSH_AGENTS_HOME` / `TEMP` / `TMP` / `TMPDIR`, launch headless tasks with `dsh --profile headless --json --permission-mode workspace-write --approval-policy never`, resume with `--session-id <id>`, and verify actual file/diff state plus `final` events before closing.\n', encoding='utf-8'); ml.mkdir(parents=True, exist_ok=True); (ml / 'SKILL.md').write_text(pathlib.Path('product/skill-sources/manage-plugin-lifecycle.md').read_text(encoding='utf-8').replace('{{setup_mechanism}}', 'manual project Skill assembly under `.dsh/skills/` (or `.agents/skills/`) and isolated `DSH_HOME` setup'), encoding='utf-8')" $skillRoot
+```
+
+发现顺序与结构参见 [DeepSeek Harness 架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) 与上游仓库中的 skills 说明文档。
+
+`.dsh/` 与临时装配出的 `.agents/skills/` 均属宿主本地未追踪内容，会出现在 `git status` 中。`python -B -m yiyuan_accord verify --root . --json` 的干净检出检查依赖 `git status --porcelain=v1 --untracked-files=all`，因此只要这些未追踪目录还在工作区内，`checkoutClean` 就会记为 false，`repositoryCandidateReady` 也不能成立。该检查属于候选仓库验证口径，不应与“带项目 Skill 运行无头任务”混同：建议在装配前另用独立干净检出（或单独工作树）运行 `verify`，或等无头会话及并发作业全部结束后再清理并运行 `verify`。收尾清理时只移除本次自建的 `.dsh/` 或 `.agents/` 成员，保留用户原有的项目 Skill、配置和其它未提交工作；切勿在启动任务前把刚装配的项目 Skill 删空。
+
+### Windows 无头会话的隔离前提
+
+Windows 的 ACL 沙箱在命令启动前检查主机临时根。临时根位于工作区内时，宿主以 `SANDBOX_INVALID_TEMP_ROOT` 拒绝，命令不会运行；至少把 `TEMP` 和 `TMP` 指向工作区之外的同一私有目录，并把 `TMPDIR` 一并指向该目录，避免子工具回落到别处。`DSH_HOME` 也应指向独立的空目录：`0.2.2-rc.5` 会按随附无头模板在该目录下生成配置档，而不读取或改写个人的 `~/.dsh`。个人目录通常含凭据、配置覆盖、会话和日志，不应复制进仓库。随附无头模板也不使用 GUI 保存的登录凭据；API key 路由依次读取启动环境、运行目录的 `.env` 和 `$DSH_HOME/.env`，DeepSeek 路由使用 `DEEPSEEK_API_KEY`。隔离主目录后若要调用真实模型，需在这三处之一显式提供，或改用本地固定响应端点。若本机还有用户级 `~/.agents` 源，可同时设置 `DSH_AGENTS_HOME`，避免用户级 Skill 或 `AGENTS.md` 混入。
+
+无头入口与沙箱配置边界参见 [DeepSeek Harness 仓库](https://github.com/deepseek-ai/deepseek-harness) 与 [CLI 说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)。
+
+在装配项目 Skill 前先记录一次干净基线（用 `git status --porcelain=v1 --untracked-files=all` 和 `git diff` 核对没有意外修改或上次运行残留），再按上节命令把五项共享 Skill 装配到 `.dsh/skills/`（或按需放到 `.agents/skills/`），并保持这些文件在启动时仍在位。若在另一次试运行前刚做过干净检出清理，启动前务必确认项目 Skill 已重新装配到位，再于该工作区根启动一次无头任务：
+
+```powershell
+$root = Join-Path $env:USERPROFILE 'dsh-first-use'
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'home'), (Join-Path $root 'tmp') | Out-Null
+$env:DSH_HOME = Join-Path $root 'home'
+$env:TEMP = Join-Path $root 'tmp'
+$env:TMP = $env:TEMP
+$env:TMPDIR = $env:TEMP
+dsh --profile headless --json --permission-mode workspace-write --approval-policy never "<任务>"
+```
+
+`--json` 输出以 `session` 开始、以 `final` 结束的事件流；`--permission-mode workspace-write` 选择工作区写入预设；`--approval-policy never` 让需要人工审批的调用被拒绝，而不是等待无人可答的输入。位置参数是要执行的任务，含空白的任务作为一个参数传入；以 `-` 代替任务文本时从 stdin 读取。恢复同一会话时传入 `--session-id <id>`，并重复 `--permission-mode` 与 `--approval-policy`。
+
+### 超时后的核对顺序
+
+命令或无头会话超时后，不要先删除工作区或直接重跑。宿主超时只说明等待结束，不能证明没有写入。先确认原进程已退出且没有仍能写同一目标的后台作业，再检查 `git status --porcelain=v1 --untracked-files=all`、`git diff` 和任务点名的输出文件；把实际内容与运行前基线对照，区分完整结果、部分写入和未产生效果。`--json` 事件流若没有收到 `final`，不能当作完成回执；进程退出码也不是任务结果的替代品。
+
+只有确认没有并发写者、且残留确属本次任务后，才清理任务自有的临时目录或半成品。需要续接时，用事件流开头报告的 `sessionId` 作为 `--session-id` 恢复；先读实际产物与 diff，再决定补写还是结束。无法确认写者终态或产出归属时，保留现场和恢复路径，等获得更多证据后再处理。
+
+首用顺序可压成四步：核对 `dsh --version`；隔离 `DSH_HOME` 与临时根，记录干净基线后再把项目 Skill 装配到位（勿在启动前删除）；用上述参数在工作区根运行无头任务；超时或异常后先核对产物与 diff，确认收尾后再仅清理本次自建目录或续接。
+
 <a id="r224-antigravity-acp-and-acl"></a>
 
 ## 2026-11-29 共用跨宿主安全发布契约与 Antigravity 1.5.19 ACP 运行实测（PR #3）
