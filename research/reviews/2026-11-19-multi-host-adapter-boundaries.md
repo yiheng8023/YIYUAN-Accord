@@ -12,11 +12,18 @@
 
 ### 项目级 Skill 的发现根
 
-在本仓库工作区，`dsh` 的项目级 Skill 放在工作区根下的 `.dsh/skills/`，而不是 `.agents/skills/`。`0.2.2-rc.5` 的本地 Skill 提供方按 rank 合并两个项目根：`.dsh/skills` 为 100，`.agents/skills` 为 200；同名 Skill 由 rank 100 遮蔽 rank 200。因此在本仓库按 `.dsh/skills/` 安装和核对，不要按其它宿主的约定只写 `.agents/skills/`。本地演练或试点时将五项共享 Skill（`coordinate-capabilities`、`deliver-demand-driven-outcome`、`maintain-task-continuity`、`manage-plugin-lifecycle`、`verify-and-close-outcome`）装配到 `.dsh/skills/`；仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`。
+在本仓库工作区，`dsh 0.2.2-rc.5` 的原生文件系统 Skill 提供方同时承认两个项目级发现根：`.dsh/skills/`（`project-dsh`，rank `100`）与 `.agents/skills/`（`project-agents`，rank `200`）。在本机对 `dsh 0.2.2-rc.5` 的零模型调用探测中，空工作区返回 `0` 项；仅放入 `.agents/skills/` 时返回 `project-agents`（rank `200`）；同时放入 `.dsh/skills/` 与 `.agents/skills/` 时两者均被发现，且同名 Skill 由 rank `100` 遮蔽 rank `200`。仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`；做项目级试点时，优先装配到 `.dsh/skills/`（若按其它宿主约定单独放入 `.agents/skills/` 也能被发现，只需留意同名会被 `.dsh/skills/` 遮蔽）。
+
+从 `product/skill-sources/` 装配五项共享 Skill（`deliver-demand-driven-outcome` 及四项兄弟 Skill：`coordinate-capabilities`、`maintain-task-continuity`、`manage-plugin-lifecycle`、`verify-and-close-outcome`）时，`deliver-demand-driven-outcome` 需通过 [共用入口组合器](../../scripts/accord_skill_sources.py) 的 `compose_entry` 剥除源码分段标记并附带中英文元指导参考文件，其余四项可直接复制为各自子目录下的 `SKILL.md`（其中 `manage-plugin-lifecycle.md` 含 `{{setup_mechanism}}` 占位符，可按需保留或替换为当前宿主说明）。最短可复现装配命令如下（零模型调用；如需验证 rank `200` 可将 `$skillRoot` 改为 `.agents/skills`）：
+
+```powershell
+$skillRoot = '.dsh/skills'
+python -B -c "import pathlib, shutil, sys; from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry; root = pathlib.Path(sys.argv[1]); [((root / n).mkdir(parents=True, exist_ok=True), shutil.copyfile(f'product/skill-sources/{n}.md', root / n / 'SKILL.md')) for n in ('coordinate-capabilities', 'maintain-task-continuity', 'manage-plugin-lifecycle', 'verify-and-close-outcome')]; ed = root / ENTRY; (ed / 'references').mkdir(parents=True, exist_ok=True); (ed / 'SKILL.md').write_bytes(compose_entry(pathlib.Path(ENTRY_SOURCE).read_bytes())[0]); [shutil.copyfile(f'product/skill-sources/{r}', ed / 'references' / r) for r in ('meta-guidance.md', 'meta-guidance.zh-CN.md')]" $skillRoot
+```
 
 发现顺序与结构参见 [DeepSeek Harness 架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) 与上游仓库中的 skills 说明文档。
 
-`.dsh/` 是宿主本地目录，不属于本仓库的受版本控制内容；它会以未追踪目录出现在 `git status` 中。`python -B -m yiyuan_accord verify --root . --json` 的干净检出检查使用 `git status --porcelain=v1 --untracked-files=all`，所以 `.dsh/` 存在时该次报告会把 `checkoutClean` 记为 false，`repositoryCandidateReady` 也不能成立。要在干净检出上运行该核验，先结束所有使用该目录的会话，再把 `.dsh/` 移出工作区或删除；需要再次使用项目 Skill 时，按同一来源重建 `.dsh/skills/`。清理前核对没有正在写入的会话或后台作业。
+`.dsh/` 与临时装配出的 `.agents/skills/` 均属宿主本地未追踪内容，会出现在 `git status` 中。`python -B -m yiyuan_accord verify --root . --json` 的干净检出检查依赖 `git status --porcelain=v1 --untracked-files=all`，因此只要这些未追踪目录还在工作区内，`checkoutClean` 就会记为 false，`repositoryCandidateReady` 也不能成立。该检查属于候选仓库验证口径，不应与“带项目 Skill 运行无头任务”混同：建议在装配前另用独立干净检出（或单独工作树）运行 `verify`，或等无头会话及并发作业全部结束后再清理并运行 `verify`。收尾清理时只移除本次自建的 `.dsh/` 或 `.agents/` 成员，保留用户原有的项目 Skill、配置和其它未提交工作；切勿在启动任务前把刚装配的项目 Skill 删空。
 
 ### Windows 无头会话的隔离前提
 
@@ -24,7 +31,7 @@ Windows 的 ACL 沙箱在命令启动前检查主机临时根。临时根位于�
 
 无头入口与沙箱配置边界参见 [DeepSeek Harness 仓库](https://github.com/deepseek-ai/deepseek-harness) 与 [CLI 说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)。
 
-先把工作区恢复到干净检出：记录 `git status --porcelain=v1 --untracked-files=all` 和 `git diff`，确认没有未提交修改、未追踪的 `.dsh/`、上次运行的输出或临时文件。然后在该工作区根启动一次无头任务：
+在装配项目 Skill 前先记录一次干净基线（用 `git status --porcelain=v1 --untracked-files=all` 和 `git diff` 核对没有意外修改或上次运行残留），再按上节命令把五项共享 Skill 装配到 `.dsh/skills/`（或按需放到 `.agents/skills/`），并保持这些文件在启动时仍在位。若在另一次试运行前刚做过干净检出清理，启动前务必确认项目 Skill 已重新装配到位，再于该工作区根启动一次无头任务：
 
 ```powershell
 $root = Join-Path $env:USERPROFILE 'dsh-first-use'
@@ -44,7 +51,7 @@ dsh --profile headless --json --permission-mode workspace-write --approval-polic
 
 只有确认没有并发写者、且残留确属本次任务后，才清理任务自有的临时目录或半成品。需要续接时，用事件流开头报告的 `sessionId` 作为 `--session-id` 恢复；先读实际产物与 diff，再决定补写还是结束。无法确认写者终态或产出归属时，保留现场和恢复路径，等获得更多证据后再处理。
 
-首用顺序可压成四步：核对 `dsh --version`；隔离 `DSH_HOME` 与临时根并恢复干净工作区；用上述参数运行一次无头任务；超时或异常后先核对产物与 diff，再清理或续接。
+首用顺序可压成四步：核对 `dsh --version`；隔离 `DSH_HOME` 与临时根，记录干净基线后再把项目 Skill 装配到位（勿在启动前删除）；用上述参数在工作区根运行无头任务；超时或异常后先核对产物与 diff，确认收尾后再仅清理本次自建目录或续接。
 
 <a id="r224-antigravity-acp-and-acl"></a>
 
