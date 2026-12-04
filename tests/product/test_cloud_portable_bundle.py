@@ -53,7 +53,10 @@ class CloudPortableBundleTests(unittest.TestCase):
             self.assertLess(len(agents_bytes), builder.MAX_AGENTS_MD_BYTES)
             self.assertIn(meta_text, agents_text)
             self.assertIn(".agents/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md", agents_text)
+            self.assertIn("Installing bundle files does not install a Git hook, wire CI, or execute checks", agents_text)
             self.assertIn("no mid-turn `PreToolUse` interception is active", agents_text)
+            setup_text = (out_dir / "tools" / "setup-accord-cloud.sh").read_text(encoding="utf-8")
+            self.assertIn("setup checks the working tree only when the anchor exists", setup_text)
             self.assertEqual(summary["manifest"]["metaGuidanceSha256"], sha256(meta_bytes).hexdigest())
             self.assertTrue((out_dir / ".accord" / "LICENSE").is_file())
             self.assertTrue((out_dir / ".accord" / "NOTICE").is_file())
@@ -130,6 +133,10 @@ class CloudPortableBundleTests(unittest.TestCase):
             self.assertEqual(res_fresh_1["status"], "installed_agents_md")
             self.assertEqual(res_fresh_1["entryFile"], "AGENTS.md")
             self.assertEqual(res_fresh_1["claudeWiring"], {"status": "wired", "target": "@AGENTS.md"})
+            self.assertTrue(res_fresh_1["filesInstalled"])
+            self.assertFalse(res_fresh_1["hookInstalled"])
+            self.assertFalse(res_fresh_1["ciWired"])
+            self.assertFalse(res_fresh_1["guardExecuted"])
 
             res_fresh_2 = builder.apply_to_workspace(bundle_dir, ws_fresh)
             self.assertEqual(res_fresh_2["status"], "already_up_to_date")
@@ -168,7 +175,13 @@ class CloudPortableBundleTests(unittest.TestCase):
             )
             self.assertEqual(len(anchor_file.read_bytes()), anchor["anchorBytes"])
             self.assertLess(anchor["anchorBytes"], guard.MAX_ANCHOR_BYTES)
-            guard.record_effect(ws, anchor_file, effect_id="eff-01", target_path="deliverable.md")
+            # 相对 anchor_path 须与 verify-guard 一致按 workspace 解析，而非依赖调用方 cwd
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp_dir)
+                guard.record_effect(ws, ".accord/cloud-anchor.json", effect_id="eff-01", target_path="deliverable.md")
+            finally:
+                os.chdir(orig_cwd)
 
             script = str(ROOT / "scripts" / "accord_cloud_guard.py")
             ok_proc = subprocess.run(
@@ -176,7 +189,13 @@ class CloudPortableBundleTests(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(ok_proc.returncode, 0)
-            self.assertTrue(json.loads(ok_proc.stdout.decode("utf-8"))["valid"])
+            ok_json = json.loads(ok_proc.stdout.decode("utf-8"))
+            self.assertTrue(ok_json["valid"])
+            self.assertTrue(ok_json["guardExecuted"])
+
+            # 非 Git 目录下执行 --mode staged 须明确报告 Git 读取失败，而非静默当作缺失
+            with self.assertRaises(OSError):
+                guard.verify_guard(ws, anchor_file, mode="staged", anchor_source="working-tree")
 
             # 已登记产物漂移或删除即使 protectedTargets 完好也必须返回 valid=False 与退出码 2
             deliverable.write_bytes(b"# Modified Deliverable\n")
@@ -526,6 +545,56 @@ class CloudPortableBundleTests(unittest.TestCase):
             self.assertEqual(res_retry["entryFile"], "AGENTS.md")
             self.assertEqual((ws_partial / "AGENTS.md").read_bytes(), v2_agents)
 
+            # 在 dest.write_bytes 之后、post-write 账本更新之前注入 OSError：pendingWrites 留存意图，重试保留 accord_written 并阻止覆盖不同内容的团队原件
+            ws_post_gap = tmp_dir / "ws-post-gap"
+            orig_write_ledger = builder._write_install_ledger
+            ledger_calls = 0
+
+            def fail_after_first_member_write(*args: object, **kwargs: object) -> None:
+                nonlocal ledger_calls
+                ledger_calls += 1
+                if ledger_calls == 2:
+                    raise OSError("simulated crash after dest.write_bytes before post-write ledger commit")
+                orig_write_ledger(*args, **kwargs)
+
+            with patch.object(builder, "_write_install_ledger", fail_after_first_member_write):
+                with self.assertRaises(OSError):
+                    builder.apply_to_workspace(v1_bundle, ws_post_gap)
+            gap_ledger = json.loads((ws_post_gap / ".accord" / "cloud-bundle-installed.json").read_text(encoding="utf-8"))
+            self.assertEqual(gap_ledger["ownedFiles"], {})
+            self.assertEqual(len(gap_ledger["pendingWrites"]), 1)
+            pending_rel = next(iter(gap_ledger["pendingWrites"]))
+            self.assertTrue((ws_post_gap / pending_rel).is_file())
+
+            res_gap_retry = builder.apply_to_workspace(v1_bundle, ws_post_gap)
+            self.assertIn(pending_rel, res_gap_retry["adoptedPendingFiles"])
+            self.assertNotIn(pending_rel, res_gap_retry["reusedExistingFiles"])
+            reconciled_ledger = json.loads((ws_post_gap / ".accord" / "cloud-bundle-installed.json").read_text(encoding="utf-8"))
+            self.assertEqual(reconciled_ledger["ownershipProvenance"][pending_rel], "accord_written")
+            self.assertEqual(reconciled_ledger["pendingWrites"], {})
+            res_gap_v2 = builder.apply_to_workspace(v2a_bundle, ws_post_gap)
+            self.assertEqual(res_gap_v2["entryFile"], "AGENTS.md")
+            self.assertEqual((ws_post_gap / "AGENTS.md").read_bytes(), v2_agents)
+
+            # 若 pendingWrites 记录的摘要与磁盘上既有团队原件字节不一致，重试必须保留团队原件而不接管所有权
+            ws_team_pending = tmp_dir / "ws-team-pending"
+            ws_team_pending.mkdir()
+            team_notice = b"# Untouched Team Notice\n"
+            (ws_team_pending / ".accord").mkdir(parents=True)
+            (ws_team_pending / ".accord" / "NOTICE").write_bytes(team_notice)
+            orig_write_ledger(
+                ws_team_pending,
+                accord_version="3.3.20-dev",
+                entry_file="AGENTS.md",
+                manifest_sha=sha256((v1_bundle / "manifest.json").read_bytes()).hexdigest(),
+                owned_files={},
+                ownership_provenance={},
+                pending_writes={".accord/NOTICE": sha256(v1_notice).hexdigest()},
+            )
+            with self.assertRaises(FileExistsError):
+                builder.apply_to_workspace(v1_bundle, ws_team_pending)
+            self.assertEqual((ws_team_pending / ".accord" / "NOTICE").read_bytes(), team_notice)
+
     def test_multi_worktree_refuses_config_mutation_and_hook_enforces_staged_anchor_and_python_errors(self) -> None:
         with tempfile.TemporaryDirectory(prefix="accord-cloud-wt-scope-") as tmp:
             tmp_dir = Path(tmp)
@@ -590,14 +659,74 @@ class CloudPortableBundleTests(unittest.TestCase):
                     self._git(wt1, "add", "protected.txt")
                     self.assertNotEqual(self._git(wt1, "commit", "-m", "wt1 tamper blocked", check=False).returncode, 0)
 
+                    # 同仓兄弟 worktree 返回 0，而无关 Git 仓库与非 Git 目录均须非零失败关闭
+                    unrelated_repo = tmp_dir / "unrelated-repo"
+                    self._init_repo(unrelated_repo)
+                    unrelated_res = subprocess.run(["sh", str(hook_file)], cwd=unrelated_repo, capture_output=True)
+                    self.assertNotEqual(unrelated_res.returncode, 0)
+                    self.assertIn(b"outside target repository", unrelated_res.stderr)
+
+                    non_git_dir = tmp_dir / "non-git-dir"
+                    non_git_dir.mkdir()
+                    non_git_res = subprocess.run(["sh", str(hook_file)], cwd=non_git_dir, capture_output=True)
+                    self.assertNotEqual(non_git_res.returncode, 0)
+                    self.assertIn(b"outside target repository", non_git_res.stderr)
+
+                    # setup 脚本在无锚点时跳过并明确提示，有锚点时才执行 working-tree 核验（且篡改时返回 2，恢复后返回 0）
+                    setup_sh = wt1 / "tools" / "setup-accord-cloud.sh"
+                    setup_tampered = subprocess.run(["sh", str(setup_sh)], cwd=wt1, capture_output=True)
+                    self.assertEqual(setup_tampered.returncode, 2)
+                    self.assertIn(b"executing working-tree guard check", setup_tampered.stdout)
+                    (wt1 / "protected.txt").write_bytes(b"v1\n")
+                    setup_with_anchor = subprocess.run(["sh", str(setup_sh)], cwd=wt1, capture_output=True)
+                    self.assertEqual(setup_with_anchor.returncode, 0)
+                    self.assertIn(b"executing working-tree guard check", setup_with_anchor.stdout)
+                    anchor_path.unlink()
+                    setup_no_anchor = subprocess.run(["sh", str(setup_sh)], cwd=wt1, capture_output=True)
+                    self.assertEqual(setup_no_anchor.returncode, 0)
+                    self.assertIn(b"only when the anchor exists", setup_no_anchor.stdout)
+
+                # 无 configured_all（core.hooksPath 未配置）但 hooks 物理目录落在仓外，或 git/worktree 探测失败时，默认一律拒绝
                 solo = tmp_dir / "solo"
                 ext_hooks = tmp_dir / "external-shared-hooks"
                 ext_hooks.mkdir()
-                self._init_repo(solo, ("core.hooksPath", ext_hooks.as_posix()))
+                self._init_repo(solo)
+                if os.name != "nt":
+                    shutil.rmtree(solo / ".git" / "hooks")
+                    (solo / ".git" / "hooks").symlink_to(ext_hooks)
+                    with self.assertRaises(PermissionError):
+                        guard.install_git_hook(solo)
+                    (solo / ".git" / "hooks").unlink()
+                    (solo / ".git" / "hooks").mkdir()
+                orig_git_checked = guard._git_checked
+
+                def fake_external_hooks_no_cfg(ws_arg: Path, *args: str) -> str:
+                    if args == ("rev-parse", "--git-path", "hooks"):
+                        return str(ext_hooks)
+                    return orig_git_checked(ws_arg, *args)
+
+                with patch.object(guard, "_git_checked", side_effect=fake_external_hooks_no_cfg):
+                    with self.assertRaises(PermissionError):
+                        guard.install_git_hook(solo)
+
+                def fake_worktree_probe_fail(ws_arg: Path, *args: str) -> str:
+                    if args == ("worktree", "list", "--porcelain"):
+                        raise OSError("simulated worktree probe failure")
+                    return orig_git_checked(ws_arg, *args)
+
+                with patch.object(guard, "_git_checked", side_effect=fake_worktree_probe_fail):
+                    with self.assertRaises(PermissionError):
+                        guard.install_git_hook(solo)
+
+                self._git(solo, "config", "core.hooksPath", ext_hooks.as_posix())
                 with self.assertRaises(PermissionError):
                     guard.install_git_hook(solo)
                 self.assertFalse((ext_hooks / "pre-commit").exists())
-                self.assertEqual(guard.install_git_hook(solo, allow_shared_hooks=True)["scope"], "authorized_shared_hooks")
+                auth_hook = guard.install_git_hook(solo, allow_shared_hooks=True)
+                self.assertEqual(auth_hook["scope"], "authorized_shared_hooks")
+                self.assertTrue(auth_hook["hookInstalled"])
+                self.assertFalse(auth_hook["ciWired"])
+                self.assertFalse(auth_hook["guardExecuted"])
                 self.assertTrue((ext_hooks / "pre-commit").is_file())
             finally:
                 self._git(wt1, "worktree", "remove", "--force", str(wt2), check=False)

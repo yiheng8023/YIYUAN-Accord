@@ -166,15 +166,56 @@ def _load_and_validate_anchor(anchor_path: str | Path) -> dict[str, Any]:
     return _validate_anchor_object(raw)
 
 
-def _read_staged_blob_bytes(ws_root: Path, norm_path: str) -> bytes | None:
-    """读取 Git 暂存区索引对象原始字节；未在暂存区或已暂存删除时返回 None。"""
-    proc = subprocess.run(
-        ["git", "show", f":{norm_path}"],
+def _run_git(ws_root: Path, *args: str, text: bool = False) -> subprocess.CompletedProcess[Any]:
+    return subprocess.run(
+        ["git", *args],
         cwd=ws_root,
         capture_output=True,
+        text=text,
+        encoding="utf-8" if text else None,
+        errors="replace" if text else None,
     )
+
+
+def _git_checked(ws_root: Path, *args: str) -> str:
+    """执行只读 Git 查询；非零退出时显式抛出 OSError，避免将故障静默当作缺失。"""
+    proc = _run_git(ws_root, *args, text=True)
     if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        raise OSError(f"Git command failed (git {' '.join(args)}): {detail}")
+    return proc.stdout.strip()
+
+
+def _git_config_get(ws_root: Path, key: str, *, worktree: bool = False) -> str | None:
+    """读取 Git 配置项；键未设置（exit 1 且无 stderr）返回 None，实际读取错误抛出 OSError。"""
+    args = ("config", "--worktree", "--get", key) if worktree else ("config", "--get", key)
+    proc = _run_git(ws_root, *args, text=True)
+    if proc.returncode == 0:
+        val = proc.stdout.strip()
+        return val if val else None
+    if proc.returncode == 1 and not proc.stderr.strip():
         return None
+    detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+    raise OSError(f"Git config read failed ({key}): {detail}")
+
+
+def _is_path_staged(ws_root: Path, norm_path: str) -> bool:
+    """先通过 git ls-files --stage 判断路径是否在暂存区索引中，区分未暂存与 Git 读取失败。"""
+    proc = _run_git(ws_root, "ls-files", "--stage", "-z", "--", norm_path)
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip() or f"exit code {proc.returncode}"
+        raise OSError(f"Git index query failed for {norm_path}: {detail}")
+    return bool(proc.stdout)
+
+
+def _read_staged_blob_bytes(ws_root: Path, norm_path: str) -> bytes | None:
+    """读取 Git 暂存区索引对象原始字节；未在暂存区或已暂存删除时返回 None，读取失败抛出 OSError。"""
+    if not _is_path_staged(ws_root, norm_path):
+        return None
+    proc = _run_git(ws_root, "show", f":{norm_path}")
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip() or f"exit code {proc.returncode}"
+        raise OSError(f"Git staged blob read failed for {norm_path}: {detail}")
     return proc.stdout
 
 
@@ -187,7 +228,9 @@ def record_effect(
 ) -> dict[str, Any]:
     """登记已在磁盘落盘的交付产物 SHA-256 摘要，防止跨回合/跨宿主盲目重写。"""
     ws_root = Path(workspace)
-    a_path = Path(anchor_path)
+    ws_resolved = ws_root.resolve()
+    raw_anchor = Path(anchor_path)
+    a_path = raw_anchor if raw_anchor.is_absolute() else (ws_resolved / raw_anchor)
     anchor = _load_and_validate_anchor(a_path)
     norm, target_file, inside_ws = _resolve_under_workspace(ws_root, target_path)
     if not inside_ws:
@@ -212,25 +255,16 @@ def record_effect(
 
 def _read_staged_blob_sha256(ws_root: Path, norm_path: str) -> str | None:
     """读取 Git 暂存区索引对象内容并计算 SHA-256；未在暂存区或已暂存删除时返回 None。"""
-    proc = subprocess.run(
-        ["git", "show", f":{norm_path}"],
-        cwd=ws_root,
-        capture_output=True,
-    )
-    if proc.returncode != 0:
-        return None
-    return sha256(proc.stdout).hexdigest()
+    data = _read_staged_blob_bytes(ws_root, norm_path)
+    return None if data is None else sha256(data).hexdigest()
 
 
-def _read_staged_filtered_sha256(ws_root: Path, norm_path: str) -> str | None:
+def _read_staged_filtered_sha256(ws_root: Path, norm_path: str) -> str:
     """在原样索引摘要不匹配时，读取经 Git 仓过滤器（如 core.autocrlf）还原后的工作区视图 SHA-256。"""
-    proc = subprocess.run(
-        ["git", "cat-file", "--filters", f":{norm_path}"],
-        cwd=ws_root,
-        capture_output=True,
-    )
+    proc = _run_git(ws_root, "cat-file", "--filters", f":{norm_path}")
     if proc.returncode != 0:
-        return None
+        detail = proc.stderr.decode("utf-8", errors="replace").strip() or f"exit code {proc.returncode}"
+        raise OSError(f"Git filtered blob read failed for {norm_path}: {detail}")
     return sha256(proc.stdout).hexdigest()
 
 
@@ -332,7 +366,7 @@ def _resolve_anchor_for_guard(
         if staged_bytes is not None:
             anchor = _validate_anchor_object(json.loads(staged_bytes.decode("utf-8")))
             return anchor, "staged_index"
-        if _git_stdout(ws_resolved, "diff", "--cached", "--name-only", "--diff-filter=D", "--", rel_anchor):
+        if _git_checked(ws_resolved, "diff", "--cached", "--name-only", "--diff-filter=D", "--", rel_anchor):
             raise FileNotFoundError(f"Anchor is staged for deletion in Git index: {rel_anchor}")
         return _load_and_validate_anchor(a_target), "local_untracked_policy"
 
@@ -401,6 +435,8 @@ def verify_guard(
 
     return {
         "valid": len(violations) == 0,
+        "guardExecuted": True,
+        "executionStatus": "passed" if len(violations) == 0 else "failed",
         "mode": norm_mode,
         "anchorSource": resolved_anchor_source,
         "verificationScope": verification_scope,
@@ -412,21 +448,6 @@ def verify_guard(
         "effectResults": effect_results,
         "violations": violations,
     }
-
-
-def _git_stdout(ws_root: Path, *args: str) -> str | None:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=ws_root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if proc.returncode != 0:
-        return None
-    val = proc.stdout.strip()
-    return val if val else None
 
 
 def _is_path_within(child: Path, parent: Path) -> bool:
@@ -442,58 +463,107 @@ def _resolve_git_hooks_dir(
     *,
     allow_shared_hooks: bool = False,
 ) -> tuple[Path, str, Path]:
-    """解析 Hook 目录但不自动改写 Git 配置；多 worktree/complex 配置下未授权则拒绝并给出显式入口。"""
-    top_raw = _git_stdout(ws_root, "rev-parse", "--show-toplevel")
-    git_dir_raw = _git_stdout(ws_root, "rev-parse", "--git-dir")
-    common_dir_raw = _git_stdout(ws_root, "rev-parse", "--git-common-dir")
-    hooks_raw = _git_stdout(ws_root, "rev-parse", "--git-path", "hooks")
+    """解析最终物理 Hook 目录并严格校验证可证明的仓库归属；无法证明单工作树独占归属时默认拒绝。"""
+    try:
+        top_raw = _git_checked(ws_root, "rev-parse", "--show-toplevel")
+        git_dir_raw = _git_checked(ws_root, "rev-parse", "--git-dir")
+        hooks_raw = _git_checked(ws_root, "rev-parse", "--git-path", "hooks")
+    except OSError as exc:
+        raise FileNotFoundError(f"Git repository hooks path could not be resolved under workspace: {ws_root} ({exc})") from exc
+
     if not top_raw or not git_dir_raw or not hooks_raw:
         raise FileNotFoundError(f"Git repository hooks path could not be resolved under workspace: {ws_root}")
 
-    def _abs_under_ws(raw: str) -> Path:
+    def _abs_under(base: Path, raw: str) -> Path:
         p = Path(raw)
-        return (p if p.is_absolute() else (ws_root / p)).resolve()
+        return (p if p.is_absolute() else (base / p)).resolve()
 
     top_path = Path(top_raw).resolve()
-    git_dir = _abs_under_ws(git_dir_raw)
-    common_dir = _abs_under_ws(common_dir_raw) if common_dir_raw else git_dir
-    hooks_path = _abs_under_ws(hooks_raw)
-
-    wt_list_raw = _git_stdout(ws_root, "worktree", "list", "--porcelain") or ""
-    wt_roots = [Path(line[9:]) for line in wt_list_raw.splitlines() if line.startswith("worktree ")]
-    shares_sibling_hooks = False
-    for wt in wt_roots:
-        try:
-            if wt.resolve() == top_path:
-                continue
-            other_raw = _git_stdout(wt, "rev-parse", "--git-path", "hooks")
-            if other_raw:
-                other_p = Path(other_raw)
-                other_resolved = (other_p if other_p.is_absolute() else (wt / other_p)).resolve()
-                if other_resolved == hooks_path:
-                    shares_sibling_hooks = True
-                    break
-        except OSError:
-            shares_sibling_hooks = True
-            break
-
-    is_multi_worktree = len(wt_roots) > 1 or git_dir != common_dir or not _is_path_within(git_dir, common_dir)
-    core_bare = (_git_stdout(ws_root, "config", "--get", "core.bare") or "").lower() == "true"
-    core_worktree = _git_stdout(ws_root, "config", "--get", "core.worktree")
-    configured_all = _git_stdout(ws_root, "config", "--get", "core.hooksPath")
-    configured_wt = _git_stdout(ws_root, "config", "--worktree", "--get", "core.hooksPath")
-    in_current_repo = _is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)
-
-    if configured_wt and in_current_repo and not shares_sibling_hooks and not core_bare and not core_worktree:
-        return hooks_path, "worktree_isolated_hooks", top_path
+    git_dir = _abs_under(ws_root, git_dir_raw)
+    hooks_path = _abs_under(ws_root, hooks_raw)
 
     if allow_shared_hooks:
         return hooks_path, "authorized_shared_hooks", top_path
 
-    if core_bare or core_worktree or is_multi_worktree or shares_sibling_hooks or (configured_all and not in_current_repo):
+    unproven_reasons: list[str] = []
+    shared_reasons: list[str] = []
+
+    common_dir: Path | None = None
+    try:
+        common_dir_raw = _git_checked(ws_root, "rev-parse", "--git-common-dir")
+        if not common_dir_raw:
+            unproven_reasons.append("empty --git-common-dir")
+        else:
+            common_dir = _abs_under(ws_root, common_dir_raw)
+    except OSError as exc:
+        unproven_reasons.append(f"--git-common-dir failed: {exc}")
+
+    wt_roots: list[Path] = []
+    try:
+        wt_list_raw = _git_checked(ws_root, "worktree", "list", "--porcelain")
+        wt_roots = [Path(line[9:]).resolve() for line in wt_list_raw.splitlines() if line.startswith("worktree ")]
+        if not wt_roots or top_path not in wt_roots:
+            unproven_reasons.append("worktree list did not affirmatively include target toplevel")
+    except OSError as exc:
+        unproven_reasons.append(f"worktree list failed: {exc}")
+
+    shares_sibling_hooks = False
+    for wt in wt_roots:
+        if wt == top_path:
+            continue
+        try:
+            other_raw = _git_checked(wt, "rev-parse", "--git-path", "hooks")
+            if not other_raw:
+                unproven_reasons.append(f"sibling worktree hook path empty for {wt}")
+                break
+            other_resolved = _abs_under(wt, other_raw)
+        except OSError as exc:
+            unproven_reasons.append(f"sibling worktree hook probe failed for {wt}: {exc}")
+            break
+        if other_resolved == hooks_path:
+            shares_sibling_hooks = True
+            break
+
+    core_bare = False
+    core_worktree: str | None = None
+    configured_all: str | None = None
+    configured_wt: str | None = None
+    try:
+        core_bare = (_git_config_get(ws_root, "core.bare") or "").lower() == "true"
+        core_worktree = _git_config_get(ws_root, "core.worktree")
+        configured_all = _git_config_get(ws_root, "core.hooksPath")
+        configured_wt = _git_config_get(ws_root, "core.hooksPath", worktree=True)
+    except OSError as exc:
+        unproven_reasons.append(f"git config probe failed: {exc}")
+
+    in_current_worktree = _is_path_within(hooks_path, top_path) or _is_path_within(hooks_path, git_dir)
+    is_multi_worktree = (
+        len(wt_roots) > 1
+        or common_dir is None
+        or git_dir != common_dir
+        or not _is_path_within(git_dir, common_dir)
+    )
+
+    if core_bare:
+        shared_reasons.append("core.bare=true")
+    if core_worktree:
+        shared_reasons.append(f"core.worktree={core_worktree}")
+    if not in_current_worktree:
+        shared_reasons.append(f"hooks_path {hooks_path} resolves outside current repo/worktree")
+    if shares_sibling_hooks:
+        shared_reasons.append("hooks_path is shared with a sibling worktree")
+
+    if configured_wt and not unproven_reasons and not shared_reasons:
+        return hooks_path, "worktree_isolated_hooks", top_path
+
+    if is_multi_worktree:
+        shared_reasons.append("multi-worktree repository without worktree-isolated core.hooksPath")
+
+    if unproven_reasons or shared_reasons:
+        reasons = "; ".join([*shared_reasons, *unproven_reasons])
         raise PermissionError(
-            f"Refusing to mutate shared Git config or write shared hooks ({hooks_path}); configure "
-            "worktree-local core.hooksPath manually, run verify-guard in CI (--mode staged --anchor-source staged), "
+            f"Refusing to mutate shared Git config or write unverified/shared hooks ({hooks_path}: {reasons}); "
+            "configure worktree-local core.hooksPath manually, run verify-guard in CI (--mode staged --anchor-source staged), "
             "or pass allow_shared_hooks=True (--allow-shared-hooks)"
         )
 
@@ -524,7 +594,13 @@ def install_git_hook(
             raise FileExistsError(f"Refusing to overwrite existing user pre-commit hook: {hook_file}")
 
     hooks_dir.mkdir(parents=True, exist_ok=True)
-    target_top_posix = target_toplevel.as_posix().replace('"', '\\"')
+    target_top_escaped = (
+        target_toplevel.as_posix()
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+    )
     script_body = (
         "#!/usr/bin/env sh\n"
         f"{HOOK_MARKER}\n"
@@ -538,8 +614,26 @@ def install_git_hook(
         "  exit 1\n"
         "fi\n"
         "rc=0\n"
-        '"$PY_BIN" -c \'import os, pathlib, sys; sys.exit(0 if os.path.samefile(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(".").resolve()) else 10)\' '
-        f'"{target_top_posix}" || rc=$?\n'
+        '"$PY_BIN" -c \'import os, pathlib, subprocess, sys\n'
+        "target = pathlib.Path(sys.argv[1]).resolve()\n"
+        'cwd = pathlib.Path(".").resolve()\n'
+        "if os.path.samefile(target, cwd):\n"
+        "    sys.exit(0)\n"
+        "def common_dir(p):\n"
+        "    try:\n"
+        '        r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=str(p), capture_output=True, text=True)\n'
+        "    except OSError:\n"
+        "        return None\n"
+        "    if r.returncode != 0 or not r.stdout.strip():\n"
+        "        return None\n"
+        "    d = pathlib.Path(r.stdout.strip())\n"
+        "    return (d if d.is_absolute() else (p / d)).resolve()\n"
+        "tc = common_dir(target)\n"
+        "cc = common_dir(cwd)\n"
+        "if tc is not None and cc is not None and os.path.samefile(tc, cc):\n"
+        "    sys.exit(10)\n"
+        'sys.stderr.write(f"YIYUAN Accord guard error: current directory ({cwd}) is outside target repository ({target}) or repository identity could not be confirmed.\\n")\n'
+        f'sys.exit(12)\' "{target_top_escaped}" || rc=$?\n'
         'if [ "$rc" -eq 10 ]; then\n'
         "  exit 0\n"
         "fi\n"
@@ -559,6 +653,9 @@ def install_git_hook(
         "targetWorkspace": str(target_toplevel),
         "crossWorktreeGuard": True,
         "status": "installed",
+        "hookInstalled": True,
+        "ciWired": False,
+        "guardExecuted": False,
         "mode": "staged",
         "anchorSource": "staged",
         "enforcementBoundary": ENFORCEMENT_BOUNDARY,

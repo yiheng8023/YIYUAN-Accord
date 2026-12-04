@@ -51,8 +51,9 @@ permissions; report unsupported host hooks or missing MCP capabilities explicitl
 """
 
 CLAUDE_POINTER_BODY = (
-    "On-demand workflow Skills are located under `.claude/skills/` and `.agents/skills/`.\n"
-    "Deterministic protected-file checks run at Git `pre-commit` (`--mode staged`) / CI via `tools/accord_cloud_guard.py`.\n"
+    "On-demand workflow Skills are installed under `.claude/skills/` and `.agents/skills/`.\n"
+    "Deterministic protected-file checks via `tools/accord_cloud_guard.py` execute only when a Git "
+    "`pre-commit` hook (`--mode staged`) is installed, CI is wired, or `verify-guard` is run explicitly against an anchor.\n"
 )
 
 SETUP_SCRIPT_SH = """#!/usr/bin/env sh
@@ -63,9 +64,12 @@ if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
 else
   PY_BIN=python
 fi
-echo "YIYUAN Accord cloud bundle ready. Open standard files: AGENTS.md (or AGENTS.accord.md), .agents/skills/, tools/accord_cloud_guard.py"
+echo "YIYUAN Accord cloud bundle files installed: AGENTS.md (or AGENTS.accord.md), .agents/skills/, tools/accord_cloud_guard.py (hooks and CI remain separate until installed/wired)."
 if [ -f ".accord/cloud-anchor.json" ] && [ -f "tools/accord_cloud_guard.py" ]; then
+  echo "Anchor found (.accord/cloud-anchor.json); executing working-tree guard check..."
   "$PY_BIN" -B tools/accord_cloud_guard.py verify-guard --workspace "." --anchor ".accord/cloud-anchor.json" --mode working-tree
+else
+  echo "No .accord/cloud-anchor.json found; skipping working-tree guard execution (setup checks the working tree only when the anchor exists)."
 fi
 """
 
@@ -83,15 +87,18 @@ def _compose_agents_md(meta_guidance_en: str) -> bytes:
     )
     footer = (
         "\n\n## Cloud Progressive Routing & Degradation Boundary\n\n"
-        "- **On-demand Skills (`.agents/skills/`, and `.claude/skills/` when wired):** Read the relevant `SKILL.md` only when needed:\n"
+        "- **On-demand Skills (`.agents/skills/`, and `.claude/skills/` when installed):** Read the relevant `SKILL.md` only when needed:\n"
         "  - Task coordination & entry duties: `.agents/skills/deliver-demand-driven-outcome/SKILL.md`\n"
         "  - Capability discovery & delegation boundaries: `.agents/skills/coordinate-capabilities/SKILL.md`\n"
         "  - Interruption recovery & sole-writer reconciliation: `.agents/skills/maintain-task-continuity/SKILL.md`\n"
         "  - Plugin/extension setup & rollback hygiene: `.agents/skills/manage-plugin-lifecycle/SKILL.md`\n"
         "  - Verification & completion closure: `.agents/skills/verify-and-close-outcome/SKILL.md`\n"
         "- **Zero-Hook / Zero-MCP Cloud Boundary:** In cloud sandboxes without command hooks or local stdio MCP, "
-        "`AGENTS.md` handles turn-0 guidance delivery while `tools/accord_cloud_guard.py` (`pre-commit` `--mode staged` / CI) "
-        "enforces protected-file `SHA-256` checks before commit/merge; no mid-turn `PreToolUse` interception is active.\n"
+        "`AGENTS.md` delivers turn-0 guidance only. Installing bundle files does not install a Git hook, wire CI, "
+        "or execute checks: `tools/accord_cloud_guard.py` enforces protected-file `SHA-256` checks only when a "
+        "`pre-commit` hook is installed (`install-git-hook`, `--mode staged`), CI is wired (`verify-guard`), or "
+        "`tools/setup-accord-cloud.sh` runs with an existing `.accord/cloud-anchor.json` (`--mode working-tree`); "
+        "no mid-turn `PreToolUse` interception is active.\n"
         "- **Dual-Track Honesty & Single-Model Blind Review:** Keep verified `Proof Track` facts separate from "
         "unverified `Foresight Track` hypotheses, and use `tools/accord_cloud_guard.py blind-review-packet` for "
         "context-stripped diff verification.\n"
@@ -187,9 +194,9 @@ def build_cloud_bundle_files(*, include_claude_md: bool = False) -> dict[str, by
         "agentsMdBytes": len(agents_md_bytes),
         "cloudSubstitutionMap": {
             "turn0Guidance": "AGENTS.md (or AGENTS.accord.md when user AGENTS.md exists)",
-            "onDemandWorkflows": ".agents/skills/*/SKILL.md (plus .claude/skills/*/SKILL.md when CLAUDE wiring enabled)",
-            "deterministicGuard": "tools/accord_cloud_guard.py --mode staged via .git hooks & CI",
-            "environmentBootstrap": "tools/setup-accord-cloud.sh",
+            "onDemandWorkflows": ".agents/skills/*/SKILL.md (plus .claude/skills/*/SKILL.md when CLAUDE files installed)",
+            "deterministicGuard": "tools/accord_cloud_guard.py (executes only when git hook installed, CI wired, or invoked explicitly)",
+            "environmentBootstrap": "tools/setup-accord-cloud.sh (runs verify-guard --mode working-tree only when .accord/cloud-anchor.json exists)",
             "singleModelBlindReview": "tools/accord_cloud_guard.py blind-review-packet",
         },
         "files": {path: sha256(data).hexdigest() for path, data in sorted(files.items())},
@@ -269,6 +276,16 @@ def _load_install_ledger(ws: Path) -> dict[str, Any]:
             _validate_ledger_rel(rel, "ownershipProvenance")
             if prov not in ("accord_written", "legacy_unverified"):
                 raise ValueError(f"Invalid provenance value in install ledger for {rel!r}: {prov!r}")
+    pending_raw = raw.get("pendingWrites")
+    if pending_raw is None:
+        raw["pendingWrites"] = {}
+    elif not isinstance(pending_raw, dict):
+        raise ValueError("Invalid pendingWrites object in install ledger")
+    else:
+        for rel, digest in pending_raw.items():
+            _validate_ledger_rel(rel, "pendingWrites")
+            if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+                raise ValueError(f"Invalid SHA-256 digest in pendingWrites for {rel!r}")
     return raw
 
 
@@ -280,6 +297,7 @@ def _write_install_ledger(
     manifest_sha: str,
     owned_files: dict[str, str],
     ownership_provenance: dict[str, str],
+    pending_writes: dict[str, str] | None = None,
 ) -> None:
     payload = {
         "schema": "yiyuan.accord.cloud_install_ledger.v1",
@@ -288,6 +306,7 @@ def _write_install_ledger(
         "manifestSha256": manifest_sha,
         "ownedFiles": dict(sorted(owned_files.items())),
         "ownershipProvenance": dict(sorted(ownership_provenance.items())),
+        "pendingWrites": dict(sorted((pending_writes or {}).items())),
     }
     ledger_path = ws / INSTALL_LEDGER_REL
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
@@ -321,6 +340,22 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
     ownership_provenance: dict[str, str] = {
         str(k): str(v) for k, v in provenance_raw.items()
     } if isinstance(provenance_raw, dict) else {}
+    pending_raw = ledger.get("pendingWrites", {})
+    pending_writes: dict[str, str] = {
+        str(k): str(v) for k, v in pending_raw.items()
+    } if isinstance(pending_raw, dict) else {}
+    had_pending_writes = bool(pending_writes)
+    adopted_pending_files: list[str] = []
+    # 若上次在落盘后、提交账本前中断且磁盘字节匹配待写摘要，则承接为 accord_written；字节不符则保留既有文件
+    for rel, pending_sha in list(pending_writes.items()):
+        _validate_ledger_rel(rel, "pendingWrites")
+        dest = ws / rel
+        if dest.is_file() and not dest.is_symlink():
+            if sha256(dest.read_bytes()).hexdigest() == pending_sha:
+                owned_files[rel] = pending_sha
+                ownership_provenance[rel] = "accord_written"
+                adopted_pending_files.append(rel)
+        pending_writes.pop(rel, None)
     legacy_unverified = [k for k, v in ownership_provenance.items() if v == "legacy_unverified"]
 
     def _is_verified_owned(rel: str, disk: bytes) -> bool:
@@ -427,14 +462,27 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
     manifest_sha = sha256(manifest_bytes).hexdigest()
     next_owned = dict(owned_files)
     next_prov = dict(ownership_provenance)
+    next_pending: dict[str, str] = {}
     written_files: list[str] = []
     for rel in sorted([*created_files, *updated_files]):
         expected_bytes = planned[rel]
+        expected_sha = sha256(expected_bytes).hexdigest()
         dest = ws / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
+        next_pending[rel] = expected_sha
+        _write_install_ledger(
+            ws,
+            accord_version=accord_version,
+            entry_file=entry_file,
+            manifest_sha=manifest_sha,
+            owned_files=next_owned,
+            ownership_provenance=next_prov,
+            pending_writes=next_pending,
+        )
         dest.write_bytes(expected_bytes)
         written_files.append(rel)
-        next_owned[rel] = sha256(expected_bytes).hexdigest()
+        next_pending.pop(rel, None)
+        next_owned[rel] = expected_sha
         next_prov[rel] = "accord_written"
         _write_install_ledger(
             ws,
@@ -443,12 +491,13 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
             manifest_sha=manifest_sha,
             owned_files=next_owned,
             ownership_provenance=next_prov,
+            pending_writes=next_pending,
         )
 
     for rel in unchanged_owned_files:
         next_owned[rel] = sha256(planned[rel]).hexdigest()
         next_prov[rel] = "accord_written"
-    if not written_files or unchanged_owned_files:
+    if not written_files or unchanged_owned_files or had_pending_writes:
         _write_install_ledger(
             ws,
             accord_version=accord_version,
@@ -456,6 +505,7 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
             manifest_sha=manifest_sha,
             owned_files=next_owned,
             ownership_provenance=next_prov,
+            pending_writes=next_pending,
         )
 
     status = "already_up_to_date" if (not written_files and base_status != "preserved_existing_user_agents_md") else base_status
@@ -466,10 +516,16 @@ def apply_to_workspace(bundle_dir: str | Path, workspace_dir: str | Path) -> dic
         "createdFiles": sorted(created_files),
         "updatedFiles": sorted(updated_files),
         "reusedExistingFiles": sorted(reused_existing_files),
+        "adoptedPendingFiles": sorted(adopted_pending_files),
         "legacyUnverifiedFiles": sorted(legacy_unverified),
         "writtenFiles": written_files,
         "installedFiles": sorted(planned.keys()),
         "ledgerPath": INSTALL_LEDGER_REL,
+        "filesInstalled": True,
+        "hookInstalled": False,
+        "ciWired": False,
+        "guardExecuted": False,
+        "activationBoundary": "bundle_files_installed_only_hooks_ci_and_execution_separate",
     }
 
 

@@ -392,10 +392,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5475000,
+      "maxProductCodeAndTestBytes": 5482000,
       "maxTrackedFiles": 249,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Measured 5,199,297 bytes across 249 tracked files after R3 review fixes (no auto git config mutation, fail-closed hook exit-10/Python check, staged-deleted anchor guard, legacy v1 ownershipProvenance + incremental ledger writes, and 9 regression tests) on top of c0fa435e. Minimal ceiling 5,475,000 (+13,000 over 5,462,000) keeps 5% headroom; shrinking below 5,188,900 would drop R3 regression coverage."
+      "rationale": "Measured 5,207,404 bytes across 249 tracked files after R4 review fixes (pendingWrites write-intent ledger + crash-gap adoption, physical hooks_path/worktree ownership proof + explicit Git read errors, record_effect relative anchor parity, same-repo hook identity check, wording distinctions, and validate.yml trigger alignment) on top of c0fa435e. Minimal ceiling 5,482,000 (+522 bytes over 5,481,478 5% threshold) keeps 5% headroom; shrinking below 5,200,000 would drop R4 crash-gap and worktree/hook regression coverage."
     }
   },
   "source": {
