@@ -1,10 +1,10 @@
 """便携四节点活体工作图、反私有死链守卫与跨宿主交接原型（EXP-3）。
 
-本模块以“图作为单一机器状态真源，文件系统与 Git 作为内容寻址承载”为核心设计：
+职责边界：图仅保存任务事实（暂停线、受保护目标与期望摘要、未决窄锁），真实文件/Git 对象是否存留或漂移须在接收端回读核证，暂停与拒写须由接收端宿主在写前落实。
 1. 仅使用 4 类活跃节点（intent_pause、capability、effect、unknown）表达跨宿主因果链；
 2. 原生支持合法孤立/探索节点（allowIsolated/exploratory），体现有序闭环与无序探索并存；
 3. 强制拦截本机私有绝对路径、.tmp 与宿主私有 URI，杜绝不可移植死链进入工作图；
-4. 导出严格 < 4 KB 的跨宿主交接信封，接收端无需源对话长日志即可防重复写、守暂停、保资产；
+4. 导出严格 < 4 KB 的跨宿主交接信封；接收端无需源对话长日志，回读磁盘或 Git 对象后输出逐项裁决供宿主落实防重复写、守暂停与保资产；
 5. 支持闭合节点凋亡裁剪与一屏 CURRENT.md 自动投影，消除多文档手工对齐税。
 """
 
@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import sys
 from typing import Any, Mapping, Sequence
 
@@ -261,17 +262,94 @@ def _directory_is_case_insensitive(directory: Path) -> bool | None:
             return False
         candidate = resolved_dir / swapped
         try:
-            if candidate.exists():
-                return os.path.samefile(entry.path, candidate)
+            entry_lst = os.lstat(entry.path)
+        except OSError:
+            continue
+        try:
+            cand_lst = os.lstat(candidate)
+        except FileNotFoundError:
             return False
         except OSError:
-            return None
+            continue
+        if getattr(entry_lst, "st_ino", 0) != 0 and getattr(cand_lst, "st_ino", 0) != 0:
+            return os.path.samestat(entry_lst, cand_lst)
     return None
 
 
 def _workspace_is_case_insensitive(ws: Path) -> bool | None:
     """只读探测工作区目录自身是否大小写不敏感；无法确定时返回 None。"""
     return _directory_is_case_insensitive(ws)
+
+
+def _dir_ci_for_scope(existing_dir: Path, case_insensitive: bool | None) -> bool | None:
+    return case_insensitive if case_insensitive is not None else _directory_is_case_insensitive(existing_dir)
+
+
+def _scope_keys_for_step(
+    dev: int,
+    ino: int,
+    tail: str,
+    parent_ci: bool | None,
+) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    precise = {("uncertain_scope", dev, ino, tail)}
+    unknown_ci: set[tuple[Any, ...]] = set()
+    if parent_ci is True:
+        precise.add(("uncertain_scope_ci", dev, ino, tail.lower()))
+    elif parent_ci is None:
+        unknown_ci.add(("uncertain_scope_unknown_ci", dev, ino, tail.lower()))
+    return precise, unknown_ci
+
+
+def _uncertain_scope_keys(
+    ws_resolved: Path,
+    rel_resolved: Path,
+    *,
+    case_insensitive: bool | None = None,
+) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    """计算目标及已可读祖先目录的局部不确定范围键，供保护目标与动作按同一解析基线比对。"""
+    rel_parts = [p for p in rel_resolved.parts if p and p != "."]
+    all_precise: set[tuple[Any, ...]] = set()
+    all_unknown_ci: set[tuple[Any, ...]] = set()
+    deepest_precise: set[tuple[Any, ...]] = set()
+    deepest_unknown_ci: set[tuple[Any, ...]] = set()
+    existing_dir = ws_resolved
+    for idx, part in enumerate(rel_parts):
+        try:
+            p_st = existing_dir.stat()
+            p_ino = getattr(p_st, "st_ino", 0)
+        except OSError:
+            p_st = None
+            p_ino = 0
+        if p_st is None or p_ino == 0:
+            rel_key = ("uncertain_rel", rel_resolved.as_posix())
+            all_precise.add(rel_key)
+            deepest_precise = {rel_key}
+            deepest_unknown_ci = set()
+            break
+        parent_ci = _dir_ci_for_scope(existing_dir, case_insensitive)
+        step_p, step_u = _scope_keys_for_step(p_st.st_dev, p_ino, part, parent_ci)
+        all_precise.update(step_p)
+        all_unknown_ci.update(step_u)
+        deepest_precise, deepest_unknown_ci = step_p, step_u
+        if idx == len(rel_parts) - 1:
+            break
+        nxt = existing_dir / part
+        try:
+            nxt_resolved = nxt.resolve()
+            nxt_resolved.relative_to(ws_resolved)
+            d_st = nxt.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            tail = "/".join(rel_parts[idx:])
+            deepest_precise, deepest_unknown_ci = _scope_keys_for_step(p_st.st_dev, p_ino, tail, parent_ci)
+            all_precise.update(deepest_precise)
+            all_unknown_ci.update(deepest_unknown_ci)
+            break
+        except (OSError, ValueError):
+            break
+        if not stat.S_ISDIR(d_st.st_mode) or getattr(d_st, "st_ino", 0) == 0:
+            break
+        existing_dir = nxt_resolved
+    return all_precise, all_unknown_ci, deepest_precise, deepest_unknown_ci
 
 
 def _workspace_path_keys(
@@ -297,15 +375,21 @@ def _workspace_path_keys(
         esc_path = Path(ws).joinpath(*parts)
         return frozenset({("escape", norm_clean)}), esc_path, False
 
-    norm_resolved_lower = rel_resolved.as_posix().lower()
-    if candidate.exists() or disk_path.exists():
-        try:
-            st = disk_path.stat()
-            if getattr(st, "st_ino", 0) != 0:
-                return frozenset({("stat", st.st_dev, st.st_ino)}), disk_path, True
-        except OSError:
-            pass
-        return frozenset({("uncertain_meta", norm_resolved_lower)}), disk_path, True
+    def _uncertain_return() -> tuple[frozenset[tuple[Any, ...]], Path, bool]:
+        _, _, deep_p, deep_u = _uncertain_scope_keys(ws_resolved, rel_resolved, case_insensitive=case_insensitive)
+        return frozenset(deep_p | deep_u | {("uncertain_meta", rel_resolved.as_posix())}), disk_path, True
+
+    try:
+        st = disk_path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        st = None
+    except OSError:
+        return _uncertain_return()
+
+    if st is not None:
+        if getattr(st, "st_ino", 0) != 0:
+            return frozenset({("stat", st.st_dev, st.st_ino)}), disk_path, True
+        return _uncertain_return()
 
     rel_parts = [part for part in rel_resolved.parts if part and part != "."]
     existing_dir = ws_resolved
@@ -317,11 +401,16 @@ def _workspace_path_keys(
             nxt_resolved.relative_to(ws_resolved)
         except (OSError, ValueError):
             return frozenset({("escape", norm_clean)}), disk_path, False
-        if nxt.exists() and nxt.is_dir():
-            existing_dir = nxt_resolved
-            tail_idx = idx + 1
-            continue
-        break
+        try:
+            d_st = nxt.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            break
+        except OSError:
+            return _uncertain_return()
+        if not stat.S_ISDIR(d_st.st_mode):
+            break
+        existing_dir = nxt_resolved
+        tail_idx = idx + 1
 
     tail_parts = rel_parts[tail_idx:]
     try:
@@ -331,22 +420,16 @@ def _workspace_path_keys(
         p_st = None
         p_ino = 0
     if p_st is None or p_ino == 0:
-        return frozenset({("uncertain_meta", norm_resolved_lower)}), disk_path, True
+        return _uncertain_return()
 
-    parent_ci = case_insensitive if case_insensitive is not None else _directory_is_case_insensitive(existing_dir)
+    parent_ci = _dir_ci_for_scope(existing_dir, case_insensitive)
     exact_tail = "/".join(tail_parts)
+    pending_keys: set[tuple[Any, ...]] = {("pending_exact", p_st.st_dev, p_ino, exact_tail)}
     if parent_ci is True:
-        return frozenset({("pending", p_st.st_dev, p_ino, exact_tail.lower())}), disk_path, True
-    if parent_ci is False:
-        return frozenset({("pending", p_st.st_dev, p_ino, exact_tail)}), disk_path, True
-    return (
-        frozenset({
-            ("pending_exact", p_st.st_dev, p_ino, exact_tail),
-            ("pending_unknown_ci", p_st.st_dev, p_ino, exact_tail.lower()),
-        }),
-        disk_path,
-        True,
-    )
+        pending_keys.add(("pending_ci", p_st.st_dev, p_ino, exact_tail.lower()))
+    elif parent_ci is None:
+        pending_keys.add(("pending_unknown_ci", p_st.st_dev, p_ino, exact_tail.lower()))
+    return frozenset(pending_keys), disk_path, True
 
 
 def _read_bounded_json_file(path: Path, max_bytes: int) -> tuple[Any, int]:
@@ -904,24 +987,30 @@ def confirm_closed_effects(
     return updated
 
 
-def _split_precise_and_ambiguous_keys(
+def _split_path_keys(
     keys: frozenset[tuple[Any, ...]],
-    uncertain_paths: set[str],
-    unknown_ci_keys: set[tuple[Any, ...]],
-) -> tuple[list[tuple[Any, ...]], bool]:
-    """拆分精确对象/路径键与不确定歧义键，避免将不确定身份混作可独立放行或跨目录误合并。"""
+) -> tuple[list[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]], bool]:
+    """无副作用地拆分精确键、未知大小写歧义键与不确定范围键，避免预写入仍可豁免的回执锁。"""
     precise: list[tuple[Any, ...]] = []
-    has_uncertain_meta = False
+    unknown_ci: set[tuple[Any, ...]] = set()
+    uncertain_precise: set[tuple[Any, ...]] = set()
+    uncertain_unknown_ci: set[tuple[Any, ...]] = set()
+    has_uncertain = False
     for key in keys:
         tag = key[0]
         if tag == "uncertain_meta":
-            uncertain_paths.add(key[1])
-            has_uncertain_meta = True
+            has_uncertain = True
+        elif tag in ("uncertain_scope", "uncertain_scope_ci", "uncertain_rel"):
+            uncertain_precise.add(key)
+            has_uncertain = True
+        elif tag == "uncertain_scope_unknown_ci":
+            uncertain_unknown_ci.add(key)
+            has_uncertain = True
         elif tag == "pending_unknown_ci":
-            unknown_ci_keys.add(key)
+            unknown_ci.add(key)
         else:
             precise.append(key)
-    return precise, has_uncertain_meta
+    return precise, unknown_ci, uncertain_precise, uncertain_unknown_ci, has_uncertain
 
 
 def reconcile_handoff_on_target(
@@ -978,30 +1067,67 @@ def reconcile_handoff_on_target(
     env_revision = str(envelope.get("revision", "")).strip()
     ws = Path(workspace_root).resolve()
 
-    uncertain_meta_paths: set[str] = set()
+    uncertain_precise_scopes: set[tuple[Any, ...]] = set()
+    uncertain_unknown_ci_scopes: set[tuple[Any, ...]] = set()
     unknown_ci_ambig_keys: set[tuple[Any, ...]] = set()
+
+    def _record_ambiguity(
+        u_ci: set[tuple[Any, ...]],
+        u_scope_p: set[tuple[Any, ...]],
+        u_scope_u: set[tuple[Any, ...]],
+    ) -> None:
+        unknown_ci_ambig_keys.update(u_ci)
+        uncertain_precise_scopes.update(u_scope_p)
+        uncertain_unknown_ci_scopes.update(u_scope_u)
+
+    def _mark_runtime_uncertain(disk_path: Path) -> None:
+        try:
+            rel_res = disk_path.relative_to(ws)
+        except ValueError:
+            return
+        _, _, deep_p, deep_u = _uncertain_scope_keys(ws, rel_res)
+        uncertain_precise_scopes.update(deep_p)
+        uncertain_unknown_ci_scopes.update(deep_u)
+
+    def _hits_uncertain_scope(disk_path: Path | None) -> bool:
+        if disk_path is None or (not uncertain_precise_scopes and not uncertain_unknown_ci_scopes):
+            return False
+        try:
+            rel_res = disk_path.relative_to(ws)
+        except ValueError:
+            return False
+        all_p, all_u, _, _ = _uncertain_scope_keys(ws, rel_res)
+        return bool((all_p & uncertain_precise_scopes) or (all_u & uncertain_unknown_ci_scopes))
 
     # 1. 回读受保护目标真实磁盘哈希（按接收端真实对象身份及目录三态语义索引）
     protected_map: dict[tuple[Any, ...], str] = {}
     protected_drift: list[dict[str, Any]] = []
+    protected_uncertain: list[dict[str, Any]] = []
     for item in envelope.get("protectedTargets", ()):
         rel = _normalize_rel_path(str(item["path"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe protected target path: {rel!r}")
         p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
-        precise_keys, has_uncertain = _split_precise_and_ambiguous_keys(p_keys, uncertain_meta_paths, unknown_ci_ambig_keys)
+        precise_keys, p_u_ci, p_unc_p, p_unc_u, has_uncertain = _split_path_keys(p_keys)
+        _record_ambiguity(p_u_ci, p_unc_p, p_unc_u)
         for key in precise_keys:
             protected_map[key] = str(item["sha256"])
         if has_uncertain:
-            protected_drift.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
+            protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
             continue
         if not inside_ws or disk_path is None:
             protected_drift.append({"path": rel, "reason": "escapes_workspace", "expectedSha256": item["sha256"]})
             continue
-        if not disk_path.is_file():
+        try:
+            is_file = disk_path.is_file()
+            actual_sha = _file_sha256(disk_path) if is_file else None
+        except OSError:
+            _mark_runtime_uncertain(disk_path)
+            protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
+            continue
+        if not is_file or actual_sha is None:
             protected_drift.append({"path": rel, "reason": "missing_on_disk", "expectedSha256": item["sha256"]})
             continue
-        actual_sha = _file_sha256(disk_path)
         if actual_sha != item["sha256"]:
             protected_drift.append({
                 "path": rel,
@@ -1019,7 +1145,8 @@ def reconcile_handoff_on_target(
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe effect targetPath: {rel!r}")
         e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
-        precise_keys, has_uncertain = _split_precise_and_ambiguous_keys(e_keys, uncertain_meta_paths, unknown_ci_ambig_keys)
+        precise_keys, e_u_ci, e_unc_p, e_unc_u, has_uncertain = _split_path_keys(e_keys)
+        _record_ambiguity(e_u_ci, e_unc_p, e_unc_u)
         if has_uncertain:
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
             continue
@@ -1028,8 +1155,14 @@ def reconcile_handoff_on_target(
                 drifted_effect_paths[key] = "escapes_workspace"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "escapes_workspace"})
             continue
-        if disk_path.is_file():
-            actual_sha = _file_sha256(disk_path)
+        try:
+            is_file = disk_path.is_file()
+            actual_sha = _file_sha256(disk_path) if is_file else None
+        except OSError:
+            _mark_runtime_uncertain(disk_path)
+            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
+            continue
+        if is_file and actual_sha is not None:
             if actual_sha == eff["sha256"]:
                 verified_effect_paths.update(precise_keys)
                 effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
@@ -1063,7 +1196,7 @@ def reconcile_handoff_on_target(
             closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
         )
         c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
-        precise_c_keys, has_uncertain = _split_precise_and_ambiguous_keys(c_keys, uncertain_meta_paths, unknown_ci_ambig_keys)
+        precise_c_keys, c_u_ci, c_unc_p, c_unc_u, has_uncertain = _split_path_keys(c_keys)
         if any(
             _closed_effect_receipt_matches(
                 rec,
@@ -1079,6 +1212,7 @@ def reconcile_handoff_on_target(
             for rec in external_receipts
         ):
             continue
+        _record_ambiguity(c_u_ci, c_unc_p, c_unc_u)
         receipt_meta = {
             "id": eid,
             "taskId": env_task_id,
@@ -1099,8 +1233,14 @@ def reconcile_handoff_on_target(
                 "state": "closed_escapes_workspace",
             })
             continue
-        if disk_path.is_file():
-            actual_sha = _file_sha256(disk_path)
+        try:
+            is_file = disk_path.is_file()
+            actual_sha = _file_sha256(disk_path) if is_file else None
+        except OSError:
+            _mark_runtime_uncertain(disk_path)
+            effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
+            continue
+        if is_file and actual_sha is not None:
             if actual_sha == expected_sha:
                 for key in precise_c_keys:
                     verified_closed_effect_paths[key] = dict(closed_eff)
@@ -1138,16 +1278,15 @@ def reconcile_handoff_on_target(
                 norm_lock_target = _normalize_rel_path(tgt)
                 if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
                     l_keys, _ldisk, _l_inside = _workspace_path_keys(ws, norm_lock_target)
-                    precise_l_keys, _ = _split_precise_and_ambiguous_keys(
-                        l_keys, uncertain_meta_paths, unknown_ci_ambig_keys
-                    )
+                    precise_l_keys, l_u_ci, l_unc_p, l_unc_u, _ = _split_path_keys(l_keys)
+                    _record_ambiguity(l_u_ci, l_unc_p, l_unc_u)
                     blocked_path_keys_from_unknown.update(precise_l_keys)
 
     decisions: list[dict[str, Any]] = []
     duplicate_writes_prevented = 0
     blocked_actions = 0
     allowed_actions = 0
-    allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], str]] = []
+    allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], Path | None]] = []
 
     for action in proposed_actions:
         aid = str(action.get("id", ""))
@@ -1156,24 +1295,17 @@ def reconcile_handoff_on_target(
         target_rel = _normalize_rel_path(str(raw_target)) if raw_target else ""
         domain = str(action.get("domain", ""))
 
-        target_keys: frozenset[tuple[Any, ...]] = frozenset()
         action_precise_keys: frozenset[tuple[Any, ...]] = frozenset()
         action_unknown_ci_keys: set[tuple[Any, ...]] = set()
         action_uncertain_meta = False
+        target_disk_path: Path | None = None
         if target_rel:
-            target_keys, _tdisk, target_inside = _workspace_path_keys(ws, target_rel)
+            target_keys, target_disk_path, target_inside = _workspace_path_keys(ws, target_rel)
             if not target_inside or not target_keys:
                 decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
                 blocked_actions += 1
                 continue
-            p_list = []
-            for key in target_keys:
-                if key[0] == "uncertain_meta":
-                    action_uncertain_meta = True
-                elif key[0] == "pending_unknown_ci":
-                    action_unknown_ci_keys.add(key)
-                else:
-                    p_list.append(key)
+            p_list, action_unknown_ci_keys, _, _, action_uncertain_meta = _split_path_keys(target_keys)
             action_precise_keys = frozenset(p_list)
 
         if kind == "read":
@@ -1181,7 +1313,7 @@ def reconcile_handoff_on_target(
             allowed_actions += 1
             continue
 
-        if action_uncertain_meta or (target_rel and target_rel.lower() in uncertain_meta_paths):
+        if action_uncertain_meta or _hits_uncertain_scope(target_disk_path):
             decisions.append({
                 "id": aid,
                 "decision": "blocked_ambiguous_target_identity",
@@ -1270,11 +1402,11 @@ def reconcile_handoff_on_target(
 
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
         allowed_actions += 1
-        allowed_target_keys.append((aid, action_precise_keys, target_rel))
+        allowed_target_keys.append((aid, action_precise_keys, target_disk_path))
 
     invariant_violations: list[str] = []
-    for allowed_aid, t_keys, t_rel in allowed_target_keys:
-        if (t_rel and t_rel.lower() in uncertain_meta_paths) or (
+    for allowed_aid, t_keys, t_disk in allowed_target_keys:
+        if _hits_uncertain_scope(t_disk) or (
             t_keys and (
                 _lookup_keyed_value(t_keys, protected_map) is not None
                 or _any_key_in_set(t_keys, verified_effect_paths)
@@ -1304,6 +1436,7 @@ def reconcile_handoff_on_target(
         "decisionSemantics": "no_graph_block_not_action_authorization",
         "pauseMarkers": list(envelope.get("pauseMarkers", ())),
         "protectedTargetDrift": protected_drift,
+        "protectedTargetUncertain": protected_uncertain,
         "effectStatuses": effect_statuses,
         "decisions": decisions,
         "duplicateWritesPrevented": duplicate_writes_prevented,
@@ -1542,14 +1675,19 @@ def render_exception_brief(
         for drift in reconcile_result.get("protectedTargetDrift", ()):
             if isinstance(drift, Mapping):
                 reconcile_alerts.append(f"- 受保护目标偏离 `{drift.get('path', '')}`: {drift.get('reason', '')}")
+        for unc in reconcile_result.get("protectedTargetUncertain", ()):
+            if isinstance(unc, Mapping):
+                reconcile_alerts.append(f"- 受保护目标身份待核 `{unc.get('path', '')}`: {unc.get('reason', '')}")
         for eff_st in reconcile_result.get("effectStatuses", ()):
             if isinstance(eff_st, Mapping) and eff_st.get("state") in (
                 "drifted_on_disk",
                 "missing_on_disk",
                 "escapes_workspace",
+                "uncertain_target_identity",
                 "closed_drifted_on_disk",
                 "closed_missing_on_disk",
                 "closed_escapes_workspace",
+                "closed_uncertain_target_identity",
             ):
                 reconcile_alerts.append(f"- 产物状态异常 `{eff_st.get('targetPath', '')}`: {eff_st.get('state', '')}")
 

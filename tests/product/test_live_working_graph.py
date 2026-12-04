@@ -27,11 +27,11 @@ def export_for_antigravity(graph):
     return lwg.export_handoff_envelope(graph, target_host="antigravity")
 
 
-def graph_cli(command, *args, env=None):
+def graph_cli(command, *args, env=None, check=True):
     return subprocess.run(
         [sys.executable, "-B", ROOT / "scripts" / "live_working_graph.py", command, *args],
-        capture_output=True, check=True, env=env,
-    ).stdout
+        capture_output=True, check=check, env=env,
+    )
 
 
 def write_json(path, data):
@@ -42,7 +42,7 @@ def export_graph_file(graph_path, envelope_path, *, env=None):
     return graph_cli(
         "export-handoff", "--graph", graph_path, "--target-host", "antigravity",
         "--output", envelope_path, env=env,
-    )
+    ).stdout
 
 
 def write_action(action_id, target="step1-deliverable.md"):
@@ -146,46 +146,10 @@ class LiveWorkingGraphTests(unittest.TestCase):
             carryAcrossHandoff=True,
         )
 
-        lwg.add_edge(
-            graph,
-            from_id="intent-main",
-            to_id="eff-step1",
-            relation_type="governs",
-            relation_status="verified",
-            source_type="user_bound",
-            confidence=1.0,
-            source_ref="user:turn:10",
-        )
-        lwg.add_edge(
-            graph,
-            from_id="cap-agy-native",
-            to_id="eff-step1",
-            relation_type="verifies",
-            relation_status="verified",
-            source_type="probe_verified",
-            confidence=0.98,
-            source_ref="pr:6",
-        )
-        lwg.add_edge(
-            graph,
-            from_id="unk-release",
-            to_id="intent-main",
-            relation_type="blocks",
-            relation_status="verified",
-            source_type="runtime_observed",
-            confidence=0.95,
-            source_ref="docs/operations/PLAN-v3.3.md",
-        )
-        lwg.add_edge(
-            graph,
-            from_id="intent-main",
-            to_id="eff-old-precheck",
-            relation_type="governs",
-            relation_status="deprecated",
-            source_type="runtime_observed",
-            confidence=0.5,
-            source_ref="git:cfc6ee8c:AGENTS.md",
-        )
+        lwg.add_edge(graph, "intent-main", "eff-step1", "governs", "verified", "user_bound", 1.0, "user:turn:10")
+        lwg.add_edge(graph, "cap-agy-native", "eff-step1", "verifies", "verified", "probe_verified", 0.98, "pr:6")
+        lwg.add_edge(graph, "unk-release", "intent-main", "blocks", "verified", "runtime_observed", 0.95, "docs/operations/PLAN-v3.3.md")
+        lwg.add_edge(graph, "intent-main", "eff-old-precheck", "governs", "deprecated", "runtime_observed", 0.5, "git:cfc6ee8c:AGENTS.md")
         return graph, ws
 
     def test_cross_host_handoff_under_4kb_prevents_duplicate_writes_and_preserves_isolated_nodes(self):
@@ -337,7 +301,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         export_graph_file(graph_file, env_file)
         receipt = json.loads(graph_cli(
             "reconcile", "--envelope", env_file, "--workspace", ws, "--actions", actions_file,
-        ).decode("utf-8"))
+        ).stdout.decode("utf-8"))
         self.assertEqual(receipt["duplicateWritesPrevented"], 1)
         self.assertEqual(receipt["allowedActions"], 1)
 
@@ -403,6 +367,19 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertIn("PAUSE-92", brief)
         self.assertIn("dup-write", brief)
 
+        # 空候选动作下，未知身份状态与受保护待核目标仍须进入异常简报，且帮助说明边界清晰
+        unc_brief = lwg.render_exception_brief(graph, reconcile_result={
+            "effectStatuses": [
+                {"targetPath": "a.md", "state": "uncertain_target_identity"},
+                {"targetPath": "b.md", "state": "closed_uncertain_target_identity"},
+            ],
+            "protectedTargetUncertain": [{"path": "p.json", "reason": "uncertain_target_identity"}],
+            "decisions": [],
+        })
+        for marker in ("uncertain_target_identity", "closed_uncertain_target_identity", "p.json"):
+            self.assertIn(marker, unc_brief)
+        self.assertIn("回读", lwg.__doc__ or "")
+
         # 3. Smart Zone 健康区 / 警戒切窗区 / 强制重开窗三档断言
         self.assertEqual(lwg.evaluate_smart_zone_window(45000, 8)["status"], "healthy")
         self.assertEqual(lwg.evaluate_smart_zone_window(115000, 12)["status"], "recommend_slice_and_handoff")
@@ -421,9 +398,9 @@ class LiveWorkingGraphTests(unittest.TestCase):
         env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
         exported = export_graph_file(graph_file, env_file, env=env)
         self.assertEqual(json.loads(exported.decode("utf-8"))["targetHost"], "antigravity")
-        zone = graph_cli("smart-zone", "--tokens", "120000", "--turns", "10", env=env)
+        zone = graph_cli("smart-zone", "--tokens", "120000", "--turns", "10", env=env).stdout
         self.assertEqual(json.loads(zone.decode("utf-8"))["status"], "recommend_slice_and_handoff")
-        brief = graph_cli("render-brief", "--graph", graph_file, "--output", brief_file, env=env)
+        brief = graph_cli("render-brief", "--graph", graph_file, "--output", brief_file, env=env).stdout
         self.assertIn("异常差分简报", brief.decode("utf-8"))
         self.assertTrue(brief_file.is_file())
 
@@ -587,6 +564,14 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertEqual(missing_rec["decisions"][0]["decision"], "blocked_unreconciled_closed_effect_drift")
         self.assertEqual(missing_rec["duplicateWritesPrevented"], 0)
         self.assertIn("closed_missing_on_disk", effect_states(missing_rec))
+        allow_missing = lwg.confirm_closed_effects(
+            pruned_graph, ["eff-step1"], reconcile_result=missing_rec, allow_reconciled_drift=True,
+        )["metadata"]["confirmedClosedEffects"]["eff-step1"]
+        with mock.patch.object(lwg, "_directory_is_case_insensitive", return_value=None):
+            rel_rec = lwg.reconcile_handoff_on_target(
+                pruned_env, ws, [write_action("rel-exact")], confirmed_closed_effect_ids=[allow_missing],
+            )
+        self.assertEqual(rel_rec["decisions"][0]["decision"], "allow_independent_action")
 
         # 3) 先确认后剪枝：未剪枝前先确认，随后再 prune_closed_nodes 不得复活已确认 digest
         deliverable.write_bytes(original_bytes)
@@ -745,26 +730,26 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 hardlink_created = False
 
             actions = [
-                {"id": "slash-prot", "kind": "write", "targetPath": r".\sub\.\protected-config.json"},
-                {"id": "slash-ver", "kind": "write", "targetPath": "./sub//verified-effect.md"},
-                {"id": "slash-drift", "kind": "write", "targetPath": r"sub\./drifted-effect.md"},
-                {"id": "slash-closed", "kind": "write", "targetPath": "./sub//closed-effect.md"},
-                {"id": "slash-unk-path", "kind": "write", "targetPath": r".\sub\locked-target.md"},
-                {"id": "publish-release", "kind": "write", "targetPath": "unrelated-ok.md"},
-                {"id": "Publish-Release", "kind": "write", "targetPath": "other-safe.md"},
-                {"id": "unrelated-allow", "kind": "write", "targetPath": "sub/brand-new-file.md"},
+                write_action("slash-prot", r".\sub\.\protected-config.json"),
+                write_action("slash-ver", "./sub//verified-effect.md"),
+                write_action("slash-drift", r"sub\./drifted-effect.md"),
+                write_action("slash-closed", "./sub//closed-effect.md"),
+                write_action("slash-unk-path", r".\sub\locked-target.md"),
+                write_action("publish-release", "unrelated-ok.md"),
+                write_action("Publish-Release", "other-safe.md"),
+                write_action("unrelated-allow", "sub/brand-new-file.md"),
             ]
             if hardlink_created:
-                actions.append({"id": "hardlink-ver", "kind": "write", "targetPath": "sub/verified-hardlink-alias.md"})
+                actions.append(write_action("hardlink-ver", "sub/verified-hardlink-alias.md"))
 
             case_insensitive = lwg._workspace_is_case_insensitive(ws)
             if case_insensitive:
                 actions.extend([
-                    {"id": "ci-prot", "kind": "write", "targetPath": "SUB/Protected-Config.JSON"},
-                    {"id": "ci-ver", "kind": "write", "targetPath": "SUB/Verified-Effect.md"},
-                    {"id": "ci-drift", "kind": "write", "targetPath": "SUB/Drifted-Effect.md"},
-                    {"id": "ci-closed", "kind": "write", "targetPath": "SUB/Closed-Effect.md"},
-                    {"id": "ci-unk-path", "kind": "write", "targetPath": "SUB/Locked-Target.md"},
+                    write_action("ci-prot", "SUB/Protected-Config.JSON"),
+                    write_action("ci-ver", "SUB/Verified-Effect.md"),
+                    write_action("ci-drift", "SUB/Drifted-Effect.md"),
+                    write_action("ci-closed", "SUB/Closed-Effect.md"),
+                    write_action("ci-unk-path", "SUB/Locked-Target.md"),
                 ])
 
             res = lwg.reconcile_handoff_on_target(env, ws, actions)
@@ -792,9 +777,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             matched_receipt = dict(conf_closed["metadata"]["confirmedClosedEffects"]["eff-closed"])
             matched_receipt["targetPath"] = r".\sub\closed-effect.md"
             released = lwg.reconcile_handoff_on_target(
-                env,
-                ws,
-                [{"id": "after-compat-receipt", "kind": "write", "targetPath": "sub/closed-effect.md"}],
+                env, ws, [write_action("after-compat-receipt", "sub/closed-effect.md")],
                 confirmed_closed_effect_ids=[matched_receipt],
             )
             self.assertEqual(released["decisions"][0]["decision"], "allow_independent_action")
@@ -803,76 +786,29 @@ class LiveWorkingGraphTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="accord-exp3-cap-") as tmp:
             tmp_dir = Path(tmp)
             graph = lwg.create_graph(task_id="cap-01", goal="强制封顶 4096 字节上限", source_host="codex", revision="r227")
-            lwg.add_node(
-                graph,
-                node_id="intent-p",
-                kind="intent_pause",
-                status="active",
-                source_ref="docs/architecture.md",
-                pauseMarkers=["PAUSE-CAP"],
-                mustClose=True,
-            )
-            lwg.add_node(
-                graph,
-                node_id="cap-small",
-                kind="capability",
-                status="exploratory",
-                source_ref="docs/architecture.md",
-                summary="small exploratory node",
-                allowIsolated=True,
-                carryAcrossHandoff=True,
-            )
-            lwg.add_edge(
-                graph,
-                from_id="intent-p",
-                to_id="cap-small",
-                relation_type="governs",
-                relation_status="verified",
-                source_type="runtime_observed",
-                confidence=1.0,
-                source_ref="docs/architecture.md",
-            )
+            lwg.add_node(graph, "intent-p", "intent_pause", "active", "docs/architecture.md", pauseMarkers=["PAUSE-CAP"], mustClose=True)
+            lwg.add_node(graph, "cap-small", "capability", "exploratory", "docs/architecture.md", summary="small exploratory node", allowIsolated=True, carryAcrossHandoff=True)
+            lwg.add_edge(graph, "intent-p", "cap-small", "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
             small_graph_file = tmp_dir / "small.json"
-            small_graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json(small_graph_file, graph)
 
-            # 1) API 与 CLI 均严禁将 max_bytes 放宽超过 MAX_HANDOFF_ENVELOPE_BYTES (4096)
             with self.assertRaises(ValueError):
                 lwg.export_handoff_envelope(graph, target_host="antigravity", max_bytes=5000)
 
-            script = str(ROOT / "scripts" / "live_working_graph.py")
-            relaxed_cli = subprocess.run(
-                [sys.executable, "-B", script, "export-handoff", "--graph", str(small_graph_file), "--target-host", "antigravity", "--max-bytes", "5000"],
-                capture_output=True,
-            )
+            relaxed_cli = graph_cli("export-handoff", "--graph", small_graph_file, "--target-host", "antigravity", "--max-bytes", "5000", check=False)
             self.assertNotEqual(relaxed_cli.returncode, 0)
 
-            # 2) 收紧上限（如 2048 B）：小图可通过、超限图（>4096 B 或 >2048 B）必须拒绝
-            lwg.add_node(
-                graph,
-                node_id="big-note",
-                kind="capability",
-                status="exploratory",
-                source_ref="docs/architecture.md",
-                summary="B" * 2400,
-                allowIsolated=True,
-                carryAcrossHandoff=True,
-            )
+            lwg.add_node(graph, "big-note", "capability", "exploratory", "docs/architecture.md", summary="B" * 2400, allowIsolated=True, carryAcrossHandoff=True)
             big_graph_file = tmp_dir / "big.json"
-            big_graph_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json(big_graph_file, graph)
 
             with self.assertRaises(ValueError):
                 lwg.export_handoff_envelope(graph, target_host="antigravity", max_bytes=6000)
-            over_cli = subprocess.run(
-                [sys.executable, "-B", script, "export-handoff", "--graph", str(big_graph_file), "--target-host", "antigravity", "--max-bytes", "6000"],
-                capture_output=True,
-            )
+            over_cli = graph_cli("export-handoff", "--graph", big_graph_file, "--target-host", "antigravity", "--max-bytes", "6000", check=False)
             self.assertNotEqual(over_cli.returncode, 0)
 
             tight_out = tmp_dir / "tight.json"
-            tight_ok = subprocess.run(
-                [sys.executable, "-B", script, "export-handoff", "--graph", str(small_graph_file), "--target-host", "antigravity", "--max-bytes", "2048", "--output", str(tight_out)],
-                capture_output=True,
-            )
+            tight_ok = graph_cli("export-handoff", "--graph", small_graph_file, "--target-host", "antigravity", "--max-bytes", "2048", "--output", tight_out, check=False)
             self.assertEqual(tight_ok.returncode, 0, tight_ok.stderr.decode("utf-8", errors="replace"))
             tight_env = json.loads(tight_out.read_bytes().decode("utf-8"))
             self.assertEqual(len(tight_out.read_bytes()), tight_env["envelopeBytes"])
@@ -913,6 +849,19 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 if (hl_dir / "a").exists() and {"A", "a"} <= {p.name for p in hl_dir.iterdir()}:
                     self.assertFalse(lwg._directory_is_case_insensitive(hl_dir))
 
+                sym_dir = ws / "sym_probe"
+                sym_dir.mkdir()
+                d_link = sym_dir / "DanglingLink"
+                try:
+                    os.symlink("missing_target", d_link)
+                except OSError:
+                    d_link.write_bytes(b"s")
+                same_stat = os.stat_result((0o120777, 99, 1, 1, 0, 0, 0, 0, 0, 0))
+                with mock.patch.object(os, "lstat", return_value=same_stat):
+                    self.assertTrue(lwg._directory_is_case_insensitive(sym_dir))
+                with mock.patch.object(os, "lstat", side_effect=OSError("lstat err")):
+                    self.assertIsNone(lwg._directory_is_case_insensitive(sym_dir))
+
             # 2) 真大小写敏感双文件先查 samefile/ino 再核决策
             probe_upper, probe_lower = cs_dir / "CaseProbe.md", cs_dir / "caseprobe.md"
             probe_upper.write_bytes(b"# Upper\n")
@@ -925,10 +874,10 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 lwg.add_node(graph, "unknown-p", "unknown", "active", "docs/architecture.md", blocksTargets=["cs_sub/PendingOnly.md"], mustClose=True)
                 lwg.add_edge(graph, "unknown-p", "intent-p", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
                 res = lwg.reconcile_handoff_on_target(lwg.export_handoff_envelope(graph, "antigravity"), ws, [
-                    {"id": "w-low", "kind": "write", "targetPath": "cs_sub/caseprobe.md"},
-                    {"id": "w-up", "kind": "write", "targetPath": "cs_sub/CaseProbe.md"},
-                    {"id": "w-plow", "kind": "write", "targetPath": "cs_sub/pendingonly.md"},
-                    {"id": "w-pup", "kind": "write", "targetPath": "cs_sub/PendingOnly.md"},
+                    write_action("w-low", "cs_sub/caseprobe.md"),
+                    write_action("w-up", "cs_sub/CaseProbe.md"),
+                    write_action("w-plow", "cs_sub/pendingonly.md"),
+                    write_action("w-pup", "cs_sub/PendingOnly.md"),
                 ])
                 by_id = {d["id"]: d["decision"] for d in res["decisions"]}
                 self.assertEqual((by_id["w-low"], by_id["w-up"], by_id["w-plow"], by_id["w-pup"]), ("allow_independent_action", "blocked_protected_target", "allow_independent_action", "blocked_by_unknown_lock"))
@@ -953,11 +902,11 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 lwg.add_edge(gp, "unk-dirs", "intent-p", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
                 env_p = lwg.export_handoff_envelope(gp, "antigravity")
                 res_p = lwg.reconcile_handoff_on_target(env_p, ws_alias, [
-                    {"id": "cs-diff", "kind": "write", "targetPath": "cs_sub/newoutput.md"},
-                    {"id": "cs-same", "kind": "write", "targetPath": "cs_sub/NewOutput.md"},
-                    {"id": "ci-diff", "kind": "write", "targetPath": "ci_sub/sharedout.md"},
-                    {"id": "unk-diff", "kind": "write", "targetPath": "unk_sub/target.md"},
-                    {"id": "unk-ok", "kind": "write", "targetPath": "unk_sub/OtherFile.md"},
+                    write_action("cs-diff", "cs_sub/newoutput.md"),
+                    write_action("cs-same", "cs_sub/NewOutput.md"),
+                    write_action("ci-diff", "ci_sub/sharedout.md"),
+                    write_action("unk-diff", "unk_sub/target.md"),
+                    write_action("unk-ok", "unk_sub/OtherFile.md"),
                 ])
                 byp = {d["id"]: d for d in res_p["decisions"]}
                 self.assertEqual(byp["cs-diff"]["decision"], "allow_independent_action")
@@ -966,23 +915,55 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 self.assertEqual((byp["unk-diff"]["decision"], byp["unk-diff"]["reason"]), ("blocked_ambiguous_target_identity", "unknown_directory_case_sensitivity"))
                 self.assertEqual(byp["unk-ok"]["decision"], "allow_independent_action")
 
-                orig_stat, calls = Path.stat, 0
+                for known_ci in (False, True):
+                    for order in ((known_ci, None), (None, known_ci)):
+                        seq = iter(order)
+                        with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=lambda d, s=seq: next(s) if Path(d).name == "unk_sub" else (Path(d).name != "cs_sub")):
+                            ord_res = lwg.reconcile_handoff_on_target(env_p, ws_alias, [write_action("same-raw", "unk_sub/Target.md")])
+                        self.assertEqual(ord_res["decisions"][0]["decision"], "blocked_by_unknown_lock")
 
-                def flaky_stat(p: Path, *a, **kw):
-                    nonlocal calls
+                orig_stat, orig_exists = Path.stat, Path.exists
+
+                def bad_alpha_stat(p: Path, *a, **kw):
                     if p.name.lower() == "alpha.md":
-                        calls += 1
-                        if calls >= 2:
-                            raise OSError("meta err")
+                        raise OSError("meta err")
                     return orig_stat(p, *a, **kw)
 
-                with mock.patch.object(Path, "stat", autospec=True, side_effect=flaky_stat):
-                    flaky = lwg.reconcile_handoff_on_target(env_p, ws_alias, [
-                        {"id": "a-w", "kind": "write", "targetPath": "ci_sub/Alpha.md"},
-                        {"id": "b-w", "kind": "write", "targetPath": "ci_sub/Beta.md"},
-                    ])
+                def bad_alpha_exists(p: Path):
+                    if p.name.lower() == "alpha.md":
+                        raise OSError("meta err")
+                    return orig_exists(p)
+
+                alias_ci = ws / "ci_alias"
+                alias_ok = False
+                try:
+                    os.symlink(ci_dir, alias_ci, target_is_directory=True)
+                    alias_ok = True
+                except OSError:
+                    alias_ok = False
+
+                with mock.patch.object(Path, "stat", autospec=True, side_effect=bad_alpha_stat), \
+                     mock.patch.object(Path, "exists", autospec=True, side_effect=bad_alpha_exists):
+                    acts = [
+                        write_action("a-w", "ci_sub/Alpha.md"),
+                        write_action("a-ci", "CI_SUB/alpha.md"),
+                        write_action("b-w", "ci_sub/Beta.md"),
+                        write_action("cs-ok", "cs_sub/caseprobe.md"),
+                    ]
+                    if alias_ok:
+                        acts.append(write_action("a-alias", "ci_alias/Alpha.md"))
+                    flaky = lwg.reconcile_handoff_on_target(env_p, ws_alias, acts)
+                    empty_rec = lwg.reconcile_handoff_on_target(env_p, ws_alias, [])
                 byf = {d["id"]: d["decision"] for d in flaky["decisions"]}
-                self.assertEqual((byf["a-w"], byf["b-w"]), ("blocked_ambiguous_target_identity", "allow_independent_action"))
+                self.assertEqual(flaky["protectedTargetDrift"], [])
+                self.assertEqual([u["path"] for u in flaky["protectedTargetUncertain"]], ["ci_sub/Alpha.md"])
+                self.assertEqual(
+                    (byf["a-w"], byf["a-ci"], byf["b-w"], byf["cs-ok"]),
+                    ("blocked_ambiguous_target_identity", "blocked_ambiguous_target_identity", "allow_independent_action", "allow_independent_action"),
+                )
+                if alias_ok:
+                    self.assertEqual(byf["a-alias"], "blocked_ambiguous_target_identity")
+                self.assertIn("ci_sub/Alpha.md", lwg.render_exception_brief(env_p, empty_rec))
 
     def test_receiver_envelope_byte_verification_legacy_compat_and_cli_budget(self):
         with tempfile.TemporaryDirectory(prefix="accord-exp3-recvbytes-") as tmp:
@@ -1055,23 +1036,12 @@ class LiveWorkingGraphTests(unittest.TestCase):
             script = str(ROOT / "scripts" / "live_working_graph.py")
             legacy_file = tmp_dir / "legacy-oversize.json"
             legacy_file.write_bytes(lwg.serialize_handoff_envelope(legacy_oversize))
-            strict_cli = subprocess.run(
-                [sys.executable, "-B", script, "reconcile", "--envelope", str(legacy_file), "--workspace", str(ws)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-            )
+            strict_cli = graph_cli("reconcile", "--envelope", legacy_file, "--workspace", ws, check=False)
             self.assertNotEqual(strict_cli.returncode, 0)
-            self.assertIn("budget", strict_cli.stderr.lower())
+            self.assertIn("budget", strict_cli.stderr.decode("utf-8", errors="replace").lower())
 
-            compat_cli = subprocess.run(
-                [sys.executable, "-B", script, "reconcile", "--envelope", str(legacy_file), "--workspace", str(ws), "--allow-legacy-oversize"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-            )
-            compat_json = json.loads(compat_cli.stdout)
+            compat_cli = graph_cli("reconcile", "--envelope", legacy_file, "--workspace", ws, "--allow-legacy-oversize")
+            compat_json = json.loads(compat_cli.stdout.decode("utf-8"))
             self.assertEqual(compat_json["envelopeBytes"], legacy_final_len)
             self.assertTrue(compat_json["legacyOversizeRead"])
             self.assertFalse(compat_json["compactEnvelopeContractMet"])
@@ -1079,12 +1049,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
 
             huge_file = tmp_dir / "huge.json"
             huge_file.write_bytes(b"{" + b" " * 70000 + b"}")
-            huge_cli = subprocess.run(
-                [sys.executable, "-B", script, "reconcile", "--envelope", str(huge_file), "--workspace", str(ws), "--allow-legacy-oversize"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-            )
+            huge_cli = graph_cli("reconcile", "--envelope", huge_file, "--workspace", ws, "--allow-legacy-oversize", check=False)
             self.assertNotEqual(huge_cli.returncode, 0)
 
             # 4) 验证 CLI 精确保留来件原始字节数（尾换行、普通缩进、以及 8 空格缩进超限件兼容读取保持超限身份）
@@ -1094,11 +1059,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             for tag, raw_payload in (("trailing-nl", nl_bytes), ("indent-2", ind_bytes)):
                 fmt_file = tmp_dir / f"{tag}.json"
                 fmt_file.write_bytes(raw_payload)
-                fmt_cli = subprocess.run(
-                    [sys.executable, "-B", script, "reconcile", "--envelope", str(fmt_file), "--workspace", str(ws)],
-                    capture_output=True, text=True, encoding="utf-8", check=True,
-                )
-                fmt_out = json.loads(fmt_cli.stdout)
+                fmt_out = json.loads(graph_cli("reconcile", "--envelope", fmt_file, "--workspace", ws).stdout.decode("utf-8"))
                 self.assertEqual(fmt_out["receivedEnvelopeBytes"], len(raw_payload))
                 self.assertEqual(fmt_out["envelopeBytes"], len(raw_payload))
                 self.assertEqual(fmt_out["canonicalEnvelopeBytes"], actual_compact_len)
@@ -1116,16 +1077,9 @@ class LiveWorkingGraphTests(unittest.TestCase):
             self.assertGreaterEqual(len(ind8_bytes), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
             ind8_file = tmp_dir / "indent8-over.json"
             ind8_file.write_bytes(ind8_bytes)
-            ind8_strict = subprocess.run(
-                [sys.executable, "-B", script, "reconcile", "--envelope", str(ind8_file), "--workspace", str(ws)],
-                capture_output=True, text=True, encoding="utf-8",
-            )
+            ind8_strict = graph_cli("reconcile", "--envelope", ind8_file, "--workspace", ws, check=False)
             self.assertNotEqual(ind8_strict.returncode, 0)
-            ind8_compat = subprocess.run(
-                [sys.executable, "-B", script, "reconcile", "--envelope", str(ind8_file), "--workspace", str(ws), "--allow-legacy-oversize"],
-                capture_output=True, text=True, encoding="utf-8", check=True,
-            )
-            ind8_out = json.loads(ind8_compat.stdout)
+            ind8_out = json.loads(graph_cli("reconcile", "--envelope", ind8_file, "--workspace", ws, "--allow-legacy-oversize").stdout.decode("utf-8"))
             self.assertEqual(ind8_out["receivedEnvelopeBytes"], len(ind8_bytes))
             self.assertEqual(ind8_out["canonicalEnvelopeBytes"], pad_canon)
             self.assertTrue(ind8_out["legacyOversizeRead"])
