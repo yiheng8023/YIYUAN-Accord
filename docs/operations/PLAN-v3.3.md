@@ -6,17 +6,35 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 此开发分支同步 r233 的 Codex 中断诊断与验收修正。桌面与共享 IDE 的新包生命周期待结合联合候选验收。
+**待发布。** 本维护分支同步已审 r233 源码。r234 开发候选已核原生跨轮续绑和一次共享 IDE 的实际交付，桌面启停、IDE 退出及回退兼容仍待实机收尾。[续绑与 A06 进展](#r234-recovery-and-a06)
 
-- **协作。** #14、#17、#18、#19、#20 已经 #21 合入宿主集成分支，合入后的九项托管检查全部通过。主线继续复核联合候选和跨轮恢复。云端 #13 单独探索。[宿主集成](https://github.com/yiheng8023/YIYUAN-Accord/pull/21) · [托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47484611572)
-- **主线验收。** A06 在同一候选 c184be61 正式接收四案，覆盖五项结果和五个范围中的四个。个人桌面与共享 IDE 继续按各自入口核实。A02 已核共享后端、桌面实际授权及 Skill 采用。A05 已通过受限窗口实测，普通用户确需交权时的自然触发稳定性待核。[原验收范围](ACCEPTANCE-v3.3.md)
+- **协作。** #14、#17、#18、#19、#20 经 #21 合入宿主集成分支，合入后的九项托管检查全部通过。联合候选和跨轮恢复增量已合成本地 r234。云端 #13 单独探索。[宿主集成回读](#r233-host-integration) · [审查与后续](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436584447)
+- **主线验收。** A06 在同一候选 `c184be61` 正式接收四案，合计覆盖五项结果、五个范围中的四个。签名桌面后端已核 r232 停用及卸载后的实际状态，待结合个人桌面与 IDE 换包后的入口差异。A02 已核共享后端、桌面实际授权及 Skill 采用。普通任务里的选用应接到交付结果，遇到需要的能力仍未选中时追查选路原因。A05 已通过受限窗口实测，普通用户确需交权时的自然触发稳定性待核。[本轮结果](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
-- **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md) · [研究与反馈](#pr4-follow-through)
+- **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。接管、相关评审和版本收尾时复查[开放研究及其触发条件](#pr4-follow-through)。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md)
 
 [逐轮记录与证据](#r223-work-evidence) · [验收规则](ACCEPTANCE-v3.3.md) · [接续索引](CONTINUATION.md)
 
 ## 3.3.20 的过程与证据
+
+<a id="r233-native-interruption"></a>
+
+r233 将宿主中断和容量失败保留为明确的恢复状态，避免重试时误选旧输入起点。处理已对账的图片回合后，恢复仍需核对中断前的在途动作和其后的模型变化。长日志触及当时的读取上限后，沿原始前缀和受支持的续期路径处理。[恢复问题与协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7432770366)
+
+<a id="r233-host-integration"></a>
+
+#20 和 #21 目标均改为 `integration/3.3.20-hosts`，范围分别收窄到 2 和 12 个文件。#18 两项 macOS 作业在第 2 次尝试通过，该运行九项全绿。独立核回 #17 四种提醒顺序，以及 #18 有旧文件时退出、空目录产生五项 Skill 的八个文件。[#20](https://github.com/yiheng8023/YIYUAN-Accord/pull/20) · [#18 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47376650420)
+
+#21 的五案联合候选 `341665c6` 有九项精确托管结果。合并提交 `048b125e` 和候选的树相同。它的 Codex 包为 `3.3.20-dev.78+guidance.31cb607`。先沿 `c184be61` 的已验证合并基线试合主线，再接入 `048b125e`，实际冲突只在 `product/development.json` 和 `runtime/codex-context.cjs`。个人桌面与共享 IDE 的 A06 收尾以合成后精确的新包为准，复用已核实的共享后端结果。[合入记录](https://github.com/yiheng8023/YIYUAN-Accord/pull/21) · [候选 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47459577154) · [合入后 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47484611572)
+
+<a id="r234-recovery-and-a06"></a>
+
+r234 开发候选继续拒绝用旧游标重放中断输入。原有记录占满调用者输入数量时，原生恢复仍需保留旧项并登记新发现的潜在效果。修复在既有存储预算内保留两者。固定日志对照和实机续绑覆盖了读取锚点更新、图文核对及持久状态回读。原合同和原有未决保持完整。新发现的中断只保留仍缺证据的内部执行后态。[独立核查](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436584447) · [实机续绑与兼容](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436982715)
+
+本机开发入口核到精确包和八项已信任 Hook。VS Code 本地任务实际调用 r234 的 Accord MCP 并正常交付。该任务使用现有全权限档位。实机的旧版 Windows 提升权限沙盒返回需要更新，临时 MXC 探测可就绪。共享适配继续复用，入口有不同时按实际宿主版本覆盖。个人桌面启停和该 IDE 消费者退出仍待回读。[OpenAI Windows 沙盒说明](https://learn.chatgpt.com/docs/windows/windows-sandbox)
+
+旧 r232 会拒绝含新增未决项的检查点。回退前须核对目标版本能否完整保留并读取任务状态。当前兼容问题沿协作核查处理。[回退问题](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436982715)
 
 <a id="r232-ordinary-handoff"></a>
 
@@ -34,7 +52,11 @@ r232 的 30 个已装文件与 `ed0c71de` 逐字节一致。安装前后主线�
 
 主27 自然压缩时，r232 按原生起止时钟给出 122.112 秒的重建耗时。压缩后的独立窗口读数为 96,909 / 258,400。主线程据此原位处理了托管失败和 A06 差异。这一例观察到普通维护中的判断与继续，确需交权时的稳定性仍待观察。保护输入更新时，宿主追加异步工具回执，第一次写入被拒，修订仍为 173。核回原件后再次调用，直接等待返回，修订升至 174。[自然压缩与容量原件](C:/t/accord-m205-86ax6503/r232-natural-compact.json)
 
-A06 整宿主与 A08 的旧案均只差已决定延期的 Work Local。`5c804d65` 让两案共用同一条复核规则，保留 Remote、原始判据、当期角色及后态的全部检查。A06 的旧案仍需对 35 个结果逐项核对。A02 的 CLI 发现与 IDE 控件可以随整案送审，新 IDE 的业务采用仍缺原件。[A06 原案与升级](C:/t/a06-owner232-t3mvtx4v/owner-r232.json) · [A02 准入入口](C:/t/accord-a02-route206-hxuvij0y/registration-path-review.json)
+A06 整宿主与 A08 旧案沿已决定的 Work Local 延期范围复核，保留 Remote 通信、原判据和生命周期后态。A06 接收整宿主行为、环境适应、SDK 生命周期与 SDK 暴露范围四案。已选入口按实际职责核到大部分判据。剩余证据集中于个人桌面停用及恢复加载、IDE 换包后加载及退出。
+
+在 r232 的 Linux 托管生命周期检查中，畸形市场更新被拒绝，原有安装成员和暂停任务状态可以回读，恢复市场后安装成功。另一次真实 Ubuntu CLI 任务由默认模型在工作区写入权限档位下审阅 CI 的过期与回滚测试。实际意见补上了真实过期边界、拒绝空结果的断言，以及部分删除后恢复的核查。两项测试的后续整理已经同步到维护分支。[试合托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47262976883) · [已审测试变更](https://github.com/yiheng8023/YIYUAN-Accord/commit/244a1bfef0c677fe8228711aabc65e09bb21168b)
+
+r232 的隔离签名桌面后端核到了停用和卸载后 Accord 暴露消失、所属 MCP 进程退出、既有任务状态可读。停用保留缓存，卸载清理对应登记和缓存。此结果适用于该隔离后端，个人桌面、共享 IDE 的新版行为沿上节继续核实。
 
 主线与已审宿主集成 `547da23e` 的试合 `d59981b5` 通过两项契约检查。其托管测试将 4 小时案与 24 小时案同时判过期，Ubuntu 3.14 的退出测试也未取得并发子进程的退出码。`faea995b` 修正测试时钟并保留子进程的失败信息，八个相关本机用例通过。开放 PR 按各自的新提交复核。[试合核对](C:/t/accord-m205-86ax6503/host-trial.json) · [首轮托管记录](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47254641771)
 
@@ -158,6 +180,12 @@ Antigravity 原会话在第 4282 步压缩，第 4283 步继续查代码。到�
 - **已触发。** 重复提醒推动了 #17，独立复核又发现，旧提醒会掩盖另一次失败。Antigravity 修对应行为，主维护者核新失败的首次提醒与同一失败的去重。公开资料难以定位已推动 #18、#19。首用文档按实际完成的会话表述，公共链接按读者能自行核到的证据表述。[#17 入口反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#issuecomment-7381809368) · [#18 首用](https://github.com/yiheng8023/YIYUAN-Accord/pull/18) · [#19 证据入口](https://github.com/yiheng8023/YIYUAN-Accord/pull/19)
 - **有条件的工程方向。** 已发布版本取得含旧适配的任务对照后，主维护者挑一项已有原生替代的职责做可回退的试删，比较结果和成本。出现宿主升级回归，或有能运行相应客户端的平台时，由该宿主适配者启动定向检查。工作图能在日常跨宿主接力中守住暂停、保护对象和交付时，再评估拆分治理工具。协作档位、失败循环处理与资源租约清理分别沿 RFC 的适用条件复查。[五项提案及触发条件](https://github.com/yiheng8023/YIYUAN-Accord/blob/c3b645c8ffa6ebc4f554d0b3d101b1d209a88cbe/research/reviews/2026-11-29-organic-accord-evolution-rfc.md#L163-L169)
 - **开放研究。** 追加推理何时仍有增量、跨轮修订如何发现图外影响、主动介入与及时停止如何兼顾、异步协作能借到哪层宿主能力、外部能力组合能否在单一模型上取得净收益，均沿长期对照跟踪。遇到漏判、误打扰、外部反馈推翻旧结论或宿主新增能力，双方可用同一实案比较原生做法和一种替代。负面结果、适用边界或暂缺的观察也能结束一轮研究。端云分工与设备可信根保留为远期问题，出现具体用户场景、可用接口及授权时再评估。[开放问题与反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324) · [软硬件讨论](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7261792464)
+
+12 月 5 日回读 Antigravity 原讨论后，补记三个研究问题。主维护者在接管和版本收尾回看最近证据及下一步，适配者在宿主能力改动时回看相关问题。暂缺条件的议题保持开放并写明重开条件。确认不可行时记录适用范围和依据，条件变化后可重开。
+
+- **工程方法怎样服务软件和其他人机协作。** 以 Matt Pocock 的任务工作流、Robert C. Martin 的依赖边界和 Karpathy 的有界实验为参照。第三方能力更新、普通任务返工或适配可替换时，复用同一实案检查采用理由、成品和全程成本。先沿现有长期对照检验默认显式 Skill 的代选与采用，保留原生路径足够用的样本。[Skill 选择边界](../../research/reviews/2026-10-21-codex-skill-coordination-boundaries.md) · [自举研究](../../research/reviews/2026-08-28-self-bootstrapping-feasibility-and-reuse-study.md)
+- **元指导的基本假设及适用条件。** 保留把元指导设计为公理式价值与判断约束的探索。遇到实案反例时，核对前提、受影响主体和不同能力执行者的结果。“十层认知模型”先核原始出处与术语，再判断它是否能改变实际决策。涉及元指导源文的变化沿 CALIBRATION 的提案与评审处理。[理论讨论的现有入口](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+- **供应商能力变化如何影响中立与普惠。** 跟踪 Microsoft、Google、OpenAI、Anthropic 等生态中影响真实入口的能力、访问条件与可替代性。有新接口、权限变化或较弱宿主上的具体失败时，先核官方来源，再拿同一用户任务比较宿主原生能力和必要的外部补足。记录共享契约可以复用到哪一步、哪些效果仍需在真实入口验证。[宿主观察和云端探索范围](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 
 12 月 3 日，主27核实 `c2349288` 的 30 个安装文件和 8 项 Hook 信任。第 186 条输入确认 r227，当前 MCP 自报该版本。实际调用在同一回合的日期更新处要求核对输入，回读检查点仍为修订 165，31 项未决完整。宿主环境提示的下一条原件仅更新日期，稍后的真实用户确认独立匹配第 186 条收据。[实载](C:/t/accord-r227-maintenance/active-runtime.json) · [正式调用和三条原件](C:/t/accord-r227-maintenance/midnight-rebind.json)
 
