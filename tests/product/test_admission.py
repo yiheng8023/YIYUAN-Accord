@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from functools import wraps
 from datetime import datetime, timedelta, timezone
 import hashlib
+from itertools import product
 import json
 from pathlib import Path
 import subprocess
@@ -29,6 +30,24 @@ FACTS = {"effect": {"total": 130}, "authority": {"inputPreserved": True},
 
 def admission_row(contract, collection, identifier):
     return next(row for row in contract['acceptance']['admission'][collection] if row['id'] == identifier)
+
+
+def defer_pending_entries(conditions):
+    for entry in conditions["entryDispositions"].values():
+        for disposition in (entry, *entry.get("modes", {}).values()):
+            if disposition["status"] == "pending":
+                disposition["status"] = "deferred"
+
+
+def defer_sdk_in_parent_selection(policy):
+    for row in [*policy["scopes"], *policy["cases"]]:
+        if "entryDispositions" not in row["conditions"]:
+            continue
+        row["conditions"]["entryDispositions"]["cx-sdk"]["status"] = "deferred"
+        if row.get("scope", row.get("id")) != "v33-openai-entry-applicability":
+            row["subjectEntries"].remove("cx-sdk")
+        if row.get("scope") in ("v33-admitted-entry-delivery", "v33-admitted-entry-lifecycle"):
+            next(iter(row["expected"]["effect"].values())).pop("cx-sdk")
 
 
 def git_bytes(root, *args):
@@ -2540,8 +2559,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_current_applicability_window_covers_observe_recheck_and_final_checks(self):
         from yiyuan_accord import admission
-        limit = max(case['maxAgeSeconds'] for case in self.contract['acceptance']['admission']['cases'])
-        for stage in ('observe', 'recheck', 'final', 'criterion-source'):
+        limits = {case['id']: case['maxAgeSeconds']
+                  for case in self.contract['acceptance']['admission']['cases']}
+        stages = ('observe', 'recheck', 'final', 'criterion-source')
+        for stage, limit in product(stages, sorted(set(limits.values()))):
             clock = [0]
             rechecked = [False]
             original_subject = admission.evidence_subject
@@ -2567,14 +2588,17 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     clock[0] = limit
                 return result
 
-            with self.subTest(stage=stage), patch('yiyuan_accord.admission.monotonic',
+            with self.subTest(stage=stage, elapsed=limit), patch('yiyuan_accord.admission.monotonic',
                     side_effect=lambda: clock[0], create=True), patch(
                     'yiyuan_accord.admission.evidence_subject', side_effect=subject), patch(
                     'yiyuan_accord.admission._git', side_effect=git):
                 report = self.assess(observer=observer)
-                self.assertEqual(report['acceptedCases'], [])
-                self.assertTrue(all('current-applicability-expired' in reasons
-                                    for reasons in report['caseRejections'].values()))
+                expired = {key for key, lifetime in limits.items() if lifetime <= limit}
+                self.assertEqual(clock[0], limit)
+                self.assertEqual(set(report['acceptedCases']), limits.keys() - expired)
+                self.assertEqual(set(report['caseRejections']), expired)
+                for key in expired:
+                    self.assertIn('current-applicability-expired', report['caseRejections'][key])
 
     def test_current_criteria_share_successful_reads_only_within_assessment(self):
         from yiyuan_accord import admission
@@ -3352,12 +3376,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 # Construct the unresolved row explicitly; the current baseline is final.
                 row["conditions"]["entryDispositions"]["cx-jetbrains"]["status"] = "pending"
                 if clear_pending:
-                    for disposition in row["conditions"]["entryDispositions"].values():
-                        if disposition["status"] == "pending":
-                            disposition["status"] = "deferred"
-                        for mode in disposition.get("modes", {}).values():
-                            if mode["status"] == "pending":
-                                mode["status"] = "deferred"
+                    defer_pending_entries(row["conditions"])
             with self.subTest(selectionFinal=selection_final, clearPending=clear_pending), self.history():
                 self.commit(contract)
                 report = self.assess(contract, self.observer)
@@ -3376,12 +3395,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             if scope_id not in parent_ids:
                 continue
             row["conditions"]["selectionFinal"] = True
-            for disposition in row["conditions"]["entryDispositions"].values():
-                if disposition["status"] == "pending":
-                    disposition["status"] = "deferred"
-                for mode in disposition.get("modes", {}).values():
-                    if mode["status"] == "pending":
-                        mode["status"] = "deferred"
+            defer_pending_entries(row["conditions"])
         with self.history():
             self.commit(contract)
             report = self.assess(contract, self.observer)
@@ -3521,14 +3535,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             elif variant == "weakened-facet":
                 rows["cx-cli"].pop("necessaryCapabilityUseVerified")
             else:
-                for row in [*policy["scopes"], *policy["cases"]]:
-                    if "entryDispositions" not in row["conditions"]:
-                        continue
-                    row["conditions"]["entryDispositions"]["cx-sdk"]["status"] = "deferred"
-                    if row.get("scope", row.get("id")) != "v33-openai-entry-applicability":
-                        row["subjectEntries"].remove("cx-sdk")
-                    if row.get("scope") in ("v33-admitted-entry-delivery", "v33-admitted-entry-lifecycle"):
-                        next(iter(row["expected"]["effect"].values())).pop("cx-sdk")
+                defer_sdk_in_parent_selection(policy)
             with self.subTest(variant=variant):
                 self.assertTrue(admission_contract_errors(changed))
 
@@ -3562,14 +3569,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for values in case["conditions"]["selectedModes"].values():
             values.reverse()
         self.assertEqual(admission_contract_errors(contract), [])
-        for row in [*policy["scopes"], *policy["cases"]]:
-            if "entryDispositions" not in row["conditions"]:
-                continue
-            row["conditions"]["entryDispositions"]["cx-sdk"]["status"] = "deferred"
-            if row.get("scope", row.get("id")) != "v33-openai-entry-applicability":
-                row["subjectEntries"].remove("cx-sdk")
-            if row.get("scope") in ("v33-admitted-entry-delivery", "v33-admitted-entry-lifecycle"):
-                next(iter(row["expected"]["effect"].values())).pop("cx-sdk")
+        defer_sdk_in_parent_selection(policy)
         self.assertTrue(admission_contract_errors(contract))
         case["conditions"]["subjectEntries"].remove("cx-sdk")
         case["conditions"]["selectedModes"].pop("cx-sdk")
@@ -3659,10 +3659,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             for row in [*policy['scopes'], *policy['cases']]:
                 if 'entryDispositions' not in row['conditions']: continue
                 row['conditions']['selectionFinal'] = final
-                for disposition in row['conditions']['entryDispositions'].values():
-                    if disposition['status'] == 'pending': disposition['status'] = 'deferred'
-                    for mode in disposition.get('modes', {}).values():
-                        if mode['status'] == 'pending': mode['status'] = 'deferred'
+                defer_pending_entries(row['conditions'])
                 row['conditions']['entryDispositions']['chatgpt-desktop']['modes']['chat']['status'] = (
                     'pending' if pending else 'deferred')
             with self.subTest(final=final, pending=pending), self.history():
@@ -3755,10 +3752,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             if 'entryDispositions' not in row['conditions']:
                 continue
             row['conditions']['selectionFinal'] = True
-            for disposition in row['conditions']['entryDispositions'].values():
-                if disposition['status'] == 'pending': disposition['status'] = 'deferred'
-                for mode in disposition.get('modes', {}).values():
-                    if mode['status'] == 'pending': mode['status'] = 'deferred'
+            defer_pending_entries(row['conditions'])
         case = policy['cases'][-1]
         case['conditions']['subjectEntries'].reverse()
         for modes in case['conditions']['selectedModes'].values(): modes.reverse()
@@ -4232,12 +4226,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                          for scope_id in parent_ids}
         for row in [*parent_cases.values(), *parent_scopes.values()]:
             row["conditions"]["selectionFinal"] = True
-            for disposition in row["conditions"]["entryDispositions"].values():
-                if disposition["status"] == "pending":
-                    disposition["status"] = "deferred"
-                for mode in disposition.get("modes", {}).values():
-                    if mode["status"] == "pending":
-                        mode["status"] = "deferred"
+            defer_pending_entries(row["conditions"])
         policy["cases"], policy["scopes"] = [], []
         for claim, scope_ids in policy["requiredCoverage"].items():
             for scope_id in scope_ids:

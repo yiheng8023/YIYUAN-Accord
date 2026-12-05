@@ -1694,6 +1694,9 @@ function operate(request, inspectionOptions) {
     validateRecoveryIdentity(request, where, currentInput, prior);
     if (!currentInput) fail('native-user-input-receipt-missing');
     const captured = retainedInputs(currentInput);
+    const interrupted = currentInput.interrupted === true;
+    const inputReady = !needsInput(currentInput) && !interrupted;
+    const reconciled = inputReady && prior?.epoch === currentInput.epoch;
     return {epoch: currentInput.epoch, revision: prior?.revision || 0,
       storage: where.storage,
       recoveryInputs: {available: captured !== null, count: captured?.length || 0},
@@ -1705,15 +1708,17 @@ function operate(request, inspectionOptions) {
       inputSource: inputHash === null ? 'missing-stored-input-receipt'
         : currentInput.inputSource || 'unspecified-legacy-receipt',
       hostObservation: currentInput.hostObservation ? projectHostObservation(currentInput.hostObservation) : null,
-      nativeContextSourceAvailable: Boolean(currentInput.nativeContextSource) && !needsInput(currentInput) && !currentInput.interrupted,
-      hostObservationCurrent: Boolean(currentInput.hostObservation) && !needsInput(currentInput) && !currentInput.interrupted,
+      nativeContextSourceAvailable: Boolean(currentInput.nativeContextSource) && inputReady,
+      hostObservationCurrent: Boolean(currentInput.hostObservation) && inputReady,
+      interrupted,
       needsNativeReplay: currentInput.needsNativeReplay === true,
       needsResumeReconciliation: currentInput.needsResumeReconciliation === true,
-      mode: prior?.mode || 'unbound', currentInputReconciled: !needsInput(currentInput) && prior?.epoch === currentInput.epoch,
+      mode: prior?.mode || 'unbound', currentInputReconciled: reconciled,
       currentInputReconciledScope: 'stored-input-epoch-only; latest native completeness is nativeInputEvidence',
-      storedInputEpochReconciled: !needsInput(currentInput) && prior?.epoch === currentInput.epoch,
-      ...(request.nativeInputEvidence === true ? {nativeInputEvidence: projectInputEvidence(inputEvidence(currentInput,
-        {...request, receiptMtimeMs}, null, null, prior))} : {}),
+      storedInputEpochReconciled: reconciled,
+      ...(request.nativeInputEvidence === true ? {nativeInputEvidence: interrupted
+        ? {state: 'unknown', reason: 'interrupted-task-needs-new-user-input', pendingInputs: [], sourceReleaseAllowed: false}
+        : projectInputEvidence(inputEvidence(currentInput, {...request, receiptMtimeMs}, null, null, prior))} : {}),
       // The locator and digest come from the same checked read as the projection.
       // Consumers may read the full contract without treating a later file as it.
       checkpointSource: prior ? {path: where.state, sha256: stateHash} : null,

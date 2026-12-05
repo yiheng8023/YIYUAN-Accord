@@ -1,15 +1,15 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r232 · 2026-12-04。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r233 · 2026-12-05。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
 ## 3.3.20 当前工作
 
-**待发布。** 主27 持有共享检出和发行写权。r232 的八项 Hook 已受信，原线程由新版 MCP 续绑第 207 条输入。一次自然压缩后，主线程按已定的 Work Local 延期更新验收原文，修订 174 保留两份保护输入、32 项未决和正式版输出条件。[本轮结果](#r232-ordinary-handoff)
+**待发布。** 此开发分支同步 r233 的 Codex 中断诊断与验收修正。桌面与共享 IDE 的新包生命周期待结合联合候选验收。
 
-- **协作。** Antigravity 已更新，用户先适配汉化，随后恢复协作。#14 的 Python 3.13 文件查询、#17 对新失败的提醒、#18 首用说明和 #19 公开证据索引仍待修订。新版按实际变化补验。本期协作事项闭环后再发行，云端 #13 单独探索。[协作安排](#pr4-follow-through) · [#14 故障](https://github.com/yiheng8023/YIYUAN-Accord/pull/14#issuecomment-7381449807) · [#17 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#pullrequestreview-6172407360)
-- **主线验收。** A02 的 CLI 职责范围、原业务采用和 IDE 控件边界获独立支持，新 IDE 业务采用待证。A06 在 `e55b45ae` 正式接收两个 Windows SDK 案及作用域内启停、复用、退出义务。B28 保留原候选的环境适应裁定。A05 的受限窗口已通过，普通用户自然触发的稳定性待核。[本轮结果](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
+- **协作。** #14、#17、#18、#19、#20 已经 #21 合入宿主集成分支，合入后的九项托管检查全部通过。主线继续复核联合候选和跨轮恢复。云端 #13 单独探索。[宿主集成](https://github.com/yiheng8023/YIYUAN-Accord/pull/21) · [托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47484611572)
+- **主线验收。** A06 在同一候选 c184be61 正式接收四案，覆盖五项结果和五个范围中的四个。个人桌面与共享 IDE 继续按各自入口核实。A02 已核共享后端、桌面实际授权及 Skill 采用。A05 已通过受限窗口实测，普通用户确需交权时的自然触发稳定性待核。[原验收范围](ACCEPTANCE-v3.3.md)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
 - **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md) · [研究与反馈](#pr4-follow-through)

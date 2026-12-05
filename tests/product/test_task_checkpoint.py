@@ -2368,7 +2368,10 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.native_transcript()
         self.event('Interrupt')
         self.assertEqual(self.command('observe-context')['state'], 'unknown')
-        self.assertFalse(self.status()['nativeContextSourceAvailable'])
+        snapshot = self.command('status', nativeInputEvidence=True)
+        self.assertTrue(snapshot['interrupted'])
+        self.assertFalse(snapshot['nativeContextSourceAvailable'])
+        self.assertEqual(snapshot['nativeInputEvidence']['reason'], 'interrupted-task-needs-new-user-input')
 
     def test_history_version_alone_cannot_supply_current_assessment_identity(self):
         self.native_transcript()
@@ -4060,22 +4063,28 @@ catch (error) { process.stdout.write(error.message); }
 const fs = require('node:fs'), cp = require('node:child_process');
 const runtime = require(process.argv[1]), request = JSON.parse(process.argv[2]);
 const suffix = process.argv[3], inject = process.argv[4] === 'true';
-const unlink = fs.unlinkSync; let intercepted = false, child = null;
+const unlink = fs.unlinkSync;
+let intercepted = false, deletedMembers = 0, holdsReceiptLock = false, child = null;
 fs.unlinkSync = function(file, ...args) {
-  if (!intercepted && String(file).endsWith(suffix)) {
+  const member = String(file).endsWith('.state.json') || String(file).endsWith('.input.json');
+  if (!intercepted && member && (inject ? String(file).endsWith(suffix) : deletedMembers === 1)) {
     intercepted = true;
     if (!inject) throw Object.assign(new Error('test-delete-denied'), {code: 'EACCES'});
+    const receiptLock = String(file).slice(0, -suffix.length) + '.input.json.lock';
+    holdsReceiptLock = JSON.parse(fs.readFileSync(receiptLock, 'utf8')).pid === process.pid;
     child = cp.spawnSync(process.execPath, [process.argv[1], '--hook', 'UserPromptSubmit'], {
       env: process.env, cwd: request.cwd, encoding: 'utf8', timeout: 10000,
       input: JSON.stringify({session_id: request.session_id, cwd: request.cwd,
         hook_event_name: 'UserPromptSubmit', prompt: 'New input during checkpoint deletion.'})});
   }
-  return unlink.call(this, file, ...args);
+  const result = unlink.call(this, file, ...args);
+  if (member) deletedMembers++;
+  return result;
 };
 let result, error;
 try { result = request.hook_event_name ? runtime.hook(request) : runtime.operate(request); }
 catch (e) { error = e.message; }
-process.stdout.write(JSON.stringify({intercepted, result, error,
+process.stdout.write(JSON.stringify({intercepted, deletedMembers, holdsReceiptLock, result, error,
   child: child && {status: child.status, error: child.error?.code, signal: child.signal, stderr: child.stderr}}));
 '''
         request = {'op': 'retire', 'session_id': 'test-session', 'cwd': str(self.work),
@@ -4089,8 +4098,13 @@ process.stdout.write(JSON.stringify({intercepted, result, error,
         report = json.loads(result.stdout)
         self.assertTrue(report['intercepted'])
         if injected_input:
+            self.assertTrue(report['holdsReceiptLock'])
             self.assertEqual(report['child']['status'], 1, report['child'])
+            self.assertIsNone(report['child'].get('error'), report['child'])
+            self.assertIsNone(report['child']['signal'], report['child'])
             self.assertIn('EEXIST', report['child']['stderr'])
+        else:
+            self.assertEqual(report['deletedMembers'], 1)
         self.assertNotIn('result', report)
         self.assertIn('latest-user-input' if injected_input else 'test-delete-denied', report['error'])
         self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()
