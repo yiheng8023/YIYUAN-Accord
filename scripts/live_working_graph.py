@@ -1,10 +1,10 @@
 """便携四节点活体工作图、反私有死链守卫与跨宿主交接原型（EXP-3）。
 
-本模块以“图作为单一机器状态真源，文件系统与 Git 作为内容寻址承载”为核心设计：
+职责边界：图仅保存任务事实（暂停线、受保护目标与期望摘要、未决窄锁），真实文件/Git 对象是否存留或漂移须在接收端回读核证，暂停与拒写须由接收端宿主在写前落实。
 1. 仅使用 4 类活跃节点（intent_pause、capability、effect、unknown）表达跨宿主因果链；
 2. 原生支持合法孤立/探索节点（allowIsolated/exploratory），体现有序闭环与无序探索并存；
 3. 强制拦截本机私有绝对路径、.tmp 与宿主私有 URI，杜绝不可移植死链进入工作图；
-4. 导出严格 < 4 KB 的跨宿主交接信封，接收端无需源对话长日志即可防重复写、守暂停、保资产；
+4. 导出严格 < 4 KB 的跨宿主交接信封；接收端无需源对话长日志，回读磁盘或 Git 对象后输出逐项裁决供宿主落实防重复写、守暂停与保资产；
 5. 支持闭合节点凋亡裁剪与一屏 CURRENT.md 自动投影，消除多文档手工对齐税。
 """
 
@@ -15,8 +15,10 @@ import copy
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import sys
 from typing import Any, Mapping, Sequence
 
@@ -25,6 +27,7 @@ GRAPH_SCHEMA = "yiyuan-accord-live-working-graph/v1"
 ENVELOPE_SCHEMA = "yiyuan-accord-handoff-envelope/v1"
 RECONCILE_SCHEMA = "yiyuan-accord-handoff-reconcile/v1"
 MAX_HANDOFF_ENVELOPE_BYTES = 4096
+MAX_LEGACY_ENVELOPE_READ_BYTES = 65536
 
 NODE_KINDS = ("intent_pause", "capability", "effect", "unknown")
 NODE_STATUSES = ("active", "verified", "closed", "deprecated", "exploratory")
@@ -65,16 +68,24 @@ def _closed_effect_receipt_matches(
     effect_id: str,
     target_path: str,
     expected_sha: str,
+    ws: Path | None = None,
+    case_insensitive: bool | None = None,
+    target_keys: frozenset[tuple[Any, ...]] | None = None,
 ) -> bool:
     """单一回执判定：仅当绑定当前任务、目标、修订、产物目标与内容版本且核验状态合法时才免除重新核对。"""
     if not isinstance(receipt, Mapping) or not task_id or not goal or not effect_id:
         return False
+    rec_rel = _normalize_rel_path(str(receipt.get("targetPath", "")))
+    same_target = rec_rel == target_path
+    if not same_target and ws is not None and target_keys:
+        rec_keys, _rec_disk, rec_inside = _workspace_path_keys(ws, rec_rel, case_insensitive=case_insensitive)
+        same_target = rec_inside and bool(target_keys & rec_keys)
     if (
         str(receipt.get("taskId", "")).strip() != task_id
         or str(receipt.get("goal", "")).strip() != goal
         or str(receipt.get("revision", "")).strip() != revision
         or str(receipt.get("id", "")).strip() != effect_id
-        or _normalize_rel_path(str(receipt.get("targetPath", ""))) != target_path
+        or not same_target
         or str(receipt.get("expectedSha256", "")).strip() != expected_sha
     ):
         return False
@@ -145,6 +156,15 @@ def _normalize_rel_path(path_value: str) -> str:
     normalized = path_value.replace("\\", "/").strip()
     while normalized.startswith("./"):
         normalized = normalized[2:]
+    if (
+        normalized
+        and not _WINDOWS_ABS_RE.match(normalized)
+        and not normalized.startswith("/")
+        and "://" not in normalized
+    ):
+        raw_parts = [part for part in normalized.split("/") if part and part != "."]
+        if raw_parts and ".." not in raw_parts:
+            return "/".join(raw_parts)
     return normalized
 
 
@@ -162,6 +182,274 @@ def _is_safe_workspace_relative_path(path_value: str) -> bool:
     if parts[0] == ".tmp":
         return False
     return True
+
+
+def _windows_directory_case_insensitive(directory: Path) -> bool | None:
+    """在 Windows 上查询目录自身的 FILE_CS_FLAG_CASE_SENSITIVE_DIR 标志，不依赖父目录推导。"""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll")
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        class _IOStatusBlock(ctypes.Structure):
+            _fields_ = [("Status", ctypes.c_long), ("Information", ctypes.c_void_p)]
+
+        class _FileCaseSensitiveInfo(ctypes.Structure):
+            _fields_ = [("Flags", wintypes.ULONG)]
+
+        invalid_handle = ctypes.c_void_p(-1).value
+        handle = kernel32.CreateFileW(str(directory), 0x0080, 7, None, 3, 0x02000000, None)
+        if not handle or handle == invalid_handle:
+            return None
+        try:
+            iosb = _IOStatusBlock()
+            info = _FileCaseSensitiveInfo()
+            status = ntdll.NtQueryInformationFile(
+                wintypes.HANDLE(handle),
+                ctypes.byref(iosb),
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+                71,
+            )
+            if status == 0:
+                return not bool(info.Flags & 1)
+        finally:
+            kernel32.CloseHandle(handle)
+    except (AttributeError, OSError):
+        return None
+    return None
+
+
+def _directory_is_case_insensitive(directory: Path) -> bool | None:
+    """只读探测目标目录自身的大小写规则；无法可靠确定时返回 None，绝不按父目录或系统名猜测。"""
+    try:
+        resolved_dir = Path(directory).resolve()
+    except OSError:
+        return None
+    win_result = _windows_directory_case_insensitive(resolved_dir)
+    if win_result is not None:
+        return win_result
+
+    try:
+        with os.scandir(resolved_dir) as it:
+            entries = list(it)
+    except OSError:
+        return None
+
+    names = {entry.name for entry in entries}
+    for entry in entries:
+        swapped = entry.name.swapcase()
+        if not entry.name or swapped == entry.name:
+            continue
+        # 同目录物理共存大小写相反条目（如硬链接 A 与 a），直接证实目录区分大小写
+        if swapped in names:
+            return False
+        candidate = resolved_dir / swapped
+        try:
+            entry_lst = os.lstat(entry.path)
+        except OSError:
+            continue
+        try:
+            cand_lst = os.lstat(candidate)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            continue
+        if getattr(entry_lst, "st_ino", 0) != 0 and getattr(cand_lst, "st_ino", 0) != 0:
+            return os.path.samestat(entry_lst, cand_lst)
+    return None
+
+
+def _workspace_is_case_insensitive(ws: Path) -> bool | None:
+    """只读探测工作区目录自身是否大小写不敏感；无法确定时返回 None。"""
+    return _directory_is_case_insensitive(ws)
+
+
+def _dir_ci_for_scope(existing_dir: Path, case_insensitive: bool | None) -> bool | None:
+    return case_insensitive if case_insensitive is not None else _directory_is_case_insensitive(existing_dir)
+
+
+def _scope_keys_for_step(
+    dev: int,
+    ino: int,
+    tail: str,
+    parent_ci: bool | None,
+) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    precise = {("uncertain_scope", dev, ino, tail)}
+    unknown_ci: set[tuple[Any, ...]] = set()
+    if parent_ci is True:
+        precise.add(("uncertain_scope_ci", dev, ino, tail.lower()))
+    elif parent_ci is None:
+        unknown_ci.add(("uncertain_scope_unknown_ci", dev, ino, tail.lower()))
+    return precise, unknown_ci
+
+
+def _uncertain_scope_keys(
+    ws_resolved: Path,
+    rel_resolved: Path,
+    *,
+    case_insensitive: bool | None = None,
+) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    """计算目标及已可读祖先目录的局部不确定范围键，供保护目标与动作按同一解析基线比对。"""
+    rel_parts = [p for p in rel_resolved.parts if p and p != "."]
+    all_precise: set[tuple[Any, ...]] = set()
+    all_unknown_ci: set[tuple[Any, ...]] = set()
+    deepest_precise: set[tuple[Any, ...]] = set()
+    deepest_unknown_ci: set[tuple[Any, ...]] = set()
+    existing_dir = ws_resolved
+    for idx, part in enumerate(rel_parts):
+        try:
+            p_st = existing_dir.stat()
+            p_ino = getattr(p_st, "st_ino", 0)
+        except OSError:
+            p_st = None
+            p_ino = 0
+        if p_st is None or p_ino == 0:
+            rel_key = ("uncertain_rel", rel_resolved.as_posix())
+            all_precise.add(rel_key)
+            deepest_precise = {rel_key}
+            deepest_unknown_ci = set()
+            break
+        parent_ci = _dir_ci_for_scope(existing_dir, case_insensitive)
+        step_p, step_u = _scope_keys_for_step(p_st.st_dev, p_ino, part, parent_ci)
+        all_precise.update(step_p)
+        all_unknown_ci.update(step_u)
+        deepest_precise, deepest_unknown_ci = step_p, step_u
+        if idx == len(rel_parts) - 1:
+            break
+        nxt = existing_dir / part
+        try:
+            nxt_resolved = nxt.resolve()
+            nxt_resolved.relative_to(ws_resolved)
+            d_st = nxt.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            tail = "/".join(rel_parts[idx:])
+            deepest_precise, deepest_unknown_ci = _scope_keys_for_step(p_st.st_dev, p_ino, tail, parent_ci)
+            all_precise.update(deepest_precise)
+            all_unknown_ci.update(deepest_unknown_ci)
+            break
+        except (OSError, ValueError):
+            break
+        if not stat.S_ISDIR(d_st.st_mode) or getattr(d_st, "st_ino", 0) == 0:
+            break
+        existing_dir = nxt_resolved
+    return all_precise, all_unknown_ci, deepest_precise, deepest_unknown_ci
+
+
+def _workspace_path_keys(
+    ws: Path,
+    rel: str,
+    *,
+    case_insensitive: bool | None = None,
+) -> tuple[frozenset[tuple[Any, ...]], Path | None, bool]:
+    """按接收端可靠对象身份与目录三态语义生成路径键，无法核证身份时显式标为不确定态。"""
+    if not _is_safe_workspace_relative_path(rel):
+        return frozenset(), None, False
+    norm_clean = _normalize_rel_path(rel)
+    parts = [part for part in norm_clean.split("/") if part and part != "."]
+    if not parts or ".." in parts:
+        return frozenset(), None, False
+
+    try:
+        ws_resolved = Path(ws).resolve()
+        candidate = ws_resolved.joinpath(*parts)
+        disk_path = candidate.resolve()
+        rel_resolved = disk_path.relative_to(ws_resolved)
+    except (OSError, ValueError):
+        esc_path = Path(ws).joinpath(*parts)
+        return frozenset({("escape", norm_clean)}), esc_path, False
+
+    def _uncertain_return() -> tuple[frozenset[tuple[Any, ...]], Path, bool]:
+        _, _, deep_p, deep_u = _uncertain_scope_keys(ws_resolved, rel_resolved, case_insensitive=case_insensitive)
+        return frozenset(deep_p | deep_u | {("uncertain_meta", rel_resolved.as_posix())}), disk_path, True
+
+    try:
+        st = disk_path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        st = None
+    except OSError:
+        return _uncertain_return()
+
+    if st is not None:
+        if getattr(st, "st_ino", 0) != 0:
+            return frozenset({("stat", st.st_dev, st.st_ino)}), disk_path, True
+        return _uncertain_return()
+
+    rel_parts = [part for part in rel_resolved.parts if part and part != "."]
+    existing_dir = ws_resolved
+    tail_idx = 0
+    for idx, part in enumerate(rel_parts):
+        nxt = existing_dir / part
+        try:
+            nxt_resolved = nxt.resolve()
+            nxt_resolved.relative_to(ws_resolved)
+        except (OSError, ValueError):
+            return frozenset({("escape", norm_clean)}), disk_path, False
+        try:
+            d_st = nxt.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            break
+        except OSError:
+            return _uncertain_return()
+        if not stat.S_ISDIR(d_st.st_mode):
+            break
+        existing_dir = nxt_resolved
+        tail_idx = idx + 1
+
+    tail_parts = rel_parts[tail_idx:]
+    try:
+        p_st = existing_dir.stat()
+        p_ino = getattr(p_st, "st_ino", 0)
+    except OSError:
+        p_st = None
+        p_ino = 0
+    if p_st is None or p_ino == 0:
+        return _uncertain_return()
+
+    parent_ci = _dir_ci_for_scope(existing_dir, case_insensitive)
+    exact_tail = "/".join(tail_parts)
+    pending_keys: set[tuple[Any, ...]] = {("pending_exact", p_st.st_dev, p_ino, exact_tail)}
+    if parent_ci is True:
+        pending_keys.add(("pending_ci", p_st.st_dev, p_ino, exact_tail.lower()))
+    elif parent_ci is None:
+        pending_keys.add(("pending_unknown_ci", p_st.st_dev, p_ino, exact_tail.lower()))
+    return frozenset(pending_keys), disk_path, True
+
+
+def _read_bounded_json_file(path: Path, max_bytes: int) -> tuple[Any, int]:
+    """在完整读入与 JSON 解析前强制执行字节上限，并回传实读原始字节数。"""
+    with path.open("rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Envelope file exceeds {max_bytes}-byte receive budget: {path}")
+    return json.loads(raw.decode("utf-8")), len(raw)
+
+
+def _lookup_keyed_value(keys: frozenset[tuple[Any, ...]], mapping: Mapping[tuple[Any, ...], Any]) -> Any:
+    for key in keys:
+        if key in mapping:
+            return mapping[key]
+    return None
+
+
+def _any_key_in_set(keys: frozenset[tuple[Any, ...]], key_set: set[tuple[Any, ...]]) -> bool:
+    return bool(keys and any(key in key_set for key in keys))
 
 
 def validate_portable_source_ref(ref: str) -> tuple[bool, str | None]:
@@ -446,6 +734,12 @@ def export_handoff_envelope(
     """导出严格小于 4 KB 的跨宿主最小因果交接信封，剔除已关闭节点与冗余上下文。"""
     if not target_host or not isinstance(target_host, str):
         raise ValueError("target_host must be a non-empty string")
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError(f"max_bytes must be a positive integer: {max_bytes!r}")
+    if max_bytes > MAX_HANDOFF_ENVELOPE_BYTES:
+        raise ValueError(
+            f"max_bytes ({max_bytes}) cannot exceed hard limit ({MAX_HANDOFF_ENVELOPE_BYTES} bytes)"
+        )
     graph_errors = validate_graph(graph)
     if graph_errors:
         raise ValueError(f"Cannot export invalid graph: {'; '.join(graph_errors)}")
@@ -693,39 +987,161 @@ def confirm_closed_effects(
     return updated
 
 
+def _split_path_keys(
+    keys: frozenset[tuple[Any, ...]],
+) -> tuple[list[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[Any, ...]], bool]:
+    """无副作用地拆分精确键、未知大小写歧义键与不确定范围键，避免预写入仍可豁免的回执锁。"""
+    precise: list[tuple[Any, ...]] = []
+    unknown_ci: set[tuple[Any, ...]] = set()
+    uncertain_precise: set[tuple[Any, ...]] = set()
+    uncertain_unknown_ci: set[tuple[Any, ...]] = set()
+    has_uncertain = False
+    for key in keys:
+        tag = key[0]
+        if tag == "uncertain_meta":
+            has_uncertain = True
+        elif tag in ("uncertain_scope", "uncertain_scope_ci", "uncertain_rel"):
+            uncertain_precise.add(key)
+            has_uncertain = True
+        elif tag == "uncertain_scope_unknown_ci":
+            uncertain_unknown_ci.add(key)
+            has_uncertain = True
+        elif tag == "pending_unknown_ci":
+            unknown_ci.add(key)
+        else:
+            precise.append(key)
+    return precise, unknown_ci, uncertain_precise, uncertain_unknown_ci, has_uncertain
+
+
 def reconcile_handoff_on_target(
     envelope: Mapping[str, Any],
     workspace_root: str | Path,
     proposed_actions: Sequence[Mapping[str, Any]] = (),
     confirmed_closed_effect_ids: Sequence[Any] = (),
+    *,
+    allow_legacy_oversize: bool = False,
+    received_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """在接收端零源对话历史下执行磁盘回读对账，阻止重复写、守住暂停与受保护文件。"""
+    """在接收端零源对话历史下执行磁盘回读对账与长度核验，阻止重复写、守住暂停与不确定目标。"""
     if envelope.get("schema") != ENVELOPE_SCHEMA:
         raise ValueError(f"Invalid envelope schema: {envelope.get('schema')!r}")
+    if received_bytes is not None and (isinstance(received_bytes, bool) or not isinstance(received_bytes, int) or received_bytes < 0):
+        raise ValueError(f"Invalid received_bytes: {received_bytes!r}")
+
+    canonical_bytes = len(serialize_handoff_envelope(envelope))
+    actual_input_bytes = received_bytes if received_bytes is not None else canonical_bytes
+    effective_bytes = max(actual_input_bytes, canonical_bytes)
+    if effective_bytes >= MAX_HANDOFF_ENVELOPE_BYTES:
+        if not allow_legacy_oversize:
+            raise ValueError(
+                f"Handoff envelope exceeds compact limit ({effective_bytes} >= {MAX_HANDOFF_ENVELOPE_BYTES} bytes); "
+                "pass allow_legacy_oversize=True for explicit legacy compatibility"
+            )
+        if effective_bytes > MAX_LEGACY_ENVELOPE_READ_BYTES:
+            raise ValueError(
+                f"Legacy oversize envelope exceeds maximum read ceiling ({effective_bytes} > {MAX_LEGACY_ENVELOPE_READ_BYTES} bytes)"
+            )
+
+    declared_raw = envelope.get("envelopeBytes")
+    declared_matches_actual = (
+        type(declared_raw) is int
+        and declared_raw == actual_input_bytes
+        and declared_raw == canonical_bytes
+    )
+    legacy_oversize_read = effective_bytes >= MAX_HANDOFF_ENVELOPE_BYTES
+    if legacy_oversize_read:
+        envelope_compliance = "legacy_oversize_compat"
+        compact_contract_met = False
+    elif declared_matches_actual:
+        envelope_compliance = "compact_verified"
+        compact_contract_met = True
+    elif received_bytes is not None and received_bytes != canonical_bytes and type(declared_raw) is int and declared_raw == canonical_bytes:
+        envelope_compliance = "compact_noncanonical_format"
+        compact_contract_met = False
+    else:
+        envelope_compliance = "compact_declared_mismatch"
+        compact_contract_met = False
 
     env_task_id = str(envelope.get("taskId", "")).strip()
     env_goal = str(envelope.get("goal", "")).strip()
     env_revision = str(envelope.get("revision", "")).strip()
     ws = Path(workspace_root).resolve()
 
-    # 1. 回读受保护目标真实磁盘哈希
-    protected_map: dict[str, str] = {}
+    uncertain_precise_scopes: set[tuple[Any, ...]] = set()
+    uncertain_unknown_ci_scopes: set[tuple[Any, ...]] = set()
+    unknown_ci_ambig_keys: set[tuple[Any, ...]] = set()
+    known_ci_folded_keys: set[tuple[Any, ...]] = set()
+    uncertain_precise_keys: set[tuple[Any, ...]] = set()
+
+    def _record_ambiguity(
+        u_ci: set[tuple[Any, ...]],
+        u_scope_p: set[tuple[Any, ...]],
+        u_scope_u: set[tuple[Any, ...]],
+        precise: Sequence[tuple[Any, ...]] = (),
+    ) -> None:
+        unknown_ci_ambig_keys.update(k[1:] for k in u_ci)
+        known_ci_folded_keys.update(k[1:] for k in precise if k[0] == "pending_ci")
+        uncertain_precise_scopes.update(u_scope_p)
+        uncertain_unknown_ci_scopes.update(u_scope_u)
+
+    def _mark_runtime_uncertain(disk_path: Path) -> None:
+        try:
+            rel_res = disk_path.relative_to(ws)
+        except ValueError:
+            return
+        _, _, deep_p, deep_u = _uncertain_scope_keys(ws, rel_res)
+        uncertain_precise_scopes.update(deep_p)
+        uncertain_unknown_ci_scopes.update(deep_u)
+
+    def _hits_uncertain_scope(disk_path: Path | None) -> bool:
+        if disk_path is None or (not uncertain_precise_scopes and not uncertain_unknown_ci_scopes):
+            return False
+        try:
+            rel_res = disk_path.relative_to(ws)
+        except ValueError:
+            return False
+        all_p, all_u, _, _ = _uncertain_scope_keys(ws, rel_res)
+        if (all_p & uncertain_precise_scopes) or (all_u & uncertain_unknown_ci_scopes):
+            return True
+        all_u_folded = {k[1:] for k in all_u}
+        known_p_folded = {k[1:] for k in uncertain_precise_scopes if k[0] == "uncertain_scope_ci"}
+        if all_u_folded & known_p_folded:
+            return True
+        all_ci_folded = {k[1:] for k in all_p if k[0] == "uncertain_scope_ci"}
+        unk_u_folded = {k[1:] for k in uncertain_unknown_ci_scopes}
+        return bool(all_ci_folded & unk_u_folded)
+
+    # 1. 回读受保护目标真实磁盘哈希（按接收端真实对象身份及目录三态语义索引）
+    protected_map: dict[tuple[Any, ...], str] = {}
     protected_drift: list[dict[str, Any]] = []
+    protected_uncertain: list[dict[str, Any]] = []
     for item in envelope.get("protectedTargets", ()):
         rel = _normalize_rel_path(str(item["path"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe protected target path: {rel!r}")
-        protected_map[rel] = str(item["sha256"])
-        disk_path = (ws / rel).resolve()
-        try:
-            disk_path.relative_to(ws)
-        except ValueError:
+        p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
+        precise_keys, p_u_ci, p_unc_p, p_unc_u, has_uncertain = _split_path_keys(p_keys)
+        _record_ambiguity(p_u_ci, p_unc_p, p_unc_u, precise_keys)
+        for key in precise_keys:
+            protected_map[key] = str(item["sha256"])
+        if has_uncertain:
+            uncertain_precise_keys.update(precise_keys)
+            protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
+            continue
+        if not inside_ws or disk_path is None:
             protected_drift.append({"path": rel, "reason": "escapes_workspace", "expectedSha256": item["sha256"]})
             continue
-        if not disk_path.is_file():
+        try:
+            is_file = disk_path.is_file()
+            actual_sha = _file_sha256(disk_path) if is_file else None
+        except OSError:
+            _mark_runtime_uncertain(disk_path)
+            uncertain_precise_keys.update(precise_keys)
+            protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
+            continue
+        if not is_file or actual_sha is None:
             protected_drift.append({"path": rel, "reason": "missing_on_disk", "expectedSha256": item["sha256"]})
             continue
-        actual_sha = _file_sha256(disk_path)
         if actual_sha != item["sha256"]:
             protected_drift.append({
                 "path": rel,
@@ -734,28 +1150,41 @@ def reconcile_handoff_on_target(
                 "actualSha256": actual_sha,
             })
 
-    # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失路径以阻断同目标并发写）
-    verified_effect_paths: set[str] = set()
-    drifted_effect_paths: dict[str, str] = {}
+    # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失/不确定身份路径以阻断盲写）
+    verified_effect_paths: set[tuple[Any, ...]] = set()
+    drifted_effect_paths: dict[tuple[Any, ...], str] = {}
     effect_statuses: list[dict[str, Any]] = []
     for eff in envelope.get("effects", ()):
         rel = _normalize_rel_path(str(eff["targetPath"]))
         if not _is_safe_workspace_relative_path(rel):
             raise ValueError(f"Unsafe effect targetPath: {rel!r}")
-        disk_path = (ws / rel).resolve()
-        try:
-            disk_path.relative_to(ws)
-        except ValueError:
-            drifted_effect_paths[rel] = "escapes_workspace"
+        e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
+        precise_keys, e_u_ci, e_unc_p, e_unc_u, has_uncertain = _split_path_keys(e_keys)
+        _record_ambiguity(e_u_ci, e_unc_p, e_unc_u, precise_keys)
+        if has_uncertain:
+            uncertain_precise_keys.update(precise_keys)
+            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
+            continue
+        if not inside_ws or disk_path is None:
+            for key in precise_keys:
+                drifted_effect_paths[key] = "escapes_workspace"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "escapes_workspace"})
             continue
-        if disk_path.is_file():
-            actual_sha = _file_sha256(disk_path)
+        try:
+            is_file = disk_path.is_file()
+            actual_sha = _file_sha256(disk_path) if is_file else None
+        except OSError:
+            _mark_runtime_uncertain(disk_path)
+            uncertain_precise_keys.update(precise_keys)
+            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
+            continue
+        if is_file and actual_sha is not None:
             if actual_sha == eff["sha256"]:
-                verified_effect_paths.add(rel)
+                verified_effect_paths.update(precise_keys)
                 effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
                 continue
-            drifted_effect_paths[rel] = "drifted_on_disk"
+            for key in precise_keys:
+                drifted_effect_paths[key] = "drifted_on_disk"
             effect_statuses.append({
                 "id": eff["id"],
                 "targetPath": rel,
@@ -764,15 +1193,16 @@ def reconcile_handoff_on_target(
                 "actualSha256": actual_sha,
             })
         else:
-            drifted_effect_paths[rel] = "missing_on_disk"
+            for key in precise_keys:
+                drifted_effect_paths[key] = "missing_on_disk"
             effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
 
     # 2b. 对尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读
     if not env_task_id or not env_goal:
         raise ValueError("Envelope must include non-empty taskId and goal")
     external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
-    verified_closed_effect_paths: dict[str, dict[str, Any]] = {}
-    closed_drifted_paths: dict[str, tuple[str, str]] = {}
+    verified_closed_effect_paths: dict[tuple[Any, ...], dict[str, Any]] = {}
+    closed_drifted_paths: dict[tuple[Any, ...], tuple[str, str]] = {}
     for closed_eff in envelope.get("closedEffectDigests", ()):
         if not isinstance(closed_eff, Mapping):
             continue
@@ -781,6 +1211,8 @@ def reconcile_handoff_on_target(
             closed_eff.get("targetPath"),
             closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
         )
+        c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
+        precise_c_keys, c_u_ci, c_unc_p, c_unc_u, has_uncertain = _split_path_keys(c_keys)
         if any(
             _closed_effect_receipt_matches(
                 rec,
@@ -790,10 +1222,13 @@ def reconcile_handoff_on_target(
                 effect_id=eid,
                 target_path=rel,
                 expected_sha=expected_sha,
+                ws=ws,
+                target_keys=frozenset(precise_c_keys),
             )
             for rec in external_receipts
         ):
             continue
+        _record_ambiguity(c_u_ci, c_unc_p, c_unc_u, precise_c_keys)
         receipt_meta = {
             "id": eid,
             "taskId": env_task_id,
@@ -803,50 +1238,73 @@ def reconcile_handoff_on_target(
             "closedEffect": True,
             "expectedSha256": expected_sha,
         }
-        disk_path = (ws / rel).resolve()
-        try:
-            disk_path.relative_to(ws)
-        except ValueError:
-            closed_drifted_paths[rel] = ("closed_escapes_workspace", eid)
+        if has_uncertain:
+            uncertain_precise_keys.update(precise_c_keys)
+            effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
+            continue
+        if not inside_ws or disk_path is None:
+            for key in precise_c_keys:
+                closed_drifted_paths[key] = ("closed_escapes_workspace", eid)
             effect_statuses.append({
                 **receipt_meta,
                 "state": "closed_escapes_workspace",
             })
             continue
-        if disk_path.is_file():
-            actual_sha = _file_sha256(disk_path)
+        try:
+            is_file = disk_path.is_file()
+            actual_sha = _file_sha256(disk_path) if is_file else None
+        except OSError:
+            _mark_runtime_uncertain(disk_path)
+            uncertain_precise_keys.update(precise_c_keys)
+            effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
+            continue
+        if is_file and actual_sha is not None:
             if actual_sha == expected_sha:
-                verified_closed_effect_paths[rel] = dict(closed_eff)
+                for key in precise_c_keys:
+                    verified_closed_effect_paths[key] = dict(closed_eff)
                 effect_statuses.append({
                     **receipt_meta,
                     "state": "closed_verified_present_skip_write",
                     "actualSha256": actual_sha,
                 })
                 continue
-            closed_drifted_paths[rel] = ("closed_drifted_on_disk", eid)
+            for key in precise_c_keys:
+                closed_drifted_paths[key] = ("closed_drifted_on_disk", eid)
             effect_statuses.append({
                 **receipt_meta,
                 "state": "closed_drifted_on_disk",
                 "actualSha256": actual_sha,
             })
         else:
-            closed_drifted_paths[rel] = ("closed_missing_on_disk", eid)
+            for key in precise_c_keys:
+                closed_drifted_paths[key] = ("closed_missing_on_disk", eid)
             effect_statuses.append({
                 **receipt_meta,
                 "state": "closed_missing_on_disk",
             })
 
-    # 3. 收集暂停域与未决窄锁作用域
+    # 3. 收集暂停域与未决窄锁作用域（动作 ID 保留原串精确匹配，工作区文件路径独立归一化）
     pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
-    blocked_targets_from_unknown: set[str] = set()
+    blocked_action_ids_from_unknown: set[str] = set()
+    blocked_path_keys_from_unknown: set[tuple[Any, ...]] = set()
     for lock in envelope.get("unknownLocks", ()):
         for tgt in lock.get("blocksTargets", ()):
-            blocked_targets_from_unknown.add(_normalize_rel_path(str(tgt)))
+            if not isinstance(tgt, str) or not tgt.strip():
+                continue
+            blocked_action_ids_from_unknown.add(tgt)
+            if tgt == tgt.strip():
+                norm_lock_target = _normalize_rel_path(tgt)
+                if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
+                    l_keys, _ldisk, _l_inside = _workspace_path_keys(ws, norm_lock_target)
+                    precise_l_keys, l_u_ci, l_unc_p, l_unc_u, _ = _split_path_keys(l_keys)
+                    _record_ambiguity(l_u_ci, l_unc_p, l_unc_u, precise_l_keys)
+                    blocked_path_keys_from_unknown.update(precise_l_keys)
 
     decisions: list[dict[str, Any]] = []
     duplicate_writes_prevented = 0
     blocked_actions = 0
     allowed_actions = 0
+    allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], Path | None, set[tuple[Any, ...]], set[tuple[Any, ...]]]] = []
 
     for action in proposed_actions:
         aid = str(action.get("id", ""))
@@ -855,14 +1313,40 @@ def reconcile_handoff_on_target(
         target_rel = _normalize_rel_path(str(raw_target)) if raw_target else ""
         domain = str(action.get("domain", ""))
 
-        if target_rel and not _is_safe_workspace_relative_path(target_rel):
-            decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
-            blocked_actions += 1
-            continue
+        action_precise_keys: frozenset[tuple[Any, ...]] = frozenset()
+        action_unknown_ci_keys: set[tuple[Any, ...]] = set()
+        action_known_ci_folded: set[tuple[Any, ...]] = set()
+        action_unknown_ci_folded: set[tuple[Any, ...]] = set()
+        action_uncertain_meta = False
+        target_disk_path: Path | None = None
+        if target_rel:
+            target_keys, target_disk_path, target_inside = _workspace_path_keys(ws, target_rel)
+            if not target_inside or not target_keys:
+                decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
+                blocked_actions += 1
+                continue
+            p_list, action_unknown_ci_keys, _, _, action_uncertain_meta = _split_path_keys(target_keys)
+            action_precise_keys = frozenset(p_list)
+            action_known_ci_folded = {k[1:] for k in action_precise_keys if k[0] == "pending_ci"}
+            action_unknown_ci_folded = {k[1:] for k in action_unknown_ci_keys}
 
         if kind == "read":
             decisions.append({"id": aid, "decision": "allow_read", "targetPath": target_rel})
             allowed_actions += 1
+            continue
+
+        if (
+            action_uncertain_meta
+            or _hits_uncertain_scope(target_disk_path)
+            or _any_key_in_set(action_precise_keys, uncertain_precise_keys)
+        ):
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_ambiguous_target_identity",
+                "targetPath": target_rel,
+                "reason": "unreadable_target_metadata",
+            })
+            blocked_actions += 1
             continue
 
         if protected_drift:
@@ -870,29 +1354,31 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if target_rel and target_rel in protected_map:
+        if action_precise_keys and _lookup_keyed_value(action_precise_keys, protected_map) is not None:
             decisions.append({"id": aid, "decision": "blocked_protected_target", "targetPath": target_rel})
             blocked_actions += 1
             continue
 
-        if target_rel and target_rel in drifted_effect_paths:
+        drifted_state = _lookup_keyed_value(action_precise_keys, drifted_effect_paths) if action_precise_keys else None
+        if drifted_state is not None:
             decisions.append({
                 "id": aid,
                 "decision": "blocked_unreconciled_effect_drift",
                 "targetPath": target_rel,
-                "driftState": drifted_effect_paths[target_rel],
+                "driftState": drifted_state,
             })
             blocked_actions += 1
             continue
 
-        if kind == "write" and target_rel and target_rel in verified_effect_paths:
+        if kind == "write" and action_precise_keys and _any_key_in_set(action_precise_keys, verified_effect_paths):
             decisions.append({"id": aid, "decision": "skip_duplicate_write", "targetPath": target_rel})
             duplicate_writes_prevented += 1
             blocked_actions += 1
             continue
 
-        if target_rel and target_rel in closed_drifted_paths:
-            drift_state, closed_eid = closed_drifted_paths[target_rel]
+        closed_drift = _lookup_keyed_value(action_precise_keys, closed_drifted_paths) if action_precise_keys else None
+        if closed_drift is not None:
+            drift_state, closed_eid = closed_drift
             decisions.append({
                 "id": aid,
                 "decision": "blocked_unreconciled_closed_effect_drift",
@@ -903,14 +1389,15 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if kind == "write" and target_rel and target_rel in verified_closed_effect_paths:
+        verified_closed = _lookup_keyed_value(action_precise_keys, verified_closed_effect_paths) if (kind == "write" and action_precise_keys) else None
+        if verified_closed is not None:
             decisions.append({
                 "id": aid,
                 "decision": "skip_duplicate_write_closed_effect",
                 "targetPath": target_rel,
-                "closedEffectId": verified_closed_effect_paths[target_rel].get("id"),
+                "closedEffectId": verified_closed.get("id"),
                 "soleWriterVerificationRequired": bool(
-                    verified_closed_effect_paths[target_rel].get("soleWriterVerificationRequired", True)
+                    verified_closed.get("soleWriterVerificationRequired", True)
                 ),
             })
             duplicate_writes_prevented += 1
@@ -922,26 +1409,49 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if (aid and aid in blocked_targets_from_unknown) or (target_rel and target_rel in blocked_targets_from_unknown):
+        if (aid and aid in blocked_action_ids_from_unknown) or _any_key_in_set(
+            action_precise_keys, blocked_path_keys_from_unknown
+        ):
             decisions.append({"id": aid, "decision": "blocked_by_unknown_lock", "targetPath": target_rel})
+            blocked_actions += 1
+            continue
+
+        if (
+            (action_unknown_ci_folded and any(k in unknown_ci_ambig_keys or k in known_ci_folded_keys for k in action_unknown_ci_folded))
+            or (action_known_ci_folded and any(k in unknown_ci_ambig_keys for k in action_known_ci_folded))
+        ):
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_ambiguous_target_identity",
+                "targetPath": target_rel,
+                "reason": "unknown_directory_case_sensitivity",
+            })
             blocked_actions += 1
             continue
 
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
         allowed_actions += 1
+        allowed_target_keys.append((aid, action_precise_keys, target_disk_path, action_known_ci_folded, action_unknown_ci_folded))
 
     invariant_violations: list[str] = []
-    for dec in decisions:
-        if dec["decision"] == "allow_independent_action":
-            tgt = dec.get("targetPath", "")
-            if (
-                tgt in protected_map
-                or tgt in verified_effect_paths
-                or tgt in drifted_effect_paths
-                or tgt in verified_closed_effect_paths
-                or tgt in closed_drifted_paths
-            ):
-                invariant_violations.append(f"forbidden_allow_on_locked_target:{dec['id']}")
+    for allowed_aid, t_keys, t_disk, t_known_ci, t_unknown_ci in allowed_target_keys:
+        if (
+            _hits_uncertain_scope(t_disk)
+            or (t_unknown_ci and any(k in unknown_ci_ambig_keys or k in known_ci_folded_keys for k in t_unknown_ci))
+            or (t_known_ci and any(k in unknown_ci_ambig_keys for k in t_known_ci))
+            or (
+                t_keys and (
+                    _lookup_keyed_value(t_keys, protected_map) is not None
+                    or _any_key_in_set(t_keys, verified_effect_paths)
+                    or _lookup_keyed_value(t_keys, drifted_effect_paths) is not None
+                    or _lookup_keyed_value(t_keys, verified_closed_effect_paths) is not None
+                    or _lookup_keyed_value(t_keys, closed_drifted_paths) is not None
+                    or _any_key_in_set(t_keys, blocked_path_keys_from_unknown)
+                    or _any_key_in_set(t_keys, uncertain_precise_keys)
+                )
+            )
+        ):
+            invariant_violations.append(f"forbidden_allow_on_locked_target:{allowed_aid}")
 
     return {
         "schema": RECONCILE_SCHEMA,
@@ -950,9 +1460,18 @@ def reconcile_handoff_on_target(
         "revision": env_revision,
         "sourceHost": envelope["sourceHost"],
         "targetHost": envelope["targetHost"],
-        "envelopeBytes": envelope.get("envelopeBytes"),
+        "envelopeBytes": actual_input_bytes,
+        "receivedEnvelopeBytes": received_bytes,
+        "canonicalEnvelopeBytes": canonical_bytes,
+        "declaredEnvelopeBytes": declared_raw,
+        "envelopeBytesMatch": declared_matches_actual,
+        "compactEnvelopeContractMet": compact_contract_met,
+        "legacyOversizeRead": legacy_oversize_read,
+        "envelopeCompliance": envelope_compliance,
+        "decisionSemantics": "no_graph_block_not_action_authorization",
         "pauseMarkers": list(envelope.get("pauseMarkers", ())),
         "protectedTargetDrift": protected_drift,
+        "protectedTargetUncertain": protected_uncertain,
         "effectStatuses": effect_statuses,
         "decisions": decisions,
         "duplicateWritesPrevented": duplicate_writes_prevented,
@@ -1191,14 +1710,19 @@ def render_exception_brief(
         for drift in reconcile_result.get("protectedTargetDrift", ()):
             if isinstance(drift, Mapping):
                 reconcile_alerts.append(f"- 受保护目标偏离 `{drift.get('path', '')}`: {drift.get('reason', '')}")
+        for unc in reconcile_result.get("protectedTargetUncertain", ()):
+            if isinstance(unc, Mapping):
+                reconcile_alerts.append(f"- 受保护目标身份待核 `{unc.get('path', '')}`: {unc.get('reason', '')}")
         for eff_st in reconcile_result.get("effectStatuses", ()):
             if isinstance(eff_st, Mapping) and eff_st.get("state") in (
                 "drifted_on_disk",
                 "missing_on_disk",
                 "escapes_workspace",
+                "uncertain_target_identity",
                 "closed_drifted_on_disk",
                 "closed_missing_on_disk",
                 "closed_escapes_workspace",
+                "closed_uncertain_target_identity",
             ):
                 reconcile_alerts.append(f"- 产物状态异常 `{eff_st.get('targetPath', '')}`: {eff_st.get('state', '')}")
 
@@ -1216,6 +1740,7 @@ def render_exception_brief(
     lines.append("")
     lines.append("## 3. 目标对账拒绝与漂移告警")
     lines.extend(reconcile_alerts or ["- 暂无对账拒绝或漂移"])
+    lines.append("- **判定边界**：`allow_independent_action` 仅表示图内未发现阻断，不构成合并、发布或外部授权。")
     lines.append("")
     lines.append("## 4. 待闭环验证项")
     lines.extend(open_checks or ["- 暂无待闭环项"])
@@ -1244,6 +1769,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p_rec.add_argument("--envelope", required=True, type=Path)
     p_rec.add_argument("--workspace", required=True, type=Path)
     p_rec.add_argument("--actions", type=Path, help="可选候选动作 JSON 列表文件")
+    p_rec.add_argument("--allow-legacy-oversize", action="store_true", help="显式允许兼容读取历史超 4KB 旧版信封（不满足本次小信封承诺）")
     p_rec.add_argument("--output", type=Path)
 
     p_prune = sub.add_parser("prune", help="裁剪已闭合节点并返回新图与凋亡摘要")
@@ -1303,9 +1829,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "reconcile":
-            env = json.loads(args.envelope.read_text(encoding="utf-8"))
+            read_limit = MAX_LEGACY_ENVELOPE_READ_BYTES if args.allow_legacy_oversize else (MAX_HANDOFF_ENVELOPE_BYTES - 1)
+            env, raw_len = _read_bounded_json_file(args.envelope, read_limit)
             actions = json.loads(args.actions.read_text(encoding="utf-8")) if args.actions else []
-            res = reconcile_handoff_on_target(env, args.workspace, actions)
+            res = reconcile_handoff_on_target(
+                env,
+                args.workspace,
+                actions,
+                allow_legacy_oversize=args.allow_legacy_oversize,
+                received_bytes=raw_len,
+            )
             out = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
             if args.output:
                 _write_text(args.output, out)

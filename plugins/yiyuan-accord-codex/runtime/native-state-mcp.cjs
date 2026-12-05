@@ -748,6 +748,7 @@ function runtimeVersion(root = path.resolve(__dirname, '..')) {
 function createHandler(version = runtimeVersion(), executionOptions = {}) {
   let initialized = false, ready = false, recovery = null;
   const catalogWorkspaces = new Map();
+  const notifiedToolFailures = new Map();
   const checkpointBindRecovery = new Map();
   const workspaceKey = (sessionId, turnId) => JSON.stringify([sessionId, turnId]);
   const activeIds = new Set();
@@ -860,7 +861,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
           catalogWorkspaces.set(key, prior === undefined || prior === normalized ? normalized : null);
         }
         const notice = bound && (post ? text(event.tool_use_id, 200) : hookEventName === 'PreToolUse') &&
-          toolRecoveryNotice?.(event, post ? event.tool_use_id : null);
+          toolRecoveryNotice?.(event, post ? event.tool_use_id : null, notifiedToolFailures);
         const output = notice ? {hookSpecificOutput: {hookEventName, additionalContext: notice}} : {};
         return result(id, {content: [{type: 'text', text: JSON.stringify(output)}], structuredContent: output});
       }
@@ -903,6 +904,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
     return error(id, -32601, 'Method not found');
   };
   handle.close = () => {
+    notifiedToolFailures.clear();
     checkpointBindRecovery.clear();
     if (recovery) recovery.cancelled = true;
     return execution.close();

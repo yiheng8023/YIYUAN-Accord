@@ -345,3 +345,30 @@ Retain configuration, input/intervention timelines, outputs, independent checks,
 | 发布页面 | 本文仅底稿 | 更新文案、缩略图、截图、视频、关联工具致谢和可用链接；在实际发布表单重新检查限制 |
 
 2026-09-14用户提议增加知乎和Reddit，当前作为传播候选，尚未排期或发布。建议知乎以中文案例解释问题、设计取舍和适用边界；Reddit以英文演示、复现材料及具体问题征求社区反馈。优先复用同一真实成果并按平台改写；以项目为传播主体，明确作者关系，不将渠道数量或曝光作为产品质量。Reddit的[官方反垃圾信息规则](https://support.reddithelp.com/hc/en-us/articles/360043504051-Spam)要求避免重复群发，并检查各社区具体规则；实际选定社区和发布前再核对。具体平台规则在实际发布前核对。渠道选择不改变项目优先、版本验收及正式对外提交的原有边界。
+
+<a id="non-codex-release-draft-3-3-20"></a>
+
+## v3.3.20 非 Codex 宿主发行说明草案（可直接复核）
+
+本节整理非 Codex 宿主在 3.3.20 联合候选（基线 `547da23e` 合入 `#14`、`#17`、`#18`、`#19`、`#20`）中的安装与构建入口、实际采用及配对实测、退出与已有文件保护边界、冷接收/唯一写权核验以及仍需用户本机环境或授权的明确缺口。所有结论严格按受测版本与运行条件分账，不替代正式整版发布授权或 Codex 主线的后续合入、Astra 审核与发版裁定；当前工作状态仍以[当前计划](PLAN-v3.3.md#current-work)为准。
+
+| 宿主 | 构建/装配与安装入口 | 实际采用与版本增量复验 | 退出、清理与原件保护边界 | 诚实证据范围与当前缺口 |
+| --- | --- | --- | --- | --- |
+| **Google Antigravity** | 运行 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 生成 13 文件自包含候选包 `yiyuan-accord-antigravity`（含 5 项共享 Skill 与 1,483 UTF-8 字节纯 Markdown `rules/AGENTS.md`，无阻塞 Hook/Node 子进程）；排他目录重命名发布（`write_new_package_directory` + Windows 持久 ACL 校验与 `NULL` DACL `EACCES` 拒发）。 | 1. `agy 1.5.19` + Desktop `2.36.0`：ACP `1.5.19` 配对（启用组完成 3 项 `SKILL.md` 回读、-51.1% token，暴露拒写即中止当轮、`PAUSE-91` 需重提及 `session/load` 跨进程恢复），Desktop `2.36.0` 冒烟 `15/15` 基线不变与 `e11ae74c` 未重提即召回 `PAUSE-92`；<br>2. `2026-12-04` Desktop `2.38.0` / `agy 1.5.24`：`agy plugin validate --strict --json` 退出码 `0`（`1` rule、`5` skills、`0` error/warning），适配单测 `13/13` 通过。 | 构建阶段拒绝覆盖非空目标目录；Desktop 退出保留未篡改只读源件与 `0` 残留测试进程；个人 `~/.gemini/config/config.json` 与已登录会话留归用户本人管理。 | 本机交互态 `agy conversations list` 可读 `36` 条已存本地会话（`25.6 MB`），仅证可读本地会话；托管子壳在本地代理环境变量（`https_proxy` / `SSL_CERT_FILE`）下因 Go `crypto/x509` 报 `x509` 未知根证书且 `agy acp` 报 `-32000 Authentication required`。`agy 1.5.24` 远端登录确认及带真实模型的 `session/fork` vs 冷 `session/new` 交接实测，须待用户在无代理证书阻断的原生终端执行。 |
+| **Pi** | 运行 [Pi 构建器](../../scripts/build_pi_extension.py) 由共享源与扩展模板 [extension.mjs](../../plugins/yiyuan-accord-pi/extension.mjs) 生成 `entry.mjs`，在隔离 `--agent-dir` / `--session-dir` 与 `PI_OFFLINE=1` 下加载。 | `2026-12-04` `pi 1.8.0`（相对 `1.6.0` 新增 `--agent-dir`、`--fork`、`pi mcp`、`MCP 2026-07-28` 与 `pi.appendUsage()`）真实 `--mode json` 对接 `127.0.0.1` 模拟服务端：`Turn 1`、`--continue`、`--fork`（会话文件 `1 -> 2`）三组退出码均为 `0`，出站 `system` 消息稳定为 `8,602` 字节且 4 段指引均精确注入 `[1, 1, 1, 1]` 次（相对 `--no-extensions` 的 `1,617` 字节净增 `6,985` 字节）；[Pi 扩展测试](../../tests/product/test_pi_extension.py) 全过。 | 会话与扩展目录完全隔离于临时根，退出后无全局配置写入，不影响个人 `~/.pi`。 | 本轮 `pi 1.8.0` 报文实测使用 `127.0.0.1` 本地模拟服务端；真实付费大模型长程交互表现与桌面/终端混合多轮未作普遍增益外推。 |
+| **DeepSeek** | 本仓库不预设受控 `.dsh/skills/` 或 `.agents/skills/`；按 [dsh 首用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) 在新建隔离副本或未使用 `$skillRoot` 目标以零模型命令装配 8 份 `.md`（含 `coordinate-capabilities/references/native-capabilities.md` 与替换后的 `manage-plugin-lifecycle/SKILL.md`），并隔离 `DSH_HOME` / `DSH_AGENTS_HOME` 与外置 `TEMP` / `TMP` / `TMPDIR`。 | 1. 零模型发现：空工作区 `0` 项，`.dsh/skills/`（`project-dsh`，rank `100`）加载全部 `5` 项（`0` 占位符）并遮蔽 `.agents/skills/`（rank `200`）；<br>2. `2026-12-04` 随附无头运行时 `dsh 0.2.2-rc.5` 请求官方接口的配对对照（[dsh 开关配对记录](../../research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair)）：对照组（`30.707s` / `14` 工具 / 末步 `step 7`: `14,254` tokens）与启用组（`30.557s` / `15` 工具 / 末步 `step 9`: `18,355` tokens）均 `0` 退出 `final(completed)` 并过 `8/8` 检查；启用组在零提示下自主通过 `read` 加载 2 份共享 `SKILL.md`，并在交付摘要中诚实披露沙箱无法调用 `pwsh` 算哈希、改用逐字回读。 | 装配命令在首次写盘前预检全部 8 个目标文件与父路径占用：预放同名 `verify-and-close-outcome/SKILL.md` 时退出码 `1`、原文件字节 SHA-256 零变动且其余 7 项零创建；隔离运行仅在确认无并发写者后清理自建目录，恢复仓库 `checkoutClean: true`。 | 单对轻任务基线两组均 `8/8` 通过，**不支持**“普遍正增益”结论；随附 `dsh 0.2.2-rc.5` 的桌面壳完整人工 GUI 交互与付费长程多轮仍待单独按需核验。 |
+| **Claude Code** | 运行 [Claude 构建器](../../scripts/build_claude_plugin.py) 离线生成 16 文件独立候选包并对 `accord-hook.cjs` 执行 `node --check`（退出码 `0`）；仅作为本地候选资产与共享源码验证。 | 离线回归覆盖构建、Windows ACL / 共享发布与多宿主探针（5 套产品单测 `50/50`、`6.055s` 全过，`0` 跳过）；本机旧 Claude 市场插件已由主线清理移除。 | 非授权情况下严禁自动写入用户级 `~/.claude` 或建立持久信任；`plugins/yiyuan-accord-codex/` 保持零变更。 | 根据当前约束（零在线 Anthropic API/账号调用及 `candidate-only` 范围），无实模在线会话与新市场安装后态实测，待对应正式可用入口与用户另行授权后再补。 |
+
+架构归属补充：DeepSeek Harness 桌面壳应用随附并驱动上述无头运行时与外部插件，本候选实测均直接面向其随附运行时 0.2.2-rc.5 执行。
+
+### 冷接收与唯一写权延续核验（联合候选分支原型实演）
+
+在隔离临时目录使用本联合候选树中的 [便携活体工作图工具](../../scripts/live_working_graph.py) 开展零费用冷接收实盘演练（任务：`r233-noncodex-handoff-drill`，设暂停标记 `PAUSE-3320-RELEASE`、阻塞域 `publish-release`、受保护目标 `protected-scope.json`、已核实产物 `step1-dsh-evidence.md`、未决活跃产物 `active-draft.md` 及待确认闭合产物 `closed-archive.md`）：
+
+1. **导出与冷对账裁决**：导出交接信封实占 `2,043` 字节（严格 `< 4,096` 字节；校验 `valid: true`）。独立冷接收进程无需源会话长日志直接回读实盘并裁决：已核实产物返回 `skip_duplicate_write`、闭合产物返回 `skip_duplicate_write_closed_effect`（`soleWriterVerificationRequired: true`）、未决活跃产物返回 `skip_duplicate_write`（`duplicateWritesPrevented: 3`）、受保护文件返回 `blocked_protected_target`、暂停域发布动作返回 `blocked_by_pause`，仅确定无关的新建动作 `non-codex-notes.md` 获准 `allow_independent_action`；`render-brief` 首段聚焦输出仅保留 `1` 条偏离汇总并略去已正常闭合节点。
+2. **保护漂移全局阻断与闭合裁剪**：篡改 `protected-scope.json` 后再次冷对账，`protectedTargetDrift` 立即捕获 `sha256_mismatch`，并将全部 6 项候选动作（含原本放行的 `non-codex-notes.md`）统一降为 `blocked_protected_target_drift`；还原原件并通过绑定任务/目标/修订的对账回执调用 `confirm_closed_effects` 核销 `eff-closed` 后，裁剪生成的新交接信封降至 `1,869` 字节（`closedEffectDigests` 清零为 `0` 项）。演练结束后临时工作区已彻底清理。
+
+### 跨宿主证据边界与剩余缺口清单
+
+- **已封闭可复用（沿用原实证与本轮增补）**：PR `#14` 路径对象身份/大小写交替/`<4KB` 对账（Windows & WSL POSIX 非 root 各 `17/17`）；PR `#17` 交错持久化/定向 `PostToolUse` 失败提醒结算（`46/46`）；PR `#18` `dsh` 首用装配与写前预检不覆盖；PR `#19` 公开证据索引与本地死链清理；PR `#20` `2026-12-04` 四宿主版本漂移探测、`Pi 1.8.0` 报文实证、`dsh 0.2.2-rc.5` 实模配对与 `agy 1.5.24` 代理归因修正；以及本节非 Codex 发行说明草案与冷接收/唯一写权实演。
+- **仍待外部动作或主线收口**：(1) 用户脱离本地 HTTPS 代理证书阻断后在本机原生终端补测 `agy 1.5.24` 远端登录与真实模型 `session/fork`；(2) Codex 桌面/IDE 残留入口核验、跨轮 `checkpointExtension` 恢复修复核收、联合候选合入 `integration/3.3.20-hosts`、整版 Astra 独立审核及 `v3.3.20` 正式发版决策（仍归主线与用户共同把关）；(3) `Claude Code` 在线入口与 `exp/cloud-portable-bundle`（PR `#13`）延续独立探索边界，不阻塞 3.3.20。

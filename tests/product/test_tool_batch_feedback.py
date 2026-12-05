@@ -138,10 +138,11 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             exhausted = observe([failed, output(75000), commentary])
             self.assertEqual((exhausted['output'], exhausted['sizes']), ({}, [16384, 49152]))
             for rows in ([], [receipt('completed')], [receipt('failed'), receipt('completed')],
-                         [receipt('failed'), {'type':'compacted','payload':{}}], [receipt('failed'), advice, receipt('failed')],
+                         [receipt('failed'), {'type':'compacted','payload':{}}], [receipt('failed'), advice],
                          [receipt('failed'), {'type':'event_msg','payload':{'type':'context_compacted'}}],
                          [receipt('failed', bound_turn='earlier')], [receipt('failed', owner='other')]):
                 self.assertEqual(observe(rows)['output'], {})
+            self.assertEqual(observe([receipt('failed'), advice, receipt('failed')])['output'], positive['output'])
             for case in (observe([receipt('failed')], selected=adjacent),
                          observe([receipt('failed')], scope={'transcript_path': None}),
                          observe([receipt('failed')], native={'threadId':'other'}),
@@ -152,6 +153,99 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             long = {'type':'response_item','payload':{'type':'message','role':'assistant','text':'x' * 80000}}
             unknown = observe([receipt('failed'), long])
             self.assertEqual((unknown['sizes'], unknown['output']), ([16384], {}))
+
+    def test_live_handler_suppresses_repeated_failure_notices_until_new_failure(self):
+        runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
+        session, turn = '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'
+        next_turn = '00000000-0000-4000-8000-000000000003'
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'sessions/2026/11/22'
+            base.mkdir(parents=True)
+            transcript = base / f'rollout-2026-11-22T10-00-00-{session}.jsonl'
+            meta = {'type': 'session_meta', 'payload': {'id': session, 'cwd': folder, 'cli_version': 'test'}}
+            def completion(item, bound_turn=turn):
+                return {'type': 'event_msg', 'payload': {'type': 'item_completed',
+                    'thread_id': session, 'turn_id': bound_turn, 'item': item}}
+            def cmd(command_id, status='failed', bound_turn=turn):
+                return completion({'type': 'CommandExecution', 'id': command_id, 'status': status}, bound_turn)
+            def mcp(call_id=None, status='failed'):
+                item = {'type': 'McpToolCall', 'status': status, 'result': {'content': [{'type': 'text', 'text': 'private failure text'}]}}
+                if call_id is not None: item['id'] = call_id
+                return completion(item)
+            script = r"""
+const fs = require('node:fs'), {createHandler} = require(process.argv[1]);
+const p = JSON.parse(fs.readFileSync(0, 'utf8'));
+const sync = (rows) => fs.writeFileSync(p.base.transcript_path, [p.meta, ...rows].map(x => JSON.stringify(x)).join('\n') + '\n');
+async function runSeq(steps) {
+  const h = createHandler('fixture');
+  h({jsonrpc:'2.0', id:1, method:'initialize', params:{protocolVersion:'2025-06-18', clientInfo:{name:'fixture',version:'1'}, capabilities:{}}});
+  h({jsonrpc:'2.0', method:'notifications/initialized'});
+  let id = 1; const out = [];
+  for (const s of steps) {
+    if (s.rows) sync(s.rows);
+    out.push(h({jsonrpc:'2.0', id:++id, method:'tools/call', params:{
+      name:'inspect_tool_failure', arguments:{...p.base, ...(s.args||{})}, _meta:{threadId:p.base.session_id}}}).result.structuredContent);
+  }
+  await h.close(); return out;
+}
+(async () => {
+  const pre = {args:{}}, p7 = {args:{hook_event_name:'PostToolUse', tool_use_id:'exec-7'}}, p8 = {args:{hook_event_name:'PostToolUse', tool_use_id:'exec-8'}};
+  const main = await runSeq([
+    {rows:[p.cmd7], ...p7}, pre, pre, pre, p7,
+    {rows:[p.cmd7, p.cmd8]}, p8, pre,
+    {rows:[p.cmd7, p.cmd8, p.mcp1]}, pre, pre, pre,
+    {rows:[p.cmd7, p.cmd8, p.mcp1, p.mcp2]}, pre,
+    {rows:[p.cmd7, p.cmd8, p.mcp1, p.mcp2, p.otherTurn], args:{turn_id:p.nextTurn}}, {args:{turn_id:p.nextTurn}},
+  ]);
+  const notice = main[0]?.hookSpecificOutput?.additionalContext;
+  const advice = {type:'response_item', payload:{role:'developer', content:[{text:notice}],
+    internal_chat_message_metadata_passthrough:{turn_id:p.base.turn_id, content_item_kinds:['hooks.additional_context']}}};
+  const flags = async (steps) => (await runSeq(steps)).map(r => Boolean(r?.hookSpecificOutput?.additionalContext));
+  console.log(JSON.stringify({
+    main,
+    priorSettled: await flags([{rows:[p.cmd7], ...p7}, {rows:[p.cmd7, advice]}, {rows:[p.cmd7, advice, p.mcp1]}, pre]),
+    batchMcp: await flags([{rows:[p.mcpId1, p.mcpId2]}, {rows:[p.mcpId1, p.mcpId2, advice]}, pre, {rows:[p.mcpId1, p.mcpId2, advice, advice]}]),
+    batchNoPersist: await flags([{rows:[p.mcpId1, p.mcpId2]}, pre, pre]),
+    postThenPreBatch: await flags([{rows:[p.cmd7, p.mcpId1], ...p7}, {rows:[p.cmd7, p.mcpId1, advice]}, pre]),
+    lostDelivery: await flags([{rows:[p.cmd7], ...p7}, pre, {rows:[p.cmd7, p.commentary]}, pre,
+      {rows:[p.cmd7, p.commentary, p.reasoning]}, pre, {rows:[p.cmd7, p.commentary, p.reasoning, advice, p.commentary2]}]),
+    interleavedPersist: await flags([{rows:[p.mcpId1, p.mcpId2]}, pre,
+      {rows:[p.mcpId1, p.mcpId2, advice, p.mcpId3, advice]}, pre,
+      {rows:[p.mcpId1, p.mcpId2, advice, p.mcpId3, advice, advice]}, pre]),
+    targetedPostAfterSiblingPersist: await flags([{rows:[p.cmd7, p.cmd8], ...p7}, {rows:[p.cmd7, p.cmd8, advice], ...p8}, p8, pre]),
+    coldTargetedPost: await flags([{rows:[p.cmd7, p.cmd8, advice], ...p8}, pre]),
+    reversePostPersist: await flags([{rows:[p.cmd7, p.cmd8], ...p8}, {rows:[p.cmd7, p.cmd8, advice], ...p8}, p7, {rows:[p.cmd7, p.cmd8, advice, advice], ...p7}, pre]),
+  }));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+            payload = {
+                'meta': meta,
+                'base': {'session_id': session, 'turn_id': turn, 'cwd': folder, 'transcript_path': str(transcript)},
+                'cmd7': cmd('exec-7'), 'cmd8': cmd('exec-8'), 'mcp1': mcp(), 'mcp2': mcp(),
+                'mcpId1': mcp('mcp-1'), 'mcpId2': mcp('mcp-2'), 'mcpId3': mcp('mcp-3'),
+                'otherTurn': cmd('exec-7', bound_turn=next_turn), 'nextTurn': next_turn,
+                'commentary': completion({'type': 'AgentMessage', 'phase': 'commentary'}),
+                'reasoning': completion({'type': 'Reasoning'}),
+                'commentary2': completion({'type': 'AgentMessage', 'phase': 'commentary'}),
+            }
+            out = json.loads(subprocess.run(['node', '-e', script, str(runtime)], input=json.dumps(payload),
+                text=True, capture_output=True, check=True, env={**os.environ, 'CODEX_HOME': folder}).stdout)
+            results = out['main']
+            contexts = [r.get('hookSpecificOutput', {}).get('additionalContext') for r in results]
+            self.assertEqual([c is not None for c in contexts], [
+                True, False, False, False, False, True, False, False, True, False, False, False, True, False, True, False])
+            self.assertEqual(results[0]['hookSpecificOutput']['hookEventName'], 'PostToolUse')
+            for idx in (5, 8, 12, 14):
+                self.assertEqual(results[idx]['hookSpecificOutput'], {'hookEventName': 'PreToolUse', 'additionalContext': contexts[0]})
+            self.assertEqual(out['priorSettled'], [True, False, True, False])
+            self.assertEqual(out['batchMcp'], [True, True, False, False])
+            self.assertEqual(out['batchNoPersist'], [True, True, False])
+            self.assertEqual(out['postThenPreBatch'], [True, True, False])
+            self.assertEqual(out['lostDelivery'], [True, False, True, False, True, False, False])
+            self.assertEqual(out['interleavedPersist'], [True, True, True, False, False, False])
+            self.assertEqual(out['targetedPostAfterSiblingPersist'], [True, True, False, False])
+            self.assertEqual(out['coldTargetedPost'], [True, False])
+            self.assertEqual(out['reversePostPersist'], [True, False, True, False, False])
 
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
         from yiyuan_accord.guardrails import hook_repository_entry
