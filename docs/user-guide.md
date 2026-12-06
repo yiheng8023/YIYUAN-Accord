@@ -36,10 +36,10 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。
 
 1. 核对当前宿主、运行时、已有配置和插件，以及正式发行的精确 tag。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 请已有权限的助手通过宿主支持的插件管理入口登记 3.3.19 来源，也可以自行登记。使用终端时可运行下面的命令。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. 请已有权限的助手通过宿主支持的插件管理入口登记 v3.3.20 发行源，也可以自行登记。使用终端时可运行下面的命令。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
    这条命令将来源登记到当前终端进程实际使用的 Codex 配置目录。如果目标入口使用自定义配置目录（例如通过 `CODEX_HOME` 指定），安装执行者应使用同一配置目录登记来源，并确认目标入口能看到 `yiyuan-accord`。CLI 在 `/plugins` 中切到该来源，查看并安装 YIYUAN Accord；桌面使用实际可用的插件目录与来源入口。本项目来源不等于已被官方公共目录收录。
@@ -194,10 +194,10 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient.
 
 1. Check the host, runtime, existing configuration/plugins and exact official release tag. Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Ask an authorized assistant to register the 3.3.19 marketplace through a supported plugin manager, or register it yourself. For a terminal, use the command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Ask an authorized assistant to register the v3.3.20 marketplace through a supported plugin manager, or register it yourself. For a terminal, use the command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
    This registers the source in the Codex configuration directory used by the terminal process. If the target entry uses a custom directory, for example through `CODEX_HOME`, register the source using that same directory and verify that `yiyuan-accord` appears in the target entry. In CLI `/plugins`, select it, inspect and install YIYUAN Accord. On desktop use the actual plugin directory/source entry. A repository marketplace is not a listing in the official public directory.

@@ -20,13 +20,13 @@ YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to 
 
 Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
 
-The 3.3.20 development work adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+Version 3.3.20 adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
 ## Where can I use Accord?
 
 | Your application | What you can use today |
 | --- | --- |
-| **ChatGPT / Codex** | **Released plugin (3.3.19).** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the assistant to check your build. With Remote, the plugin runs on the connected host. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
+| **ChatGPT / Codex** | **Codex plugin (3.3.20).** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the assistant to check your build. With Remote, the plugin runs on the connected host. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
 | **Claude Code** | **Source preview.** Build the adapter separately. CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **Source preview.** Load the extension for one local session. Pi 1.6.1 sent all four guidance sections in a local comparison. The extension has also been used to draft release notes. [Current comparison](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Session results](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **Host observations.** In a headless session with fixed responses, 0.2.2-rc.5 read a shared Skill through its native tool and sent the full body in the next model request. [Skill delivery trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Recovery after interruption](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [First-use guide](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
@@ -47,12 +47,12 @@ For a task run both ways, compare what each assistant delivered and the time and
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
 
-Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. We plan to publish the 3.3.20 plugin for Codex. The host table above also tracks development and tests for Claude Code, Antigravity, Pi and DeepSeek Harness. Formal acceptance for Work Local is deferred until its local orchestration and execution can be verified. See the [entry guide](docs/user-guide.md#current-entries-and-runtime). The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. This release distributes the Codex plugin. The host table above also tracks development and tests for Claude Code, Antigravity, Pi and DeepSeek Harness. Formal acceptance for Work Local is deferred until its local orchestration and execution can be verified. See the [entry guide](docs/user-guide.md#current-entries-and-runtime). The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
-1. **Register the marketplace source.** The CLI command below adds the published 3.3.19 source. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
+1. **Register the marketplace source.** The CLI command below uses the v3.3.20 release tag. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
 2. **Install and enable Accord.** With plugins allowed in your host, open `/plugins` in the CLI, select the marketplace, install **YIYUAN Accord**, and press `Space` on the installed entry to enable it. On desktop, install it from the plugin catalog and enable it in the scope you use.

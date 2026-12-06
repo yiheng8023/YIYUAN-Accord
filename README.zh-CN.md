@@ -20,13 +20,13 @@ YIYUAN Accord 是开源的人与 AI 协作系统。它的目标是让你直接�
 
 Accord 同时服务人和机器。你可以用自然语言表达目标，查看结果及其依据。在受支持的宿主中，Agent 和宿主组件可以读取结构化的任务目标、相关输入和未决责任，用于协调和接续工作。
 
-开发中的 3.3.20 加入人与 Agent 都能查询的关系图。执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+3.3.20 加入人与 Agent 都能查询的关系图。执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
 
 ## 我的助手能用 Accord 吗？
 
 | 你使用的应用 | 当前可以怎么用 |
 | --- | --- |
-| **ChatGPT / Codex** | **正式版 3.3.19**。从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
+| **ChatGPT / Codex** | **Codex 插件 3.3.20**。从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
 | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.6.1 本地对照送达了四段指引。扩展也曾用于试写发行说明。[当期对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
 | **DeepSeek Harness** | **宿主观察**。0.2.2-rc.5 在固定响应的无头会话中通过原生工具读取共享 Skill，将完整正文送入下一次模型请求。[正文送达对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [中断接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
@@ -47,12 +47,12 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
 
-正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。3.3.20 计划公开发行 Codex 插件。Claude Code、Antigravity、Pi 和 DeepSeek Harness 也在本期适配范围内，各自的可用入口和实测结果见上表。等实际本地编排和执行可核验后，再正式验收 Work Local。见[入口说明](docs/user-guide.md#当前入口与运行条件)。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。本版公开分发 Codex 插件。Claude Code、Antigravity、Pi 和 DeepSeek Harness 也在本期适配范围内，各自的可用入口和实测结果见上表。等实际本地编排和执行可核验后，再正式验收 Work Local。见[入口说明](docs/user-guide.md#当前入口与运行条件)。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **登记插件来源。** 下方 CLI 命令添加已发布的 3.3.19 来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
+1. **登记插件来源。** 下方 CLI 命令使用 v3.3.20 发行标签。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
 2. **安装并启用 Accord。** 确认宿主允许使用插件后，在 CLI 的 `/plugins` 中选择来源，安装 **YIYUAN Accord**，然后对已安装项按 `Space` 启用。桌面端可在插件目录中安装，再在实际使用的范围内启用。

@@ -1,6 +1,6 @@
 # 更新日志
 
-## 开发中（3.3.20 本地候选）
+## 3.3.20
 
 - Codex SDK 的连接所有者可在普通模型回合完成后核对业务结果。源端确实缺少履职权限、同一任务允许继任时，可以依据原生回执发起冷接管。暂停和效果不明可保留在源端。[连接所有者接口](plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
 
@@ -8,7 +8,7 @@
 
 - 受控 App Server 的交权工具和连续性 Skill 现向模型说明独占写权的转移入口，以及平行子任务的权限边界。 [实测记录](docs/operations/PLAN-v3.3.md#current-work)
 
-此候选计划发行 ChatGPT/Codex 插件，先面向 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核同一任务的本地编排、执行与 Accord 实际作用。本期也适配 Claude Code、Antigravity、Pi 和 DeepSeek Harness，各自可用的入口和实测结果见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
+本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核同一任务的本地编排、执行与 Accord 实际作用。本期也适配 Claude Code、Antigravity、Pi 和 DeepSeek Harness，各自可用的入口和实测结果见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
 
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 
