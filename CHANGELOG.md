@@ -2,6 +2,8 @@
 
 ## 3.3.20
 
+- 原生中断积累超过 32 项未决时，兼容版本可以保留或据原件逐项处置。回退到 3.3.19 前，先将未决减至 32 项及以下，再核对旧版读取、续绑和暂停状态。[回退条件](docs/task-state-clients.md)
+
 - Codex SDK 的连接所有者可在普通模型回合完成后核对业务结果。源端确实缺少履职权限、同一任务允许继任时，可以依据原生回执发起冷接管。暂停和效果不明可保留在源端。[连接所有者接口](plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
 
 - 修复 Codex 0.172.0 已确认交权提议后，控制器因完成通知附带可选 token 计数而拒绝继续的问题。 [原生通知与复现](docs/operations/PLAN-v3.3.md#current-work)
