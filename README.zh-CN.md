@@ -28,9 +28,9 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 | --- | --- |
 | **ChatGPT / Codex** | **Codex 插件 3.3.20**。从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
 | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
-| **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.6.1 本地对照送达了四段指引。扩展也曾用于试写发行说明。[当期对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
-| **DeepSeek Harness** | **宿主观察**。0.2.2-rc.5 在固定响应的无头会话中通过原生工具读取共享 Skill，将完整正文送入下一次模型请求。[正文送达对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [中断接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
-| **Google Antigravity** | **源码预览**。CLI 1.5.18 发现五项 Skill，启停两组都在 CI 未完成时暂缓发行。严格权限下，显式读取 Skill 正文被拒。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后即停止。[CLI 对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) · [安装说明审阅](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+| **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.8.0 对接本地模拟服务端时，新开、续接和分叉各送达四段指引一次。[版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [发行说明试写](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
+| **DeepSeek Harness** | **宿主观察**。在一次实模任务中，随附的无头运行时 0.2.2-rc.5 在用户未指定 Skill 时读取了两份共享 Skill。启停两组均通过该任务的八项检查。[配对实测](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
+| **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 ## 开始使用
 
