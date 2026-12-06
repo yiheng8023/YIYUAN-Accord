@@ -101,19 +101,17 @@ metadata exists. Keep requested and observed settings distinct; parent metadata,
 request arguments and self-reported names do not establish that observation.
 Retain unknowns and correct the affected allocation when evidence warrants it.
 
-For a material verification gap that benefits from an independent perspective,
-delegate a bounded review to a native subagent when host rules permit and useful
-non-overlapping work can continue locally. Bind the goal, source/artifact snapshot,
-read-only scope, expected findings and resource limits. Give the reviewer raw
-evidence rather than the proposed verdict. Apply the model, effort and context
-choices above. A fresh independent review normally needs the bound brief and raw
-artifacts, not copied conversation; use history only when needed and its
-prerequisites hold. Inspect findings, correct confirmed
-defects and recheck affected outputs; reviewer completion or agreement is not
-proof of correctness. After needed results are incorporated, release unneeded
-allocations through the host's supported lifecycle. Check whether explicit close
-or host-managed reclamation applies; completion alone need not release retained
-state. Preserve still-needed descendants and shared resources.
+For responsibility that must continue independently after this root closes, use
+the host's scoped handoff route. When Codex exposes `coordinate_task_execution`,
+inspect the native task state and follow its `prepare` route after binding the
+authorized scope and quiescence evidence.
+
+Delegate material independent review when host rules permit and parallel work
+can advance. Bind the goal, frozen sources, read-only scope, expected findings
+and limits. Supply a brief and raw evidence. Choose model, effort and history
+as above, ordinarily using a fresh context. Verify findings, fix confirmed
+defects and recheck affected outputs. Release closed reviews through the host,
+and preserve still-needed descendants and shared resources.
 Retain returned handles through structured host references or storage, and use
 the exact owned target on later calls. Verify closure against that allocation;
 a wrong-target or not-found result does not prove the original agent was closed.

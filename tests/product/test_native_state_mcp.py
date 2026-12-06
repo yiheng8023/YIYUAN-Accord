@@ -6807,6 +6807,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_inventory_searches_native_descriptions_from_the_root_tool(self):
         fixture, _ = self.execution_skill()
         _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        inventory = call('inventory')['structuredContent']
+        self.assertEqual(inventory['handoff']['action'], 'prepare')
+        self.assertIn('quiescence evidence', inventory['handoff']['beforePrepare'])
+        self.assertIn('separate authorization', inventory['handoff']['authority'])
         reply = call('inventory', skillQuery='unused description')
         self.assertFalse(reply['isError'], reply)
         self.assertEqual(reply['structuredContent']['totalMatches'], 2)

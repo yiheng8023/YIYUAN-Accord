@@ -158,8 +158,16 @@ function skillRequestSchema(...requiredHashes) {
         required: ['disposition', 'sourceRef', 'basis']}}, required: ['name', 'path', ...requiredHashes]},
   }, required: ['originalRequest', 'delegation', 'selection']};
 }
+const HANDOFF_GUIDANCE = Object.freeze({
+  action: 'prepare',
+  when: 'An independent task needs to retain responsibility after this root releases its scope.',
+  beforePrepare: 'Inspect the native input and checkpoint. Bind the authorized scope and actual quiescence evidence before preparing a successor.',
+  authority: 'An output-file grant covers that output. System scheduling and persistent services require separate authorization.',
+  procedure: 'skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface',
+});
+
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
+  description: 'For an independent task handoff, start with action prepare. Inventory discovers Skills and returns the handoff entry. For standalone workflow discovery use search_skill_catalog. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
@@ -1094,7 +1102,8 @@ function createNativeTaskExecution(options) {
           action: 'prepare-skill', requestField: 'skillRequest',
           when: 'For an authorized native dispatch, pass the original request, delegation and exact reviewed selection. Root prepare also accepts skillRequest with an active checkpoint and complete reconciled input.',
         };
-        return {isError: false, value: capabilities.boundResult(value)};
+        const result = args.action === 'inventory' ? {...value, handoff: HANDOFF_GUIDANCE} : value;
+        return {isError: false, value: capabilities.boundResult(result)};
       }
       if (args.action === 'prepare') {
         if (slots.size >= 16) reclaimFinishedSlots();
