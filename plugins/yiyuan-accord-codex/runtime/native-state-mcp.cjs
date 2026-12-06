@@ -136,8 +136,9 @@ const MANAGE_TOOL = Object.freeze({
       path: {type: 'string', minLength: 1, maxLength: 4096}, observed: OBSERVED_FILE,
       reason: {type: 'string', minLength: 1, maxLength: 2048},
     }, required: ['path', 'observed', 'reason'], additionalProperties: false}},
-    unresolved: {type: 'array', maxItems: 32,
-      items: {type: 'string', minLength: 1, maxLength: 2048}},
+    unresolved: {type: 'array',
+      items: {type: 'string', minLength: 1, maxLength: 2048},
+      description: 'Omit to inherit; up to 32 items, or up to the saved count (>32) when maintaining/disposing retained interruption items within shared size limit (<=32 restores older-runtime compatibility).'},
     resumeReason: {type: 'string', minLength: 1, maxLength: 2048},
     reason: {type: 'string', minLength: 1, maxLength: 2048,
       description: 'Required for pause, unbound receipt retirement and user-cancelled retirement.'},
@@ -673,8 +674,9 @@ function manageTaskState(params, recover = null) {
           typeof args.reviewedAdoptedHistorySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(args.reviewedAdoptedHistorySha256))
         || own(args, 'inputRevisions') && (!Array.isArray(args.inputRevisions)
           || args.inputRevisions.length > 100 || args.inputRevisions.some(value => !revision(value)))
-        || own(args, 'unresolved') && (!Array.isArray(args.unresolved) || args.unresolved.length > 32
-          || args.unresolved.some(value => !boundedText(value, 2048)))) {
+        || own(args, 'unresolved') && (!Array.isArray(args.unresolved)
+          || args.unresolved.some(value => !boundedText(value, 2048))
+          || args.unresolved.reduce((size, value) => size + value.length + 3, 0) > 32 * (2048 + 3))) {
       return rejected('invalid-task-state-binding');
     }
   } else if (args.action === 'pause') {
@@ -759,6 +761,7 @@ function runtimeVersion(root = path.resolve(__dirname, '..')) {
 function createHandler(version = runtimeVersion(), executionOptions = {}) {
   let initialized = false, ready = false, recovery = null;
   const catalogWorkspaces = new Map();
+  const notifiedToolFailures = new Map();
   const checkpointBindRecovery = new Map();
   const workspaceKey = (sessionId, turnId) => JSON.stringify([sessionId, turnId]);
   const activeIds = new Set();
@@ -871,7 +874,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
           catalogWorkspaces.set(key, prior === undefined || prior === normalized ? normalized : null);
         }
         const notice = bound && (post ? text(event.tool_use_id, 200) : hookEventName === 'PreToolUse') &&
-          toolRecoveryNotice?.(event, post ? event.tool_use_id : null);
+          toolRecoveryNotice?.(event, post ? event.tool_use_id : null, notifiedToolFailures);
         const output = notice ? {hookSpecificOutput: {hookEventName, additionalContext: notice}} : {};
         return result(id, {content: [{type: 'text', text: JSON.stringify(output)}], structuredContent: output});
       }
@@ -914,6 +917,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
     return error(id, -32601, 'Method not found');
   };
   handle.close = () => {
+    notifiedToolFailures.clear();
     checkpointBindRecovery.clear();
     if (recovery) recovery.cancelled = true;
     return execution.close();

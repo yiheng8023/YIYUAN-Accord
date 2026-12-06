@@ -4859,6 +4859,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             with self.subTest(condition=condition):
                 self.reset_current_input(meta)
                 transcript = self.append_native_message(id='steer')
+                prior_cursor = self.native_input_preview()['nativeInputEvidence']['cursor']
                 if condition == 'attachment':
                     rows = self.read_rollout(transcript)
                     rows[-1]['payload']['content'].append({'type': 'input_image', 'image_url': 'data:image/png;base64,fixture'})
@@ -4869,7 +4870,11 @@ process.stdout.write(JSON.stringify({response,changed}));
                     write_fixture_json(receipt, value)
                 preview = self.native_input_preview()
                 before = self.files()
-                denied = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
+                evidence = preview['nativeInputEvidence']
+                if condition == 'interrupted':
+                    self.assertEqual(evidence['reason'], 'interrupted-task-needs-new-user-input')
+                    self.assertNotIn('cursor', evidence)
+                denied = self.reconcile_input(preview['epoch'], 0, evidence.get('cursor', prior_cursor))
                 self.assertEqual(denied['value']['reason'], 'native-input-content-unsupported'
                                  if condition == 'attachment' else 'native-input-recovery-required')
                 self.assertEqual(self.files(), before)
@@ -6181,7 +6186,6 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
 
     def test_execution_default_factory_deadline_stops_initializing_owner(self):
         contract = self.execution_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+5000
         marker = self.work/'deadline-initialize.json'
         cli = self.work/'deadline-initialize.cjs'
         cli.write_text("const fs=require('node:fs');if(process.argv.includes('--version')){console.log('codex-cli fixed-fixture');}"
@@ -6189,6 +6193,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             "rl.on('line',line=>fs.writeFileSync("+json.dumps(str(marker))+",line));}", encoding='utf-8')
         self.env['CODEX_CLI_PATH'] = str(cli)
         _, _, _, call = self.start_execution_wire(direct=True, contain=True)
+        contract['deadlineMs'] = int(time.time()*1000)+5000
         operation_id = self.execution_prepare(call, **contract)
         self.execution_accept(call, operation_id, 'prepare')
         deadline = time.monotonic()+4

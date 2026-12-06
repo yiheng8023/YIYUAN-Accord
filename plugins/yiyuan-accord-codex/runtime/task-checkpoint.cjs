@@ -439,15 +439,22 @@ function pointer(value, key) {
   return {present: true, value};
 }
 
-function unresolvedConditions(value) {
-  if (!Array.isArray(value) || value.length > 32 ||
-      value.some((item) => !text(item) || item.length > 2048) ||
-      new Set(value.map((item) => item.trim())).size !== value.length) fail('invalid-unresolved-conditions');
+const UNRESOLVED_LIMIT = 32;
+const UNRESOLVED_ENTRY_LIMIT = 2048;
+// Include list framing in the prior maximum size when native effects add entries.
+const RETAINED_UNRESOLVED_LIMIT = UNRESOLVED_LIMIT * (UNRESOLVED_ENTRY_LIMIT + 3);
+
+function unresolvedConditions(value, {retained = false, maxItems = UNRESOLVED_LIMIT, reason = 'invalid-unresolved-conditions'} = {}) {
+  const limit = Math.max(UNRESOLVED_LIMIT, maxItems);
+  if (!Array.isArray(value) || (!retained && value.length > limit) ||
+      value.some((item) => !text(item) || item.length > UNRESOLVED_ENTRY_LIMIT) ||
+      value.reduce((size, item) => size + item.length + 3, 0) > RETAINED_UNRESOLVED_LIMIT ||
+      new Set(value.map((item) => item.trim())).size !== value.length) fail(reason);
   return value;
 }
 
 function savedUnresolved(state) {
-  return unresolvedConditions(state && Object.hasOwn(state, 'unresolved') ? state.unresolved : []);
+  return unresolvedConditions(state && Object.hasOwn(state, 'unresolved') ? state.unresolved : [], {retained: true});
 }
 
 function validateOutputCheck(output) {
@@ -665,33 +672,41 @@ function checkpointExtension(input, request, state, basis, entries) {
   // A reviewed image can advance the receipt without appending a Hook entry.
   // Across the next ordinary turn, the adjacent Hook locates the split. The
   // reader still verifies its position against the saved prefix and root edge.
-  const reviewedBoundary = exactBoundary < 0 && crossTurn && !review && firstCurrent > 0 &&
-    input.reviewedMultipartRecords?.some(record => record.recordOffset >= proof.cursor.anchorOffset &&
+  const reviewedBoundary = exactBoundary < 0 && crossTurn && firstCurrent > 0 &&
+    reviewedRecords(input)?.some(record => record.recordOffset >= proof.cursor.anchorOffset &&
       record.recordOffset < proof.cursor.endOffset && record.parts?.some(part => part.type === 'image'));
-  const boundary = reviewedBoundary ? firstCurrent - 1 : exactBoundary;
+  const priorTurns = reviewedBoundary ? new Set(entries.slice(0, firstCurrent).filter(item =>
+    item.source === 'native-input-event' && !item.nativeEvidence?.recordSha256 && text(item.turnId)).map(item => item.turnId)) : null;
+  const multiReviewed = Boolean(priorTurns && priorTurns.size > 1);
+  const boundary = reviewedBoundary && !multiReviewed ? firstCurrent - 1 : exactBoundary;
   // A media-only reconciliation creates a receipt epoch, not a human input.
   // Its retained cursor and the checkpoint prefix are both verified by the reader.
-  const from = boundary < 0 && crossTurn && review ? entries.findIndex(item => item.epoch === review.previousEpoch) : boundary;
+  const from = multiReviewed ? entries.findIndex(item =>
+      item.source === 'native-input-event' && !item.nativeEvidence?.recordSha256 && text(item.turnId))
+    : boundary < 0 && crossTurn && review ? entries.findIndex(item => item.epoch === review.previousEpoch) : boundary;
   // An exact checkpoint Hook can locate several later ordinary roots. The
   // reader must match each transition and Hook in physical order.
-  const previousTurn = crossTurn && boundary >= 0 && entries[boundary].turnId !== input.turnId &&
+  const previousTurn = !multiReviewed && crossTurn && boundary >= 0 && entries[boundary].turnId !== input.turnId &&
     entries[boundary].source === 'native-input-event' && !entries[boundary].nativeEvidence?.recordSha256
     ? entries[boundary].turnId : null;
-  const suffix = entries.slice(previousTurn ? boundary + 1 : crossTurn ? from : 0);
-  const multipleRoots = Boolean(previousTurn && exactBoundary >= 0 && suffix.some(item => item.turnId !== input.turnId));
-  if (from < 0 || (reviewedBoundary && !previousTurn) || boundary === entries.length - 1 ||
+  const suffix = entries.slice(multiReviewed ? firstCurrent : previousTurn ? boundary + 1 : crossTurn ? from : 0);
+  const multipleRoots = multiReviewed || Boolean(previousTurn && exactBoundary >= 0 && suffix.some(item => item.turnId !== input.turnId));
+  if (from < 0 || (reviewedBoundary && !multiReviewed && !previousTurn) || !multiReviewed && boundary === entries.length - 1 ||
+      multiReviewed && entries.slice(from, firstCurrent).some(item => item.source === 'native-input-event'
+        ? !text(item.turnId) || item.nativeEvidence?.recordSha256
+        : item.source !== 'reconciled-native-input' || !text(item.nativeEvidence?.recordSha256)) ||
       last.epoch !== input.epoch && last.epoch !== review?.previousEpoch || last.promptSha256 !== input.promptSha256 ||
       suffix.some(item => item.source !== 'native-input-event' || !text(item.turnId) ||
         !multipleRoots && item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
   const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
-  return {cursor: proof.cursor, prefixInputs, previousTurn, multipleRoots};
+  return {cursor: proof.cursor, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}), multipleRoots};
 }
 function selectedInputOrigin(input, request, state) {
   const proof = checkpointOriginProof(input, request, state), renewal = state?.originRenewal;
   const pending = renewal && state.epoch === renewal.previousProof?.epoch && state.epoch !== input.epoch &&
-    !input.nativeInputReconciliation && !input.nativeControlRecovery &&
+    (!input.nativeInputReconciliation || canonical(input.nativeInputBasis) === canonical(renewal.inputBasis)) && !input.nativeControlRecovery &&
     canonical(renewal.inputBasis) === canonical(state.nativeInputOriginProof?.inputBasis) &&
     sameTranscript(renewal.inputBasis.source.transcriptPath, input.nativeContextSource?.transcriptPath);
   const basis = proof?.inputBasis ?? (pending ? historicalOriginProof(input, request, state)?.inputBasis : null) ?? inputBasis(input);
@@ -1229,7 +1244,7 @@ function reviseInputs(request, where, prior, inputs, epoch) {
   return revisions;
 }
 
-function binding(request, where, prior, currentInput) {
+function binding(request, where, prior, currentInput, recoveredUnresolved) {
   if (!currentInput || request.epoch !== currentInput.epoch) fail('latest-user-input-not-reconciled');
   if (currentInput.interrupted) fail('interrupted-task-needs-new-user-input');
   if (currentInput.needsNativeReplay) fail('input-receipt-needs-native-replay');
@@ -1246,7 +1261,8 @@ function binding(request, where, prior, currentInput) {
   // must establish actual authority before explicitly disposing of that pause.
   const paused = prior?.mode === 'paused' && !resuming;
   const inherited = savedUnresolved(prior);
-  const unresolved = Object.hasOwn(request, 'unresolved') ? unresolvedConditions(request.unresolved) : inherited;
+  const unresolved = recoveredUnresolved ??
+    (Object.hasOwn(request, 'unresolved') ? unresolvedConditions(request.unresolved, {maxItems: inherited.length}) : inherited);
   if (inherited.some((item) => !unresolved.includes(item)) && !text(request.revisionReason)) {
     fail('changed-unresolved-conditions-need-reason');
   }
@@ -1282,8 +1298,8 @@ function binding(request, where, prior, currentInput) {
     ...(text(prior?.continuation) ? {continuation: prior.continuation} : {})};
 }
 
-function prepareBinding(request, where, prior, currentInput) {
-  const state = binding(request, where, prior, currentInput);
+function prepareBinding(request, where, prior, currentInput, recoveredUnresolved) {
+  const state = binding(request, where, prior, currentInput, recoveredUnresolved);
   const inspection = inspect(where, state);
   // Removed inputs are absent from inspect(state); recheck every current
   // disposition after output reads, without holding the native-input lock.
@@ -1486,15 +1502,27 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         prior.epoch === input.epoch || !entries) fail('native-input-recovery-basis-required');
     const first = entries.findIndex(item => item.epoch === proof.inputBasis.anchorEpoch);
     const last = entries.findIndex(item => item.epoch === prior.epoch);
-    if (first < 0 || last <= first || entries[last].source !== 'native-input-event') fail('native-input-recovery-basis-required');
-    const sealed = entries.slice(first, last + 1);
+    const firstCurrent = entries.findIndex(item => item.turnId === input.turnId);
+    // 已复核图文检查点的 epoch 不在原生输入列表时，按已封存偏移区间确定接续前序。
+    const reviewed = last < 0 && first >= 0 && firstCurrent > first && reviewedRecords(input)?.some(row =>
+      row.recordOffset >= proof.cursor.anchorOffset && row.recordOffset < proof.cursor.endOffset &&
+      row.parts?.some(part => part.type === 'image'));
+    const sealed = reviewed ? entries.slice(first, firstCurrent).filter(item => {
+      if (item.source !== 'reconciled-native-input') return true;
+      const m = /#byte=(\d+)$/.exec(item.nativeEvidence?.sourceRef || '');
+      return m && Number(m[1]) < proof.cursor.endOffset;
+    }) : (first >= 0 && last > first && entries[last].source === 'native-input-event' ? entries.slice(first, last + 1) : null);
+    if (!sealed) fail('native-input-recovery-basis-required');
     const evidence = nativeInputReader(proof.inputBasis.source, {renewOrigin: root, retainedCursor: proof.cursor,
       rolloutEnd: proof.cursor.endOffset, anchorHash: proof.inputBasis.promptSha256, recover: check,
+      ...(reviewed ? {sealedByOffset: true} : {}),
       captured: capturedForScan(sealed), coverage: reviewedRecords(input)?.filter(row => row.recordOffset < proof.cursor.endOffset)});
     if (!evidence.verify) failNativeInput('initial-validation', evidence.reason);
     return evidence.verify((result, verify, sourceUnchanged) => locked(where, () => inputLocked(where, () => {
       const origin = result.independentOrigin;
-      const entry = sealed.find(item => item.turnId === origin?.source.turnId);
+      const sealedHooks = reviewed ? sealed.filter(item =>
+        item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).slice(0, result.sealedInputs) : sealed;
+      const entry = sealedHooks.find(item => item.turnId === origin?.source.turnId);
       if (!entry || entry.source !== 'native-input-event' || entry.nativeEvidence ||
           entry.promptSha256 !== origin.promptSha256) fail('native-input-origin-unavailable');
       verify();
@@ -1535,7 +1563,9 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       verifyPrefix();
       if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
     };
-    if (evidence.enrichments.some(record => record.turnId !== input.turnId)) fail('native-input-content-coverage-unknown');
+    const suffixMedia = record => prior?.nativeInputOriginProof && record.captured && record.supported &&
+      record.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset && record.parts?.some(part => part.type === 'image');
+    if (evidence.enrichments.some(record => record.turnId !== input.turnId && !suffixMedia(record))) fail('native-input-content-coverage-unknown');
     if (inspecting) {
       const sameBasis = basis => basis.stateHash === stateHash && basis.inputHash === inputHash &&
         canonical(basis.input) === canonical(input);
@@ -1561,7 +1591,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
           item.recordSha256 === record.recordSha256 && item.sourceRef === record.sourceRef &&
           canonical(item.parts) === canonical(record.parts));
         if (!record?.supported || !record.captured || !record.parts.some(part => part.type === 'image') ||
-            !covered && (record.turnId !== input.turnId || !evidence.enrichments.includes(record))) {
+            !covered && (!evidence.enrichments.includes(record) || record.turnId !== input.turnId && !suffixMedia(record))) {
           fail('native-source-record-unavailable');
         }
       }
@@ -1584,23 +1614,24 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       if (!evidence.enrichments.length) fail('native-input-no-pending-input');
       receipt = reconciledReceipt(input, input, evidence, basis);
     } else {
-      const unresolved = [...(Object.hasOwn(request, 'unresolved') ? unresolvedConditions(request.unresolved) : savedUnresolved(prior))];
+      const inherited = savedUnresolved(prior);
+      const unresolved = [...(Object.hasOwn(request, 'unresolved')
+        ? unresolvedConditions(request.unresolved, {maxItems: inherited.length}) : inherited)];
       for (const event of evidence.controls.filter(item => item.type === 'host-interruption' &&
           item.businessEffects !== 'no-tool-execution-observed' && item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
         const call = event.lastCall;
-        const cause = event.section === 'app_update_resume' ? 'Desktop update interrupted' : 'Codex interrupted';
+        const cause = event.section === 'app_update_resume' ? 'Desktop update interrupted' :
+          event.endReason === 'server_overloaded' ? 'Codex capacity failure stopped' : 'Codex interrupted';
         const note = `${cause} turn ${event.previousTurnId} before ${event.turnId}. ` +
           `Review the old root from ${evidence.sourceRef}#byte=${event.previousStartOffset} up to ${event.startRef}. ` +
           `Native interruption notice ${event.messageSourceRef} (SHA-256 ${event.messageSha256}). ` +
           (call ? `Last request at byte ${call.requestOffset}, ${call.replyOffset == null ? 'no paired reply' : 'transport reply at byte ' + call.replyOffset}. ` : '') +
           (event.unansweredCalls.length ? 'Requests without a paired reply at bytes ' + event.unansweredCalls.map(item => item.requestOffset).join(', ') + '. ' : '') +
           'Check each affected target before retry or transfer. Tool returns do not establish business effects.';
-        if (!unresolved.includes(note)) {
-          if (unresolved.length >= 32 || note.length > 2048) fail('interrupted-effect-review-capacity-exceeded');
-          unresolved.push(note);
-        }
+        if (!unresolved.includes(note)) unresolved.push(note);
       }
-      ({state, observation} = prepareBinding({...request, unresolved}, where, prior, input));
+      unresolvedConditions(unresolved, {retained: true, reason: 'interrupted-effect-review-capacity-exceeded'});
+      ({state, observation} = prepareBinding(request, where, prior, input, unresolved));
       Object.assign(state, originProofForCommit(input, request, evidence.cursor, prior, where.root));
       const interruption = evidence.controls.findLast(item => item.type === 'host-interruption');
       if (interruption) {
@@ -2356,7 +2387,7 @@ const HELP = {
     nextAction: 'finish and verify both affected files', canContinue: true},
   result: 'Keep the authorized outcome in result, progress in nextAction and open work in unresolved. Scope changes require authority.',
   revisions: {op: 'bind', rules: 'Changed outputs require revisionReason. For each changed or removed input, supply {path, observed, reason} matching status.inspection.inputs[].current. Use {present:false} for removal. Recheck status.checkpoint.inputRevisions. Drift preserves prior state. Resuming a pause needs authorized resumeReason. Reasons are 1..2048 characters.'},
-  unresolved: 'Omit to inherit, or supply up to 32 distinct strings of 1..2048 characters. Removing or rewording one requires revisionReason and evidence or authority. Open conditions hold verified-local and retirement. canContinue:false records a necessary wait. Pause only on user decision.',
+  unresolved: 'Omit to inherit saved conditions, or supply up to 32 distinct 1..2048-char entries (or up to the saved count when maintaining/disposing >32 retained interruption items within the shared size budget; <=32 restores older-runtime compatibility). Removals/rewording need revisionReason. Open items hold verified-local and retirement. Pause only on user decision.',
   pause: 'op=pause with current epoch/revision and reason; preserve pending work without continuation.',
   retire: 'Retire with verified-local and resolved pause, or explicit user-cancelled plus reason. Without a checkpoint, current epoch, expectedRevision=0 and reason retire only the receipt. Failure marks remain. A text-free acknowledgement may remain.',
   recovery: 'recover-lock requires a confirmed dead owner. Choose lock=state or input. Input recovery persists invalidation before unlock and replay. Recover an abandoned .lock.recovery only with quiescence and authority.',

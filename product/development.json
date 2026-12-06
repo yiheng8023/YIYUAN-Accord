@@ -131,15 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.20-dev.87+r233",
+    "version": "3.3.20-dev.91+r234.rollback",
     "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
     "rule": "The developer package is selected separately from the public installation source. Verify installed bytes, actual Hook and MCP generations, unprompted selection and consequential task progress on the relevant entry. Public installation examples keep the published tag until final-candidate freeze.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.20-dev.87+r233",
-        "packageSha256": "9f9fadb2ef439a45d19414a723d69f65813656b6d7c74ce98fa1b9bae47ef8dc",
+        "packageVersion": "3.3.20-dev.91+r234.rollback",
+        "packageSha256": "cb2ac5a32bd47e2a0d423ad7a389d3263f0984c8240b2c8418d35ccddc3167d3",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -369,6 +369,7 @@
       "tests/product/test_accord_comparison.py",
       "research/reviews/2026-10-30-host-evolution-and-assets.md",
       "research/reviews/2026-11-19-multi-host-adapter-boundaries.md",
+      "research/reviews/2026-11-29-organic-accord-evolution-rfc.md",
       "product/skill-sources/deliver-demand-driven-outcome.md",
       "product/skill-sources/manage-plugin-lifecycle.md",
       "product/skill-sources/manage-plugin-lifecycle.codex.md",
@@ -380,16 +381,27 @@
       "product/skill-sources/verify-and-close-outcome.md",
       "plugins/yiyuan-accord-pi/extension.mjs",
       "scripts/accord_skill_sources.py",
+      "scripts/build_antigravity_plugin.py",
       "scripts/build_pi_extension.py",
+      "tests/product/test_antigravity_adapter.py",
       "tests/product/test_pi_extension.py",
-      "evals/comparisons/2026-11-21-pi-hook-wording.json"
+      "evals/comparisons/2026-11-21-pi-hook-wording.json",
+      "scripts/probe_host_capabilities.py",
+      "tests/product/test_host_capability_probe.py",
+      "scripts/live_working_graph.py",
+      "tests/product/test_live_working_graph.py",
+      "scripts/accord_bench_seed.py",
+      "tests/product/test_accord_bench_seed.py",
+      "scripts/ecosystem_cartridge_audit.py",
+      "tests/product/test_ecosystem_cartridge_audit.py",
+      "tests/product/test_combined_organic_workflow.py"
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5477768,
-      "maxTrackedFiles": 243,
+      "maxProductCodeAndTestBytes": 5705728,
+      "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The r229 stage reserves 16 KiB for renewing a verified input origin in one growing Codex transcript. The independent estimate uses 12,004 bytes of r227 recovery work and 1,767 bytes of r228 review fixes, includes the five percent reserve and rounds up to a 4 KiB increment. The file and primary instruction limits continue to apply."
+      "rationale": "The reviewed host integration, r233 recovery and r234 >32 unresolved maintenance/rollback-disposal fix are combined for dev.91. Affected code and tests measure 5,418,433 bytes. The ceiling rounds up by one 4 KiB increment with the same five percent reserve. The tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {

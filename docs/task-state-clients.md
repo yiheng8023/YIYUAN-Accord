@@ -222,7 +222,7 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 修订输出谓词需 `revisionReason`；变更或移除旧输入需每个受影响输入的 `inputRevisions: [{path, observed, reason}]`，observed 精确匹配当前 inspection.inputs[].current 指纹；不存在文件为 `{present:false}`，存在文件为 `{present:true, sha256}`。初始绑定或新增保护不需此处分；额外/重复处分会失败。核对实际用户决定和受影响范围，再提交完整合同。[输入修订](../runtime/task-checkpoint.cjs)、[合同修订](../runtime/task-checkpoint.cjs)。
 
-`unresolved` 省略才继承旧未决条件；显式列表替换它们，移除/重述旧条件需 revisionReason 和事实或授权范围变更依据。任何未决条件阻止 verified-local 与成功退役。重绑保留旧 pause；仅在实际恢复授权成立且 prior.mode=paused 时附非空 `resumeReason` 解除。reason 文字不是授权证据。恢复隔离/输入丢失不是 resumeReason 能解决的条件；本管理工具不 replay 或 recover-lock。[未决与恢复规则](../runtime/task-checkpoint.cjs)。
+`unresolved` 省略才继承旧未决条件；显式列表替换它们，常规最多 32 项，若检查点已因原生中断记账保留超过 32 项，允许在不超过当前已保存项数且不超共享大小预算的前提下显式维护或有据减项，移除/重述旧条件需 revisionReason 和事实或授权范围变更依据。超过 32 项时旧版运行时会按原上限拒绝以防静默丢弃未决条件；有据减项回 32 项及以下后恢复与旧版兼容。任何未决条件阻止 verified-local 与成功退役。重绑保留旧 pause；仅在实际恢复授权成立且 prior.mode=paused 时附非空 `resumeReason` 解除。reason 文字不是授权证据。恢复隔离/输入丢失不是 resumeReason 能解决的条件；本管理工具不 replay 或 recover-lock。[未决与恢复规则](../runtime/task-checkpoint.cjs)。
 
 3.3.20 开发候选接受明确的受保护输入修订后，在成功绑定回执提供
 `observation.reviewAffectedWork`。同一活跃目标的 `nextAction` 与未决项集合同时变化时，
