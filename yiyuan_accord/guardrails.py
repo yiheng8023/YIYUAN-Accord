@@ -16,6 +16,28 @@ from .identity import (
 )
 
 
+def _pinned_repository_entry(implementation, launcher):
+    header = "'use strict';\n// Packaged implementation SHA256: " + sha256(implementation).hexdigest() + "\n"
+    return header.encode("ascii") + launcher
+
+
+def hook_repository_entry(implementation):
+    return _pinned_repository_entry(implementation, b"""const {run} = require('../plugins/yiyuan-accord-codex/runtime/accord-hook.cjs');
+run(context => require('./task-checkpoint.cjs').entryGuidance(context));
+""")
+
+
+def checkpoint_repository_entry(implementation):
+    """Bind the checkout CLI and library entry to the self-contained package implementation."""
+    return _pinned_repository_entry(implementation, b"""const shared = require('../plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs');
+module.exports = {...shared,
+  entryGuidance: context => shared.entryGuidance(context, __filename),
+  hook: event => shared.hook(event, __filename),
+};
+if (require.main === module) shared.main(__filename);
+""")
+
+
 _NATIVE_MCP_REPOSITORY_ENTRY = b"""'use strict';
 
 // Repository entry; the packaged adapter owns the implementation.
@@ -461,8 +483,8 @@ def activation_mechanism_errors(
     root, adapter_id, mechanism_locators, activation_context, additional_mechanisms=(),
     task_checkpoint=False, tool_batch_feedback=False, retained_checkpoint_revision=None,
     resume_reconciliation=False, context_reentry=False, native_context=False,
-    startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False,
-    meta_guidance=False, checkpoint_native_events=None, native_task_execution=False,
+    startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, tool_failure_feedback=False,
+    meta_guidance=False, checkpoint_native_events=None, native_task_execution=False, execution_transport=None,
 ):
     prefix = f"adapter {adapter_id}"
     if (
@@ -482,87 +504,36 @@ def activation_mechanism_errors(
         f"plugins/yiyuan-accord-{package}/runtime/accord-hook.cjs",
     ]
     checkpoint_locator = f"plugins/yiyuan-accord-{package}/runtime/task-checkpoint.cjs"
-    if native_context:
-        context_locator = f"plugins/yiyuan-accord-{package}/runtime/codex-context.cjs"
-        additional_mechanisms = [*additional_mechanisms, context_locator]
+    additional_mechanisms = list(additional_mechanisms)
+
+    def bind_runtime_module(name, label):
+        locator = f"plugins/yiyuan-accord-{package}/runtime/{name}.cjs"
+        additional_mechanisms.append(locator)
         try:
-            context_path = repository_relative_path(root, context_locator)
-            canonical_context = repository_relative_path(root, "runtime/codex-context.cjs")
-            if (adapter_id != "codex" or context_path is None or canonical_context is None
-                    or context_path.is_symlink() or canonical_context.is_symlink()):
-                errors.append(f"{prefix} native-context module differs from canonical bytes")
-            else:
-                implementation = _owned_bytes(context_path)
-                # Keep exact byte binding without maintaining two implementations.
-                # Historical complete copies remain valid under their original form.
-                facade = ("'use strict';\n// Packaged implementation SHA256: "
-                          + sha256(implementation).hexdigest()
-                          + "\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/codex-context.cjs');\n").encode()
-                if _owned_bytes(canonical_context) not in (implementation, facade):
-                    errors.append(f"{prefix} native-context module differs from canonical bytes")
-        except OSError:
-            errors.append(f"{prefix} native-context module is unreadable")
-    if task_checkpoint:
-        additional_mechanisms = [*additional_mechanisms, checkpoint_locator]
-    if carrier_handoff:
-        handoff_locator = f"plugins/yiyuan-accord-{package}/runtime/carrier-handoff.cjs"
-        additional_mechanisms = [*additional_mechanisms, handoff_locator]
-        try:
-            handoff_path = repository_relative_path(root, handoff_locator)
-            canonical_handoff = repository_relative_path(root, "runtime/carrier-handoff.cjs")
-            if (adapter_id != "codex" or handoff_path is None or canonical_handoff is None
-                    or handoff_path.is_symlink() or canonical_handoff.is_symlink()):
-                errors.append(f"{prefix} carrier-handoff module differs from canonical bytes")
-            else:
-                implementation = _owned_bytes(handoff_path)
-                facade = ("'use strict';\n// Packaged implementation SHA256: "
-                          + sha256(implementation).hexdigest()
-                          + "\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs');\n").encode()
-                # Preserve original full-copy source compatibility and bind the
-                # repository entry to the exact independently shipped module.
-                if _owned_bytes(canonical_handoff) not in (implementation, facade):
-                    errors.append(f"{prefix} carrier-handoff module differs from canonical bytes")
-        except OSError:
-            errors.append(f"{prefix} carrier-handoff module is unreadable")
-        connection_locator = f"plugins/yiyuan-accord-{package}/runtime/codex-connection.cjs"
-        additional_mechanisms = [*additional_mechanisms, connection_locator]
-        try:
-            delivered = repository_relative_path(root, connection_locator)
-            canonical_connection = repository_relative_path(root, "runtime/codex-connection.cjs")
-            if (adapter_id != "codex" or delivered is None or canonical_connection is None
-                    or delivered.is_symlink() or canonical_connection.is_symlink()):
-                errors.append(f"{prefix} owned-connection module differs from canonical bytes")
-            else:
+            delivered = repository_relative_path(root, locator)
+            canonical = repository_relative_path(root, f"runtime/{name}.cjs")
+            if (adapter_id == "codex" and delivered is not None and canonical is not None
+                    and not delivered.is_symlink() and not canonical.is_symlink()):
                 implementation = _owned_bytes(delivered)
-                facade = ("'use strict';\n// Packaged implementation SHA256: "
-                          + sha256(implementation).hexdigest()
-                          + "\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/codex-connection.cjs');\n").encode()
-                if _owned_bytes(canonical_connection) not in (implementation, facade):
-                    errors.append(f"{prefix} owned-connection module differs from canonical bytes")
+                launcher = f"module.exports = require('../{locator}');\n".encode("ascii")
+                # Retain historical full copies and the current exact pinned entry.
+                if _owned_bytes(canonical) in (implementation, _pinned_repository_entry(implementation, launcher)):
+                    return
         except OSError:
-            errors.append(f"{prefix} owned-connection module is unreadable")
+            errors.append(f"{prefix} {label} module is unreadable")
+            return
+        errors.append(f"{prefix} {label} module differs from canonical bytes")
+
+    if native_context:
+        bind_runtime_module("codex-context", "native-context")
+    if task_checkpoint:
+        additional_mechanisms.append(checkpoint_locator)
+    if carrier_handoff:
+        bind_runtime_module("carrier-handoff", "carrier-handoff")
+        bind_runtime_module("codex-connection", "owned-connection")
     if carrier_session:
         for name in ("carrier-recorder", "codex-session"):
-            locator = f"plugins/yiyuan-accord-{package}/runtime/{name}.cjs"
-            additional_mechanisms = [*additional_mechanisms, locator]
-            try:
-                delivered = repository_relative_path(root, locator)
-                canonical = repository_relative_path(root, f"runtime/{name}.cjs")
-                if (adapter_id != "codex" or delivered is None or canonical is None
-                        or delivered.is_symlink() or canonical.is_symlink()):
-                    errors.append(f"{prefix} {name} module differs from canonical bytes")
-                else:
-                    implementation = _owned_bytes(delivered)
-                    # Bind the repository facade to the unchanged package;
-                    # retain historical full-copy source compatibility.
-                    facade = ("'use strict';\n// Packaged implementation SHA256: "
-                              + sha256(implementation).hexdigest()
-                              + f"\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/{name}.cjs');\n").encode()
-                    accepted = (implementation, facade)
-                    if _owned_bytes(canonical) not in accepted:
-                        errors.append(f"{prefix} {name} module differs from canonical bytes")
-            except OSError:
-                errors.append(f"{prefix} {name} module is unreadable")
+            bind_runtime_module(name, name)
     if native_state_mcp:
         config_locator = f"plugins/yiyuan-accord-{package}/.mcp.json"
         mcp_locator = f"plugins/yiyuan-accord-{package}/runtime/native-state-mcp.cjs"
@@ -576,7 +547,7 @@ def activation_mechanism_errors(
                 "env_vars": ["YIYUAN_ACCORD_TASK_STATE_DIR", "CODEX_HOME"],
                 "startup_timeout_sec": 10, "tool_timeout_sec": 10}}}
             if native_task_execution:
-                expected_mcp["mcpServers"]["accord-state"]["env_vars"].append("CODEX_CLI_PATH")
+                expected_mcp["mcpServers"]["accord-state"]["env_vars"] = execution_transport["envVars"]
                 expected_mcp["mcpServers"]["accord-state"]["tool_timeout_sec"] = 30
             if (adapter_id != "codex" or delivered is None or canonical_mcp is None
                     or delivered.is_symlink() or canonical_mcp.is_symlink()
@@ -680,17 +651,35 @@ def activation_mechanism_errors(
             )) if retained_checkpoint_revision is not None else
                 _owned_bytes(canonical_checkpoint) if canonical_checkpoint is not None else None)
             if (checkpoint is None or canonical_checkpoint is None
-                    or checkpoint.is_symlink() or canonical_checkpoint.is_symlink()
-                    or _owned_bytes(checkpoint) != canonical_bytes):
+                    or checkpoint.is_symlink() or canonical_checkpoint.is_symlink()):
                 errors.append(f"{prefix} task-checkpoint module differs from canonical bytes")
+            else:
+                implementation = _owned_bytes(checkpoint)
+                accepted = (implementation,)
+                if adapter_id == "codex" and retained_checkpoint_revision is None:
+                    accepted += (checkpoint_repository_entry(implementation),)
+                if canonical_bytes not in accepted:
+                    errors.append(f"{prefix} task-checkpoint module differs from canonical bytes")
         except (OSError, subprocess.SubprocessError, ValueError):
             errors.append(f"{prefix} task-checkpoint module is unreadable")
     if meta_guidance:
         expected_value["hooks"]["SubagentStart"] = [{"hooks": [handler]}]
+    if tool_failure_feedback:
+        for event, matcher in (("PreToolUse", "^Bash$|^mcp__"), ("PostToolUse", "^Bash$")):
+            fields = {key: "${" + key + "}" for key in ("session_id", "turn_id", "cwd", "transcript_path")}
+            if event == "PostToolUse":
+                fields.update(hook_event_name=event, tool_use_id="${tool_use_id}")
+            expected_value["hooks"][event] = [{"matcher": matcher, "hooks": [{
+                "type": "mcp_tool", "server": "accord-state", "tool": "inspect_tool_failure",
+                "timeout": 2, "input": fields}]}]
     if value != expected_value:
         errors.append(f"{prefix} activation mechanism contract is invalid")
     try:
-        if _owned_bytes(runtime_path) != _owned_bytes(canonical_runtime):
+        implementation = _owned_bytes(runtime_path)
+        accepted = [implementation]
+        if adapter_id == "codex" and retained_checkpoint_revision is None:
+            accepted.append(hook_repository_entry(implementation))
+        if _owned_bytes(canonical_runtime) not in accepted:
             errors.append(f"{prefix} live-hook module differs from canonical bytes")
     except OSError:
         errors.append(f"{prefix} live-hook module is unreadable")
@@ -884,6 +873,16 @@ def validate_host_projection(
             errors.append(f"{prefix} meta guidance declaration must be boolean")
         if projection["metaGuidance"] and not (expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("metaGuidance")):
             errors.append(f"{prefix} meta guidance is outside the declared adapter")
+    if "toolFailureFeedback" in projection:
+        expected_shape.add("toolFailureFeedback")
+        if type(projection["toolFailureFeedback"]) is not bool or projection["toolFailureFeedback"] != bool(
+                expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("toolFailureFeedback")):
+            errors.append(f"{prefix} tool failure feedback is outside the declared adapter")
+    execution_transport = (expected_contract or {}).get("nativeTaskStateMcp", {}).get("transportConfiguration", {})
+    if "desktopRuntimeLauncher" in projection:
+        expected_shape.add("desktopRuntimeLauncher")
+        if projection["desktopRuntimeLauncher"] is not ("CODEX_APP_RUNTIME_CLI_PATH" in execution_transport.get("envVars", ())):
+            errors.append(f"{prefix} desktop runtime launcher is outside the declared adapter")
     if "inputStateNotice" in projection:
         expected_shape |= {"inputStateNotice"}
         if type(projection["inputStateNotice"]) is not bool:
@@ -1012,6 +1011,7 @@ def validate_host_projection(
         task_checkpoint=bool(expected_contract and "optionalTaskCheckpoint" in expected_contract),
         checkpoint_native_events=(expected_contract.get("optionalTaskCheckpoint", {}).get("nativeEvents")
                                   if expected_contract else None),
+        tool_failure_feedback=bool(expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("toolFailureFeedback")),
         tool_batch_feedback=bool(expected_contract and "optionalToolBatchFeedback" in expected_contract),
         retained_checkpoint_revision=retained_checkpoint_revision,
         resume_reconciliation=bool(expected_contract and expected_contract.get("optionalTaskCheckpoint", {}).get("resumeReconciliation")),
@@ -1023,6 +1023,7 @@ def validate_host_projection(
         native_state_mcp=bool(expected_contract and expected_contract.get("nativeTaskStateMcp")),
         meta_guidance=bool(expected_contract and expected_contract.get("ordinaryInputParticipation", {}).get("metaGuidance")),
         native_task_execution=bool(expected_contract and expected_contract.get("nativeTaskStateMcp", {}).get("execution")),
+        execution_transport=execution_transport,
     ))
     expected_contract = expected_contract if expected_contract is not None else {
         "schema": 1, "productId": product_id, "packageId": expected_package,

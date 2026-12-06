@@ -1,4 +1,5 @@
 """External-source public protocol tests; deterministic native fixture, no model."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,9 +19,16 @@ try:
 except ImportError:  # unittest discovery loads this directory as top-level modules
     from test_codex_capabilities import owned_process, owned_run
 
+try:
+    from .test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record
+except ImportError:
+    from test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record
+
+
 SCENARIO = r'''
 const {createExternalHandoff}=require(process.argv[1]);
 const {openCarrierRecorder}=require(process.argv[2]);
+const {createHash}=require('node:crypto');
 const mode=process.argv[4], calls=[], checks=[], source={kind:'codex-mcp-request-metadata',
  threadId:'external-root',sessionTreeId:'external-root',turnId:'external-turn',callId:'source-call'};
 const basis={epoch:'input-1',revision:1,authorityRef:'authority-1',snapshotRef:'candidate-1',
@@ -40,6 +48,7 @@ if(['late-factory','idle-deadline'].includes(mode)){
 let factoryEntered,returnFactory;
 const entered=new Promise(r=>factoryEntered=r),factoryGate=new Promise(r=>returnFactory=r);
 let turn=0,closed=false,operation,factoryStarted=false,factoryCount=0,closeCount=0,beforeFactoryReturn=null,cancellation=null;
+let settlements=0;
 const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
  async request(method,params,deadline,beforeSend){
   const requestRef={connectionId:this.connectionId,hostVersion:this.hostVersion,
@@ -47,7 +56,8 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   if(beforeSend && mode!=='missing-request-ref')beforeSend(requestRef);
   calls.push({method,params});
   if(method==='thread/start')return {thread:{id:'fresh-target',ephemeral:false,status:{type:'idle'}},
-   cwd:process.cwd(),approvalPolicy:'never',sandbox:{type:'readOnly'}};
+   cwd:mode==='different-checkout'?require('node:path').join(process.cwd(),'other-checkout'):process.cwd(),
+   approvalPolicy:'never',sandbox:{type:'readOnly'}};
   if(method==='thread/read')return {thread:{id:'fresh-target',ephemeral:false,status:{type:mode==='target-busy'?'active':'idle'}}};
   if(method==='turn/start'){
    turn++;if(mode==='ack-loss' && turn===2)throw Object.assign(Error('lost'),{code:'ACK_LOST'});
@@ -58,9 +68,16 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
  async waitTurn(threadId,turnId,deadline,check){
   if(mode==='cancel-intake' && turn===1){queueMicrotask(()=>operation.cancel('root cancelled'));await new Promise(r=>setTimeout(r,15));}
   if(mode==='late-input' && turn===3)basis.epoch='changed-after-release';
+  const input=calls.findLast(call=>call.method==='turn/start').params.input;
+  const message={method:'item/completed',threadId,turnId,itemType:'userMessage',itemId:'user-item-'+turn,
+    inputSha256:createHash('sha256').update(JSON.stringify(input)).digest('hex')};
+  const missing=turn===1&&mode==='missing-cold-input';
+  if(turn===1&&mode==='altered-cold-input'||turn===2&&mode==='altered-first-input')message.inputSha256='0'.repeat(64);
+  const duplicates=turn===1&&mode==='duplicate-cold-input'?[{...message,itemId:'other-input'}]:[];
   await check();return {
   terminal:{method:'turn/completed',params:{threadId,turn:{id:turnId,status:mode==='interrupted-continuation'&&turn===2?'interrupted':'completed'}}},
-  output:'fixed response '+turnId, events:[{method:'item/completed',threadId,turnId,itemType:'agentMessage'}]};},
+  output:turn===1&&mode==='empty-intake-output'?'':'fixed response '+turnId,
+  events:[...(missing?[]:[message]),...duplicates,{method:'item/completed',threadId,turnId,itemType:'agentMessage'}]};},
   async close(){closeCount++;
    if(mode==='cancel-write-transition'&&closeCount===1){
     queueMicrotask(()=>{cancellation=operation.cancel('cancel during old peer closure');});await new Promise(setImmediate);}
@@ -69,10 +86,19 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
 (async()=>{let error=null;
  try{
   if(mode==='shared-source')source.threadId='descendant';
-  operation=createExternalHandoff({source,recorder:{...recorder,compareAndSet(...args){
+  operation=createExternalHandoff({source,authoritySourceRef:'reviewed-user-intent',recorder:{...recorder,compareAndSet(...args){
      const r=recorder.compareAndSet(...args);
      if(mode==='before-factory' && args[2].pendingEffect?.kind==='owned-native-start')clock=6000;
-     return r;}},current:async()=>JSON.parse(JSON.stringify(basis)),
+     return r;},settleExternal(...args){
+     settlements++;
+     const settled=recorder.settleExternal(...args);
+     if(mode==='settlement-ack-lost')throw Object.assign(Error('settlement acknowledgement lost'),{code:'SETTLE_ACK_LOST'});
+     return settled;
+    },read(...args){
+     const observed=recorder.read(...args);
+     if(mode==='settlement-readback-changed' && observed.settled)return {...observed,revision:observed.revision-1};
+     return observed;
+    }},current:async()=>JSON.parse(JSON.stringify(basis)),
      nativeFactory:async()=>{factoryStarted=true;factoryCount++;factoryEntered();
      if(mode==='late-factory')return factoryGate;
      if(mode==='factory-clock-expired')clock=6000;
@@ -112,7 +138,13 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   if(cancellation)await cancellation;
   let retry=null;
  if(mode==='ack-loss'){try{await operation.commit({evidenceRef:'no replay'});}catch(e){retry=e.code;}}
-   console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,state:operation?.inspect()??null}));
+ if(mode.startsWith('settlement-')){try{await operation.release({evidenceRef:'no replay'});}catch(e){retry=e.code;}}
+ let scope=null;
+ if(settlements){const readback=recorder.read('transfer-1','review-scope');
+   scope={settled:readback.settled,revision:readback.revision,writerThreadId:readback.lease.writerThreadId,
+     activeTransferId:readback.lease.transferId};}
+   console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,
+      state:operation?.inspect()??null,settlements,scope}));
  recorder.close();
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
@@ -123,7 +155,7 @@ const {openCarrierRecorder}=require(process.argv[2]);
 const source={kind:'codex-mcp-request-metadata',threadId:'source',sessionTreeId:'source',turnId:'source-turn',callId:'source-call'};
 const recorder=openCarrierRecorder({path:process.argv[3],create:true});
 let rawClosed=null;
-const op=createExternalHandoff({source,recorder,current:async()=>({sourceThreadId:'source',sourceTurnId:'source-turn',
+const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-intent',recorder,current:async()=>({sourceThreadId:'source',sourceTurnId:'source-turn',
  epoch:'input-1',revision:1,authorityRef:'authority',snapshotRef:'candidate',protectedInputsDigest:'a'.repeat(64),
  inputComplete:true,paused:false,recoveryRequired:false,quiescence:{noInFlightEffects:true,noOtherWriters:true,evidenceRef:'drained'}}),
  verify:async()=>({decision:'allow',evidenceRef:'fixture-independent-verification'}),
@@ -166,7 +198,84 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertEqual(turns[2]["params"]["input"][0]["text"], "Finish remaining review.")
         self.assertEqual(result["state"]["release"]["kind"], "cooperative-duty-release")
         self.assertEqual(result["state"]["postReleaseTurn"]["turnId"], "turn-3")
+        self.assertEqual(result["scope"], {"settled": True, "revision": result["state"]["revision"],
+                                           "writerThreadId": "fresh-target", "activeTransferId": None})
         self.assertTrue(all(x["params"].get("threadId") != "external-root" for x in result["calls"]))
+
+    def test_cold_intake_binds_authority_checkpoint_and_exact_native_input(self):
+        result = self.run_scenario()
+        self.assertIsNone(result['error'])
+        state = result['state']
+        intake, first, _ = [row['params'] for row in result['calls'] if row['method'] == 'turn/start']
+        binding = state['intake']['coldBinding']
+        self.assertEqual(binding['inputOrigin'], 'controller-delegated')
+        self.assertEqual(binding['target']['threadId'], intake['threadId'])
+        self.assertEqual(binding['target']['cwd'], str(ROOT))
+        self.assertEqual(binding['source']['checkpoint'], state['basis'])
+        self.assertEqual(binding['scopeRef'], state['scopeRef'])
+        self.assertEqual(binding['authorization'], {
+            'sourceRef': 'reviewed-user-intent', 'prepareEvidenceRef': 'independent-prepare',
+            'targetCreatedEvidenceRef': 'independent-target-created', 'quiescenceEvidenceRef': 'independent-drain-1',
+        })
+        projection = json.dumps(intake['input'], ensure_ascii=False, separators=(',', ':')).encode()
+        self.assertEqual(binding['receipt']['inputSha256'], hashlib.sha256(projection).hexdigest())
+        self.assertEqual(binding['receipt']['itemId'], 'user-item-1')
+        self.assertEqual(binding['receipt']['requestRef']['method'], 'turn/start')
+        self.assertEqual(intake['sandboxPolicy'], {'type': 'readOnly'})
+        self.assertEqual(intake['input'][-1]['text'], 'Inspect the candidate; do not review yet.')
+        sent_binding = json.loads(intake['input'][0]['text'].split('\n', 1)[1])
+        self.assertEqual(sent_binding, {k: v for k, v in binding.items() if k != 'receipt'})
+        continuation = state['firstContinuation']['intakeContinuation']
+        self.assertNotIn('writerAssignment', continuation)
+        self.assertEqual(continuation['intakeReceipt'], binding['receipt'])
+        self.assertEqual(continuation['receipt']['itemId'], 'user-item-2')
+        self.assertEqual(json.loads(first['input'][0]['text'].split('\n', 1)[1]),
+                         {k: v for k, v in continuation.items() if k != 'receipt'})
+
+    def test_incomplete_cold_input_holds_before_writer_transfer(self):
+        for mode, code in [('missing-cold-input', 'TARGET_INPUT_UNVERIFIED'),
+                           ('altered-cold-input', 'TARGET_INPUT_UNVERIFIED'),
+                           ('duplicate-cold-input', 'TARGET_INPUT_UNVERIFIED'),
+                           ('empty-intake-output', 'TARGET_OUTPUT_UNAVAILABLE')]:
+            with self.subTest(mode=mode):
+                result = self.run_scenario(mode)
+                self.assertEqual(result['error']['code'], code)
+                self.assertEqual(result['state']['writer'], 'source')
+                self.assertEqual(result['state']['sourceRecovery'], 'retained')
+                self.assertEqual(result['state']['pendingEffect']['terminal'], 'completed')
+                self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
+                self.assertTrue(result['closed'])
+                self.assertNotIn('commit', result['checks'])
+
+    def test_unverified_first_input_preserves_target_lease_and_source_recovery(self):
+        result = self.run_scenario('altered-first-input')
+        self.assertEqual(result['error']['code'], 'TARGET_INPUT_UNVERIFIED')
+        self.assertEqual(result['state']['writer'], 'target')
+        self.assertEqual(result['state']['sourceRecovery'], 'retained')
+        self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
+        self.assertNotIn('release', result['checks'])
+
+    def test_final_scope_settlement_needs_exact_readback_and_is_never_replayed(self):
+        for mode, code in (('settlement-ack-lost', 'SETTLE_ACK_LOST'),
+                           ('settlement-readback-changed', 'SETTLE_READBACK_CHANGED')):
+            with self.subTest(mode=mode):
+                result = self.run_scenario(mode)
+                self.assertEqual(result['error']['code'], code)
+                self.assertEqual(result['state']['phase'], 'held')
+                self.assertEqual(result['state']['pendingEffect']['kind'], 'scope-settlement')
+                self.assertEqual(result['scope']['writerThreadId'], 'fresh-target')
+                self.assertTrue(result['scope']['settled'])
+                self.assertIsNone(result['scope']['activeTransferId'])
+                self.assertEqual(result['settlements'], 1)
+                self.assertEqual(result['retry'], 'RELEASE_REVIEW_NOT_READY')
+
+    def test_readonly_intake_rejects_a_different_reported_checkout(self):
+        result = self.run_scenario('different-checkout')
+        self.assertEqual(result['error']['code'], 'NATIVE_INITIAL_POLICY_UNVERIFIED')
+        self.assertEqual(result['state']['writer'], 'source')
+        self.assertEqual(result['state']['sourceRecovery'], 'retained')
+        self.assertTrue(result['closed'])
+        self.assertFalse(any(call['method'] == 'turn/start' for call in result['calls']))
 
     def test_source_changes_and_review_denial_hold_before_writer_transfer(self):
         for mode, code in [("changed-input", "SOURCE_BASIS_CHANGED"),
@@ -448,6 +557,237 @@ process.kill=(pid,signal)=>{if(pid<0)throw Object.assign(Error('fixture'),{code:
                         finally:
                             kernel.CloseHandle(handle)
 
+
+
+@unittest.skipUnless(shutil.which("node"), "Node required")
+class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
+    def _supplement_intake(self, call, operation):
+        args = {'operationId': operation, 'intake': 'Recheck the missing dependency before taking over.',
+                'sourceRef': 'intake finding: dependency effect requires review'}
+        self.assertFalse(call('supplement-intake', **args)['isError'])
+        return self.execution_until(call, operation, lambda row:
+            row['phase'] == 'awaiting-intake-review' and row['intakeSupplementCount'] == 1 and not row['busy'])
+
+    def test_execution_supplements_same_target_before_transfer(self):
+        plan = self.execution_contract()
+        _, _, _, call = self.start_execution_wire()
+        operation = self.execution_intake(call, plan)
+        before = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
+        supplied = self._supplement_intake(call, operation)
+        observed = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
+        basis = observed['sources']['recorder']['observation']
+        self.assertEqual(basis['coldBinding'], before['sources']['recorder']['observation']['coldBinding'])
+        self.assertEqual(basis['intakeSupplements'][0]['threadId'], supplied['target']['threadId'])
+        self.assertEqual(supplied['writer'], 'source')
+        self.assertEqual(observed['observations']['intakeSupplements'], 'observed')
+        self.assertIn('has-verified-intake-supplement', {edge['type'] for edge in observed['edges']})
+        duplicate = call('supplement-intake', operationId=operation,
+            intake='Recheck the missing dependency before taking over.', sourceRef='intake finding: dependency effect requires review')
+        self.assertTrue(duplicate['isError'])
+        self.assertEqual(duplicate['structuredContent']['reason'], 'INTAKE_SUPPLEMENT_ALREADY_RECEIVED')
+        self.assertFalse(call('commit', operationId=operation)['isError'])
+        self.execution_accept(call, operation, 'commit')
+        continued = self.execution_at_phase(call, operation, 'awaiting-release-review')
+        self.assertEqual(continued['writer'], 'target')
+        turns = [r['params'] for r in self.execution_wire() if r['method'] == 'turn/start']
+        self.assertEqual(len(turns), 3)
+        self.assertTrue(all(r['sandboxPolicy'] == {'type': 'readOnly'} for r in turns))
+        trace = json.loads(turns[-1]['input'][0]['text'].split('\n')[-1])
+        self.assertEqual(trace['latestSupplementReceipt']['itemId'], basis['intakeSupplements'][0]['itemId'])
+
+    def _reconcile_stopped_with_long_source(self, *, target):
+        plan = self.execution_write_contract() if target else self.execution_contract()
+        _, _, _, call = self.start_execution_wire(peer_mode='policy-readonly' if target else None)
+        if target:
+            operation = self.execution_intake(call, plan)
+            self._supplement_intake(call, operation)
+            self.assertFalse(call('commit', operationId=operation)['isError'])
+            self.execution_accept(call, operation, 'write-prepare')
+            held = self.execution_at_phase(call, operation, 'held')
+        else:
+            operation = self.execution_prepare(call, **plan)
+            self.execution_accept(call, operation, 'prepare')
+            self.wait_for_execution_review(call, operation, stage='target-created')
+            held = call('cancel', operationId=operation, reason='stop before intake')['structuredContent']
+        self.assertEqual(held['writer'], 'source')
+        self.assertTrue(held['nativeClosed']['closed'])
+        basis = held['targetReconciliationBasis' if target else 'reconciliationBasis']
+        self.assertIsNotNone(basis, held)
+        before = [r for r in self.execution_wire() if r['method'] == 'turn/start']
+        inputs, extra = ['drain.json'], {}
+        if target:
+            inputs.append('effects.json')
+            (self.work/'effects.json').write_text(json.dumps({'kind': 'external-target-effects/v1',
+                'operationId': operation, 'recordSha256': basis['recordSha256'], 'actorSourceRef': 'closed native actor',
+                'authoritySourceRef': 'current prompt', 'effects': [{'disposition': 'no-effect-verified', 'sourceRef': 'review.json'}],
+                'unresolved': []}), encoding='utf-8')
+            extra.update(writerDisposition='source-current', effectSourceRef='effects.json')
+        transcript, metadata = self.rollout_path(), self.turn_metadata
+        metadata['turn_id'] = 'recovery-turn'
+        self.append_rollout(transcript, rollout_record('turn_context', {
+            'turn_id': metadata['turn_id'], 'model': metadata['model'], 'cwd': str(self.work)}))
+        prompt = 'Reconcile the stopped operation and observed effects without replay.'
+        self.append_native_message(text=prompt)
+        self.submit_native_prompt(prompt, transcript, metadata)
+        current = self.native_input_preview()
+        bound = self.manage(action='bind', epoch=current['epoch'], expectedRevision=current['revision'],
+            result='Review the fixed candidate', inputs=inputs, outputs=[{'path': 'review.json'}],
+            nextAction='Reconcile the stopped operation', canContinue=True)
+        self.assertFalse(bound['isError'], bound)
+        saved = self.read_checkpoint()
+        append_assistant_padding(transcript, 67, 512 * 1024)
+        self.assertGreater(transcript.stat().st_size - saved['nativeInputOriginProof']['cursor']['anchorOffset'], 32 * 1024 * 1024)
+        reply = call('reconcile-target' if target else 'reconcile', operationId=operation,
+            epoch=saved['epoch'], expectedRevision=saved['revision'], deadlineMs=int(time.time() * 1000) + 60000,
+            **extra, **basis)
+        self.assertFalse(reply['isError'], reply)
+        self.execution_accept(call, operation, 'external-known-stopped-target' if target else 'external-known-stopped', timeout=20)
+        final = self.execution_at_phase(call, operation, 'external-target-reconciled' if target else 'external-source-retained')
+        self.assertEqual(final['writer'], 'source')
+        if target:
+            self.assertEqual(final['targetRecoveryResource']['state'], 'closed')
+            self.assertFalse((self.work/'review.json').exists())
+        self.assertEqual([r for r in self.execution_wire() if r['method'] == 'turn/start'], before)
+        graph = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
+        ledger = graph['sources']['recorder']['observation']
+        self.assertTrue(ledger['settled'])
+        self.assertIsNone(ledger['scopeActiveTransferId'])
+        self.assertEqual(ledger['scopeWriterThreadId'], metadata['thread_id'])
+
+    def test_execution_reconciles_stopped_source_with_long_input(self):
+        self._reconcile_stopped_with_long_source(target=False)
+
+    def test_execution_reconciles_stopped_target_after_supplement_with_long_input(self):
+        self._reconcile_stopped_with_long_source(target=True)
+
+    def test_execution_inspect_graph_observes_only_recorded_handoff_relations(self):
+        contract = self.execution_contract()
+        _, _, _, call = self.start_execution_wire()
+        operation_id = self.execution_intake(call, contract)
+        reply = call('inspect', operationId=operation_id, applicationGraph=True)
+        self.assertFalse(reply['isError'], reply)
+        body = reply['structuredContent']
+        graph = body['applicationGraph']
+        self.assertEqual(graph['state'], 'observed')
+        self.assertEqual(graph['observations'], {
+            'scopeWriter': 'observed', 'firstContinuation': 'unknown', 'coldBinding': 'observed'})
+        self.assertEqual({edge['type'] for edge in graph['edges']}, {'has-cooperative-writer', 'has-cold-receiver-binding'})
+        facts = graph['sources']['recorder']['observation']
+        self.assertEqual(facts['scopeWriterThreadId'], self.turn_metadata['thread_id'])
+        self.assertEqual(facts['scopeActiveTransferId'], operation_id)
+        self.assertEqual(facts['coldBinding']['inputOrigin'], 'controller-delegated')
+        for item in graph['edges'] + graph['nodes']:
+            for ref in item['sourceRefs']:
+                self.assertEqual(ref['source'], 'recorder')
+                observed = body
+                for key in ref['pointer'].lstrip('/').split('/'):
+                    observed = observed[key]
+                self.assertIsNotNone(observed)
+        self.assertNotIn(contract['intake'], json.dumps(body))
+        self.assertNotIn('token', json.dumps(body))
+        self.assertNotIn('applicationGraph', call('inspect', operationId=operation_id,
+                                                 applicationGraph=False)['structuredContent'])
+
+    def test_execution_rechecks_bound_long_input_through_release(self):
+        for cross_turn in (False, True):
+            with self.subTest(cross_turn=cross_turn), self.app_message_fixture() as case:
+                plan = case.execution_contract()
+                transcript = case.rollout_path()
+                if cross_turn:
+                    photo = case.wrapped_png(case.png_fixture(), 'See attachment', 'reviewed-image')
+                    case.append_rollout(transcript, rollout_record('response_item', photo))
+                    case.submit_native_prompt('See attachment', transcript, case.turn_metadata)
+                    pending = case.native_input_preview()
+                    case.assert_reconciled(pending['epoch'], 1, pending['nativeInputEvidence']['cursor'])
+                    append_assistant_padding(transcript, 62, 512 * 1024)
+                    case.append_unproved_composer('next-human-turn', finish_previous=True)
+                    case.submit_native_text('Continue the fixed review.')
+                    saved = case.read_checkpoint()
+                    receipt = case.read_receipt()
+                    self.assertNotEqual(receipt['turnId'], receipt['nativeInputBasis']['source']['turnId'])
+                    rebound = case.manage(action='bind', epoch=receipt['epoch'],
+                        expectedRevision=saved['revision'], result=saved['result'],
+                        inputs=[row['path'] for row in saved['inputs']], outputs=saved['outputs'],
+                        nextAction=saved['nextAction'], canContinue=True)
+                    self.assertFalse(rebound['isError'], rebound)
+                    append_assistant_padding(transcript, 5, 512 * 1024)
+                else:
+                    append_assistant_padding(transcript, 67, 512 * 1024)
+                saved = case.read_checkpoint()
+                self.assertGreater(transcript.stat().st_size -
+                    saved['nativeInputOriginProof']['cursor']['anchorOffset'], 32 * 1024 * 1024)
+                original = case.state_snapshot()
+                plan.update(epoch=saved['epoch'], expectedRevision=saved['revision'],
+                            deadlineMs=int(time.time()*1000)+45000)
+                _, responses, send, call = case.start_execution_wire()
+                operation_id = case.execution_intake(call, plan)
+                self.assertFalse(call('commit', operationId=operation_id)['isError'])
+                waiting = case.wait_for_execution_review(call, operation_id, stage='commit')
+                review = waiting['reviewRequest']
+                params = {**case.params, 'name': 'coordinate_task_execution', 'arguments': {
+                    'action': 'review', 'cwd': str(case.work), 'operationId': operation_id,
+                    'reviewId': review['reviewId'], 'observationSha256': review['observationSha256'],
+                    'decision': 'allow', 'sourceRef': 'fixed-independent-review'}}
+                ids = {send('tools/call', params), send('tools/call', params)}
+                replies = [responses.get(timeout=8) for _ in ids]
+                self.assertEqual({reply['id'] for reply in replies}, ids)
+                failures = [reply['result']['structuredContent']['reason'] for reply in replies
+                            if reply['result']['isError']]
+                self.assertEqual(failures, ['operation-busy'])
+                case.execution_at_phase(call, operation_id, 'awaiting-release-review')
+                self.assertFalse(call('release', operationId=operation_id)['isError'])
+                for stage in ('release', 'result', 'closed'):
+                    case.execution_accept(call, operation_id, stage)
+                final = case.execution_at_phase(call, operation_id, 'completed')
+                self.assertEqual(final['writer'], 'target')
+                self.assertTrue(final['nativeClosed']['closed'])
+                self.assertEqual(sum(row['method']=='turn/start' for row in case.execution_wire()), 3)
+                for name, raw in original.items():
+                    self.assertEqual((case.state/name).read_bytes(), raw)
+
+    def test_execution_cancels_long_prepare_before_scope_publication(self):
+        plan = self.execution_contract()
+        append_assistant_padding(self.rollout_path(), 67, 512 * 1024)
+        original = self.state_snapshot()
+        _, responses, send, _ = self.start_execution_wire()
+        request_id = send('tools/call', {**self.params, 'name': 'coordinate_task_execution',
+            'arguments': {'cwd': str(self.work), 'action': 'prepare', **plan}})
+        send('notifications/cancelled', {'requestId': request_id}, notification=True)
+        response = responses.get(timeout=8)
+        self.assertEqual(response['id'], request_id)
+        result = response['result']
+        self.assertTrue(result['isError'], result)
+        self.assertEqual(result['structuredContent']['reason'], 'native-input-recovery-cancelled')
+        self.assertEqual(self.state_snapshot(), original)
+        self.assertFalse((self.state/'native-executions').exists())
+        self.assertFalse((self.root/'native-wire.jsonl').exists())
+
+    def test_execution_expires_long_prepare_without_scope_publication(self):
+        plan = self.execution_contract()
+        append_assistant_padding(self.rollout_path(), 67, 512 * 1024)
+        original = self.state_snapshot()
+        _, _, _, call = self.start_execution_wire(state_delay_ms=1000)
+        plan['deadlineMs'] = int(time.time()*1000)+500
+        result = call('prepare', **plan)
+        self.assertTrue(result['isError'], result)
+        self.assertEqual(result['structuredContent']['reason'], 'native-input-recovery-expired')
+        self.assertEqual(self.state_snapshot(), original)
+        self.assertFalse((self.state/'native-executions').exists())
+
+    def test_execution_long_source_observation_holds_new_native_input(self):
+        plan = self.execution_contract()
+        append_assistant_padding(self.rollout_path(), 67, 512 * 1024)
+        original = self.state_snapshot()
+        _, _, _, call = self.start_execution_wire()
+        operation_id = self.execution_prepare(call, **plan)
+        waiting = self.wait_for_execution_review(call, operation_id, stage='prepare')
+        self.assertEqual(waiting['writer'], 'source')
+        self.append_native_message(text='A new input that is not in the saved receipt.', id='long-source-new-input')
+        held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
+        self.assertEqual(held['writer'], 'source')
+        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        for name, raw in original.items():
+            self.assertEqual((self.state/name).read_bytes(), raw)
 
 
 # These two cases specifically inspect Windows process handles/tree termination.

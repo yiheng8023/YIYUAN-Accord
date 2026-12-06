@@ -26,6 +26,19 @@ This module performs the bounded transfer after those conditions are established
 
 ## App task input compatibility
 
+For an authorized Desktop chat transfer, preserve the source record and stop its
+transferred writes. Give the receiver the bound checkout, original evidence and
+every pause, pending effect and unfinished duty. Reuse the actual user's grant
+for the operations it covers. Each app tool still controls its own scope.
+
+At the source, use the app's activity query to follow the target, then inspect
+its first useful tool result or verified hold against the original records.
+A receiver can repeat the goal and commit while losing a release pause or
+treating an unacknowledged write as safe to repeat. Either discrepancy keeps
+source recovery open and blocks only the affected work. Reconcile the missing
+fact and writer before reporting takeover. A safe read can prove continuation
+without granting a second writer. Verify the single writer separately.
+
 Before choosing app `create_thread` or `send_message_to_thread` for a transfer,
 check the selected route's input support. The native task-state reader recognizes
 an observed app-tool successor using an existing trusted native input basis.
@@ -56,6 +69,10 @@ and respecting one writer per scope. Independent source work may continue.
    must be active, current and executable, with stable protected inputs. Inspect
    the transferred scope's actual writers and effects; bind a protected source
    containing the quiescence evidence. A file saying `true` is insufficient.
+   If the only missing observation is `native-input-recovery-range-exceeded`
+   and the current checkpoint and authority are established, use its current
+   epoch and revision for `prepare`. The execution entry verifies the retained
+   source and protected files before it records a scope or starts a target.
 2. Call `prepare` with the inspected `epoch`/`expectedRevision`, bounded `scopeRef`,
    actual `authoritySourceRef` and protected `quiescenceSourceRef`, selected supported
    `model`/optional `effort`, absolute UTC-millisecond `deadlineMs`, and three inputs:
@@ -67,38 +84,86 @@ and respecting one writer per scope. Independent source work may continue.
    with no automatic permission escalation or credential copying. Transfer also requires
    the runtime's available built-in `node:sqlite` recorder; its absence holds that
    route while sufficient native continuation or other permitted work can proceed.
-3. Retain `operationId`. `prepare`, `commit` and `release` proceed asynchronously;
+3. Retain `operationId`. `prepare`, `supplement-intake`, `commit` and `release` proceed asynchronously;
    use `inspect` for a changed phase or `read-evidence` for the exact hash-bound
    observation and its pagination. For each `reviewRequest`, independently inspect
    original sources and native effects, then call `review` with that `reviewId`,
    `observationSha256`, `decision` and the actual review `sourceRef`. These are the
    coordinator's judgments, not additional user approvals or target self-approval.
+   After a denial, `inspect` retains `lastDeniedReview` across MCP restarts. Read
+   that evidence to recover the reviewer's `sourceRef` and `observationSha256`.
+   A later denial links the earlier one through `previousDenialSha256`. Use the
+   original evidence and current authority to resolve the gap, preserving pauses
+   and checking outstanding effects before any further business write. For older
+   records without this locator, consult the original source review.
+   If the receiver identifies a specific missing source or effect while
+   awaiting intake review, use `supplement-intake` with the same `operationId`,
+   the needed context in `intake` and the gap's actual `sourceRef`. The same
+   receiver reads it under the original authorization. The source keeps the
+   writer. Check the new `intakeSupplementCount` and read the exact updated
+   evidence before allowing commit. A supplemental request can be at most
+   32,768 characters. Up to four verified rounds fit one operation. The same
+   text and source reference are accepted once. When a round's effect is
+   uncertain, preserve it and use the stopped-operation checks.
+   Use `inspect` with `applicationGraph: true` and the same `operationId` to
+   trace the recorded scope writer, cold receiver, verified supplemental
+   input and first continuation.
+   Read the associated evidence for independent judgment.
 4. The optional `sandbox: "workspace-write"` branch requires `writeScope` with a
    protected `authoritySourceRef` and 1–64 `outputs`. Each output names an existing
    checkpoint output `path`, its exact `expectedSha256` (or `null` for absent), and
    `expectedEffect`. Read the authority and original files; reference strings and
    hashes do not establish permission. Paths cannot escape the workspace, follow
-   symlinks or overlap protected inputs. Selected original/result bytes total at
-   most 1 MiB. These snapshots are not an OS file allowlist or proof that effects
-   outside the selected files are absent; independent review covers the actual scope.
+   symlinks or overlap protected inputs. Each snapshot may contain up to 1 MiB of
+   selected file bytes. Local evidence can retain original, result and recovery
+   bytes encoded as Base64. Its limits are 4 MiB per record and 16 MiB per
+   operation slot. Keep these records private and share only reviewed findings.
+   Verify the applicable native write restrictions and material effects outside
+   the selected files independently.
+   Review `intake.coldBinding` before authorizing commit or a write-policy
+   transition. Match the target thread, native input item and digest, source
+   checkpoint, scope and original authorization. The input origin is
+   `controller-delegated`. The first continuation refers to the same cold
+   binding and has its own native input receipt.
+   For a writable task, that input also carries the recorder's approved
+   `writerAssignment`. It identifies the current operation, scope, target writer,
+   commit revision, and approval references for the native write policy and
+   commit. Check it alongside the bound output paths and the original cold
+   receipt. Accord checks the current recorder lease before dispatch and
+   verifies the actual native input digest afterward.
+   During a target write turn, including its native start acknowledgment, a
+   Windows sharing violation on an authorized output leaves that output
+   unverified. Accord still checks protected inputs for changes. The terminal
+   turn, output reviews and settlement require strict reads of the actual files.
    All targets start with read-only intake. After the `write-prepare` review, the
    owned read-only peer must naturally exit and close. A new owned peer cold-resumes
    the same target; reported cwd, model, approval and effective workspace policy
    must match the restricted plan before commit review or business writes. Network,
-   extra writable roots and temporary-directory access remain disabled. An unsupported
-   policy holds the attempt; this route does not set up a sandbox, expand trust or
-   fall back to full access.
+   extra writable roots and temporary-directory access remain disabled. The peer
+   loads the host sandbox settings for its own startup. On Windows, verify the
+   effective sandbox and that scoped commands can run in the peer's actual
+   configuration. A reported downgrade
+   to read-only holds the attempt and retains the source writer. Check the host's
+   sandbox state before preparing another scoped write attempt.
 5. An optional `skillRequest` uses the same exact source, enabled native selection
    and delegation contract as [prepare-skill](../../coordinate-capabilities/references/native-capabilities.md).
-   Read the selected body and restrictions first. The runtime re-queries native
-   inventory and binds the prepared typed Skill input into the first continuation;
-   changed source, policy or enabled state holds dependent work. Prepared input
-   does not prove the target read or applied the Skill.
+   When the work needs a main Skill and companion Skills, supply `skillRequests`
+   instead. List up to eight distinct Skills in dispatch order. Review every
+   selected body and its restrictions, and bind both hashes for each request.
+   A companion named in the main Skill still needs its own review. Use `null`
+   for a policy hash only after checking the policy file is absent. The runtime
+   prepares the group from one native catalog observation at each verification
+   stage and sends the typed inputs together in the first continuation. A changed
+   source, policy or enabled state holds dependent work. Verify the target's actual
+   loading and use separately from preparation.
 6. After verified target intake and any write preparation, `commit` conditionally transfers the durable
    writer lease and requests first useful continuation. Only after that work is
    verified, `release` records the source duty release and starts the specified
    post-release work. Inspect and review the actual result and process closure
-   before settlement. Queued requests, intake acknowledgments and source release
+   before settlement. Completion requires the recorder to return the same
+   completed transfer and the final scope writer. If settlement might have
+   applied before the response was lost, reread the recorder and actual effects
+   before any recovery. Queued requests, intake acknowledgments and source release
    alone are insufficient takeover evidence. Normal independent review stages are
    `prepare`, `target-created`, optional `write-prepare`, `commit`, `release`,
    `result` and `closed`; use each actual request rather than inventing a receipt.
@@ -112,6 +177,14 @@ retains only bounded gate diagnostics. Use `sourceFailureEvidence` with
 `read-evidence`; `sourceFailureDiagnosticError` reports a failed diagnostic write
 without replacing the original failure. These observations do not establish a
 historical incident's cause or prove arbitrary host recovery.
+
+For a larger retained source, the execution guard can verify an eligible
+same-turn or cross-turn record asynchronously. It checks the same input receipt,
+checkpoint, current host identity and protected files again before using the
+proof. During a target wait it may reuse an unchanged observation. The native
+dispatch and ownership checkpoints get a fresh proof. Cancellation and deadlines
+apply to pending reads. Incomplete input, an observed pause or changed scope
+holds dependent effects.
 
 Current input/control changes stop dependent dispatch. Read retained evidence and
 actual effects before recovery; `cancel` preserves responsibility and requests
@@ -150,12 +223,12 @@ and no active transfer, a newly justified `prepare` can use the same scope and
 current basis. Transferred writers, unknown turn dispatch, forced/unverified closure
 and stale review or lease remain held; no prior request is replayed.
 
-After a target turn, use the separate `reconcile-target` effect-review branch,
-not the zero-turn API. This also covers exactly one completed read-only intake
-with the source writer still retained: the original intake request, target,
-turn, connection and natural closure must match, with no pending effect or
-business continuation. That branch permits only `source-current`; reconciliation
-cannot grant a target writer that was never transferred.
+After target input, use the separate `reconcile-target` effect-review branch.
+With the source writer retained, every completed read-only intake turn and
+supplement must match the recorded target and connection, and the peer must
+have closed naturally. This source-retained branch requires a verified effect
+inventory, with no pending request or business continuation. Settle to
+`source-current` after verifying those facts.
 After a stopped workspace-write policy transition, retain the original intake
 receipt on its old connection and verify both peers' natural closure. A known
 resume receipt must bind the replacement connection and original persistent target;
@@ -174,7 +247,10 @@ operation and `recordSha256`, and contain `actorSourceRef`, `authoritySourceRef`
 "partial-effects-reviewed", sourceRef}]` and `unresolved: []`. These are review
 inputs, not proof that effects or other actors are absent.
 
-The current source must be active with complete input. Independently review the
+Both recovery routes require an active source with complete input. They can
+verify the retained source beyond the ordinary read window when the current
+checkpoint basis is established. Reopen the stopped operation by its recorded
+basis in the same controller or after reconnect. Independently review the
 `external-known-stopped-target` request: actual target facts, old actor quiescence,
 original protected inputs, declared outputs, current authority and all consequential
 local or external effects. The owned reader only reads persistent target facts;
@@ -284,6 +360,28 @@ also report `ephemeral: false` before its writer scope is bound or work is sent.
 Missing or contrary persistence metadata raises `SOURCE_PERSISTENCE_UNVERIFIED`,
 retaining the created thread ID and receipt for owner reconciliation without
 retrying creation. This confirms the host's declared mode, not crash durability.
+
+Optionally supply `afterSourceTurn(context)` when the connection owner can
+verify the business result independently. The context includes the completed
+native terminal, source thread and turn, scope receipt, deadline and abort
+signal. Return `{decision: 'continue-source', reason, sourceRef}` for an ordinary
+completed turn, or `{decision: 'hold-source', reason, sourceRef}` for a pause,
+scope-wide denial or unsettled effect. A held session rejects further runs.
+Return `{decision: 'handoff', sourceRef, plan}` only with a verified unmet duty,
+current permission to transfer that duty, an eligible receiver and available
+budget. Bind `sourceRef` to the actual decision evidence. Provide the idle
+source thread ID in the plan and omit its completed turn ID. The adapter checks
+the native terminal and writer receipt again and uses the same transfer and
+target adoption paths. Read `record.state.ownerDecision` in the reopened transfer
+record for the initiating owner, source turn and decision evidence reference.
+The connection also checks source activity through the release acknowledgement
+and the final ledger read. A confirmed unsubscribe is recorded even when a new
+source turn prevents acceptance. Use the same session's `adoptTarget()` for an
+owner-initiated transfer. It checks fresh authority and effects, then guards
+settlement against source changes. Reading the active lease alone grants no
+right to settle it. Preserve the active target and receipts when the original
+connection is lost before settlement.
+Without the callback a completed ordinary turn returns to its source as before.
 
 Call `session.run({input, deadlineMs, turn?})` with a nonempty text/native input and
 an absolute Unix millisecond deadline. `turn` carries the owner's explicit native

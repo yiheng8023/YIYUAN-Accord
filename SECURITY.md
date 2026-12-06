@@ -4,7 +4,7 @@ YIYUAN Accord is a vendor-neutral human-Agent collaboration system. The current
 3.3 adaptation supplies one coordination Skill, four specialist Skills, native
 Hooks and a host-managed local state MCP process. Its enabled input Hook can
 retain native input and task-recovery state locally; that material may contain
-sensitive text. See the [current architecture](docs/architecture.md#current-candidate-and-scoped-connections)
+sensitive text. See the [current architecture](docs/architecture.md#current-release-and-scoped-connections)
 for storage, retention, identity and failure boundaries. Actual loading and
 behavior need their own evidence. Accord is not a sandbox, identity or
 authorization system, secret store, dependency scanner or production runtime.
@@ -42,7 +42,7 @@ A green verifier proves the current repository contract only. Static
 host-admission does not prove model behavior. Controlled Golden Tasks do not
 prove broad field effectiveness, all-host equivalence, professional domain
 correctness or production deployment safety. Current release work follows the
-[consensus plan](docs/operations/PLAN-v3.3.md#本版有限收官清单), its linked
+[consensus plan](docs/operations/PLAN-v3.3.md#current-work), its linked
 acceptance requirements and the applicable bound human authorization. Complete
 necessary security/privacy, exact-candidate, independent and hosted checks;
 existing conditional authorization does not establish readiness or need to be

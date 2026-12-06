@@ -6702,6 +6702,8 @@ def _verify_development_product(root, evidence=None, review_bundle=None):
                     meta_guidance=projection.get("metaGuidance") is True,
                     input_state_notice=projection.get("inputStateNotice") is True,
                     native_onboarding=projection.get("nativeOnboarding") is True,
+                    tool_failure_feedback=projection.get("toolFailureFeedback") is True,
+                    desktop_runtime_launcher=projection.get("desktopRuntimeLauncher") is True,
                     package_version=projection.get("packageVersion")),
                 unified_name=contract.get("schema") == "yiyuan-accord-development/v5",
                 retained_checkpoint_revision=(contract["previousDevelopmentSnapshot"].split(":", 1)[0]

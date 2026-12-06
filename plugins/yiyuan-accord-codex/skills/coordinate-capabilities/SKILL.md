@@ -1,6 +1,6 @@
 ---
 name: coordinate-capabilities
-description: Choose and coordinate capabilities for the task. Use for native subagent delegation and its model, effort and context choices, or a material gap, domain uncertainty or plausible benefit from host or external capabilities. Adequate simple work stays local.
+description: Choose and coordinate capabilities for the task. Use for native subagent delegation and its model, effort and context choices, or a material gap, domain uncertainty or plausible benefit from host or external capabilities. Adequate simple work stays local. 按任务做能力发现，选择技能、子代理与模型，必要时查宿主市场或联网比较。
 ---
 
 # Select and coordinate capabilities
@@ -10,20 +10,19 @@ already available, first read the [brief entry](../deliver-demand-driven-outcome
 Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
-Start with suitable native and already available capabilities. Use the host's
-inventory and relevant live checks before proposing setup: distinguish reuse,
-enablement, reconnection, update, repair and a new installation. An existing usable
-match needs no installation; unknown inventory is not evidence of absence. Refresh
-affected facts when the host, user or another component changes them, rather than
-rescanning the whole system for every request.
+Use the host to interpret the user's language and choose a workflow for the
+engineering stage. Query enabled metadata by task meaning and the author's
+vocabulary. Review descriptions when literal results are insufficient. Use
+visible enabled options if lookup is unavailable. Recheck source, enablement
+and effects when they change.
 
 Own Skill selection within the user's delegation; users need not name Skills or
 time invocation. Reuse the manager and host inventory; distinguish installed,
 enabled, discovered, implicitly matched, selected and executed states. An explicit-only
 default limits implicit matching; it alone does not forbid authorized coordination.
-Select an enabled installed Skill through a supported explicit path without source
-changes. Retain the original request, delegation and coordinator provenance; do not
-claim manual user selection or infer authority or target control from formatted input.
+Apply an enabled Skill within the current delegation. Load a reviewed original
+in this task or attach native Skill input when dispatching. Retain the original
+request, delegation and observed selection. Verify control of the recipient.
 Respect source policy, management ownership, disabled components and user restrictions.
 Existing scoped delegation needs no repeated approval. Read or wrap content only
 through an authorized route. If unavailable, choose a suitable permitted alternative
@@ -81,6 +80,10 @@ unfinished work and continue independent safe actions while waiting.
 Verify actual execution and substitutions. Recheck after
 material changes or errors; names, versions and listings prove neither fitness
 nor execution. Do not fix a model ladder or infer missing access/cache/cost facts.
+
+For a hard token or spending ceiling, verify a host limit or a conservative
+upper bound for in-flight work and each new request. Include the stated usage
+categories. Receipts measure prior use. Choose a route that can honor the limit.
 
 Before creating a native subagent, choose its model and reasoning effort for
 that bound subtask, then supply the selected values through the actual dispatch

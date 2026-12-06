@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from functools import partial
 import hashlib
 import sys
 import json
@@ -13,6 +14,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / 'plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs'
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tests.product.test_native_state_mcp import NativeStateMcpFixture
 
 
 @contextmanager
@@ -103,49 +108,76 @@ class CodexCapabilitiesTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.skill = self.root / 'managed' / 'sample' / 'SKILL.md'
         self.skill.parent.mkdir(parents=True)
-        self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview current work.\n', encoding='utf-8')
+        self.skill.write_text('---\nname: sample\n---\nReview current work.\n', encoding='utf-8')
         self.policy = self.skill.parent / 'agents' / 'openai.yaml'
         self.policy.parent.mkdir()
-        self.policy.write_text('policy:\n  allow_implicit_invocation: false\n', encoding='utf-8')
+        self.policy.write_text('interface:\n  display_name: "Review"\n', encoding='utf-8')
         self.log = self.root / 'methods.jsonl'
 
-    def fixture(self, *, enabled=True, duplicate=False, mode='normal'):
+    def fixture(self, *, enabled=True, duplicate=False, mode='normal', extra_skills=(), load_error=True, late_skills=(), late_ms=0):
         rows = [{'name': 'sample', 'path': str(self.skill), 'enabled': enabled, 'scope': 'user',
                  'description': 'sensitive-unused-description'}]
         if duplicate:
             rows.append({**rows[0], 'path': str(self.root / 'other' / 'SKILL.md')})
+        rows.extend(extra_skills)
         result = {'data': [{'cwd': str(self.root), 'skills': rows,
                            'errors': [{'path': str(self.root / 'broken' / 'SKILL.md'),
-                                       'message': 'secret-native-error-must-not-escape'}]}]}
+                                       'message': 'secret-native-error-must-not-escape'}] if load_error else []}]}
         fixture = self.root / 'native.cjs'
         fixture.write_text('''
 const fs=require('node:fs');
 const rl=require('node:readline').createInterface({input:process.stdin});
 const rows=RESULT; const mode=MODE; const log=LOG;
+const lateSkills=LATE; let reads=0, added=false;
+const began=performance.now();
+const coldPeer = mode==='cold-peer' && fs.existsSync(log);
 if(mode==='hang'||mode==='tree'||mode==='quiet-hang')setInterval(()=>{},1000);
+if(mode==='group-exit-on-signal'){
+ setInterval(()=>{},1000);
+ process.on('SIGTERM',()=>process.exit(0));
+}
 if(mode==='tree'||mode==='owner-exited'){
  const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{
   stdio:mode==='owner-exited'?['ignore',process.stdout,process.stderr]:'ignore',windowsHide:true,detached:mode==='owner-exited'});
  fs.writeFileSync(log+'.child',String(child.pid));
+}
+if(mode.startsWith('group-tail-')){
+ const lifetime=mode==='group-tail-natural'?250:15000;
+ const worker="setTimeout(()=>{},"+lifetime+")";
+ const nest="const fs=require('node:fs');const {spawn}=require('node:child_process');"+
+   "const worker=spawn(process.execPath,['-e',"+JSON.stringify(worker)+"],{stdio:'ignore'});"+
+   "fs.writeFileSync("+JSON.stringify(log+'.grandchild')+",String(worker.pid));worker.unref();";
+ require('node:child_process').spawn(process.execPath,['-e',nest],{stdio:'ignore'});
 }
 rl.on('close',()=>{if(mode==='owner-exited')process.exit(0);});
 rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringify(m.method)+'\\n');
  if(mode==='quiet-hang')return; // Resident cleanup-negative peer, never writes a response.
  if(m.method==='initialize')process.stdout.write(JSON.stringify({id:m.id,result:{userAgent:'fixture'}})+'\\n');
  if(m.method==='skills/list'){
+  reads++;
+  if(mode==='recheck-timeout'&& reads>1)return;
+  const ready = mode==='timed-late' ? performance.now()-began >= LATE_MS : reads === (mode==='cold-list' || coldPeer ? 2 : 1);
+  if (!added && ready) { rows.data[0].skills.push(...lateSkills); added=true; }
   if(mode==='hang'||mode==='tree')return;
   if(mode==='rpc-error'){process.stdout.write(JSON.stringify({id:m.id,error:{code:-32001,message:'secret-rpc-error'}})+'\\n');return;}
   if(mode==='invalid'){process.stdout.write('{invalid}\\n');return;}
-  rows.data[0].cwd=m.params.cwds[0];
+  rows.data[0].cwd=mode==='foreign-cwd'?require('node:path').join(m.params.cwds[0],'foreign'):m.params.cwds[0];
+  if(mode==='missing-skills')delete rows.data[0].skills;
   process.stdout.write(JSON.stringify({id:m.id,result:rows})+'\\n');
  }
 });
-'''.replace('RESULT', json.dumps(result)).replace('MODE', json.dumps(mode)).replace('LOG', json.dumps(str(self.log))), encoding='utf-8')
+'''.replace('RESULT', json.dumps(result)).replace('MODE', json.dumps(mode)).replace('LOG', json.dumps(str(self.log)))
+            .replace('LATE_MS', str(late_ms)).replace('LATE', json.dumps(late_skills)), encoding='utf-8')
         return fixture
 
-    def call(self, op, request=None, *, fixture=None, timeout_ms=1800):
+    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, cleanup_ms=5000, query=None, semantic_offset=None):
         command = [shutil.which('node'), str(MODULE), op, '--cwd', str(self.root),
-                   '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', '5000']
+                   '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', str(cleanup_ms)]
+        if query is not None:
+            for phrase in query if isinstance(query, list) else [query]:
+                command.extend(['--skill-query', phrase])
+        if semantic_offset is not None:
+            command.extend(['--semantic-offset', str(semantic_offset)])
         result = owned_run(command, input='' if request is None else json.dumps(request),
                                 text=True, encoding='utf-8', timeout=25)
         self.assertNotIn('secret-', result.stdout)
@@ -158,6 +190,42 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
                 'delegation': {'sourceRef': 'current-user-input:3', 'scope': 'Read-only review of the current candidate.'},
                 'selection': {'name': 'sample', 'path': str(self.skill)}}
 
+    def test_desktop_runtime_is_an_absolute_native_fallback(self):
+        filename = 'codex.exe' if os.name == 'nt' else 'codex'
+        bundled = self.root / filename
+        bundled.touch()
+        bundled.chmod(0o755)
+        other = self.root / 'cli' / filename
+        other.parent.mkdir()
+        other.touch()
+        other.chmod(0o755)
+        script = self.root / 'codex.cmd'
+        script.touch()
+        probe = """const {launcher} = require(process.argv[1]);
+try { console.log(launcher(process.argv[2]).executable); }
+catch (error) { console.log(error.code); }"""
+        missing = 'LAUNCHER_UNAVAILABLE'
+        cases = [
+            (bundled, '', [], bundled), (filename, '', [], missing),
+            (self.root / 'missing' / filename, '', [], missing), (script, '', [], missing),
+            (bundled, str(other.parent), [], other), (bundled, '', [str(other)], other),
+            (bundled, '', [str(self.root / 'missing')], missing),
+        ]
+        if os.name == 'nt':
+            rooted = str(bundled)[len(bundled.drive):]
+            cases.extend(((rooted, '', [], missing), (bundled, '', [rooted], missing)))
+        else:
+            skipped = self.root / 'no-execute' / filename
+            skipped.parent.mkdir()
+            skipped.touch(mode=0o600)
+            cases.extend(((skipped, '', [], missing), (bundled, str(skipped.parent), [], bundled)))
+        for pointer, search, explicit, expected in cases:
+            with self.subTest(pointer=pointer, search=search, explicit=explicit):
+                result = owned_run([shutil.which('node'), '-e', probe, str(MODULE), *explicit],
+                    cwd=self.root, env={**os.environ, 'PATH': search, 'CODEX_APP_RUNTIME_CLI_PATH': str(pointer)},
+                    text=True, encoding='utf-8')
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, str(expected)), result.stderr)
+
     def test_inventory_is_native_cwd_scoped_projected_and_closed(self):
         code, result = self.call('inventory')
         self.assertEqual(code, 0)
@@ -165,12 +233,371 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(result['skills'], [{'name': 'sample', 'path': str(self.skill), 'enabled': True, 'scope': 'user'}])
         self.assertEqual(result['errors'][0]['path'], str(self.root / 'broken' / 'SKILL.md'))
         self.assertNotIn('sensitive-unused-description', json.dumps(result))
-        self.assertEqual([json.loads(x) for x in self.log.read_text().splitlines()],
+        self.assertEqual(self.native_methods(),
                          ['initialize', 'initialized', 'skills/list'])
         self.assertTrue(result['process']['stdinClosed'])
         self.assertTrue(result['process']['exitObserved'])
         self.assertFalse(result['process']['forced'])
         self.assertEqual(result['process']['exitCode'], 0)
+        if sys.platform == 'linux':
+            self.assertEqual(result['process']['processGroupState'], 'absent')
+            self.assertEqual(result['process']['groupSample'], {'live': 0, 'zombies': 0})
+            self.assertNotEqual(result['process']['processGroupId'], result['process']['pid'])
+
+    def test_task_words_recover_a_matching_native_description_without_loading_a_skill(self):
+        description = 'Write documents for agents. Use when editing a Skill or AGENTS.md.'
+        fixture = self.fixture(extra_skills=[{'name': 'opaque', 'description': description, 'enabled': True,
+                                              'interface': {'displayName': '交付核验'},
+                                              'path': str(self.root / 'missing' / 'SKILL.md'), 'scope': 'user'}])
+        code, result = self.call('inventory', fixture=fixture, query='  EDITING   agents ')
+        self.assertEqual(code, 0, result)
+        self.assertEqual([(row['name'], row['description']) for row in result['skills']], [('opaque', description)])
+        for condition in ('remaining gap', 'host marketplace search', 'public terms only', 'installation or trust'):
+            self.assertIn(condition, result.get('nextStep', ''), 'One matching description cannot establish task fit.')
+        self.assertEqual(result['totalMatches'], 1)
+        self.assertNotIn('sensitive-unused-description', json.dumps(result))
+        self.assertTrue(result['process']['exitObserved'])
+        code, localized = self.call('inventory', fixture=fixture, query='交付核验')
+        self.assertEqual((code, localized['skills']), (0, result['skills']))
+
+    def test_broad_query_reports_omitted_matches_and_prefers_an_exact_name(self):
+        rows = [{'name': f'other-{index}', 'scope': 'user', 'enabled': True, 'description': 'review files',
+                 'path': str(self.root / str(index) / 'SKILL.md')} for index in range(9)]
+        rows.append({**rows[0], 'name': 'review', 'description': 'Check a change'})
+        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows), query='review')
+        self.assertEqual(code, 0, result)
+        self.assertEqual((result['skills'][0]['name'], len(result['skills']), result['totalMatches']),
+                         ('review', 8, 10))
+
+    def test_alternate_task_phrases_use_one_native_inventory(self):
+        row = {'name': 'continuity', 'enabled': True, 'scope': 'user',
+               'description': 'Preserve work for interruption, recovery and handoff.',
+               'path': str(self.skill)}
+        fixture = self.fixture(extra_skills=[row, {**row, 'name': 'disabled', 'enabled': False}])
+        code, result = self.call('inventory', fixture=fixture, query=['接续', 'handoff', 'preserve work'])
+        self.assertEqual(code, 0, result)
+        self.assertEqual((result['totalMatches'], [skill['name'] for skill in result['skills']]), (1, ['continuity']))
+        for query in [['one', 'two', 'three', 'four'], ['valid', 'x' * 161]]:
+            code, result = self.call('inventory', query=query)
+            self.assertEqual((code, result['error']['code']), (1, 'INVALID_INPUT'))
+        self.assertEqual(self.native_methods().count('skills/list'), 1)
+
+    def test_broad_matches_leave_room_for_specific_task_vocabulary(self):
+        rows = [{'name': f'generic-{index}', 'scope': 'user', 'enabled': True,
+                 'description': 'Review current work.', 'path': str(self.root / str(index) / 'SKILL.md')}
+                for index in range(12)]
+        rows.append({**rows[0], 'name': 'opaque', 'description': 'Review invoice reconciliation.',
+                     'path': str(self.root / 'unread' / 'SKILL.md')})
+        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows),
+                                 query=['review', 'invoice reconciliation'])
+        self.assertEqual((code, result['totalMatches'], len(result['skills'])), (0, 13, 8))
+        self.assertIn('opaque', [entry['name'] for entry in result['skills']])
+        self.assertEqual(self.native_methods().count('skills/list'), 1)
+
+    def test_zero_match_distinguishes_enabled_inventory_and_load_errors(self):
+        for enabled, load_error, advice in [(True, False, 'one lookup'), (False, False, 'host tools'),
+                                            (False, True, 'incomplete'), (True, True, 'incomplete')]:
+            with self.subTest(enabled=enabled, load_error=load_error):
+                code, result = self.call('inventory', query='接续' if enabled else 'sample',
+                                         fixture=self.fixture(enabled=enabled, load_error=load_error))
+                self.assertEqual((code, result['skills'], result['totalMatches']), (0, [], 0))
+                self.assertEqual((result['enabledSkillCount'], result['loadErrorCount']),
+                                 (int(enabled), int(load_error)))
+                self.assertIn(advice, result['nextStep'])
+
+    def test_semantic_candidates_expose_enabled_descriptions_on_cross_language_miss(self):
+        description = 'Ask which skill or flow fits your situation. A router over the skills in this repo.'
+        candidate = {'name': 'ask-matt', 'scope': 'user', 'enabled': True,
+                     'path': str(self.root / 'ask-matt' / 'SKILL.md'), 'description': description}
+        fixture = self.fixture(extra_skills=[candidate, {**candidate, 'name': 'disabled', 'enabled': False}])
+        code, value = self.call('inventory', fixture=fixture, query='任务该用哪种工作流')
+        self.assertEqual((code, value['skills'], value['totalMatches']), (0, [], 0))
+        items = value['semanticCandidates']['items']
+        self.assertEqual(next(row['description'] for row in items if row['name'] == 'ask-matt'), description)
+        self.assertNotIn('disabled', [row['name'] for row in items])
+        self.assertIsNone(value['semanticCandidates']['nextOffset'])
+        code, exact = self.call('inventory', fixture=fixture, query='ask-matt')
+        self.assertEqual((code, exact['totalMatches'], exact['skills'][0]['name']), (0, 1, 'ask-matt'))
+        self.assertNotIn('semanticCandidates', exact)
+        code, browse = self.call('inventory', fixture=fixture, query='sample', semantic_offset=0)
+        self.assertEqual((code, [row['name'] for row in browse['skills']]), (0, ['sample']))
+        self.assertIn('ask-matt', [row['name'] for row in browse['semanticCandidates']['items']])
+
+    def test_semantic_page_continues_through_large_catalog_and_bounds_descriptions(self):
+        rows = [{'name': f'catalog:workflow-{index:02}', 'scope': 'user', 'enabled': True,
+                 'path': str(self.root / f'workflow-{index}' / 'SKILL.md'), 'description': 'x' * 500}
+                for index in reversed(range(30))]
+        rows.append({'name': 'base-workflow', 'scope': 'system', 'enabled': True,
+                     'path': str(self.root / 'base-workflow' / 'SKILL.md'), 'description': 'Base workflow'})
+        fixture = self.fixture(extra_skills=rows, load_error=False)
+        code, first = self.call('inventory', fixture=fixture, query='任务拆分')
+        self.assertEqual(code, 0, first)
+        page = first['semanticCandidates']
+        self.assertEqual((len(page['items']), page['totalCandidates'], page['nextOffset']), (24, 32, 24))
+        self.assertEqual(page['items'][0]['name'], 'sample')
+        code, last = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=page['nextOffset'])
+        self.assertEqual(code, 0, last)
+        rest = last['semanticCandidates']
+        self.assertIsNone(rest['nextOffset'])
+        items = page['items'] + rest['items']
+        self.assertEqual(len({row['name'] for row in items}), 32)
+        self.assertEqual(items[-1]['name'], 'base-workflow')
+        self.assertTrue(all(len(row['description']) <= 192 for row in items))
+        code, invalid = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=-1)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(invalid['error']['code'], 'INVALID_INPUT')
+
+    def installed_skill(self):
+        return {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
+                'description': 'Review installed workflow evidence'}
+
+    def native_methods(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_exact_plugin_skill_is_rechecked_in_the_same_native_connection(self):
+        remote = self.installed_skill()
+        fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[remote])
+        code, value = self.call('inventory', fixture=fixture, query='catalog:installed')
+        self.assertEqual(code, 0, value)
+        self.assertEqual([row['name'] for row in value['skills']], ['catalog:installed'])
+        self.assertEqual(value['catalogCoverage'], {'state': 'native-snapshot', 'reads': 2,
+            'requestedExactUnconfirmed': [], 'priorNamespacesMissing': 0, 'firstGeneralLookup': False})
+        self.assertEqual(self.native_methods(),
+                         ['initialize', 'initialized', 'skills/list', 'skills/list'])
+
+    def test_broad_query_rechecks_a_plugin_family_previously_seen_in_the_same_workspace(self):
+        remote = self.installed_skill()
+        fixture = self.fixture(mode='cold-peer', load_error=False, late_skills=[remote])
+        script = """
+const {inventory}=require(process.argv[1]); const [cwd,codexPath]=process.argv.slice(2);
+const options={cwd,codexPath,skillQuery:'workflow evidence'};
+(async()=>console.log(JSON.stringify([await inventory({...options,deadlineMs:900}),await inventory(options),
+  await inventory({...options,cwd:require('node:path').dirname(cwd),skillQuery:'sample'})])))()
+  .catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result = owned_run([shutil.which('node'), '-e', script, str(MODULE), str(self.root), str(fixture)],
+                           text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second, other = json.loads(result.stdout)
+        self.assertTrue(first['catalogCoverage']['firstGeneralLookup'])
+        self.assertTrue(second['catalogCoverage']['firstGeneralLookup'])
+        self.assertGreaterEqual(second['catalogCoverage']['reads'], 2)
+        self.assertEqual(other['catalogCoverage']['reads'], 1)
+        self.assertEqual(first['skills'], second['skills'])
+        self.assertEqual([m['name'] for m in other['skills']], ['sample'])
+
+    def test_task_query_discovers_new_plugin_after_earlier_process_checked_startup(self):
+        stage = self.root / 'plugin-enabled'
+        fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[self.installed_skill()])
+        source = fixture.read_text(encoding='utf-8')
+        self.assertIn('if (!added && ready)', source)
+        fixture.write_text(source.replace('if (!added && ready)',
+            f'if (fs.existsSync({json.dumps(str(stage))}) && !added && ready)'), encoding='utf-8')
+        script = """
+const {inventory}=require(process.argv[1]);
+const [cwd,codexPath,stage,query]=process.argv.slice(2);
+const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
+(async()=>{
+  const before=await inventory(options);
+  require('node:fs').writeFileSync(stage,'enabled');
+  console.log(JSON.stringify([before,await inventory(options),await inventory(options)]));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        for query, initial in [('workflow evidence', []),
+                               (['sample', 'workflow evidence'], ['sample'])]:
+            with self.subTest(query=query):
+                stage.unlink(missing_ok=True)
+                result = owned_run([shutil.which('node'), '-e', script, str(MODULE), str(self.root),
+                                    str(fixture), str(stage), json.dumps(query)], text=True, encoding='utf-8')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                before, first, second = json.loads(result.stdout)
+                self.assertEqual([row['name'] for row in before['skills']], initial)
+                for value in (first, second):
+                    self.assertCountEqual([row['name'] for row in value['skills']],
+                                          [*initial, 'catalog:installed'])
+                    self.assertGreaterEqual(value['catalogCoverage']['reads'], 2)
+
+    def test_first_task_word_query_rechecks_empty_and_partial_cold_snapshots(self):
+        late = self.installed_skill()
+        for start in ([], [{**late, 'name': 'local-review'}]):
+            with self.subTest(initial_candidates=len(start)):
+                fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=start, late_skills=[late])
+                code, result = self.call('inventory', fixture=fixture, query='workflow evidence')
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result['totalMatches'], len(start) + 1)
+                self.assertIn('catalog:installed', [row['name'] for row in result['skills']])
+                self.assertTrue(result['catalogCoverage']['firstGeneralLookup'])
+                self.assertEqual(result['catalogCoverage']['reads'], 3)
+
+    def test_prepare_rechecks_the_exact_source_and_retains_same_name_ambiguity(self):
+        target = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill)}
+        alternate = {**target, 'path': str(self.root/'another'/'SKILL.md')}
+        request = self.request()
+        request['selection']['name'] = target['name']
+        fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=[alternate], late_skills=[target])
+        code, result = self.call('prepare', request, fixture=fixture)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': target['name'], 'path': target['path']})
+        self.assertEqual((result['cli']['available'], result['cli']['reason']), (False, 'ambiguous-enabled-name'))
+        self.assertEqual(result['catalogCoverage']['reads'], 2)
+        self.assertFalse(result['catalogCoverage']['requestedSourceUnconfirmed'])
+
+    def test_only_hash_bound_selected_sources_use_the_late_preparation_window(self):
+        selected = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill)}
+        request = self.request()
+        request['selection']['name'] = selected['name']
+        fixture = self.fixture(mode='timed-late', load_error=False, late_skills=[selected], late_ms=1400)
+        code, value = self.call('prepare', request, fixture=fixture, timeout_ms=2500)
+        self.assertEqual((code, value['error']['code']), (1, 'SKILL_CATALOG_UNCONFIRMED'), value)
+        request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
+        code, value = self.call('prepare', request, fixture=fixture, timeout_ms=2500)
+        self.assertEqual(code, 0, value)
+        self.assertEqual(value['catalogCoverage']['latePreparationReads'], 1)
+        self.assertEqual(value['nativeInput'][1]['path'], selected['path'])
+        fixture = self.fixture(load_error=False, extra_skills=[selected])
+        code, value = self.call('prepare', request, fixture=fixture)
+        self.assertEqual(code, 0, value)
+        self.assertEqual(value['catalogCoverage']['reads'], 1)
+        self.assertNotIn('latePreparationReads', value['catalogCoverage'])
+
+    def test_recheck_timeout_preserves_the_prior_valid_native_snapshot_with_a_gap(self):
+        fixture = self.fixture(mode='recheck-timeout', load_error=False)
+        code, result = self.call('inventory', fixture=fixture, query=['unused description', 'catalog:late'], timeout_ms=900)
+        self.assertEqual(code, 0, result)
+        self.assertEqual([row['name'] for row in result['skills']], ['sample'])
+        self.assertTrue(result['catalogCoverage']['recheckFailed'])
+        self.assertEqual(result['catalogCoverage']['requestedExactUnconfirmed'], ['catalog:late'])
+        self.assertEqual(result['process']['queryPhase'], 'skills-list-recheck')
+        self.assertTrue(result['process']['closeObserved'])
+
+    def test_plugin_catalog_preserves_disabled_load_error_and_unconfirmed_distinctions(self):
+        disabled = {'name': 'catalog:installed', 'scope': 'user', 'enabled': False, 'path': str(self.skill)}
+        for rows, load_error, missing in [([disabled], False, []), ([], True, ['catalog:installed']),
+                                          ([], False, ['catalog:installed'])]:
+            with self.subTest(disabled=bool(rows), load_error=load_error):
+                code, value = self.call('inventory', fixture=self.fixture(load_error=load_error, extra_skills=rows),
+                                        query='catalog:installed', timeout_ms=500)
+                self.assertEqual(code, 0, value)
+                self.assertEqual(value['totalMatches'], 0)
+                self.assertEqual(value['catalogCoverage']['requestedExactUnconfirmed'], missing)
+                self.assertEqual(value['loadErrorCount'], int(load_error))
+                if rows or load_error:
+                    self.assertEqual(value['catalogCoverage']['reads'], 1)
+                if missing:
+                    self.assertIn('incomplete', value['nextStep'])
+
+    def test_filtered_inventory_holds_an_oversize_result_after_closing_its_peer(self):
+        rows = [{'name': f'sample-{index}', 'enabled': True, 'scope': 'user',
+                 'path': str(self.root / str(index) / ('x' * 15000) / 'SKILL.md')} for index in range(8)]
+        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows), query='sample')
+        self.assertEqual((code, result['error']['code']), (1, 'bounded-capability-result-exceeded'))
+        self.assertTrue(result['process']['closeObserved'])
+
+    def test_coordinator_checks_a_deliberate_invocation_before_preparing_it(self):
+        for value in ('true', 'true # explicit entry', 'ambiguous'):
+            with self.subTest(value=value):
+                self.skill.write_text(f'---\nname: sample\ndisable-model-invocation: {value}\n---\n',
+                                      encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                expected = 'SKILL_INVOCATION_RESTRICTED' if value == 'ambiguous' else 'SKILL_INVOCATION_REVIEW_REQUIRED'
+                self.assertEqual((code, result.get('error', {}).get('code')), (1, expected))
+                self.assertNotIn('nativeInput', result)
+
+    def test_delegated_native_input_keeps_the_original_unnamed_request_and_review(self):
+        self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the current change.\n',
+                              encoding='utf-8')
+        self.policy.unlink()
+        req = self.request()
+        review = {'disposition': 'delegated-explicit', 'basis': 'Authorized read-only review.', 'sourceRef': 'fixture:source-review'}
+        req['selection'].update(expectedSha256=hashlib.sha256(self.skill.read_bytes()).hexdigest(),
+                                expectedPolicySha256=None, invocationReview=review)
+        code, result = self.call('prepare', req)
+        self.assertEqual(code, 0, result)
+        self.assertNotIn('sample', req['originalRequest'])
+        self.assertEqual(result['origin']['selection'], 'coordinator-dispatched')
+        self.assertEqual(result['origin']['originalRequest'], req['originalRequest'])
+        self.assertEqual(result['origin']['invocationReview'], review)
+        self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
+        review['disposition'] = 'personal-action-required'
+        code, result = self.call('prepare', req)
+        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_RESTRICTED'))
+
+    def test_explicit_dispatch_preserves_the_observed_first_selection(self):
+        for origin, prompt, expected in (
+                ('coordinator', 'Review the candidate.', 'coordinator'),
+                ('user-named', 'Use $sample to review the candidate.', 'user-named'),
+                ('user-reminder', 'Remember the available review methods.', 'user-reminder'),
+                ('controller-preselected', 'Review the candidate.', 'controller-preselected'),
+                ('coordinator', 'Use $sample to review the candidate.', 'unknown')):
+            with self.subTest(origin=origin, prompt=prompt):
+                req = self.request()
+                req['originalRequest'] = prompt
+                req['selection']['firstSelection'] = {'origin': origin, 'sourceRef': 'fixture:first-choice'}
+                code, result = self.call('prepare', req)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result['origin']['firstSelection'], {'origin': expected, 'sourceRef': 'fixture:first-choice'})
+                self.assertEqual(result['origin']['originalRequest'], prompt)
+                self.assertIn('skill', [part['type'] for part in result['nativeInput']])
+
+    def test_policy_reads_the_direct_native_setting_and_inline_comments(self):
+        for yaml, expected in (
+                ('policy:\n  notes:\n    allow_implicit_invocation: false\n', 'unspecified'),
+                ('policy: # native controls\n  allow_implicit_invocation: false # use the explicit path\n', False),
+                ('---\npolicy:\n  note: |\n    allow_implicit_invocation: false\n  allow_implicit_invocation: true\n...\n', True),
+                ('policy: {allow_implicit_invocation: true}\n', True),
+                ('policy: {allow_implicit_invocation: false} # explicit\n', False),
+                ('policy: {allow_implicit_invocation: False}\n', False),
+                ('policy: {allow_implicit_invocation: TRUE}\n', True),
+                ('policy:\n  allow_implicit_invocation: FALSE # explicit\n', False),
+                ('policy:\n  allow_implicit_invocation: True\n', True),
+                ('policy: {allow_implicit_invocation: FaLse}\n', 'unknown'),
+                ('policy: {allow_implicit_invocation:false}\n', 'unknown'),
+                ("policy:\n  allow_implicit_invocation: 'false'\n", 'unknown'),
+                ('policy:\n  allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', 'unknown')):
+            with self.subTest(yaml=yaml):
+                self.policy.write_text(yaml, encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                failure = {False: 'SKILL_INVOCATION_REVIEW_REQUIRED', 'unknown': 'SKILL_INVOCATION_RESTRICTED'}.get(expected)
+                if failure:
+                    self.assertEqual((code, result.get('error', {}).get('code')), (1, failure))
+                else:
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result['source']['policy']['allowImplicitInvocation'], expected)
+
+    def test_source_policy_handles_root_indentation_and_ambiguous_mappings(self):
+        for frontmatter, allowed in (
+                ('  name: sample\n  "disable-model-invocation": true\n---\n', False),
+                ('{name: sample, disable-model-invocation: true}\n---\n', False),
+                ('name: sample\n<<: *defaults\n---\n', False),
+                ('name: sample\ndisable-model-invocation: true\n', False),
+                ('  name: sample\n  description: |\n    disable-model-invocation: true\n---\n', True)):
+            with self.subTest(frontmatter=frontmatter):
+                self.skill.write_text('---\n' + frontmatter, encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                if allowed:
+                    self.assertEqual(code, 0, result)
+                else:
+                    expected = ('SKILL_INVOCATION_REVIEW_REQUIRED' if frontmatter.startswith('  name: sample\n  "disable-model-invocation"')
+                                else 'SKILL_INVOCATION_RESTRICTED')
+                    self.assertEqual((code, result.get('error', {}).get('code')), (1, expected))
+                    self.assertNotIn('nativeInput', result)
+
+    def test_native_delimiters_and_unrelated_sequence_metadata_preserve_author_choice(self):
+        for policy, allowed in (('disable-model-invocation: true', False),
+                                ('disable-model-invocation: false', True), ('', True)):
+            with self.subTest(policy=policy):
+                self.skill.write_text('  ---\t\nname: sample\ndescription: Review changes\n'
+                                      'tags:\n- review\n' + policy + '\n\t---  \nReview current work.\n',
+                                      encoding='utf-8')
+                code, result = self.call('prepare', self.request())
+                self.assertEqual(code, 0 if allowed else 1, result)
+                if not allowed:
+                    self.assertEqual(result['error']['code'], 'SKILL_INVOCATION_REVIEW_REQUIRED')
+                    self.assertNotIn('nativeInput', result)
+        self.skill.write_text('---\nname: sample\ndescription: Review changes\ntags:\n- review\n---\n',
+                              encoding='utf-8')
+        code, result = self.call('prepare', self.request())
+        self.assertEqual(code, 0, result)
 
     def test_native_cwd_alias_uses_the_requested_canonical_inventory(self):
         alias = self.root / 'cwd-alias'
@@ -193,15 +620,8 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertEqual(result['process']['queryPhase'], 'complete')
 
     def test_native_inventory_rejects_a_foreign_cwd(self):
-        foreign = self.root / 'foreign'
-        foreign.mkdir()
-        peer = self.fixture()
-        script = peer.read_text(encoding='utf-8')
-        needle = '  process.stdout.write(JSON.stringify({id:m.id,result:rows})'
-        self.assertEqual(script.count(needle), 1)
-        peer.write_text(script.replace(needle,
-            '  rows.data[0].cwd=' + json.dumps(str(foreign)) + ';\n' + needle), encoding='utf-8')
-        code, result = self.call('inventory', fixture=peer)
+        (self.root / 'foreign').mkdir()
+        code, result = self.call('inventory', fixture=self.fixture(mode='foreign-cwd'))
         self.assertEqual((code, result['error']['code']), (1, 'NATIVE_QUERY_FAILED'))
         self.assertTrue(result['process']['exitObserved'])
 
@@ -209,15 +629,16 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         request = self.request()
         code, result = self.call('prepare', request)
         self.assertEqual(code, 0)
-        self.assertEqual(result['origin'], {'selection': 'coordinator-selected', **request['delegation'],
+        self.assertEqual(result['origin'], {'selection': 'coordinator-dispatched', **request['delegation'],
+                                           'firstSelection': {'origin': 'unknown', 'sourceRef': None}, 'originalMentionsSkill': False,
                                            'originalRequest': request['originalRequest']})
         self.assertEqual(result['source']['sha256'], hashlib.sha256(self.skill.read_bytes()).hexdigest())
-        self.assertFalse(result['source']['policy']['allowImplicitInvocation'])
-        self.assertTrue(result['source']['policy']['disableModelInvocation'])
+        self.assertEqual(result['source']['policy']['allowImplicitInvocation'], 'unspecified')
+        self.assertEqual(result['source']['policy']['disableModelInvocation'], 'unspecified')
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
-        self.assertIn('coordinator-selected', result['cli']['stdin'])
+        self.assertIn('coordinator-dispatched', result['cli']['stdin'])
         self.assertTrue(result['cli']['requiresNativeLoadVerification'])
-        self.assertEqual(len(self.log.read_text().splitlines()), 3)
+        self.assertEqual(len(self.native_methods()), 3)
 
     def test_disabled_selection_is_rejected(self):
         code, result = self.call('prepare', self.request(), fixture=self.fixture(enabled=False))
@@ -232,6 +653,17 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertFalse(result['cli']['available'])
         self.assertEqual(result['cli']['reason'], 'ambiguous-enabled-name')
         self.assertIsNone(result['cli']['stdin'])
+
+    def test_plugin_skill_uses_its_complete_native_name_and_author_policy(self):
+        request = self.request()
+        request['selection']['name'] = 'review-tools:sample'
+        peer = self.fixture(extra_skills=[{**request['selection'], 'scope': 'user', 'enabled': True}])
+        code, result = self.call('prepare', request, fixture=peer)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['nativeInput'][1], {'type': 'skill', **request['selection']})
+        self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\n', encoding='utf-8')
+        code, result = self.call('prepare', request, fixture=peer)
+        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_REVIEW_REQUIRED'))
 
     def test_previously_reviewed_source_and_policy_drift_are_rejected(self):
         for field, expected in [('expectedSha256', '0' * 64), ('expectedPolicySha256', '1' * 64)]:
@@ -304,7 +736,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
             process.stderr.close()
 
     def test_rpc_and_protocol_failures_close_the_owned_process(self):
-        for mode in ['rpc-error', 'invalid']:
+        for mode in ['rpc-error', 'invalid', 'missing-skills']:
             with self.subTest(mode=mode):
                 code, result = self.call('inventory', fixture=self.fixture(mode=mode))
                 self.assertEqual(code, 1)
@@ -322,7 +754,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
         self.assertTrue(result['process']['closeObserved'], result)
         # Attempted query stage is not a receipt; the fixed peer records intake.
         self.assertTrue(self.log.is_file(), result)
-        self.assertIn('initialize', [json.loads(line) for line in self.log.read_text().splitlines()])
+        self.assertIn('initialize', self.native_methods())
         self.assertIn(result['process']['queryPhase'], ['initialize', 'initialized', 'skills-list'])
         self.assertGreaterEqual(result['process']['terminationElapsedMs'], 0)
         self.assertIsNone(result['process']['terminationError'])
@@ -378,7 +810,7 @@ setTimeout(()=>process.exit(2),5000).unref();
             self.assertNotIn('secret-', output)
             value = json.loads(output)
             self.assertTrue(self.log.is_file(), value)
-            self.assertIn('initialize', [json.loads(line) for line in self.log.read_text().splitlines()])
+            self.assertIn('initialize', self.native_methods())
             self.assertEqual(value['code'], 'CLEANUP_UNVERIFIED', value)
             self.assertFalse(value['process']['exitObserved'], value)
             self.assertFalse(value['process']['closeObserved'], value)
@@ -460,6 +892,239 @@ setTimeout(()=>process.exit(2),5000).unref();
         self.assertEqual(self.last_fixture_resources['activeProcesses'], 0,
                          (result, self.last_fixture_resources))
 
+    def test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit(self):
+        fixture = self.fixture(mode='group-tail-natural')
+        code, result = self.call('inventory', fixture=fixture)
+        self.assertEqual(code, 0, result)
+        self.assertTrue(Path(str(self.log) + '.grandchild').is_file())
+        self.assertEqual(result['process']['processGroupState'], 'absent', result)
+        self.assertFalse(result['process']['forced'], result)
+
+    def test_completed_linux_query_retains_snapshot_after_owned_tail_cleanup(self):
+        fixture = self.fixture(mode='group-tail-stuck', load_error=False)
+        code, result = self.call('inventory', fixture=fixture, query='sample', cleanup_ms=700)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['skills'][0]['name'], 'sample')
+        self.assertIn('Background discovery completion is unconfirmed.', result['nextStep'])
+        self.assertEqual(result['catalogCoverage']['backgroundCompletion'], 'unconfirmed-after-owned-group-stop')
+        process = result['process']
+        self.assertTrue(process['exitObserved'] and process['closeObserved'] and process['forced'], result)
+        self.assertEqual(process['exitCode'], 0, result)
+        self.assertEqual(process['terminationScope'], 'after-native-exit', result)
+        self.assertEqual(process['processGroupState'], 'absent', result)
+        grandchild = int(Path(str(self.log) + '.grandchild').read_text())
+        self.assertFalse(Path(f'/proc/{grandchild}').exists(), result)
+
+        request = self.request()
+        request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
+        code, prepared = self.call('prepare', request, fixture=fixture, cleanup_ms=700)
+        self.assertEqual(code, 0, prepared)
+        self.assertEqual(prepared['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
+        self.assertEqual(prepared['source']['sha256'], request['selection']['expectedSha256'])
+        self.assertFalse(prepared['cli']['available'], prepared)
+
+    def test_completed_response_is_held_when_native_peer_exits_zero_only_after_signal(self):
+        code, result = self.call('inventory', fixture=self.fixture(mode='group-exit-on-signal'), cleanup_ms=700)
+        self.assertEqual(code, 1, result)
+        self.assertNotIn('skills', result)
+        self.assertEqual(result['error']['code'], 'NATIVE_QUERY_FAILED', result)
+        process = result['process']
+        self.assertEqual(process['exitCode'], 0, result)
+        self.assertEqual(process['queryPhase'], 'complete', result)
+        self.assertTrue(process['forced'], result)
+        self.assertEqual(process['processGroupState'], 'absent', result)
+        self.assertNotIn('terminationScope', process)
+
+    def test_linux_no_pipe_grandchild_zombie_keeps_group_cleanup_unverified(self):
+        import ctypes
+        import select
+        import signal
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+        original = ctypes.c_int()
+        self.assertEqual(prctl(37, ctypes.byref(original), 0, 0, 0), 0)  # PR_GET_CHILD_SUBREAPER
+        self.assertEqual(prctl(36, 1, 0, 0, 0), 0)  # Adopt, but do not reap until observation.
+        pid = None
+        pidfd = None
+        try:
+            fixture = self.fixture(mode='group-tail-stuck')
+            command = [shutil.which('node'), str(MODULE), 'inventory', '--cwd', str(self.root),
+                       '--codex', str(fixture), '--cleanup-ms', '700']
+            completed = owned_run(command, text=True, encoding='utf-8', timeout=12)
+            pid = int(Path(str(self.log) + '.grandchild').read_text())
+            pidfd = os.pidfd_open(pid)
+            poller = select.poll()
+            poller.register(pidfd, select.POLLIN)
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            value = json.loads(completed.stdout)
+            self.assertEqual(value['error']['code'], 'CLEANUP_UNVERIFIED', value)
+            self.assertNotIn('skills', value)
+            process = value['process']
+            self.assertTrue(process['exitObserved'] and process['closeObserved'], value)
+            self.assertEqual(process['processGroupState'], 'present', value)
+            self.assertTrue(process['forced'], value)
+            self.assertEqual(process['groupSample'], {'live': 0, 'zombies': 1}, value)
+            self.assertTrue(poller.poll(0), value)
+            stat = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()
+            self.assertEqual((stat[0], int(stat[2]), int(stat[3])),
+                             ('Z', process['processGroupId'], process['processGroupId']))
+        finally:
+            if pidfd is not None:
+                if not poller.poll(0):
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                os.close(pidfd)
+            self.assertEqual(prctl(36, original.value, 0, 0, 0), 0)
+
+
+
+class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
+    def search_catalog(self, send, responses, arguments):
+        request_id = send('tools/call', {**self.params, 'name': 'search_skill_catalog', 'arguments': arguments})
+        response = responses.get(timeout=5)
+        self.assertEqual(response['id'], request_id, response)
+        return response['result']
+
+    def test_readonly_catalog_prepares_a_pinned_native_item_without_delivering_source_or_starting_work(self):
+        fixture, request = self.execution_skill()
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        search = partial(self.search_catalog, send, responses)
+        args = {'cwd': str(self.work), 'skillRequest': request}
+        self.assertEqual(search(args)['structuredContent']['reason'], 'native-workspace-unavailable')
+        self.catalog_workspace(send, responses)
+        selection = request['selection']
+        selection['firstSelection'] = {'origin': 'coordinator', 'sourceRef': 'fixture:method-choice'}
+        reply = search(args)
+        self.assertFalse(reply['isError'], reply)
+        value = reply['structuredContent']
+        self.assertEqual(value['skillItem'], {k: selection[k] for k in ('name', 'path')} | {'type': 'skill'})
+        self.assertEqual(value['firstSelection'], selection['firstSelection'])
+        self.assertEqual((value['sha256'], value['policySha256']),
+                         (selection['expectedSha256'], selection['expectedPolicySha256']))
+        self.assertNotIn('originalRequest', json.dumps(value))
+        self.assertFalse(self.state.exists())
+        for change, reason in (({'skillQuery': 'sample'}, 'explicit-workspace-and-skill-query-required'),
+                               ({'cwd': str(self.root)}, 'native-workspace-mismatch')):
+            self.assertEqual(search({**args, **change})['structuredContent']['reason'], reason)
+        selection['expectedSha256'] = '0' * 64
+        self.assertEqual(search(args)['structuredContent']['reason'], 'SOURCE_CHANGED')
+        del selection['expectedPolicySha256']
+        self.assertEqual(search(args)['structuredContent']['reason'], 'reviewed-skill-hashes-required')
+
+    def test_default_explicit_skill_can_supply_verified_instructions_to_the_current_task(self):
+        fixture, request = self.execution_skill()
+        request['originalRequest'] = '继续核对发布候选的实际变更。'
+        request['useInCurrentTask'] = True
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        self.catalog_workspace(send, responses)
+        search = partial(self.search_catalog, send, responses)
+        args = {'cwd': str(self.work), 'skillRequest': request}
+
+        reply = search(args)
+        self.assertFalse(reply['isError'], reply)
+        value = reply['structuredContent']
+        path = request['selection']['path']
+        self.assertEqual(value['reviewedSource'], {'path': path, 'text': Path(path).read_bytes().decode('utf-8')})
+        self.assertEqual(value['skillItem'], {'type': 'skill', 'name': 'sample', 'path': path})
+        self.assertFalse(value['originalMentionsSkill'])
+        self.assertFalse(self.state.exists())
+
+        request['selection']['invocationReview']['disposition'] = 'personal-action-required'
+        unavailable = search(args)
+        self.assertTrue(unavailable['isError'], unavailable)
+        self.assertEqual(unavailable['structuredContent']['reason'], 'SKILL_INVOCATION_RESTRICTED')
+        self.assertNotIn('reviewedSource', unavailable['structuredContent'])
+
+    def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
+        fixture, _ = self.execution_skill()
+        _, responses, send, legacy = self.start_execution_wire(capability_cli=fixture)
+        search = partial(self.search_catalog, send, responses)
+        args = {'cwd': str(self.work), 'skillQuery': ['接续', 'unused description']}
+        self.catalog_workspace(send, responses, turn_id='previous-turn')
+        missing = search({**args, 'cwd': str(self.root/'unverified')})['structuredContent']
+        self.assertEqual(missing['reason'], 'native-workspace-unavailable')
+        self.assertEqual(missing['workspaceObservation'], 'not-observed')
+        recipe = missing['inventoryRead']
+        self.assertEqual(recipe['args'][:3], ['inventory', '--cwd', '.'])
+        run = owned_run([self.node, recipe['helperPath'], *recipe['args'], '--codex', str(fixture)], cwd=self.work)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertTrue(os.path.samefile(json.loads(run.stdout)['cwd'], self.work))
+        self.catalog_workspace(send, responses)
+        result = search(args)
+        self.assertFalse(result['isError'], result)
+        value = result['structuredContent']
+        previous = legacy('inventory', skillQuery=args['skillQuery'])['structuredContent']
+        self.assertEqual(value['totalMatches'], 2)
+        self.assertEqual(value['skills'], previous['skills'])
+        self.assertEqual(json.loads(result['content'][0]['text']), value)
+        self.assertNotIn('nativePreparation', value['skillUse'])
+        empty = search({**args, 'skillQuery': 'no-such-native-match'})
+        self.assertFalse(empty['isError'], empty)
+        self.assertEqual(empty['structuredContent']['totalMatches'], 0)
+        self.assertGreater(empty['structuredContent']['enabledSkillCount'], 0)
+        before = self.files()
+        for invalid, reason in (
+                ({'cwd': str(self.work)}, 'explicit-workspace-and-skill-query-required'),
+                ({**args, 'action': 'cancel'}, 'explicit-workspace-and-skill-query-required'),
+                ({**args, 'skillQuery': []}, 'INVALID_INPUT'),
+                ({**args, 'cwd': str(self.root/'missing')}, 'native-workspace-mismatch'),
+                ({**args, 'cwd': str(self.root)}, 'native-workspace-mismatch')):
+            with self.subTest(invalid=invalid):
+                unavailable = search(invalid)
+                self.assertTrue(unavailable['isError'], unavailable)
+                detail = unavailable['structuredContent']
+                self.assertEqual(detail['reason'], reason)
+                self.assertNotIn('skills', detail)
+                self.assertNotIn('inventoryRead', detail)
+        if os.name == 'nt':
+            network = search({**args, 'cwd': r'\\not-a-local-root\lookup'})
+            self.assertEqual(network['structuredContent']['reason'], 'local-workspace-required')
+        source = self.params['_meta']['x-codex-turn-metadata']
+        self.catalog_workspace(send, responses, cwd=self.root)
+        conflict = search(args)['structuredContent']
+        self.assertEqual(conflict['reason'], 'native-workspace-unavailable')
+        self.assertEqual(conflict['workspaceObservation'], 'conflicting')
+        source['turn_id'] = 'missing-workspace-turn'
+        missing = self.root/'missing'
+        self.catalog_workspace(send, responses, cwd=missing)
+        self.assertEqual(search({**args, 'cwd': str(missing)})['structuredContent']['reason'], 'execution-directory-missing')
+        source['thread_id'] = 'child-review'
+        fallback = search(args)
+        self.assertTrue(fallback['isError'], fallback)
+        self.assertEqual(fallback['structuredContent']['reason'], 'shared-session-scope-requires-reconciliation')
+        self.assertEqual(fallback['structuredContent']['inventoryRead']['args'],
+                         ['inventory', '--cwd', str(self.work), '--skill-query', '接续', '--skill-query', 'unused description'])
+        del source['turn_id']
+        self.assertEqual(search(args)['structuredContent']['reason'], 'native-call-metadata-unavailable')
+        self.assertEqual(self.files(), before)
+        self.assertFalse(self.state.exists())
+
+    def test_readonly_skill_catalog_leaves_an_owned_execution_untouched(self):
+        contract = self.execution_contract()
+        _, responses, send, execute = self.start_execution_wire()
+        operation_id = self.execution_intake(execute, contract)
+        # Changing a protected input would stop the execution if this lookup
+        # passed through the ordinary execution observer.
+        (self.work/'drain.json').write_text('changed quiescence evidence', encoding='utf-8')
+        before = self.files()
+        self.catalog_workspace(send, responses)
+        result = self.search_catalog(send, responses, {'cwd': str(self.work), 'skillQuery': 'review'})
+        self.assertFalse(result['isError'], result)
+        self.assertEqual(self.files(), before)
+        execute('inspect', operationId=operation_id)
+        self.execution_at_phase(execute, operation_id, 'cancelled-held')
+        self.assertNotEqual(self.files(), before)
+
+    def test_readonly_skill_catalog_distinguishes_failed_native_list_from_zero_matches(self):
+        fixture, _ = self.execution_skill(catalog_mode='foreign-cwd')
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        self.catalog_workspace(send, responses)
+        result = self.search_catalog(send, responses, {'cwd': str(self.work), 'skillQuery': 'sample'})
+        self.assertTrue(result['isError'], result)
+        value = result['structuredContent']
+        self.assertEqual((value['state'], value['reason']), ('unavailable', 'NATIVE_QUERY_FAILED'))
+        self.assertNotIn('totalMatches', value)
+        self.assertTrue(value['process']['closeObserved'])
+        self.assertFalse(self.state.exists())
 
 
 # Applicability, not skips: these cases exercise Windows handles/path identity,
@@ -471,6 +1136,17 @@ if os.name != 'nt':
         delattr(CodexCapabilitiesTests, name)
 if os.name != 'nt' and not hasattr(os, 'pidfd_open'):
     delattr(CodexCapabilitiesTests, 'test_exited_owner_with_open_descendant_pipe_is_held_without_stale_pid_stop')
+if sys.platform == 'linux':
+    # The direct-launcher failed-stop seam is superseded on Linux by the
+    # observed retained group and no-pipe negative case under a live owner.
+    delattr(CodexCapabilitiesTests, 'test_uncompleted_stop_retains_unknown_and_safe_helper_diagnostics')
+else:
+    for name in ('test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit',
+                 'test_completed_linux_query_retains_snapshot_after_owned_tail_cleanup',
+                 'test_completed_response_is_held_when_native_peer_exits_zero_only_after_signal'):
+        delattr(CodexCapabilitiesTests, name)
+if sys.platform != 'linux' or not hasattr(os, 'pidfd_open'):
+    delattr(CodexCapabilitiesTests, 'test_linux_no_pipe_grandchild_zombie_keeps_group_cleanup_unverified')
 
 if __name__ == '__main__':
     unittest.main()

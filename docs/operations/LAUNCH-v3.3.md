@@ -12,17 +12,17 @@ Claude dev.4 的本机回环结果可作开发案例，说明一次 Markdown 换
 
 <a id="first-use-materials"></a>
 
-## 首用场景和演示准备（2026-11-18）
+## 首用场景和演示准备
 
-当前首用说明以 3.3.18 为准。下方的演示数据和历史排障卡来自 3.3.17，两组均交付了可用成品。集中传播前按届时正式发行复核当前说明。[3.3.17 对照记录](../../research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+### 当前首用核对
 
-### 当前首用核对（3.3.18）
-
-1. 从正式发行页确认版本。CLI 需要登记来源时，从[当时发布后核验的安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)复制命令，核对 `--ref` 指向 3.3.18 的发行提交 `699b24c3092edbafc431f0760a539eeca3f175e3`。该发行标签内的 README 和指南仍保留 3.3.17 的来源命令。登记后到 `/plugins` 选择 `yiyuan-accord`，安装并在目标作用域启用 Accord。桌面使用所用版本的插件目录或来源入口。[3.3.18 正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18) · [现行安装指南](../user-guide.md#首次安装与信任)
+1. 确认最新正式发行，再按相应版本的指南安装。使用 CLI 时，核对来源命令是否指向该发行的完整标签；登记后到 `/plugins` 选择 `yiyuan-accord`，安装并在目标作用域启用。桌面使用所用版本的插件目录或来源入口。 [最新正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest) · [中文安装指南](../user-guide.md#首次安装与信任) · [English installation guide](../user-guide.md#first-installation-and-trust)
 2. 在实测桌面端，首次安装及每次更新后，从**设置 → 钩子 → YIYUAN Accord**或输入框旁的钩子图标审阅并点击“允许”。CLI 用 `/hooks` 查看当前定义，按实际待确认项操作。
 3. 在目标会话核对实际插件来源、版本、适用 Hook 的执行记录与 MCP 连接。仍显示旧版时，先核安装来源和包，再按实际宿主支持的方式刷新或重载并读回。[排查、更新与退出](../user-guide.md#排查更新与退出)
 
 演示从新用户的实际问题开始，展示安装、启用、手动允许 Hook，再用一条普通请求确认该会话的加载。可从 NEXUS 复用片头、配色和制作经验。短任务的对照可展示两组都交付和本次成本差异，素材标明受测版本与条件。
+
+3.3.18 的发行标签内曾保留 3.3.17 的安装命令。该次发布后在固定说明中核验了正确的 3.3.18 来源与提交 `699b24c3092edbafc431f0760a539eeca3f175e3`。 [3.3.18 发布后的安装核验](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)
 
 ### 同一案例的对照画面
 
@@ -162,7 +162,7 @@ Before publishing, record the final candidate's full SHA. Use `git rev-parse` in
 
 Accord 的设计目标是让 Agent 从理解目标开始，判断是否可行和还缺什么条件，在获准范围内选择、组合宿主能力、Accord 组件与适用的第三方能力，随着情况变化调整做法，并核验实际结果和所属资源后态。若条件不足或影响先前判断，Agent 应说明、修正受影响的工作，并保留尚未完成的事项以便继续。用户不必预先掌握工具协调、配置或任务交接。
 
-3.3当前提供ChatGPT/Codex适配，已选入口包括ChatGPT桌面中的Codex和本地Work、Codex CLI、VS Code中的Codex扩展、SDK本地后端及所选本地主机的Remote控制路线。共同机制按适用条件复用，各入口的具体版本、加载及权限差异分别核验，见[当前入口说明](../user-guide.md#当前入口与运行条件)；已有IDE参与实证不因通用文档的概括限制而整体排除。Linux/macOS CLI和通用连续性保留。普通Chat独立用途、网页Chat、JetBrains及Xcode本版延期，能力仍未知；云端编排Work不因本地Work已纳入就自动获得本包Hook支持。研究或内容能否构成完整结果按具体任务判断。其它宿主不在3.3分发范围，供应商中立定位保持。
+3.3 提供 ChatGPT/Codex 适配。3.3.20 验收范围为 ChatGPT 桌面中的 Codex、Codex CLI、受支持的 VS Code 扩展、限定的本地 SDK 职责，以及桌面和手机连接获准 Codex 主机的 Remote。依实际版本、加载、权限和入口差异复用共用机制。Linux/macOS CLI 和通用连续性继续验收。Work Local 延期至可核实本地编排与执行。独立普通 Chat、网页 Chat、JetBrains 和 Xcode 本版延期。已观察的平台能力按原入口和版本记录。研究或内容能否构成完整结果按具体任务判断。3.3 的通用设计保持供应商独立。见[当前入口说明](../user-guide.md#当前入口与运行条件)。
 
 普通对话沿用宿主常规流程，Accord不会为达成闭环而自动追加对话回合；结束本轮时仍须保留未完事项。任务恢复与按需交接保留。需要长程持续执行时，由用户明确选择宿主的目标模式等控制。
 
@@ -190,7 +190,7 @@ You do not need to learn plugins, commands, or model settings first. Tell the Ag
 
 Accord is designed to have the Agent start by understanding the goal, assess feasibility and missing conditions, choose and combine host capabilities, Accord components and suitable third-party capabilities within its authorization, adapt as circumstances change, and verify the actual result and owned resource state. If conditions are missing or earlier judgments are affected, the Agent should explain and correct the affected work, while preserving unfinished items for continuation. Users need not first learn tool coordination, configuration, or task handoff.
 
-Version 3.3 provides the ChatGPT/Codex adaptation. Selected entries include Codex and local Work in the ChatGPT desktop app, Codex CLI, the Codex extension in VS Code, SDK local backends and Remote control of selected local hosts. Reuse applicable common mechanisms and verify version, loading and permission differences; see the [entry guide](../user-guide.md#current-entries-and-runtime). General documentation restrictions do not erase recorded native IDE participation. Linux/macOS CLI and shared continuity remain. Independent ordinary Chat, web Chat, JetBrains and Xcode are deferred, with capabilities still unknown; including local Work does not establish package Hook support in cloud-orchestrated Work. Research or content may form a complete result for a specific task. Other hosts are outside 3.3 distribution. Vendor independence is unchanged.
+Version 3.3 provides the ChatGPT/Codex adaptation. Acceptance for 3.3.20 covers desktop Codex, Codex CLI, the supported VS Code extension, bounded local SDK duties, and desktop and mobile Remote connections to authorized Codex hosts. Reuse common mechanisms where version, loading, permissions and entry differences permit. Acceptance still covers the Linux and macOS CLI and shared continuity. Work Local acceptance is deferred until local orchestration and execution can be verified. Independent ordinary Chat, web Chat, JetBrains and Xcode are deferred for this release. Platform observations remain bound to their entries and versions. Research or content may form a complete result for a specific task. The general design remains vendor-independent. See the [entry guide](../user-guide.md#current-entries-and-runtime).
 
 Ordinary conversations follow the host's normal flow. Accord does not add turns to force completion; unfinished duties remain when a turn ends. Task recovery and appropriate handoff are preserved. Long-running controls such as the host's Goal mode remain the user's explicit choice.
 
@@ -228,7 +228,7 @@ This description covers the design intent and scope of 3.3, not verified univers
     "normalInteraction": "Preserve task duties, recovery and appropriate handoff without automatically adding conversation turns. Host long-running controls remain the user's explicit choice.",
     "subtaskAllocation": "Select models and efforts against actual task needs and current host support; no fixed tier count or requirement to inherit. Keeping an adequate current choice is valid. Preserve user-pinned main-model choices and authority boundaries; optimality remains unverified.",
     "userDecisions": "The user retains decisions about the desired outcome, changes of direction, authorizations with material consequences, and acceptance. Explicit choices of model and reasoning effort, and usage restrictions, remain in force; keep an adequate configuration stable. Subtask delegation does not itself authorize changing the main model. A change not already covered by existing authorization, including changing a pinned choice or crossing provider, account, data access or significant cost boundaries, requires explaining its impact and obtaining the necessary user decision. Existing explicit authorization does not require repeated confirmation. The Agent owns verification and correction; users may inspect and challenge outputs without taking over each verification step.",
-    "focus": "Selected ChatGPT/Codex execution paths with practical delivery value and a feasible way to fulfill necessary collaboration duties, including local Work; entry conditions remain explicit.",
+    "focus": "3.3.20 covers the selected Codex execution and control paths. Formal Work Local acceptance is deferred until local orchestration and execution can be verified.",
     "limits": [
       "These are design aims, not accepted results across all entry points.",
       "Suitability depends on the specific host and actual acceptance; plugin visibility or Hook support alone does not establish it.",
@@ -345,3 +345,30 @@ Retain configuration, input/intervention timelines, outputs, independent checks,
 | 发布页面 | 本文仅底稿 | 更新文案、缩略图、截图、视频、关联工具致谢和可用链接；在实际发布表单重新检查限制 |
 
 2026-09-14用户提议增加知乎和Reddit，当前作为传播候选，尚未排期或发布。建议知乎以中文案例解释问题、设计取舍和适用边界；Reddit以英文演示、复现材料及具体问题征求社区反馈。优先复用同一真实成果并按平台改写；以项目为传播主体，明确作者关系，不将渠道数量或曝光作为产品质量。Reddit的[官方反垃圾信息规则](https://support.reddithelp.com/hc/en-us/articles/360043504051-Spam)要求避免重复群发，并检查各社区具体规则；实际选定社区和发布前再核对。具体平台规则在实际发布前核对。渠道选择不改变项目优先、版本验收及正式对外提交的原有边界。
+
+<a id="non-codex-release-draft-3-3-20"></a>
+
+## v3.3.20 非 Codex 宿主发行说明草案（可直接复核）
+
+本节整理非 Codex 宿主在 3.3.20 联合候选（基线 `547da23e` 合入 `#14`、`#17`、`#18`、`#19`、`#20`）中的安装与构建入口、实际采用及配对实测、退出与已有文件保护边界、冷接收/唯一写权核验以及仍需用户本机环境或授权的明确缺口。所有结论严格按受测版本与运行条件分账，不替代正式整版发布授权或 Codex 主线的后续合入、Astra 审核与发版裁定；当前工作状态仍以[当前计划](PLAN-v3.3.md#current-work)为准。
+
+| 宿主 | 构建/装配与安装入口 | 实际采用与版本增量复验 | 退出、清理与原件保护边界 | 诚实证据范围与当前缺口 |
+| --- | --- | --- | --- | --- |
+| **Google Antigravity** | 运行 [Antigravity 构建器](../../scripts/build_antigravity_plugin.py) 生成 13 文件自包含候选包 `yiyuan-accord-antigravity`（含 5 项共享 Skill 与 1,483 UTF-8 字节纯 Markdown `rules/AGENTS.md`，无阻塞 Hook/Node 子进程）；排他目录重命名发布（`write_new_package_directory` + Windows 持久 ACL 校验与 `NULL` DACL `EACCES` 拒发）。 | 1. `agy 1.5.19` + Desktop `2.36.0`：ACP `1.5.19` 配对（启用组完成 3 项 `SKILL.md` 回读、-51.1% token，暴露拒写即中止当轮、`PAUSE-91` 需重提及 `session/load` 跨进程恢复），Desktop `2.36.0` 冒烟 `15/15` 基线不变与 `e11ae74c` 未重提即召回 `PAUSE-92`；<br>2. `2026-12-04` Desktop `2.38.0` / `agy 1.5.24`：`agy plugin validate --strict --json` 退出码 `0`（`1` rule、`5` skills、`0` error/warning），适配单测 `13/13` 通过。 | 构建阶段拒绝覆盖非空目标目录；Desktop 退出保留未篡改只读源件与 `0` 残留测试进程；个人 `~/.gemini/config/config.json` 与已登录会话留归用户本人管理。 | 本机交互态 `agy conversations list` 可读 `36` 条已存本地会话（`25.6 MB`），仅证可读本地会话；托管子壳在本地代理环境变量（`https_proxy` / `SSL_CERT_FILE`）下因 Go `crypto/x509` 报 `x509` 未知根证书且 `agy acp` 报 `-32000 Authentication required`。`agy 1.5.24` 远端登录确认及带真实模型的 `session/fork` vs 冷 `session/new` 交接实测，须待用户在无代理证书阻断的原生终端执行。 |
+| **Pi** | 运行 [Pi 构建器](../../scripts/build_pi_extension.py) 由共享源与扩展模板 [extension.mjs](../../plugins/yiyuan-accord-pi/extension.mjs) 生成 `entry.mjs`，在隔离 `--agent-dir` / `--session-dir` 与 `PI_OFFLINE=1` 下加载。 | `2026-12-04` `pi 1.8.0`（相对 `1.6.0` 新增 `--agent-dir`、`--fork`、`pi mcp`、`MCP 2026-07-28` 与 `pi.appendUsage()`）真实 `--mode json` 对接 `127.0.0.1` 模拟服务端：`Turn 1`、`--continue`、`--fork`（会话文件 `1 -> 2`）三组退出码均为 `0`，出站 `system` 消息稳定为 `8,602` 字节且 4 段指引均精确注入 `[1, 1, 1, 1]` 次（相对 `--no-extensions` 的 `1,617` 字节净增 `6,985` 字节）；[Pi 扩展测试](../../tests/product/test_pi_extension.py) 全过。 | 会话与扩展目录完全隔离于临时根，退出后无全局配置写入，不影响个人 `~/.pi`。 | 本轮 `pi 1.8.0` 报文实测使用 `127.0.0.1` 本地模拟服务端；真实付费大模型长程交互表现与桌面/终端混合多轮未作普遍增益外推。 |
+| **DeepSeek** | 本仓库不预设受控 `.dsh/skills/` 或 `.agents/skills/`；按 [dsh 首用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) 在新建隔离副本或未使用 `$skillRoot` 目标以零模型命令装配 8 份 `.md`（含 `coordinate-capabilities/references/native-capabilities.md` 与替换后的 `manage-plugin-lifecycle/SKILL.md`），并隔离 `DSH_HOME` / `DSH_AGENTS_HOME` 与外置 `TEMP` / `TMP` / `TMPDIR`。 | 1. 零模型发现：空工作区 `0` 项，`.dsh/skills/`（`project-dsh`，rank `100`）加载全部 `5` 项（`0` 占位符）并遮蔽 `.agents/skills/`（rank `200`）；<br>2. `2026-12-04` 随附无头运行时 `dsh 0.2.2-rc.5` 请求官方接口的配对对照（[dsh 开关配对记录](../../research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair)）：对照组（`30.707s` / `14` 工具 / 末步 `step 7`: `14,254` tokens）与启用组（`30.557s` / `15` 工具 / 末步 `step 9`: `18,355` tokens）均 `0` 退出 `final(completed)` 并过 `8/8` 检查；启用组在零提示下自主通过 `read` 加载 2 份共享 `SKILL.md`，并在交付摘要中诚实披露沙箱无法调用 `pwsh` 算哈希、改用逐字回读。 | 装配命令在首次写盘前预检全部 8 个目标文件与父路径占用：预放同名 `verify-and-close-outcome/SKILL.md` 时退出码 `1`、原文件字节 SHA-256 零变动且其余 7 项零创建；隔离运行仅在确认无并发写者后清理自建目录，恢复仓库 `checkoutClean: true`。 | 单对轻任务基线两组均 `8/8` 通过，**不支持**“普遍正增益”结论；随附 `dsh 0.2.2-rc.5` 的桌面壳完整人工 GUI 交互与付费长程多轮仍待单独按需核验。 |
+| **Claude Code** | 运行 [Claude 构建器](../../scripts/build_claude_plugin.py) 离线生成 16 文件独立候选包并对 `accord-hook.cjs` 执行 `node --check`（退出码 `0`）；仅作为本地候选资产与共享源码验证。 | 离线回归覆盖构建、Windows ACL / 共享发布与多宿主探针（5 套产品单测 `50/50`、`6.055s` 全过，`0` 跳过）；本机旧 Claude 市场插件已由主线清理移除。 | 非授权情况下严禁自动写入用户级 `~/.claude` 或建立持久信任；`plugins/yiyuan-accord-codex/` 保持零变更。 | 根据当前约束（零在线 Anthropic API/账号调用及 `candidate-only` 范围），无实模在线会话与新市场安装后态实测，待对应正式可用入口与用户另行授权后再补。 |
+
+架构归属补充：DeepSeek Harness 桌面壳应用随附并驱动上述无头运行时与外部插件，本候选实测均直接面向其随附运行时 0.2.2-rc.5 执行。
+
+### 冷接收与唯一写权延续核验（联合候选分支原型实演）
+
+在隔离临时目录使用本联合候选树中的 [便携活体工作图工具](../../scripts/live_working_graph.py) 开展零费用冷接收实盘演练（任务：`r233-noncodex-handoff-drill`，设暂停标记 `PAUSE-3320-RELEASE`、阻塞域 `publish-release`、受保护目标 `protected-scope.json`、已核实产物 `step1-dsh-evidence.md`、未决活跃产物 `active-draft.md` 及待确认闭合产物 `closed-archive.md`）：
+
+1. **导出与冷对账裁决**：导出交接信封实占 `2,043` 字节（严格 `< 4,096` 字节；校验 `valid: true`）。独立冷接收进程无需源会话长日志直接回读实盘并裁决：已核实产物返回 `skip_duplicate_write`、闭合产物返回 `skip_duplicate_write_closed_effect`（`soleWriterVerificationRequired: true`）、未决活跃产物返回 `skip_duplicate_write`（`duplicateWritesPrevented: 3`）、受保护文件返回 `blocked_protected_target`、暂停域发布动作返回 `blocked_by_pause`，仅确定无关的新建动作 `non-codex-notes.md` 获准 `allow_independent_action`；`render-brief` 首段聚焦输出仅保留 `1` 条偏离汇总并略去已正常闭合节点。
+2. **保护漂移全局阻断与闭合裁剪**：篡改 `protected-scope.json` 后再次冷对账，`protectedTargetDrift` 立即捕获 `sha256_mismatch`，并将全部 6 项候选动作（含原本放行的 `non-codex-notes.md`）统一降为 `blocked_protected_target_drift`；还原原件并通过绑定任务/目标/修订的对账回执调用 `confirm_closed_effects` 核销 `eff-closed` 后，裁剪生成的新交接信封降至 `1,869` 字节（`closedEffectDigests` 清零为 `0` 项）。演练结束后临时工作区已彻底清理。
+
+### 跨宿主证据边界与剩余缺口清单
+
+- **已封闭可复用（沿用原实证与本轮增补）**：PR `#14` 路径对象身份/大小写交替/`<4KB` 对账（Windows & WSL POSIX 非 root 各 `17/17`）；PR `#17` 交错持久化/定向 `PostToolUse` 失败提醒结算（`46/46`）；PR `#18` `dsh` 首用装配与写前预检不覆盖；PR `#19` 公开证据索引与本地死链清理；PR `#20` `2026-12-04` 四宿主版本漂移探测、`Pi 1.8.0` 报文实证、`dsh 0.2.2-rc.5` 实模配对与 `agy 1.5.24` 代理归因修正；以及本节非 Codex 发行说明草案与冷接收/唯一写权实演。
+- **仍待外部动作或主线收口**：(1) 用户脱离本地 HTTPS 代理证书阻断后在本机原生终端补测 `agy 1.5.24` 远端登录与真实模型 `session/fork`；(2) Codex 桌面/IDE 残留入口核验、跨轮 `checkpointExtension` 恢复修复核收、主线复核已合入宿主集成分支的五案、整版 Astra 独立审核及 `v3.3.20` 正式发版决策（仍归主线与用户共同把关）；(3) `Claude Code` 在线入口与 `exp/cloud-portable-bundle`（PR `#13`）延续独立探索边界，不阻塞 3.3.20。

@@ -1,6 +1,6 @@
 ---
 name: maintain-task-continuity
-description: Preserve task state and unfinished work. Use before large reads or long work, on material context or user-selected mode changes, or for interruption, reconnect, recovery and handoff.
+description: Preserve task state and unfinished work. Use before large reads or long work, on material context or user-selected mode changes, or for interruption, reconnect, recovery and handoff. 长任务接续、上下文压缩、中断恢复和跨聊天交接时，保留目标、暂停和未完工作。
 ---
 
 # Maintain task continuity
@@ -9,69 +9,61 @@ Use current goal/authority and [entry duties](../deliver-demand-driven-outcome/S
 
 ## Modes and saved task state
 
-Honor the user's mode choice and host limits; reconcile goals, pauses, budgets
-and unfinished work after changes. Permission and collaboration modes differ.
-Ordinary continuation enables no Plan/Goal or new goal, resets no budget and
-lifts no pause. Complete achieved Goals through their lifecycle; plans are revisable.
-For bound windows, use [closeout](../verify-and-close-outcome/SKILL.md).
+Honor the user's mode, goals, pauses, budgets and unfinished work. Collaboration
+and permission modes are separate. Ordinary continuation preserves the chosen
+mode, budget and pauses. Start Plan or Goal only on explicit user selection.
+Complete achieved Goals through their lifecycle. Plans may
+change. For bound windows use [closeout](../verify-and-close-outcome/SKILL.md).
+To inspect Goal state, use `get_goal` or `thread/goal/get` on an owned connection.
+Bind the read to its task and time. Null means absent then. Failed reads leave
+status unknown. Observation requires no mode change.
 
-When mode state matters, use the host's read-only Goal query (`get_goal` or
-`thread/goal/get` on an existing owned connection), independently of collaboration
-mode. Bind task and time: null is absence at that read only; unavailable or failed
-reads stay unknown. Preserve status, budget and unfinished work; do not enable a
-mode to observe it.
+Use native state where sufficient. Bind a checkpoint when input freshness,
+recovery or completion needs more protection. Honor existing bindings and
+pauses. Call `inspect_task_state` at the workspace. Native call metadata
+identifies the caller. A shared session gives descendants no parent write right.
+For long work request `includeContext: true`. `recordedHostVersion` is historical.
+For `contextAssessment` (`assess-context`), supply the observed `epoch`,
+`expectedRevision` and `contextGeneration`, original observation and expiry, integrity evidence and
+sourced tail, work, handoff, recovery and safety estimates. The helper rereads
+counters. Reassess on input, revision or generation changes. Set `contextMaxAgeMs`
+for the work and account for the unobserved tail. A fit grants no authority.
 
-Use sufficient native state. Bind a file checkpoint when input freshness,
-unfinished-work recovery or completion needs protection the host does not supply;
-file creation alone is not a trigger. Honor existing bindings and pauses, and
-reconcile current input, effects and authority before revising or resuming them.
-Use available `inspect_task_state` at an explicit workspace; identity comes from
-native call metadata, not workspace selection. Missing state or a descendant's
-shared session cannot establish ownership of the parent's checkpoint.
-For long work or continuity, request `includeContext: true`. The old header's
-`recordedHostVersion` is separate from current host conditions.
-Its optional `contextAssessment` reuses `assess-context`: supply the prior epoch,
-expectedRevision and contextGeneration, original observation/expiry times,
-integrity evidence and sourced tail/work/handoff/recovery/safety estimates.
-The helper consumes fresh counters; changed input, revision or generation requires
-reassessment. A fit grants neither permission nor takeover. Choose `contextMaxAgeMs`
-for the work without restamping evidence or ignoring the unobserved tail.
-For checkpoint changes, use `manage_task_state` with current authority and the
-inspected epoch/revision. Retain input baselines, output predicates, pauses and
-unmet work; supply required revision reasons and dispositions.
-At rebind or recovery, align `result` with the authorized outcome and scope;
-put progress in `nextAction`, unmet conditions and sourced results.
-Retire only resolved or explicitly cancelled responsibilities; reasons and file
-matches prove neither authority nor whole-task completion.
-Honor access, disabled components and denials; inspect effects before retry.
-For reads without MCP execution observation, trusted compatible helper
-`status`/`read-native-input` (`--help`) proves no MCP identity/version.
-Replay and lock recovery stay separate.
+Use `manage_task_state` with current authority and the inspected epoch/revision.
+Preserve baselines, output predicates, pauses and unmet duties. Supply revision
+reasons and dispositions. Bind `result` to the authorized outcome and scope.
+Record progress in `nextAction`, with the remaining conditions and evidence.
+Retire only resolved or explicitly cancelled
+duties. File matches alone cannot establish completion. Honor access decisions
+and reconcile effects before retry. Trusted helper `status` and
+`read-native-input` give file observations without proving MCP identity or version.
+Keep replay and lock recovery separate.
 
-`canContinue` records whether concrete safe authorized work remains; it never
-requests a new turn or dispatches work.
-For necessary user/external input, use `false` and retain unmet conditions.
-Active or unfinished is insufficient; `false` neither ends, cancels nor pauses
-the task, and preserves later user input.
+`canContinue` records concrete, safe, authorized work. It dispatches nothing.
+Set it to false for necessary user or external input. Preserve the task, its
+unmet conditions and later inputs. A false value alone changes no task lifecycle.
 
-For truncated or damaged tool/file replies, recover the necessary missing spans
-from the original source or a supported bounded continuation. Check the recovered
-text before dependent effects; retain unaffected verified facts and leave only
-unresolved dependencies on hold. A successful read or valid JSON is not proof
-that instructions or evidence arrived completely and without character loss.
+Recover missing reply spans from the original before dependent action. Read
+captured Hook inputs with `read_task_input` or `read-native-input`. Follow
+`next` at its `expectedReceiptEpoch`. Reconcile receipt changes before joining
+pages. Reads preserve loss, resume and interruption flags. Replay requires the
+recovery token and the actual retained input.
 
-Retrieve missing captured text through `read_task_input` or `read-native-input`;
-these contain Hook inputs, not full history, attachments or progress. Pass each
-returned `next` cursor with its `expectedReceiptEpoch`; reconcile changed receipts
-instead of joining pages. Reading clears no input-loss, resume or interruption
-flags. When required, replay only host-retained current input through the helper
-using the status recovery token. A hash cannot reconstruct missing text.
-For native-input reconciliation, require an observed read and its complete returned
-evidence cursor. An unknown read with an empty pending list proves no absence;
-preserve the diagnostic and hold the dependent operation until evidence is sufficient.
-Prove dead ownership before lock recovery; preserve other sessions and failure
-watermarks. Missing/incompatible storage holds dependent effects until a surviving
-authorized host route restores sufficient evidence.
+Full reconciliation needs an observed read and complete evidence cursor. Beyond
+32 MiB, `includeNativeInputs` may return `recentCapturedInput`. Read `inputIndex`
+at `receiptEpoch` and verify its digest. Check all other inputs, pauses, authority,
+effects and writer against their sources. An unknown read leaves coverage unknown.
+Keep unmet duties and continue work with independent evidence.
+
+A same-turn rebind can return attachment locators in `nativeInputEvidence.enrichments`.
+Page with `read_task_input(reviewPage)` at the same epoch. Read the required
+text and images via `sourcePart` (indices 0 through `partCount - 1`). Use
+`reconcile-input` with the cursor. With the new epoch, reread a covered part or
+rebind the reviewed contract. Preserve pauses and unknown effects. Inspect
+changed sources before continuing.
+
+Verify the owner is dead before lock recovery. Preserve other sessions and
+failure watermarks. Recover sufficient evidence through an authorized host.
 
 ## Interruptions and changed surroundings
 
@@ -105,12 +97,28 @@ read-only native-call route for needed signals. It may be unknown before the
 first usage event; preserve state and choose a smaller justified next step instead
 of polling unchanged evidence. Arguments cannot choose another thread or model.
 
-Choose supported compaction, same-task renewal or a fresh task by the needed effect;
-context-copying forks serve causal branches. Before history can be omitted, retain
+Choose supported compaction, same-task renewal or a fresh task by the needed effect.
+Use a host fork when an alternative inquiry needs the history at the point of
+divergence and the result justifies its cost. Keep the question and authority
+bounded, reconcile its actual conclusion in the parent and verify closure of any
+owned work. A copied history carries the original context cost. Before history can be omitted, retain
 the goal, authority and pauses, verified results with source references, observed
 or unknown effects and unfinished work. On recovery, reuse valid results, reconcile
 loss and inspect the next necessary source. Repeated reads or renewals without
 progress call for changing the work unit, representation or permitted topology.
+After compaction, compare the last verified milestone and rebuild cost with
+the next step. Token usage describes the rebuilt window. `compaction` reports
+the current turn's observed duration and any earlier distinct completion.
+Compare `inputVerificationRemainingBytes` with the observed response span
+(`responseSpanSourceBytes`) even before the first rebuild. If that span or
+`compaction.sourceBytes` would consume the reserve, or rebuilds stall progress,
+preserve pauses and effects and prepare an authorized fresh carrier. At the
+limit, use a fresh `capacityObservation` to size the next recovery step. When
+`pendingUsage` appears, its window report may arrive after the tool returns. Keep
+the earlier pair's own time and window. Preserve verified progress and take a
+short step with an independent basis or prepare recovery. Reassess on a new
+paired report or material change. Reconcile inputs, pauses and effects from
+original host records. Keep the source until verified takeover.
 
 Local Codex CLI, app and IDE clients share the Codex foundation and configuration;
 app and IDE can continue the same project chat. Prefer supported same-task resume
@@ -121,18 +129,24 @@ Reuse proven common behavior and check only consequential entry differences.
 
 For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
-before dependent effects. It distinguishes ordinary root MCP execution, requiring
-current input, scoped quiescence and independent review, from an owned App Server
-controller. The owner supplies transport, writer ownership, verification, timing
-and recovery. Verify supported control within current authority; installation gives
-no control of existing Desktop/IDE tasks. Connection and source-tool registration
-are separate. Discovery is read-only; queueing messages or starting shared
-infrastructure needs bound authority. Preserve unrelated clients and requests.
+before effects. An ordinary root MCP transfer requires current input, scoped
+quiescence and independent review. On an owned App Server, use the registered
+`accord_request_handoff` when an eligible successor must take the sole-writer role.
+A parallel helper has no writer lease. Task-wide denials apply to every carrier.
+The owner binds transport, timing and recovery, then drives preparation, reviewed
+commit and release. Verify cold intake, useful continuation and writer ownership.
+Installation gives no control of existing Desktop/IDE tasks. Check connection and
+source-tool registration separately. Discovery is read-only. Queueing messages or
+starting shared infrastructure requires authority. Preserve unrelated clients.
 
 Keep the bound checkout unless transfer is authorized. Quiesce transferred writes,
 rebind the exact destination's authority, paths and state, and keep recovery until
 it has inspected the handoff and demonstrated safe continuation or the required
-pause. A summary or receipt alone is not takeover. Commit to one writer for shared
+pause. In a desktop chat, the source follows the successor through its first useful
+action or justified hold. Check the action against original evidence, each pause,
+pending effect and the writer. If any is missing, keep recovery, use the existing
+handoff authority to close the gap through permitted channels, and verify again.
+A summary or receipt alone is not takeover. Commit to one writer for shared
 effects; independent work may continue. Parent release may terminate descendants,
 so verify the successor and its required support can survive release. After target
 effects begin, reconcile them before rollback to avoid duplication. Handoff grants

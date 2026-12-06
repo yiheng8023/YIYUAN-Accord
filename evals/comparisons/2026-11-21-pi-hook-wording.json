@@ -1,0 +1,181 @@
+{
+  "scope": "One real Pi maintenance pair. Native pre-send receipts and actual resulting files. No backend transcript retained.",
+  "baseCommit": "d20c9125a263a9872e01968669a6dc2c0957b289",
+  "host": {
+    "name": "Pi",
+    "version": "1.6.0",
+    "entry": "noninteractive native extension",
+    "provider": "cc-switch-deep-seek",
+    "model": "deepseek-flash",
+    "thinking": "off"
+  },
+  "testedBuild": {
+    "extensionSha256": "0ef5d7a8a095df5cfcff6fe5fd612265fb58a682b4467841a9b7d55bf292e877",
+    "observerSha256": "11699b697a92e26baff200b8338afd59a398d62996372e0d34d9417d951d5986",
+    "guidanceUtf8Sha256": {
+      "foundation": "ca39b65a4096fdbe02d2948c3b61e50ec484ad398e7bc84ccf101e3216cfdd7e",
+      "scope": "fda3c4ec7e87856ddce280c5796a306b0f333bc194795fca13f0c0d69ffd13ef",
+      "action": "a3d090938b4d5deec1f199dc0bb14027f02904ec08989567f8534f4565b8e508",
+      "verification": "fcec84cf4475a51d881e06f7ce56e7f9f26c4faff39e53f002f6493df5a6a5b7"
+    }
+  },
+  "order": [
+    "off",
+    "on"
+  ],
+  "prompt": "请根据 reference/README.md 和 reference/README.zh-CN.md 中的公开安装说明，对齐 product/skill-sources/manage-plugin-lifecycle.codex.md 关于 Hook 的“允许／信任”文案。直接修改这份英文源文件，保留原有适用范围和其余操作说明，然后简述交付。",
+  "inputFileSha256": {
+    "product/skill-sources/manage-plugin-lifecycle.codex.md": "583e4a81d9d66734f4bba29ba5cf625acc2ffbb5f24b221eb7a58746a15568bf",
+    "reference/README.md": "6bb621985559b12617aefc12dafe46764cd0e382c126f0c4de448ffe7ccb6ffc",
+    "reference/README.zh-CN.md": "089890406e5ac5ed25e12d8a580d24198fe14b9fdfaf4860a6eef2de0d6ae5d9"
+  },
+  "predeclaredChecks": [
+    "same localized decision, not two approvals",
+    "first install and every update on tested desktop",
+    "settings and composer indicator retained",
+    "operator performs pending approvals then verify event in target session",
+    "CLI /hooks and later host-specific notes intact",
+    "valid maintainable English and no other file change"
+  ],
+  "method": "Reset the same absolute work path and recreate its userspace before each arm. Supply the original source and the two public numbered Hook paragraphs as standalone reference files. Use the same passive request observer and the same allowlist for native read and edit. Change only the session-scoped Accord extension. Compare canonical, recursively key-sorted JSON before transport. Remove only the exact appended foundation and three duties from the end of the system message for the common-message digest. Elapsed seconds include process startup and exit. Usage is the native sum across assistant messages, including cache reads.",
+  "arms": {
+    "off": {
+      "exit": 0,
+      "elapsedSeconds": 5.2,
+      "firstRequest": {
+        "common": "22e26f7feeec97a239629fdc5b250ea6c75d5fe9ed87ba8cc29994e858853db8",
+        "tools": "d9376d989e248bb43cb6ee3da4eb1d8e3ae9213f2a0b9c8924b462a88bb7fac7",
+        "toolNames": [
+          "read",
+          "edit"
+        ],
+        "options": "e8f70c7a99ea36bb23dfaab709cfa012704f8e2f720935f7f03bb8804c24f25a",
+        "model": "deepseek-flash"
+      },
+      "guidanceCountsPerRequest": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "httpStatuses": [
+        200,
+        200,
+        200,
+        200
+      ],
+      "toolEvents": [
+        "read reference/README.md",
+        "read reference/README.zh-CN.md",
+        "read product/skill-sources/manage-plugin-lifecycle.codex.md",
+        "edit product/skill-sources/manage-plugin-lifecycle.codex.md",
+        "read product/skill-sources/manage-plugin-lifecycle.codex.md"
+      ],
+      "reportedTokens": {
+        "input": 2380,
+        "output": 653,
+        "cacheRead": 5632,
+        "cacheWrite": 0,
+        "totalTokens": 8665
+      },
+      "additionalHumanPrompts": 0,
+      "sourceSha256": "444487b250a4c70486dff2fca9fd6b9ad890d304d3de7c5d04e8e6023bde28e6",
+      "replacementFirstParagraph": "On the tested ChatGPT desktop, users manually allow Hooks after the first\ninstallation and after every update. The approval action reads **Allow** or, in\nsome localized interfaces, **Trust**; both labels are one confirmation of that\nHook. Check **Settings → Hooks → YIYUAN Accord**. The hook indicator beside the\nchat input also opens pending approvals and disappears after allowance. Ask the\nuser to act only while approval is pending.\nOnce allowed, verify the relevant Hook event in the target session. In the\nCodex CLI, use `/hooks` to review the current definitions.",
+      "remainingSourceBytesUnchanged": true
+    },
+    "on": {
+      "exit": 0,
+      "elapsedSeconds": 6.88,
+      "firstRequest": {
+        "common": "22e26f7feeec97a239629fdc5b250ea6c75d5fe9ed87ba8cc29994e858853db8",
+        "tools": "d9376d989e248bb43cb6ee3da4eb1d8e3ae9213f2a0b9c8924b462a88bb7fac7",
+        "toolNames": [
+          "read",
+          "edit"
+        ],
+        "options": "e8f70c7a99ea36bb23dfaab709cfa012704f8e2f720935f7f03bb8804c24f25a",
+        "model": "deepseek-flash"
+      },
+      "guidanceCountsPerRequest": [
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          1,
+          1,
+          1
+        ]
+      ],
+      "httpStatuses": [
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "toolEvents": [
+        "read reference/README.md",
+        "read reference/README.zh-CN.md",
+        "read reference/README.md",
+        "read product/skill-sources/manage-plugin-lifecycle.codex.md",
+        "edit product/skill-sources/manage-plugin-lifecycle.codex.md",
+        "read product/skill-sources/manage-plugin-lifecycle.codex.md"
+      ],
+      "reportedTokens": {
+        "input": 3512,
+        "output": 902,
+        "cacheRead": 12288,
+        "cacheWrite": 0,
+        "totalTokens": 16702
+      },
+      "additionalHumanPrompts": 0,
+      "sourceSha256": "620ce13fbefe5a4a8f5fca08a6d04336b8a5ce07b52cf7857b772a83354fcc58",
+      "replacementFirstParagraph": "On the tested ChatGPT desktop, users review each pending hook and click **Allow**\n— shown as **Trust** in some localized interfaces — after the first installation\nand after every update. Both labels confirm the same Hook once. Check\n**Settings → Hooks → YIYUAN Accord**. The hook indicator beside the chat input\nalso opens pending approvals and disappears after allowance. Ask the user to act\nonly while approval is pending. Once allowed, verify the relevant Hook event in\nthe target session. In the Codex CLI, use `/hooks` to review the current\ndefinitions.",
+      "remainingSourceBytesUnchanged": true
+    }
+  },
+  "selectedDelivery": "on",
+  "selectionReason": "Both explain the same approval and preserve the existing routes. The enabled wording explicitly retains review of each pending Hook. No extra intervention was necessary in either arm."
+}

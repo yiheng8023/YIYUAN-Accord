@@ -5,7 +5,7 @@
 [The v3.3 consensus and plan](operations/PLAN-v3.3.md) owns current decisions,
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
-is the machine validation projection. The 3.3.18 release distributes the applicable
+is the machine validation projection. The 3.3.19 release distributes the applicable
 ChatGPT/Codex adaptation. Earlier releases and host observations keep their historical
 identities. The separate Claude Code candidate is built locally for verification.
 
@@ -33,6 +33,20 @@ flowchart TD
 ```
 
 See the [reader-facing example](../README.md#how-it-works) and the [detailed system diagram](operations/PLAN-v3.3.md#稳定关系与动态方法).
+
+In Codex, events such as task startup give Accord an opportunity to supply
+guidance. The host model interprets the user's goal and decides whether a
+workflow would help. The development adapter can search the host's installed
+catalog by words in workflow names and descriptions, including workflows omitted
+from the model's initial list. It can also show enabled descriptions for
+semantic comparison across languages. For an explicit-only workflow, the
+coordinator checks the author's instructions, invocation policy and delegated
+authority, then obtains the reviewed source for the current task or sends the
+native Skill item in an authorized turn. The user can describe the work in their
+own words. Acceptance traces the original request, who selected the method,
+what reached the executor and what changed in the result.
+[Capability lookup and invocation](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare)
+
 For example, a drawing reader can report its units and supported operations.
 If it loses write access, the assistant can still inspect the drawing and
 explain which requested change needs a different authorized route. If the
@@ -41,20 +55,39 @@ still applies. The component supplies the domain facts. Accord helps the
 assistant decide which earlier assumptions and results need checking.
 
 The [user guide](user-guide.md#english-user-guide) carries installation, Hook
-trust, privacy and actual entry conditions. ChatGPT desktop Codex, local Work,
-Codex CLI and the selected VS Code extension path reuse applicable common
-mechanisms. General upstream IDE plugin restrictions and version-bound native IDE
-observations must be reconciled by build and function; neither erases the other.
-Cloud-orchestrated Work lacks the package's local command Hook route. Entry
-conditions do not change the portable duties or past evidence.
+trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
+the selected VS Code extension path reuse applicable common mechanisms. Work
+Local can use these mechanisms when its orchestration and execution are local.
+Its formal acceptance is deferred for 3.3.20. Reconcile upstream IDE plugin
+restrictions and native IDE observations by build and function.
+The package's command Hooks and MCP Hooks use local orchestration. Eligible
+cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
+Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
-The portable outcome and authority contracts do not require Codex events or
-protocols. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter;
-`runtime/task-checkpoint.cjs` and its byte-checked packaged mirror are this
-adaptation's state implementation, including its optional `codex-context` reader.
+The portable outcome and authority contracts require evidence of the user input,
+execution identity, effects and their final state where the task depends on
+them. A host adapter can supply this evidence through supported trusted Hooks or
+through an authorized controller that owns the relevant operations and observes
+their native events. For example, an App Server client can submit and steer
+turns, observe tool results and read the final status after an interruption.
+Coverage and cleanup follow the operations and resources the controller owns.
+[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+Explicit Skill and MCP calls can support bounded work using the sources they
+can observe. Claims about recovery, ownership transfer and closure require
+evidence of the corresponding state transitions. When a necessary observation
+is unavailable, the graph and task state retain that gap and affected operations
+wait for it. `runtime/native-state-mcp.cjs` forwards to the packaged Codex adapter.
+The checkout's `runtime/task-checkpoint.cjs` forwards CLI, Hook and library calls to
+the package implementation. The maintainer verifier checks the source digest in
+the checkout facade. Guidance identifies the helper the caller actually invoked.
+Each installed package carries the complete checkpoint and its
+optional `codex-context` reader.
 Their repository location does not make those interfaces universal requirements.
 Keep host formats, observations and controls within the applicable adaptation;
 replace them by evidenced equivalents when adapting another host.
+
+<a id="future-host-adaptation-isolation-and-reuse"></a>
 
 ### Host adapter isolation and reuse
 
@@ -63,6 +96,13 @@ Group a host family by evidenced protocol, state and control semantics. Verify
 entry capabilities, coexistence, independent upgrades and any state migration at
 their actual boundaries. The local Claude Code candidate exercises this design
 with independent packaging and shared guidance from the current Accord sources.
+
+For each selected entry, read the host's documented interface and verify the
+installed version, execution path, effective permissions and state ownership.
+Exercise the entry through normal use and observe the result and its post-state.
+Reuse core evidence when the implementation and relevant conditions match.
+Check the entry's own differences, such as the App Server turn boundary,
+IDE controls, or the phone-to-host communication in Remote.
 
 | Responsibility | Shared meaning and implementation | Host-owned implementation and isolation |
 |---|---|---|
@@ -100,9 +140,11 @@ selected lifecycle guidance.
 
 ### Local Claude Code candidate
 
-The builder reads the current Accord manifest, coordination guidance, applicable
-Skills, license and notices. It supplies Claude-specific capability, continuity
-and lifecycle guidance, then records the source and package hashes in `build.json`.
+The builder reads [shared package metadata](../product/plugin-metadata.json),
+the [portable Skill sources](../product/skill-sources), license and notices.
+It can build a complete marketplace with the Codex directory removed. It supplies
+Claude-specific capability, continuity and lifecycle guidance, then records the
+source and package hashes in `build.json`.
 Claude's native `SessionStart` and `SubagentStart` Hooks deliver three duties
 selected when the plugin is built. The Claude Skill directs the agent to
 reuse the meta-guidance present in the session or read the bundled translation
@@ -110,15 +152,16 @@ when needed. The translation links to the packaged Chinese text when the bundle
 moves to a different machine or directory. Claude handles execution,
 interruption and restoration through its native task history.
 
-Use the repository's Python 3.11–3.14 development environment, Node.js and Claude
+Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
 Code. Build into a new directory and validate before loading for one CLI session.
-The builder stages the files and places the build record and complete package
-before the marketplace manifest. If a move fails, the builder returns entries
-that still match its staged files. Retry the same path after it removes the empty
-output directory. If it reports remaining output, inspect that path or use a
-fresh directory. The strict checks validate the local plugin and marketplace
-manifests and structure. Use the observed sessions below for runtime evidence.
-[Build and retry evidence](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback)
+The builder requires a trusted destination parent and creates a private (`0o700`) staging container under that parent before publishing through one exclusive directory rename (or hard link for single-file POSIX projections) without overwriting an existing destination. Staging isolation under `0o700` enforces cross-account protection only on volumes with `FILE_PERSISTENT_ACLS` or permission-enforcing POSIX filesystems; on Windows, destinations on non-ACL volumes (determined via handle-resolved `GetVolumeInformationByHandleW` on `output.parent` without requiring `READ_CONTROL`, resolving relative paths and reparse parents) fail closed with `ENOTSUP` before staging so no unprotected staging artifacts are created.
+On Windows persistent-ACL volumes (under the trusted destination parent precondition), the publisher captures parent identity/SD and fails closed before publication (`EACCES`) if an object has neither inheritable parent ACEs nor a token default DACL (`TokenDefaultDacl == NULL`) rather than drifting `SE_DACL_PRESENT`/`SE_DACL_PROTECTED` flags; after publication, as defense in depth during ACL update and readback, it pre-locks published member handles with `FILE_READ_DATA`, without `FILE_SHARE_DELETE`, and with `FILE_FLAG_OPEN_REPARSE_POINT`, verifies object identities, non-reparse status, and parent boundaries, applies creation-equivalent access controls (`SetNamedSecurityInfoW` with parent auto-inheritance or derived explicit default-DACL ACEs when a parent grants no applicable inheritable ACEs), and re-verifies identity, final path, DACL SDDL, present/NULL state, and `SECURITY_DESCRIPTOR_CONTROL` flags (`SE_DACL_PRESENT`, `SE_DACL_AUTO_INHERITED`, `SE_DACL_PROTECTED`) by handle across 100% of published objects (including ordinary, one-generation `NoPropagateInherit`, non-inheritable, and container-inherit-only parents).
+On POSIX systems, staged members inside the `0o700` wrapper follow normal process `umask`, `setgid`, and default ACL inheritance (macOS `limit_inherit` rules and legacy `renameat2(RENAME_NOREPLACE)`-unsupported filesystems such as older overlayfs or NFS remain documented limits).
+Once published, principals with write access to the parent directory govern the destination by parent policy.
+A failure before publication leaves the destination unchanged unless another writer created it concurrently—in which case retry requires inspecting destination state first rather than assuming absence; both single-file and directory publishers unify post-publication reporting with the published path, any incomplete steps (`destination permissions unknown` and/or `staging cleanup`), and no destructive rollback—recovery must verify the same published object first.
+The strict checks validate the local plugin and marketplace manifests and
+structure. Use the observed sessions below for runtime evidence.
+[Earlier build and retry evidence](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback)
 
 ```sh
 python -B scripts/build_claude_plugin.py --output ../accord-claude-dev
@@ -129,12 +172,19 @@ claude --plugin-dir ../accord-claude-dev/plugins/yiyuan-accord
 
 Edit the [shared coordination Skill](../product/skill-sources/deliver-demand-driven-outcome.md)
 to change an entry duty. Its source markers identify the host introduction and the
-three duties used by the Claude Hook. Both hosts receive ordinary Markdown. Use
+three duties used by the Claude Hook and the Pi extension. Use
 `python -B scripts/build_claude_plugin.py --codex-entry-output ../accord-codex-entry.md`
 to render the Codex copy for review. A Claude build checks each event’s 1,800-byte
 budget and binds its Hook to the rendered Skill. If installed members become
 mismatched, the Hook exits with an error. Rebuild from source after editing.
 [Entry tests and CLI observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
+
+For the shared capability and verification Skills and the two meta-guidance texts,
+edit the portable sources and keep the corresponding Codex package files in sync.
+The shared continuity text contains the introduction and interruption guidance.
+Keep the Codex mode and handoff sections in its packaged Skill. The
+[adapter tests](../tests/product/test_claude_code_adapter.py) compare these
+shared portions and rebuild each host's affected outputs with its peer absent.
 
 For lifecycle authoring, edit the [shared Skill source](../product/skill-sources/manage-plugin-lifecycle.md)
 and the applicable host's guidance. Render the Codex Skill to a fresh file with
@@ -160,6 +210,25 @@ Squirrel as the Windows local Code reference for the current adapter. If a user
 report or host change points to a packaging difference, check the affected MSIX
 session's engine, effective configuration, Hook behavior and observed result.
 
+### Local Pi extension
+
+Build a self-contained extension from the same English foundation and the scope,
+action and verification sections of the ordinary-task guidance. Choose a new
+output file. Load it for a single Pi session with the native extension flag.
+
+```sh
+python -B scripts/build_pi_extension.py --output ../accord-pi.mjs
+pi -e ../accord-pi.mjs
+```
+
+The extension appends missing guidance to Pi's existing system prompt at
+`before_agent_start`. Pi owns its tools, permissions, session and cancellation.
+It loads only this generated file. No reference to the source checkout or
+another host's package is required. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
+records which instructions reached the model and what each arm delivered.
+
+### Shared coordination across hosts
+
 The existing [verification Skill](../plugins/yiyuan-accord-codex/skills/verify-and-close-outcome/SKILL.md)
 distinguishes an event and its retellings from later use and verified results.
 For material repeats under the Agent's control, it compares a decision-relevant
@@ -178,6 +247,52 @@ Keep cross-host handoff explicit: select authorized data, reconcile identity,
 pauses and uncertain effects, verify the target's acceptance and one writer, and
 retain a usable recovery actor outside anything being replaced or removed.
 
+For automatic handoff, identify the files or other resources in scope, the
+native conversation that holds the history, and the user's unfinished task
+separately. Record the host's own identifiers where it exposes them. A host can
+work in a folder without a project or Git repository. Several sessions may use
+that folder, and one session may contain a succession of tasks. Match a proposed
+receiver to the authorized resources, remaining work and last verified effects.
+Keep the source available when that match or the receiver's takeover is uncertain.
+An idle source can still accept a write. Check the old writer's actual scope
+and the receiver's acceptance before treating a handoff as complete. Scope
+also matters after a restart. Reopening stored history in a new process can
+resume the same conversation, while a different conversation in the same
+folder may have received none of the work.
+Where a host replaces the active session, keep the source session locator and
+check which session is active after a failed transfer. A veto can leave the
+source active. A later failure can leave the successor active even after it
+has written the result. Reopen the source when needed and read the actual
+result before retrying. Revoking an old session API establishes only what that
+API controls. For editor integrations, check file contents independently of
+the review UI. A change can already be on disk while it still awaits review.
+When a shell job continues in the background, cancelling the turn can leave
+its writer active. Check the job's terminal state and read the destination
+before another session takes over or repeats the write.
+If the user wants to stop a particular background job, use the host control
+for that job when available. On recovery, match its outcome to the destination
+and resume from the last verified write. A remote destination may have its own
+receipt even after the local process exits. When a reply is missing, query
+the destination using the original operation identifier if it supports lookup.
+If it already committed the write, keep that result. A zero count supports a
+fresh submission when the lookup is authoritative and the earlier request can
+no longer take effect. Otherwise use a documented idempotent retry if available
+or keep the effect unresolved. An operation identifier can support lookup even
+when repeated submissions create additional effects.
+
+<a id="withdrawing-a-shared-file-edit"></a>
+
+Before undoing an edit in a shared file, compare the proposal with the file
+as it stands. A whole-file restore can overwrite a user's later save even on
+a different line. Reverse only the changes attributable to the proposal when
+the differences are clear. Keep the current contents if the edits overlap and
+the intended result is uncertain. An editor can close a pending review on
+save and display “Accepted” without anyone having clicked accept.
+[Resource and session examples](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r136-entry-continuity) · [Two-session handoff and process restart](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r137-independent-entries) · [Native replacement, interruption and edit review](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r138-native-successor-and-edit-review) · [Ordinary maintenance, job cancellation and undo](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r139-ordinary-maintenance-and-rollback) · [Stopping an individual job and preserving a user's edits](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r140-job-stop-and-user-edits)
+
+For the effect of retrying with or without checking a destination receipt, see
+the [five receiver observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r141-receiver-and-shared-edits).
+
 Before admitting a second adapter, check at least same-looking task IDs in both
 hosts, overlapping workspaces, unsupported/unknown capabilities, failed updates,
 old/new state formats, removal during unfinished work and shared-library changes.
@@ -186,12 +301,13 @@ does not prebuild empty candidate interfaces or schedule another adaptation.
 
 The current 3.3 foundation is the [English translation](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)
 of the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md).
-The Chinese text is the semantic basis; its translation and source are pinned
-separately. Entry hooks load English, while Chinese remains available on demand.
-The package loads one English foundation and one task coordination body. The existing
-entry reader supplies both at supported SessionStart and SubagentStart events;
-the guidance-only SubagentStart handler leaves parent state untouched.
-UserPromptSubmit captures the current input and supplies a bounded reconciliation
+Both follow the [reviewed bilingual editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance).
+The Chinese text is the semantic basis. Its translation and source are pinned
+separately. In the ChatGPT/Codex adapter, the entry reader supplies the English
+foundation and task coordination guidance at supported `SessionStart` and
+`SubagentStart` events. The Chinese source is available on demand. The
+`SubagentStart` handler leaves parent state untouched.
+The Codex `UserPromptSubmit` hook captures the current input and supplies a bounded reconciliation
 notice with an authorized guidance locator; it does not repeat the full bodies
 or establish their adoption. Exact source
 identity and primary exposure are included in package validation. Positive
@@ -255,6 +371,35 @@ peer-feedback corrections and later verification. It introduces no new router,
 watchdog or per-task ceremony. A file read is not a typed Skill-call receipt;
 observed adoption is not a counterfactual measure of Accord's contribution.
 
+In the Codex development adapter the ordinary entry matches enabled Skills to
+the next substantive operation. When the host shortens a useful description,
+the existing inventory can search the native names and descriptive text with
+`skillQuery`. On desktop the installed helper can use the bundled Codex executable when PATH has no CLI. The root MCP forwards the host-supplied path. An entry that prohibits approval may decline the mixed read/write coordination tool before the plugin sees the request. Use an available native inventory or the installed metadata helper only within the current executor’s permissions.
+A single native inventory supports up to three alternative phrases and returns
+up to eight enabled word matches. A miss also returns up to 24 enabled
+descriptions for the host model to compare by meaning. The browsing order
+brings standalone workflows from the user scope forward, including when a
+plugin's qualified workflows share that scope. The model still compares
+the descriptions for the current task. If the word matches do
+not fit the work, set `semanticOffset: 0` and use its `nextOffset` to continue
+browsing as needed.
+
+The coordinator checks the selected managed source and policy. With
+`skillRequest.useInCurrentTask: true`, `search_skill_catalog` provides the
+verified original for the current task. For a separate supported turn, attach
+the prepared native Skill item alongside the original task request. A source
+that reserves invocation for the user also binds delegated
+selection. A material capability gap, recurring workaround or likely reduction
+in rework can justify comparing a maintained public alternative under the
+current authority. The acceptance evidence is the choice in the original task
+and its effect on the deliverable. A native-only initial setup is supported.
+Installed Skill packs and configuration managers are optional. Existing host
+marketplaces and public capability searches supply candidates for a specific
+need. Installation and trust follow the user's applicable decisions. Verify a
+native replacement against that need before releasing a redundant task route.
+Shared installations retain their owners, dependents and recovery responsibilities.
+[Ordinary-entry acceptance](operations/ACCEPTANCE-v3.3.md#r150-acceptance)
+
 ### Responsibility before packaging
 
 The inherited duties are coverage indexes, not thirteen modules or a fixed
@@ -294,6 +439,15 @@ extensions and their output cannot promote themselves to user authority. A Hook
 can guard supported execution points; do not extend that claim to other paths or
 confuse a model interpreting conflict advice with deterministic enforcement.
 
+When a choice can change the outcome, compare feasible combinations of host
+functions, installed workflows, integrations and reliable external resources.
+For example, a project Skill can identify the right distinction, the host can
+read the actual state, and a maintained vendor source can resolve a version
+question. Compare the expected benefit with permission, upkeep and exit costs.
+Use task results to keep, replace or retire a component or an obsolete check.
+Record which duty transfers and inspect its new owner before releasing the old
+route. The original evidence stays bound to the version that produced it.
+
 Context exposure is part of that responsibility. Keep controllable standing
 guidance small and load applicable detail on demand. Distinguish a capability
 catalogue from full instructions, tool output and retained history. Resolve
@@ -315,6 +469,8 @@ and explicit retention decisions. Native operations can combine effects: the
 observed Desktop settings deletion handler archives supplied tasks before
 deleting a worktree. Those effects need their respective authority. The source
 records this code observation and its limits; no deletion experiment was run.
+
+<a id="current-candidate-and-scoped-connections"></a>
 
 ### Current release and scoped connections
 
@@ -346,6 +502,13 @@ The historical3.3.6 slice, following3.3.5, added bounded support for host-author
 
 That retained implementation reuses source-bound record validation for a same-execution late-input origin and Goal-chain attribution. This lookup neither skips uncovered human input nor changes read windows, permissions, Goal dispatch or recovery eligibility. A readable source segment is separate from execution attribution, reconciliation and complete recovery.
 
+#### Interfaces in the maintained Codex adapter
+
+Use the manifest and tools exposed by the installed version. The 3.3.19 release
+exposes three state tools and `coordinate_task_execution`. The 3.3.20
+adapter adds `search_skill_catalog`, the same-turn long-bind review described below
+and a progress-change reminder in binding results.
+
 The package exposes one brief coordinator and four independently discoverable specialist
 Skills for capabilities, continuity, verification and plugin lifecycle. Native
 SessionStart and SubagentStart supply the English meta-guidance translation and the same
@@ -359,7 +522,7 @@ checkpoint Hook's recovery evidence, preserving its bounded snapshot budget.
 Startup guidance reads the packaged brief, with no task-state access. A missing
 brief is an entry failure; unavailable optional details hold only dependent work.
 The package also registers one host-managed stdio MCP process with
-`inspect_task_state(cwd, includeContext?, contextMaxAgeMs?, contextAssessment?)`. It reuses checkpoint `status` and returns a selected
+`inspect_task_state(cwd, includeNativeInputs?, includeContext?, contextMaxAgeMs?, contextAssessment?)`. It reuses checkpoint `status` and returns a selected
 subset of the caller's native MCP metadata separately from that snapshot. The
 caller selects an absolute workspace; the tool does not attest it as the host's
 current cwd. The state read does not write checkpoints or business files, open a control connection or dispatch
@@ -379,8 +542,8 @@ the full contract, and recheck current input, revision, digest and recovery flag
 before dependent effects. The saved file contains baselines and predicates, not
 the omitted current business-file observations; inspect those files separately
 when needed. This fallback neither empties unresolved duties nor raises the bound.
-The separate `manage_task_state` tool reuses `bind`, `pause`, `retire` and
-`reconcile-input` in that same runtime and storage. It accepts only their declared fields, caller-observed
+The separate `manage_task_state` tool supports `bind`, `pause`, `retire`,
+`reconcile-input` and `renew-input-origin` in that same runtime and storage. It accepts only their declared fields, caller-observed
 epoch/revision and workspace; native root identity and `nativeTurnId` come from
 MCP metadata. The helper checks the turn initially and again under the input lock
 before publication/deletion, including host continuation that retains the human
@@ -394,9 +557,44 @@ checkpoint write. It binds the verified cursor to the exact receipt, input basis
 epoch, session and workspace; inspection never writes this proof or accepts it
 from caller parameters. It only locates source evidence for revalidation. The
 ordinary origin search remains 16 MiB and the retained origin-to-EOF validation
-window remains 32 MiB. An older or changed basis, pause or unverifiable prefix
+window remains 32 MiB. To classify a window at that origin, the context reader
+uses adjacent records from the header or from spare read capacity. A compaction
+start in that prefix stays open until a completion matches its thread, turn and
+item ID. Input verification starts at the original anchor. A coherent retry
+compares all prefix bytes used by the observation.
+For a native bind at the current receipt and an existing matching revision,
+each of the initial and commit proofs may reread its exact retained window once
+after a same-file append. Each scan reads at most 32 MiB from the anchor plus a
+64 KiB header. The ordinary read-only retry budget stays cumulative. A changed
+prefix, new input or control, incomplete record, or another append during the
+retry still holds publication.
+An older or changed basis, pause or unverifiable prefix
 still holds dependent actions; saving a cursor neither rolls its origin forward
 nor establishes unlimited continuity or takeover.
+When that window is exhausted, explicit current-host input inspection can
+locate one newer desktop receipt in the bound rollout, using the receipt's
+file modification time to guide the search. The lookup reads the 64 KiB
+header and at most 32 further 64 KiB pages. It matches the typed human text,
+its adjacent native completion and the Hook output carrying the same receipt
+epoch and workspace. The input index and source digests support readback.
+Missing or misleading times, long records and exhausted probes leave the
+input unlocated unless those original records can be verified.
+Surrounding input coverage stays unknown. Only the complete prefix verifier
+can supply a cursor for reconciliation or a guarded state change.
+In the 3.3.20 adapter, `bind` on an already bound task can stream up to
+96 MiB from the original input anchor in a cancellable 15-second request.
+The r227 reader can follow successive ordinary turns when the native records
+account for each transition, the model and permissions, and the captured
+user inputs. Workspace instructions reloaded by the host retain references
+to both original records so their effect on the task can be reviewed.
+The r228 reader also recognizes a paired date rollover and a Desktop update
+that interrupts a turn. After a verified update boundary, the checkpoint
+keeps the interrupted turn's source range as an unresolved condition across
+subsequent binds. Effects on individual targets require their own readback.
+If the tool returns bound media
+locators, open them through `read_task_input` before `reconcile-input`, then
+inspect and rebind the current receipt. An ordinary inspection can still report
+unknown coverage. A missing transition leaves the previous checkpoint intact.
 For client integration, bind/pause/retire parameters, contract changes or error
 reconciliation, use the [task-state client guide (Chinese)](task-state-clients.md).
 Every bind explicitly supplies `result`, `inputs`, `outputs`, `nextAction` and
@@ -414,7 +612,7 @@ An execution error requires post-state inspection; a successful operation with
 oversized inspection details returns a compact success receipt rather than hiding
 the applied mutation. Transport failure does not establish absence of prior effects.
 The same process exposes `read_task_input(cwd, index?, offset?, maxChars?,
-expectedReceiptEpoch?, sourcePart?)` for recovery text or a bound native source
+expectedReceiptEpoch?, sourcePart?, reviewPage?)` for recovery text or a bound native source
 part. It reuses `read-native-input` without
 another store or control connection, selects only the root session from native
 call metadata and returns captured-input pages with their original hashes and
@@ -472,6 +670,17 @@ Standalone startup resolves configured state/session/home/temp paths against its
 original cwd, then leaves the plugin cache directory before serving. This avoids
 pinning a Windows cache directory during native replacement without rebinding
 relative state paths. It does not itself reload code already held by an old process.
+
+In the r155 developer package, a trusted `PreToolUse` for Bash and MCP calls
+asks the existing local MCP process about a recent failed operation. It reads
+the last 16 KiB of the current native transcript. If this window contains
+current-turn reasoning or commentary but no deciding event, the reader extends
+it once to 64 KiB. A matching failed item
+requires the same thread and turn, then a header check binds the workspace.
+An available later model request can receive recovery guidance. An ephemeral
+session or a task ending immediately after the failed tool can miss this signal.
+Tool permissions, execution and remedy selection stay with the host and agent.
+
 The checkpoint connects UserPromptSubmit, SessionStart, SessionEnd and Interrupt.
 The development-only Stop continuation was withdrawn from the product. These
 connections establish available mechanisms, not demonstrated ordinary-task adoption
@@ -489,9 +698,10 @@ until an explicit rebind reconciles new requirements.
 This adds scoped task state, no daemon, command executor or extra model call.
 The helper never decides user authority or whether the selected predicates fully
 express the goal. It leaves semantic judgment, execution and unsupported paths
-with the host Agent. Unfinished checkpoints survive session end; verified or
-explicitly cancelled tasks can retire only their checkpoint files. Proven dead
-locks have an explicit recovery operation.
+with the host Agent. Unfinished checkpoints survive session end. Retirement of a
+verified or explicitly cancelled task removes the matching checkpoint and input
+receipt and may retain a minimal acknowledged-failure generation. Proven dead locks
+have an explicit recovery operation.
 Recovery callers serialize owner inspection through deletion using a shared
 `.lock.recovery` gate; ordinary operations keep their existing state/input locks.
 State-lock recovery does not acquire the input lock, so two locks left by dead
@@ -512,7 +722,9 @@ before rejecting a concurrent input failure; partial deletion is also compensate
 These operations preserve failure watermarks and are not an external-writer
 transaction. If failure storage or compensation itself cannot work, the native
 caller must hold and recover through sufficient means; cross-process protection
-is unknown. Transport and bound checkpoint JSON remain bounded to 128 KiB.
+is unknown. The named `--hook UserPromptSubmit` capture and token-bound replay
+transport allow up to 8 MiB of JSON. Other helper transport and bound checkpoint
+JSON remain bounded to 128 KiB.
 The root-task input receipt retains successfully captured native input text and its hash
 in event order, bounded to 8 MiB without silent truncation. Recognized historical development Stop
 callbacks are not appended as user input; explicit recovery replays remain labeled.
@@ -678,15 +890,9 @@ an implementation of dependency-scoped adaptation in an ordinary host session.
 
 The current capability map, duty references, work sequence and scenarios serve
 review of the consensus plan and its machine validation projection. Version 3.3
-uses human-maintained dynamic documents, not the historical plan generator.
-Their callers earn their present place. The duty `dependsOn` view checks implementation order;
-it is neither a live execution graph nor a ban on runtime feedback loops.
-
-An index or graph may improve repeated lookup and affected-change analysis.
-Compare that benefit with construction, refresh, staleness, coverage, memory
-and maintenance cost. Direct queries, host facilities and other representations
-are equally eligible. A visible map does not establish actual discovery,
-selection or execution. Do not build a universal host/model/tool catalogue.
+maintains the current consensus in its documents. The duty `dependsOn` view
+records implementation order. Runtime decisions follow actual task conditions
+and feedback.
 
 The uncalled self-contained graph demonstration was removed from the current
 tree. Its
@@ -704,6 +910,170 @@ Compare required effects, evidence, fit, maintenance, license, permissions and
 full adoption/use/recovery/exit cost. Stop when further search is unlikely to
 change the safe choice. Discovery grants no installation, account, data or cost
 authority; a specialist label does not establish domain quality.
+
+<a id="dynamic-relation-graph"></a>
+
+#### Using the dynamic relation graph
+
+The [current plan](operations/PLAN-v3.3.md#dynamic-graph-work) selects a
+rebuildable graph for two uses. Maintainers can trace requirements, components
+and evidence to find what a change affects. In an ordinary task, people and
+Agents can ask what is relevant to the goal, what remains open, who can act
+and which source supports the answer. An execution or handoff uses the
+authorized host entry to act and verify its effects.
+
+| Data | Owning source | Example query |
+| --- | --- | --- |
+| Design, criteria and coverage relationships | Consensus and acceptance documents, with stable identifiers and machine mappings in `product/development.json` | Which obligations, cases and evidence need review after a criterion changes? |
+| Components, capabilities and resources | Git and manifests for declared relationships. Current host observations for effective availability, health and access | Which available capabilities can take part in this task, and what depends on them? |
+| Task goal, authority and effects | User decisions, native receipts, protected checkpoints and verified effects at the target | What must be inherited, and who holds write authority for this workspace at the requested point? |
+| Acceptance, package and publication | Evidence scoped to the evaluated subject, package identity and verified publication records | What does this result support for this candidate and its operating conditions? |
+
+Use the existing stable identifiers to derive relationships during import.
+A node can stand alone and stay addressable by its identifier and source.
+Create a typed edge when an owning source supports the relationship.
+One node can carry several labels, including several values for the same
+dimension. Use labels for selection, with dimensions such as entry, claim and
+duty. Use typed properties for values that need interpretation or comparison,
+such as an effective time or a result. Projections retain the node's identity
+as its labels change. Interpret permissions and outcome status against their
+own source, scope and revision.
+Keep each fact and edge attributable to an owning source, its location,
+revision or effective time, and its applicable scope. Keep the graph as a
+rebuildable projection of authorized data. When prose leaves a relationship
+ambiguous, resolve it at the owning source and record the confirmed meaning
+there before importing it as fact. A correction submitted through a graph
+client goes through that source's authorized write path, then refreshes the view.
+
+Refresh the affected relationships from their sources. An update notification
+can schedule refresh asynchronously. Each query uses an identified set of
+source versions and can synchronously verify those versions before returning.
+On startup, after a notification gap or on a source
+mismatch, reconcile against the sources to catch changes, renames and
+deletions. Refreshing the same verified source set should produce the same view.
+Historical views resolve the original revisions and observations. To reconcile
+competing claims, compare the owning source, subject, revision, applicability
+and effective time. Return both sources and the uncertainty for an unresolved
+conflict. Check the owning source before acting on a stale or disputed fact.
+Hold the dependent action if the fact remains uncertain. Query access follows
+the task's actual source permissions.
+
+Start with a local, read-only view and on-demand refresh. Evaluate reuse of
+the existing update and host mechanisms against the actual refresh need. Add
+sources and consumers as they demonstrate an effect. Generate maintenance
+tables, dependency views and task summaries from queries when they cover
+actual readers. Account for lookup time, context, manual synchronization,
+refresh, fault recovery and upkeep before retiring a repeated view. Keep
+decisions, rationale and the evidence behind them at their owning sources.
+
+##### Development and application graph boundaries
+
+Keep the meaning of nodes, typed relationships and provenance portable.
+Maintain a separate source set, index, access policy and resource lifecycle
+for each side.
+
+| Boundary | Development and maintenance | Application |
+| --- | --- | --- |
+| Facts and readers | Authorized project sources, candidate packages, cases and maintenance evidence | The owning host's current task, workspace, effective authority, relevant inputs and effects |
+| Queries and state | Impact analysis, evidence joins and release maintenance on pinned revisions | Task-scoped plans and recovery from a bound read of current host state |
+| Access and failure | Maintainers read the sources needed for that review and can re-derive the index | The host enforces task access. A missing or stale view falls back to owning sources, with affected actions held until their facts are known |
+
+Use an explicit, versioned contract for shared definitions or logic that
+ships through the normal release path. Observations from application work
+reach maintenance through an authorized evidence submission with only the
+needed facts and provenance. Review that submission on its own scope before
+using it for acceptance. Each side derives and retires its own index.
+
+##### Querying the local views
+
+These entry points return `yiyuan-accord-relation-graph/v1`. The envelope names
+its `domain`, observation `state` and exact `subject`. Named `sources` hold
+locators and digests for stored bytes. Each node has an opaque ID, a kind,
+multivalued labels, properties and source references. Each edge has a type,
+two node IDs, properties and source references. A source reference pairs a
+source name with a JSON Pointer. A filtered result includes only edges whose
+two endpoints remain in the view. Query results can include isolated nodes.
+
+- From a maintenance checkout, run
+  `python -B -m yiyuan_accord release-graph --revision HEAD --focus A06 --json`.
+  To trace how the product should discover a suitable Skill, use
+  `--focus duty:research-learning-and-reuse`. The duty gives its activation
+  condition, required outcome, normal entry and failure criterion. Follow
+  `case-tests-duty` to the declared cases and `maps-to-native-capability` to
+  the mapped host interfaces and their source references. The design review
+  records its proposed probe. Task-time availability and candidate acceptance
+  need observations from their respective owners.
+  To review a changed file, pass its exact repository-relative path to
+  `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
+  or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
+  at the requested Git revision. A host projection links to its manifest
+  and declared mechanism files in that exact package. A package declaration
+  alone leaves behavioral impact unknown. Cases name their oracle files and any
+  explicitly declared package files. Obligations name their criterion file
+  and document anchor. Case duties and obligations in the same declared
+  scope supply further review context. An absent file mapping leaves its
+  behavioral impact unknown.
+  The command reads committed definitions and package bytes. Omit the focus
+  to see all nodes. Repeat `--label DIMENSION=VALUE` to match all the given
+  labels on each selected node. To add an acceptance observation, provide
+  `--run`, `--report-sha256` and `--readback-sha256` from the owning review.
+  The command matches the Git subject and package against the pinned report
+  and its initial and repeat readback.
+  Older readbacks may leave individual obligation verdicts attributable
+  only to the report.
+  A declaration-only query leaves acceptance unobserved.
+- From a bound root Codex task, call Accord `inspect_task_state` with the exact
+  task `cwd` and `applicationGraph: true`. An observed graph references the
+  native call and the checkpoint at the reconciled input epoch and revision.
+  It includes the goal, open items, protected input files and required output
+  checks. A changed input puts the task's output basis under review even when
+  an individual output still matches its predicate. The task links the inputs
+  and outputs; the checkpoint defines dependencies at that level. When an
+  authorized revision becomes the new input basis, `inputBasis: "current"`
+  means the observed input bytes agree with that basis. Verify that the
+  output actually accounts for the revision. The native source includes the
+  file observations referenced by the graph.
+  With `applicationGraphFocus: "docs/requirements.md"` use an exact path from
+  the saved contract to see one input and the related outputs, or one output
+  and its input basis. The focused view omits open-item details. If a long
+  task exceeds the graph response budget, `textDetails` reports shortened
+  nodes. Each shortened node uses `textPreview` and keeps its exact checkpoint
+  reference. Paused and held tasks omit the next action from either view. Use
+  ordinary state inspection with the checkpoint locator to read full text and
+  predicate details before relying on them.
+  Unavailable graphs carry a reason. Recheck the current sources before effects.
+- To inspect a cooperative handoff owned by the current task, call
+  `coordinate_task_execution` with `action: "inspect"`, the root `cwd`,
+  the exact `operationId` and `applicationGraph: true`. The ledger supplies
+  the current writer of that scope and the operation record in one read.
+  After reopening, the graph reads the ledger through a read-only connection
+  and preserves pending WAL frames for the owning writer.
+  Its observed cold intake and first continuation refer to their actual target
+  turns. A source-approved intake supplement points to its own verified user
+  item on that target, with the source writer still retained during intake.
+  A later transfer can change the scope writer while those historical
+  observations keep their original identities. Missing observations stay unknown.
+  The graph omits full prompts and lease tokens.
+
+<a id="async-coordination"></a>
+
+### Synchronization and asynchronous work
+
+Independent work, such as checks and reviews against a frozen candidate, can
+proceed asynchronously. Carry the operation identity, owner, scope, input
+revision and observable outcome so a later reply or resumed task can recover
+its meaning. Treat notification and completion events as prompts to reconcile
+the actual effect. Duplicate or out-of-order replies keep their original
+identity and revision. If the effect is unknown, inspect the target before
+retrying, compensating or releasing its resources.
+
+Synchronize at dependent decisions. Confirm each action's necessary conditions
+when it proceeds. A transfer of write responsibility checks the current sole
+writer, the receiver's acceptance and any pending effects. A publication
+rechecks the exact candidate, acceptance and the authority that covers it.
+Use the owning source's version precondition when it supports one. When a
+source changes or an effect remains unknown, hold dependent work and let
+independent work continue. Earlier evidence carries its original identity.
 
 ### Environment, topology and failure
 
@@ -751,6 +1121,14 @@ not autonomous detection. Prior user rescue remains a failed autonomous result.
 
 ### Host-owned native handoff
 
+The sending Desktop chat retains recovery until it can compare the receiver's
+first useful action or justified hold with the source evidence, active pauses,
+pending effects and the actual owner of writes. Reuse the user's authority for
+covered follow-up. A discrepancy calls for reconciliation before release of the
+affected duty. A cold app-created chat can receive a handoff record while its
+Accord state interface still lacks a native human-input basis. Supported input
+and actual takeover are checked separately. [Desktop transfer](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#app-task-input-compatibility)
+
 Long-lived state readers retain their optional context-reader code when the
 runtime loads. Native updates may retire the original package directory before
 the first context query; that query must not resolve code from the retired path.
@@ -758,8 +1136,9 @@ Transcript data is still read only on demand. A missing optional module leaves
 ordinary status usable and is reported when context is requested; code loading
 does not establish permissions or adopt a newer on-disk runtime generation.
 
-The Codex package's separate `coordinate_task_execution` MCP tool
-connects a current root task to native Skill discovery, prepared typed Skill input
+The development adapter exposes `search_skill_catalog` for native Skill inventory.
+The separate `coordinate_task_execution` MCP tool also supports inventory and
+connects a current root task to prepared typed Skill input
 and a bounded task-owned fresh target. Its [ordinary-root interface](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 owns the exact request, review and recovery schema. `native-task-execution.cjs`
 binds actual root metadata, checkpoint revision and stable protected inputs;
@@ -851,7 +1230,9 @@ The repository connection and session entries forward to the independently
 packaged implementations through fixed paths and digest-bound source checks.
 Native evidence collectors include the package-local dependencies when those
 facades are used; retained full-copy histories keep their original source set.
-The checkpoint's direct CLI and Hook entry remains a byte-checked mirror.
+The static verifier checks the digest recorded by the checkout checkpoint entry.
+At runtime the entry loads the package implementation by its fixed path. Retained
+full-copy checkpoints keep their original byte check.
 Controllers may expose its optional `accord_inspect_context` dynamic tool to the
 source. The connection replies from the actual request identity and native journal;
 model arguments cannot select another task or operation. Unknown first-use signals
@@ -901,6 +1282,23 @@ are bound before native creation, and requests during intake are pumped as well;
 a nested proposal while a transfer is in progress is refused without queuing.
 This is a same-controller path, not automatic cold recovery or arbitrary thread
 adoption. Project/sidebar association alone establishes none of these bindings.
+
+An SDK connection owner can supply `afterSourceTurn` when it has independent
+evidence about the business outcome. The callback runs after a successful native
+source turn. For example, the owner can check that a required file is absent,
+the write restriction applies to the source role, and one authorized receiver
+is available. It can keep the current source, hold it for reconciliation, or
+request a fresh receiver. The handoff uses the completed source receipt, the
+current writer token and the usual independent checks on authority, effects and
+the target. A denied task, a real pause or an unknown write outcome calls for a
+hold. An owner decision and a model's native tool proposal have distinct origins.
+The owner path retains the native unsubscribe reply through its final ledger
+read. If source activity changes in that interval, the target keeps its lease
+pending reconciliation. Adoption uses the independent verifier and checks the
+source guard inside the same SQLite transaction that settles the transfer.
+An independent reader of the active lease cannot settle an owner transfer with
+the ordinary three-argument recorder call. Previously settled transfers retain
+their existing restore path.
 
 When a caller imposes material time or usage limits, communicate them to the
 executing actor before dispatch and preserve capacity for verification and exit.
@@ -1013,6 +1411,20 @@ and effect review remain separate requirements. No general pagination migration
 or retirement is justified by this small sample alone.
 
 ### Context timing
+
+A typed usage record and its window report identify a response in the current
+context generation. While that window is pending, `pendingUsage` retains the
+newer count and its source. A fresh earlier pair is labeled
+`previous-paired-response` and keeps its original time and window. The normal
+assessment requires a fresh window before it can advise continuing. A legacy
+host that publishes only window reports keeps its existing behavior.
+A Desktop rebuild can supply a window once the rollout proves completion.
+
+At the retained input read limit, `includeContext` can return a nested
+`capacityObservation` for the bound execution from a bounded read of the same
+rollout. Those samples can inform recovery planning. The outer observation
+stays unknown and the assessment preserves recovery. Existing input, pause and
+ownership checks continue to apply.
 
 Unknown capacity/efficiency signals require short work spans and early checkpoints;
 that fallback rule is not proof of historical prediction or an optimal margin.
@@ -1248,6 +1660,11 @@ Current and parent applicability retain `current-applicability-unsupported` and
 may append `source-analysis-reference-kind-mismatch` or
 `current-observation-reference-kind-mismatch` after the preceding row and reference
 checks pass. Optional execution witnesses retain their existing rejection strings.
+For an execution role on an entry with multiple modes, set `profile.mode` to
+the observed host mode. The verifier checks selection in the current candidate
+and at the execution's source revision. In a joined system episode, establish
+authority and the writer before the action, connect the action to feedback and
+adoption, and verify the final post-state.
 `obligationEvidenceRejectionCodes`, when present, is a sorted, deduplicated list
 of those static kind codes or `supplementary-base-case-not-admitted` from the
 first failed check. It aggregates across rejected witnesses without attributing

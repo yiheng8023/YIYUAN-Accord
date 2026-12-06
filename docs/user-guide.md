@@ -8,22 +8,22 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发为 **ChatGPT/Codex 适配**，包括下列已选本地入口及其 Remote 路线。Work 是 ChatGPT 的使用模式，不能因技术包名含 Codex 就把本地 Work 排除。本版源码另含可独立构建的 Claude Code dev.4 适配。隔离 CLI 和 Windows Squirrel 版 Desktop Code 的实测均在本机受控网关收到完整启动指导。下方安装命令安装 ChatGPT/Codex 插件。[Claude 实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。源码可独立构建 Claude Code dev.5 预览及 Pi 会话扩展。Claude CLI 2.1.332、Pi 1.6.1、DeepSeek Harness 和 Antigravity 的入口各有当期观察。下方命令安装 ChatGPT/Codex 插件。[多宿主实测记录](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 以下入口说明于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
 | 入口 | 当前使用说明 |
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
-| VS Code 中的 Codex 扩展 | 保留为当前已选适配路线，已有具体版本的原生指导送达、Accord MCP 响应及输入恢复记录。核对实际扩展／后端、配置、信任与加载条件；编辑器终端中的 CLI 是另一条路线，不能替代扩展自身的观察。 |
-| ChatGPT 桌面中的本地 Work | 属于当前已选适配路线，使用支持所需插件、Hook/MCP 的本地编排与执行模式；仅能本地执行工具不代表编排也在本地。 |
-| 云端编排的 Work、Synced Work | 当前官方文档不支持插件 Hook；Synced Work 的管理员 MCP Hook 不等同于本包的本机命令 Hook，不作为本包的替代安装路线。 |
-| Remote 桌面或手机 | 可作为已选本地宿主的交互控制通道；须核主机实际参与及控制端差异，手机不是独立运行本包的环境。 |
+| VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
+| ChatGPT 桌面中的 Work Local | 3.3.20 延期正式验收。编排和执行均在本机时，OpenAI 保留受支持的 Hook。后续按同一实际任务核实运行位置、工作目录、Hook、状态 MCP、任务结果和退出。 [OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
+| 云端编排的 Work、Synced Work | 云端编排的 Hook 支持限符合条件的组织管理员配置的全局 MCP Hook。Accord 插件附带的命令与 MCP Hook 都要求本地编排。工具在连接设备上执行时，仍按编排位置判断。 [云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
+| 手机 Remote 与所连电脑 | 手机上发送提示、处理审批、查看结果。电脑运行 Accord，执行任务并保留权限与恢复状态。重连后可在手机核对同一任务的结果。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
 
-官方通用插件页仍写明 IDE 扩展不支持插件，并引导通过 ChatGPT 桌面或 CLI 安装；仓库同时保留了具体 IDE 构建的管理界面与原生参与实证。这项差异尚不能归结为所有版本都不可用，也不能反向保证所有版本都完整支持。按实际构建和必要功能核验，已有通过保留原范围；不把未重测写成能力被取消。
+2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。首次安装请从桌面或 CLI 开始。已配置的项目可以在兼容 IDE 与桌面之间继续对话。[对话同步说明](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-当前[Work说明](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices)中的“Local computer access with Work Cloud”由云端协调并连接本机执行；能访问本地文件不表示它等同本地Work。安装执行者应先识别具体模式及Hook支持，旧任务也不会仅因启用同步而自动变更模式。
+桌面端能否选择执行环境，取决于实际版本、账号与工作区。Work Cloud 可在云端协调并连接获准的本机工具和文件。使用 Accord 的命令 Hook 或状态 MCP 时，请核对该任务的本地编排、执行和实际加载。Work 的执行环境无法确认时，可在桌面 Codex 中选择已验证的本机项目。启用 Work Cloud 的本机访问后，旧任务仍按原模式核验。 [Work 执行环境](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 当前 Hook 和状态 MCP 通过独立的 `node` 命令运行。安装执行者应确认**实际宿主进程**能找到兼容 Node；另一个终端能运行，或宿主内部自带 Node，都不能替代该核验。
 
@@ -36,16 +36,18 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。
 
 1. 核对当前宿主、运行时、已有配置和插件，以及正式发行的精确 tag。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 用下方 CLI 命令登记 3.3.19 的插件来源。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. 请已有权限的助手通过宿主支持的插件管理入口登记 3.3.19 来源，也可以自行登记。使用终端时可运行下面的命令。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
    ```
 
-   这条命令只登记来源。CLI 在 `/plugins` 中切到该来源，查看并安装 YIYUAN Accord；桌面使用实际可用的插件目录与来源入口。本项目来源不等于已被官方公共目录收录。
+   这条命令将来源登记到当前终端进程实际使用的 Codex 配置目录。如果目标入口使用自定义配置目录（例如通过 `CODEX_HOME` 指定），安装执行者应使用同一配置目录登记来源，并确认目标入口能看到 `yiyuan-accord`。CLI 在 `/plugins` 中切到该来源，查看并安装 YIYUAN Accord；桌面使用实际可用的插件目录与来源入口。本项目来源不等于已被官方公共目录收录。
 3. 确认宿主或组织允许使用插件，再在目标作用域启用 Accord。CLI 可对 `/plugins` 内已安装项按 `Space` 启停；桌面的全局插件使用开关和单插件启用分别核对，具体界面以所用版本为准。
 4. **首次安装和每次更新后，手动允许 Hook。** 当前桌面实机使用中，用户均需审阅 Accord 的当前 Hook。按界面显示点击“允许”或“信任”，即可确认该 Hook。可在 **设置 → 钩子 → YIYUAN Accord** 管理，也可点击对话输入区的钩子提示进行允许；存在未信任Hook时会出现该提示，允许后消失。CLI 输入 `/hooks` 审阅并信任；其他版本、入口和回退流程由安装执行者核对实际支持的确认方式。没有可用路径时明确报告限制，不据安装成功声称已生效，也不把另一 CLI 的信任状态直接外推到桌面。安装、启用或声明字节相同都不能替代用户确认。不要用手工修改信任摘要或全量放行代替审阅。当前[官方信任规则](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)说明未获信任的插件 Hook 会被跳过，CLI 操作见[审阅与信任](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)。
-5. 让执行者核对实际 Hook 参与、MCP 连接、插件来源和版本。首次安装按所用版本完成会话初始化；后续升级或回退可在支持[热刷新](https://github.com/openai/codex/releases/tag/rust-v0.154.0)的宿主中由既有会话采用，仅在实际版本要求时新建会话或重载。已加载的旧会话、目录中可见的 Skill、静态 `host-check` 都不能单独证明生效。
+5. 核对插件来源、版本、实际 Hook 参与和所需的 MCP 连接。首次安装按所用版本完成会话初始化。升级或回退时保留原任务的暂停与未完工作，完成宿主要求的确认后，先查原会话能否加载目标版本。原会话无法切换时，再按该入口支持的方式重载或接续任务。
+
+在实测的 Codex CLI 0.171.0 中，`/hooks` 的勾选框控制启用，详情里的 `Trust` 显示信任状态。事件总列表底部若显示 `t trust all`，按 `t` 可一次确认所有待审阅项。先审阅列表，仅在同意其中每一项时使用。[该版本的菜单实现](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs)
 
 如果已有具备相应权限的 AI 助手，可以直接交给它：
 
@@ -55,7 +57,17 @@ Accord 的通用设计与模型厂商、宿主适配分离；当前正式分发�
 
 ### 从目标开始
 
-可以说：“把这份材料整理成可交付成果”“按这些条件完成修改”“继续未完工作，先核对上次实际做到了哪里”。你无需先把请求翻译成 Skill 名、工具调用或检查点格式。
+先给助手材料，再说清你想拿到什么。例如：“请把这两份记录整理成待办，标明哪些已完成、哪些现在能做、哪些要等。每条注明依据。”也可以直接交代要修改什么，或请助手核对进度后继续未完工作。你无需先选 Skill、工具或检查点格式。
+
+初装只需宿主和 Accord。已启用的 Matt Skills 等工作流会和宿主能力一起按实际任务选择。先考虑哪种方法能让成品更可靠或少返工。你用日常语言表达目标即可，助手核对并采用适合的工作流，把方法用在成品上。CC Switch 等管理工具按需使用。有实际缺口或可预见的改进时，助手会比较宿主市场或公开来源。新增安装、启用或信任由你确认。替换或退出已用扩展前，先核接替效果、现有使用方和恢复办法。
+
+有时助手能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，助手应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
+
+例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
+
+**长聊天什么时候会交接？** 压缩后还能保留目标、暂停和未完事项，并完成下一步时，可以留在原聊天。如果继续工作会丢失这些信息，或剩余空间不足以完成下一步和必要的恢复，助手应主动准备交接。入口须能在你的授权内启动接收方。接收方核对原件，交付首项实际结果或说明有据可查的暂停，才算接管。任务涉及写入时，还要确认同一份工作只有一方在写。入口受限时，助手应说明具体卡在哪一步，并保留源端恢复能力。[开发版的实测与限制](operations/PLAN-v3.3.md#r228-continuity)
+
+**一次任务里，助手具体帮了什么？** 在一次开发维护中，受托助手要回答“命令失败后，能否更早提醒”。它自行查阅宿主文档、试了两种退出结果。维护者随后把有效的方法接入开发包。在桌面内核使用预设收尾回复的试验中，失败提示已进入该回复的输入。另一次，作者先提醒留意可用的 Skill，协调者才代选平时需要点名的复盘方法，交出了用例漏检原因。两次记录分别说明了谁先提出方法、实际改进了什么。日常任务可以直接说目标。[维护实证与适用范围](operations/PLAN-v3.3.md#r158-work)
 
 Accord 的目标是让助手按实际任务研究可行性，发现宿主设置、选项、模型、权限、工具、项目和会话操作、记忆、自动化及扩展能力，协调需要的部分并验证结果。工具列表不是发现范围的全集，发现也不代表全部启用。已选模型、推理强度、限制和用户操作继续有效；不要求先重置环境，不因发现另一种配置便擅自改回默认。
 
@@ -73,52 +85,60 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 
 ### 排查、更新与退出
 
+更新后若原聊天仍显示旧运行时，先保存当前工作、暂停条件和待处理操作。正常关闭并重新打开承载任务的宿主，在同一档案恢复原聊天。若新版 Hook 请求信任，请亲自审阅。用下一条输入核对实际加载的包版本或路径，并确认原有暂停仍有效，再继续获准的操作。
+
 固定提交来源变更时，若宿主提示来源已登记且与新来源不同，先由执行者保留未完任务、原来源和恢复副本，再按当前宿主支持的流程只替换具名来源。3.3.12更新时，Codex 0.166.0-alpha.6实测使用`codex plugin marketplace remove yiyuan-accord --json`后重新登记当时3.3.12的固定提交并安装，已核默认来源与启用状态。安装结束时旧聊天仍加载MCP3.3.11；随后正常重启，在同一聊天实测3.3.12并另核包字节及当前输入。其余来源与当前用户设置保留，重启时的外部配置变化按实际字段另行对账。此操作观察保其版本范围，不将反复安装当作刷新。
 
 | 现象 | 由执行者优先核对 |
 |---|---|
 | 看不到 Accord 标记或 MCP 调用 | 核对指导是否进入、适用 Skill 或原生操作是否实际发生、必要结果是否成立。Skill 读取可能显示为普通命令；MCP 按需调用，次数不代表参与程度。展示或读取本身也不证明全部职责落实或收益。 |
 | 安装后看不到或不参与 | 入口是否支持插件、组织与全局开关、目标作用域内的启用状态、新会话是否加载。 |
+| Codex CLI 0.171.0 启动时提示没有完整的本地安装包 | 先核对终端实际启动的 Codex。使用包含所需组件的官方发行包。若错误同时提示可跳过后台服务，可在原命令中加上 `--no-daemon` 重试，保留原有参数。 |
+| Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让助手或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。 [首用实测](operations/PLAN-v3.3.md#r180-work) |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
-| 显示旧版本或更新后无变化 | 安装来源与精确包、当前加载进程/会话；新进程成功不证明已有会话已恢复。 |
+| 显示旧版本或更新后无变化 | 助手核对安装来源、安装包和原聊天当前应答的进程版本。 |
+| 升级后旧聊天还能回复，助手却打不开原来的工作流 | 继续在原聊天交代任务即可。助手会从当前目录查找工作流，并核对实际加载的版本。开发版也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，助手会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
+| 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。助手可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由助手说明具体用途。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
 
 ### 版本与证据
 
-下表中的接续链接保留原观察时点的称谓，现经[历史导航](operations/CONTINUATION.md)查阅对应原件；当前工作统一见[计划](operations/PLAN-v3.3.md#current-work)。各版记录不自动代表后续版本的状态。
+版本表链接指向各版的原始记录或收尾。当前工作见[计划](operations/PLAN-v3.3.md#current-work)，更多往期记录见[历史导航](operations/CONTINUATION.md)。
 
 | 版本 | 公开记录与含义 |
 |---|---|
 | 3.3.2 | `ef8bde2a` 的原绑定 18 案、17 范围、52 义务资格及 11 项 CI，详见[发行复核](../research/reviews/2026-10-21-functional-realization-release-audit.md)。 |
 | 3.3.3 | `1d965e79` 修复新版根会话格式误判，保留身份、输入和恢复校验。 |
-| 3.3.4 | `e58f016a` 的文字与维护说明补丁，发行和 CI 记录见[更新日志](../CHANGELOG.md)及[当前接续](operations/CONTINUATION.md#当前事实)。 |
-| 3.3.5 | `9825f03f` 的 Goal 来源与续轮兼容补丁，保留身份、暂停与恢复校验；精确 CI 全11项通过。发行、本机采用及未完恢复条件分别见[当前接续](operations/CONTINUATION.md#目标与当前写者)。 |
-| 3.3.6 | `fc30f8e6` 的推理设置、工具目录增量与新根Goal接续兼容补丁；精确CI #1040全11项成功，正式发行标签为[v3.3.6](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.6)。发布、本机安装、实际加载与完整重绑分别见[当前接续](operations/CONTINUATION.md#目标与当前写者)。 |
-| 3.3.7 | `d972da27` 的用户目标设置/清除、正文省略及独立状态观察兼容修正；精确CI #1043全11项成功，正式标签为[v3.3.7](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.7)。发布、安装、实际加载与完整重绑分别见[当前接续](operations/CONTINUATION.md#目标与当前写者)。 |
-| 3.3.8 | `213dbea2` 的Skill目录、环境组合与完整快照变化检测修正；[CI #1046](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41081944936)全11项成功，正式标签为[v3.3.8](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.8)。发布、本机更新和实际加载见[接续](operations/CONTINUATION.md#目标与当前写者)。 |
-| 3.3.9 | 退役确认、精确文本/部分输入视图、有限并发读取及既有经验/接续/交互控制指导修正；发行、CI和实际采用见[接续](operations/CONTINUATION.md#目标与当前写者)，原失败及证据限制保持。 |
-| 3.3.10 | 原生交接可选时间字段兼容、仓库转发与测试路径核验修正；验证、发行与实际采用状态见[接续](operations/CONTINUATION.md#目标与当前写者)，不扩大实际恢复或收益承诺。 |
+| 3.3.4 | `e58f016a` 的文字与维护说明补丁，发行和 CI 记录见[更新日志](../CHANGELOG.md)及[原版接续记录][continuation-3.3.4]。 |
+| 3.3.5 | `9825f03f` 的 Goal 来源与续轮兼容补丁，保留身份、暂停与恢复校验；精确 CI 全11项通过。发行、本机采用及未完恢复条件分别见[原版接续记录][continuation-3.3.5]。 |
+| 3.3.6 | `fc30f8e6` 的推理设置、工具目录增量与新根Goal接续兼容补丁；精确CI #1040全11项成功，正式发行标签为[v3.3.6](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.6)。已核本机安装与实际加载，完整重绑仍待恢复。见[原版接续记录][continuation-3.3.6]。 |
+| 3.3.7 | `d972da27` 的用户目标设置/清除、正文省略及独立状态观察兼容修正；精确CI #1043全11项成功，正式标签为[v3.3.7](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.7)。发布、安装、实际加载与完整重绑分别见[原版接续记录][continuation-3.3.7]。 |
+| 3.3.8 | `213dbea2` 的Skill目录、环境组合与完整快照变化检测修正；[CI #1046](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41081944936)全11项成功，正式标签为[v3.3.8](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.8)。发布、本机更新和实际加载见[原版接续记录][continuation-3.3.8]。 |
+| 3.3.9 | 退役确认、精确文本/部分输入视图、有限并发读取及既有经验/接续/交互控制指导修正；发行、CI和实际采用见[原版接续记录][continuation-3.3.9]，原失败及证据限制保持。 |
+| 3.3.10 | 原生交接可选时间字段兼容、仓库转发与测试路径核验修正；验证、发行与实际采用状态见[原版接续记录][continuation-3.3.10]，不扩大实际恢复或收益承诺。 |
 | 3.3.11 | `3a39ed98` 的入口指导和维护验证修订；[发行原件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)与原 CI／采用记录各保其身份。 |
-| 3.3.12 | 取消、严格来源兼容和仓库验证器修正，细化既有核验指导；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.12)，提交 `e6b3594c5f56091ecf9a03d58a845c1a206c53cf`。C11 本地1461项及18案／17范围资格通过；托管、安装和实际加载分别见[当前接续](operations/CONTINUATION.md#目标与当前写者)，不证明普遍收益。 |
-| 3.3.13 | 有界已批准命令前缀目录、精确空选区及普通输入UTC排序兼容；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.13)，提交 `2a1bf4cbb4e34de25cc144f1ef2693815dac3dfc`。精确r100候选通过1468项本地检查及原18案／17范围资格；托管终态、安装和实际加载分别见[接续](operations/CONTINUATION.md#目标与当前写者)，历史角色及对照限制保持。 |
-| 3.3.14 | 资产回溯与开发／发布链维护：修正Shell观察、Git原件读取、CI取消条件及独立脚本入口；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.14)，提交 `55b675ff5ef02c8b09470328b71f1b549f4c7b14`。本地1483项及CI #1064十项通过；运行包仅版本清单变化。本机安装及当前聊天MCP采用已核，标签CI与收尾另见[接续](operations/CONTINUATION.md#目标与当前写者)。 |
-| 3.3.15 | 维护者`check-snapshot --summary`可选控制台视图、有限已选版本契约及文档校准；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.15)，提交`f7bf747b950c777e717cc60760f13dc3397c730b`。本地1,487项及三静态、18案材料四轴和正式两阶段已核；包内仅版本清单变化。托管、安装、实际加载与收尾分别见[接续](operations/CONTINUATION.md#目标与当前写者)，不签新运行能力或普遍收益。 |
-| 3.3.16 | 开发文档及资产维护、有限版本契约，统一ChatGPT/Codex、本地Work和已选VS Code入口说明；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16)，提交`df7a198853dc7e71e98cbd2362f5451dcbc18199`。1,487项本地回归、三静态、四轴审阅、正式两阶段和CI #1069十项均通过。包内仅版本与描述清单变化，本机安装、当前聊天新版加载和用户手动Hook允许已核，标签CI #1070十项成功；收尾记录见[当前计划](operations/PLAN-v3.3.md#current-work)，不宣称新增运行能力。 |
-| 3.3.17 | 已核实配置 metadata 的兼容修复，补齐组合回归并隔离测试夹具前提。[发行源码](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17)为 `1fe60c2c7febd83c60287510873fe830642825f6`。1,492 项本地回归、三静态、四轴审阅及正式资格均通过。CI #1071 和标签 CI #1072 各 10 项均通过。本机安装、当前聊天加载和用户手动允许新版 Hook 已核。详情见[当前计划](operations/PLAN-v3.3.md#current-work)。 |
+| 3.3.12 | 取消、严格来源兼容和仓库验证器修正，细化既有核验指导；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.12)，提交 `e6b3594c5f56091ecf9a03d58a845c1a206c53cf`。C11 本地1461项及18案／17范围资格通过；托管、安装和实际加载分别见[原版接续记录][continuation-3.3.12]，不证明普遍收益。 |
+| 3.3.13 | 有界已批准命令前缀目录、精确空选区及普通输入UTC排序兼容；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.13)，提交 `2a1bf4cbb4e34de25cc144f1ef2693815dac3dfc`。精确r100候选通过1468项本地检查及原18案／17范围资格；托管终态、安装和实际加载分别见[原版接续记录][continuation-3.3.13]，历史角色及对照限制保持。 |
+| 3.3.14 | 资产回溯与开发／发布链维护：修正Shell观察、Git原件读取、CI取消条件及独立脚本入口；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.14)，提交 `55b675ff5ef02c8b09470328b71f1b549f4c7b14`。本地1483项及CI #1064十项通过；运行包仅版本清单变化。本机安装及当前聊天MCP采用已核，标签CI与收尾另见[原版接续记录][continuation-3.3.14]。 |
+| 3.3.15 | 维护者`check-snapshot --summary`可选控制台视图、有限已选版本契约及文档校准；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.15)，提交`f7bf747b950c777e717cc60760f13dc3397c730b`。本地1,487项及三静态、18案材料四轴和正式两阶段已核；包内仅版本清单变化。托管、安装、实际加载与收尾分别见[原版接续记录][continuation-3.3.15]，不签新运行能力或普遍收益。 |
+| 3.3.16 | 开发文档及资产维护、有限版本契约，统一ChatGPT/Codex、本地Work和已选VS Code入口说明；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16)，提交`df7a198853dc7e71e98cbd2362f5451dcbc18199`。1,487项本地回归、三静态、四轴审阅、正式两阶段和CI #1069十项均通过。包内仅版本与描述清单变化，本机安装、当前聊天新版加载和用户手动Hook允许已核，标签CI #1070十项成功。 [收尾记录](operations/PLAN-v3.3.md#3316-发行结果与收尾) |
+| 3.3.17 | 已核实配置 metadata 的兼容修复，补齐组合回归并隔离测试夹具前提。[发行源码](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17)为 `1fe60c2c7febd83c60287510873fe830642825f6`。1,492 项本地回归、三静态、四轴审阅及正式资格均通过。CI #1071 的 10 项通过，标签 CI #1072 补跑后累计 10 项通过。本机安装、当前聊天加载和用户手动允许新版 Hook 已核。详情见[收尾记录](operations/PLAN-v3.3.md#release-3.3.17-closeout)。 |
 | 3.3.18 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18)的精确源码为 `699b24c3092edbafc431f0760a539eeca3f175e3`。双语首页和架构图已更新，普通回执说明已精简。1,492 项本地回归、三项静态检查、独立审阅和正式验收通过，[CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) 全部 10 项通过。[标签 CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) 补跑后全部 10 项通过。 每次更新仍需手动允许 Hook。 |
 | 3.3.19 | 桌面安装助手现能说明两种 Hook 允许入口，CLI 可用 `/hooks`。四条安装命令指向已核验的发行标签。[正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
 
-Accord 不训练模型、不扩大上下文、不越过宿主权限，也不注册 Stop 自动续轮或自动增加对话回合。长程控制由用户选择宿主的相应能力。参考指导、接口可用或人工救援不能代替普通任务中的实际效果；必要条件不足时保留限制和未完事项。
+Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 Stop 后的续作由用户选择的宿主长程控制决定。经授权的受控交接会在接收方发起所需的原生回合。通过普通任务核对实际效果，并保留仍存在的限制和未完事项。
 
 协调可能增加上下文、延迟、计算、指令冲突与维护负担。增量价值需要公平对照并同时考虑质量、自动化程度、人工协调和总成本；合理额外开销不等于失败，“省用量但仍需用户盯着”也不能替代必要自动化。首轮[两对有限试行](../research/evaluations/accord-toggle-v1.md#2026-10-30-首轮有限试行)已完成：两组交付均正确，启用组报告用量和耗时更高；这不构成普遍收益、性能或统计结论。
 
 当前指导要求助手在经验可能影响下一步时，从获准的宿主记忆或任务记录中取回相关内容，核对来源、适用条件与反例，再观察实际采用的结果。重复尝试前应明确什么条件改变、哪项检查能区分原因，或正在等待什么可观察的变化；保留有依据的重试与等待。一次纠正不必写成永久规则，过期经验也应在权限范围内修订或退出。指导已提供不保证每次都被正确执行；普通任务中的实际采用和收益仍需观察。这不建立独立的跨项目经验库、全工具停滞监控或任意执行取消能力。发行状态、安装与实际采用分别核验，原记录见[历史导航](operations/CONTINUATION.md#目标与当前写者)，当前工作见[计划](operations/PLAN-v3.3.md#current-work)。
 
 ### 原理与进阶阅读
+
+Agent 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
 
 当前包通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口采用[英文元指导](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)，以[中文原文](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md)为语义基准；它不改变宿主优先级，也不要求用户创建或替换 `AGENTS.md`。
 
@@ -128,7 +148,9 @@ Accord 不训练模型、不扩大上下文、不越过宿主权限，也不注�
 
 ### 维护者检查
 
-以下检查不要求安装插件；Python 属于维护工具要求：
+开发版 r154 的持久 Codex 会话在后续工具调用时，可以提醒助手核实上一次失败的效果。例如，浏览器测量失败时，助手仍可先交付依据原数值改好的图表，并说明哪些屏宽尚待实测。可从实际答复、成品和测量结果判断这次补救是否奏效。[开发条件与实测](operations/PLAN-v3.3.md#r154-work)
+
+在干净的完整 Git 检出中运行以下维护命令。维护目录保留本地原件时，请用贡献指南中的隔离快照检查。 [隔离检查](../CONTRIBUTING.md#load-and-validate-a-development-package)
 
 ```sh
 python -B -m yiyuan_accord verify-development --json
@@ -136,7 +158,7 @@ python -B -m yiyuan_accord verify --root . --json
 python -B -m yiyuan_accord host-check --adapter codex --root . --json
 ```
 
-仅有 `python3` 时替换启动器。仓库开发与验证最低需要 Python 3.11，以 3.14 为验证基准，3.15 暂列观察，实际配套和相关验证满足需要后再评估。CI 在 Linux 配置 3.11–3.14，在 Windows、macOS 配置 3.11／3.14，均使用 Node 24；实际终态见对应 CI，配置范围不代表所有用户宿主已获行为验收。静态 `host-check` 不检查用户宿主运行时或实际参与。发布需符合[现行计划](operations/PLAN-v3.3.md)中的范围、证据、评审、精确提交及授权条件；冻结候选不是发布回执。历史 3.1 文件与 Golden Tasks 不定义当前后继版本的验收。贡献见[CONTRIBUTING](../CONTRIBUTING.md)，求助见[SUPPORT](../SUPPORT.md#支持说明)。
+仅有 `python3` 时替换启动器。仓库开发与验证支持 Python 3.13–3.15，以 3.15 为验证基准。CI 在 Ubuntu 配置 3.13、3.14、3.15，在 Windows 和 macOS 配置 3.13、3.15，均使用 Node 24。实际终态见对应 CI，配置范围不代表所有用户宿主已获行为验收。静态 `host-check` 不检查用户宿主运行时或实际参与。发布需符合[现行计划](operations/PLAN-v3.3.md)中的范围、证据、评审、精确提交及授权条件；冻结候选不是发布回执。历史 3.1 文件与 Golden Tasks 不定义当前后继版本的验收。贡献见[CONTRIBUTING](../CONTRIBUTING.md)，求助见[SUPPORT](../SUPPORT.md#支持说明)。
 
 ## English user guide
 
@@ -144,22 +166,22 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. The current distribution provides a **ChatGPT/Codex adaptation**, covering the selected local entries and Remote paths below. Work is a ChatGPT mode; the technical package name does not exclude local Work. The source includes a separately buildable Claude Code dev.4 adapter. An isolated CLI and Windows Squirrel Desktop Code both sent the full startup guidance to a controlled local gateway. The installation commands below install the ChatGPT/Codex plugin. [Claude test results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The source provides independent builds for the Claude Code dev.5 preview and the Pi session extension. Current observations cover Claude CLI 2.1.332, Pi 1.6.1, DeepSeek Harness and Antigravity. The commands below install the ChatGPT/Codex plugin. [Host observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
 
 The following entry conditions were checked on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
 | Entry | Current use |
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
-| Codex extension in VS Code | Remains a selected adaptation path, with version-bound native guidance delivery, Accord MCP responses and input recovery observations. Check the actual extension/backend, configuration, trust and loading. CLI in an editor terminal is a separate route and cannot replace observations of the extension itself. |
-| Local Work in the ChatGPT desktop app | A selected adaptation path: use local orchestration and execution with the required plugin Hooks/MCP. Local tool execution alone does not establish local orchestration. |
-| Cloud-orchestrated Work and Synced Work | Plugin Hooks are not supported in the current official documentation. Administrator MCP Hooks in Synced Work do not replace this package's local command Hooks. |
-| Remote desktop or mobile | May control a selected local host, subject to actual host participation and material client differences. Mobile is not an independent environment running this package. |
+| Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
+| Work Local in the ChatGPT desktop app | Formal acceptance is deferred for 3.3.20. OpenAI retains supported Hooks when orchestration and execution both run locally. A later review will verify the execution environment, working directory, Hooks, state MCP, task outcome and exit in the same task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
+| Cloud-orchestrated Work and Synced Work | Eligible workspaces can use administrator-configured Global MCP Hooks. Accord's bundled command and MCP Hooks require local orchestration. The orchestration environment determines Hook support when tools run on a connected computer. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
+| Mobile Remote and the connected computer | Send prompts, respond to approvals and read results on the phone. The computer runs Accord, executes the task and keeps its permissions and recovery state. After reconnecting, check the result in the same chat. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
 
-The general plugin page still says the IDE extension does not support plugins and directs installation through the ChatGPT desktop app or CLI. Repository evidence also records management UI and native participation in specific IDE builds. This unresolved difference establishes neither universal unavailability nor complete support in every version. Check the actual build and necessary functions, retain prior results within their scope, and do not describe an untested update as withdrawn capability.
+On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. Install through the desktop app or CLI. You can then continue a project chat across the desktop app and a compatible IDE. [IDE chat sync](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-The current [Work guide](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) says Local computer access with Work Cloud uses cloud coordination and a connected computer for local execution. Local file access does not make it local Work. Check the actual mode and Hook support; enabling sync does not automatically convert existing tasks.
+The desktop environment controls depend on the app build, account, and workspace. Work Cloud can coordinate a task in the cloud and access approved files and tools on a connected computer. For Accord's command Hooks or state MCP, verify local orchestration, local execution, and actual loading in that task. If you cannot verify the Work environment, use a verified local project in desktop Codex. When enabling local computer access for Work Cloud, verify existing tasks in their original mode. [Work environments](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 The current Hooks and state MCP launch a separate `node` executable. The executor must check that the **actual host process** can find and run compatible Node; another terminal or a host's internal Node installation is insufficient evidence.
 
@@ -172,16 +194,18 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient.
 
 1. Check the host, runtime, existing configuration/plugins and exact official release tag. Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Register the 3.3.19 marketplace source with the CLI command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Ask an authorized assistant to register the 3.3.19 marketplace through a supported plugin manager, or register it yourself. For a terminal, use the command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
    ```
 
-   This registers the source only. In CLI `/plugins`, select it, inspect and install YIYUAN Accord. On desktop use the actual plugin directory/source entry. A repository marketplace is not a listing in the official public directory.
+   This registers the source in the Codex configuration directory used by the terminal process. If the target entry uses a custom directory, for example through `CODEX_HOME`, register the source using that same directory and verify that `yiyuan-accord` appears in the target entry. In CLI `/plugins`, select it, inspect and install YIYUAN Accord. On desktop use the actual plugin directory/source entry. A repository marketplace is not a listing in the official public directory.
 3. Confirm that the host or organization permits plugins and enable Accord in the intended scope. CLI `/plugins` uses `Space` to toggle an installed item. On desktop check global plugin use and the individual plugin separately; labels vary by version.
 4. **Manually allow Hooks after the first installation and every update.** In the current desktop workflow, the user must review Accord's current Hooks and select the approval shown. **Allow** and **Trust** are localized labels for the same hook approval. Manage them in **Settings → Hooks → YIYUAN Accord**, or click the hook indicator near the chat input to allow them. The indicator appears while Hooks await trust and disappears after allowance. Use CLI `/hooks` to review and trust; the installation executor must verify the supported confirmation route for other versions, entries and rollback procedures. If none is available, report that limitation rather than treating installation as participation or extrapolating another CLI's trust state to desktop. Installation, enablement or unchanged declaration bytes do not replace user confirmation. Do not substitute manually edited trust hashes or blanket approval. The official [trust rule](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks) says untrusted plugin Hooks are skipped; see [review and trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) for CLI operations.
-5. Have the executor verify actual Hook participation, MCP connection, source and version. Complete session initialization as required by the version for a first installation. For later upgrades or rollbacks, hosts supporting [hot refresh](https://github.com/openai/codex/releases/tag/rust-v0.154.0) can adopt updates in an existing session; start a new session or reload only when the actual version requires it. An old loaded session, visible Skill or static `host-check` result cannot prove these effects.
+5. Verify the plugin source and version, actual Hook execution, and any required MCP connections. Complete session initialization as required for a first installation. During an upgrade or rollback, preserve the task's pause and unfinished work. Once the host's required approvals are complete, check whether the existing session can load the intended version. If it cannot switch, use the entry's supported reload or continuation path.
+
+In the tested Codex CLI 0.171.0, the `/hooks` checkbox controls whether a hook is enabled. The `Trust` field shows its trust status. If the event list shows `t trust all`, pressing `t` trusts every hook awaiting review. Review the list first and use this shortcut only if you approve every pending hook. [Menu implementation for this version](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs)
 
 You can ask an existing assistant with suitable authority:
 
@@ -191,7 +215,22 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 
 ### Start with the goal
 
-Ask for a deliverable, a change under stated conditions, or continuation after checking what actually happened. You need not translate your request into Skill names, tool calls or checkpoint formats.
+Give the assistant your material and say what you want back. For example, “Turn these two notes into a checklist. Mark what is done, what I can do now, and what has to wait. Name the source for each item.” You can also ask for a change or ask the assistant to verify progress and continue. You need not choose the Skills, tools or checkpoint format.
+
+A fresh installation can use just the host and Accord. If you have enabled workflows such as Matt Skills, the assistant considers them alongside host capabilities and selects the ones that improve the result or reduce rework. Describe the goal in your own words. The assistant checks how the author allows the workflow to be used and applies it to the work. Managers such as CC Switch are optional. For a material gap or a worthwhile improvement, the assistant compares tools from the host marketplace or public sources. You confirm new installation, enablement or trust. Before replacing or removing an extension, check that the alternative works and account for existing users and recovery.
+
+Sometimes the assistant can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
+
+For project maintenance, describe the problem you want fixed. The assistant
+should select suitable workflows, including ones usually started by name, as
+work moves from diagnosis to writing or review. If two investigations need the
+same history and separate checks can change the choice, it can use an authorized
+host fork and bring verified findings back. Simple work can stay in one chat.
+A missing capability or repeated workaround can justify checking alternatives.
+
+**When should a long chat hand off work?** Work can stay in the same chat when compaction preserves the goal, pauses and unfinished work and the assistant can finish the next step. If continuing would lose that information or leave too little room for the next step and recovery, the assistant should prepare a handoff. The entry point must be able to start a receiver within your existing authorization. The receiver checks the original sources, takes responsibility for any writes and delivers a first useful result or a verified reason to pause. If the entry point cannot complete a step, the assistant should identify it and keep the source available for recovery. [Development observations and limits](operations/PLAN-v3.3.md#r228-continuity)
+
+**What did the assistant contribute?** In one development task, a delegated assistant was asked whether a failed command could be reported sooner. It looked up the host documentation and tested two exit codes. The maintainer then added the working method to the development build. In a desktop test with a preset final answer, the failure notice reached the model input for that answer. In a separate review, the author had already asked the coordinator to consider available Skills. The coordinator chose a normally explicit retrospective and used it to explain a missed test condition. The records show who chose each method and what it changed. You can start an ordinary task by describing your goal. [Maintenance observations and limits](operations/PLAN-v3.3.md#r158-work)
 
 Accord aims to have the assistant assess feasibility and discover relevant host settings, options, models, permissions, tools, project/session operations, memory, automations and extensions. The exposed tool list is not the whole discovery boundary; discovering capabilities does not enable all of them. Explicit model/effort choices, restrictions and user actions remain effective. No reset to defaults is required, and an alternative configuration is not permission to undo your choices.
 
@@ -209,52 +248,60 @@ This is not complete conversation history or a progress record, and grants no ne
 
 ### Troubleshooting, updates and exit
 
+If the chat still reports the old runtime after an update, save the current work, pause conditions and pending operations. Close and reopen the host normally, then resume the same chat in the same profile. Review any request to trust the updated Hooks. With the next input, check the loaded package version or path and confirm that the original pause still applies before continuing authorized work.
+
 When changing a fixed source revision, if the host reports an existing different source, have the executor preserve unfinished work, the previous source and a recovery copy, then replace only the named source through the current host controls. For the 3.3.12 update with Codex 0.166.0-alpha.6, `codex plugin marketplace remove yiyuan-accord --json` was followed by registration at that release commit and installation. The default source and enablement were verified. At installation close this chat still loaded MCP 3.3.11; after a normal restart, the same chat was observed loading 3.3.12, with package bytes and current input checked separately. Other sources and user settings were preserved; external configuration changes observed at restart were reconciled field by field. This observation retains its version scope; repeated installation is not a refresh.
 
 | Symptom | Executor's first checks |
 |---|---|
 | No Accord label or MCP call is visible | Check delivered guidance, actual relevant Skill reads or native actions, and required outcomes. A Skill read may appear as an ordinary command; MCP calls are demand-driven and their count does not measure participation. Visibility or reading alone does not prove full compliance or benefit. |
 | Installed but invisible or inactive | Entry support, organization/global gates, enablement in the intended scope, and a newly loaded session. |
+| Codex CLI 0.171.0 reports that it has no complete local package at startup | Check which Codex the terminal actually launches. Use an official distribution that includes the required components. If the error also offers to run without the background server, retry the original command with `--no-daemon` and keep its other arguments. |
+| Codex CLI 0.171.0 replies, but a tool reports `Code Mode` and `host executable was not found` | Have the assistant or installer check whether the active Codex package includes the matching Code Mode host. In the Ubuntu first-use check, the official full package of the same version let the same task read the file. [First-use observation](operations/PLAN-v3.3.md#r180-work) |
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
-| Old version shown or update has no effect | Exact source/package and actually loaded process/session; fresh-process success does not prove an existing session recovered. |
+| Old version shown or update has no effect | The assistant checks the installation source, package and version of the process answering in the original chat. |
+| The chat still replies after an update, but the assistant cannot open a workflow at its old path | Continue in the same chat. The assistant looks up the workflow in the current catalog and checks the loaded version. The development build can use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the assistant uses available tools for the work it can still complete. Confirm personal trust when the host prompts you. |
+| A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The assistant checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).
 
 ### Versions and evidence
 
-Continuation links below retain their original observation-time labels and now lead through [historical navigation](operations/CONTINUATION.md) to the corresponding sources. The [plan](operations/PLAN-v3.3.md#current-work) owns current work. A version's record does not establish a later version's state.
+The table links to the original records or closeout for each version. See the [plan](operations/PLAN-v3.3.md#current-work) for current work and the [historical index](operations/CONTINUATION.md) for earlier records.
 
 | Version | Public record and meaning |
 |---|---|
 | 3.3.2 | Original qualification of 18 bound cases, 17 scopes and 52 duties, with 11 CI checks, at `ef8bde2a`; see the [release review](../research/reviews/2026-10-21-functional-realization-release-audit.md). |
 | 3.3.3 | `1d965e79` fixes rejection of the newer root-session format while preserving identity, input and recovery guards. |
-| 3.3.4 | Wording and maintenance guidance at `e58f016a`; release and CI records are in the [changelog](../CHANGELOG.md) and [current continuation](operations/CONTINUATION.md#当前事实). |
-| 3.3.5 | Goal source and continuation compatibility at `9825f03f`, preserving identity, pause and recovery checks; all 11 exact-commit CI jobs passed. Release, local adoption and remaining recovery conditions are recorded separately in [current continuation](operations/CONTINUATION.md#目标与当前写者). |
-| 3.3.6 | Reasoning configuration, tool-directory delta and native root-Goal continuation compatibility at `fc30f8e6`; all 11 exact CI #1040 jobs passed, with official tag [v3.3.6](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.6). Publication, installation, actual loading and full state rebinding remain separate in [current continuation](operations/CONTINUATION.md#目标与当前写者). |
-| 3.3.7 | User Goal Set/Clear, omitted body and separate state-observation compatibility at `d972da27`; all 11 exact CI #1043 jobs passed, with official tag [v3.3.7](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.7). Publication, installation, actual loading and full state rebinding remain separate in [current continuation](operations/CONTINUATION.md#目标与当前写者). |
-| 3.3.8 | Skill directories, environment combinations and full-snapshot change detection at `213dbea2`; all 11 [CI #1046](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41081944936) jobs passed. Official tag: [v3.3.8](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.8). Publication, local update and actual loading are recorded in [continuation](operations/CONTINUATION.md#目标与当前写者). |
-| 3.3.9 | Retirement acknowledgment, exact-text/partial-input-view and bounded concurrent-read compatibility, plus existing learning/continuity/human-control guidance. Publication, CI and actual adoption are separate in [continuation](operations/CONTINUATION.md#目标与当前写者); original failures and evidence limits remain. |
-| 3.3.10 | Optional lifecycle-field compatibility in native handoff, repository facade and test-path verification corrections. See [continuation](operations/CONTINUATION.md#目标与当前写者) for checks, publication and actual adoption; broader recovery and value claims remain unproven. |
+| 3.3.4 | Wording and maintenance guidance at `e58f016a`; release and CI records are in the [changelog](../CHANGELOG.md) and [release record][continuation-3.3.4]. |
+| 3.3.5 | Goal source and continuation compatibility at `9825f03f`, preserving identity, pause and recovery checks; all 11 exact-commit CI jobs passed. Release, local adoption and remaining recovery conditions are recorded separately in [release record][continuation-3.3.5]. |
+| 3.3.6 | Reasoning configuration, tool-directory delta and native root-Goal continuation compatibility at `fc30f8e6`; all 11 exact CI #1040 jobs passed, with official tag [v3.3.6](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.6). Local installation and loading were verified. Full state rebinding remained open. See [release record][continuation-3.3.6]. |
+| 3.3.7 | User Goal Set/Clear, omitted body and separate state-observation compatibility at `d972da27`; all 11 exact CI #1043 jobs passed, with official tag [v3.3.7](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.7). Publication, installation, actual loading and full state rebinding remain separate in [release record][continuation-3.3.7]. |
+| 3.3.8 | Skill directories, environment combinations and full-snapshot change detection at `213dbea2`; all 11 [CI #1046](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41081944936) jobs passed. Official tag: [v3.3.8](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.8). Publication, local update and actual loading are recorded in [release record][continuation-3.3.8]. |
+| 3.3.9 | Retirement acknowledgment, exact-text/partial-input-view and bounded concurrent-read compatibility, plus existing learning/continuity/human-control guidance. Publication, CI and actual adoption are separate in [release record][continuation-3.3.9]; original failures and evidence limits remain. |
+| 3.3.10 | Optional lifecycle-field compatibility in native handoff, repository facade and test-path verification corrections. See [release record][continuation-3.3.10] for checks, publication and actual adoption; broader recovery and value claims remain unproven. |
 | 3.3.11 | Entry-guidance and maintenance-verification revisions at `3a39ed98`; the [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11), original CI and adoption records retain their identities. |
-| 3.3.12 | Cancellation, strict source compatibility and repository-verifier fixes, with refinements to existing verification guidance; [exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.12), commit `e6b3594c5f56091ecf9a03d58a845c1a206c53cf`. C11 passed 1,461 local tests and qualification of 18 cases / 17 scopes. Hosted checks, installation and actual loading are separate in [continuation](operations/CONTINUATION.md#目标与当前写者); general benefits remain unproven. |
-| 3.3.13 | Bounded approved-prefix directory, exact empty-selection and ordinary-input UTC ordering compatibility; [exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.13), commit `2a1bf4cbb4e34de25cc144f1ef2693815dac3dfc`. The exact r100 candidate passed 1,468 local tests and the original 18-case / 17-scope qualification. Hosted terminal, installation and actual loading are separate in [continuation](operations/CONTINUATION.md#目标与当前写者); historical roles and comparative limits remain. |
-| 3.3.14 | Asset retrospective and development/release-chain maintenance: Shell observation, original Git object reads, CI cancellation conditions and standalone script entry. [Exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.14), commit `55b675ff5ef02c8b09470328b71f1b549f4c7b14`. All 1,483 local tests and ten CI #1064 jobs passed; only the runtime package version manifest changed. Local installation and current-chat MCP adoption are verified; tag CI and final closure are separate in [continuation](operations/CONTINUATION.md#目标与当前写者). |
-| 3.3.15 | Optional maintainer `check-snapshot --summary` console view, finite selected-version contracts and documentation calibration. [Exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.15), commit `f7bf747b950c777e717cc60760f13dc3397c730b`. All 1,487 local tests, three statics, 18-material four-axis review and formal two-phase qualification are verified; only the package version manifest changed. Hosted results, installation, actual loading and closure remain separate in [continuation](operations/CONTINUATION.md#目标与当前写者); no new runtime capability or general benefit is claimed. |
-| 3.3.16 | Development-document and asset maintenance, finite selected-version contracts and aligned ChatGPT/Codex, local Work and selected VS Code entry guidance. [Exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16), commit `df7a198853dc7e71e98cbd2362f5451dcbc18199`. All 1,487 local tests, three statics, four-axis review, formal two-phase qualification and ten CI #1069 jobs passed. Only the package manifest version and description changed. Local installation, current-chat loading and user-confirmed manual Hook allowance are verified; all ten tag CI #1070 jobs passed. Closeout records are in the [current plan](operations/PLAN-v3.3.md#current-work). No new runtime capability is claimed. |
-| 3.3.17 | Compatibility for verified configuration metadata, combination regressions and isolated test-fixture premises. The [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17) points to `1fe60c2c7febd83c60287510873fe830642825f6`. All 1,492 local tests, three static checks, four-axis review and formal qualification passed. CI #1071 and tag CI #1072 each passed all ten jobs. Local installation, loading in the same chat and manual Hook allowance were verified. See the [current plan](operations/PLAN-v3.3.md#current-work) for details. |
+| 3.3.12 | Cancellation, strict source compatibility and repository-verifier fixes, with refinements to existing verification guidance; [exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.12), commit `e6b3594c5f56091ecf9a03d58a845c1a206c53cf`. C11 passed 1,461 local tests and qualification of 18 cases / 17 scopes. Hosted checks, installation and actual loading are separate in [release record][continuation-3.3.12]; general benefits remain unproven. |
+| 3.3.13 | Bounded approved-prefix directory, exact empty-selection and ordinary-input UTC ordering compatibility; [exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.13), commit `2a1bf4cbb4e34de25cc144f1ef2693815dac3dfc`. The exact r100 candidate passed 1,468 local tests and the original 18-case / 17-scope qualification. Hosted terminal, installation and actual loading are separate in [release record][continuation-3.3.13]; historical roles and comparative limits remain. |
+| 3.3.14 | Asset retrospective and development/release-chain maintenance: Shell observation, original Git object reads, CI cancellation conditions and standalone script entry. [Exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.14), commit `55b675ff5ef02c8b09470328b71f1b549f4c7b14`. All 1,483 local tests and ten CI #1064 jobs passed; only the runtime package version manifest changed. Local installation and current-chat MCP adoption are verified; tag CI and final closure are separate in [release record][continuation-3.3.14]. |
+| 3.3.15 | Optional maintainer `check-snapshot --summary` console view, finite selected-version contracts and documentation calibration. [Exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.15), commit `f7bf747b950c777e717cc60760f13dc3397c730b`. All 1,487 local tests, three statics, 18-material four-axis review and formal two-phase qualification are verified; only the package version manifest changed. Hosted results, installation, actual loading and closure remain separate in [release record][continuation-3.3.15]; no new runtime capability or general benefit is claimed. |
+| 3.3.16 | Development-document and asset maintenance, finite selected-version contracts and aligned ChatGPT/Codex, local Work and selected VS Code entry guidance. [Exact release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16), commit `df7a198853dc7e71e98cbd2362f5451dcbc18199`. All 1,487 local tests, three statics, four-axis review, formal two-phase qualification and ten CI #1069 jobs passed. Only the package manifest version and description changed. Local installation, current-chat loading and user-confirmed manual Hook allowance are verified; all ten tag CI #1070 jobs passed. Closeout records are in the [release closeout](operations/PLAN-v3.3.md#3316-发行结果与收尾). No new runtime capability is claimed. |
+| 3.3.17 | Compatibility for verified configuration metadata, combination regressions and isolated test-fixture premises. The [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17) points to `1fe60c2c7febd83c60287510873fe830642825f6`. All 1,492 local tests, three static checks, four-axis review and formal qualification passed. CI #1071 passed all ten jobs. Tag CI #1072 reached ten successful jobs after selective retries. Local installation, loading in the same chat and manual Hook allowance were verified. See the [release closeout](operations/PLAN-v3.3.md#release-3.3.17-closeout) for details. |
 | 3.3.18 | [Released](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18) from `699b24c3092edbafc431f0760a539eeca3f175e3`. Adds bilingual diagrams and shorter ordinary receipt guidance. All 1,492 local tests, three static checks, four-axis review and formal qualification passed. [CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) passed all ten jobs. All ten [tag CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) jobs passed after a selective retry. Review and manually allow Hooks after updating. |
 | 3.3.19 | The desktop onboarding skill identifies both hook approval controls. CLI users can review hooks with `/hooks`. All four installation examples select the verified release tag. [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
 
 Original failures, versions, environments and conditions retain their identities. Later documentation does not move release tags or validate changed versions through an old PASS. Reuse common-mechanism evidence across CLI, SDK, desktop, IDE, Work or Remote after checking applicability and differences. When general upstream descriptions and specific build observations differ, preserve both and resolve their scope rather than treating either as an automatic override.
 
-Accord does not train models, enlarge context or bypass host permissions. It registers no Stop auto-continuation and adds no conversation turns. Users select the host's long-running controls. Guidance, interface availability or evaluator rescue does not establish ordinary-use outcomes; preserve real limitations and unfinished work when conditions are insufficient.
+Accord uses the host's existing model and context window within its permissions. After Stop, continuation in the source chat follows the host controls the user chooses. An authorized controlled handoff starts the necessary native turns in the receiving chat. Verify outcomes in ordinary tasks and carry forward remaining limitations and unfinished work.
 
 Coordination may add context, latency, compute, instruction conflicts and maintenance. Incremental value needs a fair comparison accounting for quality, automation, human coordination and total cost. Reasonable extra cost is not failure; lower usage that still leaves the user supervising cannot replace necessary automation. The initial [two-pair pilot](../research/evaluations/accord-toggle-v1.md#2026-10-30-首轮有限试行) is complete: both arms produced correct outputs, while the enabled arm used more reported tokens and time. This establishes no general benefit, performance or statistical conclusion.
 
 Current guidance asks the assistant to retrieve relevant authorized host memory or task records when prior experience could change the next decision, check sources, applicability and counterexamples, then verify the result of actual use. Before repeating an attempt, identify a changed condition, a check that can distinguish causes, or an observable waiting condition; preserve justified retries and waits. A single correction need not become a permanent rule, and invalidated experience should be revised or retired within authority. Supplied guidance does not guarantee correct execution every time; ordinary adoption and benefits still need observation. This does not establish a separate cross-project memory service, all-tool stagnation monitoring or arbitrary execution cancellation. Publication status, installation and actual adoption are checked separately: use [historical navigation](operations/CONTINUATION.md#目标与当前写者) for original records and the [plan](operations/PLAN-v3.3.md#current-work) for ongoing work.
 
 ### Principles and further reading
+
+Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities through supported MCP interfaces. See the [task state client guide](task-state-clients.md) for scope, identity checks and recovery.
 
 The current package combines one coordination entry Skill, four specialist Skills, native event Hooks and optional state mechanisms. Entry uses the [English meta-guidance](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md), with the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md) as the semantic basis. It does not change host instruction priority or require creating/replacing your `AGENTS.md`.
 
@@ -264,7 +311,14 @@ Bootstrap, correction, recovery and long-term evolution are [design and acceptan
 
 ### Maintainer checks
 
-These checks do not require plugin installation; Python is a maintainer dependency:
+In the r154 developer build, a later tool call in a persistent Codex session
+can prompt the assistant to check the effect of an earlier failure. For
+example, if browser measurement fails, the assistant can still deliver a chart
+using the supplied figures and identify which screen widths need testing.
+Check the actual reply, chart and measurements to assess the recovery.
+[Development conditions and observations](operations/PLAN-v3.3.md#r154-work)
+
+Run these maintainer commands from a clean full-history Git checkout. If the maintenance checkout holds local evidence, use the isolated snapshot check. [Isolated checks](../CONTRIBUTING.md#load-and-validate-a-development-package)
 
 ```sh
 python -B -m yiyuan_accord verify-development --json
@@ -272,4 +326,16 @@ python -B -m yiyuan_accord verify --root . --json
 python -B -m yiyuan_accord host-check --adapter codex --root . --json
 ```
 
-Use `python3` where appropriate. Repository development and verification require Python 3.11 or later within the supported 3.11–3.14 range; 3.14 is the validation baseline and 3.15 remains under observation. CI configures 3.11–3.14 on Linux and 3.11/3.14 on Windows and macOS, with Node 24. Actual results belong to their CI runs; this does not qualify behavior in every user host. Static `host-check` does not test the actual host runtime or participation. Publication follows the scope, evidence, review, exact-commit and authority conditions in the [current plan](operations/PLAN-v3.3.md). A frozen candidate is not a release receipt. Historical 3.1 documents and Golden Tasks do not define successor acceptance. See [Contributing](../CONTRIBUTING.md) and [Support](../SUPPORT.md).
+Use `python3` where appropriate. Repository development and verification support Python 3.13–3.15, with 3.15 as the validation baseline. CI configures 3.13, 3.14 and 3.15 on Ubuntu, and 3.13 and 3.15 on Windows and macOS, with Node 24. Actual results belong to their CI runs; this does not qualify behavior in every user host. Static `host-check` does not test the actual host runtime or participation. Publication follows the scope, evidence, review, exact-commit and authority conditions in the [current plan](operations/PLAN-v3.3.md). A frozen candidate is not a release receipt. Historical 3.1 documents and Golden Tasks do not define successor acceptance. See [Contributing](../CONTRIBUTING.md) and [Support](../SUPPORT.md).
+
+[continuation-3.3.4]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L655
+[continuation-3.3.5]: https://github.com/yiheng8023/YIYUAN-Accord/blob/61fb5b649b5e1662ccb3b892aafdcdf6eb0dedb0/docs/operations/CONTINUATION.md#L17-L27
+[continuation-3.3.6]: https://github.com/yiheng8023/YIYUAN-Accord/blob/bff8fc36bfcc3e91e7c7026a47406734ecff23e4/docs/operations/CONTINUATION.md#L15-L19
+[continuation-3.3.7]: https://github.com/yiheng8023/YIYUAN-Accord/blob/213dbea2ae0946b5beec3054ece6513792010bc2/docs/operations/CONTINUATION.md#L7-L13
+[continuation-3.3.8]: https://github.com/yiheng8023/YIYUAN-Accord/blob/0e63dce228f1daecc87f197b3d87b110095abb37/docs/operations/CONTINUATION.md#L7-L15
+[continuation-3.3.9]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L525
+[continuation-3.3.10]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L419
+[continuation-3.3.12]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L185
+[continuation-3.3.13]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L99
+[continuation-3.3.14]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L57
+[continuation-3.3.15]: https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#L9

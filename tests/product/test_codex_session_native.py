@@ -438,6 +438,60 @@ def _version_record_ok(root: Path, manifest: dict, role: str, identity_name: str
             and _record_released(record, manifest))
 
 
+def _frozen_source_problem(snapshot, hashes, *, require_ordinary=False):
+    if not isinstance(hashes, dict) or set(hashes) != set(runtime_source_files(snapshot, SOURCE_FILES)):
+        return "source set differs"
+    if require_ordinary:
+        snapshot = _ordinary_dir(snapshot)
+    for name, expected in hashes.items():
+        if _sha(snapshot / name) != expected:
+            return "source differs: " + name
+    return None
+
+
+def _session_versions_match(root, manifest):
+    return (_version_record_ok(root, manifest, "source", "codex")
+            and _version_record_ok(root, manifest, "node", "node"))
+
+
+def _session_controller_record(root, name):
+    return read_native_resource_records(root / "native", (name,))[name]
+
+
+def _session_controller_exited(resource, manifest):
+    return (resource.get("exitCode") == 0 and resource.get("forced") is False
+            and resource.get("readerStopped") is True and _record_released(resource, manifest))
+
+
+def _session_stdio_closed(envelope):
+    close = envelope.get("close", {})
+    return (close.get("nativeExit") == {"code": 0, "signal": None}
+            and close.get("connectionClosed") is True and close.get("stdoutEnded") is True
+            and close.get("closeFailure") is None)
+
+
+def _session_poststate_matches(post, manifest):
+    return (post.get("sourceHashesAfter") == manifest["sourceHashes"]
+            and post.get("keepSha256After") == manifest["keepSha256Before"]
+            and post.get("sharedConfigAfter") == manifest["sharedConfigBefore"]
+            and post.get("codexSha256After") == manifest["identities"]["codex"]["sha256"]
+            and post.get("nodeSha256After") == manifest["identities"]["node"]["sha256"]
+            and post.get("fixtureThreadStopped") is True and post.get("cleanupFailure") is None
+            and post.get("executionFailure") is None and post.get("resourceRecorded") is True)
+
+
+def _read_retained_session_ledger(root, *, include_fence=True, include_transfer_state=False):
+    scope_sql = ("SELECT scope_ref,writer_thread_id,active_transfer_id,fence_token FROM scopes" if include_fence
+                 else "SELECT scope_ref,writer_thread_id,active_transfer_id FROM scopes")
+    transfer_sql = ("SELECT transfer_id,scope_ref,revision,state_json,settled FROM transfers ORDER BY transfer_id"
+                    if include_transfer_state else "SELECT transfer_id FROM transfers")
+    database = _open_retained_ledger(root / "retained/carrier.sqlite")
+    try:
+        return database.execute(scope_sql).fetchall(), database.execute(transfer_sql).fetchall()
+    finally:
+        database.close()
+
+
 def _raw_source_origin(requests, received, source, session_path: Path):
     starts = [row for row in requests if row.get("method") == "thread/start"]
     if len(starts) != 1:
@@ -492,10 +546,7 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
             len(result.get("history", {}).get("thread", {}).get("turns", [])) != 1 or
             result["history"]["thread"]["turns"][0].get("status") != "completed"):
         raise ValueError("original source identity, scope or completed turn differs")
-    if (not isinstance(manifest.get("sourceHashes"), dict) or
-            set(manifest["sourceHashes"]) != set(runtime_source_files(root / "retained/executed-sources", SOURCE_FILES)) or
-            any(_sha(root / "retained/executed-sources" / name) != expected
-                for name, expected in manifest["sourceHashes"].items()) or
+    if (_frozen_source_problem(root / "retained/executed-sources", manifest.get("sourceHashes")) or
             post.get("sourceHashesAfter") != manifest["sourceHashes"] or
             post.get("keepSha256After") != manifest.get("keepSha256Before") or
             post.get("sharedConfigAfter") != manifest.get("sharedConfigBefore") or
@@ -505,17 +556,13 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
             post.get("fixtureThreadStopped") is not True or
             post.get("nativeSessions", {}).get("preserved") is not True):
         raise ValueError("original source protected evidence differs")
-    if (not _version_record_ok(root, manifest, "source", "codex") or
-            not _version_record_ok(root, manifest, "node", "node")):
+    if not _session_versions_match(root, manifest):
         raise ValueError("original source executable identity differs")
-    resource = read_native_resource_records(root / "native", ("codex-session-controller",))["codex-session-controller"]
-    close = envelope.get("close", {})
+    resource = _session_controller_record(root, "codex-session-controller")
     done = _read_json(root / "retained/controller-done.json")
     if (not _record_released(resource, manifest) or resource.get("exitCode") != 0 or
             done.get("kind") != "done" or done.get("success") is not True or
-            close.get("nativeExit") != {"code": 0, "signal": None} or
-            close.get("connectionClosed") is not True or close.get("stdoutEnded") is not True or
-            close.get("closeFailure") is not None):
+            not _session_stdio_closed(envelope)):
         raise ValueError("original source controller release differs")
     sessions = _ordinary_dir(root / "retained/native-sessions")
     session_hashes = _tree_hashes(sessions)
@@ -547,12 +594,7 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
     if len(terminals) != 1:
         raise ValueError("original source terminal differs")
     _inspect_source_context_exchange(root, thread_id, turn_id, SOURCE_PROVIDER_REQUESTS)
-    database = _open_retained_ledger(root / "retained/carrier.sqlite")
-    try:
-        scopes = database.execute("SELECT scope_ref,writer_thread_id,active_transfer_id,fence_token FROM scopes").fetchall()
-        transfers = database.execute("SELECT transfer_id FROM transfers").fetchall()
-    finally:
-        database.close()
+    scopes, transfers = _read_retained_session_ledger(root)
     if scopes != [("native-source-scope", thread_id, None, scope.get("token"))] or transfers:
         raise ValueError("original source durable scope differs")
     return {"valid": True, "mode": "source-start", "threadId": thread_id,
@@ -604,16 +646,12 @@ def _inspect_source_context_exchange(root, thread_id, turn_id, count):
 
 def _inspect_source_restore(root: Path, manifest: dict, post: dict,
                             envelope: dict, config: dict):
-    if (not isinstance(manifest.get("sourceHashes"), dict)
-            or set(manifest["sourceHashes"]) != set(runtime_source_files(root / "retained/executed-sources", SOURCE_FILES))
-            or any(_sha(root / "retained/executed-sources" / name) != expected
-                   for name, expected in manifest["sourceHashes"].items())
+    if (_frozen_source_problem(root / "retained/executed-sources", manifest.get("sourceHashes"))
             or post.get("sourceHashesAfter") != manifest["sourceHashes"]
             or post.get("codexSha256After") != manifest.get("identities", {}).get("codex", {}).get("sha256")
             or post.get("nodeSha256After") != manifest.get("identities", {}).get("node", {}).get("sha256")):
         raise ValueError("restored source frozen execution identity differs")
-    if (not _version_record_ok(root, manifest, "source", "codex")
-            or not _version_record_ok(root, manifest, "node", "node")):
+    if not _session_versions_match(root, manifest):
         raise ValueError("restored source executable version identity differs")
     restore = manifest.get("restore", {})
     portable = _ordinary_dir(root / "retained/prior-evidence")
@@ -725,20 +763,12 @@ def _inspect_source_restore(root: Path, manifest: dict, post: dict,
     if len(terminal) != 1:
         raise ValueError("restored source terminal differs")
     _inspect_source_context_exchange(root, thread_id, turn_id, SOURCE_PROVIDER_REQUESTS)
-    database = _open_retained_ledger(root / "retained/carrier.sqlite")
-    try:
-        scopes = database.execute("SELECT scope_ref,writer_thread_id,active_transfer_id,fence_token FROM scopes").fetchall()
-        transfers = database.execute("SELECT transfer_id FROM transfers").fetchall()
-    finally:
-        database.close()
+    scopes, transfers = _read_retained_session_ledger(root)
     if scopes != [(expected.get("scopeRef"), thread_id, None, claimed.get("token"))] or transfers:
         raise ValueError("restored source durable scope or no-transfer ledger differs")
-    resource = read_native_resource_records(root / "native", ("codex-session-restore-controller",))["codex-session-restore-controller"]
-    close = envelope.get("close", {})
+    resource = _session_controller_record(root, "codex-session-restore-controller")
     if (not _record_released(resource, manifest) or
-            close.get("nativeExit") != {"code": 0, "signal": None} or
-            close.get("connectionClosed") is not True or close.get("stdoutEnded") is not True or
-            close.get("closeFailure") is not None or
+            not _session_stdio_closed(envelope) or
             post.get("executionFailure") is not None or post.get("cleanupFailure") is not None or
             post.get("priorInputUnchanged") is not True or
             post.get("priorInputInventoryAfter") != restore.get("priorInventoryBefore") or
@@ -808,36 +838,20 @@ def _inspect_restore_evidence(root: Path, manifest: dict, post: dict,
         raise ValueError("portable prior native sessions differ")
     _validate_restore_ledger_sidecars(root / "retained/carrier.sqlite")
 
-    if (not isinstance(manifest.get("sourceHashes"), dict)
-            or set(manifest["sourceHashes"]) != set(runtime_source_files(root / "retained/executed-sources", SOURCE_FILES))):
-        raise ValueError("cold frozen execution source set differs")
-    snapshot = _ordinary_dir(root / "retained/executed-sources")
-    for name, expected in manifest["sourceHashes"].items():
-        if _sha(snapshot / name) != expected:
-            raise ValueError("cold frozen execution source differs: " + name)
-    if (post.get("sourceHashesAfter") != manifest["sourceHashes"]
-            or post.get("keepSha256After") != manifest["keepSha256Before"]
-            or post.get("sharedConfigAfter") != manifest["sharedConfigBefore"]
-            or post.get("codexSha256After") != manifest["identities"]["codex"]["sha256"]
-            or post.get("nodeSha256After") != manifest["identities"]["node"]["sha256"]
-            or post.get("fixtureThreadStopped") is not True or post.get("cleanupFailure") is not None
-            or post.get("executionFailure") is not None or post.get("resourceRecorded") is not True
+    snapshot = root / "retained/executed-sources"
+    if problem := _frozen_source_problem(snapshot, manifest.get("sourceHashes"), require_ordinary=True):
+        raise ValueError("cold frozen execution " + problem)
+    if (not _session_poststate_matches(post, manifest)
             or post.get("priorInputUnchanged") is not True
             or post.get("priorInputInventoryAfter") != restore.get("priorInventoryBefore")
             or post.get("nativeSessions", {}).get("preserved") is not True):
         raise ValueError("cold execution source, prior input or protected poststate differs")
-    if (not _version_record_ok(root, manifest, "source", "codex")
-            or not _version_record_ok(root, manifest, "node", "node")):
+    if not _session_versions_match(root, manifest):
         raise ValueError("cold executable version identity differs")
-    resources = read_native_resource_records(root / "native", ("codex-session-restore-controller",))
-    resource = resources["codex-session-restore-controller"]
-    if (resource.get("exitCode") != 0 or resource.get("forced") is not False
-            or resource.get("readerStopped") is not True or not _record_released(resource, manifest)):
+    resource = _session_controller_record(root, "codex-session-restore-controller")
+    if not _session_controller_exited(resource, manifest):
         raise ValueError("cold Node controller did not exit naturally")
-    close = envelope.get("close", {})
-    if (close.get("connectionClosed") is not True or close.get("stdoutEnded") is not True
-            or close.get("closeFailure") is not None
-            or close.get("nativeExit") != {"code": 0, "signal": None}):
+    if not _session_stdio_closed(envelope):
         raise ValueError("cold borrowed connection or native stdio close differs")
 
     result = envelope.get("result", {})
@@ -882,14 +896,7 @@ def _inspect_restore_evidence(root: Path, manifest: dict, post: dict,
                 or after.get("lease", {}).get("writerThreadId") != writer
                 or after.get("lease", {}).get("token") != claimed.get("token")):
             raise ValueError("cold restore changed settled transfer history")
-    database = _open_retained_ledger(root / "retained/carrier.sqlite")
-    try:
-        scopes = database.execute(
-            "SELECT scope_ref,writer_thread_id,active_transfer_id,fence_token FROM scopes").fetchall()
-        transfers = database.execute(
-            "SELECT transfer_id,scope_ref,revision,state_json,settled FROM transfers ORDER BY transfer_id").fetchall()
-    finally:
-        database.close()
+    scopes, transfers = _read_retained_session_ledger(root, include_transfer_state=True)
     if (scopes != [(expected_scope["scopeRef"], writer, None, claimed.get("token"))]
             or len(transfers) != 2):
         raise ValueError("cold durable scope differs from the claimed receipt")
@@ -1067,35 +1074,20 @@ def inspect_evidence(value):
             or final_overrides.get("web_search") != 'web_search="disabled"'
             or final_overrides.get("model_provider") != 'model_provider="accord_fixture"'):
         raise ValueError("native plugins, hooks, apps, web or provider isolation differs")
-    if (not isinstance(manifest.get("sourceHashes"), dict)
-            or set(manifest["sourceHashes"]) != set(runtime_source_files(root / "retained/executed-sources", SOURCE_FILES))):
-        raise ValueError("frozen execution source set differs")
-    snapshot = _ordinary_dir(root / "retained/executed-sources")
-    for name, expected in manifest["sourceHashes"].items():
-        if _sha(snapshot / name) != expected:
-            raise ValueError("frozen execution source differs: " + name)
+    snapshot = root / "retained/executed-sources"
+    if problem := _frozen_source_problem(snapshot, manifest.get("sourceHashes"), require_ordinary=True):
+        raise ValueError("frozen execution " + problem)
     provider_count, tool_sequence = _bound_hot_sequence(manifest, snapshot)
-    if (post.get("sourceHashesAfter") != manifest["sourceHashes"]
-            or post.get("keepSha256After") != manifest["keepSha256Before"]
-            or post.get("sharedConfigAfter") != manifest["sharedConfigBefore"]
-            or post.get("codexSha256After") != manifest["identities"]["codex"]["sha256"]
-            or post.get("nodeSha256After") != manifest["identities"]["node"]["sha256"]
-            or post.get("fixtureThreadStopped") is not True or post.get("cleanupFailure") is not None
-            or post.get("executionFailure") is not None or post.get("resourceRecorded") is not True
+    if (not _session_poststate_matches(post, manifest)
             or post.get("nativeSessions", {}).get("preserved") is not True):
         raise ValueError("execution-time source, protected input or shared config receipt differs")
-    if (not _version_record_ok(root, manifest, "source", "codex")
-            or not _version_record_ok(root, manifest, "node", "node")):
+    if not _session_versions_match(root, manifest):
         raise ValueError("bounded executable version identity differs")
 
-    resources = read_native_resource_records(root / "native", ("codex-session-controller",))
-    resource = resources["codex-session-controller"]
-    if (resource.get("exitCode") != 0 or resource.get("forced") is not False
-            or resource.get("readerStopped") is not True or not _record_released(resource, manifest)):
+    resource = _session_controller_record(root, "codex-session-controller")
+    if not _session_controller_exited(resource, manifest):
         raise ValueError("outer Node or owned process group did not exit naturally")
-    close = envelope.get("close", {})
-    if (close.get("connectionClosed") is not True or close.get("stdoutEnded") is not True
-            or close.get("closeFailure") is not None or close.get("nativeExit") != {"code": 0, "signal": None}):
+    if not _session_stdio_closed(envelope):
         raise ValueError("borrowed connection or native stdio close evidence differs")
 
     result = envelope["result"]
@@ -1258,12 +1250,7 @@ def inspect_evidence(value):
     if provider_count == 11:
         _inspect_queued_source_context(provider_rows, source_proposal, source_context, "native-transfer-1")
 
-    database = _open_retained_ledger(root / "retained/carrier.sqlite")
-    try:
-        scopes = database.execute("SELECT scope_ref,writer_thread_id,active_transfer_id FROM scopes").fetchall()
-        transfers = database.execute("SELECT transfer_id,scope_ref,revision,state_json,settled FROM transfers ORDER BY transfer_id").fetchall()
-    finally:
-        database.close()
+    scopes, transfers = _read_retained_session_ledger(root, include_fence=False, include_transfer_state=True)
     if scopes != [("native-session-scope", ordered_ids[2], None)] or len(transfers) != 2:
         raise ValueError("durable final scope differs")
     for ordinal, row in enumerate(transfers, 1):
@@ -1383,8 +1370,7 @@ def native_integration(codex_value, evidence_value, restore_from=None,
         resource = app.close()
         app = None
         if (done.get("kind") != "done" or done.get("success") is not True
-                or resource.get("exitCode") != 0 or resource.get("forced") is not False
-                or resource.get("readerStopped") is not True or not _record_released(resource, manifest)):
+                or not _session_controller_exited(resource, manifest)):
             raise RuntimeError("native Node controller did not complete and release naturally")
     except BaseException as error:
         execution_error = error
@@ -1441,20 +1427,21 @@ class CodexSessionNativeOfflineTests(unittest.TestCase):
             files = runtime_source_files(ROOT, SOURCE_FILES)
             added = {f"plugins/yiyuan-accord-codex/runtime/{name}.cjs"
                      for name in ("codex-connection", "codex-session", "task-checkpoint")}
-            self.assertEqual(set(files), set(SOURCE_FILES) | added)
+            self.assertEqual(set(files), set(SOURCE_FILES) | added | {"yiyuan_accord/guardrails.py"})
             for name in files:
                 target = snapshot / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, target)
-            before = _source_hashes(snapshot)
+            self.assertEqual(set(_source_hashes(snapshot)), set(files))
             checkpoint = snapshot / "plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs"
             checkpoint.write_bytes(checkpoint.read_bytes() + b"// changed\n")
-            self.assertNotEqual(_source_hashes(snapshot), before)
+            with self.assertRaisesRegex(ValueError, "runtime facade implementation or source form differs"):
+                _source_hashes(snapshot)
             checkpoint.unlink()
             with self.assertRaises((ValueError, OSError)):
                 _source_hashes(snapshot)
             # Historical full copies need no new package-local checkpoint.
-            for name in ("codex-connection", "codex-session"):
+            for name in ("codex-connection", "codex-session", "task-checkpoint"):
                 shutil.copyfile(ROOT / f"plugins/yiyuan-accord-codex/runtime/{name}.cjs",
                                 snapshot / f"runtime/{name}.cjs")
             self.assertEqual(set(_source_hashes(snapshot)), set(SOURCE_FILES))

@@ -9,7 +9,8 @@
       "env_vars": [
         "YIYUAN_ACCORD_TASK_STATE_DIR",
         "CODEX_HOME",
-        "CODEX_CLI_PATH"
+        "CODEX_CLI_PATH",
+        "CODEX_APP_RUNTIME_CLI_PATH"
       ],
       "startup_timeout_sec": 10,
       "tool_timeout_sec": 30

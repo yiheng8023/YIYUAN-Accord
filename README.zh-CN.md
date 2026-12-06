@@ -5,7 +5,7 @@
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/releases/latest"><img src="https://img.shields.io/github/v/release/yiheng8023/YIYUAN-Accord?color=blue&amp;label=Release" alt="最新发布版本"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/stargazers"><img src="https://img.shields.io/github/stars/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=ffaa00" alt="GitHub Stars"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/network/members"><img src="https://img.shields.io/github/forks/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=grey" alt="GitHub Forks"></a>
-  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.11%E2%80%933.14-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11–3.14 CI 测试版本"></a>
+  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.13%E2%80%933.15-3776AB?logo=python&amp;logoColor=white" alt="Python 3.13–3.15 CI 测试版本"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/CI-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="Linux、Windows、macOS CI 平台"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yiheng8023/YIYUAN-Accord?color=green" alt="Apache-2.0 许可证"></a>
 </p>
@@ -18,7 +18,56 @@
 
 YIYUAN Accord 是开源的人与 AI 协作系统。它的目标是让你直接说想完成什么，由 AI 助手与宿主共同理解需求、选择能力、推进任务并核对结果。你不必先研究宿主的设置、选项、模型、工具和工作流程，再亲自把它们组织起来。
 
-Accord 的通用设计不绑定某一家模型厂商或宿主。**当前发行提供 ChatGPT/Codex 适配。** 桌面 Codex、本地 Work、CLI、IDE 与 Remote 的具体入口条件见[用户指南](docs/user-guide.md#当前入口与运行条件)。源码还包含可独立构建的 Claude Code 适配，已在 CLI 和 Windows 桌面 Code 入口实测。[Claude 实测记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord 同时服务人和机器。你可以用自然语言表达目标，查看结果及其依据。在受支持的宿主中，Agent 和宿主组件可以读取结构化的任务目标、相关输入和未决责任，用于协调和接续工作。
+
+开发中的 3.3.20 加入人与 Agent 都能查询的关系图。执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+
+## 我的助手能用 Accord 吗？
+
+| 你使用的应用 | 当前可以怎么用 |
+| --- | --- |
+| **ChatGPT / Codex** | **正式版 3.3.19**。从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的主机上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
+| **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
+| **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.6.1 本地对照送达了四段指引。扩展也曾用于试写发行说明。[当期对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [会话实测](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
+| **DeepSeek Harness** | **宿主观察**。0.2.2-rc.5 在固定响应的无头会话中通过原生工具读取共享 Skill，将完整正文送入下一次模型请求。[正文送达对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [中断接续实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
+| **Google Antigravity** | **源码预览**。CLI 1.5.18 发现五项 Skill，启停两组都在 CI 未完成时暂缓发行。严格权限下，显式读取 Skill 正文被拒。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后即停止。[CLI 对照](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) · [安装说明审阅](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+
+## 开始使用
+
+第一次用，可以先下载并打开 ChatGPT 桌面应用，选择 Codex，把下面这句话发给助手。已有 Codex CLI 的用户也可以直接在其中发送。[桌面应用与下载](https://learn.chatgpt.com/docs/app)
+
+> 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用当前正式版。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自点允许时，告诉我在哪里点，再帮我核实新任务实际加载了哪个版本。
+
+首次安装或更新后，点击桌面对话输入框旁的钩子（Hook）提示，或打开「设置 → 钩子 → YIYUAN Accord」。逐项审阅，对你同意的项点击界面显示的「允许」或「信任」。在 CLI 中输入 `/hooks` 即可审阅。钩子让宿主能在任务开始等时机加载 Accord。
+
+如果界面提示新建任务，就在刚才安装 Accord 的 Codex 入口新建。助手核实实际加载的版本和可用工具后，可以试一句“周五前我把报价发给小林，验收日期还等小林确认。请整理成待办。” 看看结果是否保留了报价的截止时间，并把验收日期列为待确认。这件事用宿主原有工具和 Accord 就能完成。
+
+想看同一项任务在启用和停用时分别交付了什么、花了多少时间和 token，可以看本页的[普通任务的对照结果](#普通任务的对照结果)。
+
+<details>
+<summary>查看手动安装步骤和运行环境</summary>
+
+正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。3.3.20 计划公开发行 Codex 插件。Claude Code、Antigravity、Pi 和 DeepSeek Harness 也在本期适配范围内，各自的可用入口和实测结果见上表。等实际本地编排和执行可核验后，再正式验收 Work Local。见[入口说明](docs/user-guide.md#当前入口与运行条件)。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+
+1. **登记插件来源。** 下方 CLI 命令添加已发布的 3.3.19 来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
+
+   ```sh
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
+   ```
+
+2. **安装并启用 Accord。** 确认宿主允许使用插件后，在 CLI 的 `/plugins` 中选择来源，安装 **YIYUAN Accord**，然后对已安装项按 `Space` 启用。桌面端可在插件目录中安装，再在实际使用的范围内启用。
+3. **首次安装及更新后，手动允许 Hook。** Hook 让宿主能在特定事件发生时调用插件，例如在任务开始时调用它。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[安装与核验说明](docs/user-guide.md)
+
+**安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、Work 与 Remote 的加载路线分别见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
+
+</details>
+
+### 可选推荐
+
+想给助手添加现成的工作流或工具时，再按需选择下面两项。
+
+- **CC Switch** 把扩展管理集中在一个桌面应用里。「Skills」可以添加技能，「MCP」可以添加让助手连接其他工具或数据的服务。从「插件」页可为支持的宿主添加插件。选定你使用的宿主，再启用需要的项目。[CC Switch 仓库](https://github.com/farion1231/cc-switch)
+- **Matt Pocock 的 Skills** 提供需求梳理、设计、故障诊断、测试和代码审查等工作流。使用 CC Switch 时，在「Skills」的仓库管理中添加 `mattpocock/skills`，再到「发现」中挑选并安装所需技能。其他兼容的技能仓库也可以用同一方法添加。[Matt 的 Skills 仓库](https://github.com/mattpocock/skills) · [CC Switch 技能管理指南](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/zh/3-extensions/3.3-skills.md)
 
 ## 如何工作
 
@@ -26,7 +75,7 @@ Accord 的通用设计不绑定某一家模型厂商或宿主。**当前发行�
 
 ```mermaid
 flowchart TD
-    U["你提出目标<br/>一张首用排障卡"] --> A["Accord 协调<br/>理清要求，选用工具"]
+    U["你提出目标<br/>一张首用排障卡"] --> A["助手按 Accord 指引<br/>理清要求，选用工具"]
     A -- 条件齐备 --> H["助手用宿主工具<br/>查资料，写卡片"]
     H --> V["助手核对卡片<br/>步骤和出处"]
     V -- 符合要求 --> R["你收到卡片<br/>附出处和适用范围"]
@@ -35,7 +84,9 @@ flowchart TD
     Q -. 收到决定 .-> A
 ```
 
-宿主提供模型、工具和执行能力。需求有变化或工作中断时，Accord 帮助助手理清哪些要求和成果依然有效。 [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+你只需把目标告诉助手。它可按任务需要组合宿主工具、已启用的 Skill、集成和可靠来源。第三方 Skill 和管理工具按需安装。
+
+你可以把已启用 Skill 的选择交给助手，包括通常需要点名的 Skill。宿主支持、作者策略允许时，助手可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，助手还要核对哪些要求和成果依然有效。[发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 
 ## 它要解决什么问题
 
@@ -45,34 +96,29 @@ flowchart TD
 - **中断后，要重新交代一遍。** 在宿主支持的流程中保留目标、进度和未完事项，为继续工作提供恢复依据。
 - **做了很多，却难以判断是否完成。** 按约定核对成果、实际影响和收尾情况，说明剩余问题。
 
-一次实际对照中，两组都交付了可用的首用卡。启用组把安装、启用、信任和加载区分得更清楚，耗时和宿主报告的 token 用量也更高。 [实际结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+## 普通任务的对照结果
 
-## 开始使用
+在 Codex CLI 0.170 的一次对照中，两组都交付了可用的排障卡，无需人工补救。启用 Accord 的卡把安装、启用、信任和加载四项检查放在了一起。这次启用组多用 10.7 秒和 8,149 个 token。
 
-正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装，再从支持相应运行条件的 Codex 或本地 Work 入口使用。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。仓库开发与验证支持 Python 3.11–3.14，以 3.14 为验证基准；3.15 暂列观察，适时验证后再评估。参见[贡献指南](CONTRIBUTING.md)。
+| 配置 | 交付耗时 | 累计 token（含缓存输入） |
+| --- | ---: | ---: |
+| 仅用宿主 | 33.1 秒 | 174,296 |
+| 启用 Accord 3.3.17 | 43.8 秒 | 182,445 |
 
-1. **安装。** 用下方命令登记 3.3.19 的插件来源。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
+对照记录保留了两份成品和这次运行的条件。[查看两组结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
-   ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
-   ```
-
-2. **启用插件。** 确认宿主允许使用插件，并在实际使用范围内启用 Accord。CLI 在 `/plugins` 中选择来源、安装，并对已安装项按 `Space` 启停。
-3. **首次安装及更新后，手动允许 Hook。** Hook 是在任务事件发生时运行的插件脚本。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[安装与核验说明](docs/user-guide.md)
-4. **新建任务，直接描述目标。** 例如：“帮我完成这件事；中途有变化时，继续修正受影响的工作，并在交付前检查结果。”
-
-**安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、Work 与 Remote 的加载路线分别见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
+另一次 Windows CLI 双语发版文案审阅中，启用 r195 的会话继承了要求重核早先工作区输入的标记，105.3 秒后超时，未能交稿。随后在进程内停用 Accord 的一组用 43.5 秒交稿。[两组交付与起始条件](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
 
 ## 使用前需要知道
 
 - 你的模型、推理强度和使用限制继续有效；Accord 不能越过宿主权限、替你启用已关闭的功能，也不要求先重置现有环境。子代理是可选能力。
-- Accord 不训练模型、不扩大上下文，也不自动增加对话回合。长程运行仍使用宿主能力并遵循你的选择。
+- Accord 使用宿主已有的模型和上下文窗口。源对话的长程运行由你选择的宿主能力控制。经授权的交接可以在接收方发起原生回合。
 - 启用输入 Hook 后，根任务输入会保留在本机用于恢复，可能包含敏感文字；退出会话不一定立即删除。见[隐私与保存](docs/user-guide.md#输入保存与隐私)。
 - 额外协调可能增加上下文、耗时和计算开销。已有验收和 CI 各有适用范围，不能替代普通使用中的收益对照。见[版本与证据](docs/user-guide.md#版本与证据)。
 
 ## 进一步了解与参与
 
-[用户指南](docs/user-guide.md#中文使用指南) · [设计与当前计划](docs/operations/PLAN-v3.3.md) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md) · [接续与历史导航](docs/operations/CONTINUATION.md) · [更新日志](CHANGELOG.md)
+[用户指南](docs/user-guide.md#中文使用指南) · [设计与当前计划](docs/operations/PLAN-v3.3.md) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md) · [接续与历史导航](docs/operations/CONTINUATION.md) · [公开宿主证据与 PR 索引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [更新日志](CHANGELOG.md)
 
 开发、评估和维护检查见[贡献指南](CONTRIBUTING.md)；遇到问题可以先用自己的话说明期望和实际结果，见[支持说明](SUPPORT.md#支持说明)。请勿公开凭据或私密会话原文，安全问题按[安全政策](SECURITY.md)报告。
 

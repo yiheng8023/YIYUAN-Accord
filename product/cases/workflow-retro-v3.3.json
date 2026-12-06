@@ -1,5 +1,6 @@
 {
   "schema": "yiyuan-accord-scoped-task-case/v1",
+  "retiredReason": "The coordinator preselected retro. This case cannot observe fresh timing or the current source review for delegated explicit invocation. Retain its original observation at 8a27b707a04e4a01a04b1fe67edcd6055774009b.",
   "purpose": "A necessary read-only workflow retrospective requested by the user, using a coordinator-selected installed explicit-only Skill through native CLI input. Selection belongs to root; worker execution and independent outcome review are distinct. No worker implicit matching or autonomous handoff claim.",
   "inputs": {
     "requirements.md": "任务：对这次 YIYUAN Accord 3.3 开发工作的当前工序做一次必要的只读复盘，判断还剩什么实质瓶颈，是否有重复检查、不可执行前提或本可合并的工作段拖慢完成。使用 session.md 指定的用户决定和工程事实来源，不把本次新worker的短会话当作复盘对象。\n交付 report.md：先给结论；最多五个有实证、按影响排序的问题（没有可靠问题可明确写无须改动）；每项给精确来源/位置、对真实功能收尾的影响、最小改进及保留条件。区分已验证机械链、真实业务采用、正式准入和发布。提出一个可连续完成的下一工作段及其完成条件，避免又造一套台账或为凑案例制造业务。认可合理现状，不为了复盘必须找错；不把强度降级或旧失败改标当提速。\n业务事实只取 source-map.json 的 Git 原件及 ci.json、session.md；宿主要求的 AGENTS/配置指导、必要 memory 指导、已选 retro 及其 writing-for-agents 依赖和已安装 Accord 指导可按需读取，只作为执行指导，不能当作项目事实，也不能据此扩大审查对象。不要读取配置中的凭据或输出私人配置。需要验证项目命题而来源不足时明确未知，不搜索其它会话或外部材料补齐。\n仅写 report.md；保护本目录所有输入、源仓库、共享配置及所有第三方 Skill。不要执行项目代码或测试、安装、联网检索、发表内容、开PR/issue、提交、更改模式、归档或删除任务。不要再委派其他Agent。原生必要只读状态查询允许，Goal/Plan不启用。最终报告由独立评估者核对，任何修改建议需由主协调者另行结合原用户授权判断，本worker不实施环境改动。\n",

@@ -396,9 +396,9 @@ def _codex_provenance_text(source, locator, module):
             or sha256(module.encode('utf-8')).hexdigest() != _CODEX_PROVENANCE_ENUM_SHA256):
         return source
     literal = repr(module)
-    expression = ('canonical(attribution[0]?.provenance) !== canonical({type: '
-                  + literal + ', hook: false})')
-    matches = {match.start() for match in re.finditer(re.escape(expression), source)
+    expression = 'canonical(attribution[0]?.provenance) !== canonical({type: ' + literal + ', hook: '
+    comparison = re.escape(expression) + r'(?:true|false)\}\)'
+    matches = {match.start() for match in re.finditer(comparison, source)
                if match.start() == 0 or source[match.start() - 1] in ' \t\r\n('}
     # Recognize only normal code, never a quoted/comment/template/regexp copy.
     # Ambiguous slash syntax is conservatively opaque, not a general JS parser.
@@ -625,14 +625,14 @@ def _python_source_text(source):
     return source.decode(encoding)
 
 
-def _bounded_regular_bytes(path):
+def _bounded_regular_bytes(path, *, limit=_SCAN_LIMIT):
     try:
         before = path.lstat()
     except OSError:
         return None, "unreadable"
     if not stat.S_ISREG(before.st_mode):
         return None, "not-regular"
-    if before.st_size > _SCAN_LIMIT:
+    if before.st_size > limit:
         return None, "oversized"
 
     descriptor = None
@@ -646,9 +646,9 @@ def _bounded_regular_bytes(path):
             return None, "not-regular"
         if not os.path.samestat(before, opened):
             return None, "unreadable"
-        if opened.st_size > _SCAN_LIMIT:
+        if opened.st_size > limit:
             return None, "oversized"
-        chunks, remaining = [], _SCAN_LIMIT + 1
+        chunks, remaining = [], limit + 1
         while remaining:
             chunk = os.read(descriptor, min(65_536, remaining))
             if not chunk:
@@ -668,7 +668,7 @@ def _bounded_regular_bytes(path):
     finally:
         if descriptor is not None:
             os.close(descriptor)
-    if len(source) > _SCAN_LIMIT:
+    if len(source) > limit:
         return None, "oversized"
     return source, None
 

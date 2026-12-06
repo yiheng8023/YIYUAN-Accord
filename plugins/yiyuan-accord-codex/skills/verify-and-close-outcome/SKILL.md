@@ -1,6 +1,6 @@
 ---
 name: verify-and-close-outcome
-description: Verify results, correct affected work and close owned resources. Use for consequential checks, changed dependencies, stalled attempts, obsolete active conditions, useful lessons or cleanup gaps; preserve source evidence and domain-specific validation.
+description: Verify results, correct affected work and close owned resources. Use for consequential checks, changed dependencies, stalled attempts, obsolete active conditions, useful lessons or cleanup gaps; preserve source evidence and domain-specific validation. 核验交付结果，遇到重复失败时纠偏、复用经验，并检查资源收尾。
 ---
 
 # Verify and close the outcome

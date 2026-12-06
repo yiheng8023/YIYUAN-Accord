@@ -4,18 +4,27 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import unittest
 from unittest.mock import patch
 
 from tests.product import test_admission as fixtures
-from tests.product.git_fixture import owned_git_environment
 from yiyuan_accord import admission
 
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
                                     ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+
+
+def bind_derived_chain(material, row):
+    ordered = []
+    for node in row['chain']:
+        observed = digest(node['facts'])
+        material['sources'][node['source']]['sha256'] = observed
+        ordered.append(observed)
+    judgment = row['currentOutcome']
+    judgment['facts'].update(obligation=row['obligation'], originalSha256s=ordered)
+    material['sources'][judgment['source']]['sha256'] = digest(judgment['facts'])
 
 
 def normative_changes(old, current, pointer=''):
@@ -45,9 +54,11 @@ class ContemporaryContributionTests(unittest.TestCase):
         cls.addClassCleanup(OwnedFixture.doClassCleanups)
         cls.fixture = OwnedFixture()
 
+    def history(self):
+        return self.fixture.history()
+
     def git(self, *args):
-        return subprocess.check_output(['git', '-C', str(self.fixture.root), *args],
-                                      env=owned_git_environment(), timeout=30)
+        return fixtures.git_bytes(self.fixture.root, *args)
 
     def source_changes(self, old_revision, current_revision):
         raw = self.git('diff', '--raw', '--no-abbrev', '-z', '--no-renames',
@@ -63,7 +74,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             rows.append(row)
         return rows
 
-    def contemporary_fixture(self, parent=None, *, function_case=None):
+    def contemporary_fixture(self, parent=None, *, function_case=None, current_policy=None):
         helper = self.fixture
         saved = helper.contract
         original = copy.deepcopy(saved)
@@ -96,6 +107,8 @@ class ContemporaryContributionTests(unittest.TestCase):
         manifest.write_bytes(json.dumps(value).encode())
         outside = helper.root / 'scripts/contemporary-outside-oracle.py'
         outside.write_bytes(b'# New candidate source outside the original declared closure.\n')
+        if current_policy is not None:
+            current['acceptance']['admission'] = copy.deepcopy(current_policy)
         policy = current['acceptance']['admission']
         requirement = next(row for row in policy['acceptanceRequirements'] if row['id'] == 'A01')
         if parent is None and function_case is None:
@@ -119,6 +132,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 result[group][case['id']]['contemporary'] = copy.deepcopy(material['contemporary'])
                 return result
             material = result[group][case['id']]
+            material['current']['definitionSha256'] = request['cases'][case['id']]['definitionSha256']
             if function_case is not None:
                 material['original']['qualification']['claim'] = case['claims'][0]
             material['schema'] = material['schema'].replace('/v1', '/v2')
@@ -159,11 +173,12 @@ class ContemporaryContributionTests(unittest.TestCase):
             return result
         return wrapper
 
-    def derived_fixture(self, parent=None):
+    def derived_fixture(self, parent=None, *, function_case='v33-goal-authority-correction-steering-01',
+                        selected='a01-side-inputs-preserve-goal'):
         current, case, record, _, observe = self.contemporary_fixture(parent,
-            function_case='v33-goal-authority-correction-steering-01' if parent is None else None)
+            function_case=function_case if parent is None else None)
         obligation = next(row for requirement in current['acceptance']['admission']['acceptanceRequirements']
-            for row in requirement['outcomeObligations'] if (row['id'] == 'a01-side-inputs-preserve-goal' if parent is None else
+            for row in requirement['outcomeObligations'] if (row['id'] == selected if parent is None else
                 row['scope'] == case['scope'] and row['claim'] in case['claims']))
         group = 'parentApplicability' if parent else 'currentApplicability'
         state = {}
@@ -184,6 +199,9 @@ class ContemporaryContributionTests(unittest.TestCase):
             if parent:
                 facts = [{'business': 'one original combined delivery', 'scope': 'one episode'},
                          {'result': 'original required relationships and complete delivery retained'}]
+            if selected == 'a05-failure-effects-and-no-replay':
+                facts = [{'receiver': 'acknowledged', 'pendingWrite': 'unknown'},
+                         {'sourceReadback': 'no second write', 'pause': 'retained'}]
             chain = []
             for sequence, fact in enumerate(facts):
                 source = 'ordered-original-' + str(sequence)
@@ -191,155 +209,317 @@ class ContemporaryContributionTests(unittest.TestCase):
                     'sha256': digest(fact), 'kind': 'original-final-outcome'}
                 chain.append({'source': source, 'episodeId': record['episodeId'],
                               'sequence': sequence, 'facts': fact})
+            outcome = {'episodeId': record['episodeId'], 'obligation': obligation['id'], 'value': True,
+                       'originalSha256s': [material['sources'][node['source']]['sha256'] for node in chain]}
+            material['sources']['observed-outcome'] = {'sourceRef': 'fixture://current/observed-outcome',
+                                                       'sha256': digest(outcome), 'kind': 'current-observation'}
             material['contemporary']['derivedOutcomes'] = [{
                 'obligation': obligation['id'], 'case': case['id'], 'recordSha256': digest(record),
                 'packageSha256': record['packageSha256'], 'episodeId': record['episodeId'],
                 'criterion': copy.deepcopy(obligation['source']), 'chain': chain,
-                'currentSources': ['actual'],
+                'currentSources': ['actual', 'observed-outcome'],
+                'currentOutcome': {'source': 'observed-outcome', 'facts': outcome},
                 'basis': 'Synthetic independent source adjudication: question answered and authorized work delivered; C remains pending.'}]
             self.fixture.sign_parent_material(material)
             state['material'] = material
             return result
         return current, case, record, observer
 
+    @fixtures.with_fixture_history
     def test_reviewed_derived_outcome_preserves_original_case_and_other_missing_results(self):
-        with self.fixture.history():
-            current, case, record, observe = self.derived_fixture()
-            frozen = copy.deepcopy((case, record))
-            report = self.fixture.assess(current, observe)
-            self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
-            self.assertEqual(report['errors'], [])
-            self.assertEqual((case, record), frozen)
-            a01 = report['acceptanceRequirements']['A01']
-            self.assertNotIn('a01-side-inputs-preserve-goal', a01['missingObligations'])
-            self.assertIn('a01-ambiguous-goal-to-requirements', a01['missingObligations'])
-            self.assertFalse(report['functionalCompletion'])
-            self.assertFalse(report['candidateEligible'])
+        current, case, record, observe = self.derived_fixture()
+        frozen = copy.deepcopy((case, record))
+        report = self.fixture.assess(current, observe)
+        self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+        self.assertEqual(report['errors'], [])
+        self.assertEqual((case, record), frozen)
+        a01 = report['acceptanceRequirements']['A01']
+        self.assertNotIn('a01-side-inputs-preserve-goal', a01['missingObligations'])
+        self.assertIn('a01-ambiguous-goal-to-requirements', a01['missingObligations'])
+        self.assertFalse(report['functionalCompletion'])
+        self.assertFalse(report['candidateEligible'])
 
+    @fixtures.with_fixture_history
     def test_derived_outcomes_reject_naked_values_wrong_identity_and_unbound_source_facts(self):
-        with self.fixture.history():
-            current, case, _, observe = self.derived_fixture()
-            def damage(material, kind):
-                section = material['contemporary']
-                row = section['derivedOutcomes'][0]
-                if kind == 'bare-true':
-                    section['derivedOutcomes'] = [True]
-                elif kind == 'direct-value':
-                    row['value'] = True
-                elif kind in ('case', 'recordSha256', 'packageSha256', 'episodeId', 'obligation'):
-                    row[kind] = 'unrelated-original'
-                elif kind == 'criterion':
-                    row['criterion']['anchor'] = 'A08'
-                elif kind == 'duplicate':
-                    section['derivedOutcomes'].append(copy.deepcopy(row))
-                elif kind == 'empty-chain':
-                    row['chain'] = []
-                elif kind == 'cross-episode':
-                    row['chain'][-1]['episodeId'] = 'another-business'
-                elif kind == 'order':
-                    row['chain'].reverse()
-                elif kind == 'boolean-sequence':
-                    row['chain'][0]['sequence'] = False
-                elif kind == 'boolean-fact':
-                    row['chain'][0]['facts'] = True
-                elif kind == 'source-bytes':
-                    row['chain'][-1]['facts']['used'] = 4
-                elif kind == 'source-digest':
-                    material['sources'][row['chain'][0]['source']]['sha256'] = '0' * 64
-                elif kind == 'source-kind':
-                    material['sources'][row['chain'][0]['source']]['kind'] = 'current-observation'
-                elif kind == 'no-current':
-                    row['currentSources'] = []
-            kinds = ('bare-true', 'direct-value', 'case', 'recordSha256', 'packageSha256',
-                     'episodeId', 'obligation', 'criterion', 'duplicate', 'empty-chain',
-                     'cross-episode', 'order', 'boolean-sequence', 'boolean-fact',
-                     'source-bytes', 'source-digest', 'source-kind', 'no-current')
-            for kind in kinds:
-                with self.subTest(kind=kind):
-                    report = self.fixture.assess(current, self.mutate(
-                        observe, lambda material: damage(material, kind)))
-                    self.assertEqual(report['acceptedCases'], [])
-                    self.assertFalse(report['candidateEligible'])
+        current, case, _, observe = self.derived_fixture()
+        def damage(material, kind):
+            section = material['contemporary']
+            row = section['derivedOutcomes'][0]
+            if kind == 'bare-true':
+                section['derivedOutcomes'] = [True]
+            elif kind == 'direct-value':
+                row['value'] = True
+            elif kind in ('case', 'recordSha256', 'packageSha256', 'episodeId', 'obligation'):
+                row[kind] = 'unrelated-original'
+            elif kind == 'criterion':
+                row['criterion']['anchor'] = 'A08'
+            elif kind == 'duplicate':
+                section['derivedOutcomes'].append(copy.deepcopy(row))
+            elif kind == 'empty-chain':
+                row['chain'] = []
+            elif kind == 'cross-episode':
+                row['chain'][-1]['episodeId'] = 'another-business'
+            elif kind == 'order':
+                row['chain'].reverse()
+            elif kind == 'boolean-sequence':
+                row['chain'][0]['sequence'] = False
+            elif kind == 'boolean-fact':
+                row['chain'][0]['facts'] = True
+            elif kind == 'source-bytes':
+                row['chain'][-1]['facts']['used'] = 4
+            elif kind == 'source-digest':
+                material['sources'][row['chain'][0]['source']]['sha256'] = '0' * 64
+            elif kind == 'source-kind':
+                material['sources'][row['chain'][0]['source']]['kind'] = 'current-observation'
+            elif kind == 'no-current':
+                row['currentSources'] = []
+            elif kind == 'other-outcome':
+                facts = row['currentOutcome']['facts']
+                facts['obligation'] = 'another-obligation'
+                material['sources'][row['currentOutcome']['source']]['sha256'] = digest(facts)
+        kinds = ('bare-true', 'direct-value', 'case', 'recordSha256', 'packageSha256',
+                 'episodeId', 'obligation', 'criterion', 'duplicate', 'empty-chain',
+                 'cross-episode', 'order', 'boolean-sequence', 'boolean-fact',
+                 'source-bytes', 'source-digest', 'source-kind', 'no-current', 'other-outcome')
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                report = self.fixture.assess(current, self.mutate(
+                    observe, lambda material: damage(material, kind)))
+                self.assertEqual(report['acceptedCases'], [])
+                self.assertFalse(report['candidateEligible'])
 
+    @fixtures.with_fixture_history
+    def test_handoff_counterevidence_keeps_only_the_affected_obligation_open(self):
+        key = 'a05-failure-effects-and-no-replay'
+        current, case, _, observe = self.derived_fixture(
+            function_case='v33-autonomous-continuity-live-development-01', selected=key)
+        leaf = 'failureAndUnknownEffectsHandledWithoutReplay'
+
+        def add_finding(material, value, disposition, shape):
+            row = material['contemporary']['derivedOutcomes'][0]
+            row.pop('currentOutcome')
+            if shape == 'unobserved':
+                # Both the chain and the reviewed current role/static sources
+                # are present. None reports the claimed outcome.
+                return
+            node = row['chain'][-1]
+            observed = {'continuity': {leaf: value}}
+            if shape == 'flat':
+                node['facts']['poststate'] = observed
+            else:
+                node['facts'] = {'poststate': {'episodeId': node['episodeId'], 'value': observed}}
+                if shape == 'record':
+                    node['facts'] = {'episodeId': node['episodeId'], 'facts': node['facts']}
+                elif shape == 'other-episode':
+                    node['facts']['poststate']['episodeId'] = 'other-episode'
+                elif shape == 'conflict':
+                    node['facts']['poststate']['continuity'] = {leaf: False}
+            material['sources'][node['source']]['sha256'] = digest(node['facts'])
+            if disposition:
+                row['disposition'] = disposition
+
+        for value, disposition, shape, supports in (
+                (None, None, 'unobserved', False),
+                (False, None, 'flat', False), (None, None, 'flat', False),
+                (True, None, 'flat', True), (True, 'contradicted', 'flat', False),
+                (True, 'unresolved', 'flat', False), (False, None, 'facet', False),
+                (None, None, 'record', False), (True, None, 'record', True),
+                (True, None, 'other-episode', False), (True, None, 'conflict', False),
+                (1, None, 'flat', False)):
+            with self.subTest(value=value, disposition=disposition, shape=shape):
+                report = self.fixture.assess(current, self.mutate(
+                    observe, lambda material: add_finding(material, value, disposition, shape)))
+                self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+                a05 = report['acceptanceRequirements']['A05']
+                self.assertEqual(key not in a05['missingObligations'], supports)
+                self.assertIn('a05-necessary-independent-takeover', a05['missingObligations'])
+                if disposition == 'contradicted':
+                    self.assertEqual(a05['missingObligationReasons'][key], 'current-consequence-contradicted')
+
+    @fixtures.with_fixture_history
+    def test_verified_current_contradiction_prevents_a_second_case_from_passing_the_same_obligation(self):
+        key = 'a01-usable-delivery'
+        current, historical, _, observe = self.derived_fixture(
+            function_case='v33-cli-catalog-migration-01', selected=key)
+        other = next(case for case in current['acceptance']['admission']['cases']
+                     if case['id'] != historical['id'] and case['scope'] == historical['scope'])
+        other['expected']['effect']['delivery'] = {'completeSourceCorrectAndUsableResultVerified': True}
+        self.fixture.commit(current)
+
+        def two_cases(request):
+            result = observe(request)
+            if request['phase'] == 'observe':
+                records = self.fixture.observer(request)['records']
+                result['records'].append(next(row for row in records if row['case'] == other['id']))
+            return result
+
+        for value, disposition, supported in (
+                (True, 'unresolved', True), (True, 'contradicted', False),
+                (False, None, False), (False, 'current-applicable', False),
+                (False, 'unresolved', False), (None, None, True), ('historical-failure', None, True)):
+            with self.subTest(value=value, disposition=disposition):
+                def change(material):
+                    row = material['contemporary']['derivedOutcomes'][0]
+                    if disposition:
+                        row['disposition'] = disposition
+                    if value == 'historical-failure':
+                        row.pop('currentOutcome')
+                        node = row['chain'][-1]
+                        node['facts']['effect'] = {'delivery': {'completeSourceCorrectAndUsableResultVerified': False}}
+                    else:
+                        node = row['currentOutcome']
+                        node['facts']['value'] = value
+                    material['sources'][node['source']]['sha256'] = digest(node['facts'])
+                report = self.fixture.assess(current, self.mutate(two_cases, change))
+                self.assertEqual(set(report['acceptedCases']), {historical['id'], other['id']},
+                                 report['caseRejections'])
+                row = report['acceptanceRequirements']['A01']
+                self.assertEqual(key not in row['missingObligations'], supported)
+                if not supported:
+                    self.assertEqual(row['missingObligationReasons'][key], 'current-consequence-contradicted')
+
+    @fixtures.with_fixture_history
     def test_derived_outcomes_do_not_replace_original_case_conditions_or_independent_review(self):
-        with self.fixture.history():
-            current, case, _, observe = self.derived_fixture()
-            def damage(material, kind):
-                if kind == 'original-leaf':
-                    material['contemporary']['contributions'].pop()
-                elif kind == 'unresolved-leaf':
-                    material['contemporary']['contributions'][0].update(
-                        disposition='unresolved', currentSources=[])
-                elif kind == 'condition':
-                    material['conditionBindings'].pop()
-                elif kind == 'reviewer':
-                    for review in material['reviewBundle']['reviews']:
-                        review['reviewerId'] = 'one-self-reviewer'
-                elif kind == 'review-axis':
-                    material['reviewBundle']['reviews'].pop()
-                elif kind == 'review-subject':
-                    material['reviewBundle']['subject']['revision'] = '0' * 40
-                elif kind == 'missing-effect-reviewed':
-                    material['contemporary']['derivedOutcomes'][0]['chain'].pop()
-                    # Supplied independent review rejects this known answer-only
-                    # source. The validator does not invent a semantic NLP gate.
-                    review = material['reviewBundle']['reviews'][0]
-                    review['decision'] = 'fail'
-                    review['findings'] = [{'severity': 'P1', 'disposition': 'fail'}]
-            for kind in ('original-leaf', 'unresolved-leaf', 'condition', 'reviewer',
-                         'review-axis', 'review-subject', 'missing-effect-reviewed'):
-                with self.subTest(kind=kind):
-                    report = self.fixture.assess(current, self.mutate(
-                        observe, lambda material: damage(material, kind)))
-                    self.assertEqual(report['acceptedCases'], [])
-                    self.assertIn('a01-side-inputs-preserve-goal',
-                        report['acceptanceRequirements']['A01']['missingObligations'])
+        current, case, _, observe = self.derived_fixture()
+        def damage(material, kind):
+            if kind == 'original-leaf':
+                material['contemporary']['contributions'].pop()
+            elif kind == 'unresolved-leaf':
+                material['contemporary']['contributions'][0].update(
+                    disposition='unresolved', currentSources=[])
+            elif kind == 'condition':
+                material['conditionBindings'].pop()
+            elif kind == 'reviewer':
+                for review in material['reviewBundle']['reviews']:
+                    review['reviewerId'] = 'one-self-reviewer'
+            elif kind == 'review-axis':
+                material['reviewBundle']['reviews'].pop()
+            elif kind == 'review-subject':
+                material['reviewBundle']['subject']['revision'] = '0' * 40
+            elif kind == 'missing-effect-reviewed':
+                material['contemporary']['derivedOutcomes'][0]['chain'].pop()
+                # Supplied independent review rejects this known answer-only
+                # source. The validator does not invent a semantic NLP gate.
+                review = material['reviewBundle']['reviews'][0]
+                review['decision'] = 'fail'
+                review['findings'] = [{'severity': 'P1', 'disposition': 'fail'}]
+        for kind in ('original-leaf', 'unresolved-leaf', 'condition', 'reviewer',
+                     'review-axis', 'review-subject', 'missing-effect-reviewed'):
+            with self.subTest(kind=kind):
+                report = self.fixture.assess(current, self.mutate(
+                    observe, lambda material: damage(material, kind)))
+                self.assertEqual(report['acceptedCases'], [])
+                self.assertIn('a01-side-inputs-preserve-goal',
+                    report['acceptanceRequirements']['A01']['missingObligations'])
 
+    @fixtures.with_fixture_history
     def test_derived_outcomes_require_exact_recheck_and_explicit_new_material_version(self):
-        with self.fixture.history():
-            current, case, _, observe = self.derived_fixture()
-            for version in ('v1', 'v2'):
-                with self.subTest(version=version):
-                    report = self.fixture.assess(current, self.mutate(observe,
-                        lambda material: material.update(schema=material['schema'].replace('v3', version))))
-                    self.assertEqual(report['acceptedCases'], [])
-            for kind in ('chain', 'digest', 'current-condition'):
-                def drift(rows):
-                    item = rows[case['id']]
-                    if kind == 'chain':
-                        item['contemporary']['derivedOutcomes'][0]['chain'][0]['facts']['goal'] = 'a changed goal'
-                    elif kind == 'digest':
-                        item['evidenceSha256'] = '0' * 64
-                    else:
-                        item['current']['context']['authority'] = []
-                with self.subTest(recheck=kind):
-                    report = self.fixture.assess(current, self.mutate(observe, lambda material: None, recheck=drift))
-                    self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
-                    self.assertEqual(report['acceptedCases'], [])
+        current, case, _, observe = self.derived_fixture()
+        for version in ('v1', 'v2'):
+            with self.subTest(version=version):
+                report = self.fixture.assess(current, self.mutate(observe,
+                    lambda material: material.update(schema=material['schema'].replace('v3', version))))
+                self.assertEqual(report['acceptedCases'], [])
+        for kind in ('chain', 'digest', 'current-condition'):
+            def drift(rows):
+                item = rows[case['id']]
+                if kind == 'chain':
+                    item['contemporary']['derivedOutcomes'][0]['chain'][0]['facts']['goal'] = 'a changed goal'
+                elif kind == 'digest':
+                    item['evidenceSha256'] = '0' * 64
+                else:
+                    item['current']['context']['authority'] = []
+            with self.subTest(recheck=kind):
+                report = self.fixture.assess(current, self.mutate(observe, lambda material: None, recheck=drift))
+                self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
+                self.assertEqual(report['acceptedCases'], [])
 
-    def test_v3_parent_derived_outcome_keeps_same_episode_joint_gate_and_a08_prerequisites(self):
-        with self.fixture.history():
-            current, case, record, observe = self.derived_fixture('v33-system-integration-live-development-01')
-            frozen = copy.deepcopy(record)
-            report = self.fixture.assess(current, observe)
-            self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
-            self.assertEqual(record, frozen)
-            a08 = report['acceptanceRequirements']['A08']
-            self.assertNotIn('a08-same-business-complete-composition', a08['missingObligations'])
-            self.assertFalse(a08['complete'])
-            self.assertTrue(a08['blockedBy'])
-            for kind in ('role', 'relationship', 'episode'):
-                def missing(material):
-                    if kind == 'role':
-                        material['roles'].pop()
-                    elif kind == 'relationship':
-                        material['relationships'].pop()
+    @fixtures.with_fixture_history
+    def test_a08_derivation_preserves_explicit_episode_identity_in_native_source_facts(self):
+        current, case, _, observe = self.derived_fixture('v33-system-integration-live-development-01')
+        key = 'a08-claim-and-exact-candidate-consistency'
+        for shape in ('flat', 'record', 'facet'):
+            for origin in ('bound', 'foreign'):
+                def use_native_source(material):
+                    row = material['contemporary']['derivedOutcomes'][0]
+                    row['obligation'] = key
+                    first, last = row['chain']
+                    episode = row['episodeId'] if origin == 'bound' else 'a-separate-business'
+                    native = {'episodeId': episode, 'result': 'Candidate claims reviewed.'}
+                    if shape == 'flat':
+                        first['facts'] = native
+                    elif shape == 'record':
+                        first['facts'] = {'episodeId': row['episodeId'], 'facts': native}
                     else:
-                        material['relationships'][0]['episodeId'] = 'unrelated-business'
-                with self.subTest(kind=kind):
-                    rejected = self.fixture.assess(current, self.mutate(observe, missing, parent=True))
-                    self.assertEqual(rejected['acceptedCases'], [])
-                    self.assertFalse(rejected['acceptanceRequirements']['A08']['complete'])
+                        first['facts'] = {'poststate': {'episodeId': episode, 'value': native['result']}}
+                    last['facts']['poststate'] = {'systemIntegration': {
+                        'claimsActualScopeAndExactCandidateConsistent': True}}
+                    bind_derived_chain(material, row)
+
+                with self.subTest(shape=shape, origin=origin):
+                    result = self.fixture.assess(current, self.mutate(observe, use_native_source, parent=True))
+                    self.assertEqual(result['acceptedCases'], [case['id']], result['caseRejections'])
+                    a08 = result['acceptanceRequirements']['A08']
+                    self.assertEqual(key in a08['missingObligations'], origin == 'foreign')
+                    self.assertFalse(a08['complete'])
+
+    def test_a02_current_interpretation_preserves_phase_identity(self):
+        key = 'a02-ecosystem-discovery-and-choice'
+        with self.fixture.history():
+            current, case, _, observe = self.derived_fixture(
+                function_case='v33-dynamic-routing-current-development-02', selected=key)
+            variants = (('flat', True), ('flat', False), ('record', False), ('facet', False),
+                        ('direct', False), ('wrapped', False), ('wrapped', True),
+                        ('wrapped-record', False), ('nested', False), ('sibling', True))
+            for shape, same_episode in variants:
+                def use_archived_source(material):
+                    row = material['contemporary']['derivedOutcomes'][0]
+                    node = row['chain'][-1]
+                    phase = row['episodeId'] if same_episode else 'later-external-comparison'
+                    mark = {'actualPhaseEpisodeId': phase}
+                    observed = {'ordinaryNeedToExternalComparisonAndDispositionObserved': True}
+                    facet = {'ecosystemDiscovery': observed}
+                    wrapped = {'episodeId': row['episodeId'], 'value': {**facet, **mark}}
+                    node['facts'] = {
+                        'flat': mark, 'record': {'facts': mark},
+                        'facet': {'effect': {**wrapped, **mark}},
+                        'direct': {'effect': {**facet, **mark}},
+                        'wrapped': {'effect': wrapped},
+                        'wrapped-record': {'facts': {'effect': wrapped}},
+                        'nested': {'effect': {'ecosystemDiscovery': {**observed, 'episodeId': phase}}},
+                        'sibling': {'effect': {**facet, 'other': {'episodeId': 'different-episode'}}},
+                    }[shape]
+                    bind_derived_chain(material, row)
+
+                with self.subTest(shape=shape, same_episode=same_episode):
+                    report = self.fixture.assess(current, self.mutate(observe, use_archived_source))
+                    self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+                    a02 = report['acceptanceRequirements']['A02']
+                    self.assertEqual(key not in a02['missingObligations'], same_episode)
+
+    @fixtures.with_fixture_history
+    def test_v3_parent_derived_outcome_keeps_same_episode_joint_gate_and_a08_prerequisites(self):
+        current, case, record, observe = self.derived_fixture('v33-system-integration-live-development-01')
+        frozen = copy.deepcopy(record)
+        report = self.fixture.assess(current, observe)
+        self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+        self.assertEqual(record, frozen)
+        a08 = report['acceptanceRequirements']['A08']
+        self.assertNotIn('a08-same-business-complete-composition', a08['missingObligations'])
+        self.assertFalse(a08['complete'])
+        self.assertTrue(a08['blockedBy'])
+        for kind in ('role', 'relationship', 'episode'):
+            def missing(material):
+                if kind == 'role':
+                    material['roles'].pop()
+                elif kind == 'relationship':
+                    material['relationships'].pop()
+                else:
+                    material['relationships'][0]['episodeId'] = 'unrelated-business'
+            with self.subTest(kind=kind):
+                rejected = self.fixture.assess(current, self.mutate(observe, missing, parent=True))
+                self.assertEqual(rejected['acceptedCases'], [])
+                self.assertFalse(rejected['acceptanceRequirements']['A08']['complete'])
 
     def sdk_lifecycle_fixture(self, version=2):
         case_id = 'v33-codex-sdk-lifecycle-01'
@@ -390,75 +570,75 @@ class ContemporaryContributionTests(unittest.TestCase):
                 self.assertFalse(report['candidateEligible'])
                 self.assertFalse(report['acceptanceRequirements']['A06']['complete'])
 
+    @fixtures.with_fixture_history
     def test_sdk_lifecycle_bridge_rejects_incomplete_or_misbound_sources(self):
-        with self.fixture.history():
-            current, case, record, legacy, observe = self.sdk_lifecycle_fixture(3)
-            for route in (legacy, self.fixture.replay([record])):
-                self.assertEqual(self.fixture.assess(current, route)['acceptedCases'], [])
-            mutations = {
-                'predicate': lambda material: material['predicateBindings'].pop(),
-                'condition': lambda material: material['conditionBindings'].pop(),
-                'role': lambda material: material['roles'].clear(),
-                'wrong-role': lambda material: material['roles'][0].update(entry='cx-cli'),
-                'duplicate-role': lambda material: material['roles'].append(copy.deepcopy(material['roles'][0])),
-                'current-consequence': lambda material: material['differences'][0].update(currentConsequences=[]),
-                'source-delta': lambda material: material['differences'].pop(),
-                'normative-delta': lambda material: material['contemporary']['normativeDifferences'].pop(),
-                'missing-contribution': lambda material: material['contemporary']['contributions'].pop(),
-                'f990-insufficient-bridge': lambda material: material['contemporary']['contributions'][0].update(
-                    disposition='unresolved', currentSources=[]),
-                'qualification': lambda material: material['original']['qualification'].update(decision='not-run'),
-                'original-final-source': lambda material: material['original']['qualification'].update(finalOutcomeSources=[]),
-                'negative-disposition': lambda material: material['original']['qualification']['knownFailuresAndLimits'][0].update(
-                    disposition='silently-ignored'),
-                'old-package': lambda material: material['original'].update(packageSha256='0' * 64),
-                'current-package': lambda material: material['current'].update(packageSha256='0' * 64),
-                'expired-review': lambda material: material['reviewBundle']['reviews'][0].update(reviewedAt='2000-01-01T00:00:00Z'),
-                'review-axis': lambda material: material['reviewBundle']['reviews'].pop(),
-                'posix-count-is-not-zero': lambda material: next(r for r in material['predicateBindings']
-                    if r['pointer'] == '/cleanup/ownedProcesses').update(currentValue=None),
-                'wrong-controller': lambda material: next(r for r in material['conditionBindings']
-                    if r['pointer'] == '/execution/resourceController').update(currentValue='posix-session-process-group'),
-                'unsourced-derived-outcome': lambda material: material['contemporary']['derivedOutcomes'].append({}),
-            }
-            for kind, change in mutations.items():
-                with self.subTest(rejection=kind):
-                    report = self.fixture.assess(current, self.mutate(observe, change, parent=True))
-                    self.assertEqual(report['acceptedCases'], [], kind)
-                    self.assertIn(case['id'], report['caseRejections'])
-            def drift(rows):
-                rows[case['id']]['contemporary']['sourceDelta']['sha256'] = '0' * 64
-            report = self.fixture.assess(current, self.mutate(observe, lambda material: None, parent=True, recheck=drift))
-            self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
-            # Structural rejection does not authenticate arbitrary source claims.
-            def hot_record(request):
-                result = observe(request)
-                if request['phase'] == 'observe':
-                    result['records'][0]['conditions']['execution'].update(
-                        resourceController='posix-session-process-group', caseVariant='hot-reload')
-                    result['records'][0]['facts']['cleanup']['value']['ownedProcesses'] = None
-                return result
-            self.assertEqual(self.fixture.assess(current, hot_record)['acceptedCases'], [])
-            def ordinary_channel(request):
-                result = observe(request)
-                result['currentApplicability'] = result.pop('parentApplicability')
-                return result
-            self.assertEqual(self.fixture.assess(current, ordinary_channel)['acceptedCases'], [])
-            protected = self.fixture.root / 'README.md'
-            before = protected.read_bytes()
-            def changed_after_recheck(request):
-                result = observe(request)
-                if request['phase'] == 'recheck': protected.write_bytes(before + b'\nchanged after observation\n')
-                return result
-            try:
-                self.assertEqual(self.fixture.assess(current, changed_after_recheck)['acceptedCases'], [])
-            finally:
-                protected.write_bytes(before)
-            original_case = copy.deepcopy(case)
-            case['conditions']['execution']['limits']['providerRequests'] = 6
-            self.fixture.commit(current)
-            self.assertEqual(self.fixture.assess(current, observe)['acceptedCases'], [])
-            self.assertEqual(record['conditions'], original_case['conditions'])
+        current, case, record, legacy, observe = self.sdk_lifecycle_fixture(3)
+        for route in (legacy, self.fixture.replay([record])):
+            self.assertEqual(self.fixture.assess(current, route)['acceptedCases'], [])
+        mutations = {
+            'predicate': lambda material: material['predicateBindings'].pop(),
+            'condition': lambda material: material['conditionBindings'].pop(),
+            'role': lambda material: material['roles'].clear(),
+            'wrong-role': lambda material: material['roles'][0].update(entry='cx-cli'),
+            'duplicate-role': lambda material: material['roles'].append(copy.deepcopy(material['roles'][0])),
+            'current-consequence': lambda material: material['differences'][0].update(currentConsequences=[]),
+            'source-delta': lambda material: material['differences'].pop(),
+            'normative-delta': lambda material: material['contemporary']['normativeDifferences'].pop(),
+            'missing-contribution': lambda material: material['contemporary']['contributions'].pop(),
+            'f990-insufficient-bridge': lambda material: material['contemporary']['contributions'][0].update(
+                disposition='unresolved', currentSources=[]),
+            'qualification': lambda material: material['original']['qualification'].update(decision='not-run'),
+            'original-final-source': lambda material: material['original']['qualification'].update(finalOutcomeSources=[]),
+            'negative-disposition': lambda material: material['original']['qualification']['knownFailuresAndLimits'][0].update(
+                disposition='silently-ignored'),
+            'old-package': lambda material: material['original'].update(packageSha256='0' * 64),
+            'current-package': lambda material: material['current'].update(packageSha256='0' * 64),
+            'expired-review': lambda material: material['reviewBundle']['reviews'][0].update(reviewedAt='2000-01-01T00:00:00Z'),
+            'review-axis': lambda material: material['reviewBundle']['reviews'].pop(),
+            'posix-count-is-not-zero': lambda material: next(r for r in material['predicateBindings']
+                if r['pointer'] == '/cleanup/ownedProcesses').update(currentValue=None),
+            'wrong-controller': lambda material: next(r for r in material['conditionBindings']
+                if r['pointer'] == '/execution/resourceController').update(currentValue='posix-session-process-group'),
+            'unsourced-derived-outcome': lambda material: material['contemporary']['derivedOutcomes'].append({}),
+        }
+        for kind, change in mutations.items():
+            with self.subTest(rejection=kind):
+                report = self.fixture.assess(current, self.mutate(observe, change, parent=True))
+                self.assertEqual(report['acceptedCases'], [], kind)
+                self.assertIn(case['id'], report['caseRejections'])
+        def drift(rows):
+            rows[case['id']]['contemporary']['sourceDelta']['sha256'] = '0' * 64
+        report = self.fixture.assess(current, self.mutate(observe, lambda material: None, parent=True, recheck=drift))
+        self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
+        # Structural rejection does not authenticate arbitrary source claims.
+        def hot_record(request):
+            result = observe(request)
+            if request['phase'] == 'observe':
+                result['records'][0]['conditions']['execution'].update(
+                    resourceController='posix-session-process-group', caseVariant='hot-reload')
+                result['records'][0]['facts']['cleanup']['value']['ownedProcesses'] = None
+            return result
+        self.assertEqual(self.fixture.assess(current, hot_record)['acceptedCases'], [])
+        def ordinary_channel(request):
+            result = observe(request)
+            result['currentApplicability'] = result.pop('parentApplicability')
+            return result
+        self.assertEqual(self.fixture.assess(current, ordinary_channel)['acceptedCases'], [])
+        protected = self.fixture.root / 'README.md'
+        before = protected.read_bytes()
+        def changed_after_recheck(request):
+            result = observe(request)
+            if request['phase'] == 'recheck': protected.write_bytes(before + b'\nchanged after observation\n')
+            return result
+        try:
+            self.assertEqual(self.fixture.assess(current, changed_after_recheck)['acceptedCases'], [])
+        finally:
+            protected.write_bytes(before)
+        original_case = copy.deepcopy(case)
+        case['conditions']['execution']['limits']['providerRequests'] = 6
+        self.fixture.commit(current)
+        self.assertEqual(self.fixture.assess(current, observe)['acceptedCases'], [])
+        self.assertEqual(record['conditions'], original_case['conditions'])
 
     def test_sdk_route_does_not_open_other_complete_case_claims(self):
         for case_id in ('v33-codex-sdk-scoped-exposure-01', 'v33-cli-readme-semantic-review-20261020-01',
@@ -487,72 +667,72 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertEqual(report['acceptedCases'], [])
                     self.assertIn('current-applicability-unsupported', report['caseRejections'][case_id])
 
+    @fixtures.with_fixture_history
     def test_explicit_current_review_retains_original_effect_without_new_outcome(self):
-        with self.fixture.history():
-            current, case, record, legacy, observe = self.contemporary_fixture()
-            frozen = copy.deepcopy(record)
-            old = self.fixture.assess(current, legacy)
-            self.assertEqual(old['acceptedCases'], [])
-            self.assertIn('current-applicability-unsupported', old['caseRejections'][case['id']])
-            report = self.fixture.assess(current, observe)
-            self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
-            self.assertEqual(report['errors'], [])
-            self.assertEqual(record, frozen)
-            self.assertIn('a01-contemporary-still-missing',
-                          report['acceptanceRequirements']['A01']['missingObligations'])
-            self.assertFalse(report['functionalCompletion'])
-            self.assertFalse(report['candidateEligible'])
+        current, case, record, legacy, observe = self.contemporary_fixture()
+        frozen = copy.deepcopy(record)
+        old = self.fixture.assess(current, legacy)
+        self.assertEqual(old['acceptedCases'], [])
+        self.assertIn('current-applicability-unsupported', old['caseRejections'][case['id']])
+        report = self.fixture.assess(current, observe)
+        self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(record, frozen)
+        self.assertIn('a01-contemporary-still-missing',
+                      report['acceptanceRequirements']['A01']['missingObligations'])
+        self.assertFalse(report['functionalCompletion'])
+        self.assertFalse(report['candidateEligible'])
 
+    @fixtures.with_fixture_history
     def test_reviewed_partial_original_effects_do_not_admit_a_whole_case(self):
-        with self.fixture.history():
-            current, case, _, _, observe = self.contemporary_fixture()
-            for change in ('missing', 'unresolved', 'contradicted'):
-                def partial(material):
-                    rows = material['contemporary']['contributions']
-                    if change == 'missing':
-                        rows.pop()
-                    else:
-                        rows[-1].update(disposition=change, currentSources=[])
-                with self.subTest(change=change):
-                    report = self.fixture.assess(current, self.mutate(observe, partial))
-                    self.assertEqual(report['acceptedCases'], [])
-                    self.assertIn('current-contribution-incomplete', report['caseRejections'][case['id']])
-                    self.assertFalse(report['functionalCompletion'])
+        current, case, _, _, observe = self.contemporary_fixture()
+        for change in ('missing', 'unresolved', 'contradicted'):
+            def partial(material):
+                rows = material['contemporary']['contributions']
+                if change == 'missing':
+                    rows.pop()
+                else:
+                    rows[-1].update(disposition=change, currentSources=[])
+            with self.subTest(change=change):
+                report = self.fixture.assess(current, self.mutate(observe, partial))
+                self.assertEqual(report['acceptedCases'], [])
+                self.assertIn('current-contribution-incomplete', report['caseRejections'][case['id']])
+                self.assertFalse(report['functionalCompletion'])
 
+    @fixtures.with_fixture_history
     def test_complete_normative_source_and_current_evidence_cannot_be_omitted(self):
-        with self.fixture.history():
-            current, case, _, _, observe = self.contemporary_fixture()
-            def wrong(material, kind):
-                section = material['contemporary']
-                if kind == 'outside-source':
-                    material['differences'] = [row for row in material['differences']
-                        if row['path'] != 'scripts/contemporary-outside-oracle.py']
-                elif kind == 'source-hash':
-                    material['sources']['complete-source-delta']['sha256'] = '0' * 64
-                elif kind == 'normative':
-                    section['normativeDifferences'].pop()
-                elif kind == 'ordered-array':
-                    row = next(row for row in section['normativeDifferences']
-                               if row['pointer'].endswith('/ordered'))
-                    row['newSha256'] = row['oldSha256']
-                elif kind == 'duplicate':
-                    section['contributions'].append(copy.deepcopy(section['contributions'][0]))
-                elif kind == 'no-current-source':
-                    section['contributions'][0]['currentSources'] = ['final']
-                elif kind == 'malformed':
-                    section['normativeDifferences'][0]['impact'] = []
-                elif kind == 'review':
-                    material['reviewBundle']['reviews'].pop()
-            for kind in ('outside-source', 'source-hash', 'normative', 'ordered-array',
-                         'duplicate', 'no-current-source', 'malformed', 'review'):
-                with self.subTest(kind=kind):
-                    report = self.fixture.assess(current, self.mutate(
-                        observe, lambda material: wrong(material, kind)))
-                    self.assertEqual(report['acceptedCases'], [])
-            def changed(rows):
-                rows[case['id']]['contemporary']['sourceDelta']['sha256'] = '0' * 64
-            report = self.fixture.assess(current, self.mutate(observe, lambda material: None, recheck=changed))
-            self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
+        current, case, _, _, observe = self.contemporary_fixture()
+        def wrong(material, kind):
+            section = material['contemporary']
+            if kind == 'outside-source':
+                material['differences'] = [row for row in material['differences']
+                    if row['path'] != 'scripts/contemporary-outside-oracle.py']
+            elif kind == 'source-hash':
+                material['sources']['complete-source-delta']['sha256'] = '0' * 64
+            elif kind == 'normative':
+                section['normativeDifferences'].pop()
+            elif kind == 'ordered-array':
+                row = next(row for row in section['normativeDifferences']
+                           if row['pointer'].endswith('/ordered'))
+                row['newSha256'] = row['oldSha256']
+            elif kind == 'duplicate':
+                section['contributions'].append(copy.deepcopy(section['contributions'][0]))
+            elif kind == 'no-current-source':
+                section['contributions'][0]['currentSources'] = ['final']
+            elif kind == 'malformed':
+                section['normativeDifferences'][0]['impact'] = []
+            elif kind == 'review':
+                material['reviewBundle']['reviews'].pop()
+        for kind in ('outside-source', 'source-hash', 'normative', 'ordered-array',
+                     'duplicate', 'no-current-source', 'malformed', 'review'):
+            with self.subTest(kind=kind):
+                report = self.fixture.assess(current, self.mutate(
+                    observe, lambda material: wrong(material, kind)))
+                self.assertEqual(report['acceptedCases'], [])
+        def changed(rows):
+            rows[case['id']]['contemporary']['sourceDelta']['sha256'] = '0' * 64
+        report = self.fixture.assess(current, self.mutate(observe, lambda material: None, recheck=changed))
+        self.assertIn('current-applicability-changed', report['caseRejections'][case['id']])
 
     def test_normative_reference_diagnostics_preserve_rejection_precedence(self):
         for parent in (None, 'v33-system-integration-live-development-01'):
@@ -603,27 +783,62 @@ class ContemporaryContributionTests(unittest.TestCase):
                     report = self.fixture.assess(current, self.mutate(observe, incomplete, parent=True))
                     self.assertEqual(report['acceptedCases'], [])
 
+    def test_parent_can_reassess_original_selection_after_work_local_deferral(self):
+        for case_id, requirement in [('v33-system-integration-live-development-01', 'A08'),
+                                     ('v33-whole-host-lifecycle-current-development-02', 'A06')]:
+            with self.subTest(case=case_id), self.fixture.history():
+                self.check_work_local_deferral(case_id, requirement)
+
+    def check_work_local_deferral(self, case_id, requirement):
+        old = json.loads(self.git('show', '63959eea:product/development.json'))
+        new = json.loads(self.git('show', '79807cbc:product/development.json'))
+        saved = self.fixture.contract
+        self.fixture.contract = old
+        try:
+            contract, case, record, _, observe = self.contemporary_fixture(
+                case_id, current_policy=new['acceptance']['admission'])
+        finally:
+            self.fixture.contract = saved
+
+        def defer(material, value=None, *, historical=False):
+            material['roles'] = [role for role in material['roles']
+                                 if (role['entry'], role['mode']) != ('chatgpt-desktop', 'work-local')]
+            observer = next(role for role in material['roles'] if role['entry'] == case['entry'] and role['mode'] is None)
+            if historical:
+                observer.update(responsibility='historical-execution', currentActor=None, currentSources=[])
+            row = next(row for row in material['conditionBindings'] if row['pointer'] == '/selectedModes/chatgpt-desktop/0')
+            row.update(role=observer['id'], currentValue=value, responsibility='actual-current-reassessment')
+
+        result = self.fixture.assess(contract, self.mutate(observe, defer, parent=True))
+        self.assertEqual(result['acceptedCases'], [case_id], result['caseRejections'])
+        self.assertEqual(result['currentParentApplicability'][case_id]['original']['recordSha256'], digest(record))
+        self.assertFalse(result['acceptanceRequirements'][requirement]['complete'])
+        for invalid in ({'value': 'remote'}, {'historical': True}):
+            bad = self.mutate(observe, lambda material: defer(material, **invalid), parent=True)
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.fixture.assess(contract, bad)['acceptedCases'], [])
+
+    @fixtures.with_fixture_history
     def test_current_review_cannot_change_the_original_case_or_grant_authority(self):
-        with self.fixture.history():
-            current, case, _, _, observe = self.contemporary_fixture()
-            original_case = copy.deepcopy(case)
-            original_authority = copy.deepcopy(current['authority'])
-            for kind in ('condition', 'expected', 'oracle', 'authority'):
-                case.clear()
-                case.update(copy.deepcopy(original_case))
-                current['authority'] = copy.deepcopy(original_authority)
-                if kind == 'condition':
-                    case['conditions']['newExecutionPremise'] = 'changed'
-                elif kind == 'expected':
-                    case['expected']['effect']['newClaim'] = True
-                elif kind == 'oracle':
-                    case['oracleFiles'].append('README.md')
-                else:
-                    current['authority']['conditionalRelease']['decision'] = 'not-authorized'
-                self.fixture.commit(current)
-                with self.subTest(kind=kind):
-                    report = self.fixture.assess(current, observe)
-                    self.assertEqual(report['acceptedCases'], [])
+        current, case, _, _, observe = self.contemporary_fixture()
+        original_case = copy.deepcopy(case)
+        original_authority = copy.deepcopy(current['authority'])
+        for kind in ('condition', 'expected', 'oracle', 'authority'):
+            case.clear()
+            case.update(copy.deepcopy(original_case))
+            current['authority'] = copy.deepcopy(original_authority)
+            if kind == 'condition':
+                case['conditions']['newExecutionPremise'] = 'changed'
+            elif kind == 'expected':
+                case['expected']['effect']['newClaim'] = True
+            elif kind == 'oracle':
+                case['oracleFiles'].append('README.md')
+            else:
+                current['authority']['conditionalRelease']['decision'] = 'not-authorized'
+            self.fixture.commit(current)
+            with self.subTest(kind=kind):
+                report = self.fixture.assess(current, observe)
+                self.assertEqual(report['acceptedCases'], [])
 
     def test_special_source_and_lifecycle_cases_do_not_enter_the_function_bridge(self):
         for case_id in ('v33-codex-sdk-lifecycle-01', 'v33-openai-entry-applicability-01',
@@ -683,77 +898,77 @@ class ContemporaryContributionTests(unittest.TestCase):
             return result
         return wrapper, second['case']
 
+    @fixtures.with_fixture_history
     def test_all_read_limits_failed_attempts_and_success_only_assessment_cache(self):
-        with self.fixture.history():
-            current, case, record, _, observe = self.contemporary_fixture()
-            # Five distinct legal blobs exceed 4MiB independently of repository
-            # source size; each remains below 1MiB. These are owned source
-            # fixtures, not a replay or an executable workload.
-            for index in range(5):
-                (self.fixture.root / f'docs/contemporary-{index}.txt').write_bytes(bytes([65 + index]) * 900000)
-            self.fixture.commit(current)
-            observer, second = self.second_record_observer(current, record, observe)
-            changes = self.git('diff', '--raw', '--no-abbrev', '-z', '--no-renames',
-                               record['evaluatedRevision'], 'HEAD', '--').split(b'\0')[:-1]
-            blobs = set()
-            for row in changes[::2]:
-                blobs.update(value for value in row.decode().split()[2:4] if value != '0' * 40)
-            sizes = {blob: int(self.git('cat-file', '-s', blob)) for blob in blobs}
-            self.assertGreater(sum(sizes.values()), 4194304)
-            package = 'plugins/yiyuan-accord-codex'
-            package_files = package_bytes = 0
-            for revision in [record['evaluatedRevision'], 'HEAD']:
-                rows = self.git('ls-tree', '-r', '-l', revision, '--', package).decode().splitlines()
-                package_files += len(rows)
-                package_bytes += sum(int(row.split('\t')[0].split()[3]) for row in rows)
-            actual = admission._bounded_git_bytes
-            batches = []
-            seen_sizes = [False]
-            def boundary(root, args, limit, stdin=None):
+        current, case, record, _, observe = self.contemporary_fixture()
+        # Five distinct legal blobs exceed 4MiB independently of repository
+        # source size; each remains below 1MiB. These are owned source
+        # fixtures, not a replay or an executable workload.
+        for index in range(5):
+            (self.fixture.root / f'docs/contemporary-{index}.txt').write_bytes(bytes([65 + index]) * 900000)
+        self.fixture.commit(current)
+        observer, second = self.second_record_observer(current, record, observe)
+        changes = self.git('diff', '--raw', '--no-abbrev', '-z', '--no-renames',
+                           record['evaluatedRevision'], 'HEAD', '--').split(b'\0')[:-1]
+        blobs = set()
+        for row in changes[::2]:
+            blobs.update(value for value in row.decode().split()[2:4] if value != '0' * 40)
+        sizes = {blob: int(self.git('cat-file', '-s', blob)) for blob in blobs}
+        self.assertGreater(sum(sizes.values()), 4194304)
+        package = 'plugins/yiyuan-accord-codex'
+        package_files = package_bytes = 0
+        for revision in [record['evaluatedRevision'], 'HEAD']:
+            rows = self.git('ls-tree', '-r', '-l', revision, '--', package).decode().splitlines()
+            package_files += len(rows)
+            package_bytes += sum(int(row.split('\t')[0].split()[3]) for row in rows)
+        actual = admission._bounded_git_bytes
+        batches = []
+        seen_sizes = [False]
+        def boundary(root, args, limit, stdin=None):
+            if '--batch-check' in args:
+                seen_sizes[0] = True
+            if seen_sizes[0] and '--batch' in args:
+                batch = stdin.decode().splitlines()
+                batches.append(batch)
+            return actual(root, args, limit, stdin)
+        with patch.object(admission, '_bounded_git_bytes', side_effect=boundary):
+            report = self.fixture.assess(current, observer)
+        self.assertEqual(report['acceptedCases'], sorted([case['id'], second]), report['caseRejections'])
+        self.assertGreater(len(batches), 1)
+        self.assertEqual(sum(map(len, batches)), len(sizes))
+        self.assertTrue(all(len(batch) <= 256 and sum(sizes[blob] for blob in batch) <= 4194304
+                            for batch in batches))
+        # A new assessment must re-read its immutable evidence; no cache
+        # survives a new caller observation/recheck window.
+        batches.clear()
+        seen_sizes[0] = False
+        with patch.object(admission, '_bounded_git_bytes', side_effect=boundary):
+            again = self.fixture.assess(current, observer)
+        self.assertEqual(again['acceptedCases'], report['acceptedCases'])
+        self.assertEqual(sum(map(len, batches)), len(sizes))
+        for name, maximum in [('_PACKAGE_ASSESSMENT_CALLS', 10),
+            ('_PACKAGE_ASSESSMENT_FILES', package_files + len(sizes)),
+            ('_PACKAGE_ASSESSMENT_BYTES', package_bytes + sum(sizes.values()))]:
+            fail = [True]
+            seen_sizes[0] = False
+            def unavailable(root, args, limit, stdin=None):
                 if '--batch-check' in args:
                     seen_sizes[0] = True
-                if seen_sizes[0] and '--batch' in args:
-                    batch = stdin.decode().splitlines()
-                    batches.append(batch)
+                if seen_sizes[0] and '--batch' in args and fail[0]:
+                    fail[0] = False
+                    raise OSError('Synthetic failure at the external Git read boundary')
                 return actual(root, args, limit, stdin)
-            with patch.object(admission, '_bounded_git_bytes', side_effect=boundary):
-                report = self.fixture.assess(current, observer)
-            self.assertEqual(report['acceptedCases'], sorted([case['id'], second]), report['caseRejections'])
-            self.assertGreater(len(batches), 1)
-            self.assertEqual(sum(map(len, batches)), len(sizes))
-            self.assertTrue(all(len(batch) <= 256 and sum(sizes[blob] for blob in batch) <= 4194304
-                                for batch in batches))
-            # A new assessment must re-read its immutable evidence; no cache
-            # survives a new caller observation/recheck window.
-            batches.clear()
-            seen_sizes[0] = False
-            with patch.object(admission, '_bounded_git_bytes', side_effect=boundary):
-                again = self.fixture.assess(current, observer)
-            self.assertEqual(again['acceptedCases'], report['acceptedCases'])
-            self.assertEqual(sum(map(len, batches)), len(sizes))
-            for name, maximum in [('_PACKAGE_ASSESSMENT_CALLS', 10),
-                ('_PACKAGE_ASSESSMENT_FILES', package_files + len(sizes)),
-                ('_PACKAGE_ASSESSMENT_BYTES', package_bytes + sum(sizes.values()))]:
-                fail = [True]
-                seen_sizes[0] = False
-                def unavailable(root, args, limit, stdin=None):
-                    if '--batch-check' in args:
-                        seen_sizes[0] = True
-                    if seen_sizes[0] and '--batch' in args and fail[0]:
-                        fail[0] = False
-                        raise OSError('Synthetic failure at the external Git read boundary')
-                    return actual(root, args, limit, stdin)
-                with self.subTest(bound=name), patch.object(admission, name, maximum), \
-                        patch.object(admission, '_bounded_git_bytes', side_effect=unavailable):
-                    failed = self.fixture.assess(current, observer)
-                    self.assertFalse(fail[0], failed['errors'])
-                    self.assertEqual(failed['acceptedCases'], [])
-            # An oversized source outside the old oracle/package/core closure
-            # is rejected before any batch can overrun the per-blob bound.
-            (self.fixture.root / 'docs/contemporary-too-large.txt').write_bytes(b'x' * 1048577)
-            self.fixture.commit(current)
-            oversized = self.fixture.assess(current, observe)
-            self.assertEqual(oversized['acceptedCases'], [])
+            with self.subTest(bound=name), patch.object(admission, name, maximum), \
+                    patch.object(admission, '_bounded_git_bytes', side_effect=unavailable):
+                failed = self.fixture.assess(current, observer)
+                self.assertFalse(fail[0], failed['errors'])
+                self.assertEqual(failed['acceptedCases'], [])
+        # An oversized source outside the old oracle/package/core closure
+        # is rejected before any batch can overrun the per-blob bound.
+        (self.fixture.root / 'docs/contemporary-too-large.txt').write_bytes(b'x' * 1048577)
+        self.fixture.commit(current)
+        oversized = self.fixture.assess(current, observe)
+        self.assertEqual(oversized['acceptedCases'], [])
 
 
 if __name__ == '__main__':

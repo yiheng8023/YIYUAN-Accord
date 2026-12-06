@@ -5,8 +5,11 @@ sufficiency. The trusted observer and exact independent review own those facts.
 This channel neither admits cases nor joins episodes into parent claims.
 """
 import copy
-from pathlib import PurePosixPath
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
 
 
 _ALLOWED = {
@@ -15,11 +18,26 @@ _ALLOWED = {
 _SCOPE = 'v33-dynamic-model-routing'
 
 
+def _selected_role_entry(contract, role):
+    scope = next(row for row in contract['acceptance']['admission']['scopes']
+                 if row['id'] == 'v33-openai-entry-applicability')
+    entry = role['entry']
+    disposition = scope['conditions']['entryDispositions'].get(entry, {})
+    if disposition.get('status') != 'selected' or not any(
+        row['id'] == entry and row['host'] == role['host']
+        for row in contract['capabilityMap']['entrySurfaces']['rows']
+    ):
+        return False
+    mode = role['profile'].get('mode')
+    modes = disposition.get('modes')
+    return modes is None or isinstance(mode, str) and modes.get(mode, {}).get('status') == 'selected'
+
+
 def evaluate(root, witness, contract, cases, records, admitted, subject, budget, now, candidate_time,
              *, package_snapshots=None):
-    if isinstance(witness, dict) and witness.get('schema') == 'yiyuan-accord-obligation-execution-evidence/v2':
+    schema = witness.get('schema') if isinstance(witness, dict) else None
+    if schema == 'yiyuan-accord-obligation-execution-evidence/v2':
         return _correction(root, witness, contract, subject, budget, now, candidate_time)
-    goal = isinstance(witness, dict) and witness.get('schema') == 'yiyuan-accord-obligation-execution-evidence/v3'
     # Local import keeps the seam internal and reuses the existing bounded source
     # readers, review policy and canonical identity rather than another verifier.
     from . import admission as a
@@ -30,26 +48,32 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 raise a._CaseRejection(*codes)
             raise ValueError('unsupported supplementary execution')
 
-    require(isinstance(witness, dict) and set(witness) == {
-        'schema', 'base', 'obligations', 'execution', 'chain', 'sources', 'quality',
-        'knownFailuresAndLimits', 'current', 'differences', 'normativeDifferences', 'reviewBundle'})
-    require(witness['schema'] == ('yiyuan-accord-obligation-execution-evidence/v3' if goal
-                                else 'yiyuan-accord-obligation-execution-evidence/v1'))
-    if goal:
-        require(contract['acceptance']['admission'].get('supplementalGoalEvidence') == a._SUPPLEMENTAL_GOAL_POLICY)
+    policy = contract['acceptance']['admission']
+    goal = schema == a._SUPPLEMENTAL_GOAL_POLICY['schema']
+    continuity = schema == a._SUPPLEMENTAL_CONTINUITY_POLICY['schema']
+    managed = schema == 'yiyuan-accord-obligation-execution-evidence/v1'
+    require(managed or goal and policy.get('supplementalGoalEvidence') == a._SUPPLEMENTAL_GOAL_POLICY
+            or continuity and policy.get('supplementalContinuityEvidence') == a._SUPPLEMENTAL_CONTINUITY_POLICY)
+    fields = {'schema', 'base', 'obligations', 'execution', 'chain', 'sources', 'quality',
+              'knownFailuresAndLimits', 'current', 'differences', 'normativeDifferences', 'reviewBundle'}
+    require(set(witness) == (fields | {'invocationEvidence'} if managed else fields))
     base = witness['base']
     require(isinstance(base, dict) and set(base) == {'case', 'recordSha256'})
     key = base['case']
     require(isinstance(key, str) and key in cases and key in records)
     require(key in admitted, 'supplementary-base-case-not-admitted')
     case, record = cases[key], records[key]
-    require(case['scope'] == ('v33-goal-authority-correction' if goal else _SCOPE) and a._impact_eligible(contract, case)
-            and base['recordSha256'] == a._hash(record))
-    if goal:
+    if continuity:
+        require(key == a._SUPPLEMENTAL_CONTINUITY_POLICY['baseCase'])
+        scope, requirement, allowed = 'v33-autonomous-continuity', 'A05', set(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations'])
+    elif goal:
         require(key == a._SUPPLEMENTAL_GOAL_POLICY['baseCase'] and case['entry'] == 'cx-cli')
-    allowed = {a._SUPPLEMENTAL_GOAL_POLICY['obligation']} if goal else _ALLOWED
-    obligations = {row['id']: row for requirement in contract['acceptance']['admission']['acceptanceRequirements']
-                   if requirement['id'] == ('A01' if goal else 'A02') for row in requirement['outcomeObligations']}
+        scope, requirement, allowed = 'v33-goal-authority-correction', 'A01', {a._SUPPLEMENTAL_GOAL_POLICY['obligation']}
+    else:
+        scope, requirement, allowed = _SCOPE, 'A02', _ALLOWED
+    require(case['scope'] == scope and a._impact_eligible(contract, case) and base['recordSha256'] == a._hash(record))
+    obligations = {row['id']: row for req in policy['acceptanceRequirements'] if req['id'] == requirement
+                   for row in req['outcomeObligations']}
     rows = witness['obligations']
     require(isinstance(rows, list) and 1 <= len(rows) <= len(allowed))
     selected = []
@@ -61,53 +85,41 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         require(obligation['scope'] == case['scope'] and obligation['claim'] == 'function'
                 and row['criterion'] == obligation['source'] and row['criterion']['path'] in case['oracleFiles'])
         selected.append(oid)
+    if continuity:
+        require(set(selected) == allowed and witness['knownFailuresAndLimits'])
     sources = witness['sources']
     require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
     refs = _source_references(sources, require)
 
     execution = witness['execution']
-    common_keys = () if goal else ('managedSkill', 'sourcePolicy')
+    common_keys = ('managedSkill', 'sourcePolicy') if managed else ()
     execution_fields = {'subject', 'packageSha256', 'episodeId', 'operationId', 'roles'} | set(common_keys)
-    if goal:
+    if not managed:
         execution_fields.add('inputMode')
     require(isinstance(execution, dict) and set(execution) == execution_fields)
     require(all(a._text(execution[k]) for k in ('episodeId', 'operationId'))
             and execution['episodeId'] != record['episodeId'])
     roles = execution['roles']
     required_roles = {'coordinator', 'executor', 'consumer', 'cleanup'} | ({'requester'} if goal else set())
+    if continuity:
+        required_roles = {'coordinator', 'source', 'executor', 'cleanup'}
     require(isinstance(roles, dict) and set(roles) == required_roles)
-
-    def selected_entry(source, role):
-        dispositions = next(s for s in source['acceptance']['admission']['scopes']
-                            if s['id'] == 'v33-openai-entry-applicability')['conditions']['entryDispositions']
-        entries = {row['id']: row['host'] for row in source['capabilityMap']['entrySurfaces']['rows']}
-        return (entries.get(role['entry']) == case['host']
-                and dispositions.get(role['entry'], {}).get('status') == 'selected')
 
     for role in roles.values():
         require(isinstance(role, dict) and set(role) == {'actor', 'host', 'entry', 'profile'}
                 and all(a._text(role[k]) for k in ('actor', 'host', 'entry'))
                 and role['host'] == case['host'] and isinstance(role['profile'], dict) and bool(role['profile'])
-                and selected_entry(contract, role))
-    if goal:
-        require(roles['executor']['entry'] == case['entry']
+                and _selected_role_entry(contract, role))
+    if not managed:
+        require((continuity or roles['executor']['entry'] == case['entry'])
                 and execution['inputMode'] in {'ordinary-user', 'transparent-maintainer-evaluation'})
     else:
         require(isinstance(execution['managedSkill'], dict) and set(execution['managedSkill']) == {'id', 'sha256'}
                 and a._text(execution['managedSkill']['id']))
-        require(isinstance(execution['sourcePolicy'], dict) and set(execution['sourcePolicy']) == {'mode', 'sha256'}
-                and execution['sourcePolicy']['mode'] == 'explicit-only')
-        require(all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)
-                    for v in (execution['managedSkill']['sha256'], execution['sourcePolicy']['sha256'])))
+        require(isinstance(execution['sourcePolicy'], dict) and set(execution['sourcePolicy']) == {'mode', 'sha256'})
     old_subject = execution['subject']
-    require(isinstance(old_subject, dict) and set(old_subject) == {'revision', 'tree'}
-            and isinstance(old_subject['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', old_subject['revision']))
-    revision = old_subject['revision']
-    a._git(root, 'merge-base', '--is-ancestor', revision, subject['revision'])
-    require(old_subject['tree'] == a._git(root, 'rev-parse', '--verify', revision + '^{tree}').decode('ascii').strip())
-    old_contract = a._strict_json_object(a._git(root, 'show', f'{revision}:product/development.json').decode('utf-8'))
-    require(old_contract.get('schema') == contract['schema'] and not a.admission_contract_errors(old_contract))
-    require(all(selected_entry(old_contract, role) for role in roles.values()))
+    revision, old_contract = _historical_contract(root, old_subject, subject, contract, require)
+    require(all(_selected_role_entry(old_contract, role) for role in roles.values()))
     old_projection = next(p for p in old_contract['delivery']['hostProjections'] if p['id'] == case['host'])
     projection = next(p for p in contract['delivery']['hostProjections'] if p['id'] == case['host'])
     old_package = PurePosixPath(old_projection['manifest']).parents[1].as_posix()
@@ -132,6 +144,10 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
              ('pre-effect-binding', 'select', 'native-load', 'useful-adoption', 'cleanup'))
     role_names = (('coordinator', 'requester', 'executor', 'executor', 'consumer', 'cleanup') if goal else
                   ('coordinator', 'coordinator', 'executor', 'consumer', 'cleanup'))
+    if continuity:
+        types = ('pre-effect-binding', 'unprompted-proposal', 'sole-writer-delivery', 'source-release',
+                 'post-release-use', 'cleanup')
+        role_names = ('coordinator', 'source', 'executor', 'coordinator', 'executor', 'cleanup')
     if goal and isinstance(chain, list) and len(chain) == 6 and isinstance(chain[0], dict) \
             and chain[0].get('type') == 'ordinary-goal-input':
         types = ('ordinary-goal-input', 'pre-effect-binding', *types[2:])
@@ -139,7 +155,6 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     require(isinstance(chain, list) and len(chain) == len(types))
     previous_sequence, previous_time = -1, None
     for node, kind, role_name in zip(chain, types, role_names, strict=True):
-        identity = {**roles[role_name], **common}
         require(isinstance(node, dict) and set(node) == {
             'type', 'source', 'episodeId', 'operationId', 'sequence', 'at', 'facts', 'role'}
             and node['type'] == kind and node['episodeId'] == execution['episodeId']
@@ -148,7 +163,11 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
             and type(node['sequence']) is int and node['sequence'] > previous_sequence
             and refs([node['source']], 'execution-observation') and isinstance(node['facts'], dict)
             and sources[node['source']]['sha256'] == a._hash({k: v for k, v in node.items() if k != 'source'})
-            and all(node['facts'].get(k) == v for k, v in identity.items()))
+            and all(node['facts'].get(k) == v for k, v in roles[role_name].items()))
+        # A prospective business binding can precede the choice of method.
+        # If it already names one, retain and verify both source identities.
+        if kind != 'pre-effect-binding' or common.keys() & node['facts'].keys():
+            require(all(node['facts'].get(k) == v for k, v in common.items()))
         at = a._fresh(node['at'], float('inf'), now)
         require(at is not None and (previous_time is None or at > previous_time))
         previous_sequence, previous_time = node['sequence'], at
@@ -156,16 +175,21 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     bound = binding['facts']
     bound_fields = identity_fields | {'subject', 'packageSha256', 'naturalInput',
         'oneWriter', 'resourceLimits', 'deadlineAt', 'expectedRoles', 'rolePermissions'}
-    bound_fields |= {'inputMode'} if goal else {'selectionDelegation'}
+    preselected = 'managedSkill' in bound
+    if not preselected:
+        bound_fields.difference_update(common)
+        if managed:
+            bound_fields.add('inputSourceRef')
+    bound_fields |= {'selectionDelegation'} if managed else {'inputMode'}
     require(set(bound) == bound_fields
         and bound['subject'] == old_subject and bound['packageSha256'] == execution['packageSha256']
         and a._text(bound['naturalInput']) and a._text(bound['deadlineAt'])
         and isinstance(bound['permissions'], dict) and bool(bound['permissions'])
-        and bound['oneWriter'] == ('executor' if goal else roles['coordinator']['actor'])
+        and bound['oneWriter'] == ('source' if continuity else 'executor' if goal else roles['coordinator']['actor'])
         and isinstance(bound['resourceLimits'], dict)
         and type(bound['resourceLimits'].get('seconds')) is int
         and bound['resourceLimits']['seconds'] > 0)
-    require(bound['inputMode'] == execution['inputMode'] if goal else bound['selectionDelegation'] == 'coordinator')
+    require(bound['inputMode'] == execution['inputMode'] if not managed else bound['selectionDelegation'] == 'coordinator')
     expected_roles, permissions = bound['expectedRoles'], bound['rolePermissions']
     require(isinstance(expected_roles, dict) and set(expected_roles) == set(roles)
             and isinstance(permissions, dict) and set(permissions) == set(roles))
@@ -173,7 +197,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         expected = expected_roles[name]
         require(isinstance(expected, dict) and set(expected) in (
             {'actor', 'host', 'entry', 'profile'}, {'host', 'entry', 'profile'})
-            and ('actor' in expected or name in {'executor', 'cleanup'})
+            and ('actor' in expected or name in {'executor', 'cleanup'} or continuity and name == 'source')
             and all(actual[k] == value for k, value in expected.items())
             and isinstance(permissions[name], dict) and bool(permissions[name]))
     require(all(node['facts'].get('permissions') == permissions[name]
@@ -194,14 +218,44 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     # retroactively authorize the actions that form the claimed obligation.
     require(all(a._fresh(node['at'], float('inf'), now) <= deadline
                 for node in chain if node['type'] not in {'pre-effect-binding', 'cleanup'}))
-    if goal:
+    supported = selected
+    if continuity:
+        _continuity_chain(chain, roles, sources, refs, require)
+    elif goal:
         _goal_chain(chain, execution, identity_fields, sources, refs, require)
     else:
         _, selection, native, adoption, cleanup = [n['facts'] for n in chain]
-        require(set(selection) == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
+        first = selection.get('firstSelection')
+        require(isinstance(first, dict) and set(first) == {'origin', 'at', 'inputSource', 'source'}
+                and refs([first['inputSource'], first['source']]))
+        require(len(bound['naturalInput']) <= 16384)
+        input_sha = hashlib.sha256(bound['naturalInput'].encode()).hexdigest()
+        first_at = a._fresh(first['at'], float('inf'), now)
+        input_source = sources[first['inputSource']]
+        require(input_source['sha256'] == input_sha
+                and first_at is not None and first_at <= a._fresh(chain[1]['at'], float('inf'), now))
+        material = witness['invocationEvidence']
+        explicit, independent_selection = _coordinator_invocation(material, execution,
+            bound['naturalInput'], first['origin'], sources, refs, require)
+        decision = {'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
+                    'managedSkill': execution['managedSkill']['id'], 'inputSha256': input_sha,
+                    'origin': first['origin'], 'at': first['at']}
+        if not preselected:
+            require(bound['inputSourceRef'] == input_source['sourceRef'])
+            decision.update(inputSourceRef=input_source['sourceRef'], skillSource=sources[material['skillSource']],
+                            policySource=sources[material['policySource']])
+        require(sources[first['source']]['sha256'] == a._hash(decision))
+        selection_fields = set(selection)
+        require(selection_fields - {'invocationReview', 'firstSelection'} == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
                 and selection['selectionAuthority'] == 'coordinator-delegated'
                 and selection['confirmedExecutor'] == roles['executor']
                 and selection['confirmedPermissions'] == permissions['executor'])
+        if explicit or 'invocationReview' in selection:
+            review = selection.get('invocationReview')
+            source_refs = {sources[key]['sourceRef'] for key in witness['invocationEvidence']['reviewSources']}
+            require(isinstance(review, dict) and set(review) == {'disposition', 'basis', 'sourceRef'}
+                    and review['disposition'] == 'delegated-explicit' and a._text(review['basis'])
+                    and isinstance(review['sourceRef'], str) and review['sourceRef'] in source_refs)
         require(set(native) == identity_fields | {'origin', 'fullBodyLoaded', 'dependenciesLoaded'}
                 and native['origin'] == 'native-skill-loader' and native['fullBodyLoaded'] is True
                 and native['dependenciesLoaded'] is True)
@@ -209,6 +263,10 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and adoption['useful'] is True and a._text(adoption['actualEffect']))
         require(set(cleanup) == identity_fields | {'resourcesReleased', 'poststate'}
                 and cleanup['resourcesReleased'] is True and a._text(cleanup['poststate']))
+        eligible = {'a02-delegated-managed-selection': independent_selection and not preselected and binding_at < first_at,
+                    'a02-explicit-policy-native-adoption': explicit}
+        supported = [oid for oid in selected if eligible[oid]]
+        require(supported)
 
     deadline_accounted = _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], selected, refs, require)
     require(previous_time <= deadline or deadline_accounted)
@@ -217,19 +275,95 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                                     case['oracleFiles'], budget, complete=True)
     _differences(witness['differences'], changes, 'path', refs, require)
     _differences(witness['normativeDifferences'], a._normative_differences(old_contract, contract), 'pointer', refs, require)
-    digest = a._hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
-    policy = contract['acceptance']['admission']
-    review_policy = policy['reviewPolicy']
-    require(set(review_policy['requiredAxes']) == {'product', 'specification', 'implementation', 'standards'}
-            and review_policy['minimumReviewers'] >= 2
-            and any(set(pair) == {'specification', 'implementation'} for pair in review_policy['independentAxes']))
-    require(a.evaluate_review_bundle(witness['reviewBundle'], subject['revision'], subject['tree'],
-        policy=review_policy, expected_evidence_sha256=digest)['decision'] == 'pass')
-    require(all((at := a._fresh(r['reviewedAt'], policy['reviewMaxAgeSeconds'], now)) is not None
-                and at.timestamp() >= max(candidate_time, previous_time.timestamp())
-                for r in witness['reviewBundle']['reviews']))
+    digest = a._evidence_review(witness, policy, subject, now, max(candidate_time, previous_time.timestamp()), require)
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
-            'supportedObligations': sorted(selected), 'episodeId': execution['episodeId']}
+            'supportedObligations': sorted(supported), 'episodeId': execution['episodeId']}
+
+
+def _historical_contract(root, old, subject, contract, require):
+    from . import admission as a
+    require(isinstance(old, dict) and set(old) == {'revision', 'tree'}
+            and isinstance(old['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', old['revision']))
+    revision = old['revision']
+    a._git(root, 'merge-base', '--is-ancestor', revision, subject['revision'])
+    require(old['tree'] == a._git(root, 'rev-parse', '--verify', revision + '^{tree}').decode('ascii').strip())
+    old_contract = a._strict_json_object(a._git(root, 'show', f'{revision}:product/development.json').decode('utf-8'))
+    require(old_contract.get('schema') == contract['schema'] and not a.admission_contract_errors(old_contract))
+    return revision, old_contract
+
+
+def _continuity_chain(chain, roles, sources, refs, require):
+    from . import admission as a
+    bound, proposal, delivery, release, use, cleanup = [node['facts'] for node in chain]
+    identity = {'actor', 'host', 'entry', 'profile', 'permissions'}
+    writer = roles['executor']['actor']
+    require(len({roles[name]['actor'] for name in ('coordinator', 'source', 'executor')}) == 3
+            and all(role['entry'] == 'cx-sdk' for role in roles.values()))
+    require(set(proposal) == identity | {'turn', 'origin', 'businessInputs', 'windowTokens',
+            'occupancyTokens', 'forecastWithReservesTokens', 'observations'}
+            and proposal['origin'] == 'source-model' and a._text(proposal['turn'])
+            and all(type(proposal[k]) is int for k in ('occupancyTokens', 'windowTokens', 'forecastWithReservesTokens'))
+            and 0 < proposal['occupancyTokens'] <= proposal['windowTokens'] < proposal['forecastWithReservesTokens'])
+    inputs = proposal['businessInputs']
+    require(isinstance(inputs, list) and 2 <= len(inputs) <= 128)
+    for row in inputs:
+        require(isinstance(row, dict) and set(row) == {'text', 'source'} and a._text(row['text'])
+                and len(row['text']) <= 16384 and refs([row['source']])
+                and sources[row['source']]['sha256'] == hashlib.sha256(row['text'].encode()).hexdigest())
+    require(inputs[0]['text'] == bound['naturalInput'] and refs([row['source'] for row in inputs]))
+    require(set(delivery) == identity | {'turn', 'coldReceiver', 'sourceQuiesced', 'writer', 'transfer',
+            'inputs', 'output', 'observations'} and a._text(delivery['turn']) and a._text(delivery['transfer'])
+            and delivery['coldReceiver'] is True and delivery['sourceQuiesced'] is True
+            and refs(delivery['inputs']) and refs([delivery['output']]))
+    require(set(release) == identity | {'transfer', 'writer', 'output', 'subscriptionReleased', 'observations'}
+            and release['transfer'] == delivery['transfer'] and release['subscriptionReleased'] is True)
+    require(set(use) == identity | {'turn', 'writer', 'output', 'actualEffect', 'observations'}
+            and a._text(use['actualEffect']) and a._text(use['turn']) and use['turn'] != delivery['turn'])
+    require(all(row['writer'] == writer and row['output'] == delivery['output'] for row in (delivery, release, use))
+            and all(refs(row['observations']) for row in (proposal, delivery, release, use)))
+    require(set(cleanup) == identity | {'resourcesReleased', 'poststate'}
+            and cleanup['resourcesReleased'] is True and refs(cleanup['poststate']))
+
+
+def _coordinator_invocation(material, execution, original, origin, sources, refs, require):
+    """Check retained bytes with the same parser that prepares native Skill input."""
+    from . import admission as a
+    require(isinstance(material, dict) and set(material) == {
+        'skillText', 'skillSource', 'policyText', 'policySource', 'permitsCoordinator', 'reviewSources'})
+    require(material['permitsCoordinator'] is True and refs(material['reviewSources'], 'source-analysis'))
+    for field, identity, maximum in (('skill', 'managedSkill', 262144), ('policy', 'sourcePolicy', 65536)):
+        content = material[field + 'Text']
+        source = material[field + 'Source']
+        require(refs([source]))
+        if field == 'policy' and content is None:
+            require(execution[identity] == {'mode': 'absent', 'sha256': None}
+                    and sources[source]['sha256'] == a._hash({'episodeId': execution['episodeId'],
+                        'operationId': execution['operationId'], 'managedSkill': execution['managedSkill'],
+                        'skillSourceRef': sources[material['skillSource']]['sourceRef'],
+                        'path': 'agents/openai.yaml', 'status': 'absent'}))
+            continue
+        require(isinstance(content, str) and len(content) <= maximum and (field == 'policy' or bool(content)))
+        raw = content.encode('utf-8')
+        require(len(raw) <= maximum and hashlib.sha256(raw).hexdigest() ==
+                execution[identity]['sha256'] == sources[source]['sha256'])
+    # The evaluator owns this module. Witness text is data on stdin. No source
+    # locator is opened and none of the selected Skill's code is executed.
+    parser = Path(__file__).resolve().parents[1] / 'plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs'
+    checked = subprocess.run(['node', '-e',
+        "const {invocationPolicy,requiresExplicitInvocation,requestMentionsSkill,selectionOrigins}=require(process.argv[1]);"
+        "const [s,p,r,n,o]=JSON.parse(require('node:fs').readFileSync(0,'utf8'));"
+        "const policy=invocationPolicy(s,p);process.stdout.write(JSON.stringify([policy.allowImplicitInvocation,"
+        "requiresExplicitInvocation(policy),requestMentionsSkill(r,n),selectionOrigins.includes(o)]));", str(parser)],
+        input=json.dumps([material['skillText'].removeprefix('\ufeff'),
+            material['policyText'].removeprefix('\ufeff') if material['policyText'] is not None else None,
+            original, execution['managedSkill']['id'], origin]).encode(),
+        capture_output=True, check=True, timeout=5)
+    implicit, explicit, mentioned, recognized_origin = json.loads(checked.stdout)
+    require(recognized_origin and type(explicit) is bool)
+    if material['policyText'] is not None:
+        modes = {False: 'explicit-only', True: 'implicit-enabled', 'unspecified': 'unspecified'}
+        require(execution['sourcePolicy']['mode'] == modes[implicit])
+    return explicit, origin == 'coordinator' and not mentioned
 
 
 def _goal_chain(chain, execution, identity_fields, sources, refs, require):
@@ -311,11 +445,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
             and refs(loaded['sources']) and a._text(loaded['limits']))
 
     def projection(source, rev, expected):
-        entries = {r['id']: r['host'] for r in source['capabilityMap']['entrySurfaces']['rows']}
-        dispositions = next(s for s in source['acceptance']['admission']['scopes']
-                            if s['id'] == 'v33-openai-entry-applicability')['conditions']['entryDispositions']
-        require(entries.get(execution['entry']) == execution['host']
-                and dispositions.get(execution['entry'], {}).get('status') == 'selected')
+        require(_selected_role_entry(source, execution))
         projection = next(p for p in source['delivery']['hostProjections'] if p['id'] == execution['host'])
         package = PurePosixPath(projection['manifest']).parents[1].as_posix()
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])
@@ -338,15 +468,9 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
         require(isinstance(epoch, dict) and set(epoch) == {
             'subject', 'projectionPackageSha256', 'differences', 'normativeDifferences'})
         old = epoch['subject']
-        require(isinstance(old, dict) and set(old) == {'revision', 'tree'}
-                and isinstance(old['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', old['revision'])
-                and old['revision'] not in revisions)
-        revision = old['revision']
+        revision, old_contract = _historical_contract(root, old, subject, contract, require)
+        require(revision not in revisions)
         revisions.add(revision)
-        a._git(root, 'merge-base', '--is-ancestor', revision, subject['revision'])
-        require(old['tree'] == a._git(root, 'rev-parse', '--verify', revision + '^{tree}').decode('ascii').strip())
-        old_contract = a._strict_json_object(a._git(root, 'show', f'{revision}:product/development.json').decode('utf-8'))
-        require(old_contract.get('schema') == contract['schema'] and not a.admission_contract_errors(old_contract))
         old_package = projection(old_contract, revision, epoch['projectionPackageSha256'])
         _differences(epoch['differences'], a._impact_differences(root, revision, subject['revision'],
             (old_package, package), [obligation['source']['path']], budget, complete=True), 'path', refs, require)
@@ -394,20 +518,13 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
                         and row['disposition'] in {'corrected-and-verified', 'valid-and-preserved'}
                         and all(refs(row[k]) for k in ('before', 'after', 'verification')) and a._text(row['basis']))
                 names.add(row['target'])
+            require(any(row['disposition'] == 'corrected-and-verified' for row in affected))
         else:
             require(set(facts) == {'resourcesReleased', 'poststate'}
                     and facts['resourcesReleased'] is True and refs(facts['poststate']))
     require(previous <= observed and used == revisions)
     _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], [oid], refs, require)
-    digest = a._hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
-    review = policy['reviewPolicy']
-    require(set(review['requiredAxes']) == {'product', 'specification', 'implementation', 'standards'}
-            and review['minimumReviewers'] >= 2
-            and any(set(pair) == {'specification', 'implementation'} for pair in review['independentAxes'])
-            and a.evaluate_review_bundle(witness['reviewBundle'], subject['revision'], subject['tree'],
-                policy=review, expected_evidence_sha256=digest)['decision'] == 'pass'
-            and all((at := a._fresh(r['reviewedAt'], policy['reviewMaxAgeSeconds'], now)) is not None
-                    and at >= observed for r in witness['reviewBundle']['reviews']))
+    digest = a._evidence_review(witness, policy, subject, now, observed.timestamp(), require)
     return {'evidenceKind': witness['type'], 'evidenceSha256': digest, 'current': copy.deepcopy(current),
             'scope': obligation['scope'], 'claim': obligation['claim'], 'criterion': copy.deepcopy(obligation['source']),
             'supportedObligations': [oid], 'episodeId': execution['episodeId'], 'operationId': execution['operationId'], 'entry': execution['entry']}

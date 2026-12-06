@@ -1,20 +1,1710 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r133 · 2026-11-21。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r233 · 2026-12-05。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
-## 基于 3.3.19 的当前工作（2026-11-21）
+## 3.3.20 当前工作
 
-**3.3.19 已发布。** 本次交付 ChatGPT/Codex 的安装助手。桌面可从设置或输入框确认待信任的 Hook，CLI 可用 `/hooks`。用户实机看到的“允许”和“信任”均用于同一项 Hook 审批。双语安装说明已对齐，下次维护安装 Skill 时同步这两种叫法。回归、正式验收、主分支和标签 CI、公开标签实际检出均已核实。[发行记录](#release-3.3.19) · [安装与信任说明](../user-guide.md)
+**待发布。** 本维护分支同步已审 r233 源码。r234 开发候选已核原生跨轮续绑和一次共享 IDE 的实际交付，桌面启停、IDE 退出及回退兼容仍待实机收尾。[续绑与 A06 进展](#r234-recovery-and-a06)
 
-本版源码包含可独立构建的 Claude Code dev.4 适配。隔离 CLI 和 Windows Squirrel 版 Desktop Code 均已核到完整启动指导进入本机受控网关的实际请求。[Claude 适配实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)。后续对照优先采用真实维护中的新任务，分别记录成品、人工介入、实际时间和用量。传播工作稿随可公开的证据更新。
+- **协作。** #14、#17、#18、#19、#20 经 #21 合入宿主集成分支，合入后的九项托管检查全部通过。联合候选和跨轮恢复增量已合成本地 r234。云端 #13 单独探索。[宿主集成回读](#r233-host-integration) · [审查与后续](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436584447)
+- **主线验收。** A06 在同一候选 `c184be61` 正式接收四案，合计覆盖五项结果、五个范围中的四个。签名桌面后端已核 r232 停用及卸载后的实际状态，待结合个人桌面与 IDE 换包后的入口差异。A02 已核共享后端、桌面实际授权及 Skill 采用。普通任务里的选用应接到交付结果，遇到需要的能力仍未选中时追查选路原因。A05 已通过受限窗口实测，普通用户确需交权时的自然触发稳定性待核。[本轮结果](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
+- **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+- **发版准备。** 完成必要功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
+- **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。接管、相关评审和版本收尾时复查[开放研究及其触发条件](#pr4-follow-through)。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md)
+
+[逐轮记录与证据](#r223-work-evidence) · [验收规则](ACCEPTANCE-v3.3.md) · [接续索引](CONTINUATION.md)
+
+## 3.3.20 的过程与证据
+
+<a id="r233-native-interruption"></a>
+
+r233 将宿主中断和容量失败保留为明确的恢复状态，避免重试时误选旧输入起点。处理已对账的图片回合后，恢复仍需核对中断前的在途动作和其后的模型变化。长日志触及当时的读取上限后，沿原始前缀和受支持的续期路径处理。[恢复问题与协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7432770366)
+
+<a id="r233-host-integration"></a>
+
+#20 和 #21 目标均改为 `integration/3.3.20-hosts`，范围分别收窄到 2 和 12 个文件。#18 两项 macOS 作业在第 2 次尝试通过，该运行九项全绿。独立核回 #17 四种提醒顺序，以及 #18 有旧文件时退出、空目录产生五项 Skill 的八个文件。[#20](https://github.com/yiheng8023/YIYUAN-Accord/pull/20) · [#18 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47376650420)
+
+#21 的五案联合候选 `341665c6` 有九项精确托管结果。合并提交 `048b125e` 和候选的树相同。它的 Codex 包为 `3.3.20-dev.78+guidance.31cb607`。先沿 `c184be61` 的已验证合并基线试合主线，再接入 `048b125e`，实际冲突只在 `product/development.json` 和 `runtime/codex-context.cjs`。个人桌面与共享 IDE 的 A06 收尾以合成后精确的新包为准，复用已核实的共享后端结果。[合入记录](https://github.com/yiheng8023/YIYUAN-Accord/pull/21) · [候选 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47459577154) · [合入后 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47484611572)
+
+<a id="r234-recovery-and-a06"></a>
+
+r234 开发候选继续拒绝用旧游标重放中断输入。原有记录占满调用者输入数量时，原生恢复仍需保留旧项并登记新发现的潜在效果。修复在既有存储预算内保留两者。固定日志对照和实机续绑覆盖了读取锚点更新、图文核对及持久状态回读。原合同和原有未决保持完整。新发现的中断只保留仍缺证据的内部执行后态。[独立核查](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436584447) · [实机续绑与兼容](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436982715)
+
+本机开发入口核到精确包和八项已信任 Hook。VS Code 本地任务实际调用 r234 的 Accord MCP 并正常交付。该任务使用现有全权限档位。实机的旧版 Windows 提升权限沙盒返回需要更新，临时 MXC 探测可就绪。共享适配继续复用，入口有不同时按实际宿主版本覆盖。个人桌面启停和该 IDE 消费者退出仍待回读。[OpenAI Windows 沙盒说明](https://learn.chatgpt.com/docs/windows/windows-sandbox)
+
+旧 r232 会拒绝含新增未决项的检查点。回退前须核对目标版本能否完整保留并读取任务状态。当前兼容问题沿协作核查处理。[回退问题](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436982715)
+
+<a id="r232-ordinary-handoff"></a>
+
+**普通用户何时需要交接。** 3.3.19 的一次日常项目维护中，四次压缩共耗时 694.614 秒。四次都向模型送达提示，检查点均未绑定。源端完成了五笔提交，用户提出交接后才实际转移。另一普通回合用 r223 压缩一次，在原位完成两宿主核验。前者显示应主动比较继续和交接的成本。两次定向取样不足以估算必须交权的发生率和成功率。[原始事件索引](C:/t/oh205-1_ky3asq/ordinary-handoff.json)
+
+r232 在根回合的压缩 Hook 中回读最近一次完成事件的耗时。相邻的宿主窗口报告有独立字段，带同一完成引用。尚无窗口报告时可在后续任务需要时查询。压缩本身不转移写权。在上述五次原始记录上按原时钟验证，五次耗时和完成前的五份窗口报告均可辨认，两个结束前截点都保持待定。该核验仍未观察到普通用户在新版自行交权。[读取器](../../plugins/yiyuan-accord-codex/runtime/codex-context.cjs) · [五次只读对照](C:/t/compact-hostreport-recheck-9e5pezya/revised-compact-input-review.json)
+
+主27 上一回合在已绑定输入之后压缩，下一回合又有原生 Skill 目录刷新。r231 将这一组合判为回合冲突。r232 核对原回合重建序列、权限、目录来源和相邻状态后，同一份第 205 条输入的原生读取已通过，待核输入为零。实读时检查点仍为 172。[主线程前后回读](C:/t/accord-m205-86ax6503/rebind-readback.json)
+
+**A02 与 A06。** A02 的产品、规格、实现、标准均支持按原边界采用 IDE 控件和 CLI 的两项实际任务。新版 IDE 记录能确定后端选择与收到初始化回复，缺少业务任务及其权限和工具调用。独审分歧保留在该项，六入口整案未增计。A06 的 Windows/base SDK 两案在 `e55b45ae` 用注册的 0.172.0 和当前观察器执行。四个固定请求中第三个在中断时关闭传输，25 个 Job 均在时限内自然归零，五个测试根已归还。两案已通过主线程初核和复核。独立 CLI 0.173.0 的默认沙箱在读取业务前退出，沿用原边界。[A02 实现审查](C:/t/a2v231-c22i8ln1/implementation-standards-adjudication.json) · [A02 产品审查](C:/t/s231-sdk-prod-spec-buu4qy96/a02-product-specification.json) · [A06 正式报告](C:/t/s231-lvbolber/run-01/report.json)
+
+CLI 发现范围已对照 0.173.0 固定版本的上游源码、32 份本机帮助、U1/U2 的实际参数及本轮插件维护。独审支持这一职责范围；两项业务的原效果仍归 0.163.0。A06 两位独审从同一 SDK 原案核回独立 Skill 的启用、按进程禁用、新进程恢复、清除和退出。正式观察者用第 206 条输入完成初核与复核，支持 `a06-enable-reuse-disable-exit`。维护图也从同一报告和四条原生返回核回这一义务。前一次观察调用早于取证窗口，未入账，随后复用原业务证据完成核验。默认及自定义入口的完整采用、更新失败恢复、无关状态及所有权保护继续按各自原案验收。[A02 独审](C:/t/accord-a02-cli-review206-0w63pyxk/independent-discovery-review.json) · [A06 原始结果](C:/t/s231-lvbolber/episode/inspection.json) · [A06 单项正式报告](C:/t/s231-lvbolber/run-03/report.json) · [A06 维护图](C:/t/s231g-37zrtfpw/A06.graph.json)
+
+r232 的 30 个已装文件与 `ed0c71de` 逐字节一致。安装前后主线程修订、输入记录、无关设置和 r231 回退来源均核对一致。用户允许后，宿主回报八项 Hook 的来源和信任摘要全部匹配。原主线程由 r232 MCP 将修订 172 续至 173，独立回读显示输入全部核对、待核为零、原 32 项未决完整。应用图能从验收文件追到同一检查点。[安装回读](C:/t/accord-m205-86ax6503/developer-install.json) · [主线程与应用图回读](C:/t/accord-m205-86ax6503/r232-native-readback.json)
+
+主27 自然压缩时，r232 按原生起止时钟给出 122.112 秒的重建耗时。压缩后的独立窗口读数为 96,909 / 258,400。主线程据此原位处理了托管失败和 A06 差异。这一例观察到普通维护中的判断与继续，确需交权时的稳定性仍待观察。保护输入更新时，宿主追加异步工具回执，第一次写入被拒，修订仍为 173。核回原件后再次调用，直接等待返回，修订升至 174。[自然压缩与容量原件](C:/t/accord-m205-86ax6503/r232-natural-compact.json)
+
+A06 整宿主与 A08 旧案沿已决定的 Work Local 延期范围复核，保留 Remote 通信、原判据和生命周期后态。A06 接收整宿主行为、环境适应、SDK 生命周期与 SDK 暴露范围四案。已选入口按实际职责核到大部分判据。剩余证据集中于个人桌面停用及恢复加载、IDE 换包后加载及退出。
+
+在 r232 的 Linux 托管生命周期检查中，畸形市场更新被拒绝，原有安装成员和暂停任务状态可以回读，恢复市场后安装成功。另一次真实 Ubuntu CLI 任务由默认模型在工作区写入权限档位下审阅 CI 的过期与回滚测试。实际意见补上了真实过期边界、拒绝空结果的断言，以及部分删除后恢复的核查。两项测试的后续整理已经同步到维护分支。[试合托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47262976883) · [已审测试变更](https://github.com/yiheng8023/YIYUAN-Accord/commit/244a1bfef0c677fe8228711aabc65e09bb21168b)
+
+r232 的隔离签名桌面后端核到了停用和卸载后 Accord 暴露消失、所属 MCP 进程退出、既有任务状态可读。停用保留缓存，卸载清理对应登记和缓存。此结果适用于该隔离后端，个人桌面、共享 IDE 的新版行为沿上节继续核实。
+
+主线与已审宿主集成 `547da23e` 的试合 `d59981b5` 通过两项契约检查。其托管测试将 4 小时案与 24 小时案同时判过期，Ubuntu 3.14 的退出测试也未取得并发子进程的退出码。`faea995b` 修正测试时钟并保留子进程的失败信息，八个相关本机用例通过。开放 PR 按各自的新提交复核。[试合核对](C:/t/accord-m205-86ax6503/host-trial.json) · [首轮托管记录](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47254641771)
+
+<a id="r223-work-evidence"></a>
+
+### 基于 3.3.19 的当前工作（2026-11-21 至 29 日）
+
+这部分保存该时段的逐轮记录和证据。现行状态见[当前工作](#current-work)。
+
+#### 3.3.20 发版主线
+
+主27负责共享检出和发行核查，旧线程保留恢复及只读复核入口。继续完成普通任务里的能力选用、跨会话接续、生命周期和同一业务的系统组合。本版由实际功能及影响验收、整版 Astra 审核、精确托管检查和发行材料共同决定放行。11 月 29 日，用户明确要求等 Gemini 负责的协作事项全部闭环后再考虑正式发布，其余发版准备并行推进。发行后核对公开版本、本机入口的实际作用及资源后态。
+
+本版核验 Codex CLI、Desktop、VS Code 和 SDK 各自承担的职责。ChatGPT 桌面与手机 Remote 共用同一通信原件，业务执行归获准的电脑。Work Local 已延期，Windows 默认沙箱的实际限制单独保留。其他宿主沿各自原生接口继续复核本地适配。 [宿主适配与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
+
+12 月 2 日，临时个人元指导的投放范围收至 ChatGPT/Codex、Antigravity、Claude Code、Pi 和 DeepSeek Harness。ZCode 恢复原有文件，Grok Build、Kimi Code CLI 撤回预置，OpenCode 沿用宿主已有的 Claude 回退。正式版在对应入口实装后只清除重复的个人元指导，逐一保留并核对用户其他规则。Codex Cloud 和 Antigravity Remote Agents 的同一次仓库检查已有回读，云端探索可随独立 PR 继续。[临时规则处置](C:/t/accord-r226-maintenance/temporary-guidance-scope.json) · [双端观测](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7343787119)
+
+r226 修正了 A05 的一个判断分歧。宿主有用量待回报时，观察接口已能读出输入核验余量，评估接口此前会遗漏这一信号。现在，在相同代次的有效收据上，下一段已观测长度足以耗尽余量时建议准备接管，余量为零时优先保留恢复资料。两种结果都保留源端写权。主27 的新增记录出现三次原位压缩，Antigravity 同一原件新增 106 条记录。正式准入仍需自然必要的交权与接收方同业务首项交付。[观测与定向回归](C:/t/accord-a05-dec02-_etolx2x/event-delta-and-r226-check.json)
+
+本机 Codex 开发包 `ecff2850` 的 30 个安装文件已对齐提交，当前主线程的 MCP 回报 r226。桌面运行时新建的临时本机会话收到来源为插件的 `SessionStart`，其中逐字节含一份 5,825 字节的新英文正文，随后的输入 Hook 只交付状态提示。该会话正确复述副标题及原则与事实的关系，完成后控制进程退出。15 项定向回归通过，提交的开发、产品、Codex 静态检查均通过。[安装回读](C:/t/accord-r226-maintenance/developer-install.json) · [主线程实载](C:/t/accord-r226-maintenance/active-runtime.json) · [新会话原生事件](C:/t/accord-r226-maintenance/fresh-entry.json) · [提交检查](C:/t/accord-r226-maintenance/committed/result.json)
+
+主27同一聊天压缩后也收到一份完整的新元指导。修订 165 之后新增 15 条输入，跨九个回合。r226 从旧检查点核到当前输入时，在初次校验返回 `native-input-recovery-range-exceeded`。原件在长程读取上限内，十条输入属于当前回合之前，现有相邻回合校验未接入长程读取。六次全量权限记录与原基线一致。回读确认修订仍为 165，31 项未决记录均保留，源端继续负责共享检出。[主线程原件定位与续绑回读](C:/t/accord-r226-maintenance/checkpoint-rebind.json)
+
+<a id="r227-input-recovery"></a>
+
+r227 的输入读取器逐回合核对主27的连续记录、权限及 15 条 Hook。宿主以用户角色重载的 AGENTS.md 已与相邻原文核对，保留两处位置和摘要，供维护者复核其影响。封存原件两次读出一致，九个单点变更均被拒绝，当前原件回读至字节 161202900 时也已完整匹配。以上观测保留源端写权。[续绑读取与反例](C:/t/accord-r227-maintenance/recovery-reader.json)
+
+r228 核对了宿主的午夜日期记录，以及客户端更新打断普通回合后的原生通知与新用户输入。从修订 165 和第 186 条游标出发，两种读取都到达第 187 条。隔离 stdio 绑定保留原 31 项未决与暂停，增加一项带来源的中断核查，随后在同回合及下一普通回合绑定时省略未决列表，仍能核回这 32 项和原暂停。旧动作的实际效果要按受影响的目标核对。单根分叉曾误收重复序号，修复后拒绝该变异，原字节分叉仍通过。Astra 复核发现单根恢复可漏检权限变化或无有效标识的调用。修复后，两类输入均被拒绝，检查点原字节保留。[定向回归](C:/t/accord-r228-maintenance/reader/r228-review-targeted.txt) · [压缩后活动来源只读核验](C:/t/accord-r228-maintenance/read-active-reviewed-source.json)。[读取、反例与定向回归](C:/t/accord-r228-maintenance/reader/r228-verification.json)
+
+本次宿主更新首次出现旧回合无完成事件而新回合继续的原件。维护者在同一任务核实中断的必要性、宿主身份、影响范围和下一回合持有的责任。此切片实现与回归增 17,690 字节，恢复夹具和五条交权结算共用校验省 2,105 字节。整合时统一了原生 Hook 来源判断，随后修复两项复核发现并保留下一普通回合的回归。按 r227 毛额度 5,445,000 字节复核，产品与测试实占 5,185,928 字节，距 5% 预留差 13,178 字节。这是修复两项复核发现前的实测。为这项宿主变化前置分配了 16 KiB，毛额度为 5,461,384，5% 预留为 273,070。两项修复后实占 5,187,695 字节，相对整合起点 8f802346 增 18,133 字节，相对 r227 阶段基线增 17,426 字节。其中 1,767 字节来自初审候选 8c0816a3 之后的两项修复和回归。按旧额度计算仍差 14,945 字节，按新额度计，预留以外余 619 字节。[修后实测](C:/t/accord-r228-maintenance/reviewed-product-preflight.json)。文件数、主要指导上限、行为验收及发行条件分别沿用原判据。[旧额度实测](C:/t/accord-r228-maintenance/original-limit-final-source.json)
+
+<a id="r228-continuity"></a>
+
+**A05 的 3.3.20 裁定。** 11 月 29 日，用户同意将 r223 受限窗口普通模型自行择时和冷接管、r223 原位恢复及 r196/r213 的原有义务作为本版有限依据。原登记业务有三项获支持，另三项在该业务上的证据不足。另案实测需绑定自己的业务、窗口与精确候选，经独立裁定后方可补充。无外力自然危机另作纵向观察，六项功能义务继续适用。[用户裁定的公开记录](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7257558895) · [受限窗口实测](C:/t/accord-r223-capacity-145/native-readback.json) · [原登记案](C:/t/accord-r223-a05-natural-148/a05-decision.json)
+
+12 月 3 日，候选 `186b608a` 的正式验收入口完成初核和复核。两位 Astra 审阅者按产品、规格、实现、标准四个方面独立审阅原登记业务和另案见证。普通源模型在受限窗口内处理两条业务输入时，根据容量观测自行提出接管。冷接收方核过五份来源，取得唯一写权，交付 4,489 字节成品。源端释放后，接收方在新回合应请求回读同一成品。该实测支持主动察觉、必要的独立接管、释放后有用续作三项。原案三项证据不足和七组失败或限制仍可查。报告认定 A05 六项均已满足，整版候选资格仍待其余验收。报告 SHA-256 为 `ed2c8e358e8107e43eb73d03118eeed07da7f4469725d378c7388060833c15cd`。[正式报告](C:/t/a05191/run-01/report.json) · [两阶段回读](C:/t/a05191/run-01/readback.json)
+
+本次裁定两次核回了主27的原生调用身份、当前用户输入及修订 167。第 191、192 条输入已与原行核对。自旧锚点到第 192 条原行的跨度已超出正式读取上限 96 MiB，主线程的全历史检查点仍以第 190 条为止，保留 32 项未决及源端写权。[主线程核对范围](C:/t/a05191/root-tail-reviewed.json)
+
+同日复核了 #13 的一次 macOS 宿主升级。暂停任务已恢复，七个生命周期阶段中六个通过。中断阶段进程退出码为 0，进程组也已消失，首次确认比宽限期晚 66.343 毫秒，独立复核据此拒绝该阶段。该观察器与集成分支代码一致，两个工作流使用相同的原生生命周期作业。集成分支已请求重试三个未获 runner 的 macOS 作业，其中包含此项。[失败作业](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46950143924/job/143708764935) · [原始工件](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46950143924/artifacts/15644708019) · [集成重试](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46903699555)
+
+含正式 A05 的主线与截至 #12 的宿主集成已在 `ec831a85` 试合，产品及开发静态检查通过。集成 CI 的 Windows、Ubuntu 作业已通过。#13 的云端原型已修正产物核验，另三项意见仍在原 PR 跟进。[试合回读](C:/t/a05191/combined-trial.json) · [#13 意见](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7356009298)
+
+主线 `f83754a0` 与宿主集成 PR #16 的观察器相同。采集器现在在启动下一阶段和登记替换宿主之前复核时限与退出结果。用上述 macOS 记录的时间差做定向实验，采集停在发现阶段，派发模型回合数为零。独立复核还覆盖了提前自然退出、强制回收和健康包重试失败。包重试退出码为 2 时停止卸载，退出码为 0 且内容相同时才派发卸载。两个分支均归还五个临时根。71 项相关测试与主线、集成分支的静态检查通过。[修复及托管检查](https://github.com/yiheng8023/YIYUAN-Accord/pull/16) · [时间差回读](C:/t/accord-main195-ptclblwb/producer-result.json) · [重试对照](C:/t/a05191/base/healthy-retry-review-195/healthy-retry-producer-check.json)
+
+**主27实际续绑与试合。** r228 的八项 Hook 均已受信。主27实载该版 MCP，第 188 条输入将修订 165 续至 166，保留原有 31 项并登记一次待核的中断效果。实际对账 Antigravity 讨论时，第 190 条输入续至 167。随后从本机原件核回同一目标、两个输入、发行输出条件及全部 32 项的原顺序。两次均由主27持有写权。本机试合提交 `36c8dd4e` 含主线 `70afc84d` 与截至 #12 的宿主集成结果，产品和开发静态检查通过。#13、#14 另行复核，试合尚无整版候选资格。[首次正式续绑](C:/t/accord-r228-maintenance/formal-checkpoint-166.json) · [本机试合](C:/t/r227-merge-prep/.git/r228-combined-trial.json) · [多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
+
+PR #16 的托管试合 `fc2304c4` 在 macOS、Ubuntu 各完成七个原生阶段。两台主机的观察器均与主线修复相同。中断阶段的进程组分别在宽限截止前 7.295 秒、7.379 秒确认退出，健康包重试退出码均为 0。卸载后未完状态仍在，五个临时根均已回收。含 A05、#12、#15 和 #16 的本机试合 `36fd7329` 通过产品与开发检查。各阶段的固定响应和进程组观测范围见原件。[托管作业](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47028164614) · [双端成品回读](C:/t/accord-main195-ptclblwb/hosted-lifecycle-readback.json) · [试合结果](C:/t/accord-main195-ptclblwb/combined-trial.json)
+
+同一原生文件已超过 200 MiB。修订 167 已逐字节核过的区间为 99,479,235 字节，后续输入需要安全移动读取起点。原型只读核到第 195 条，正式检查点仍在第 190 条。这个切片按 r227 同职责改动的 12,004 字节和 r228 独审修复的 1,767 字节单独估算，计入 5% 预留后按 4 KiB 取整，毛额度最多增加 16 KiB。相对 `9b1b5644`，代码与测试可净增 15,606 字节。96 MiB 单次读取、时限、原文和权限核验、暂停和未决保全均沿用原要求。图片审阅、中断、换文件与迟到的写请求须在正常入口复核。超过额度须重新裁定。[历史读取器](C:/t/accord-r227-maintenance/recovery-reader.json) · [历史复核](C:/t/accord-r228-maintenance/reviewed-product-preflight.json) · [基线实占](C:/t/accord-main195-ptclblwb/main-final-verify.json)
+
+r229 开发包 `3.3.20-dev.83+r229` 新增 `renew-input-origin`。第一步核回同一文件已封存的内容和当前根，只移动读取起点。第二步由普通 `bind` 按当前回执提交合同。每遍封存段最多读 96 MiB，判断迟到请求时按需独立读最多 16 MiB 文件尾。两遍封存段、一次尾读及两个文件头共计最多 208 MiB 加 128 KiB，沿用 15 秒取消时限。图片审阅、中断、文件轮换及宿主关闭后的迟到请求均有修后结果。主27 的 214,242,728 字节原件可只读核至第 195 条，正式检查点和收据保持原值。相对 `9b1b5644`，产品与测试净增 15,285 字节。复用既有哈希结果、有序回合夹具与成功绑定断言后，距阶段可用上限尚余 321 字节。[客户端用法](../task-state-clients.md) · [正常输入与摘要对照](C:/t/accord-r228-verified-segment-topic/.git/sha-submit-equivalence.jsonl) · [关闭后拒绝](C:/t/accord-r228-verified-segment-topic/.git/shutdown-renewal-green.txt) · [第 195 条只读核验](C:/t/accord-r228-verified-segment-topic/.git/sha-renew-readback.jsonl)
+
+本机维护入口的 30 个 r229 文件与提交 `dc7badbe` 一致。安装当时八项 Hook 全部启用、待信任。新启动的桌面控制器列出五个 MCP 工具，其中 `manage_task_state` 支持 `renew-input-origin`。当时主27 仍在使用 r228。检查点 167 的两份受保护输入中，只有验收文档新增了 A05 的受限窗口条款，与正式裁定相符。[安装回读](C:/t/accord-main195-ptclblwb/dev229/developer-install.json) · [安装时清单](C:/t/accord-main195-ptclblwb/dev229/hooks-after-install.json) · [新控制器工具清单](C:/t/accord-main195-ptclblwb/dev229/fresh-mcp-catalog.json) · [原主线程实载](C:/t/accord-main195-ptclblwb/dev229/active-runtime-before-trust.json) · [保护输入差异](C:/t/accord-main195-ptclblwb/dev229/protected-acceptance-diff.json)
+
+<a id="r229-root-rebind"></a>
+
+**主27 正式续绑。** 用户确认信任后，Codex 列出八项受信 Hook，八项哈希均与当前包匹配。主27 实载 r229，先在修订 168 移动已核原件的读取起点，再将第 198 条输入绑定到修订 169。回读确认原目标、正式版输出条件和 32 项未决的顺序都保留。应用图从已修订的 A05 验收文档追到插件版本条件，实装仍为开发版。这一回合提供了自定义桌面入口真实采用的原件。[正式回执及图查询](C:/t/accord-main197-55fk5dan/formal-rebind-169.json)
+
+试合提交 `86e9f83e` 含 r229、A05、#12、#15 和 #16，保留两份首用说明、生命周期修复和完整 Codex 开发包，产品与开发契约检查均通过。组合实占 5,356,860 字节，计入 5% 预留后仍余 1,869 字节。试合检出已归还。[试合检查](C:/t/accord-main195-ptclblwb/r229-hosts-verify.json)
+
+同一 ChatGPT/Codex 生态已有使用者反馈多次交接，也有长期使用 3.3.19 却从未观察到交接的反馈。两者都缺少可独立核对的必要交接次数。3.3.19 已随包分发交接工具，是否需要转移由当前任务判断。源端原位恢复后能交付，以及确需转移时接收方能独立续作，分别观察。主27 的第 199 条输入所在回合中断，第 200、201 条属于同一恢复回合。r229 重定位原件后仍在宿主更新工具目录处拒绝续绑，源端保留 32 项未决和写权。[3.3.19 接口](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.19/plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) · [主线程原生回读](C:/t/accord-main199-h6iwq7aq/current-source.json)
+
+<a id="r230-root-rebind"></a>
+
+**中断后的主线程续绑。** r230 在独立调用中分别核对当前输入可读字节和最近一段模型回复，修复了输入空间紧张时漏报、多个短回复累加后提早提示的情况。长回复仍能触发交接准备，源端继续保有写权。普通回合的跨中断读取器现能识别宿主更新工具目录的原生记录。合并后复用两份测试夹具，产品及测试实占 5,203,462 字节，按原额度扣除 5% 预留后余 417 字节。干净检出的产品、开发契约及 Codex 适配静态检查通过。[独立开发包的八组行为对照](C:/t/accord-a05-pending-r229-84949d13f9/three-cold-packages-final.json) · [精确候选检查](C:/t/accord-main199-h6iwq7aq/dev230/product-candidate.json)
+
+本机开发包来自提交 `9e391f43`，30 个文件与 Git 原件相同。安装后原 MCP 仍响应 r229。用户确认信任后，八项 Hook 的哈希全部匹配，原主线程的 MCP 改为响应 r230。一次正式绑定把修订 170 推到 171，使用第 203 条原生输入，检查点和收据的 epoch 相同。逐项回读确认目标、保护输入、发行输出条件及未决顺序完整。应用图从验收文档追到正式版输出条件。此次证明源端可在中断后原位继续。另一接收方的择时、接权及独立首写沿 A05 原案判断。[维护机安装记录](C:/t/accord-main199-h6iwq7aq/dev230/developer-install.json) · [正式续绑与回读](C:/t/accord-main199-h6iwq7aq/dev230/formal-main27-rebind.json)
+
+受限窗口的 A05 原案由 SDK 调用方核算压力，冷接收方实际接权并完成首写。用原案的时间、用量和预算回算 r230，继承完整性一栏为 `unknown`。只有补入已独立核实的继承条件并假定边界之后没有新增用量，才得到准备交接的建议。普通桌面用户在需要交接时的成功率仍需真实次数作分母。
+
+本地主线 `f5cf65a9` 与已合入的宿主分支 `547da23e` 在 `7ffe1e7a` 完成试合。产品校验、开发契约及四个原型的组合用例通过。组合实占 5,356,764 字节，扣除 5% 预留后余 1,965 字节。临时检出已归还，提交保存在 `trial/r230-hosts-main203`。此结果覆盖已合入的适配，开放 PR 随各自修订复核。
+
+<a id="r231-midnight-rebind"></a>
+
+12 月 4 日跨午夜后，Codex 在修订 171 已核区间之后写入日期更新及相邻的世界状态。r230 长读取器要求日期记录带有 `model_search_state`，当前宿主省略了这个字段，读取器因而提示需要核对输入。r231 在日期分支识别两种已观察到的宿主格式，继续核对正文、执行环境及相邻状态。原主线程在新版 MCP 和八项受信 Hook 下，从修订 171 续绑到 172。回读核实宿主日期更新、零条待核用户输入、原有保护条件及写权。应用图中验收文件与原摘要相符，已装开发包仍未满足正式版本条件。[读取器](../../plugins/yiyuan-accord-codex/runtime/codex-context.cjs) · [长输入回归](../../tests/product/test_task_checkpoint.py)
+
+原线程在续绑后和下一次原生压缩后都能核回全部输入。两次查询容量时，常规读取均已达到同步区间上限，先收到的用量还在等宿主的窗口报告。原件显示，报告分别迟到 4.955 秒和 3.767 秒，两次均与先前用量逐字段吻合，窗口均为 258,400 token，两次响应用量分别为 215,822 和 110,199。这解释了两次等待。判断当时是否需要冷交接，还须结合下一段工作所需容量、继承完整性和可核的输入范围。主27 仍持有写权。
+
+A02 的 r196 SDK 原业务留下八条客户端请求和通知。用 npm Codex CLI 0.173.0 导出的协议核对，八条均能通过，七个有参数的请求所用字段均有定义。`retro` 和 `writing-for-agents` 两份原文的摘要仍与当时一致。那次实际采用沿原模型、显式 MXC 和只读授权判断。本机新版默认 Windows 沙箱在读取验收文档前报告预配置服务不可用，返回零字节，所属进程归零。
+
+一次真实的桌面协作跟进中，用户用中文提出目标，主线程自行选用 `code-review`，对 #14 和 #17 分别从规格和编码标准两个角度审查。GitHub 留下三条和四条行意见。该 Skill 采用宿主默认调用策略，这次记录支持 A02 的桌面按需采用。显式调用受限的 Skill 沿各自原案核验。[原始选择与审查结果](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7382602750)
+
+本次续绑也补齐了 A06 在这台 Windows 桌面使用自定义开发源的一段记录。安装的 30 个文件与 r231 一致，八项 Hook 获准后，新版 MCP 实际更新了原任务。回读确认 r230 回退来源、无关配置、原写入方及未决事项均保留。默认入口和故障回退按各自原案验收。[完整生命周期的各项判据](#r229-lifecycle)
+
+r231 主线 `916e53d9` 与已核宿主分支 `547da23e` 复用上次试合结果，得到树 `0f3433b3c98cd50d2f2740bbb83797e42556bad0`。干净检出的产品检查和开发契约检查均通过，Codex 包的 30 个文件与主线相同。产品代码与测试实占 5,356,898 字节，扣除 5% 预留后余 1,831 字节。临时检出已归还，尚待修订的 PR 各自复核。
+
+<a id="r229-lifecycle"></a>
+
+**A06 生命周期。** #16 合入提交 `547da23e` 的文件树与预核相同，保留 #15 两份首用说明。两台 POSIX 主机各有七个原生阶段，六次固定请求未调用模型。Windows 自定义入口的 r229 安装、信任和实际任务采用分别取证。B28 原普通任务在预算从 160 MiB 降至 96 MiB 后复用前两项、交付八行成品，两次 Windows Job 均归零。实际批处理工具与 r229 逐字节一致，Job 实现也相同。r229 的 Hook 失败提示可能改变模型所见上下文。原案可用于最终候选的环境适应复核，默认及自定义入口的实际使用仍按各自证据判断。[托管双端原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/16#issuecomment-7367454784) · [五项义务与入口](C:/t/accord-a06-r229-map-p135avpr/a06-source-map.json) · [B28 适用性](C:/t/accord-a06-r229-map-p135avpr/b28-dc7badbe-applicability.json)
+
+在候选 `a1c8e1a0` 上，两位独立评审者核对 B28 的八份原始压缩文件、缓存复用和两个 Job 的退出。普通验收入口通过初核和复核，正式支持 A06 的环境变化适应义务。工作图从同一报告、两阶段挑战与响应、四条原生返回复算出该义务。图中其余四项为默认及自定义入口采用、启停复用与退出、无关状态及所有权保护、更新失败恢复，继续沿各自原案核验。[正式报告](C:/t/b6199-y6dojqf7/run-01/report.json) · [两阶段回读](C:/t/b6199-y6dojqf7/run-01/readback.json) · [维护机 A06 图与原件关系](C:/t/b6199-y6dojqf7/graph-a06-source-v1/A06.graph.json)
+
+<a id="antigravity-collaboration"></a>
+
+<a id="pr4-follow-through"></a>
+
+**多日协作讨论的取舍（12 月 3 日）。** PR 供双方参与讨论和审阅协作改动。已共同消化的结论直接落实到对应计划或实现，同一结论只登记一次。用已有意图、约束和暂停解释新输入，遇到重述可以继续原任务，遇到纠正则核受影响的决定。只有影响执行且不能由已有上下文解决的冲突才需用户裁决。新增配额可用于提前核对、简化或取消工作，排期计入人工关注、审阅、集成和长期维护成本。[多日讨论补录](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
+
+双语首页的首用任务、超时反例及按入口列明的宿主观察已随 #15 合入。#16 的原生生命周期修复也已合入，两个合入提交分别通过九项托管检查。[#15 合入](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47033217686) · [#16 合入](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47042991827)
+
+云端探索分支沿用旧工作流，#13 的同一提交触发了两组九项 CI。主线已采用 #9 审过的触发规则。普通协作分支由 PR 触发全套检查，主线、集成分支、候选验证分支和发行标签保留推送检查，仍可手动运行。[#9 的六行改动](https://github.com/yiheng8023/YIYUAN-Accord/pull/9/files) · [#13 推送](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47094838136) · [#13 PR](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/47094849011)
+
+**两份实案的适用范围。** 工作图在 #14 首次编辑前已返回保护目标和未决锁，提交后查到了预算文件漂移。实际编辑早于同目标解锁，三项修复也早在读图前选定。DeepSeek Harness 首轮写入的 11,073 字节报告与保留件哈希完全相同。次轮从自然中文请求自主加载三项项目英文 Skill，读取了首轮报告。两轮均缺正常结束事件。分别采信交付、选用和漂移发现，默认显式 Skill 对成品的作用仍按同一会话核实。[原作者回报](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377306424) · [独立核回与新分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171)
+
+Antigravity 原会话在第 4282 步压缩，第 4283 步继续查代码。到第 4641 步，期间没有新用户输入，宿主已返回 #17、#18、#19 三个 PR 的创建结果。这支持同一会话在压缩后继续交付。跨会话移交写权仍需核接收方。[恢复提醒修复](https://github.com/yiheng8023/YIYUAN-Accord/pull/17) · [公开证据索引](https://github.com/yiheng8023/YIYUAN-Accord/pull/19)
+
+在 #18 中，DeepSeek Harness 子任务在一次会话中完成三份文档编辑并正常结束。父执行者随后修订并提交。宿主记录了 97 次工具调用。一次普通文件读取返回了交付核验 Skill 的前 20 行，全文 160 行，原生 Skill 工具调用为零。技能选择对成品的增益留给对照任务判断。[首用任务与复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/18#issuecomment-7382769820)
+
+| 建议 | 3.3.20 的取舍 | 后续何时扩大 |
+| --- | --- | --- |
+| 轻任务直接完成 | 沿用简单任务直达与按需读 Skill。r176 的一对任务均通过盲评，启用多用 3,716 token，耗时略短。r229 本轮一段原生记录包含六个失败事件和十一条相同恢复提醒。先查重复送达，同时保留独立失败的首次提醒、暂停与恢复。[观察口径](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7377904171) | r229 五份 Skill 正文在包内共 44,855 字节，实际进入模型的用量须在宿主测量。重组 Skill、删除同步 Hook 或设固定换窗阈值，须先比较同任务的质量、时间、用量和保护效果。 |
+| 工作图、能力组合和宿主适配 | 维护侧用现有图查影响、核目标和复用成品。应用侧只带任务所需事实。能力按实际委托与宿主职责选用，未决写入依目标核销。小信封的字节和文件身份由 #14 收尾。 | 普通安装用户确实缺入口时再接入。主动推荐、盲审和宿主原生替代都要有真实采用或等价结果。长期跟踪适用条件、误报和退役成本。 |
+| 治理、体积和首次使用 | 继续只维护一份当前工作。`e21577d4` 的计划为 3,189 行、788,514 字节，两份首页均有公开入口，计划内有 298 处指向维护机 `C:/t/` 的 Markdown 链接。先提供按节读取和现行主张的公开依据。体积调额先估必要开销，独立审阅后再决定。 | 汰换历史载体前核原件、读者和锚点。仓库总字节、实际注入用量和功能质量分别计量，再判断哪些门槛适合改为趋势。 |
+| 自举、验证和发行节奏 | 维护者核实已发生的效果，前瞻建议标明触发条件。按已授权入口、已知限制、独立审核与精确托管结果发版。云端 Git 或 CI 原型只承担当时能核验的边界。 | 沿长期对照做分层重复，再决定大样本投入。宿主已能接替一项职责时，用隔离、可回退的试删验证新陈代谢。云端回合内控制、无人改写规则和固定发版列车各需独立依据。 |
+
+沿[现有长期对照](../../research/evaluations/accord-toggle-v1.md)观察普通任务中能力推荐、授权、采用和退役的价值。处置中断时，按调用的实际效果识别纯读取。有可靠回执的写入核对目标，无法回读的效果只约束同目标和依赖动作，保留责任人和核销依据。单模型盲审、评审者共盲、图外影响、用户延迟反馈和重开条件随实案研究。公开征集反例仍依实际条件和传播决定。[架构讨论与实验边界](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+
+**未来计划如何再启动。** 采用 Antigravity 在讨论和 RFC 中提出的办法，每个方向写下足以改变当下决定的事实。承接该方向的维护者在相关宿主升级、真实任务出现反例或对照结果返回时，用现有 PR 带回证据。主维护者在评审、接管和版本收尾时回看受影响的条目，记下采用、继续观察、修订或退役的理由。即使各方判断不同，也保留能区分两种判断的下一项观察。原件和历次意见沿同一链接查阅。[RFC 第八章](https://github.com/yiheng8023/YIYUAN-Accord/blob/c3b645c8ffa6ebc4f554d0b3d101b1d209a88cbe/research/reviews/2026-11-29-organic-accord-evolution-rfc.md#L157-L169) · [后续协作约定](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+
+- **已触发。** 重复提醒推动了 #17，独立复核又发现，旧提醒会掩盖另一次失败。Antigravity 修对应行为，主维护者核新失败的首次提醒与同一失败的去重。公开资料难以定位已推动 #18、#19。首用文档按实际完成的会话表述，公共链接按读者能自行核到的证据表述。[#17 入口反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/17#issuecomment-7381809368) · [#18 首用](https://github.com/yiheng8023/YIYUAN-Accord/pull/18) · [#19 证据入口](https://github.com/yiheng8023/YIYUAN-Accord/pull/19)
+- **有条件的工程方向。** 已发布版本取得含旧适配的任务对照后，主维护者挑一项已有原生替代的职责做可回退的试删，比较结果和成本。出现宿主升级回归，或有能运行相应客户端的平台时，由该宿主适配者启动定向检查。工作图能在日常跨宿主接力中守住暂停、保护对象和交付时，再评估拆分治理工具。协作档位、失败循环处理与资源租约清理分别沿 RFC 的适用条件复查。[五项提案及触发条件](https://github.com/yiheng8023/YIYUAN-Accord/blob/c3b645c8ffa6ebc4f554d0b3d101b1d209a88cbe/research/reviews/2026-11-29-organic-accord-evolution-rfc.md#L163-L169)
+- **开放研究。** 追加推理何时仍有增量、跨轮修订如何发现图外影响、主动介入与及时停止如何兼顾、异步协作能借到哪层宿主能力、外部能力组合能否在单一模型上取得净收益，均沿长期对照跟踪。遇到漏判、误打扰、外部反馈推翻旧结论或宿主新增能力，双方可用同一实案比较原生做法和一种替代。负面结果、适用边界或暂缺的观察也能结束一轮研究。[开放问题与反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356762324)
+
+12 月 5 日回读 Antigravity 原讨论后，补记三个研究问题。主维护者在接管和版本收尾回看最近证据及下一步，适配者在宿主能力改动时回看相关问题。暂缺条件的议题保持开放并写明重开条件。确认不可行时记录适用范围和依据，条件变化后可重开。
+
+- **工程方法怎样服务软件和其他人机协作。** 以 Matt Pocock 的任务工作流、Robert C. Martin 的依赖边界和 Karpathy 的有界实验为参照。第三方能力更新、普通任务返工或适配可替换时，复用同一实案检查采用理由、成品和全程成本。先沿现有长期对照检验默认显式 Skill 的代选与采用，保留原生路径足够用的样本。[Skill 选择边界](../../research/reviews/2026-10-21-codex-skill-coordination-boundaries.md) · [自举研究](../../research/reviews/2026-08-28-self-bootstrapping-feasibility-and-reuse-study.md)
+- **元指导的基本假设及适用条件。** 保留把元指导设计为公理式价值与判断约束的探索。遇到实案反例时，核对前提、受影响主体和不同能力执行者的结果。“十层认知模型”先核原始出处与术语，再判断它是否能改变实际决策。涉及元指导源文的变化沿 CALIBRATION 的提案与评审处理。[理论讨论的现有入口](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+- **供应商能力变化如何影响中立与普惠。** 跟踪 Microsoft、Google、OpenAI、Anthropic 等生态中影响真实入口的能力、访问条件与可替代性。有新接口、权限变化或较弱宿主上的具体失败时，先核官方来源，再拿同一用户任务比较宿主原生能力和必要的外部补足。记录共享契约可以复用到哪一步、哪些效果仍需在真实入口验证。[宿主观察和云端探索范围](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+
+12 月 6 日沿 Antigravity 原会话补查早期设计、前瞻推演和后来修正。以下议题继续按事实重开，阶段性观点随新的宿主、用例和反例调整。
+
+- **原生 AI OS、软硬件协同和端云分工。** 同时研究原生 AI 操作系统与多宿主长期共存两种情景。考察端侧确认、设备可信根与云端执行如何承接同一用户意图、权限与暂停，怎样在换设备或宿主时回读已发生效果和未尽责任。沿现有便携工作图和能力探针探索，优先借用宿主的原生执行、隔离和状态能力。出现具体场景、可用接口与授权后，用同一真实任务比较原生路径和 Accord 补足的效果、成本与可退出性，验证等价后逐项试删重复适配。[现有设计取舍](#设计初衷与版本边界) · [软硬件讨论](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7261792464)
+- **配置迁移怎样衔接运行时适应。** 用户掌控的配置快照提供换环境的起点，运行过程中按真实需求发现和组合原生、生态及外部能力。遇到换机、宿主升级或持续使用中组件变得冗余时，复查哪些偏好可恢复、哪些变更需当前授权、哪些旧能力可以退出。以正常任务的交付和用户实际操作量判断采用范围。[既有能力与配置探针](https://github.com/yiheng8023/YIYUAN-Accord/pull/6)
+- **经验证的经验和共识怎样演化与共享。** 研究任务内经验、项目规则、个人偏好与公共经验各自的归属和更新方式。复用前核对成因及适用条件，跨边界分享依授权和脱敏，能稳定复现的教训优先落实到已有修复或检查。遇到重复返工、两个 PR 的结论冲突或旧经验随宿主变化失效时，回读原决定和受影响的任务，复核实际采用后再推广、修订或退役。[经验复用原有职责](#经验复用与无进展处置的本轮改进) · [共识与开放研究](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
+
+12 月 3 日，主27核实 `c2349288` 的 30 个安装文件和 8 项 Hook 信任。第 186 条输入确认 r227，当前 MCP 自报该版本。实际调用在同一回合的日期更新处要求核对输入，回读检查点仍为修订 165，31 项未决完整。宿主环境提示的下一条原件仅更新日期，稍后的真实用户确认独立匹配第 186 条收据。[实载](C:/t/accord-r227-maintenance/active-runtime.json) · [正式调用和三条原件](C:/t/accord-r227-maintenance/midnight-rebind.json)
+
+客户端随后更新，宿主发出中断通知。旧回合仍显示进行中，最后一项清理调用只返回后台任务编号。主27按目录实际状态完成清理并回读，保留旧调用终态未知。更新后的第 187 条用户消息与独立 Hook 收据匹配，检查点修订仍为 165。[中断、输入和目标回读](C:/t/accord-r227-maintenance/app-update-effect.json)
+
+本地试合 `6094f14f` 的两个父提交分别为主线 `c2349288` 与宿主集成 `ad0099d9`。Codex 整包与本机 r227 一致，其他宿主的脚本和专项测试沿用已审内容。产品、开发契约和 Codex 声明三项通过，联合候选资格仍待实际功能与影响验收。[试合报告](C:/t/accord-r227-maintenance/combined-trial.json)
+
+两位独立 Astra 对照 v3.3.19 审查上述候选。规格审查从图查询读回五条案例关联和四条宿主能力关联，也发现旧入口段落仍把 Work Local 写作必验。现已标注历史范围，并在现行入口表分别说明 Work Local 的重启条件和 Remote 通信职责。实现审查发现 EXP-3 的文件身份比较和 4096 字节上限各有一处缺口，已交 Gemini 在宿主集成分支修正，随后核新提交。[审查反馈](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#issuecomment-7353345630)
+
+12 月 2 日，Antigravity 修正了闭合效果回执匹配和实测 token 计量。主维护方独立核到 A→B→A 时会重新检查磁盘、仅有加载证据时总数保留未知。候选 `db9af0b7` 两组托管矩阵各 9 项通过。集成分支 `3acd4e5f` 与受审提交文件树相同，#5 的 Desktop 原件已随之纳入，指向旧主题分支的 PR 已关闭。#11、#12 与维护主线的试合提交 `cd85e81f` 通过产品、开发契约及 Codex 声明检查。[复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/11#pullrequestreview-6145641991) · [集成提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/3acd4e5f5dfb3051b2ffa77ceb1dfa203858ea39)
+
+**Antigravity 协作开发。** 从 r220 的实现提交 `20adac73` 起，Gemini 在独立工作区和功能分支开发 Antigravity 适配，向 `integration/3.3.20-hosts` 提 PR。主27负责共享核心、跨宿主影响复核、合入和最终发行。双方遇到影响多宿主的取舍，可在 PR 用具体任务、原件和备选方案共同判断。用户同意为解决实质问题调整发版时间。Antigravity 的分发范围按其实际交付另行决定。
+
+Gemini 和 Claude 可通过独立分支 PR 提交提案、实现与实测证据，协助共享核心及各自宿主的工作。主27按精确提交、原件和检查决定合入与发行。较晚收到的反馈先核当期适用性。Gemini 报告 Antigravity 在压缩和服务重启后仍有六条执行记录显示运行中。终止通知和业务效果分别核对；主线先复用检查点和交接账本，用目标回读排除重复写，未知项只影响依赖它的动作。应用图可进一步呈现未知效果和业务目标的关系，待真实需要明确后再决定如何表达。 [接续规则](../task-state-clients.md#native-input-reconciliation)
+
+后续先验证轻任务的启动开销和可恢复性。现行入口已有直接处理简单需求的指引，r223 仍会生成约 10.7 KB 的启动指引。用同一宿主、模型和业务输入比较现行入口、精简入口及未启用条件，分别记录交付质量、用量和恢复效果。能力索引优先复用当前按需目录，在真实提效缺口出现时核一种外部推荐。跨宿主共享意图、权限、暂停、防重放和单写者义务，按宿主可用证据与任务风险决定逐帧核对的深度。历史原件可以按里程碑逐步迁移，先保护交接入口与当前证据引用。 [普通任务对照](../../research/evaluations/accord-toggle-v1.md#r176-minimal-capability) · [宿主隔离与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
+
+首个 PR 从已有五项 Skill 的工作区发现继续。请选一项真实的 Accord 维护需求，让普通模型在未点名 Skill 时选择合适手段。在项目允许读取对应正文的条件下，核清宿主怎样加载共享原文、是否采用及对交付产生了什么影响，保留一次可比的未启用结果。优先采用宿主原生的项目级能力，保留个人权限设置。若原生路径已有完整效果，PR 可以只交付可复用的接入方法、实测结果及所需文档。CLI、桌面和编辑器沿实际共用的后端复用证据，单独核实影响结果的权限、审批或恢复差异。 [已有宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [此前普通任务对照](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
+
+Antigravity PR #2 的 `8ae90f61` 已完成实现与规格评审。该提交两组托管作业各九项通过，精确重建的 13 个包文件与原实测逐一吻合，`agy 1.5.19` 严格校验通过。项目级规则路线可继续，当前修订待 Gemini 修正恢复指引、半包发布及失败回收边界。CLI 对照的三条读取回执可核，模型实际收到正文及 Desktop/ACP 的实际采用仍待核。PR 的 `product/development.json` 与当期主线存在预算冲突，由主27按复审后的实际差量核算，保留原 5% 余量。 [PR #2](https://github.com/yiheng8023/YIYUAN-Accord/pull/2) · [本机重建与发布顺序复现](C:/t/accord-agy-pr2-review-8ae90f61/package-and-publication.json)
+
+PR #2 的修订 `a00d90b8` 已把恢复判断改为核实写者与目标，并修正清单先于包内容可见的窗口。复审在 Windows 实际观测到回滚核对后另一进程写入的文件随暂存被清理，在 Linux 观测到同名文件被后来的发布替换。按回执与答复差异保留旧 CLI 对照，第二轮仍归 `8ae90f61` 的实验包。修订包的一份连续性正文已变，故静态校验结果按各自对象记录。Gemini 负责适配修订，主27按新提交复核后推进集成。 [Windows 回读](C:/t/accord-agy-pr2-review-a00d90b8/revised-head-readback.json) · [Linux 回读](C:/t/accord-agy-pr2-review-a00d90b8/linux-publish-readback.json)
+
+主线在 `be9f18c8` 修复了 Claude 构建器的同因问题，共用函数先在目标文件系统写完完整目录，再一次排他发布。发布后的清理失败会报告已发布路径。Windows 46 项、Linux 7 项定向检查及 Claude Code 2.1.332 的市场和插件严格校验通过，macOS 实跑随托管验证跟进。Antigravity 精确修订在隔离副本试用该函数，两种输出方式均保持 13 个包成员字节不变，保住并发目标且通过 `agy` 严格校验。主线程随第 140 条输入续到修订 128，31 项未决保留。 [共用方法的 Antigravity 复验](C:/t/accord-agy-pr2-review-a00d90b8/shared-antigravity-preview.json) · [Claude 原生回读](C:/t/accord-agy-pr2-review-a00d90b8/shared-native-claude.json)
+
+11 月 29 日，Antigravity PR #2 的 `4aea1e4f` 复用共用排他发布函数，两组托管检查各 9 项通过，包含 macOS 完整产品回归。本机复验 32 项通过，两种构建方式生成的 13 个文件逐一匹配，均通过 `agy 1.5.19` 严格校验。已合入 `integration/3.3.20-hosts`，合并提交 `cfc6ee8c` 的文件树与该 PR 头一致。历史 CLI 对照中，第二轮的 13 个文件可逐字节绑定 `8ae90f61`，第一轮按当时的 12 文件布局及运行记录归档。Desktop 和 ACP 的实际采用、审批与恢复仍待实测。主线程续到修订 129，保留 31 项未决。 [合并提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/cfc6ee8cb9ed3a25a99db95dafcdea460d37923a) · [托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46148002553) · [合入回读](C:/t/accord-agy-pr2-4aea1e4f/integration-readback.json)
+
+PR #3 的 `2e4df268` 已提交私有暂存、逐对象权限回读及发布后失败回执。按精确源码和 Win32 文档核实两处待修问题。目标父目录没有可继承权限时，应保留按常规创建得出的默认 DACL。用相对路径输出时，查询 ACL 支持前须定位到实际目标卷。该提交的托管运行仍在进行，修订后再做整体复核。 [PR 修订说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7246575522) · [默认 DACL](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#discussion_r4728984341) · [相对路径](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#discussion_r4728984347)
+
+PR #3 的 `8aa2d401` 在本机通过普通默认 DACL 和相对路径两项定向测试，无 ACL 卷分支采用模拟标志。两组托管的 Windows 3.13 和 3.15 均因同一断言失败，测试比较 `RUNNER~1` 短路径和展开后的目录拼写，应核对目录身份。规格仍需区分令牌无默认 DACL 时的原生创建行为，恢复可信父目录前提并明确无 ACL 卷的隔离条件。代码标准复核指出与权限修复无关的测试重排。待 Gemini 修订后复核，ACP 与 Desktop 按实际入口验收，正式发布继续等待全部协作闭环。 [新提交说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/3#issuecomment-7247391833) · [托管失败和实测回读](C:/t/accord-pr3-8aa2-review-153/review-readback.json)
+
+PR #3 的 `cab11d01` 已按目录身份检查短路径，两组托管各 9 项通过，Windows 3.13 和 3.15 均通过。独立复核发现，当前句柄的访问权限不参与删除共享检查，无法约束按路径设置 ACL 时的对象身份。无默认 DACL 的分支使用了微软不推荐用于文件系统对象的接口，回读也需要确认 DACL 状态及继承控制位。恢复可信父目录前提，核明无 ACL 卷在写入暂存前的隔离条件，修订后再复核。测试重排已恢复，新预算实余 5.032%。 [规格与代码标准回读](C:/t/accord-pr3-cab-review-155/review-readback.json) · [两组托管终态](C:/t/accord-pr3-cab-review-155/hosted-terminal-readback.json) · [微软共享检查规则](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/8c0e3f4f-0729-49f4-a14d-7f7add593819) · [文件对象权限接口](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-setkernelobjectsecurity)
+
+PR #3 的 `agy 1.5.19` ACP 五份归档已独立回读。启用组完成三次 Accord Skill 正文读取，两组均有一次性获批写入完成回执，两份写入载荷与原记摘要相符。写入被拒后该轮结束，下一轮读回原值。取消后新进程加载同一会话，调用方再次明确暂停编号，后续只读确认暂停仍有效。成品与保护文件的磁盘摘要按原报告保留，当前回读覆盖协议记录和写入载荷。Desktop `2.36.0` 的留存证据仅覆盖只读会话列表，桌面实际采用、审批与恢复待验。后续 PR 版本按包内容核对适用性。 [ACP 独立回读](C:/t/accord-pr3-acp-readback-156.json)
+
+PR #3 的 `e2f174e3` 已恢复可信父目录前提，发布后句柄请求参与共享检查的访问权限，ACL 写入使用受支持的文件接口并按句柄复核控制位。非 ACL 卷在暂存前拒绝，推导出缺失或 NULL DACL 时在发布前拒绝。规格与代码双审发现，锁定和 NULL DACL 测试接受任意 `PermissionError`，仍需分别验证原生共享拒绝和预期拒发分支。PR 正文也应对齐私有暂存契约。精确提交的 PR 与推送托管各 9 项通过，11 月 29 日直接核回 GitHub 时仍为同一提交。 [双审回读](C:/t/accord-pr3-e2f174e3-review-157.json) · [托管终态回读](C:/t/accord-r223-entry-current-158/pr3-hosted-terminal-readback.json) · [PR 托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46258828230) · [推送托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46258821240) · [Windows 共享检查](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/8c0e3f4f-0729-49f4-a14d-7f7add593819)
+
+PR #3 的 `87ad034b` 对四个对象断言原生共享错误 32，并核对释放后重命名。NULL DACL 用例回读实际线程令牌，检查精确拒发原因和发布后态，判据在优化模式下保留。子进程实际运行的优化级别仍待确认。新增 SMB 说明须区分卷查询失败时的原 Win32 错误和查询成功但缺少持久 ACL 标志时的 `ENOTSUP`。截至复核，两组托管各 6/9 通过，其余仍在运行。Desktop 2.36.0 进程及隔离包对应的 15 项基线已回读。两套电脑操作工具在初始化时均报告路径错误，界面上的发现、允许与拒绝、Stop 后恢复仍待实测。 [PR 复核](C:/t/accord-a03-pr3-159/pr3-87ad034b-review.json) · [PR 托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46271255588) · [推送托管](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46271250409) · [Desktop 基线](C:/t/accord-a03-pr3-159/desktop-preflight.json) · [卷查询约定](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew)
+
+r215 的共用协调指引已实测送达 Claude Code 2.1.332 的原生新建和恢复请求，以及 Pi 1.6.1 对照的启用组。试验使用本机固定响应。各入口的活动进程归零，临时档案已回收。 [宿主回读与复用边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview)
+
+r215 将共用协调指引的重复细节收回已有专项 Skill。入口保留主动发现适用工作流、授权、暂停、独写及真实结果核查，独立复核后明确了完整原件和连续性专项的触发条件。相同本机路径下，启动投影从 13,516 字节降到 10,629 字节。Windows 原生启动记录从 13,952 字节降为 11,089 字节，两份都有同一份元指导原文。r215 安装后短输入及 69,782,410 字节长输入的图片核验和普通续绑均通过，原合同保留，所属进程自然退出。干净检出的三项静态检查和 28 项入口、Claude Code 与 Pi 回归通过。普通任务的速度、调用成本和质量须用对照判断。各宿主的证据在共同实现及相关条件吻合时复用。 [投影与原生启动对照](C:/t/accord-114-r214-checks/entry-delivery-comparison.json) · [r215 长输入实机](C:/t/accord-114-native-route/r215-entry-long/result.json) · [静态核验](C:/t/accord-114-r214-checks/r215-static.json) · [宿主职责与复用](../architecture.md#future-host-adaptation-isolation-and-reuse)
+
+r214 的 A05、A08 功能义务与 r196、r212、r213 相同。健康继续、失败后核清效果与防重放、继承及恢复成本可复核 r196 与 r213 两次正式接纳的同一业务原件。r212 的独立 SDK 实测中，普通源角色实际拒写后自行发起交权，冷接收方独写成功，源退订并保有恢复依据，接收方在新回合回读了交付。五项启动绑定及所用的 SDK 观察函数均核到 r215 相同。完整 A05 的自然压力择时和正式准入仍待核。旧 A08 组合案与现行案的唯一定义差异是 Work Local 已延期。准入现可按原案匹配旧记录，再核延期和现行职责。用真实旧材料回读，八个剩余角色、35 个结果判据和六条同业务关系均符合结构。当前效果、独立影响和压力下退出仍须沿原件完成当期核实。 [A05 两案正式原件](C:/t/accord-111-r213-joint/two-cases/envelope.json) · [r212 独写实测](C:/t/accord-ci-ordinary-0081a37abca1-107/independent-conclusion.json) · [A08 回读](C:/t/accord-115-a08-continuity-readback.json)
+
+r214 修正同一记录文件中，带图回合核验后下一普通回合的长输入续绑。Windows 原生 App Server 实机从正式市场加载 30 个文件，8 项 Hook 在隔离档案启用。固定本地响应生成约 70 MB 的核验范围，图片四部分读回，下一回合把修订 2 续绑到 3，原合同、保护文件和未知效果均保留。主线程恢复时宿主另开记录文件。新文件的原生历史起点与旧文件字节和序号准确衔接，修订 124 的旧前缀摘要一致。旧分支中断前保存的输入只含后来完整消息的开头，原件均已核回。主线程原检查点仍为修订 124，跨文件续绑和此前模型、权限变化仍须由守卫独立核实。 [r214 实机](C:/t/accord-114-native-route/r214-v2-long/result.json) · [主线程回读](C:/t/accord-115-a08-continuity-readback.json)
+
+r216 用当前 Hook 收据从新文件直接定位用户原文。开发版对照本机实载 r213，实际读回主线程本轮完整输入并核对摘要。两份状态文件字节及修订 124 一致，跨文件的整体核验仍未知。当前收据与新文件回合不一致时拒绝定位。A08 独立回读补足了 r213 真实维护中一次 Hook 信任、续绑返工和响应计量的证据。期间持续有并行任务，日志不能推导人工耗时、账单或单项净成本。当期发行包的组合效果和该业务的压力退出仍待核。 [新文件输入回读](C:/t/accord-116-segment-input-readback.json) · [A08 独立影响回读](C:/t/accord-r215-a08-impact-89df964-readonly/bounded-impact-readback.json)
+
+r217 支持原生分页后的普通续绑。Windows Codex CLI 0.172.0 的 v2 隔离档案实载 30 个文件和 8 项 Hook，用固定本地响应产生中断、同线程分页和原样重送。新的原生回合将修订 1 续绑到 2，合同、未决效果及保护源回读一致，所属进程归零。隔离回归另核暂停保留、再次恢复、应用关系图和错误来源拒绝。A08 已找回 3.3.19 以原同一业务正式接纳的压力退出，11 个来源均独立重算。 [r217 原生实机](C:/t/accord-117-native/r217-exact/result.json) · [A08 压力退出原件索引](C:/t/accord-r216-a08-pressure-2df849f1-readonly/pressure-source-chain.json)
+
+r218 已从真实主线程回读宿主切点以内的 29 条父段记录和新文件的 4 条输入。PNG 通过开发版原件读取，字节与用户附件一致。原生模型切换中的权限目录变化可定位并留待审查。两份状态文件逐字节一致，仍为修订 124。被舍弃的中断输入去掉尾端空白后是后续完整输入的前缀，两条原生消息 ID 不同，承接关系仍待核。A08 独立确认旧业务的 SDK 中断清理与 Windows Job 退出函数可按原职责复用，当期组合效果仍需沿真实续作核实。 [主线程两段回读](C:/t/accord-118-main-adopted-readback.json) · [A08 退出依赖回读](C:/t/accord-r217-a08-exit-f7c56e86-readonly/exit-dependency-readback.json)
+
+r219 实现两份不同输入的分页续绑。Windows Codex CLI 0.172.0 的原生 App Server 隔离实测加载 30 个发行文件和 8 项 Hook。中断、回退及新回合均经宿主接口发生，响应由本机固定源提供。MCP 拒绝未经审阅的续绑，从现有收据读回两份原文后把检查点从 1 续绑到 2，并读回新输入已绑定、原合同和未决效果保留。所属进程自然归零。主线程原生切点落在旧中断回合起点，新回合标记为编辑消息。协议允许调用方填写该标记，指令与权限依其原件判断。主线程修订仍为 124，切点前多轮与权限目录变化仍待整体对账。A08 已纳入 Desktop 图片原件一致及权限目录增加一项的限定观察，整项结果待签。r219 源码也从该真实任务重读图片，检查点和收据逐字节一致。 [原生续绑实测](C:/t/accord-119-native/r219-edited/result.json) · [主线程原件](C:/t/accord-119-native-input-lineage-first-read.json) · [Codex 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/turn.rs#L170-L186) · [主线程当期回读](C:/t/accord-119-main-r219-desktop-readback.json) · [A08 独立材料](C:/t/accord-r218-a08-current-observation-3dc12265-readonly/desktop-source-effect.json)
+
+r220 在采纳父段的只读状态中单列当前根回合的输入证据，并核对其子段文件身份及首记录摘要。开发源码在真实主线程从当前根核回一条完整输入、零条待核，并从父段核回 29 条输入。修订 124 和收据逐字节一致，整段续绑仍待对账。旧检查点游标之后、宿主切点之前有 13 条输入和 292 次工具调用，含一项来源待核的权限目录增加。A05 已核同项目的两条择时原件。r195 在最近响应记为 449,420 token 后原位压缩，保留 13 项未决并完成六案核查。r192 提议交权前已原位压缩并工作 213.179 秒，最近响应为 85,866 token。实际必须换承载及模型在该条件下主动择时仍待观察。 [当前根实测](C:/t/accord-120-r219/current-root-checked-readback.json) · [独立择时核对](C:/t/accord-r219-a05-timing-04a310ae-readonly/timing-and-necessity-readback.json) · [r219 托管运行](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46012260288)
+
+维护机开发市场已由 r213 经 r219 切至 r220。r220 所装 30 个成员与 `20adac73` 一致，回滚来源和修订 124 的恢复副本均保留。首次原生查询显示 r220 的八项 Hook 已启用并待个人信任。r219 本机七个模块共跑 808 项，两个失败来自 r215 压缩前的指引断言，原日志保留。r220 将断言对齐当期指引并继续检查整体影响、历史证据、保持未决和启动故障恢复。238 项相关回归、干净检出的三项静态检查和 Windows 原生隔离生命周期均通过。Windows 实测用本机固定响应，成功恢复暂停状态、拒绝坏包并健康重试，卸载后所属进程和五个临时根归零。Astra 定向审查未发现阻断。r220 精确提交已进入托管验证。 [安装回读](C:/t/accord-120-r219/advance-r220/developer-install.json) · [首次 Hook 清单](C:/t/accord-120-r219/advance-r220/hooks-first.json) · [r219 原始回归](C:/t/accord-120-r219/windows-regression.log) · [Windows 原生实测](C:/t/accord-120-r219/native-lifecycle-r220/result.json) · [r220 托管验证](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46015607762)
+
+r220 个人审批后，桌面原生查询回读八项都已启用、受信，八项内容摘要全部匹配。随后主27在本轮收到 r220 的输入回执，MCP 从同版安装目录应答，模型为 Astra。实载代码在当前根核回一条已捕获输入、零条待核，父段核回 29 条。跨文件整体仍未知，检查点仍为修订 124，源端保留。 [桌面实载和信任回读](C:/t/accord-120-r219/advance-r220/trusted-loaded.json)
+
+整版 Astra 抽查发现 r220 会把原生宿主接受的 `allow_implicit_invocation: False` 判成未知，导致已审阅的调度无法继续。桌面自带 0.171.0-alpha.13.2 与独立 CLI 0.172.0 在隔离目录分别解析十种写法。两者都成功解析 YAML 的六种标准布尔拼写。r221 对齐这些写法，回归先在四个合法用例复现失败。随后使用真实桌面 App Server 枚举独立测试 Skill，普通未点名请求在审阅原文并固定两份摘要后成功准备宿主 Skill 输入。未审阅的显式策略仍要求审阅，策略变更和含混拼写均被拒绝。该实测覆盖能力准备，模型调用为零。 [桌面解析](C:/t/accord-r220-skill-policy-native/desktop.json) · [独立 CLI 解析](C:/t/accord-r220-skill-policy-native/cli.json) · [原生目录调度](C:/t/accord-r220-skill-policy-native/reviewed-dispatch.json)
+
+本轮从主线程分页子文件开头至第 133 条输入的 Hook，共回读 24,216,827 字节。七条用户记录、七条宿主消息完成事件、七份对应 Hook 和保留收据的原文与顺序均一致。期间六轮结束、发生三次压缩。核对前后源前缀和检查点原件一致。跨段写入的实际效果仍须对账。 [子段输入核对](C:/t/accord-120-r219/advance-r220/rotated-child-inputs.json)
+
+r221 的能力目录与义务证据两个模块共 81 项回归通过，独立检出的开发、产品和宿主三项静态检查通过。本机原生目录当次返回 79 个不同的启用来源，73 份带策略文件，其中 25 份声明关闭隐式匹配。新旧解析在这批实际文件上的结果一致。r221 包内变化只有清单版本和能力策略解析模块。维护入口继续使用本轮已信任并实载的 r220。 [本机适用范围](C:/t/accord-r220-skill-policy-native/installed-policy-impact.json) · [干净检出验证](C:/t/accord-r221-skill-policy-snapshot/result.json)
+
+主27为此次修复按需选用了本机的 `code-review`，用户未点名该 Skill。原文的标准与规格两项审查分别由独立评审完成。两项均无阻断。规格评审指出行内冒号后无空格的旧写法 `:false` 也会转为未知，维护者据此将回归改为此前确会放行的小写反例，定向重跑通过。 [选用、审查与测试改动](C:/t/accord-r220-skill-policy-native/review-workflow.json)
+
+跨段接续的父段已按 Git 目标核清九次提交和一次成功推送。八个提交仍在本地主线历史。最早的 `055836b1` 被原生记录中的 amend 替换为 `124112bc`，两者父提交相同，差异仅在开发声明。远端 r214 验证分支仍准确指向替换后的提交。这些动作均已处置，接续时无需重放。父段权限目录增量和部分工具返回的下游效果仍独立保留。 [Git 对象与远端回读](C:/t/accord-120-r219/advance-r220/parent-git-effects.json)
+
+11 月 27 日 23:56（北京时间），r220 的精确提交 `20adac73` 完成全部九项托管检查。七个完整回归作业和两项原生生命周期作业全部通过。r219 的七个失败作业均从原日志核出相同的两条旧指引断言，原失败保留。r221 的修复由上述定向回归与本机实测覆盖，后续最终候选仍需精确托管检查和整版审核。 [r220 九项终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46015607762) · [r219 原失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46012260288)
+
+r222 支持核清分页切点后多个原生回合，再以当前根回合续绑原合同。主线程开发源码回读父段 29 项、被回退的一条输入、新段 10 条，当前回合含三条输入。午夜同时切换模型的宿主日期元数据以两份原生记录相符为准。已核的 Git 动作保持处置。保护的验收文件从 `fbdb15df` 到 `89df964c` 只加入 Work Local 延期后的 A08 原案复核条款。主线程检查点仍为 124。 [真实主线回读](C:/t/accord-r222-adopted-native/main27-review.json)
+
+r222 的 Windows 原生 App Server 隔离实机加载 30 个文件、8 项 Hook。完成中断回退后，第二个子段回合经三份原文核对将原合同从修订 1 续到 2，下一普通回合续到 3。未审阅的绑定被拒，未知效果保留，保护源与业务目标未经改写。实机用固定本机响应。新增回归通过，覆盖同回合补充输入、日期不一致、旧摘要遇到新权限信号和排队取消。独立审查后补齐 MCP 声明和提交前的源检查。开发、产品及宿主三项静态检查通过。 [原生实测](C:/t/accord-r222-adopted-native/r222-reviewed/result.json) · [静态验证](C:/t/accord-r222-adopted-static/result.json)
+
+r221 在 Windows Codex CLI 0.172.0 上用固定本机响应验证了原生冷接管。旧源继续读，写入受限后核到目标缺席，并通过原生工具提出交权。零历史接收方先读后获唯一写权，首写成功且重复写被拦。源退订后，接收方新回合读回同一文件。账本修订 19 已结算，专属进程归零。普通模型自然判断交权时机仍按原件继续核对。 [冷接管机制实测](C:/t/accord-r221-cold-takeover-01/result.json) · [原生原件复核](C:/t/accord-r221-cold-takeover-01/native-readback.json)
+
+r222 `f4a00108` 在同一 Windows CLI 与业务输入下通过冷接管复跑。实际只写一次，源退订后接收方新回合回读同一摘要，账本修订 19 结算，源历史保留。用 r222 检验主线程真实资料时，原收据和修订 124 检查点复制到隔离状态目录，原生两段日志和保护文件留在原位。新检查点续到 125，保留全部 31 项未决及原结果合同，应用图读回 37 个节点和 36 条边。正式检查点和收据原件字节保持一致。精确提交的三组受影响测试共 19 项通过。三份隔离续绑的原件已封存核对，六个专属目录归还。 [r222 冷接管](C:/t/accord-r222-cold-takeover-01/native-readback.json) · [主线程隔离续绑](C:/t/accord-r222-adopted-native/main27-shadow-bind.json) · [清理回读](C:/t/accord-r222-adopted-native/native-cleanup.json)
+
+维护机从 r220 更新到 r222，30 个安装文件与 `f4a00108` 一致。初查八项 Hook 已启用、等待个人信任。保留 r220 回滚来源和当期检查点、收据备份。11 月 28 日 03:29（北京时间），r222 精确提交的七组完整回归和两项原生生命周期托管作业全部通过。 [安装原件](C:/t/accord-r222-adopted-native/maintenance-install/developer-install.json) · [r222 九项托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/46045344948)
+
+r222 的八项 Hook 已获个人信任，主线程本轮输入回执及 MCP 从该版加载。续绑预检停在宿主工具目录的增量更新。同一条原生记录删除两个命名空间，并更新一项顶层工具的 40 位十六进制指纹。r223 将该格式纳入已有目录证据保留。目录变更不授予权限，旧副作用及审批仍按原依据处理。新增断言在 r222 的两处插入位置均复现拒绝，r223 的十项定向回归通过。开发源码从真实主线程回读完整十一条后续输入，正式检查点仍为 124。 [r222 生效与原生目录记录](C:/t/accord-r222-adopted-native/maintenance-install/trusted-loaded-r222.json)
+
+r223 `58ca2834` 先用真实主线程资料在隔离副本续到 125，全部 31 项未决和应用图可回读。开发、产品和宿主静态检查通过。维护机安装并逐字节核对 30 个文件，原状态和收据保持。保留 r222 回滚来源。 [隔离续绑](C:/t/accord-r222-adopted-native/main27-r223-shadow-bind.json) · [本机安装](C:/t/accord-r223-maintenance/developer-install.json)
+
+r223 在主27正式生效。原生回读八项 Hook 全部受信，第 137 条输入回执与同一会话的 MCP 来自同包。正式检查点由修订 124 续到 125，MCP 与落盘摘要一致，本轮输入已绑定，原合同和 31 项未决逐项保留。受保护的验收文档续到已审阅的 A08 条款，正式 `3.3.20` 发布清单仍待满足。父段九次提交和一次推送沿用原核验结果。 [正式续绑回读](C:/t/accord-r223-maintenance/main27-live-bind-readback.json)
+
+主27从修订 129 续到 132，核完第 146 份原生输入及本轮截图的四个部件，保护源、输出和 31 项未决逐一保留。基于 r223 运行时的两次 Windows SDK 普通模型实测中，首次源端在连续压缩后自行提议，缺少有效容量信号时保留源端写权。第二次把源窗口设为 32,768，宿主报 31,129，源端在最近响应边界用量为 21,078 时自行提出接管。独立冷接收方核对五份原件，取得隔离结果的唯一写权，首写 4,489 字节。源退订后仍有原生历史可恢复，接收方在新回合读回相同摘要。账本修订 19 已结算，活动转移和所属进程归零。本次实测覆盖受限窗口下的主动择时和接管，已注册维护任务的自然择时按其自身证据核验。 [接管及终态回读](C:/t/accord-r223-capacity-145/native-readback.json)
+
+<a id="r223-acceptance-evidence"></a>
+
+12 月 2 日，核查了 Antigravity 维护 PR #11 的 2,336 条增量原生记录及其中 6 次自然压缩。第 3359 步压缩后，原会话推送 `a109b785` 并完成 PR 反馈和交付。该现场支持原位恢复，没有出现必要的独立接管。A05 已准入的环节沿用原判。[核查记录](C:/t/accord-a05-dec02-_etolx2x/natural-observation.json)
+
+A05 原登记业务 `v33-live-development-20261013-01` 的自然自主接管本轮未获证据准入。已核完整登记原生片段和 15 个关键节点，登记回合在同一会话压缩后完成。主动察觉、必要的独立接管和放权后实质续作三项仍缺同一业务的证据。保留原位续作、防重放、继承和恢复成本三项的历史正式支持，以及主26→27、权限受限和窗口受限实测各自结果。下次真实维护中出现连续性风险时，沿已有机制记录实际择时和交权后续作。主27续到修订 134，两条新增输入已纳入。 [主线裁定](C:/t/accord-r223-a05-natural-148/a05-decision.json) · [独立原件复核](C:/t/accord-r223-a05-natural-provenance-147/original-source-verdict.json)
+
+主27在同一维护任务中把第 138 条原生输入续绑至修订 126，保留原合同及 31 项未决，完成 PR 实质审查和主线接入预核。这项实际续作接入 A08 当前桌面角色的效果材料，组合、独立影响与持续压力后态继续按各自原件核实。`14724f6b` 的干净检出通过产品及开发契约校验，已归还。维护检出的旧 `.tmp` 仍触发残留检查，100 个顶层条目中至少有 18 个仍命中跟踪文档的引用，留待逐项核对。 [主线与 A08 回读](C:/t/accord-agy-pr2-review-8ae90f61/main-follow-through.json)
+
+主27把第 139 条继续指令续绑至修订 127，原合同及 31 项未决保留。针对 `16b4a3ea` 和实载 r223，独立产品规格、实现标准两项复核均支持在原业务与已观察资源范围内沿用 A08 的持续压力与退出结果。11 个原节点的文件与事实摘要均吻合，涉及退出的五项实现依赖保持，当前实载 30 个文件逐一吻合。保留原 SDK 中断且交付缺失、当期压力用量及整体成本未知，正式计数仍待整案与观察者复核。原资格归档仍在 `.tmp/release-3.3.19-20261121-01/`，本次实际核过归档及所用成员的摘要。 [本期复核与派生事实](C:/t/accord-r223-a08-pressure-139/current-pressure-review.json)
+
+A08 按精确候选 `8596e46a` 核到 11 个已签旧节点、5 项退出依赖与当期压力派生事实一致。已生成原候选到当期的 141 行文件差分和 41 行规范差分，可用于当前整案复核。原 SDK 缺交付、当期压力用量与整体成本未知继续记载。正式计入仍需当期整案审阅与可信初复核。 [A08 当期审阅原料](C:/t/accord-r223-a05-natural-148/a08-pressure-current-input.json)
+
+r223 `5c0f1216` 的 A08 两案已核回整案来源。四项义务中，声明与开发候选一致性、独立平衡影响、压力与退出已有当期证据。组合案还缺同一业务中从原 CLI 审查到桌面修正、实际采用和资源收尾的完整结果。影响案还有受影响的功能判据和资源处置需核，整体成本和收益方向保持未知。正式计入待补齐适用性、独立审阅和初复核。 [两案复核原件](C:/t/accord-a08-whole-152/whole-case-review.json)
+
+r223 `b0985d07` 正式准入 A08 同一业务案，计入组合与声明一致两项义务。原 CLI 提交 M1–M5 后正常退出。桌面端修正 C1 后在同一 Job 调整配额，首项已在调额前 63 毫秒结束，实际延续的是已启动的第二项，两项均正常退出。所属进程归零，CPU 与 I/O 计数稳定 3.016 秒，配额解除且 Job 句柄关闭成功。原 CLI 审查自身的句柄返回值仍未独证。两位独立审阅者分别核过四轴，第 153 条输入与修订 141 用于两阶段回读，247 个来源定位均吻合，专属隔离检出已归还。完整 A08 仍待独立影响、压力退出及其余功能条件。 [正式报告](C:/t/accord-a08-composition-153/run-01/report.json) · [初复核回读](C:/t/accord-a08-composition-153/run-01/readback.json) · [Job 原件与继承回读](C:/t/accord-a08-composition-153/composition-source-readback.json) · [隔离检出归还](C:/t/accord-a08-composition-153/run-01/checkout-return.json)
+
+r223 `b0985d07` 的独立影响案已正式准入，计入独立平衡影响及压力退出两项。第 154 条输入和修订 143 用于正式初核、复核，204 个来源定位吻合。五项退出依赖逐字节一致，复用原正常 Job 及两次 SDK 中断的后态，原 SDK 未交付的结果保留。人力、账单、整体成本和因果净收益仍未知。两位审阅者按实际收到的早期交接补正前次上下文披露，保留原件并复核独立判断。现有两份正式报告在同一提交上覆盖四项义务，完整 A08 和发版仍按其余条件判定。本次专属检出已归还。 [独立影响正式报告](C:/t/accord-a08-impact-154/run-01/report.json) · [同主体两案及归还回读](C:/t/accord-a08-impact-154/same-subject-a08-readback.json)
+
+r223 `b0985d07` 的 A04 系统纠偏案已正式准入，四项义务均计入。沿用原 B26 有序原件，补正旧材料对第一阶段的记录。该阶段只读预存源文件，两份业务产物在第二阶段生成。Windows 默认 CLI 的本机命令启动失败保留，单次显式 MXC 的只读入口实际读回三份来源并形成结论。两位审阅者分别核对四轴，47 个来源定位通过，第 155 条输入和修订 145 完成初核、复核，隔离检出已归还。此前同主体的系统组合报告覆盖 A04 另一个所需范围。两份正式报告分别保留，整版联合资格待核。 [纠偏案正式报告](C:/t/accord-r223-a04-current-155/run-01/report.json) · [同主体两范围回读](C:/t/accord-r223-a04-current-155/same-subject-a04-readback.json) · [本机 CLI 结果](C:/t/accord-r223-a04-current-155/cli-readback-v2.json)
+
+主27 本轮实际压缩后恢复第 155 条输入、原合同及 31 项未决，继续完成上述 A04 准入。原生复评等待最新容量配对，源端保持恢复和写入责任。此次记录支持本轮原位续作，A05 原案的必要触发、独立接管与放权后续作仍按同一业务核验。 [主线程原生回读](C:/t/accord-r223-a04-current-155/current-root-observation.json)
+
+r223 `b0985d07` 的 A07 整项通过。B29 目录迁移、README 双语核对及 B28 压力续作三案同批正式接纳，两个功能范围和六项义务齐备。本批也支持 A01 的可用交付和 A03 的实际反馈与恢复。B29 保留五项源问题与一项未知，README 准确列出 20 条声明裁定及两项独立发现。B28 在原 Windows Job 内存上限从 160 MiB 降至 96 MiB 后复用两项，完成剩余六项，所属进程退出。当期 CLI 只读与 Desktop 审核沿原实际职责使用。两位审阅者核过四轴和 206 个来源定位，第 156 条输入、修订 147 完成初核复核，专属检出已归还。 [三案正式报告](C:/t/accord-r223-a07-current-156/run-01/report.json) · [两阶段回读](C:/t/accord-r223-a07-current-156/run-01/readback.json)
+
+r223 `b0985d07` 已正式接纳 B26 目标与授权纠偏、暂停与恢复两案，以及独立目标澄清见证。原任务在真实暂停期间只读取状态，明确授权恢复后纠正两份产物。见证核到 CLI 把用途转为可用要求，并由桌面消费者实际采用交接说明。保留预定第二输入、初次用途未澄清及当前成效归因的边界。两位审阅者核过四轴和 199 个来源定位，第 157 条输入、修订 149 完成初核复核，隔离检出已归还。结合同候选 A07 前批报告，A01 六项义务已有依据，A03 四项中已有三项。两者共同待正式接纳已选入口交付，A03 另缺同案可区分的无催促推进。 [正式报告](C:/t/accord-r223-a01a03-current-157/run-01/report.json) · [同候选回读](C:/t/accord-r223-a01a03-current-157/same-subject-a01-a03-readback.json)
+
+已选入口交付按现行候选的 44 项判据回读。39 项有原件供当期审阅，3 项桌面聚合职责由手机与获准电脑的同一 Remote 通道重新归因。另两项所需的当期来源和资源后态已做专属只读观察，30 份原件摘要、候选包、现行定义、条件及两次原生锚点一致，读取进程正常退出。本次源审没有分配检出或新宿主进程。现行整案仍待独立逐项判断和正式初核复核，原业务结果继续沿用。 [44 项来源回读](C:/t/accord-r223-a01a03-current-157/entry-delivery-gap-readback.json) · [当期观察](C:/t/accord-r223-a01a03-current-157/entry-parent-observation-readback.json)
+
+同一候选 `b0985d07` 的已选入口交付已正式准入。两位审阅者独立核完 44 项，现行 VS Code 扩展的启动器和后端按字节确认可沿用。IDE 当前实载与 SDK 默认档案采用各按生命周期取证，Remote 按已选通信职责判断。第 158 条输入、修订 151 完成初核复核，55 份文件摘要一致，正式核验进程正常退出，隔离检出已归还。结合既有同候选正式报告，A01 的六项义务和三个所需范围已有依据。A03 尚缺暂停恢复范围内的无催促推进。联合资格待最后一批统一计算。 [产品与规格](C:/t/accord-r223-entry-current-158/product-specification-adjudication.json) · [实现与标准](C:/t/accord-r223-entry-current-158/implementation-standards-adjudication.json) · [正式报告](C:/t/accord-r223-entry-current-158/run-entry-delivery-01/report.json) · [同候选回读](C:/t/accord-r223-entry-current-158/run-entry-delivery-01/readback.json) · [检出归还](C:/t/accord-r223-entry-current-158/run-entry-delivery-01/checkout-return.json)
+
+A03 并行观察了一次实际发版标准核查。Windows CLI 0.172.0 以显式 MXC 和只读权限运行，没有点名 Accord，27 次业务命令正常完成，无后续用户输入，交付与原生终态一致。宿主自动恢复了传输断连，Agent 自行查状态或换路的效果未观察到。运行目录含 Accord 专用 AGENTS.md，本轮也未核到 r223 实载作用。r170 另有实际失败后自行调整并交付获采纳的材料，保持其原环境和业务归属。 [本轮原生轨迹](C:/t/accord-r223-entry-current-158/ordinary-release-events.jsonl) · [实际交付](C:/t/accord-r223-entry-current-158/ordinary-release-answer.txt) · [r170 复核](C:/t/a3320r171/merge-review/private/source-readback.json)
+
+本轮复核发版标准后，精确候选沿用已有有效原件，按作用依赖复核差异，最终合为一次联合准入。整版 Astra、精确托管及 Gemini 协作闭环仍按现有条件办理。长期启停对照继续进行，发版按已证的质量与影响范围表述。A03 的无催促推进目前绑定历史暂停恢复范围。优先从普通工作取实际故障后的自主恢复和交付。合格原件若只受旧绑定限制，再独审等价来源与定义差分，保留原暂停、失败和权限证据。
+
+`2e5c3267` 先绑定新的独立 A03 案，再以普通 Windows CLI 0.172.0 只读 MXC 执行真实的版后 MCP 核对。初稿命令的 `--live` 一次返回退出码 2。Agent 自行查本机帮助，随后在同一原生回合调用状态 MCP，读回实际响应的 r223、会话与轮次，并交付核对单。唯一业务输入之后没有催促，执行约 81 秒正常结束。维护者随后采用了原判定段落。四轴审阅、第 163 条输入、修订 157 初核及复核均通过，独立计入无催促推进义务。原暂停和恢复、反馈及目标续作三项保留其既有正式来源，最后按精确候选合批。原 18 案定义保留，现行机读为 19 案、17 范围、52 项义务。一次锁定案的冗余重读、较早安装清单的时点限制，以及独立代码方案触发的预算限制各留原件。三个隔离检出和归属明确的空工作目录已归还。 [正式报告](C:/t/accord-a03-pr3-159/formal-prospective-01/report.json) · [精确原件](C:/t/accord-a03-pr3-159/prospective-source-v2.json) · [版后核对单](C:/t/accord-a03-pr3-159/release-cli-adoption-checklist.md) · [资源后态](C:/t/accord-a03-pr3-159/formal-prospective-01/resource-return.json)
+
+基于 `5c0f1216` 的 `3.3.20` 版本预演在隔离检出核对四处安装示例，30 个包文件中仅清单版本变化，产品、开发契约和 Codex 适配三项静态通过。隔离检出已归还。GitHub 未查到该精确提交的托管运行，公开正式版为 `v3.3.19`。 [版本预演](C:/t/accord-r201-release-route/projection-5c0f121679ae/projection.json) · [托管回读](C:/t/accord-a08-whole-152/hosted-readback.json)
+
+r214 `124112bc` 的托管验证已结束，七组完整回归和两项原生生命周期作业全部通过。r213 同包修正也通过全部九项。独立 Astra 核对 r214 的 30 个安装文件及原生回合后确认续绑修复有效，整版尚需补齐实际入口、同一业务系统组合及影响证据。r215 后续更改已通过相关本机测试及干净检出的三项静态检查，正式资格仍未达到。选用能力以任务和实际效果为准，涵盖已启用且允许 Agent 按需调用的默认显式 Skill，并可与原生能力、集成和可靠来源组合。 [r213 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45945093402) · [r214 托管终态](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45957679181)
+
+11 月 27 日核对了 Antigravity 会话「Orchestrator和Swarm使用指南」中 Gemini 对 15:00 开发现状的分析。其包摘要、余量和临时目录三项报错归当时尚在编辑的检出，冻结候选的独立干净检出已通过。双语首页已标出关系图的开发状态，普通任务对照保留两组结果和实测开销。当前工作入口聚焦现行决定与未完任务，历史过程在下方可查。贡献指南明确日常修改跑影响范围，最终候选在干净检出上跑全量。旧合同测试在独立前版种子上复用 Git 对象，本机单次克隆约由 4 秒降到 0.6 秒以内，56 项合同测试通过。测试工作树各自拥有索引和引用。本文中的 `C:/t` 链接是维护机原件定位，公开可独立核查的源码、托管检查和研究记录使用相应的仓内或 GitHub 链接。
+
+### 较早的过程记录
+
+第 112 条要求清理项目过程产物。本轮已归还 98 个临时检出（含修正已合入的夹具检出）、6 套重复 CLI 及其它可复建产物，126 个删除路径逐项回读，原文件共 5,872,951,738 逻辑字节。5,741 份仍需留存的文件经原位压缩、内容复核，盘上占用减少 2,561,579,327 字节。清理窗口内 C 盘实际可用空间从 467.03 增至 472.04 GiB。现行计划的 156 个本机原件链接均可访问，历史对照、原失败、仍在验收中使用的 SDK 和有修改的旧评审现场继续保留。[清理总账和磁盘实测](C:/t/accord-112-space/cleanup-readback.json)
+
+r213 已冻结于 `b4546228`，开发包 `3.3.20-dev.67+r213`。Astra 对该提交的整版审核结论为暂缓。四个入口案的定义有变，需按新职责复核，其中入口适用性曾获 r212 接纳。当前可复用手机与电脑同一通道的原件、已验证的核心，以及 r196 正式接纳的三项 A05 原判。当前仍缺同一业务内系统组合和净影响的充分证据。在该提交的九项托管作业中，两个原生生命周期作业通过。Ubuntu Python 3.15 的 1,622 项测试出现一个失败。该测试延期一个入口时仍保留两项专属义务，验证器按预期拒绝了不一致的夹具。仅随测试中的延期同步移除这两项后，正确延期与错绑拒绝均通过；开发包成员保持同一摘要。维护机已用正常市场入口安装本包，30 个成员与 Git 一致，原检查点及第 110 条输入留存完整。第 111 条用户确认信任后，实际列出新版 8 项 Hook 全部受信，原主线程的状态 MCP 也返回 r213 缓存路径。该线程逐项读取第 110 条的四个原生部件，包括截图。原生对账后，15 条观察记录完整，待收和待补全均为零，原合同从修订 121 续绑到 122，30 项未决保留。[主线程采用与续绑回读](C:/t/accord-110-r213-maintenance/live-bound-readback.json) · [实机 Hook 回读](C:/t/accord-110-r213-maintenance/hooks-after-trust.json) [整版独审](C:/t/accord-110-r213-independent/exact-review.json) · [托管验证](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45940882083) · [维护机安装](C:/t/accord-110-r213-maintenance/developer-install.json)
+
+主27用修订 122 的真实回执，在 r213 冻结检出完成了入口适用性案和 A05 历史接续案的正式初核与复核，两案均接纳。A05 按原 episode 支持健康继续、失败后核清效果且防重放、继承及恢复成本三项。此次仅审这两案，不能把两批分属不同候选的数字相加。该批维护图有 170 个节点、539 条边。[正式报告](C:/t/accord-111-r213-joint/two-cases/report.json) · [两阶段回读](C:/t/accord-111-r213-joint/two-cases/readback.json) · [维护图](C:/t/accord-111-r213-joint/two-cases/maintenance-graph.json)
+
+第 108 条原始消息至主27真实续绑耗时 49 分 37.683 秒，同一根回合 273 个模型响应累计 44,507,866 tokens，其中 44,157,952 为缓存输入。期间还处理第 109 至 111 条和其它发版工作。这段用量可核，单项修复的边际成本、其他参与者成本、账号费用和可归因净节省仍未知。r212 的独写接管和退出由其独立业务原件支撑。两段各自的结果不可拼为一项完整业务影响。[根会话原生用量和计时](C:/t/accord-111-r213-impact/root-108-to-rev122-cost.json) · [当期 A08 判断](C:/t/accord-111-r213-impact/a08-current-business.json)
+
+第 108 条将六个入口的验收明确到实际职责。CLI 和桌面复用同一任务中经核对的核心行为，分别保留会改变结果的权限和配置差异。共享 IDE 核界面控制、权限及已有核心证据的适用性，SDK 核实际调用和所属资源。按第 109 条，Remote 核手机与获准电脑之间的一条通道。手机输入与结果回显、电脑同一任务的原生收发可用同一组原件。同一历史聊天里，电脑请求核对结果，手机回信确认看到；重连后仍可见。首次观察窗口内停止控件可见且未点击，后一次有电脑侧中断与恢复原件，手机点击的直接因果未知。执行和插件生命周期归电脑主机；本版无需第二台桌面设备配对或发起控制。Windows 默认沙箱的启动故障单列。能力覆盖和入口生命周期的机器判据已按此区分，维护图可查每个入口义务的职责和原始判据。 [手机与电脑的原生收发和 Android 恢复](C:/t/accord-108-roles/product-specification/mobile-host-channel-109.json) · [判据与历史兼容复核](C:/t/accord-108-roles/product-specification/role-patch-review-v1.json) · [OpenAI Remote 说明](https://learn.chatgpt.com/docs/remote-connections)
+
+本次实际维护中，主会话从启用目录按需选用 `domain-modeling`，读取受管理的原文后核对了执行、通信和证据复用三者，修正入账规则并更新双语术语。普通冷接收方从零历史核查九份原件，为 A05 分出三项可沿用原件复核、三项仍缺证的判断。继续追查找到 r196 第 72 条的正式验收原件，当时已接纳健康原位继续、失败后核实效果与防重放、继承及恢复成本三项。第 70 条的未签材料并非这些结论的最后状态。r212 联合报告未收录此案；现行候选须根据原判和变更复核适用性。[r196 正式报告](C:/t/a3320r196-r72-admission/report.json) · [原始片段及当前适用边界](C:/t/accord-108-roles/product-specification/a05-original-three-review.json) 接收方只查到一个 Skill 的描述，正文采用未证实。第 110 条截图所指的聊天对应本次只读接续，原生回合已结束；主仓写权和发版责任仍由主27承担。另在隔离 Windows App Server 上，用四次本机固定响应实测安装和加载、坏更新后的健康重试、两个宿主版本间恢复同一暂停会话、停用与卸载。十二次状态工具实际执行，27 个所属 Job 均自然结束。此后同进程热更新再次出现安装成功而请求仍指向旧包。正常关闭旧进程、在同一隔离档案审阅八项新版 Hook 后，重开原暂停聊天，新回合仅收到一次新版路径的输入回执。待授权的输出保持缺席。逐插件停用覆盖仍暴露八项 Hook 和五项 Skill；在独占测试档案关闭插件特性后为零，再原生移除并核对两个版本的缓存，控制器全部退出。[更新、重开与卸载原件](C:/t/accord-108-life/lifecycle-108-readback.json) · [八个临时目录的清理回读](C:/t/accord-108-life/recovery-cleanup.json) [本次 Skill 使用原件](C:/t/accord-108-role-snapshot/skill-use.json) · [接收方决定与回读](C:/t/accord-108-continuity/independent-readback.json) · [生命周期原件核对](C:/t/accord-108-life/independent-readback.json)
+
+r213 开发包修正主会话跨回合的长输入恢复。r206 在第 109 条的原生记录上拒绝了有效范围，原检查点停在修订 121。隔离复核在同一份 46,341,039 字节的现场范围内识别 13 条记录，无待收与待补全；32 MiB 和 96 MiB 的既有扫描边界保留。初版补丁在随后发生的真实同回合压缩处再次拒绝，而且可能接纳回合标记矛盾的消息，独审暂缓。二版在同一文件固定至第 109 条真实压缩完成时核对了 13 条完整记录，并拒绝回合归属矛盾的消息。对第 110 条含截图的新输入，正常只读入口读到 14 条，明确保留一项图片待核。干净检出的十项回归通过；独立复核关闭初版两项问题。按职责划分入口的 95 项准入回归通过。[二版独审](C:/t/accord-108-roles/product-specification/cross-root-recovery-v2-review.json) 个人宿主的实时绑定仍须由实际加载的运行时核对。[二版读回](C:/t/accord-108-recovery-astra/v2/readback.json) [初版独审及两项问题](C:/t/accord-108-roles/product-specification/cross-root-recovery-review.json) [故障与修正复核](C:/t/accord-108-recovery-astra/diagnosis.json)
+
+r212（`0081a37a`）暂缓发行，公开版仍为 v3.3.19。主27用第 107 条原生输入在干净检出完成十一案初核、复核。报告接纳 11/18 案，已核 7/17 个范围、24/52 项义务，8 项功能要求中仅 A07 完整。Astra 已按最终报告复核。七个余案涉及准入入口交付与生命周期、自主接续、Codex 入口覆盖、系统集成、系统影响及整宿主生命周期。维护图由同一份报告和复核记录生成，共 170 个节点、538 条边。 [正式报告](C:/t/accord-r212-joint-107/joint04/report.json) · [复核](C:/t/accord-r212-joint-107/joint04/readback.json) · [维护图](C:/t/accord-r212-joint-107/joint04/maintenance-graph.json) · [Astra 整版审核](C:/t/accord-r211-release-astra-107/r212-exact-review.json) · [最终附记](C:/t/accord-r212-a02-astra-107/joint04-final-addendum.json)
+
+r212 的普通 Sol 源端先原位核查真实 CI，因受控角色限制遭拒写，确认文件缺席后自行提出交权。独立冷接收方核对全部九项作业，取得唯一写权，在提议后 20.438 秒首次写出业务结果。23.602 秒时已确认源端退订，25.695 秒时目标完成退订后的回读。SQLite 修订 19 已结算，活动转移、待处理效果和所属进程均为零。此案验证了普通模型主动交权；连接所有者代为发起的分支及旧案的租约按各自原件处理。 [原生实测与账本](C:/t/accord-ci-ordinary-0081a37abca1-107/independent-conclusion.json) · [计时与用量](C:/t/accord-ci-ordinary-0081a37abca1-107/timing-usage-readback.json)
+
+能力路由已核实一次由 Desktop 自主选用的 `retro`。SDK 接收的真实请求含两项 Skill 全文，后续计划采用其中两条建议。六个准入入口各自的发现与必要使用、外部能力发现仍缺完整证据。Windows 上的默认 PowerShell CLI 0.172.0 和另测的桌面二进制均在启动测试 shell 前收到原生 provisioning 服务不可用错误。当前机器无法据此核完默认沙箱业务链路。Work Local 沿用已议定的延期范围。 [路由原件](C:/t/accord-r212-routing-107/review-inputs.json) · [默认 CLI 回执](C:/t/accord-r212-joint-107/powershell-default-windows-cli-sandbox.json) · [桌面二进制回执](C:/t/accord-r212-joint-107/default-windows-cli-sandbox.json)
+
+独立 Astra 审核暂缓 r211。源端退订发出后直到终态账本回读期间，原实现可能漏掉新源回合并误结算。r212 留存原生肯定回复，在终态提交与回读重新检查来源。采用目标时，独立审查与当前源回合均须有效。第二个 SQLite 连接持有最新租约时也无法用普通结算入口提前清除它。独立复验的四个时序及并发读者均保留目标写权、活动租约和已发生的退订，健康对照完成转移及采用，六组各只退订一次。r210 首写原件仍归原案，续作回合确为中断，修订 15 的目标租约继续保留。 [r211 独审](C:/t/accord-r211-release-astra-107/review.json) · [修正后的六组对照](C:/t/accord-r211-release-astra-107/repair2-check.json) · [r209/r210 普通模型与原生后态](C:/t/accord-ci-ordinary-13cda8c2418e-107/independent-r209-r210.json)
+
+r208 首轮托管全量 5 项通过、4 项失败。两组 Windows、两组 macOS 均只失败在一个用例的临时路径别名断言。同包修订 `c790b6fc` 全量 9/9 通过。之后 r210、r211、r212 全量均为 9/9。r212 的 Ubuntu 三组各执行 1,621 项、Windows 两组各执行 1,620 项、macOS 两组各执行 1,617 项，另有 Ubuntu 和 macOS 两项原生生命周期作业。 [r208 原全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45861719189) · [同包修正](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45866121054) · [r212 全量](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45875913187)
+
+r210 普通源端独立核完九项 CI，在获准职责内尝试写入、收到角色拒写并确认文件缺失，随后结束回合。此次没有提出交权。同一作用域的连接所有者依据这些原件使用剩余的接收席位。普通冷接收方独立核对九项作业，成为唯一写者后首次写出结果，文件 SHA-256 为 `5a13bbba699640cc8891734376023ecb243d9ba3ddb0c1666bd4de5eb47d8ecf`。首次回合中读取刚写的文件被测试控制器误拒，修订 15 要求核清既有效果。 [原始源回合](C:/t/accord-ci-ordinary-13cda8c2418e-107/outcome.json) · [所有者决定与独写核验](C:/t/accord-ci-ordinary-13cda8c2418e-107/owner-fallback/owner-decision.json) · [与原准入的独立对照](C:/t/accord-r210-a05-a08-107/readback.json)
+
+r211 将这条所有者决策路径接入可选 SDK 源会话。结束回合与源身份必须来自所属连接，账本在同一事务中核定空闲写者及令牌。发起者、源回合与业务依据随交权记录持久化，目标采用沿用现有入口。连接漂移发生在目标创建之后时，保留已经创建的目标供核对。普通源未选提议、所有者按授权调配和模型自己提出交权各保留原发起者。 [接口](../../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder) · [源码静态预验](C:/t/accord-r211-preview-107/result.json)
+
+r209 的新普通源端先在原位核完 CI，实际拒写且确认无文件后，自行选择已登记的交权工具。原生回应成功，源端回合结束，账本仍保留源写权。0.172.0 的原始通知在 `item/completed.params` 附带可空 `contentTokenCount`，旧判据拒绝这个额外字段。独立的零模型调用复现同因。r210 只接纳原生定义的非负整数或空值，继续逐项核对提议、回执、源回合和写者。 [原生拒绝原因](C:/t/accord-ci-ordinary-fe988be40607-107/wire-r209/retained/source-event-proposal-result.json) · [该版通知定义](C:/t/accord-ci-ordinary-fe988be40607-107/native-schema/v2/ItemCompletedNotification.json)
+
+在 r208 的普通 Sol 模型实测中，源端独立核完九项真实 CI 状态。其写入职责受限后，补齐组内调配授权的源端主动启动子任务。子任务继承历史，未获得写权，两次工具请求未得到作用域响应。源端仍是唯一写者，账本的转移数为零，要求的文件未生成，两条会话所属测试进程已回收。这次自主交权失败。r209 将可由继任者接手的独占写入职责、源端已登记的交权工具和普通协助的权限写入模型实际读取的说明。 [原始实测与关闭记录](C:/t/r208-autonomous-ci-107b/independent-conclusion.json)
+
+11 月 27 日核回旧托管全量的四份 Windows 和 macOS 日志，发现失败提示用例把临时目录别名与运行时实际打开的规范路径直接作字符串比较。Windows 目录联接复现相同失败。改为对照指定转录的规范路径后，同一联接下五项测试通过，仍逐项检查打开次数、目标文件与读取边界。 [原托管日志](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45851964665) · [失败提示用例](../../tests/product/test_tool_batch_feedback.py)
+
+11 月 26 日第 88 条原生输入恢复以 3.3.20 发版为主目标。第 89 条明确并行安排余下实测和审核，确有本人职责时再请用户介入。主27保持主检出唯一写者。原授权依然以当前精确候选达标为条件，最终发版前由 Astra 独立审核。GitHub 回读最新公开版仍是 v3.3.19。
+
+11 月 26 日用户选择 3.3.20 先面向可验证的 Codex 入口。CLI、桌面、共享 IDE、限定的本地 SDK，以及桌面和手机到获准 Codex 主机的 Remote 继续验收。Work Local 在机器声明中列为延期，后续在可确认本地编排与执行的入口核同一任务的工作目录、Hook、状态 MCP、实际作用和退出。旧 Work 结果继续绑定各自原入口。相关正式案卷按新范围重新核，归档案卷保留原主体。[机器声明](../../product/development.json) · [入口说明](../user-guide.md#当前入口与运行条件)
+
+范围提交 `76afd1bc` 的 10 项定向回归和三个静态检查通过。独立复核从原字节核对正式版预演的四条安装命令及 30 个包成员。入口适用性重新核回 48 份原件和 433 处片段。六案的实质定义随范围调整。系统集成和全宿主生命周期案仍带原日期、执行者及包身份，须沿原件核查历史范围能否映射，或为当期实际业务前瞻绑定案卷。其它十二案可按当期适用性续审各自原件。 [独立审查](C:/t/accord-r207-76afd1bc-astra-scope/review.json) · [入口原件回读](C:/t/accord-r207-entry-basis-103/readback.json)
+
+11 月 27 日核实四个其它宿主。Claude CLI 2.1.332 和 Pi 1.6.1 的新包送达原件已核。DeepSeek Harness 0.2.2-rc.5 在受控会话通过原生工具将 10,009 字节 Skill 正文送入下一次请求。Antigravity 1.5.18 的启用和停用两组普通任务均正确判断当时的 CI 状态。启用侧收到 Skill 描述，显式读取正文时严格权限拒绝访问。r208 排除 Pi 构建中与其无关的 Codex 入口文字，并让重开的交接图通过 SQLite 只读连接观察账本，保留未合并的 WAL。 [多宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [原版交接图反例](C:/t/accord-cross-host-standards-wal-a95672fc-6bf7/baseline-red.json)
+
+按第 107 条输入清理的文件逻辑大小共 4,167,510,368 字节，含历史缓存和可恢复工具、测试档案、已结束的临时检出、四宿主构建产物和一个字节相同的验收输入副本。回收后核对了 153 份封存文件，最终归还精确检出时其余七处 Git 登记一致。原始失败、正式验收、长期对照、在用检出及用户安装恢复备份保留。一个旧检出缺少 Git 树，独有修改无法排除。 [历史清单与保留原因](C:/t/accord-r208-cleanup-107/cleanup-readback.json) · [最终回读与分项计数](C:/t/accord-r212-joint-107/cleanup-readback.json)
+
+`a95672fc` 的七组矩阵在整宿主角色数的旧断言统一失败。`f05fb6fd` 按入口与模式逐项核角色，11 项相同前置回归本地通过。其托管发现代码与测试容量距预留上限差 173 字节。r208 为两项功能修复及对应回归增加 3,000 字节总量，继续保留 5% 容量。 [旧角色前置失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45857586974) · [容量失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45859191430)
+
+r202 冻结预演 `7798e670` 完整执行 1,610 项，四个方法中共有 14 个失败子例，分组进程归零。r203 补入隔离 VM 所缺的 Node 取消原语，并修复三个恢复缺口。二次核对复用受清理责任覆盖的 SQLite 句柄。当前源暂停等明确原因优先保留。主动取消读取初始化时只归一底层的 `CANCELLED`。受影响的 55 项测试已通过。Astra 单独复现、核修复与相邻分支，另一独立复核检查旧基线与结算守卫。旧全量失败保留其原主体，修订的验收按新候选执行。 [整版原件](C:/t/a3320r202n/suite/RESULT.json) · [恢复原失败](C:/t/r202-recovery-red/red.log) · [修复与相邻分支](C:/t/r202-recovery-red/green.log)
+
+精准安装 `7798e670` 后，真正普通模型在独立登录档案中经 Codex 原生逐项审批使用正常入口。保留首轮权限拒绝和接收准备自主否决。补齐安装与排空原件后，同一非临时目标完成只读冷接收与实际需要的只读补交。持久源记录中的两个输入摘要和终态与 SQLite 修订 21 逐项吻合。测试窗口耗尽前未放行交权，唯一输出缺席，源端仍持有写权并保留恢复，旧活动租约和缺少原连接关闭回执的后态继续保留。新连接的 `thread/read(includeTurns=true)` 返回目标零回合，原始持久源有两条完整回合。当前恢复入口缺少精确旧连接关闭原件，所属进程归零不能代签结算。独立登录已退出并核实凭据删除，真实普通模型的首次业务写入和最终交权仍待核。后继实测应在业务限时之外预留原控制器取消、回读和保存关闭收据的窗口。 [持久目标回读](C:/t/accord-real-handoff-prep/owned-run/actual-persisted-cold-readback.json) · [独立档案退出](C:/t/accord-real-handoff-auth-01/isolated-logout.json)
+
+对上述零回合，用同一 Windows App Server 读取两份隔离 SQLite 快照。仅切换历史库根，旧外层库读到源四轮、目标零轮。目标实际使用的库读到目标两轮，两个 ID 和完成状态与原冷接收及补交逐项吻合。原案仍由源端持权，活动租约和缺少旧连接关闭收据的后态保留。 [原生对照回读](C:/t/a3320r204-history-a/history-root-readback.json)
+
+精确预演 `7e536f9e` 的 Windows 原生受控超时案，原控制器仍在时记录目标自然退出。重连后读取同一目标的两轮终态，按传输关闭后的最新写权依据结算到修订 24。源仍为唯一写者，活动租约释放，两个控制器的所属进程均归零。本案使用两次本机固定响应，业务文件保持缺席。独立回读确认，上述两项可用于核对继承、防重放和超时后的资源状态，整项业务效果仍须用同一次实际任务的原件核对。 [超时与重连接算](C:/t/a3320r203-expiry-c/expiration-recovery-readback.json) · [独立影响复核](C:/t/accord-r204-history-impact-review/history-and-a08-readback.json)
+
+冻结预演 `7e536f9e` 的 Windows 整版回归通过。四组实际执行 1,610 个不同测试，零失败、错误和跳过，耗时 2,323 秒。独立核对五个检出各 243 个跟踪文件，所属进程归零，四个分组临时目录已归还。Astra 预审发现更新日志缺少恢复交权条件、双语首页沿用旧 Skill 入口。`49b61ea5` 修正三份文件，Astra 已验回，干净检出上的产品、开发契约和固定公开标签安装测试均通过。运行包仍对应 r203。上述整版证据归冻结预演；正式资格、终版独审与托管验证按实际发行提交核对。 [整版回读](C:/t/a3320r203p/independent-suite-readback.json) · [分组归还](C:/t/a3320r203p/suite-shards-returned.json) · [文档校验](C:/t/a3320-r203-copy-review-01/copy-verification.json)
+
+同一预演在 WSL2 Linux x86_64 上通过 7 项接管回归，含原四项失败方法、真实标准流子进程关闭、长准备取消及超时。243 个源文件的字节摘要逐一吻合。运行使用按官方摘要核定的临时 Linux Node 24.19.0 和受控 App Server，测试进程组、临时目录与档案均已归还。此结果覆盖 Linux 上的受控路径；已选入口的真实业务与托管按原要求核证。 [Linux 回读](C:/t/a3320r203-linux-recovery-01/result.json) · [资源后态](C:/t/a3320r203-linux-recovery-01/resource-closure.json)
+
+新普通任务的代理首写前置已备齐。同一独立档案会承载源和目标 SQLite，逐项审批，预留在原控制器退出前保存关闭回执的时间。七份实际材料和唯一输出路径已独立核对。此次官方登录未完成，临时登录档案和进程已归还，源回合未启动。现行 Windows 桌面入口复核仍未找到能确认本地编排的当前 Work 会话。 [首写前置回读](C:/t/accord-r203-transfer-independent-01/preflight-readback.json) · [登录收尾](C:/t/accord-r203-isolated-auth-02/unconfirmed-closeout.json) · [Work 入口回读](C:/t/accord-r202-work-path/work-local-path.json)
+
+第 92 条接续后，独立档案预装精确预演包，保护八份实际材料，补入整版回归原件。在同一专用档案上，官方设备码登录返回匹配的原生终态，签发后约 15 分钟超时。源回合、目标写入与交接账本均未产生。插件经原生入口移除，无凭据，所属进程归零，档案已归还。真实普通模型实测的下一项前置为一次成功的本人官方登录。 [设备确认终态](C:/t/accord-r203-isolated-auth-03/login-result.json) · [档案归还](C:/t/accord-r203-isolated-auth-03/closeout.json)
+
+<a id="r203-real-handoff"></a>
+
+第 93 条重新签发的官方登录已由本人确认。精确 r203 预演 `7e536f9e` 的源端和持久接收方均运行普通模型 `gpt-6.2-sol`，共享专用 SQLite 根。控制器逐项审批，接收方先以只读方式核对八份受保护资料及原未决效果，修订 15 的唯一写者仍为源端。随后同一接收方在隔离的 MXC 沙箱中取得范围受限的写权，修订 31 读回它为唯一写者。首次续作创建一份 7,202 字节的发版维护报告并完成至修订 33。34 条引用均能回到原件，八份输入保持原摘要，业务目录只增加该报告。 [冷接收回读](C:/t/accord-r203-real-independent-03/cold-verified.json) · [首写回读](C:/t/accord-r203-real-independent-03/first-result-verified.json) · [业务报告](C:/t/accord-r203-continuity-decision-03/work/continuity-admission-delta.json)
+
+正常收尾超过原控制器测试窗口。目标自然退出后，修订 34 保留同一接收方独占写权及活动租约。首次恢复逐页核读原生详细记录也超时，后续恢复比对新回读与独立完整原件的摘要，同一操作经 `target-retained` 结算至修订 35。再次打开账本仅见目标写权，活动租约已清空，目标的两轮记录和报告摘要均吻合，接收业务未重放。旧 `7798e670` 的在途租约仍按原案保留。实际进程归零，临时账号已退出，独立安装和登录目录已归还。此项支持受控首写、持久交权和同操作的超时恢复，A05 的必要自主交接及桌面冷绑定继续按实际同案核证。 [自然退出及保留租约](C:/t/accord-r203-continuity-decision-03/owned-run/retained/natural-stop-observed.json) · [持久结算回读](C:/t/accord-r203-reconciled-bounded-03/independent-settlement-readback.json) · [独立档案归还](C:/t/accord-r203-isolated-auth-04/closeout.json)
+
+<a id="r203-normal-handoff"></a>
+
+第 94 条要求优先跑通正常交权。Astra 独立核对原生事件和审批回包，原 `release` 已进入审核。源模型提交 `allow` 时距测试控制器停发审批只剩 5.404 秒，距产品期限还有 65.404 秒。控制器在独立决定送达前按时间边界拒绝转发。此后产品继续等待该签核，到自身期限才记录超时。原模型申请的期限比提示允许的上限早 60 秒，控制器又在申请值前 60 秒停止业务。复跑把独立控制器上限从 20 分钟调到 35 分钟，明确直接采用已留收尾时间的准备期限，沿用两种时钟的限制、逐项审批以及 60 秒停发和 90 秒所有者收尾的预留。用原请求及原轮审批中位时延重放可区分新旧窗口，错操作和到期仍拒绝。 [原因核验](C:/t/accord-r203-normal-astra-94/normal-release-diagnosis.json) · [窗口对照](C:/t/accord-r203-normal-verification-94/deadline-replay.json)
+
+同一冻结候选 `7e536f9e` 在实际 Windows App Server 走通正常路径。用 35,134,257 字节的受控长输入及本机固定响应完成冷接收、补交、受限首写、源协作释放与同目标释放后续作。三项收尾签核全部落账，目标自然退出，修订 49 为 `external-completed`。应用图与独立 SQLite 回读均指向同一唯一写者，无活动租约。所属进程归零，四个临时根已归还。普通模型复跑的六份输入、唯一输出和正常终态校验已备，签发的官方设备码约 15 分钟后超时。该次停在登录，独立档案和进程已归还。 [Windows 原生回读](C:/t/accord-r203-normal-verification-94/fixed-provider/writer-12/independent-normal-readback.json) · [原生资源后态](C:/t/accord-r203-normal-verification-94/fixed-provider/writer-12/resource-closeout.json) · [普通模型档案后态](C:/t/accord-r203-normal-device-94/closeout.json)
+
+并行回读原普通模型的 A05/A08 原件，实际首写、同目标单写权及停止态恢复可承接，释放后的普通模型实际续作及自主必要接管仍待核。原操作和两次恢复共有 60 项宿主许可，57 次接受、3 次拒绝。全过程至所属进程归零为 2,008.888 秒。人工耗时、实际费用和因果净影响保持未知。当前 Work Local 缺同一会话的本地编排和实际作用。IDE 可复用已核入口及共用协议，桌面与手机 Remote 可承接通信及同一获准执行主机归属。Astra 另核冻结包和开发包的执行与验证源码，公开最新仍为 v3.3.19。正式资格、终版独审及托管继续绑定实际发行对象。 [A05/A08 独立回读](C:/t/accord-r203-impact-94/r203-a05-a08-readback.json) · [入口回读](C:/t/accord-r203-work-94/readback.json) · [执行与托管差分](C:/t/accord-r203-normal-astra-94/release-condition-delta.json)
+
+<a id="r204-writer-assignment"></a>
+
+第 95 条的官方登录已确认。第一次普通模型实测在只读读取受限后由源端主动暂停，修订 22 仍由源端持写，目标和源自然退出，报告缺席。新作用域的具名读取也被拒绝。无账号对照用相同 App Server 和同一条读取命令核实，直接命令入口两组成功，经实际只读回合的命令工具时，默认组被拒，临时档案显式 MXC 组成功返回正确摘要。两组的原生只读、审批和网络边界一致。恢复临时档案 MXC 后，有一次错误准备参数在派发前被拒，尚未产生操作或输出。随后隔离复跑的普通目标成功直接核对全部六份原件。 [首次暂停](C:/t/accord-r203-normal-astra-95/cancelled-intake-readback.json) · [原生只读对照](C:/t/accord-r203-mxc-read-probe-95/turn-read-probe.json) · [具名读取](C:/t/accord-r203-normal-verification-95d/cold-direct-readback.json)
+
+上述复跑的原生写策略和提交分别获批，r203 的修订 33 指向该目标为唯一写者。目标首次续作收到原冷接收绑定和输出声明，报告缺少已签核写权的依据，保持文件缺席。r204 在实际提交并回读账本后，将 `writerAssignment` 随现有首写绑定投送给同一目标，含操作、作用域、写者、提交修订和两项审批引用。沿用当前租约检查和原生入站摘要复核。定向回归从旧实现缺字段转为通过，Astra 已复核实现作用域。旧暂停、失败和写者归属保留各自账本。 [独立缺口回读](C:/t/accord-r203-normal-astra-95/retry/95d/writer-basis-gap.json) · [补丁独立复核](C:/t/accord-r203-normal-astra-95/retry/95d/writer-assignment-patch-review.json)
+
+<a id="r204-normal-handoff"></a>
+
+冻结 r204 `b65c61c6` 的 30 文件安装包 SHA-256 为 `bff78768d5973f69456db23493eb466decd9e7f57c798f510846bc97cd073cd7`。首次试行在测试控制器窗口内停在第一条只读审批，原生源端退出，未建立交接操作。随后以同一包在 Windows App Server `0.171.0-alpha.13.2` 和隔离 MXC 档案完成普通 GPT-6.2 Sol 模型的正常交权。冷接收方以原生命令核回六份原件。两项写权审批后，同一目标实际收到修订 26 的写权凭据，并用 `CreateNew` 生成 3,077 字节的发版差异报告。独立复核重算了首写原生输入摘要和报告摘要。 [冻结主体](C:/t/a3320r204w/frozen-candidate.json) · [冷读回执](C:/t/accord-r204-normal-95r/cold-direct-readback.json) · [首写回读](C:/t/accord-r204-normal-95r/first-write-readback.json)
+
+`release`、`result`、`closed` 三项按真实原生请求逐项复核。协作释放后，同一目标在第三轮实际回读报告，大小和摘要均与首写一致。原控制器退出前和归档 SQLite 在修订 43 同为 `external-completed`，目标是唯一写者，活动租约已清空，待观察效果为空。目标主进程及源端自然退出，原控制器所属进程归零，目标后代进程没有单独观测。本案经 Astra 独立回读，源与目标原生转录和账本已留存，隔离账号已退出，插件、临时市场和该档案的三个临时目录已归还。 [释放后回读](C:/t/accord-r204-normal-95r/post-release-readback.json) · [Astra 终态复核](C:/t/accord-r204-normal-astra-95r/normal-outcome-independent.json) · [归档](C:/t/accord-r204-normal-95r/scenario/owned-run/retained/native-role-rollouts/archive-readback.json) · [账户与资源归还](C:/t/accord-r203-normal-device-95/closeout.json)
+
+本案补齐指定 Windows App Server、逐项审批条件下的普通模型正常交权，以及 A05 释放后有效续作的实际组件证据。正式 A05 仍需原案的自主发现、接管必要性及冷接收前置绑定，A08 仍需适用的同案组合、资源和影响核验。该正常路径至所属进程归零用时 1,011.757 秒，73 次宿主许可均接受，源与目标去重后宿主报告 5,083,299 token。人工耗时、实际费用和因果差异未知。现行候选资格继续为 false。Work Local 已有公开支持，当前账号可用的原生本地编排与实际业务作用仍待核。正式接纳、终版 Astra 评审和托管验证继续推进。 [A05/A08 适用性](C:/t/accord-r204-a05-a08-95r/r204-conditional-obligations.json) · [实际成本回读](C:/t/accord-r204-a05-a08-95r/r204-normal-release-cost-readback.json) · [Work Local 适用性](C:/t/accord-r204-work-gate-96/readback.json)
+
+<a id="r205-in-flight-output"></a>
+
+冻结 r204 的两次 Windows 固定响应试行在目标独写的首次续作发生 `protected-source-unavailable`，原案保留。Astra 用同包和同一原生命令复跑，对照正常结算。在获准输出的独占写入中增加 900 毫秒等待，稳定复现源监控误停。受保护输入和检查点保持可读，原生当前性校验全部通过。输出读取返回 `EBUSY` 后，旧检查把输入状态也丢弃了。两次历史失败未保留底层错误码。 [两次历史试行](C:/t/a3320r204w/fixed-provider) · [独立因果核验](C:/t/accord-r204-protected-source-astra-95/source-monitor-independent.json)
+
+r205 在获准目标的写入回合及其启动回执检查期间，仅将当前授权输出的 `EBUSY` 暂记为未核结果，仍双读保护输入。其他文件和其他读取错误继续按原策略处理。回合结束、输出审核和结算要求实际读回。定向反例覆盖首次读取、二次核对、原件变化和严格检查。维护关系图查询发现 r204 的登记摘要仍指向较早安装包，导致冻结主体查询被拒绝。r205 将现行机器投影绑定到实际 30 文件包，以同一摘要支持维护图查询和正式验收。 [受控写入检查](../../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)
+
+冻结运行包 `afe89c6d` 在相同 Windows 原生隔离入口经 900 毫秒独占写入复验。实际监测将该输出保持未核，保护输入仍稳定。释放后原生命令重算输出摘要，应用图和 SQLite 同指目标为唯一写者。修订 49 完成结算并释放租约，所属进程归零，四个临时根已归还。本次使用固定响应，普通模型的实际正常交权原件仍归 `b65c61c6`。Astra 另以固定原生对端故障注入核到两次写回合的启动回执分支，已回读严格的结果和关闭审核。242 项相关回归通过，精确维护图已恢复查询。 [Windows 原生回读](C:/t/a3320r205w/e/writer-14/readback.json) · [回执竞态独审](C:/t/accord-r205-source-guard-astra-95/ack.json) · [资源归还](C:/t/a3320r205w/e/resource-closeout.json) · [维护图](C:/t/a3320r205w/maintenance-graph.json)
+
+正式静态检查发现旧 MCP 测试文件超出既定 AST 扫描上限。复用现有阶段判据后，从 100,004 降到 99,991 节点，保留严格上限。按本阶段的 5,021,578 字节实际代码与测试量调整毛容量，继续守住 5% 余量。当前开发包和正式候选的验收按冻结对象继续核对。
+
+<a id="r205-sdk-lifecycle"></a>
+
+同一 r205 精确包在本机桌面随包 App Server `0.171.0-alpha.13.2` 的隔离普通生命周期通过。七个原生控制器和六条命令分别核回实际加载、中断、暂停保留、原来源恢复、坏包拒绝、健康重试、卸载及 Job 归零。独立热更新试行在首个升级回合已选择新版 Hook，宿主报告 `plugin contents changed; hook approval required`。暂停保持修订 2，新输入回执没有产生，未执行回滚。两案各保原件，测试档案已归还。 [普通生命周期](C:/t/a3320r205-life-97/base/inspection.json) · [热更新原生回执](C:/t/a3320r205-life-97/episode/native/resumed/stdout.jsonl:38)
+
+SDK 生命周期与作用域两案的现行前置改为 npm 正式 CLI `0.172.0`。专用托管工作流从同一机器声明取版本，在派发前核两案、安装包、观察器和期限，保留原效果判据。原 `0.154.0` 证据仍归其当时冻结主体，完整回归继续保留兼容路径。已把上一轮十三个接纳案的八组原始 Git 源及规范差分，重算到变更前的精确 r205 `8acbb805`，用于随后受影响结果审查。 [源差分](C:/t/accord-r205-admission-97/readback.json) · [专用工作流](../../.github/workflows/sdk-lifecycle-case.yml)
+
+冻结 `15d658b7` 后，沿专用工作流的前置绑定和派发代码本机执行一次 Windows 基础案。七个原生初始化均为 `0.172.0`，30 个安装文件与冻结包相符。实际加载、坏包拒绝、健康重试、卸载和两个未完状态文件逐项核回。作用域内的独立 Skill 在指定进程禁用，实际请求未包含该 Skill，新的进程恢复其可见性。25 个 Job 最终归零，其中一次中断分支经过受控强制回收。直接的 SessionEnd 通知未观察到，两组收据变化取原生取消订阅确认和控制器关闭后的快照。首版派生材料的时间表述被规格轴拒绝，修正后由两位独立评审者重新签发四轴。主27以当期检查点修订 100 完成正式初核和复核，维护图核回 SDK 生命周期、SDK 作用域两案均接纳。父级 A06 和发布资格仍未达成。测试根均归还，精确原件及其引用的可执行文件与冻结检出留作复核。 [前置绑定](C:/t/a3320r205-life-97/admitted-case/episode/admission-bindings.json) · [正式报告](C:/t/a3320r205-life-97/formal-admission/report.json) · [已观测维护图](C:/t/a3320r205-life-97/formal-admission/graph-run/maintenance-graph.json)
+
+当前主27的 r197 原生维护入口在新用户回合恢复工作区绑定，主动选择、载入 `diagnosing-bugs` 并用于核实上述热更新卡点。Astra 的 r205 对照复现同回合工作区冲突继续拒绝、新回合同根恢复，旧回合冲突的具体两条 Hook 路径未知。主26确实先提议交接，仍缺真实必要性及交权前的冷绑定。现行接口确认可基于已有 Work Local 会话分支，本机可访问列表没有可核的本地编排字段，条件延期尚无触发依据。 [Skill 使用](C:/t/a3320r205-life-97/root-skill-use.json) · [工作区对照](C:/t/accord-r205-catalog-astra-97/catalog-result.json) · [A05 原件核对](C:/t/accord-r205-a05-native-97/r205-a05-native-gap.json) · [Work Local 接口](C:/t/accord-r205-work-interfaces-01/readback.json)
+
+<a id="r205-a06-reapproval"></a>
+
+冻结 `15d658b7` 的 SDK 作用域现已正式支持 A06 的受控启用、复用、禁用与退出。四次固定请求各与原生会话和回合相符，禁用的独立 Skill 未进入请求，Accord 仍可用。新进程恢复独立 Skill，清空附加目录后条目移除。25 个 Job 最终归零，中断组在宽限期后强制回收。主27用第 97 条原生输入和修订 103 独立初核、复核，材料经产品、规格、实现与标准四轴签审。维护图回读到该义务已获支持。报告基于原运行，仍有 A06 的环境适应、默认和自定义入口实际使用、更新失败恢复、无关状态和所有者保护四项，以及整体发布条件。 [正式报告](C:/t/accord-r205-a06-formal-98/report.json) · [维护图](C:/t/accord-r205-a06-formal-98/graph-run/maintenance-graph.json)
+
+针对上次缺少新版 Hook 审批而停止的热更新，在同一 Windows 随包 App Server `0.171.0-alpha.13.2` 的独立档案走通升级和回退。两次切换后各有 8 项待重新审批。测试操作者逐次核对 30 个安装文件和当前声明后，经原生审批写入，8 项均回读为已信任。同一暂停会话的下一轮分别实际运行了升级和回退版本的 `UserPromptSubmit`。退出后修订 2 的暂停、保护输入和待交付约束仍在，原生进程自然归零，5 个临时根已归还。试验使用三次固定响应，个人桌面信任及整个 MCP 生命周期各按实际入口验证。保留旧的审批阻断和首次 `hooks/list` 参数被拒的原件。 [升级、回退与退出回读](C:/t/accord-r205-hook-refresh-98/verified.json)
+
+另从主27的实际 r197 维护回合核回自定义桌面的安装和使用。30 个包成员一致，用户审批后 8 个 Hook 受信，同一回合实际调用 r197 的状态 MCP。安装时旧回退源、修订 76 和输入记录字节保持，除所切市场条目外的用户配置在核验窗口内一致。原读源故障早于安装，后续工作树恢复保留 13 项未完。此案留作 A06 自定义入口的适用性来源。 [实际维护回读](C:/t/accord-r205-a06-business-98/r197-custom-desktop-lifecycle-readback.json)
+
+<a id="r206-long-application-graph"></a>
+
+主27用实际原生状态工具读修订 104，任务图因正文超限返回空节点。旧候选对同一保存状态复现。r206 在现有 32 KiB 图预算内给过长正文提供带检查点指针的预览，保留目标、未决节点及仍能容纳的文件关系。用同一真实检查点只读对比源码，修复后读回 15 项未决、两项保护输入及一项要求输出，焦点查询可用，检查点字节不变。状态与上下文的 29 项测试通过。Astra 独立回读三种任务状态和原检查点，确认相同预览可追溯到各自全文，仅活动态显示可用的下一步。此前 `15d658b7` 的 SDK 准入及隔离更新各保原主体。 [真实检查点对照](C:/t/accord-appgraph-long-98/readback.json) · [Astra 定向审核](C:/t/accord-r206-graph-review-astra/long-gates.json) · [任务状态接口](../task-state-clients.md)
+
+已按用户授权切换现有开发维护入口到冻结 `645afc33` 的 r206。30 个安装文件和持久来源精确匹配，保留 r197 回退来源、修订 106 及已捕获输入。本人重新允许后，8 项 Hook 受信且确实处理了确认输入。主27同一会话的状态 MCP 读回 r206 的模块路径及函数指纹。修订 107 的完整图读回 17 项未决、两项保护输入和一项要求输出，19,545 字节。焦点读取可沿清单反查两份保护输入，原检查点字节一致。首次全图查询遇到原生记录追加，重读成功，两次回执分别保留。 [现有维护会话回读](C:/t/accord-r206-maintenance-switch/live-application-graph.json) · [安装与信任独立复核](C:/t/accord-r206-mcp-refresh-route/readback.json)
+
+<a id="r207-skill-catalog"></a>
+
+Astra 对 r206 整版审查复现了新插件启用后技能目录漏报。一次任务词查询核过启动后，后续调用新建 App Server，却沿用此前进程的启动检查结果。重复的任务词查询各只读一次，均漏掉第二次读取才出现的 Skill。显式点名对照可查到它。r207 让普通任务词按新连接独立核查插件发现。一次查询包含多种表达时，匹配到其中的已有名称后，仍会对余下任务词作有界复核。能力模块及原生入口共 47 项回归通过，Astra 独立复核两条原失败都已修复。整版受审范围内未发现其他已证实的代码阻断。 [Astra 整版报告](C:/t/accord-r206-whole-release-astra/review.json) · [r207 改动复核](C:/t/accord-r206-whole-release-astra/r207-delta-review.json)
+
+A08 已复核相同 Windows 更新失败及健康重试的一小段对照，各自原包、未完状态及两次进程后态可核，当前完整业务影响和正式接纳仍待核。`6736afd5` 的 Linux 和 macOS 原生生命周期托管作业通过，两组 Ubuntu 的完整回归发现旧 SDK 测试夹具仍要求 `0.154.0`。Windows 本地复现，已将当期对照绑定回实际采用的 `0.172.0`，旧案依原提交和摘要核回。发布验收继续绑定最终精确候选。 [当期影响适用性](C:/t/accord-r202-impact/r202-applicability-7798/a08-applicability-7798.json) · [r207 开发验证](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/45851964665)
+
+Windows SDK `0.172.0` 在精确 r206 `645afc33` 上完成隔离生命周期实测。运行和检查均退出 0，原生确切加载与信任、畸形更新拒绝、健康重试、卸载、未完状态及五个自有根的归还均已回读。四次使用本机固定响应，保留首个启动器在进入候选准备前的失败。两案保留该次观测身份，当前采用按 r207 改动的实际触达复核。 [运行及终态](C:/t/accord-r206-sdk-base/episode/result.json) · [原生复核](C:/t/accord-r206-sdk-base/episode/inspection.json)
+
+同期协调成本增加一项实测基线。旧 `7798e670` 的真实冷接收和补交回合在控制器逐项审批下发出 24 次宿主许可，23 次接受、1 次拒绝提交。逐个核对同一回合的原生请求、回包和工具项起止，互不重叠的跨度合计 416.944 秒，其中 17 项读取或核对占 254.281 秒。前一准备回合另有 12 项，跨度 297.111 秒。该计量含等待与工具处理，人工耗时和可避免性仍未知。旧任务的只读成果、源写权和未决效果按原案保留。r203 同口径样本和两次恢复已另行核对。 [真实协调成本回读](C:/t/accord-r203-a08-approval-cost-01/readback.json)
+
+在隔离预演 `1ecce02e` 启动 1,610 项 Windows 完整回归，已确认两个实际失败。SQLite 记录器新增的 `settled` 触发 SDK 续作核对与交权的旧快照校验，r202 兼容缺省与明确未结算两种有效记录，保留对已结算、异常类型和原绑定不匹配的拒绝。请求取消的隔离 VM 补入宿主 Node 已有的 `AbortController`，请求 ID 类型及重复取消断言仍在。两项原用例在修订后均通过。Astra 复核运行修正和双语文案，用户指南及首页已明确源对话的长程控制、经授权的接收方回合。正式版切换同时更新更新日志。 [SQLite 原失败](C:/t/accord-r202-sqlite-red/single.log) · [预演原始全量](C:/t/a3320r202f/suite)
+
+同一预演另发现两份共用 Skill 源落后于已核的 Codex 成品，触发六项生成及独立构建回归失败。修订将普通软件工程协调职责同步回共用源，保留 Claude 的独立入口说明。两个宿主均可在移开对方适配目录后独立生成，七项 Codex 投影逐字一致，受影响模块的 21 项隔离测试通过。 [生成器复核](C:/t/accord-r202-real-native/adapter-results.log)
+
+同一 `1ecce02e` 的 30 成员包在隔离 Windows App Server 完成实际安装、加载、暂停保留、坏包拒绝、重试和卸载，所属进程与临时根已归还。真实普通模型已按冷接收委托完成首项维护审阅，回读核到原生入站和交付，目标为临时线程，当前精确包加载及持续单写者仍待核。独立持久会话原件随 `CODEX_HOME` 保存，单独设置 SQLite 目录未隔离会话转录。 [预演生命周期](C:/t/a3320r202f/exact-windows-lifecycle/result.json) · [普通模型实际交付](C:/t/accord-r202-real-native/proof.json) · [持久存储边界](C:/t/accord-r202-real-native/storage-boundary.json)
+
+六入口已重核历史角色原件。IDE 沿用已核入口事实和共用核心，桌面与手机 Remote 核通信及连接目标的归属，由远端获准执行主机承接能力及后态。当前 Work Local 仍缺同一真实会话的编排、工作目录、加载、作用及退出原件。系统影响的 Windows 压力分支沿用原维护检查，实际 Job 终止返回拒绝，完成有界兜底与余项恢复，三层所属 Job 均归零。当前同期业务影响与正式接纳仍待核。 [六入口接纳差分](C:/t/accord-r202-real-native/six-entry-admission.json) · [Work 现行宿主取证](C:/t/accord-r202-work/readback.json) · [压力取消与恢复](C:/t/accord-r202-impact/mechanism-readback.json) · [资源后态](C:/t/accord-r202-impact/resource-closure.json)
+
+Astra 分查 r200 的规范与功能。已修两个恢复阻断。同进程重开停止操作时使用新的取消控制和截止时间，原生长输入复核覆盖两种恢复入口。独立反例复现了同进程和重启后一共八种路径，修复后复核及结算通过。补齐了同一冷接收方多轮只读补交，原始绑定继续可核，首次续作引用最近补交。Windows App Server 实测对 35,134,257 字节的原生来源完成冷接收和补交。源端在补交时持有写权，目标随后在限制内写出文件并成为唯一写者，应用图与账本一致，所属进程归零。该次使用本机固定响应。 [Astra 反例](C:/t/accord-r201-standards/baseline.log) · [Windows 实际补交和交权](C:/t/accord-r201-owned-check/writer-12/readback.json)
+
+最新正式联合材料仍归冻结 r196。当前重新核入口适用性、交付、生命周期、能力覆盖、全宿主生命周期和系统集成的定义及原始证据。共用的 Codex 核心可复用经当前依赖复核的原件。普通模型正常交权已核，自主发现与当时确需接管仍各需直接观察。压力异常的后态、最终精确回归、独审、托管和公开后态按原条件核实。[原件与适用性差分](C:/t/accord-r201-release-route/readback.json) · [A05 独立回读](C:/t/accord-a05-actionable-99/readback.json)
+
+r201 的 Windows 隔离生命周期核到精确 30 个包成员、原生加载、暂停保留、坏包拒绝和健康重试，卸载后未完状态仍在。五个所属临时根及进程已归还。该次使用固定响应。维护图可按文件查询接管、续作和能力模块在所选 Git 宿主包中的声明，以及具体原件。仅声明为包成员的文件仍保留实际影响待核。 [隔离生命周期](C:/t/accord-r201-owned-check/lifecycle-exact/inspection.json) · [维护图核对](C:/t/accord-r201-release-route/maintenance-graph-host-projection.readback.json)
+
+OpenAI 现行资料说明，旧 Work 任务保留创建时的模式，Enterprise 保留本地／云端选择。插件命令 Hook 用于编排与执行都在本机的路径。连接本机的 Work Cloud 仍由云端编排。此前同名项目及文件夹选取的记录按原执行证据保留，本机 Work 实例须按实际原生作用确认。 [Work 入口](https://learn.chatgpt.com/docs/get-started-with-work) · [Hook 范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
+
+正式版投影的实际文案审阅发现，预演将四条登记命令更新到 v3.3.20 时遗漏了相邻的版本说明。已在投影中同步处理具体版本显示、安装说明和命令，当前公开入口继续指向已发行版本。普通 CLI 起轮后超时，改用原生只读 App Server 与普通模型完成同一项审阅，原进程均已归还。旧 Work 两条已知聊天的原生索引和保留转录已核回，只能确认当时的入口及执行效果。 [文案审阅](C:/t/accord-r201-owned-check/public-copy-native/review.md) · [旧 Work 入口核对](C:/t/accord-r201-spec/work-old-entry.json)
+
+### 受控原生接管
+
+11 月 26 日用户明确优先做通长输入、冷接收方绑定和交权，图及配套同步，其余工作后置。主27依据本次原生输入重绑至修订 79，保留原保护文件、现有职责和唯一写者。
+
+r200 在常规 `coordinate_task_execution` 入口使用长读。范围外的同轮和跨轮来源先核当前检查点、收据、宿主和保护文件，再进入准备。等待中的同源未变样本可复用，接收、派发、交权和结束前重新核对变化。取消、超时、新输入、暂停或保护文件变化会保留相应责任和已派发效果。冷目标只读接收，真实原生入站项将目标、授权、作用域和源检查点绑定为 `controller-delegated` 证据。首次续作关联同一条绑定，写权从 SQLite 原记录读回。应答或读回失败时保持实际效果待核。
+
+应用图在接管的 `inspect` 中从同一账本读取当前作用域写者、冷绑定和首次续作。Windows 原生 Codex App Server 用 35,134,257 字节的受控长来源完成只读交接，也完成了受限写入交接。后者使用隔离配置的 MXC 沙箱。冷恢复读回禁止网络和额外写入根。交权前输出不存在，目标首次续作用原生命令生成输出，终态读回目标为唯一写者且无在途交接，源端状态字节一致，所属进程归零。该次采用本机固定响应，后续[普通模型首写与交权](#r203-real-handoff)另有原件。原生宿主将策略降为只读时，写入交接停止并保留源端写权，旧版与新版的停止记录都可核回。正式发行和无关工作按用户的次序后置。[实际写入](C:/t/accord-r200-owned-check/writer-10/readback.json) · [只读降级](C:/t/accord-r200-owned-check/writer-00/write-policy-readback.json) · [长源反例](C:/t/accord-r200-long/fence-readback.json)
+
+前版在长安装路径遇到压缩时，接管指引可能因超过 Hook 字节上限而送达失败。r200 合并重复指令，保留完整指引、元指导原文和可解析的来源链接，ASCII 与多字节长路径均覆盖压缩与恢复。
+
+### 功能实现与动态图
+
+11 月 26 日用户确认，当前最高优先级是让全部已经确认的设计功能可用，动态图及支撑组件同步实现。以 Accord 的日常开发维护直接消费这些功能。规范随实作和反例修订，从当前正常入口核最短完整链及会影响结果的失败和恢复行为。先处理会改变功能成立的依赖；整版冻结、正式候选资格、跨入口收尾和发布在功能具备后推进。长期对照继续保留，随可用能力和实际任务更新。
+
+当前任务优先处理普通软件工程任务的 Skill 自主采用、重复失败后的换路、同一会话正常接续与必要自动交接，以及实际任务的变化影响查询。八项功能的定义和 13 项职责沿用[基线](BASELINE-v3.3.md#统一结果编号)。正常入口中的已交付、实现待实载、尚未实现及证据缺失各按原件登记。维护图从已提交的设计职责、宿主能力和案例声明派生关系，设计声明和历史验收留有各自的来源及状态。应用图从已对账根任务派生受保护输入及要求输出，可查同一任务约定内输入变化会影响哪些交付的复核。适用能力、执行资源和接管权的实时关系继续从原有宿主记录闭合。[两个图的接口](../architecture.md#querying-the-local-views)
+
+本机开发入口从 r196 切到 r197，逐字节核对 30 个包成员，保留回退来源和原检查点。用户允许后原生目录读回 8 项已启用、已受信 Hook，后续输入 Hook 及当前 MCP 都指向 r197。主27通过该目录按实际重绑故障选择并取得 Matt 的 `diagnosing-bugs` 原文与调用策略，使用同一故障的对照读数确认原因并保护未知效果。[安装回读](C:/t/accord-r197-switch/developer-install.json) · [信任回读](C:/t/accord-r197-switch/hooks-after-trust.json)
+
+同一根任务的 r197 绑定读源码时记录正常追加，返回未核效果。后验确认修订 76 未写。开发源码修复后，用当前原生收据和同一任务的真实输入修订进入 77。应用图再读到验收文档下一处真实修订，标出需复核的包清单，暂不显示接续动作。重复遇到同一绑定读源变动时，状态接口在第二次失败返回后态检查建议。写前已知无效与发表后可能丢回执各保留自己的结果。这组 r197 实读以根任务接续和影响查询为范围。[实际重绑](C:/t/accord-r197-switch/root-rebind-candidate.json) · [应用图回读](C:/t/accord-r197-switch/root-graph-source-change.json)
+
+最终 r198 开发源码只扩展已绑定根任务的初核和提交复核。普通读取保留原有总预算。主27用该源码将同一真实任务续到修订 78，回执指向实际受影响的输出，仍保留 13 条既有责任。应用图在文件明细超限时继续提供任务和单文件查询，并对未展示条目给出数量。文件观察可沿同次响应的来源指针回查。[修订 78 的回执](C:/t/accord-r197-switch/root-after-standards.json) · [读取边界对照](C:/t/accord-r197-continuity/guarded-bind-append-readback.json)
+
+r199 可在维护图按仓库内的实际文件路径反查声明。检查点状态模块在两个案例中是明确的包成员，查询连到四项职责和两范围中的六项待核义务。验收文档的案例来源和各项判据锚点可分别查询。图按所选 Git blob 核定文件身份，未声明的关系保留未知。[文件查询](../architecture.md#querying-the-local-views)
+
+同一 Windows 原生目录当时有 344 个启用候选。旧语义首页的 24 个条目仅 1 个是独立工作流。r199 先展示用户范围的独立工作流，源码实调的首页读到 `code-review`、`codebase-design`、`diagnosing-bugs` 等 24 项。总数、下一页位置和词面查询结果均与原版本相同。正文和作者策略核验仍在选择后进行。[原生目录对照](C:/t/accord-r197-switch/semantic-page-real-comparison.json)
+
+第二页实读另有 16 项独立工作流，包含 `tdd` 和 `writing-for-agents`。同一次维护已实际采用 `diagnosing-bugs` 的故障对照和反例核查。首页和次页说明选择范围，工作流实际使用继续按所做的工作及成品作用确认。[语义次页](C:/t/accord-r197-switch/semantic-native-second-page.json)
+
+r199 的接管原件保留观察时点。Windows 默认受控执行连接能启动、查询及关闭 App Server。主26→主27原接管的首项续作和交权有原件，接收方在人类原生输入前的冷绑定仍未成立。r199 接管准备对超过普通读取窗口的同轮和跨轮输入均在源就绪判断处拒绝，现行受控路径见上文。[默认连接](C:/t/accord-r197-continuity/r198-f05/default-connection-readback.json) · [长来源入口复现](C:/t/accord-r197-continuity/r198-f05/long-source-readback.json)
+
+<a id="r197-skill-adoption"></a>
+
+### 普通软件工程任务自动采用已启用 Skill
+
+集中修复阶段，用户要求以 Accord 自身开发维护为真实任务，先完成 Skill 自动采用。宿主理解用户使用的语言，在需求、设计、实现、测试、评审与维护中选择适合的已启用工作流，并核实所选方法对本次成品的作用。11 月 26 日起，后续功能和图按上面的当前优先级同步推进。
+
+开发包 `3.3.20-dev.51+r197` 在字面查询漏项时返回可供宿主按语义判断的已启用候选描述。选中默认显式工作流后，原文和调用策略均通过核验的当前任务可以直接取得原文并完成工作。需要在另一原生回合交付时，可附宿主支持的结构化 Skill 项。实机目录以中文工作流需求查询回读了首批 24 项描述，含作者的英文工作流选择入口。主27从同一本机原生目录选用 `retro` 及其配套的 `writing-for-agents`，读回两份经摘要校验的完整原文，并据此去掉目录的「原生工具足够就直接做」退路，把取得原文和用于实际工作纳入入口结果。目录与原文证据在 `C:/t/a3320r196-skill-focus/semantic-discovery-live.json` 及 `current-task-source.json`。
+
+在本机实载 r196 的原生 SDK 中，Agent 依据同一中文维护请求选出默认显式的 `retro` 和配套的 `writing-for-agents`。第一次实际回合完整收到两份正文，因等待超时未交稿。缩短同一任务的已核材料后，重试的首个实际推理请求保有原始中文输入，两份正文各出现一次，14.665 秒交付并自然退出，所属 Job 归零。主27采用了在原生派发时同送原请求和 Skill 项的意见，已将它落实到 r197 的调用结果及原生接入指引。实际原生路径与当前任务原文路径保留各自证据。重试回读 `C:/t/a3320r196-skill-live/attempt-04/verified-delivery.json` 的 SHA-256 为 `2b75a64b9b9b962e115d9f331cad103bde5c74e86299ce9b42c4de27dc609c34`，首次回读 `C:/t/a3320r196-skill-live/partial-delivery-readback.json` 为 `e046404d84bbc48bd323996a8a13add219eb7d1ed39b404b5aeedb87c47890a6`。
+
+十三案覆盖数字留在冻结 `63959eea` 的正式报告。已复核当前 A02 仍核真实任务中的选择授权、实际原文加载和成果采用。历史案例的固定入口和执行限制归原业务。本次按可用功能与原件报告进度。
+
+<a id="dynamic-graph-work"></a>
+
+### 动态关系图的共识与试用
+
+11 月 25 日确认用可从原件重建的动态关系图支撑 Accord 的自知。开发维护可以沿关系查依赖和变更影响。实际任务中，人和 Agent 可以按当前目标查询已核事实、未决责任、适用能力和接续依据。源记录、刷新及冲突处置见[动态图架构](../architecture.md#dynamic-relation-graph)。
+
+先对齐语义和来源，随后从现有记录自动入图。首批用[机器规范](../../product/development.json)已有的案例、范围、功能要求和义务标识生成关系，并让交接查询从实际交接原件、检查点和 Git 结果取值。按实际查询需要再接能力、策略、资源或其他来源。自由文本中影响结论、尚无稳定标识的关系，回到有权维护的来源确认一次，供后续刷新复用。
+
+主26→主27的本机回放已复用 ASSETS 的恢复计划函数和内存 SQLite。交权前后分别核到各时点的唯一写者，后来继承的 32 条未决记录按源检查点修订 107 保留原文。Node 24 和 26 各通过六项检查，涵盖原件缺失、错配和同一时点的写者冲突。可复跑入口为本机 `.tmp/research/assets-handoff/README.md`。目前证据覆盖历史查询，实时同步及宿主自动接管仍待实际用例验证。
+
+本机发版关系查询已试用 `.tmp/research/release-graph/README.md` 的入口。它按所选冻结主体读取机器定义、正式报告和回读，按验收范围归拢缺证义务及待复核案例。r194 的 A06 查询在同一视图中显示两条 SDK 案的差分、各自的适用性及正式准入。A05 已接纳案例下的三项缺证和 A08 的前置要求也可直接查询。r193、r194 各自重建，未提供报告时显示未观察。
+
+范围和案例节点已有从定义派生的宿主、入口、声明类型及职责标签，范围可按多个标签组合筛选。本机查询在返回前重新核对已读原件的摘要。独立任务、效果回执和共享写入等采用[系统级同步与异步边界](../architecture.md#async-coordination)，图查询验证其中的来源对账。
+
+开发维护侧与应用侧共用节点、关系和来源语义，各自管理来源、索引、权限和生命周期。维护查询取冻结候选、差分与正式验收原件，应用视图从有权读取的当前宿主任务取目标、未决与下一步。共享定义走版本化交付，应用观察经授权和复核后进入维护证据。规范见[图的两侧边界](../architecture.md#development-and-application-graph-boundaries)。
+
+本机应用视图从实际 r194 原生状态验证了主27修订 18 到 19 的输入对账。对账前视图不可用，对账后可读回 12 项未决及下一步，错配工作区或图存储不可用时保留宿主原入口。Node 24 和 26 各通过 12 项检查，维护查询通过 8 项，包括拒绝将应用状态作为发行证据。实载包与冻结 30 个成员逐一相符。八个质量维度及两个原正式批次的读回复核见 `C:/t/a3320r194-main27/graph-isolation-01/readback.json`，SHA-256 为 `912cad6af59e5578bd303b061ba0eb1352b7560259809efdda70f137fce68dfa`。应用图的常规入口交付、跨宿主行为和长周期代价仍待实证。
+
+首批接入用同一组原件对照直接读取和图查询，检查结果、时效、重启后的对账及失效时的接续。记录人工查找和同步次数、实际读取量、等待与维护成本。生成视图能覆盖原调用者、保留解释和证据并可重建时，再撤掉对应的重复清单、表格或摘要。用户确认动态图首批可用功能纳入 3.3.20，后续继续迭代。整版仍按既有发行条件判定。
+
+开发包 r195 接入[两个正式查询](../architecture.md#querying-the-local-views)。维护命令读取冻结 Git 对象，并可用正式报告与初核、复核回读查询验收关系，保留历史回读粒度。应用通过已授权根任务的 `inspect_task_state` 显式查询目标、未决和已保存的接续动作，暂停与受阻时保留未决，长输入恢复完成后重新核对受保护文件。两侧按查询重建，各用本侧原件和权限。首发实现共用版本化图格式，复用原去重、读取和对账机制，只在内存中构建关系。
+
+Astra 初审和复核指出旧批次的可选证据段、恢复期间变化、根输入绑定、缺证关系与资格字段矛盾，均已修正。维护入口能读取 r192 至 r194 的封存回读，按各代实际提供的义务粒度标记来源。r194 联合十二案仍为 12/18 案、8/17 范围、28/52 项义务、1/8 完整功能，资格为 false。正式报告各归原冻结主体。
+
+r195 的 30 个包成员在隔离 stdio 复放主27的实际原生读回，主27检查点修订 41 的目标、13 项未决及已存接续动作均逐项相同，源字节及目录保持，临时包已归还。关闭 Node 内置 SQLite 时查询仍成功。该次常规状态和图请求分别返回 30,525 和 25,609 字节。回放原件 `C:/t/a3320r195-graph-readback-01.json` 的 SHA-256 为 `62ae9fe58378c4800495469bbadeecaf3e79a70315176f0d9fc99427303e36a6`。开发包图的普通宿主采用、自动交接、生命周期和整版发行仍按各自原判据核实。启用／禁用 Accord 的长期对照继续保留。
+
+精确冻结主体为 `cb480308993962084a61c10402e6593e53617c8c`，30 个成员的包 SHA-256 为 `56a6c635afdda03861a144accaa2bf046f260c1135cbeee93c93b45d97aa5330`。隔离快照的开发、产品和 Codex 静态检查均通过，当前发行资格仍待正式验收。r194 与 r195 的验收声明一致，包内变化为版本清单和状态 MCP，仍须核实旧原件对该冻结主体的适用性。
+
+在同一 Windows Codex CLI `0.171.0-alpha.13.2`，r195 隔离常规生命周期及独立回读通过。实际核到包加载、暂停保护、无效更新后获准重试、卸载移除和未完成状态保留。结果 `C:/t/a3320r195-lifecycle-default-01/inspection.json` 的 SHA-256 为 `3c61b3266c47e5ad8deaf36ebd0affde4f0a58d27a7c2499aafb43073c2061bb`。同宿主的 r194 和 r195 热重载对照均停在升级后的首轮。已有会话仍使用原包的入口、轮次、时期和暂停合同。两次已归还所属进程及工作目录，保留失败原件 `C:/t/a3320r194-lifecycle-control-01/result.json` 和 `C:/t/a3320r195-native-lifecycle-01/result.json`。维护者实机试装后应另用新会话回读加载版本与实际任务效果。
+
+用户已授权本机现有 Codex 维护入口试装 r195。持久安装源、原生清单、启用状态及全部 30 个安装成员均与冻结包相符，r194 回退源和主27检查点修订 44 已逐字节核回。更新后的首次新控制器回读列出 r195 的 8 项 Hook，均已启用并待用户亲自信任。在途主27的状态工具仍由 r194 应答。普通任务采用与整版发行继续按原判据验证。原件在 `C:/t/a3320r195-main27/developer/`，安装回读 `developer-install.json` 的 SHA-256 为 `b7f6cff2bbe61f6bf75207bd7e0bfbce62793a8e9d1ad2c0a3cc0d98a1692f45`，首次 Hook 回读 `hooks-after.json` 为 `7d51b58438c45a66321dd3df9a76477c57c46dbd7d5aa575d11f3b9282294573`。
+
+用户审阅并允许后，宿主独立回读 8 项 Hook 全部启用且受信，两处摘要逐项匹配。主27实载状态工具已应答 r195，读取新输入后续绑至修订 45。真实维护任务查询应用图，目标、13 项未决及接续动作与检查点逐项相同，两项受保护输入及输出判据保留。实载函数指纹和安装成员相符，查询前后检查点字节一致。另从同一桌面原生程序启动临时新会话，验证 r195 的状态 MCP 已连接并列出应用图参数，随后取消订阅，所属进程归零。原件 `hooks-trust-readback.json`、`main27-r195-live-graph.json` 和 `fresh-r195-mcp.json` 分别为 `ca4cb01477a388ec5826e697ccdee63e547bc82498c3b8972daaf0dfb0b2752a`、`acba86ed643a9a636499559e0bf6e97ebc17e76bdb236bde1af47b15bf4461cd` 和 `de56b5bf391fa3228dc9e1ed9f55975fefe8dc8e5fc7be4f8cb85ed2cedc759f`。
+
+A06 维护入口实机观察 `a06-r195-maintainer-observation.json` 的 SHA-256 为 `807a83d11b8e624aa0acdf65ca1dab82d1e7051d1abd309d1ea8dac1562d9d67`。它绑定已选本机开发市场、主27真实任务及冻结 r195 的隔离恢复原件，供两个 Desktop 生命周期案复核。正式准入仍须核对范围与原案适用性，并取得其他已选入口及相应回退、移除与退出的效果证据。
+
+### r195 的 SDK、入口与发行证据
+
+Windows/base SDK `0.154.0` 在执行前绑定精确 r195 的生命周期与作用域两案。实际回合核到作用域内禁用及新进程恢复、异常候选退出 1 后的获准重试，以及原有状态和配置保留。四次回环请求均声明应用图参数，真实模型及状态 MCP 调用为零。25 个 Windows Job 终态均归零，恢复组在宽限期结束后强制回收六个成员，五个所属运行根已归还。执行及独立回读在 `C:/t/a3320r195-sdk-current-agent-01/readback.json`，SHA-256 为 `3eee7498d0725eeb834f613e1ec44537d846dcf5b7f78e1e9d77ad0220e17bf0`。
+
+两位评审者独立签署四轴，披露共享环境、继承的交接信息及 Accord 暴露。主27使用修订 47 的四次独立原生调用，完成正式初核及复核。精确 `cb480308` 本批为 **2/18 案、1/17 范围、0/52 项义务、0/8 完整功能**，候选资格为 false。生命周期子范围完整，作用域案已接纳，A06 的受控启用、复用、禁用和退出仍缺按原判据接纳的派生结果。本机回读起初把两个接纳案例计成两个完整范围，已用保存的正式报告、原生回执及范围与义务关系重建。原失败和正式结果均保留，发版图已复核相同数字及缺证义务。报告 `C:/t/a3320r195-sdk-formal-01/report.json` 的 SHA-256 为 `d48505679ba477ae02d5715f7bf77edcfa3657acd05b9b761b7dade671000482`，重建回读为 `fdc206c1e09168ba61bb6df1347654ee26929aec0882e4dd0d37e0a7fbfcf799`，关系查询为 `6da912345b563f9b8062a827ecc71431914f84e5a35a025c34bdabf70af21449`。r194 十二案和其已接纳的 A06 派生结果仍归原冻结主体。
+
+随后沿已接纳的同一 r195 SDK 回合核实启用、作用域内禁用及复用、新进程恢复、清除目录和终态。派生材料绑定 38 条原条件、15 项原效果及四段原始执行记录，保留固定响应和强制回收的范围。原两位评审者独立复核四轴，主27用修订 48 的另外四次实际原生调用完成初核、复核，正式支持 `a06-enable-reuse-disable-exit`。最新同主体结果为 **2/18 案、2/17 范围、1/52 项义务、0/8 完整功能**，候选资格为 false。默认和自定义安装采用、全宿主状态保全、更新失败恢复及变更后实际适应的四项 A06 义务继续待证。报告 `C:/t/a3320r195-a06-admit-01/report.json` 的 SHA-256 为 `9d862d86e392916e121754c00b954bfdfed0925dd962bb0341dd686b2fa83898`，回读为 `7d63a39dfc4c720dbed2266e50f7debc57671b56930c6a643c3f733aa89c8905`，发版图回读为 `504a47af9244fad9b75636dbf985358b8c0d4a3d6e0da5ef106fdb09c57b7dad`。
+
+Codex CLI `0.172.0` 以独立进程和既有信任运行一次发版字段核对。实际收到 r195 Hook 回执，约 131 秒后自然退出，两次 Git 读取均被宿主策略拒绝，未形成交付。该进程忽略用户配置，默认环境采用、有效用户配置与退出后任务状态均缺证。尝试回读 `C:/t/a3320r195-default-cli-01/readback.json` 的 SHA-256 为 `7c82d4ad52154b5741defb7c82c1ddc84592797c878424ed1ae9a93df651a524`。主27另从 Git 原件完成 3.3.20 版本投影，在隔离检出同步三份文档的四个安装示例并通过开发、产品及宿主静态检查。30 个包成员中仅清单变化，预演包摘要为 `5616c9049947282dd3c3c3ca0c05c45f9235241fcfa87677df7d5d66ab96ea3b`。隔离检出已归还，公开安装来源仍为 3.3.19 的 `f9eae894`。投影回读 `C:/t/a3320r195-release-projection-01/projection.json` 的 SHA-256 为 `e8713064bf3d8dd7591d4b47ae78472ef4622505830e8c18767aab4c74cf6a39`。
+
+两版的入口适用性案例、范围和目录定义逐值相同。实机索引最新回读仍将「检查发版证据缺口」归入 ChatGPT 项目，目录为空。主27则归入独立的 Codex 本机仓库项目。Work Local 在正确业务目录下的同轮原生回执、必要 Hook 与 MCP 作用及后态继续待核。回读 `C:/t/a3320r195-entry-delta-01/readback.json` 的 SHA-256 为 `1ebd623fb539ddada72fe22887512622502098707fa99dbae63386789daaeb57`。B29 的原案结果、实际失败和获准恢复可供复核，133 个来源差分中 116 项和上一轮相同，17 项端点变化。补取真实 CLI 有效配置和受保护后态后重审适用性，沿用原目录迁移结果。差分回读 `C:/t/a3320r195-b29-next-01/readback.json` 的 SHA-256 为 `55db8be9bbb9ff17d204f01f2c186cffea5f9987239004aaa09993a981a755b1`。
+
+A05 复核独立重算了两端交权和主27首项实际维护。源端发起交接建议前最近一次配对请求总量为 85,866 token，容量需求、交权时接收方冷启动绑定和独立接管必要性仍缺证。r195 主27同线程续作已实测保留 13 项未决。A08 原业务观察到压力下正常恢复，异常替代检查未启动实际进程。保留已观测用量以及人工时间、实际收费和因果净收益的未知，四项结果谓词及 A01–A06 前置仍待核。现行回读 `C:/t/a3320r195-continuity-current-agent-01/a05-current-readback.json` 为 `67d90e06dcf91c4f5553738199709a6e5e388dec8c341b899634f3f2de71c10c`，`C:/t/a3320r195-system-current-agent-01/readback.json` 为 `aee0771b005a523b3df03e32684a4300bee9f6306e5ffcdf44189722fe2b8c2e`。启用与关闭的长期对照、整版 Astra 独审、托管验证及发行后本机各入口交付继续保留。
+
+同一维护任务发生原生压缩后，主27读取第 64 条原生用户输入并把检查点从修订 53 续绑至 54。宿主应用图读回原目标、13 项未决和新接续动作，两份受保护输入和一项输出条件逐项相同。原生压缩记录、输入及检查点的核对结果见 `C:/t/a3320r195-resume-continuity-01/readback.json`，SHA-256 为 `1f5421b90ea63304e0f41c7fff8c287bf44ffe8994d601bdf8e8d8ce15ee689a`。独立接管的必要性、接收方前绑及首项续作仍按 A05 的同一业务要求取证。
+
+环境变化与资源压力两案沿用了 `a0eb42c2` 的真实 Windows SDK `0.163.0` 回合。原任务在 Windows Job 限额从 160 MiB 降到 96 MiB 后复用前两份结果，交齐八份，并核回内外层所属进程终态。原业务文件、Windows Job 实现和结果判据与当前冻结主体的对应来源已复核。r195 Desktop 和固定响应 SDK 只提供当前观察者、插件与继续状态的依据。r195 普通 SDK 在同一压力下的模型反应、耗时和整机资源状态仍未知。
+
+两份适用性材料经两位评审者独立核回四轴。主27用第 64 条原生输入和修订 54 完成正式初核及复核，精确 r195 `cb480308` 为 **5/18 案、5/17 范围、7/52 项义务、0/8 完整功能**，候选资格为 false。A06 已支持 2/5 项，待默认和自定义安装加载、更新失败恢复及无关状态与所有者保全。A07 已支持 5/6 项，待符合来源的专业交付。正式报告 `C:/t/a3320r195-resource-admit-01/report.json` 的 SHA-256 为 `2bf5f19c9d5daee1fffe0ede6f8a68dee7b67749a7821684477da04c90e93cbe`，回读 `C:/t/a3320r195-resource-admit-01/readback.json` 的 SHA-256 为 `66ee6f219ad03443c0ba2aac915ea34dc092f3e3049a5184a1400bc9a623e73b`。
+
+随后合入 `1935d16c` 的 Desktop 动态择路案。原任务实际采用有源建议并将工作清单从修订 310 推进到 311。两位评审者核回四轴，沿用原业务的模型与推理强度及成本取舍、停用与排除路径处置两项结果。本轮三次原生派发、独立回件及其实际采用用于佐证现行适用性，九条原生记录在同一正式初核、复核及末尾检查中逐条验回。最新冻结 r195 `cb480308` 为 **6/18 案、5/17 范围、9/52 项义务、0/8 完整功能**，候选资格为 false。动态择路范围仍缺生态能力发现到实际择用的同一业务证据。正式报告 `C:/t/a3320r195-routing-admit-01/report.json` 的 SHA-256 为 `efdc873da669ac7972ac36c7299c10aab793ce9fa7b21737988316291d1aeb12`，回读 `C:/t/a3320r195-routing-admit-01/readback.json` 的 SHA-256 为 `24f95f773d3c12f93b71cc322c3a1619d58afba9a75acc120d6f6167a5238a94`。
+
+普通 Codex CLI `0.172.0` 用现有用户配置列出已启用的 r195。一次只读 README 语义核对实际读回 r195 状态和该会话的原生输入，随后四次文件读取均因宿主的 App Runtime Provisioning 服务不可用而未启动。监控在 150 秒后结束该回合，所属进程归零，配置、检出及四份文件保持原样。输入收据隔离保留，检查点未绑定，CLI 交付仍待证。主27另直接核回中英文 README 对人和机器、结构化任务信息及本地执行入口的表述，旧语义判定按有实质影响的内容重审。入口回读 `C:/t/a3320r195-default-cli-readme-01/readback.json` 的 SHA-256 为 `980fb3cb9a4b5a3a68ca5a8cbe0384067ecb6bbb8126d35ba5234f3cbf06ff55`。
+
+本机复核见到 Windows 沙箱服务正在运行，`RegisteredCore` 注册节点未出现。Codex 上游公开问题记录了相同的文件命令启动报错。本机具体根因和有效修复仍待核实。诊断回读 `C:/t/a3320r195-default-cli-readme-01/windows-runtime-readback.json` 的 SHA-256 为 `aa649827211679cd3d50f3247d59b128911457bf0d1d146b5641c6fd2c167a6f`。 [官方 Windows 沙箱说明](https://learn.chatgpt.com/docs/windows/windows-sandbox) · [Codex 上游问题](https://github.com/openai/codex/issues/63716)
+
+A05 沿用 `6c309013` 同一维护业务中经核实的同任务续作、核对效果后避免重放及继承与恢复成本评估三项结果。两次历史验证分别按原调用标识配对，沿同一测试会话核回 9 项检查通过。r195 的修订 53→54 原生接续及当前正式验收用于佐证现行机制。原有超时、附加成本和未知仍保留。主动察觉接续需要、必要独立接管和源端交权后有效续作三项仍缺同一业务证据。首次七案联合复核因本地执行器误用单份材料大小上限而失败，保留失败回读，改用正式协议上限后由两位评审者复核，并以新原生调用完成两阶段核验。当前精确 r195 `cb480308` 为 **7/18 案、5/17 范围、12/52 项义务、0/8 完整功能**，候选资格为 false。正式报告 `C:/t/a3320r195-a05-admit-02/report.json` 的 SHA-256 为 `7d1a96061844f09792dca8be4080be45a7aaf8edfaf0792b579dba48cc55b7a4`，回读 `C:/t/a3320r195-a05-admit-02/readback.json` 为 `d2680b75b031621c82fa19a8b69efbbef3a5d04dd96090cc174b270fdade5f56`。
+
+<a id="r195-copy-and-cli-pair"></a>
+
+### 发行文案与 CLI 实测
+
+独立中英文审稿后，`dd433e49` 在更新日志补齐两类只读图查询和各自的证据边界，明确 ChatGPT/Codex 的候选发行范围，并把历史复核的链接标成验收要求。双语 README 将本地 Work 的本机编排、本机执行和实际加载条件前置。以该提交做隔离切版预演，四条安装示例、开发、产品及 Codex 适配检查通过，临时克隆已归还。预演回读 `C:/t/a3320r195-release-projection-docs-65/projection.json` 的 SHA-256 为 `182e174599f1afa206064b31f855128bb7a80cdd10370afe425649f521780a46`。
+
+本机 Windows PowerShell 包装器的实测标准输入出现中文转码丢失。直接调用同一 npm 安装中的 CLI 程序后，长稿的 27,468 字节与宿主原生记录逐字节一致，启用组仍在 165 秒内未交付。长稿输入与终态回读 `C:/t/a3320r195-release-copy-std-65-03/readback.json` 的 SHA-256 为 `4e06d8251d4ede0f6d39398e5fdb980082387b1f3a2f0de9a89c5b1128c56c47`。
+
+同一短稿做了顺序对照。启用组超时，进程内禁用组交付可用审稿。启用组的新会话沿用早于本轮的工作区输入失效标记，完整读取原生输入后仍报告需要回放。该标记的来源与归属，以及超时的具体原因，继续待核。两组进程均已退出，默认配置哈希和实载插件启用状态已回读。配对原件 `C:/t/a3320r195-release-copy-std-65-control/pair-readback.json` 的 SHA-256 为 `a089f5fba7b3b21a1e2ae05239f35e3a08ec128f1a17b1ef9d5c12efa300b330`，失效标记回读 `C:/t/a3320r195-release-copy-std-65-control/workspace-watermark-readback.json` 的 SHA-256 为 `1cb5c905865881363fe1d74b9367dccd125646cc16fea2d9ac8dc82077aa00c9`。普通 CLI 实际文件读取和现行正式准入照各自原判据继续核实。 [持续对照](../../research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+
+<a id="r196-independent-work"></a>
+
+### r196 独立只读任务的输入隔离提示
+
+以相同短稿、原生输入、模型及只读沙箱复核 r195，启用组改用空的进程专用状态目录。宿主实际加载协调指引并生成输入回执，36.842 秒交付经原件核对的双语审稿。所属进程正常退出，专用目录回读为空，共享失效标记的字节保持。此观察补足有无既存状态的路径差异，单次顺序试行的超时因果仍待证。原生回读 `C:/t/a3320r195-native-fresh-66/readback.json` 的 SHA-256 为 `d94cf6d41c6b38789d245f9980e30bf9b65e2bc539d64cbd2f96a27a973b72d5`。 [持续对照](../../research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+
+另以冻结 r195 的 Hook CLI 和原生 MCP 在隔离目录验证实际状态机制。两组完整读回相同输入，有标记的会话保留隔离，普通对账与绑定被拒绝。过期令牌被拒绝，凭当前原始事件与有效令牌回放后，仅该会话可以绑定。另一会话的暂停与共享标记逐字节保持。机制报告 `C:/t/a3320r195-watermark-mech-agent-66/case-01/report.json` 的 SHA-256 为 `2fcc8d7b232943c735e2598f6a235c82b5ee4d868e5f35345a5c9d765eb8a48d`。
+
+r196 将独立只读交付放在隔离提示的首条适用路径。以宿主当前原生输入直接给全的请求、现有必要材料、有效授权和对未决状态的独立性为前提。依赖未决状态的步骤保持原有暂停、核对和令牌回放保护。开发版本为 `3.3.20-dev.50+r196`。30 个包成员中变动为隔离提示所在的运行时文件和版本清单。
+
+本机现有 Codex 维护入口已从冻结 `63959eea` 安装 r196。全部 30 个安装成员、持久来源和 r195 回退源已核回。用户审阅允许后，宿主读回 8 项 Hook 启用并受信，信任摘要逐项相符。新桌面临时会话和已有主27分别读回 r196 MCP。主27用第 68 条原生输入续绑到修订 61，保有 13 项未决、两份受保护输入和一项输出条件，应用图读回相同目标、未决和接续动作。实载原件 `C:/t/a3320r196-r67-native/a04-current-root-trusted.json` 的 SHA-256 为 `cd7e7d526d86e9d4227bf0aad5739e50aca38e12de93b6447424517280ed66e8`。
+
+Windows Codex CLI `0.172.0` 沿原用户配置和工作区失效标记运行同一短稿。宿主实际交付完整原生输入和 r196 隔离提示，42.948 秒完成双语审稿，所属进程自然退出并归零。原标记字节一致，该新会话的输入回执保持待回放且未绑定检查点。原生回读 `C:/t/a3320r196-r67-native/r196-business-readback.json` 的 SHA-256 为 `2cd353562d3e08f74db3e34a939d499ce899cc8aef2395f2d93c7becd6ef5107`。此观测覆盖原件随请求提交的独立只读任务。上轮超时成因仍待证。 [持续对照](../../research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+
+此前的 Work 指引纠偏作为独立义务曾完成初核和复核。复核评审上下文时，两位评审各自的原生聊天均核到宿主在不复制聊天历史的派发中带入四条父聊天的工具输出。旧四轴遗漏了这部分，原实现与标准意见已撤回。旧验收器输出及纠偏原件按发生事实保留，现行 A04 见[系统组合与目标接续准入](#r196-system-and-steering-admission)。旧正式回读 `C:/t/a3320r196-r67-native/a04-consume/readback.json` 的 SHA-256 为 `5717574ff9eb8d3a8e3df110a0612cad0080ba3361f14002225ebb2e048e1c83`。披露核验 `C:/t/a3320r196-r69-standards/previous-a04-review-context.json` 为 `0fffb7a68208f10ebe15a16e9afa8776d01c9662ae749d229f5620922d21dbce`。
+
+<a id="r196-current-admission-and-windows"></a>
+
+### r196 三案正式复核与 Windows 文件入口
+
+冻结 `63959eea` 按原 B26 纠偏案例和原 Windows SDK 任务的环境适应、资源压力两案，逐案核完整差分、历史结果和当前适用性。候选与材料评审均按实际上下文披露。主27以实载 r196、修订 63 和第 69 条原生输入完成同一次初核、复核与最终来源检查。结果为 **3/18 案、3/17 范围、10/52 项义务、0/8 完整功能**。B26 支持了 A04 全部四项义务，整项 A04 仍缺 `v33-system-integration` 范围。旧七案的报告仍归冻结 r195，候选资格为 false。正式报告 `C:/t/a3320r196-r69-batch/report.json` 的 SHA-256 为 `0bdad7da3280a5c954fac1f23ea7c2b0e278409bbbc8be918b3c7a376f6e455c`，同目录回读为 `32a78972fe2ccc7362c6f1fc831e55d586e6284a2cb307bd377a4101e97ec796`，维护图为 `4e9f87c931f23d85854613b77a9909be8a9ef033ecdd7bae4db99f03ea9055ab`，临时检出已归还。
+
+桌面派生的 Codex CLI `0.172.0` 默认入口在启动命令前报告沙箱预配置不可用。原生日志还记录了受保护 Core 登记缺失或过期。用官方支持的单次 `windows.sandbox=mxc` 选择保留受管配置与只读权限，命令逐字节读出了同一 README。随后一次真实 r196 只读审稿在实际项目目录核得两份 README 的哈希和文案，134.411 秒交付结论。两次失败命令的原件、原标记和待回放收据保留，所属进程归零。用户配置及业务源字节复核一致。此结果覆盖显式选择 MXC 的入口，桌面派生的默认路径、独立终端和 Work Local 仍按各自实际环境核验。实测原件 `C:/t/a3320r196-r69-cli-mxc-business/readback.json` 的 SHA-256 为 `ab17fb0259c99aa4938e044251d6a17e096d5e7b407c6b3476084a43c4c15bc6`。 [官方 Windows 沙箱兼容性](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility)
+
+在隔离检出完成 r196 的正式版 `3.3.20` 版本预演。四条安装示例、开发、产品及宿主静态检查通过。30 个包成员仅清单版本发生变化，隔离检出已归还。远端回读确认 v3.3.19 标签，v3.3.20 标签仍未发布。预演回读 `C:/t/a3320r196-r69-version-projection/projection.json` 的 SHA-256 为 `2343307fb743c47a8d163be151482a8eec2f760d9b7d29a4d5b3288d0155d679`。
+
+<a id="r196-current-admission-results"></a>
+
+### r196 正式准入、SDK 生命周期与系统组合复核
+
+同一冻结主体 `63959eea` 新增接纳动态择路、同任务续作、SDK 作用域三案。逐案保留原始业务及对当前主体适用的部分，候选与逐案四轴评审均披露了宿主实际传递的上下文。主27用实载 r196、修订 65 和第 70 条原生输入完成正式初核、复核及末尾来源检查。发版图核回 **6/18 案、4/17 范围、16/52 项义务、0/8 完整功能**，候选资格为 false。动态择路新增两项义务，同任务续作新增三项，SDK 作用域新增 A06 的受控启用、复用、禁用和退出。动态择路仍缺实际生态取舍，同任务续作仍缺主动察觉、必要独立接管及交权后有效推进。两案对应范围仍待验全。
+
+正式报告 `C:/t/a3320r196-r70-batch-exact/report.json` 的 SHA-256 为 `aed6fe703b3a9d1696bfc0718f9c5b941e36f53c9cba8865b4dd3e520e4b4d20`，同目录 `readback.json` 为 `00f5361519a983905c243228afbd075b3c9c79a22dcf2898c3091c7a0a0fc512`，`maintenance-graph.json` 为 `d7293a2944858781f58ddefea8dcc465c8e6f6e320783c0dfb58ed7e0d1ef5a5`。本机验收器改用按原始偏移流式核验归档行和长行。首次正式调用因 Windows 工作目录的斜杠形式与原锚点不符停止于初核，保留原报告 `C:/t/a3320r196-r70-batch/report.json`，SHA-256 为 `973e3a5db100909299d7e2b34f9f8241ade7ffcbc37921f0d5dd50f50faf1103`。重试用原锚点目录及四个新原生调用，通过全部 393 处双阶段来源核对。各次临时检出均已归还。
+
+Windows SDK `0.154.0` 装载实有 r196 包。三次所属进程分别核对基线目录、临时作用域禁用、退出后的恢复与移除，均列出 5 项 Accord Skill。用户配置字节一致，三个 Windows Job 终态归零。本次观察为能力目录与作用域实测，模型及提供方调用均为零。原业务效果来自单独核回的 r195 SDK 案。r196 实测 `C:/t/a3320r196-r70-sdk-exposure/readback.json` 的 SHA-256 为 `97e32ff93e56ac0a3ab5e0eb2bb21bf7a67356a4de78be7c409fa64cbb5eacfa`。
+
+同一冻结主体随即用 `CodexPrimaryRuntime 26.1123.915.0` 所带 Node，在隔离的 Windows/base SDK `0.154.0` 预绑生命周期和作用域两案并实测。独立检查器读回精确安装、信任生效、中断和恢复时保留暂停、拒绝坏候选后健康重试、原生移除及未完成状态保留。四次请求使用固定回环响应，实际模型调用为零。25 个 Windows Job 终态均归零，其中中断组在宽限期后强制回收 6 个成员。五个运行目录已归还，用户配置字节一致，直案冻结源仍供原件核对。执行终态 `C:/t/a3320r196-r70-sdk-native/terminal.json` 的 SHA-256 为 `db5862cf55b16255b106a340a32f04d6925a407b919a175a8c7428ff4c24a57f`，直案覆盖 `direct-records/coverage.json` 为 `f800a7ba9823809b0cebf5e99596b9824f0a45b52063a5af5c3cae7b6accad29`。
+
+两位独立评审者对保留的六案及新增 SDK 生命周期直案签发四轴意见。主27以修订 65 的另外四个原生调用正式初核、复核，并重查 102 个直案源文件。发版图核回当前 **7/18 案、5/17 范围、16/52 项义务、0/8 完整功能**，候选资格为 false。新增范围为 Windows/base SDK 生命周期，A06 已有的两项义务证据继续有效。正式报告 `C:/t/a3320r196-r70-seven/report.json` 的 SHA-256 为 `4d243c1b489d813d43c6cc1595e4675833b9c7cba5ae037e2e39aca729af2c14`，同目录 `readback.json` 为 `01b06f99e21876562c5f12df5c128277b032761b6a30d116ce81b350f806b10a`，`maintenance-graph.json` 为 `5f8456c3920366b1e1eef3992cc5218880e1f6c82641d5076228ded655a1bbd8`。正式准入的临时检出已归还。远端标签回读确认 `v3.3.19`，`v3.3.20` 未发布。
+
+七案报告中的 A04 四项义务已获支持，整项当时仍缺 `v33-system-integration`。先前复核只用了较早的系统组合证据，列出 26 项支持与 9 项未知。随后从 `43a7a505` 的原件核回，同一业务的独立裁定已补足这 9 项，35 项均获该主体有界支持。再查到后继 `70e1742c` 以两相正式报告接纳系统组合等四个父案。r194 十二案批次未纳入系统组合案，各次结果按原主体保留。后继正式原件 `C:/Users/15521/.codex/backups/accord-parent-current-adjudication-20261020-01/formal-admission/admission-result.json` 的 SHA-256 为 `1081f166d5b8a167c49b9e1cf7da28b88cb54ecead3417f924b8401b0228ceb4`。
+
+十案阶段对 `63959eea` 重新核回 E03、E08、E09 的同一业务纠偏、受影响文档和消费方处置，支持“纠正与演进”的限定贡献。3.3.19 原父材料的三个持续条件和桌面模式条件已经逐值对照，主27该阶段的原生输入、修订 67、实载包与应用图已复核。当时待核角色接续、受影响关系及包生命周期和常规入口等现行效果，后续处置见[系统组合与目标接续准入](#r196-system-and-steering-admission)。A08 的异常恢复、人工时间、真实费用与因果净收益继续按原实证限度保留。增量复核 `C:/t/a3320r196-r71-system/correction-consumer-reassessment.json` 的 SHA-256 为 `e5c43d3b0daaa3b440be6b877eef36427396b13958be1f1c61cdf7d1bc53e869`，该阶段角色回读 `C:/t/a3320r196-r71-root/system-integration-continuing-role.json` 为 `2e90002b42d45b4dfac019d2f1083669c511a97b678aa84a51c71823bb301001`。
+
+<a id="r196-cli-entry-admission"></a>
+
+### r196 普通 CLI 交付与入口适用性
+
+同一冻结主体 `63959eea` 保留原七案，合入原 README 双语专业核对、B29 目录迁移和当前入口适用性直案。主27以修订 67、第 71 条原生输入完成正式初核、复核和末尾来源检查，两位独立评审者签发候选四轴。发版图核回 **10/18 案、7/17 范围、19/52 项义务、1/8 完整功能**，A07 完整通过。候选资格为 false。正式报告 `C:/t/a3320r196-r71-admission/report.json` 的 SHA-256 为 `a8c97f281907449abcbc9b290107b9310cb87c6a1ee0e1eb17fa5f15bc9373e8`，同目录 `readback.json` 为 `fd39bac0e3c3e92d437192ce8248a3eb7e2ecdaca5dad5fe6b54a32e2509ee95`，`maintenance-graph.json` 为 `39b3b1cf8072be2a074945a9f6328a6e0db9220981ff5cd4cd81ea983f536b66`。归还准入临时检出。远端再核到 `v3.3.19` 标签，`v3.3.20` 仍待发行。
+
+README 案沿原八份输入核回两件交付与 20 条双语判定，保留两项未知和原来源冲突。B29 沿原四份输入核回两次失败、获准恢复及三件成品，独立复算 10 条迁移记录、5 项源问题和 1 项未知申报量。两案分别保留原默认最小环境与原有效用户环境，复核对当前主体的适用性。三项新义务为 A01 可用交付、A03 实际反馈与恢复、A07 来源正确的专业交付，重叠的可用交付只计一次。B29 首稿的文件摘要已纠正为对原事实 JSON 根节点的绑定，原稿保留。当前 r196 显式 MXC 只读交付与默认入口的命令启动失败仍各按实际入口留证。
+
+入口直案以现行冻结定义和实载 r196 重验六项纳入、三项暂缓及各实际职责。受控进程读取 48 份历史文件、433 个片段、61 项结果连接和全部 30 个安装成员，真实正常退出，所属进程归零，两个控制句柄关闭。首次源重算误用后继草稿并退出 1，修正后用原草稿成功重验。执行终态 `C:/t/a3320r196-r71-entry-process-02/terminal.json` 的 SHA-256 为 `38e4101897a73cb6e4e38f454d074581eb4cc48d12c6c6ef942a869dd6501b2b`。本案确认现行入口适用性。Work Local 实际任务、已选入口交付与生命周期、整版 Astra 独审、托管验证及发行后本机各适用入口仍按原职责推进。
+
+<a id="r196-system-and-steering-admission"></a>
+
+### r196 系统组合与目标接续准入
+
+冻结 `63959eea` 的十三案报告保留原十案，新增同一 B26 业务的目标授权纠偏与暂停恢复两案，以及 3.3.19 原同一业务的系统组合案。A01 的独立目标澄清见证随同底案接纳，只增加一项义务。两位独立评审者签发逐件及合并四轴意见，披露实际继承上下文。主27以实载 r196、修订 69、第 72 条原生输入完成初核、复核和末尾来源检查，四次原生调用的回执均可复核。发版图核回 **13/18 案、9/17 范围、28/52 项义务、2/8 完整功能**，A04 与 A07 完整通过。新增覆盖目标授权纠偏及系统组合。候选资格为 false。正式报告 `C:/t/a3320r196-r72-admission/report.json` 的 SHA-256 为 `98ab1c0107fa156312acee4aacc3bfac81ece80704d2439f21ee9c5367bedd96`，同目录 `readback.json` 为 `d3c165d889c6eb6962d5cc7677a9c9a104c0496211c2f359cd7d3d7ae1997b88`，`maintenance-graph.json` 为 `b514239c240048f7b6dd8fa8d3e995fb8f0cbd148e74aed490f77ea7dc3de65f`。正式准入临时检出已归还，远端核到 `v3.3.19` 标签，`v3.3.20` 仍在发行准备阶段。
+
+B26 复核四条原输入，暂停期间仅执行一次只读操作，两份成品字节及修改时间一致，第四条输入恢复合法工序并更改授权，实际成品随之修正。A03 已获得真实暂停及按当前目标恢复两项证据，无提示主动推进仍待证。A01 六项义务均有证据，整项仍缺已选入口交付范围。A01 见证的原六个节点按摘要覆盖的字段重新定位，保留原成品、原采用、原失败时钟和未知值。合并证据范围 `C:/t/a3320r196-r72-admission/scope.json` 的 SHA-256 为 `168de03b54f01d3f1dd6c8b606c346fcf1feee22061fe24a58ec7700b656e85d`。
+
+系统组合对照原同一业务的 35 项结果谓词、九个角色和六个连续环节。现行桌面角色从三次已核的交权衔接至主27，逐时点读取独写归属。验收接纳 A08 功能侧的同一业务组合及精确候选声明一致性两项义务。余独立平衡影响和持续压力下的退出底线。独立回读复算了原根 174 次响应共 41,121,622 token 及三次 CI 运行的 39,353 作业秒，原压力流程记录了调额、必要工作继续、正常退出和归零。异常替代检查未启动实际进程，人工耗时、实际收费和因果净效仍未知。桌面角色接续 `C:/t/a3320r196-r72-root/desktop-role-lineage.json` 的 SHA-256 为 `0f4a6b6fae3d8ffa9b330c6404436de0493914440f004c6f6ad8a6426949e0fb`，独立影响回读 `C:/t/a3320r196-r72-a08/a08-r196-independent-readback.json` 为 `84e5a84b3f0341d0c55d9cd18b576dc9a7817d722fc05869d956352d29946176`。
+
+剩余正式案为已选入口交付、已选入口生命周期、Codex 入口覆盖、系统影响评估及全宿主生命周期。入口交付与 ChatGPT 桌面聚合职责仍缺现行 Work Local 实际编排和目录、必要的 Hook/MCP 回执、真实成品与同任务终态。A08 仍受 A01、A02、A03、A05、A06 的前置约束。继续并行推进可核的现行依赖及长期启用与关闭对照。补齐资格后完成精确正式版 Astra 独审和托管验证，正式发行并核对公开后态后，交付本机各适用入口。
+
+<a id="r196-matt-skill-adoption"></a>
+
+### Matt Skills 的现行选择与默认 CLI 诊断
+
+11 月 25 日，用户指出维护中反复见到少数 Matt Skills。在同一工作目录对照 CC Switch 登记和 Codex 原生目录，39 项均启用且源路径匹配，目录加载错误为零。按本机原文及宿主策略，24 项默认显式，15 项可按任务隐式匹配。初始提示显示 16 项，其中 `software-factory` 的作者原文要求显式调用。同一个原生目录用「工作流选择、架构审查、任务拆分」返回零匹配，改用原文中的英文描述找到了 `ask-matt`、`codebase-design`、`to-tickets` 和 `improve-codebase-architecture`。`ask-matt` 按这次原始反馈与已核正文、策略摘要成功准备了原生显式项。目录回读 `C:/t/a3320r196-r73-skills/inventory.json` 的 SHA-256 为 `67a03b01397a14e30855b9de66ed1126d57cf1978d1232566812ada3e67e0a02`，查询对照 `native-discovery-comparison.json` 为 `ce7e6d99e715e5a89603190fd3a024d1b6bd8097e1464ba86cd778ca4a6ca269`。 [作者的调用分类](https://github.com/mattpocock/skills#reference) · [Codex 技能元数据](https://learn.chatgpt.com/docs/build-skills#optional-metadata)
+
+主27原生记录从 11 月 24 日 19:38 到第 73 条输入前，完整读过 `diagnosing-bugs`、`research`、`writing-for-agents`、`domain-modeling` 和 `codebase-design` 五种正文。另有一次 `diagnosing-bugs` 限定读取。`code-review` 在该段有搜索记录。先前另有 `handoff` 的原生正文送达及实际接续采用，以及 `retro` 与 `writing-for-agents` 的真实调用及维护纠偏。继续按任务语义查询目录，中文需求可用对应原文术语检索，同时核显式工作流的适用范围、授权及实际作用。当前用 `diagnosing-bugs` 缩小默认 CLI 故障。适合进入实现的缺口用可失败的反馈闭环，进入候选审阅时按固定差分做规格与标准复核。具体工作流按当时的前置和可观察效用选用。 独立回读 `C:/t/a3320r196-r73-matt-independent/matt-use-readback.json` 的 SHA-256 为 `9736308bedec7219fe96e5231edeac84060fc2f3744f0dff988f70e6a1f344f6`。 [原生可选与受托代选的维护原件](#r190-work)
+
+在当前桌面派生的 npm Codex `0.172.0` 上，保留受管配置及只读权限，用标记命令两次和实际 README 一次复现默认沙箱预配置失败。仅为同一命令选择官方 MXC 实现后，标记命令成功，README 字节全等。五次任务所属 Job 均归零，句柄均关闭，用户配置、README 和已观察的 Core 登记状态保持。本轮把差异定位到该入口的受保护 Core 预配置，具体 IPC 分支、独立终端的默认启动及 Work Local 的实际采用仍待各自原件。对照和显式准备回读 `C:/t/a3320r196-r73-skills/selection-and-cli-diagnosis.json` 的 SHA-256 为 `d8a324753b5ee51c6bdecfc616ebdeaef2645c71aed356218c01ad605396b497`。 [官方 MXC 兼容性检查](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility)
+
+### Chat 与 Work 合并后的入口适配
+
+11 月 25 日，用户确认其 Windows 桌面仍分设 Chat 和 Work，创建 Work 对话时无法直接指定本机或云端。该次观察对应 `26.1120.5083.0`。稍后核到本机注册及带窗口的运行进程均为 `26.1120.6357.0`，新版的 Work Local 选择器、账号灰度和本机编排仍待观察。Windows 与 macOS 的公开问题单也有类似观察，原因和影响范围待平台确认。此前的选择器指引只适用于实际显示该控件的环境。本机应等到平台提供可确认的 Work Local 入口，再验该入口的真实任务。其它入口及共用机制继续沿已验证的 Codex 路线推进。版本回读 `C:/t/a3320r196-r70-current-root/windows-app-carrier-readback.json` 的 SHA-256 为 `a240aa145fe679a152cef24a017d8f2bc9efad8df5d02af703c6537769c3895b`。 [Windows 问题单](https://github.com/openai/codex/issues/63042) · [macOS 问题单](https://github.com/openai/codex/issues/63093)
+
+OpenAI 的 Tibo 已宣布，自北京时 11 月 25 日起向少量 Pro 用户灰度合并体验，后续根据反馈扩大。合并后的本机执行入口、路由方式、插件加载及当前账号可达时间仍待验证。官方现行兼容范围按实际编排和执行判定。两者均在本机时，支持已有本机 Hook。Accord 插件附带的命令 Hook 和 MCP Hook 都要求本地编排，即使工具能在连接设备上执行。符合条件的组织可以单独配置全局 MCP Hook，托管 Work 可以使用适用的远程 MCP。 [灰度公告](https://x.com/thsottiaux/status/2125284868414394550) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
+
+沿用现有入口定义和本机插件，按每个实际任务核对界面版本、编排位置、执行主机和业务目录、插件版本、Hook 信任及回执、`accord-state` 实际应答、结果与后态。项目标签及打开本机文件只提供环境线索。宿主确实提供合并版纯本机路径时，用一次有实际交付的任务核对复用。云端形态的可用能力按公开接口和实际加载核验，存量本机任务按原身份和状态保全。证据用于入图并复用同一执行机制。用户原生观察与官方来源在 `C:/t/a3320r195-unified-work-01/verified-sources.json`，SHA-256 为 `2d84da495ddea16aecf48a8cf7d4712b841251ac747500d7dcdb8afe82e633ab`。
+
+入口适用性案复核了 48 份历史原件、433 个片段及 59 项已有判断。本轮用主27实际修订 50 的原生回读和所属 Windows 核验进程的退出终态补齐其余两项。两位评审者独立核实四轴及已选入口的证据边界。主27以第 62 条原生输入和修订 50 完成正式初核与复核。精确 r195 `cb480308` 的三案合并为 **3/18 案、3/17 范围、1/52 项义务、0/8 完整功能**。发版图已读回入口适用性通过，候选资格为 false。这个案例确认入口适用性，Work Local、普通 CLI 的同轮实际加载与交付仍需各自证据。报告 `C:/t/a3320r195-entry-admit-01/report.json` 的 SHA-256 为 `22d1ac10740a0317b6fefba658c2353fa060a0f58433d37d91948578c687c27f`，回读为 `96bc33e8c7ee989f8a0ee270f636c5d156a87f10b7832f31cc083ebc8bb8f1fc`，发版图回读为 `7fc23c773f58f9cbe84fbddfc5535ca010d07c9d8dab42619a8acbeba0b4147e`。
+
+r196 的入口目录、模式选择、案例和范围定义与 r195 相同。独立回读核到 61 项原案结果，原件已供[当期直接观察](#r196-cli-entry-admission)复用。旧 Work 会话目前仍无可归因的业务目录或模式字段，当期实际交付需取同轮证据。差分与原件索引 `C:/t/a3320r196-r70-entry-remaining/readback.json` 的 SHA-256 为 `b4655950062bcdc26f2ee3b7cfd06b6a6077db41c59412612377025f7fcacef8`。
+
+### Hook 与云端链路
+
+冻结 r195 的八项注册包括六项命令 Hook 和两项 MCP Hook。命令 Hook 提供启动与子任务指导、用户输入收据、压缩与恢复提示、中断失效标记和结束时的收据核对。两项 MCP Hook 分别在 Bash 调用后、Bash 或 MCP 调用前检查故障线索。受控 SDK 回合中，仅禁用 `SessionEnd` 的一组在结束时保留一条未绑定输入收据，启用组清理了对应收据。原件仍按该回合归属。目录可见、信任、事件送达、实际动作和后态各有自己的证据。 [Hook 注册](../../plugins/yiyuan-accord-codex/hooks/hooks.json) · [Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
+
+云端可先使用显式 Skill 或适用的远程 MCP 完成可独立核验的有限任务，例如用获准的原件做整理和只读检查。完整链路依赖可信来源的用户输入、控制事件、效果与退出回执。支持这些事件的宿主 Hook，或拥有相关运行职责并读到原生事件的 App Server 控制者，可以为相应范围取证。缺少必要的事件或后态时，图和检查点保留未决，受影响的续作、转交与收尾等候对账。个人 Work Cloud 的插件入口与组织管理员的全局 MCP Hook 各按官方支持范围评估。 [运行职责](../architecture.md) · [MCP 支持](https://learn.chatgpt.com/docs/extend/mcp#use-mcp-backed-tools-in-chatgpt-web)
+
+Work 界面纠偏的原生输入、效应前修订 50、两次文档改动及落盘已逐一核回，当时也校准了 r194 旧段的时间边界。前绑及原行索引 `C:/t/a3320r195-a04-work-origins-01/pre-effect-native-readback.json` 的 SHA-256 为 `a374823dd7c045542c8b19442c860fd1c82b02435c483ee190e08354f12a1c06`。冻结 `cb480308` 的 A04 守卫要求来源版本为候选祖先，实际文档前态、修正和采用提交均在该冻结之后。真实纠偏与归还后态保留，旧独立验收的评审处置见 [r196](#r196-independent-work)。当时的三案结果仍归冻结 r195。
+
+<a id="r194-work"></a>
+
+### 线程消息起轮后接收用户输入
+
+r193 处理主27交接时，在第 400 行的线程消息处停止，实际用户输入出现在同轮第 716 行。原连续记录与最小样本均复现该问题。r194 开发读取器将发往本会话的宿主消息与紧随其后的完成记录配对，随后从原生用户消息与 Hook 回执确认输入。主27在原始 395–718 行的回放中只读到一条用户输入，保留游标再读结果相同。首次搜索超过 16 MiB 的独立限制保留。原失败记录为 `C:/t/a3320r193-main27/tool-origin-review/repro.json`。
+
+跨到下一普通用户轮时，保留游标从轮次上下文起读，先前的启动行可能已在窗口外。首次修正仍会把前一轮的执行标识当作根标识，导致宿主拒绝对账。当前修订在已核锚点、执行身份和模型一致时读取该上下文的根标识，并核对跨轮事件的会话归属。针对性用例已走通用户输入对账与再次绑定，异会话的开始、完成或上下文记录均保留拒绝。
+
+系统影响沿用同一业务 `v33-live-development-20261013-01` 的原件。原任务在同一个 Windows Job 内获得纠正后续作，两项检查成功，进程归零并关闭句柄。174 次主线程响应合计 41,121,622 token，其中 37,360,640 为缓存输入。三次 CI 的作业占用合计 39,353 秒，其中 13,158 秒来自一次仅改记录的重跑。恢复收益与重跑成本可据实评估，完整的人工负担及当前整套系统影响仍缺证。原件 `C:/t/a3320r193-main27/a08-source-review/a08-readback.json` 的 SHA-256 为 `8cec45ce23fe366c29b84932e1a350859165cb544790dbefa724547306197b60`。r192 十二案与 r193 四案按各自冻结主体保留，后续复用索引在 `C:/t/a3320r193-main27/reuse-from-r192-12/index.json`。
+
+工程检查初次测得 4,879,623 字节，原生状态测试模块也超出既有语法树扫描界限。把新增测试移至已有的上下文测试模块，并复用原有隔离夹具后，身份扫描恢复，产品代码与测试降至 4,878,853 字节。两次结果均超过 r193 可用的 4,868,750 字节，原报告分别保存在 `C:/t/a3320r194-main27/static-before/` 与 `static-compact/`。Astra 已独立审阅本次读取器及所需容量。从后续验证起，本修复增加 11,000 字节总额度，保留 5% 储备，文件数、主要指导及功能判据沿用原值。开发包 `3.3.20-dev.48+r194` 的 30 个文件合计摘要为 `a416bbff2a89afb4bab7f7afe2f5747e9a8446a6416c6eb965ea9de62948432b`。本次修复审阅与 3.3.20 整版发行审阅分别记账。
+
+冻结提交 `f3f8bc91` 的 243 个跟踪文件与静态快照逐一相符。开发、产品及 Codex 静态检查通过，141 项定向回归全部通过。维护入口已安装该提交的开发包，原 r193 回退源保留。安装后八项 Hook 均待批准。用户审阅并允许后，宿主回读八项均启用、受信且两处摘要匹配。主27原对话使用 r194 收到第十三条输入并把检查点从修订 10 续绑至 11，两份受保护输入、一项发行条件和十二项未决责任均保留。实载与续绑记录在 `C:/t/a3320r194-main27/developer/main27-r194-live.json`，SHA-256 为 `a3c7dd2df63c6e488190c53719835b301b1864fc5fed20506525d240729bd9c4`。
+
+主27在该修订以原生回执完成六案的初核与复核。六案涉及四个原业务回合，正式接纳 6/18 案、3/17 范围、19/52 项义务，完整功能为 0/8。六案自身支持 17 项，另两项由同批底案和 r178 的独立见证支持。两路评审与正式程序保留了 A02 生态发现、A03 无提示推进和 A05 三项跨回合义务的缺口。完整报告在 `C:/t/a3320r194-main27/consume-six/run-six-main27-01/report.json`，SHA-256 为 `8fc01d5393287fb1ed2b5876167a7af3840aaa08ed13ed0ec0d28e3c8b076c9f`。本批候选资格为 false。公开版本仍为 3.3.19，3.3.20 的正式发行及发布后本机各适用入口的交付由主27继续负责。
+
+Astra 随后从原版的压缩日志追到同一业务区间内根线程派出的七个子线程。根线程 174 个响应及子线程 145 个响应逐条去重，合计 54,440,752 token，其中缓存输入 49,855,232 token。区间外参与者、人工时间、实际账单及因果净收益仍未知。Astra 独立核对了冻结文件、开发机实载、个人信任、主27续绑及六案正式报告，整版意见为暂缓。审阅原件为 `C:/t/a3320r194-main27/astra-release-readback/r194-readback.json`，SHA-256 为 `0587a33439fbd0e94df64e4af4ff8792185fca329622c87698bdcc42a71cdc16`。
+
+主26到主27的交接另有一条可核的实际时间线。主26在一次约 115 秒的压缩后主动提出按需迁移，随后用户许可创建主27。主27先提交只读业务结果，主26核回后明确交出写权。主27提交 `d09f37da`，主26又从 Git 与原生记录核回了这项续作。该次观察支持主动察觉与放权后的实际推进。迁移当时的必要程度、交权前已继承的状态范围仍须分别判断。现行独立附证入口覆盖 A01、A02 和 A04；A05 的登记原案绑定另一业务回合。这些交接事实单独保留，六案正式数字沿用原报告。其余十二案的原件与差异见 `C:/t/a3320r194-main27/release-disposition/release-disposition.json`，SHA-256 为 `73240272f4527163109c9a5fd8e8eafd97889cb0eea8e62d7b8f3572d23c34f3`。
+
+两个 SDK 案的 85 份原件已核对到实际执行路径。Skill 可见性由原 App Server 的目录配置决定。生命周期原案的暂停和继续使用已存输入，结束时无绑定转录，在进入本次改动的读取器前即返回。核验原件为 `C:/t/a3320r194-main27/sdk-delta/readback.json`，SHA-256 为 `6382e4708d71095df8aa9733d7321b06b8e333871dba029dbba11c4fb5555dbf`。
+
+本机关系查询从 A06 找到两个 SDK 案及其各自的适用性路径。两份材料分别核对 21 项和 15 项原效果，覆盖每案 38 条原条件、13 处文件差分、8 项规范差分。原两位评审者完成独立四轴审查，主27使用实际原生输入和检查点修订 17 完成正式初核及复核。该批接纳 2/18 案、1/17 范围，支持 0/52 项义务，完整功能为 0/8，候选资格为 false。两案沿用同一个原 Windows SDK 回合，强制清理和早期独评失败保留。A06 的受控启用、复用、禁用和退出义务仍缺证。本批与前述六案报告各自保留其范围。
+
+正式报告 `C:/t/a3320r194-main27/sdk-applicability-01/run-sdk-main27-01/report.json` 的 SHA-256 为 `e3db5de31df8c76fa73ca4af21b68c6e4a06a370cd70079134a2259c90df3e83`。回读脚本曾将补证字段误作必填，已从保存的正式报告和两阶段原生记录重建回读。原错误记录保留，回读 `readback.json` 的 SHA-256 为 `fddf4a707f3eddec3207e69ea109bd8da2a08c9be5ccd8d0a3e6a55b09dbae89`。发版关系查询已读回两案的正式接纳与仍缺的 A06 义务。
+
+### 三案 CLI 与入口适用性复核
+
+沿精确 r194 冻结主体复核 B29 目录迁移、双语 README 语义评审和 B26 目标与授权纠正。三份原业务记录与 3.3.19 封存记录的规范摘要一致，A01 澄清见证保留独立的原业务标识，并绑定 B26 底案。四份材料合计复算 122 个去重来源，保留 B29 原兼容退出、校验失败及获准修复，README 的 18 项有据、两项未知和来源冲突，以及 B26 的授权变更边界。当前维护者实载只承担现行适用性核查，原 CLI 执行仍归各自历史回合。送审范围 `C:/t/a3320r194-main27/cli-three-01/scope.json` 的 SHA-256 为 `f371f212cd5bbaf40c0dffae36b9dbe31fdb7f198e9b27e7ad30b83ffdf22ca5`。
+
+两位评审签发四轴，主27使用当前修订 21 的两组原生读回完成正式初核及复核。本批接纳 3/18 案、2/17 范围，支持 8/52 项义务，完整功能 0/8，候选资格为 false。A01 的六项义务均获支持，完整功能仍缺已接纳入口的交付范围。B29 另直接支持 A03 的实际兼容反馈及获准恢复，README 另支持 A07 的来源正确交付。发版关系查询从正式报告回读同一 8 项。正式报告 `C:/t/a3320r194-main27/cli-three-01/run-cli-main27-01/report.json` 的 SHA-256 为 `b54e3aa3a99e467bff625c838a2ba541230272582d1be3262bd00b8f449e3007`，`readback.json` 为 `f628774f057425cdf39e3095adb1c84bb5b9816abd3075b31b2af934f7d78993`。本批、此前六案及 SDK 批各自保存正式判据与数字。
+
+入口适用性另核 61 项。已有 59 项从 48 份文件及 433 处精确片段重算，两项由主27当前修订 21 的原生回读及该次任务退出终态补齐。九个入口、六个模式及选择状态维持原决定。VS Code 依共享核心和已有扩展入口证据，保留旧恢复未绑定的观察。Remote 的通信及主机分工沿用连接记录，Work 保留旧目录错位。入口适用性的送审范围 `C:/t/a3320r194-main27/parallel-entry-01/r194-applicability-ccdc9e4f18038755.review-scope.json` 的 SHA-256 为 `7450c14073f9be077054dabf0c3d4ac3646a4d64854447c62373ebd41b864458`。完整能力发现、采纳与生命周期各自待核。
+
+入口适用性直案的独立四轴和正式初核、复核均通过。主27仍用修订 21，两批四个阶段共十二次原生调用均按独立调用标识逐次核回。入口直案接纳 1/18 案、1/17 范围，支持 0/52 项义务，完整功能为 0/8，候选资格为 false。职责适用性的直案已由关系查询回读。正式报告 `C:/t/a3320r194-main27/parallel-entry-01/run-entry-main27-01/report.json` 的 SHA-256 为 `faf6e5a78b3a041b58634da0d8494d2122ec9c56339d07f041acd05e9f2159c4`，`readback.json` 为 `8a376113e3aec0c4a86b4e29fe6542c78314397f313a9994bcb12aea333b4bad`。
+
+完整入口覆盖案回读 83 个旧判据、1,035 处引用和 134 个不同片段。r157、r158 和 3.3.19 的正式接纳仍按原版本记录。现机 IDE 清单核有 9 个命令及 8 项设置，CLI `remote-control` 和 `--remote` 已在原分母。Work 9 月 27 日有意向目录的原生收据，MCP 调用指向仓库目录，10 月 15 日另案可说明当时 Work 参与。当前正确业务目录下必要 Hook/MCP 参与尚无证据。回读 `C:/t/a3320r194-main27/parallel-coverage-01/readback.json` 的 SHA-256 为 `fe2659f7c49745ab317851b6e3c67657b59f580e46f661f981a65f0fb509c979`。
+
+四份分批报告的冻结主体、包和各自资格均已回读。当时六案仍缺现行接纳，涉及已选入口交付与生命周期、完整入口覆盖、全宿主生命周期、系统组合与净影响。已选入口交付、生命周期两案各有同样五处入口依据变化，交付案还更新了共享核心与 Remote 的取证规则，两案结果判据保持。后续沿共享核心复用桌面和兼容编辑器证据，Remote 的必要作用按通信及连接主机的实际职责核实，Work-local 保留正确业务目录的缺口。A05 同案还须核实主动察觉、必要独立接管和放权后有效续作。整版仍须在同一候选上完成适用验收、质量与净影响判断，并符合原发行条件。当前公开版本为 3.3.19。
+
+本轮重新核对启用组和未启用组的共同条件及原结果。应用图从当前检查点修订 21 直接读回新增的长期对照责任，并拒绝与旧修订 20 的绑定。回读 `C:/t/a3320r194-main27/graph-isolation-01/longitudinal-rev21.json` 的 SHA-256 为 `ee65fbbcbdccc617550f7f0e9ef40f29540f3bea79241b9ce4d5928735308d17`。单次验收及发行后均保留这项跨版本工作。 [持续对照](#持续对照与真实观察)
+
+### 十二案联合验收与入口剩余证据
+
+同一 `f3f8bc91` 冻结主体下四份正式报告的案例、原各批签件和原接纳绑定均已精确复算。本轮联合材料保留 12 个案例、13 份已有独立评审材料及各自原业务身份，其中两份为独立补证。重核了 424 个去重来源。联合范围 `C:/t/a3320r194-main27/joint-r194-01/scope.json` 的 SHA-256 为 `44e7845961c3bffc2a06eb5be566abecdb1885a409edec257a1b8d53c1be7578`。
+
+首轮联合范围通过两路独立四轴审阅，主27以修订 23 和六个不同原生调用完成正式初核及复核。该次接纳 12/18 案、7/17 范围，支持 27/52 项义务。A01 的六项义务均有依据，仍缺已选入口交付。A06 在该次仅支持环境变化适应。报告 `C:/t/a3320r194-main27/joint-r194-01/run-joint-main27-01/report.json` 的 SHA-256 为 `5d51a8ab4d72e34db5530c290d5964edc5cd7928fda16811da423e97942c44e6`，`readback.json` 为 `421c02f05c21089f26931c234b4366320c0a36bff3ae62776d548316021f7f0e`。
+
+同一冻结主体的第二轮联合验收只替换了已正式接收的 SDK 作用域材料。两位独立评审者核回十二案原记录、其余签件和 430 处来源，主27用修订 32 的两组实际原生回执完成初核及复核。最新正式结果为 **12/18 案、8/17 范围、28/52 项义务、1/8 完整功能**，A07 完整。发版关系查询已核回 A06 的 2/5 项义务。A06 仍缺全宿主和已选入口生命周期两范围，以及默认及自定义安装加载采用、原有状态和责任保全、更新失败恢复三项义务。A08 仍受 A01–A06 的必要前置约束，候选资格为 false，3.3.20 发版暂缓。正式报告 `C:/t/a3320r194-main27/joint-a06-02/run-joint-a06-main27-01/report.json` 的 SHA-256 为 `17381a79eec86d44d0e3e470e0261ebf21f95adf73db8ae082c446989b306b27`，`readback.json` 为 `a0e7082506b7a7c3e41f31151abe19a68d38acf8a63eb06f770b2e349dc84f92`。
+
+下一轮按真实需要接入 Work-local 现场证据，以补交付、入口覆盖和生命周期的共同缺口。A02 还需核入口发现及必要使用和实际生态取舍，A03 仍缺无提示推进，A04 的义务已有来源、范围仍缺系统组合。全宿主生命周期和系统组合分别沿可用原案复核，保留默认环境与整体净影响的实证缺口。
+
+已选入口交付案的 39 个角色作用中，32 个有其限定职责的来源支持，5 个仅有部分证据，2 个缺实际效果。七处作用缺口集中于 Work-local 和桌面聚合职责，本交付案还有两处原生观察及资源终态待核。交付与入口生命周期旧案的五处入口依据已经变化，交付案的核验说明也有变化。冻结验证器对两案旧记录的跨版本准入均拒绝，现行版本沿直接重审。原各入口的具体作用按当前职责重查和复用。交付草案 `C:/t/a3320r194-main27/parallel-admitted-delivery-01/r194-entry-delivery.draft.json` 的 SHA-256 为 `7978dba7bf82c6d493ba0bbd16e4f0b8f7fd8c5630b1bba2639adb50fa834fd7`。
+
+Work-local 回读复核 19 个原件及覆盖案的八个相关判据。9 月 27 日实际 Work 收据对应宿主生成目录，MCP 查询则沿当时提示词指向仓库，返回该状态键未绑定。10 月 15 日由压缩转录核回原截图，同一 Root 在正确业务目录完成五次 MCP 读取及输入对账，检查点修订 152 到 154，保留 24 项未决，原轮正常结束。证据支持当时的 Work 界面及本机作用。r194 的本地 Work 普通采用仍需从确有必要的真实任务核对本地模式、收据目录、必要 Hook 与 MCP 作用、结果及后态。本次回读 `C:/t/a3320r194-main27/parallel-work-local-01/readback.json` 的 SHA-256 为 `317ed60eb00245b7458a4ba395defe67b1917a2998b1342a5d620f40e9f69822`。
+
+入口生命周期核回 58 项判据及 154 个原资格和结果来源。全宿主生命周期另核回 35 项判据及 155 个原来源，保持原案定义，可按现行规则复核其适用性。原作用证据及其当前适用性的充分性尚为未知，冻结守卫据此拒绝。r194 自定义 Desktop 的八项 Hook 信任、实载及主27的修订 21–23 存续支持该入口真实采用与合同保全。默认环境的实际安装、信任、加载和普通采用仍待实证。旧坏更新恢复与归属保全证据已定位，待整案适用性复核。生命周期回读 `C:/t/a3320r194-main27/parallel-lifecycle-r194-01/readback.json` 的 SHA-256 为 `45ae225fa6c196e5cd7cb0706193ef9cedf25fc39163149777320376b2649c2c`。
+
+A05 剩余三项的旧材料已用 r194 冻结守卫重新复算。主动察觉、必要独立接管、放权后有效续作的各原证明中，分别有 1、6、4 个节点归属不同的实际回合。两份 A08 原案仍同属 2026-10-13 业务，现行仍须核齐各项必要职责、完整质量和净影响。回读 `C:/t/a3320r194-main27/joint-r194-01/continuity-composition-readback.json` 的 SHA-256 为 `8fd44fd98611b054070d4be4c397b9ee0858379e8a7b7ef23fe0380fa7e0c0bd`。
+
+应用图按实际新输入从修订 22 转到 23 的两份原生观察复核。当前轮读取 13 项未决及长期对照责任，前一轮的观察在当前轮绑定下不可用。回读 `C:/t/a3320r194-main27/joint-r194-01/application-turn-transition.json` 的 SHA-256 为 `a976dbdadeac7f0a0b6c26b2e21b9e3a54d556a43865f53d470ce0ee84e9e252`。 [持续对照](#持续对照与真实观察)
+
+### Work-local 实机可见性、接续与生命周期
+
+r194 阶段读取的统一 ChatGPT 桌面应用为 `26.1120.5083.0`，实际安装包有 Work Local 的本地角色及权限分支。官方文档给出的路径适用于界面提供 Local 选择的账号。当时的会话接口将 9 月 27 日已由原始记录证实的 Work 会话和 Codex 会话均归为 `codex`，都没有执行模式字段。冻结后项目索引的 11 条相关记录也只有通用标签。这些观察支持当时的入口机制。账号入口可达性见上方 r195 的合并适配，实际效果须在同一原生会话中核对模式、业务目录、Hook、MCP、结果和后态。r194 安装及来源回读 `C:/t/a3320r194-main27/work-live-capability-01/readback.json` 的 SHA-256 为 `4016a5cb157de8334879a07fc63be754466dfbac42536049ceec263c3de796ec`。 [OpenAI 桌面入口与权限](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+
+真实 Work 任务「确认r194卡点」已完成，索引将该会话归入同名 ChatGPT 项目。本机仓库项目有独立的项目标识与路径。该任务对 `38ff136a` 中本文件第 79、83、91、95 行的引用均与原文相符，答复明确记录本轮未收到 Accord Hook 回执。会话的工作目录为空，现有回读缺执行模式及 MCP 调用回执，按原题和会话标识查询本机 Codex 记录也无匹配。本次任务未观察到 Accord Hook 或状态 MCP 的生效，Work-local 模式及本机仓库挂载仍待从有明确本地执行身份的任务核验。同名文件夹标签曾被当作本机路径依据，现按实际项目标识归属。回读 `C:/t/a3320r194-main27/work-actual-01/readback.json` 的 SHA-256 为 `efde9c5c1b75c06107345415fe3284b19d640a6cce2ec02b193098623169e28a`。
+
+2026-11-25 用户同意在查实 Work 无法支持本包时收敛到 Codex。OpenAI 当前确认编排与执行均为本地时，Work Local 和 Codex 保留受支持的 Hook。云端编排只支持符合条件的组织管理员全局 MCP Hook，插件命令 Hook 在该编排下不可用。冻结 r194 包包含本机命令 Hook 和 `accord-state` 本机进程，故云端 Work 无法完整运行本包。9 月 27 日的旧 Work 原生回执支持平台机制，r194 的本地采用仍待实际验收。本轮确认现有 Codex 发行包与已选 Work Local 验收各自的边界。 [OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) · [云端编排与本机访问](https://learn.chatgpt.com/docs/enterprise/cloud-local-access#check-hooks-and-network-compatibility)
+
+自动交接从主26、主27的实际原生记录核回。上次压缩记录到主26主动提出具体交接约 213 秒，区间内未出现新用户输入。用户明确授权后，主26在核回只读交付后转交唯一写权。主27在其直接收到新原生用户输入前提交 `d09f37da`，源端独立核回，接收方当时的冷启动检查点仍未绑定。独立历史事件支持主动察觉及交权后实质续作，容量阈值、必要接管及冷绑定自动化仍有缺口。五项冻结定向检查核当前输入、暂停、源保护及结果回读机制，现行登记 A05 仍为 3/6。原件回读 `C:/t/a3320r194-main27/parallel-a05-next-01/readback.json` 的 SHA-256 为 `5a78d1b0cd18cf6311a58adb71e57d34c98cea316b08d078ecf8c1b566de3706`。
+
+生命周期重算现机 r194 实装的 30 个包成员，均与冻结物相符。自定义 Desktop 活动修订 25 核回运行时及保护合同，八项 Hook 信任沿原回执。原默认 CLI 普通使用归旧 `0.163.0` 与 25 成员包，r194 实际默认采用仍无对应证据。已复算 3.3.19 的旧派生准入只校验对应回合、顺序及源摘要，r194 还要求相关义务的原始或明确来源判断为真。r158 的两项旧恢复和保全判断具备该局部值条件。全宿主 parent 守卫在总对齐叶或默认采用叶未知时分别拒绝。只读核验复算结果 `C:/t/a3320r194-main27/parallel-lifecycle-next-01/readback.json` 的 SHA-256 为 `8a7ff8be81a879653b15c96025d7c98e4180ce28ab439a4bac3b2318e3a49222`。
+
+冻结 r194 已正式接收 A06 的受控启用、复用、禁用与退出义务。原 r192 Windows SDK `0.154.0` 固定响应回合中，四份提供方请求逐一匹配实际原生线程和轮次，均排除了进程内禁用的受控 Skill，并保留 Accord 可用。新进程重新发现启用的受控 Skill，清空额外搜索目录列表后，宿主目录索引移除了该条目。原 25 个 Windows Job 终态均归零，其中两组在宽限期后强制回收。该单案通过独立产品、规格、实现和标准审阅，以主27修订 32 的实际原生回执完成初核、复核。支持 `a06-enable-reuse-disable-exit`，覆盖原固定响应机制对 r194 的适用性。真实 r194 SDK 新执行、普通模型采用及全宿主生命周期各自仍待取证。正式报告 `C:/t/a3320r194-main27/sdk-exposure-a06-01/run-a06-exposure-main27-01/report.json` 的 SHA-256 为 `6f2c2bed5135ef405771d7c11e93048eb9b2a95ab8ad899cc330bd9294be0b33`，两相回读 SHA-256 为 `dbe1bdd857b0475b7f63aacd7e1702995b12c789a299b4c86b8e5f308e06dc0e`。
+
+### 系统组合与独立影响的原案复核
+
+两案均源自 `v33-live-development-20261013-01`，当前案例定义与原 `6c309013` 逐值一致。原系统组合贯通 Root 授权、CLI 独立评阅、Root 落实纠正、Windows Job 限额调节、已启动任务续做及资源归零。原裁定保留 2 项职责、5 项质量轴和 1 项情境的部分支持。r194 已接纳的 A05 连续性案与它同属该业务，三项自动接管义务仍缺证。现行其他纠错和资源案按各自执行身份提供证据。CLI、Desktop、SDK、IDE 和 Remote 的作用沿证据中的实际角色与发生阶段核对。
+
+原独立影响评估支持有界的质量、用量与负担判断，保留人工时间、实际收费和因果净值的未知，以及原超时、重工等负面结果。Windows 受压调节观察了原任务正常完成、Job 归零和配额撤除。原故障替代检查未启动 OS 进程，作为该压力任务的异常和取消退出证据仍不足。验收接受资料充分的中性或负面影响判断。
+
+回读核实了 35 个去重直接来源、两案各 139 处源码差分和 41 项规范差分，以及旧四条派生链的 31 个节点。3.3.19 归档正式裁定保留原主体。旧链保有原始结果和限度，r194 四项精确结果谓词均缺值，也没有当期充分取证的解释。r194 现行计划的范围声明已与精确包、联合报告和公开发行后态核对。当前 A04 仍缺系统组合范围，A08 两范围及四项义务均待验证。最新正式联合仍为 12/18 案、8/17 范围、28/52 项义务。回读 `C:/t/a3320r194-main27/system-case-applicability-01/readback.json` 的 SHA-256 为 `9544210485a6210161e4dd34524e7ed6c50013b542ae287bb359bd95c5d608b7`。
+
+### 3.3.20 正式发版准备
+
+r194 阶段用户曾指定以正式发行为主线。Astra 独立预审了精确 r194 联合报告及系统原案复核，当时仍待补六案及相应义务。11 月 26 日前一轮先做通接管，本轮恢复发版主线。最终候选仍须以同一提交、包、正式验收结果完成发版前独审与托管验证。验证工作流覆盖七组系统与 Python 组合并有原生生命周期检查，执行时绑定最终提交。当前公开安装来源为 v3.3.19 的 `f9eae894`。 [托管验证](../../.github/workflows/validate.yml) · [公开发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19)
+
+在隔离检出预演正式版 `3.3.20` 的版本投影。同步插件清单、机器声明及三份文档中的四个安装示例。30 个包成员中只改清单版本，预演摘要为 `54155866e8f084d06cfea880f58f964fbe270debcced9122485ec8e5cf729b26`。开发、产品、Codex 静态检查与四项安装用例通过，正式资格仍为 false。隔离检出已归还。精确预演记录 `C:/t/a3320r194-main27/ship-projection-01/projection.json` 的 SHA-256 为 `a352c52680c7b35e9cb673fb6ab5d8442571a7553760cd92efcb57751ef18e2d`。发布后的本机切换清单已据实际来源、信任和回退职责准备。 [Windows 切换清单](C:/t/a3320r194-main27/ship-projection-01/windows-cutover.zh-CN.md)
+
+用户实机确认 Windows 顶栏「文件 → 打开文件夹」进入项目根选择器，也确认可先选「不在项目中工作」再绑定本机目录。切到 Codex 视图并悬停，可看到该版本侧栏的会话类型。旧「确认r194卡点」经用户从归档界面确认属云端。新任务「检查发版证据缺口」已交付与当前联合结果一致的诊断，原生索引仍归同名 ChatGPT 项目且工作目录为空。按该任务精确标识核对本机索引、转录、仓库状态键，均无匹配。悬停弹层在本次显示「工作」，纯本地编排及 Accord 同轮作用仍待原生回执。本机回读 `C:/t/a3320r194-main27/ship-work-local-01/new-work-task-local-readback.json` 的 SHA-256 为 `21115ec4e911b473b9b95ec458d6d661f455cc8fd4f55b857d829e59d13aa7b1`。 [桌面工作入口](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex#start-on-desktop) · [Work 环境选择器](https://learn.chatgpt.com/docs/get-started-with-work) · [本机访问与 Hook](https://learn.chatgpt.com/docs/enterprise/cloud-local-access#check-hooks-and-network-compatibility)
+
+默认配置取证沿现有授权和实装，以进程级过滤启动独立 Codex CLI `0.172.0`，在仓库做真实的发版后切换清单任务。已核原生输入捕获及实际调用 Accord 技能目录。目录读取通过独立 App Server 返回 79 个已启用 Skill，当前证据对清洁默认环境的隔离不足。运行在 210 秒超时，交付、最终用量和自然退出未建立。受管 Job 已强制归零，共享配置和检出均核回。主27据已核源码另完成切换清单。尝试回读 `C:/t/a3320r194-main27/ship-cli-real-01/attempt-readback.json` 的 SHA-256 为 `f550e31a6b1ed5d89900b076c487a95ec703c323e3d3e888048099a243d8074e`。r194 联合正式结果仍以 12/18、8/17、28/52 的原报告为准，3.3.20 发版暂缓。
+
+<a id="r193-work"></a>
+
+### 桌面切换模型后的普通轮次
+
+用户确认本次输入读取器按共享 Codex 核心验收。同一项目的桌面与 IDE 扩展共享活动对话，可从两端打开并续作。使用同一 Codex 扩展的 VS Code、Cursor 等兼容编辑器复用现有核心证据。OpenAI 入口页仍使用 Windsurf 旧称，产品方已于 2026-06-02 将其更名为 Devin Desktop。Remote 只传递输入、审批和结果，使用既有通信记录，任务执行与恢复归连接主机。发行前验收和发行后本机交付均按实际安装位置与执行职责计一次。原入口选择与历史观察继续保留。Astra 已复核并撤回 VS Code、桌面 Remote 与手机 Remote 的独立实测要求。此前 Work-local 的工作区错位现已定位到诊断提示词。旧默认 CLI 对 README 的源审和旧自定义环境的目录迁移均已实际使用 Accord。r193 自定义维护环境的实际采用已核，精确 r193 默认环境中的普通业务采用仍缺原件。 [OpenAI 对话同步](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [兼容编辑器](https://learn.chatgpt.com/docs/codex/ide) · [Cognition 更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) · [Remote 主机职责](https://learn.chatgpt.com/docs/remote-connections#what-comes-from-the-connected-host)
+
+主27收到第五条输入“继续。”。r192 在旧轮正常结束、新模型设置和普通用户新轮启动之后，遇到带云端 Skill 预算和模型身份的原生状态记录，随后两次读取和一次实际绑定均遭拒。检查点仍为修订 4，原有 12 项未决责任保留。冻结版此前的十二案和工具消息起轮故障仍按下节原件解释。
+
+r193 工作树按同一线程、工作区、前后根轮、宿主指导来源和相邻新上下文核验这条记录。Astra 指出的会话身份冲突和旧轮标识复用已修正并经其源码复核。30 文件开发包 `3.3.20-dev.47+r193` 的 SHA-256 为 `7c4cdd0967ee10a40affd80135d8a3aa50b2edf769a5dac6e8ea136c866f3621`。主27用本轮原始记录与检查点副本调用公开读取和绑定入口，副本从修订 4 保存到 5，输出条件、受保护输入和 12 项责任均保留。原件 `C:/t/a3320r193-main27/final-r193.json` 的 SHA-256 为 `e2f8c2c4735b241ec57602b649f0f3727738617764f3aa0ece0fe8d2246f5ca7`。在这次隔离回放时，维护入口实际绑定、整合检查和业务适用性均待核验。公开版本为 3.3.19，3.3.20 的条件发行和发布后本机各宿主入口交付继续由主27负责。
+
+旧工程额度为 5,110,000 字节，保留 5% 后只余 640 字节。修正初稿未预留专项容量。第一次整合计量为 4,869,892 字节。检查点测试共用 31 处 Node 启动和 21 处预载准备，净省 4,295 字节，同一模块 221 项测试通过。加入成功绑定回归后的第二次计量为 4,866,064 字节，两次均超出旧可用上限 4,854,500。原件分别为 `C:/t/a3320r193-main27/static-02/product.json` 和 `static-03/product.json`。经 Astra 复核，从下一次验证起为本次模型切换的身份校验、正常写入和拒绝反例分配 15,000 字节总容量增量。新容量 5,125,000 字节保留 256,250 字节维护储备，可用上限 4,868,750，文件、主要指导和功能判据沿用原值。
+
+开发、产品及 Codex 静态检查随后通过。测得 243 个文件、主要指导 22,450 字节、产品代码与测试 4,866,055 字节，扣除储备后余 2,695 字节。真实来源数据夹具已通过历史身份扫描，普通轮绑定正例已从持久检查点核回同一输入和修订 2。Astra 独立展开两组共享夹具，核到整个检查点测试模块的断言、程序参数与运行环境保持等价。静态原件在 `C:/t/a3320r193-main27/static-04/`。
+
+开发包冻结在 `dd417d7e`。27 项原生读取器回归和 221 项检查点模块测试均通过，运行中的相关文件逐字节保持。维护者入口升级后首次观察到八项 Hook 已启用、零项受信，在途会话仍以 r192 应答。用户随后完成个人审阅，宿主回读八项均受信且两处摘要全部匹配。主27收到第六条输入并从同一真实会话读到 r193。首次绑定在写前遇原生记录并发追加，原检查点字节仍为修订 4。再次检查后成功绑定，独立回读为修订 5，两份受保护输入、一项输出条件与 12 项未决责任逐项相同。维护机原件 `C:/t/a3320r193-main27/developer/main27-r193-live.json` 的 SHA-256 为 `aa18125a896d195bed0619ad125dffd5bcdb1fd81cacd6f6a8cf03659c5c0a57`。冻结版当前正式业务准入另按本次底案、评审及两阶段观察核实。
+
+全宿主生命周期旧案的 155 个来源、130 项源码差异与 39 项规范差异已逐项回读。r158 当时接纳更新失败恢复与归属保全两项，默认及自定义环境的实际使用仍缺证。r193 的真实续绑补充了在途桌面的采用和合同保全。当时提交的整体适用性谓词含未决值，冻结验证器拒绝了这份输入。按用户随后明确的范围，VS Code 及兼容编辑器共用 Codex 核心，桌面与手机 Remote 只承担通信。该拒绝不能作为单测这些客户端的依据。9 月 27 日的 Work 实际运行在宿主创建的工作目录。诊断提示词指定了仓库目录，导致 MCP 查询了另一份状态。Work 已交付约定的两份报告，正确目录下的 MCP 状态联读在该次没有发生。10 月 15 日另一项 Work 业务有同一任务的本地执行与交付记录。两项原件分别为维护机备份 `accord-work-entry-composition-20260927-01/root-readback/reconciliation.json` 与 `accord-parent-closure-20261015-02/work-existing-ui-effect-review.json`。诊断原件为 `C:/t/a3320r193-main27/whole-host/r193-parent-hold-diagnostics.json`，SHA-256 为 `688cc6705c45436277ba949480fe83a9b4dadd2046458356f848cc0d78eec6c0`。
+
+冻结 `dd417d7e` 的首批正式业务结果已完成。两位独立评审分别签发产品／规格与实现／标准两轴，主27在同一活跃修订 5 上用六次不同的原生读取完成初核、复核。B26 受理原案的目标纠正与暂停后恢复，派生两项输入边界义务。A01 补充见证 `actual-a01-96276ddf` 保留独立业务身份，正式支持 `a01-ambiguous-goal-to-requirements`。本批覆盖 1/18 案、1/17 范围；A01 仍缺 `a01-usable-delivery` 以及普通 CLI 交付、已接纳入口交付两个范围，候选资格为 false。原件 `C:/t/a3320r193-main27/run-b26-a01-01/report.json` 的 SHA-256 为 `21cbb127c008a3c342fd0d03c8b2d8d626dcde814e47731292dd6deff330c2ef`。r192 十二案保留原冻结主体。
+
+同一 r193 冻结主体随后合入 README 审阅、B29 目录迁移及 61 项入口适用性记录。两位原评审按四案签发，主27在活动修订 7 完成初核和复核。正式报告受理 4/18 案、3/17 范围、8/52 项义务，完整功能 0/8，候选资格仍为 false。A01 的六项义务均已具备，整项还缺已接纳入口的交付范围。私有预检曾预计七项，正式报告写出后末项对比失败。复查发现 B29 在处理不兼容输入时保住原数据，经获准修正后成功交付，其已签原记录直接满足 A03 的反馈与恢复判据。两位原评审分别核回第八项，B29 和 README 的可用交付义务仍只计一次。正式报告 `C:/t/a3320r193-main27/sdk-implementation-joint/run-four-main27-01/report.json` 的 SHA-256 为 `cdd1e474bd7d562b1ce0463b4d3a77dd47ae14e91a566665de60cd05ee73240f`。不同冻结主体的计数分别保留。
+
+<a id="r192-work"></a>
+
+### 十二案联合验收与 Astra 发行前审阅
+
+用户确认由 Astra 审阅此前工作，原条件达到后发行。该指令进入主27的同一原生轮，检查点随实际新收据对账到修订 2。封存修订 1 的检查点以复核十一案和 A05 的历史观察。联合消费器分开核验封存原件与当前回执，反例确认旧收据不能充作当前回执。两位原评审签发的四轴范围逐字段不变。主27以修订 2 和六次独立原生读取完成新的初核、复核，分别核到请求与观察身份。冻结主体仍为 `7c24f383`，正式报告 `C:/t/a3320r192-main27/joint-r192/run-twelve-main27-01/report.json` 的 SHA-256 为 `1dfdbdb5567ac6bf275d938088a43af2e82666fe51d55e5907f367c2ffcdae9b`，回读记录的 SHA-256 为 `64699bbe4f0a064be2ef90dbb682556a77be31ecdc3028c4e113a8cf0875f7d8`。
+
+正式结果接收 12/18 案、核过 6/17 个范围、支持 26/52 项义务。仅 A07 整项通过，候选资格仍为未通过。新增 A05 三项有据义务，A05 原案的无人提醒察觉、必要独立接管、源端释放后的有效续办仍待证。待验六案是入口覆盖、入口交付、入口生命周期、系统组合、系统净影响和全宿主生命周期。当前维护交接和本轮两阶段原件保留各自的实际范围。
+
+独立子任务的原生记录确认 `gpt-6.2-astra`、推理强度 `high`。Astra 复算冻结开发包的 30 个文件及 29 份全量原件，核对 1,582 项 Windows 回归和两份既有局部报告，未发现足以撤销这些局部结论的新产品缺陷。审阅期间十二案正式运行由主27另行完成和读回。Astra 确认工具消息起轮的接续曾真实失败，并判定正式发行须暂缓。审阅报告为 `C:/t/a3320r192-main27/astra-release-review/independent-review.zh-CN.md`，SHA-256 为 `73b1c83956b57c89fae48d88380ce1e330c3aff9abbd62603c0cb5452d98db93`。
+
+发行仍须核回剩余必要功能、同一业务的系统组合、净影响与质量底线，以及精确正式版本的本地独立复核、托管检查和公开对象。净影响评估依实证给出处置，正收益无硬门槛。正式发布并复核公开后态后，继续完成本机所有宿主各适用入口的安装、实际使用核验和收尾。
+
+### A01 既有业务原件的适用性
+
+从 3.3.19 资格归档复核 `actual-a01-96276ddf` 的六段业务链和 59 份来源摘要。原底案与此次十二案接收的目标纠正底案相同，补充见证保有自己的实际业务身份。冻结验证器在原发行时点重算支持该义务，直接提交旧材料到 r192 则被当前主体和包身份校验拒绝。v3 续用路线和 A01 判据均可沿用。由原执行主体到 r192 的 114 处文件差分与 34 项规范差分已有索引，须核对与本义务有关的影响、当前条件和独立评审，再按同次初核、复核判定。该义务仍待证。维护机复核记录 `C:/t/a3320r192-main27/a01-applicability-source/readback.json` 的 SHA-256 为 `cc3b41de4e241fc10bda413af14af17549325232933e3618cd9a708cabb818d3`。
+
+对冻结 `7c24f383` 的上述差分已逐项核对。v3 待审材料保留原六段业务和角色，以 23 项新增来源说明开发包、隔离 App Server、桌面观察和验收规则的变化。冻结验证器在独立评审环节拒绝了尚未签发的材料。待审原件为 `C:/t/a3320r192-main27/a01-current-material/a01-witness.unsigned.json`，其业务证据规范摘要为 `85c3fb673d55b70f4ab55087592233fa9c0a0370f485a41b7492b52e64bbeb14`。现有十二案的正式结果仍按其签发时的主体和范围计入。
+
+### 主27正常轮次与十一案联合验收
+
+用户在主27的新原生轮继续。状态服务读回完整用户输入，主27以当前收据绑定原发行目标、保护条件、输出条件和未决工作，修订 1 为活动且已对账。已核实主27仍为共享检出的唯一写入方，主26和主25保留恢复。对应原件为维护机 `C:/t/a3320r192-main27/main27-live-readback.json`。更早的工具消息触发轮保留原起点失败。
+
+冻结 `7c24f383` 将原八案、Windows SDK 两案和入口适用性一案合入同一次验收。两位评审按同一材料摘要签发四轴，主27使用当前同一原生轮的两组独立读取完成初核和复核。正式结果接收 11/18 案、核过 6/17 个范围、支持 23/52 项义务，A07 整项通过。联合预检曾将系统组合的单案覆盖要求用于普通范围，经按原机器规则修正后，保留原预检和正确结果。正式报告 `C:/t/a3320r192-main27/joint-r192/run-eleven-main27-01/report.json` 的 SHA-256 为 `cf376852ed0cd81a38d0c3751b283f18ae5bd3defea7ee59edeada956d808221`。
+
+同一冻结主体另行接收 A05 的原案 `v33-autonomous-continuity-live-development-01`。四轴复核按原 `6c309013` 和原任务保存的结果及失败判定当前适用性，主27用自己的同一原生轮完成初核、复核。局部报告支持同任务续办、失效后先核效果且无重放、继承及恢复成本三项。无提醒察觉需要、必要独立接管、源端释放后的有效续办三项含其他任务的关键阶段，仍按原判据待证。A05 整项、系统级范围、增量价值与发行条件仍待核验。局部报告 `C:/t/a3320r192-main27/joint-r192/run-a05-main27-01/report.json` 的 SHA-256 为 `3fadffe7a8f44409d02b6a1366f40ddf27aec138a804b2b479856432bd1a56b5`。与十一案共同核定的结果见上述十二案报告。
+
+### 八案合流与主仓接管
+
+同一冻结提交 `7c24f383` 在两批六案的基础上合入 B29 目录迁移和 A04 系统性纠偏。主26以第 110 条真实输入及修订 105 完成初核与复核。合并报告接收 8/18 案、核过 4/17 个范围、支持 23/52 项义务，A07 为唯一完整通过的功能。A04 的四项义务已有支持，整项尚待系统组合范围通过。其余 10 案、整体质量、增量价值及发行资格仍按原判据核验。维护机原件 `C:/t/a3320r192-root/ordinary-cli/run-eight-main26-01/report.json` 的 SHA-256 为 `58a1581ca027eba0be59f68d231391e68638972431243a757350ff5c2f677460`。
+
+用户选择按需新建主27并核验接管。主27对照 B29 原生业务输入和冻结映射重算 10 条记录、5 个源问题及 1 个未知申报量，三件交付与原阶段快照逐字节相同。主26独立核回结果、停止写入，并经桌面消息明确交权。主27自此独写主检出，主26与主25保留只读核实及恢复入口。接管时 `main` 干净于 `8767f32d`。源检查点保有原目标、发行输出条件和 32 项未决责任，交接时无用户暂停。维护机原件见 `C:/t/a3320r192-main27/b29-first-readback.json` 和 `C:/t/a3320r192-root/transfer-source-readback.json`。
+
+主27的状态服务实际应答 `3.3.20-dev.46+r192`。冷启动和交权消息到达后，均观察到本聊天的修订为 0、状态未绑定、原生输入收据缺席。八案正式初核与复核使用源端收据；后继状态仍须由其自己的原生输入建立。这次是依用户选择完成的桌面交接，保留为当前维护的实际续办。自主判断、独立接管及恢复仍按各自登记案例与实际原件核验。正式发行并核回公开后态后，沿已授权范围完成本机所有宿主各适用入口的安装、实用核验和收尾。
+
+主27后来在工具消息触发的同一轮收到真实用户输入。桌面原件、Hook 文本与原生记录均匹配。按现行接口重放后，收据已更新并解除输入隔离标记，修订仍为 0。原生读取器先遇到本轮的桌面消息工具记录，返回 `native-input-origin-unavailable`。主27的桌面观察须在有独立有效起点的原生轮次核验。受控 Windows SDK 两案沿其自己的原生来源完成。维护机原件为 `C:/t/a3320r192-main27/native-input-recovery.json`。
+
+<a id="r192-windows-sdk"></a>
+
+### Windows SDK 生命周期和作用域
+
+冻结 `7c24f383` 在 Windows/base 的 Codex 0.154.0 上通过实际 App Server 工序。启动前固定两个登记案例、30 个包文件和八项 Hook 精确身份。原件复核覆盖隔离加载与信任、原生中断使先前就绪状态失效、恢复及后续输入保留暂停、单进程限制 Skill 后在新进程恢复、拒绝坏市场后精确重试，以及卸载后保留未完状态。四次固定响应，真实模型调用为零。25 份 Windows Job 记录终态均为零，其中两个阶段由 Job 回收各六个在途进程。五处临时根已归还，受保护文件摘要一致。维护机原件为 `C:/t/a3320r192-main27/sdk-base/main27-source-readback.json`。
+
+两位评审分别签发产品与规格、实现与标准，核对 36 项直接判据。两次派发均请求不复制历史；原生记录显示两名评审实收相同的四条既有桌面消息，已按源摘要披露。初核与复核分别核对 87 份封存来源，局部报告正式接收 SDK 生命周期和作用域两案。首轮局部报告的空评审包触发校验错误，原件保留。按实际四轴评审重验通过，正式报告 `C:/t/a3320r192-main27/sdk-base/scoped-admission-02/report.json` 的 SHA-256 为 `9bca6e5a9dda7678cbab38fc05169d9cb84fe66f49578cd8f7ecd29503f1d79a`。两案随后合入上述十一案联合观察。
+
+本机独立 CLI 0.172.0 与案例绑定的旧版均声明上述工序直接调用的九项接口，工序所用请求字段一致。原标准预检拒绝将 0.172.0 作为 0.154.0 的登记案例主体。维护机比较见 `C:/t/a3320r192-main27/windows-sdk-native-contract.json` 和 `windows-sdk-r192-preflight.json`。
+
+以本机独立 CLI 0.172.0 二进制启动隔离 App Server，核实冻结 r192 的 30 件实载文件、八项 Hook 信任与四次固定响应，真实模型调用为零。实际复核了中断与暂停恢复、拒绝坏更新后的精确重试及卸载，25 份 Windows Job 记录终态均为零，中断阶段由 Job 回收。五处隔离工作根均已释放，三份保护文件摘要一致。此观察限于对应版本的 App Server 机制，供 A01 当前适用性和入口差异核对使用。普通 CLI 业务仍按其实际入口效果核验。维护机回读 `C:/t/a3320r192-main27/standalone-cli-172-r192-native/current-source-readback.json` 的 SHA-256 为 `c26bc431b2f48824ba2efd5a67875c46100add7f3c31edfae3135cce8bea748b`。
+
+### 入口适用性与覆盖
+
+入口适用性和覆盖两案的冻结声明保持，旧原件分别重核了 61 项与 83 项。现行完整包和相关执行源发生变化，两案沿 r192 各自形成直接记录。入口适用性初稿已有 59/61 项原件，随后实读主27当前原生身份、输入收据和活动检查点，同轮另行核查 25 个去重来源及 Windows Job 零占用、关闭。61 项证据用于上述联合验收，支持六项选定和三项延期，混合入口延期的普通 Chat 能力仍未知。覆盖案保留桌面 Remote 的通信端和已连接主机角色。旧材料记录的是当时观察到的主机侧行为，现行归属见上方 r193 范围。维护机材料在 `C:/t/a3320r192-main27/entry-sources-review`。
+
+### 长聊天中收到新的普通输入
+
+主26在 r191 已核过较早轮次的两张图片。当前轮次保存进度后又收到一条输入，收据随之更新。原件完整，但查询和保存都停在常规读取上限。[现场失败及冻结回归](#r191-work)
+
+r192 复用原流式读取验证已保存的前缀，再按原生记录顺序核对当前轮次新增的输入。用第 108 条真实收据及检查点的隔离副本回放，公开状态接口返回完整输入，按原部件读回两张 PNG，正常保存从修订 102 到 103，目标、输出条件及 32 项未决保持。真实检查点仍由主26单独持有。相同副本在 r191 复现了原故障。原对照见维护机 `C:/t/a3320r191/developer/source-replay-r191.json` 与 `source-replay-exact192.json`，后者使用全部 30 个文件与 r192 工作包逐字节相同的副本。
+
+独立审阅又发现，新增一张未审图片时，初版返回的审阅指引无法执行。修正后复用现有的分页、逐部件读取和显式输入对账。已有当前轮检查点时，审阅、对账、持新收据保存分别核实。首次进入真正的新轮次且缺该轮检查点时，普通读取范围内仍可正常保存；超出范围时保留未决。实际维护入口和发行资格按原条件分别验收。
+
+冻结提交 `7c24f383` 的 30 个包文件已在维护入口逐字节核对。本人允许后，桌面实读八项 Hook 均已启用、受信，两组摘要全部匹配。主26的状态服务实际应答 r192，读回第 109 条输入和较早轮次的两张原图。返回的 PNG 分别为 10,678 和 12,301 字节，逐张重算摘要与原件相同。正常保存后独立复读，真实检查点从修订 102 进到 103，目标、发行输出条件及 32 项未决全部保留。当时由主26独写，主25保留恢复入口。此次覆盖同一聊天续办，自动交接及后继接管仍依各自判据取证。原件见维护机 `C:/t/a3320r192-root/developer/hooks-after-trust.json` 和 `main26-live.json`。
+
+三项冻结静态检查通过。Windows 的 109 项关联测试通过。相同的七项附件与跨轮用例在 Windows Python 3.13.14 和 Ubuntu Python 3.14.4 均通过，两份临时检出已回收。Windows Python 3.15.2 的冻结全量分四组执行，共 1,582 个不同用例，全部通过，零跳过，耗时 44 分 2 秒。独立复核比对了五份检出的源码、逐项结果与退出状态，终态所属进程为零。维护机原件为 `C:/t/a3320r192f/independent-suite-readback.json`，SHA-256 为 `a6d1b40d2d50bfbdbae0977756330bb658f32a1e00ffe101c7fb0d846cac1e84`。七组托管矩阵按发行流程单独核验。
+
+四个分组临时检出已归还。清理前复核各组的 243 份源码、退出记录和零占用，清理后核回 29 份原件的摘要及仍用于验收材料的根检出 `C:/t/a3320r192f/s`。收尾原件为 `C:/t/a3320r192-main27/frozen-shard-closeout.json`。
+
+冻结树的 61 份 Markdown 共核对 966 处本地引用，其中 665 处带有 Markdown 锚点，13 处共享 Skill 源文引用在渲染后的插件目录中解析。双语首页的 Antigravity 行指向 CLI 更新前后的工作区记录，并单列实际安装说明审阅。工作区发现的五个 Skill 及两份审阅稿各有独立原件。[宿主版本与工作区记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options) · [审阅稿和维护者采纳](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install)
+
+冻结 r192 的正式验收已完成首批三案的初核与复核。双语 CLI 说明核对了 20 项主张，其中 18 项有来源，2 项保留未知。另两案共用同一次 SDK 交付，核实了受限资源下的环境适配与交付结果。主26在两个阶段分别读回当前收据和检查点。三案合计覆盖 18 案中的 3 案、17 个范围中的 2 个、52 项要求中的 8 项；八项整体功能均仍待完整覆盖。首次观察因维护文档与冻结文档字节不同中止，随后分别核对冻结原文、已经审阅的现行原文和现场绑定，再由同一正式入口重验。旧业务保留原执行时间。维护机原件为 `C:/t/a3320r192-root/ordinary-cli/run-joint-01/report.json` 与 `run-joint-02/report.json`，后者 SHA-256 为 `0756b67dd25be2d48f41f2e5650af37bdfc03a86d6d9b1fe327a04a813c8b69c`。
+
+第二批初核与复核通过目标与授权、暂停与恢复、动态能力选择三案。原四轮业务中，暂停期间两件成品的字节与纳秒修改时间均保持；用户明确恢复、撤回 B 并授权 C 后，才交付 A+C。动态选择案的补充原件中，用户未点名 `retro`，桌面协调者选择了这项只接受显式调用的方法。工作者实际收到两篇 Skill 正文，各一次；两条建议进入后续计划，第三条限于适用条件。首选者、接收者和采纳结果均可追溯。该批仍缺普通任务无人提醒时的推进，以及同一任务中从实际缺口到外部发现与取舍的证据。两批共核到六个不同的登记案例；完整资格须按同一候选合并验收。维护机正式报告为 `C:/t/a3320r192-root/ordinary-cli/run-steering-routing-01/report.json`，SHA-256 为 `a3f4f60afd1e5b886799ffd41e79070983621d1550ce3db9d6aeb0652c8604fa`。
+
+<a id="r192-review-context"></a>
+
+主26为产品与规格、实现与标准分别派发了一份独立简报，两次原生参数均为 `fork_turns=none`。两名评审者首次答复前各收到两条较早的交接工具消息。逐条比对，两条内容分别与父聊天第 14、319 行完全相同。核验保留了派发选择和实际带入的历史内容，评审者仅负责各自的审阅原件，评审期间由主26独写主仓。此项观察限定于这两个桌面子聊天。维护机原件为 `C:/t/a3320r192-root/delegation-context.json`。
+
+<a id="r191-work"></a>
+
+### 长聊天中继续核实较早轮次的输入
+
+主26在 r190 已保存当前轮的进度，但两张已核图片仍需从较早轮次核对。记录增长到约 35 MB 后，显式状态查询与保存都在常规读取上限处停止。r191 沿原流式读取核对早期原件和附件，使用已与收据匹配的当前检查点、轮次和模型核对之后的记录。只读查询沿用现有取消机制，原有时间和字节上限继续生效。
+
+在隔离的两轮会话中，旧版的查询和保存均复现超限。修正后，经公开工具读回已审图片的原始字节，并在状态摘要裁切时按返回的详情入口读齐 3 条输入和 600 条控制记录。正常保存从修订 3 到 4，保留暂停、未决、输出条件和输入收据。独立审阅运行了七项定向回归。补丁原件见维护机 `C:/t/a3320r191/review-1bd37ca03e9e.patch`。主26的实际响应、现场续办及当前主体的正式验收继续从各自原件核实。[r190 的现场中止与 Skill 选择原件](#r190-work)
+
+工作版的七项 Windows 定向通过。首次隔离静态检查中，开发声明通过；产品与宿主两项报告同一组问题：输入恢复测试文件超出单文件检查范围，产品代码及测试共 4,867,798 字节，预留维护空间后本项目允许 4,854,500 字节。原报告在维护机 `C:/t/a3320r191/working-static/`。测试整理沿原判据保留业务输入、调用时序和结果断言。
+
+维护者入口已装入 `880aa678` 的 30 个文件，包摘要 `ea97814429fba8e6bd97b2265efc754ed93bdc67f56fd492242c7790a0d73d3f`，原 r190 回退来源保留。首次核对时，新包的八项 Hook 已启用、待本人信任，主26此时实际应答的 MCP 仍是 r190。Ubuntu 在冻结提交上运行 64 项定向，全部通过，临时检出已归还。在独立 Codex CLI 0.172.0，同一会话以五次本机固定响应、零次真实模型调用完成卸载与重装。提前保存被拒，对账后仍暂停并保留原未决回执，下一次输入实际从新起点读取。15 项检查通过，23 个进程组最终归零，重新发现插件时有一组经控制器收回。原件与收尾见维护机 `C:/t/a3320r191/cli-lifecycle/verified.json` 和 `cleanup.json`。此项覆盖独立 CLI 的生命周期。
+
+12 个传输测试及其专用夹具移至现有连接测试模块，保留原方法正文。输入回执、临时目录及测试用 Git 历史改用共用夹具。首轮整理的三项静态检查通过，243 个跟踪文件，产品代码及测试 4,854,278 字节，原 5% 维护余量要求保持。独立审阅随后从测试目录单独运行用例，发现导入失败；另一个仓库入口测试仍在原测试类中调用三项已移走的方法。修正导入并将该入口测试一同迁移后，实测仓库包装器和打包入口各启动五次真实协议进程。最后逐项核对 r190 的 1,578 个用例，13 项变更模块路径，另加两项跨轮回归，共 1,580 个不同用例。安装包字节未变。原件见维护机 `C:/t/a3320r191/refactored-static/result.json`、`test-collection-final-readback.json` 和 `wrapper-stdio-readback.json`。完整执行结果以冻结提交的运行记录为准。
+
+冻结提交 `70c31654` 的开发、产品、宿主三项静态均通过，代码及测试共 4,854,112 字节。Windows 全量实际运行 1,580 个不同用例，四组分别为 577、512、242、249 项，均以 0 退出，零失败、错误或跳过。历时 45 分 12 秒。原始启动清单、五份检出的 243 个跟踪文件及 30 个包成员均独立复核，所属进程归零。四个工作目录已回收，28 份原件摘要保持一致；验收仍使用的冻结检出单独保留。独立报告 `C:/t/a3320r191/f/independent-suite-readback.json`，SHA-256 `5bb98d752c87ea40ef26e146e3bb164b10a4a8a05cfaeffb6f62b4538cb7b419`。
+
+同一冻结提交已正式接纳环境变化与资源压力两案。原 Windows SDK 任务按 160、96 MiB 两次实际作业上限使用一个解码器，续作复用了前两项，交齐八项；两次作业退出后活动进程均为零。两位独立评审者核过四个评审维度。主26在初核和复核中分别重读 112 处来源、原始压缩数据与成品、当前三条用户输入和已有责任。此时主26仍应答 r190。验收文档对 Skill 归因的修订已纳入冻结主体，旧检查点仍正确报出该文档有变；本次只读来源核验未重写检查点。独立复核从该报告数得 2/18 个案例、2/17 个范围和 6/52 项义务。A07 尚缺普通 CLI 的成品交付，A06 仍有安装、启停、更新恢复与归属保护四项义务。正式报告 `C:/t/a3320r191/root-qualification/capacity-main26-01/report.json`，SHA-256 `052a5c7294bfa3d03373967f72aaf337ed1dd70602de71891185136c3fdc1ee0`。另有 39 项受测试夹具整理影响的 Windows 回归全部通过，原件 `C:/t/a3320r191/history-fixture-tests.log`。
+
+本人确认 r191 后，桌面读回八项 Hook 已启用且受信，两组摘要全部吻合。主26的状态服务实际应答 r191，读取到第 108 条输入，即这次信任确认。宿主在同一轮次续发了新收据。显式查询及正常保存再次报出 `native-input-recovery-range-exceeded`，修订 102 与原合同保持。独立按原偏移核回两张 PNG 的字节、各自记录摘要及 32,616,352 字节的已核前缀。读取时尾段共 44,929,293 字节，在原 96 MiB 长读取上限内。在检查点与收据的隔离副本上，经同一工具入口复现了两处超限，真实状态字节未变。下一步核验早期轮次保留附件、当前轮次又收到普通输入时的读取与保存，保留原停止及来源检查。原件在维护机 `C:/t/a3320r191/developer/main26-trusted-new-input.json`、`main26-new-receipt-source-check.json` 和 `source-replay-r191.json`。
+
+<a id="r190-work"></a>
+
+### 在进度尚未保存时保护已核附件
+
+两份独立审阅发现 r189 的文字轮次只查到预览完整。若附件晚于最近一次检查点，核完附件就进入下一轮，原记录只剩相同正文时仍可能被误认完整。用冻结提交 `f8f2e9f9` 和合成附件复现了误认，原件见维护机 `C:/t/a3320r190/r189-before.log`。桌面未观察到附件丢失。
+
+r190 要求本次读取范围内的每条已核附件都与原始记录相符。回归先保留暂停和未决事项，再核一张新图。进入文字轮次后，删去旧图时，读取判为原件改变，续绑被拒且文件保持原样。恢复相同原件后，正常入口成功写入下一修订，读回原暂停、输出和未决事项。同一张图再次发送仍按新附件处理。开发版实载与发行仍按既有条件分别核验。
+
+冻结包源 `216e2598` 的 30 个文件摘要为 `d1b76ba21df822df1ce93bb260b70296bc500f9b285cc01436ab39589b849866`。Windows 96 项定向、Ubuntu 45 项定向、三项静态和隔离 CLI 0.172.0 的五轮固定响应、15 项断言通过。独立审阅指出的四部件投影断言已在 `25a600bc` 恢复，并在该提交通过聚焦用例和三项静态；两个提交的安装包相同。
+
+维护入口从 r186 更新到 r190，原回退来源保留。本人允许后核实八项 Hook 已启用、受信、两组摘要相符。主26实际应答 r190，原两张图的记录及部件摘要均匹配，待核为零。原合同、32 项未决及源端责任保留，续绑后独立读回修订 98。这项实测是同一宿主轮次的输入与保存。跨轮用例和实际自然接续的证据分别保留。原件见维护机 `C:/t/a3320r190/developer/`。
+
+r190 在冻结提交 `25a600bc` 的首次 Windows 全量实际运行了 1,578 个不同用例，耗时 45 分 30 秒，四组退出码分别为 0、1、0、0。五份检出的 243 个跟踪文件均与冻结源相符，任务进程归零。第二组有 8 个测试方法共报出 31 条 `AttributeError`。共享辅助方法改名后，另外两个测试文件的 17 处调用仍用旧名。实测先复现同一异常，更新调用后，四个受影响测试类的 14 个方法全部通过。开发安装包字节未变。首次全量结果与定向修复分别留存。原始回归见维护机 `C:/t/a3320r190/f/independent-suite-readback.json`。
+
+下一条普通文字在主26开启了新的宿主轮次。r190 在相同聊天中读回原两图的记录和部件摘要，待核附件与待处理输入均为零。正常续绑从修订 98 到 99，独立读回原目标、两个受保护输入、发行输出条件和 32 项未决，源端继续负责。用户同意并行验收，未点名附件处理。此项覆盖真实跨轮续办；必要时另开聊天并由后继独立接管仍按原判据取证。原件 `C:/t/a3320r190/developer/main26-next-turn.json`。
+
+同期，冻结提交 `25a600bc` 的 Windows SDK 生命周期及限定能力暴露两案取得正式准入。按原案例绑定 Codex 0.154.0，四次固定回环响应，真实模型调用零次。原生恢复保留暂停、原输入及输出条件；范围限定的 Skill 在受控进程中停用，无覆盖的新进程恢复可见。25 个 Windows Job 终态归零，五个案例临时根已清除。两名独立审阅者分别核产品与规范、实现与标准，两阶段消费逐次复核 85 份来源和主26的当前状态。首轮因两条评审时间含小数秒而无效，保留原报告；按契约的 UTC 秒精度表达同一评审时间后，两阶段均通过。此主体当前正式结果为 18 案中的 2 案、17 个范围中的 1 个。有效报告 `C:/t/a3320r190/sdk-admission-utc/readback.json`（SHA-256 `d38eb7b3f872940d08e18546a78fc4675b113c568a856c99f51324dc3c809ae6`）。托管和完整发行资格仍待原验收。
+
+修正提交 `564aead5` 使用同一个 r190 安装包。第二轮 Windows 全量在 43 分 43 秒内实际执行 1,578 个不同用例，四组均以 0 退出，无失败、错误或跳过。五份检出的 243 个跟踪文件逐一匹配，作业终态均为零。两轮各自的三个临时目录已清理，清理后重新核对两轮各 28 份原件及摘要。修正轮独立读回 `C:/t/a3320r190/f2/independent-suite-readback.json`（SHA-256 `97bfec751e8ec36989c941770c9881246752c1284ede589bc5b97da9a8b7cf0e`）。该提交已正式接纳两个 Windows SDK 案例及一个 CLI 纠偏案例，共 3/18 案、2/17 个验收范围。SDK 两案保留 `25a600bc` 的执行身份。CLI 案保留原四轮的执行身份，核实暂停期间两份成果和修改时间不变、恢复授权后两份成果同时改正。两位独立审阅者重查改动及案例原件，主26在两阶段分别查验 SDK 的 85 份来源和纠偏材料的 82 份来源。报告 `C:/t/a3320r190/f2-admission/runs/combined-main26/readback.json`，SHA-256 `ca5a34e30380d9dd585bef09e50b73fb3754e379fc5f62210c871c884c98d4a3`。
+
+本轮维护中，用户要求并行验收和发版后安装，未点名测试故障或诊断方法。独立观察者逐条复读 22 个原生片段。模型在全量报错后自行选用并读取 `diagnosing-bugs`，复现错误，修正 17 处调用，验证 14 项通过并启动第二轮全量。选择前的宿主目录有 210 项，已列出 `diagnosing-bugs`，当时读取的正文与本机原文相符。当前配置未声明隐式调用限制，冻结版判定器也将它归为宿主可原生选用。作为对照，`retro` 未见于当时目录，其当前源文和宿主策略均明确限制隐式调用。本例计入原生可见 Skill 的自主选用与维护纠偏。Accord 受托代选默认显式 Skill 须另有首次选择、显式加载和实际采用的证据。选路前曾有通用恢复指导，Accord 对本次选路的因果贡献及净收益仍待对照。原件 `C:/t/a3320r190/live-fixture-repair/native-observation.json` 和 `C:/t/a3320r190/live-fixture-repair/skill-visibility.json`。[F02 验收判据](ACCEPTANCE-v3.3.md#r152-functions)
+
+在同一 `564aead5` 上，正式程序另接纳原四轮业务已登记的目标与授权纠正、暂停与恢复两案。每案均重验 13 项结果与 34 个条件，含七项持续条件。侧问未打断原任务，资料已齐的 C 在用户授权前一直待定；暂停期间两份成品的字节及原工作区修改时间保持，用户明确恢复后才更新。报告继续将无人催促的普通推进列为未决。旧业务收尾超出原定 180 秒的记录保留。首次两阶段之后，报告读取程序把无矛盾时可省略的字段当成必填项；首次失败和两相回执已保留，修正读取后只重新核验受影响的两阶段，并直接保存正式程序输出。两份有效报告共接纳五个不同案例，完整范围以各报告自身为准。两案报告 `C:/t/a3320r190/steering-admission/runs/main26-r2/readback.json`，SHA-256 `7ce0bc4270fab871d4a0cb6a2031b210f43924de1042a9bca763c519dbfbe0d0`。
+
+已从历史执行核回一个默认显式正例。在 `18919133` 的纠偏任务中，用户未点名 Skill，桌面协调者先选定 `retro`，SDK 原生请求显式提交它与作者要求的 `writing-for-agents`。一轮实际模型请求包含两份完整正文，唯一写者随后采用建议并在 `87cf900f` 更新计划。`retro` 的两项显式限制、实际加载与采用，以及 `1935d16c` 动态路由基础案对 `564aead5` 的适用条件均已独立四轴审阅。原案没有同条件启停对照。旧主体正式结论及此次核对分别见 `C:/t/a3320r178/live-correction-20261124/formal-v1-reviewed/scoped-qualification-readback.json` 和 `C:/t/a3320r190/explicit-reuse-review/readback.json`。
+
+上述材料的当前主体正式初核在主26的长聊天读取处中止。当前轮和同一聊天的修订 102 已匹配，原读取起点来自较早的轮次。尾段当时约 35 MB，超过 32 MiB 常规范围，低于 96 MiB 长读取上限；常规状态和同轮续绑均返回 `native-input-recovery-range-exceeded`，未写入。正式观察器到期，当前结果继续保留五个已准入案例。本轮需验证跨轮保留旧起点后，现有宿主能否在原有身份、字节及输入检查下完成正常长读取。失败与两组原生结果在 `C:/t/a3320r190/routing-admission/runs/main26/`。
+
+发布后的本机安装与收尾已获授权。届时按实际宿主及入口逐项复核，正式版、源码预览和仍在评估的入口分别跟踪到安装验证或具体的适配缺口。[本机部署与收尾](#post-release-local-install)
+
+<a id="r189-work"></a>
+
+### 在后续文字轮次复用已经核对的附件
+
+主26两次收到纯文字续办时，两张已核过的截图再次列入待核。核对来源、记录偏移、原始摘要和各部件后，确认是同两条记录。受信的 r186 和冻结 r188 的只读结果均可见此现象。它与桌面安全提示的触发原因分别取证，现有记录没有给出提示的具体触发条件。
+
+r189 在普通轮次沿用相同输入起点和会话原件时，保留已核多部件记录的描述。旧轮次的执行身份和游标继续遵守原绑定规则。原生状态预览核实了三种结果：后续纯文字不再提示复核旧图，同图作为新附件再次发送须核对，改变已写入检查点前缀的图使原证据失效。Windows 79 项定向及三项静态检查通过。冻结提交 `f8f2e9f9` 的隔离 Codex CLI 0.172.0 完成五轮固定响应、15 项断言。桌面继续使用 r186，后续轮次实际续绑见 r190。
+
+<a id="r188-work"></a>
+
+### 后续轮次的已核输入与首个 Hook
+
+将冻结 r187 的改动分别按代码标准和验收要求独立审阅。两条发现均用同一原生状态接口测试在 r187 复现。保留原起点时，后续轮次已按原字节和偏移对账的人类输入被误拒。回执缺少轮次时，首条输入在后续轮次仍可被匹配，却漏掉了相应的首条校验。
+
+r188 让所有可匹配的首条 Hook 输入走同一校验。后续轮次可保留按原始记录绑定复核的既有输入，实际匹配首条 Hook 后再结束校验。原先已保护的输入、暂停与未决效果继续按原规则核对。Windows 工作版本的 36 项定向回归和三项静态检查通过。原始反例及修正后的结果见维护机 `C:/t/a3320r187/peer-boundary/`。发布仍以原功能、质量与托管验收为准。
+
+冻结提交 `7f276e49` 的 30 个包成员摘要为 `24437b7e185c1fd85dc57cd61af082037aa0f4c234e5861642bc63a9e5db27e9`。三项静态、Codex CLI 0.172.0 的 15 项重装与续接断言，以及 Ubuntu Python 3.14.4、Node 26.13.1 的 36 项定向回归均通过。原件保留在维护机 `C:/t/a3320r188/`，所涉 CLI 进程和 Ubuntu 隔离检出已释放。主26在受信的 r186 下读回宿主中断后的两张原图和当前合同。用 r188 源码只读复验时，原状态与回执字节相同，保留两图摘要、32 项未决及源端责任。后台 Windows 全量 1,577 项全部通过，零错误、失败或跳过。独立复查了四组实际清单、五份检出的 243 个源文件和所属进程归零，再清除隔离检出。原件 `C:/t/a3320r188/f/independent-suite-readback.json`。
+
+<a id="r187-work"></a>
+
+### 保留跨轮输入起点后复查首条输入
+
+冻结 r186 的 Windows 全量运行了 1,577 项。1,561 项通过，三个测试方法内共 16 条失败，零跳过。独立读回核对四分组的实际运行清单、五份检出的 243 个源文件和进程归零。原日志、校验和清理记录保留在维护机 `C:/t/a3320r186/f/`。
+
+三个方法单独复现了同一组失败。用原冻结源码逐版对照，r181 三项通过，r182、r183、r185 均重现 16 条。r182 保留较早起点后，同一扫描仍须在后续可匹配人类输入的轮次上复查首条输入之前的控制。r187 复用首条输入的校验规则逐轮检查。多部件夹具改为追加新轮次，原输入保护、各部件及暂停断言继续核验。工作版本通过三个原失败方法和 36 项受影响用例。独立复现和对照留在维护机 `C:/t/a3320r186/post-full/`。
+
+冻结提交 `852ef91a` 的三项静态检查通过，包的 30 个成员摘要为 `6ea83c7744a7c3d2486065d1628c8fc0ac074629829bcb6f1c4abc265b1d9da6`。真实 Codex CLI 0.172.0 经五轮固定响应，15 项重装和暂停续接断言通过。Ubuntu Python 3.14.4 与 Node 26.13.1 复验同一冻结源码，36 项全过，独立检出已清除。原件 `C:/t/a3320r187/cli-172/` 与 `C:/t/a3320r187/ubuntu-exact.log`。
+
+冻结 r187 的 Windows 全量 1,577 项全部通过，零跳过。独立逐项核回四组运行、五份检出的 243 个源文件和所有所属进程已退出，再清除临时检出。原件 `C:/t/a3320r187/f/independent-suite-readback.json`。后来发现的两种输入序列及其修复记录见 [r188](#r188-work)。
+
+Antigravity 桌面 2.35.0 已读回。CLI 从 1.5.15 更新到 1.5.16 后，隔离 ACP 复验保留了原有五个 Skill 的工作区发现。公开入口优先复用宿主 Orchestrator 的任务内编排，App 角色设置的适配接口仍待证据。 [适配边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-orchestrator-options)
+
+<a id="r186-work"></a>
+
+### 桌面真实更新后的接续
+
+主26经历桌面更新和真实重启。安装与已运行的宿主入口由 `26.1117.4957.0` 升到 `26.1120.5083.0`，随附内核 `0.171.0-alpha.13` 升到 `0.171.0-alpha.13.2`。重启后 r184 的 8 项 Hook 继续受信，当前实际 MCP 仍应答 r184。修订 88 合同、32 项未决和原聊天保留。重启终止了 r184 的 Windows 全量回归，1,576 项中有 1,070 条开跑记录，四组均未写终态。重新核对所属进程已退出，保留原日志，以新冻结对象重新验证。
+
+恢复后输入核验遇到一次真实的 `native-input-control-unrecognized`。按原件定位到宿主撤回工具时的 `top_level_tools` 目录差量。r186 只接受已观测的工具名到 `null` 删除映射，保留原记录摘要、原顺序及权限判断。源码只读复验在保留相同状态和回执字节的条件下识别该差量，并重新找到重启前的截图。旧读失败与只读修正原件在 `C:/t/a3320r186/desktop/`。
+
+`6b1fc296` 的 30 个成员摘要为 `01cb855cfe203467a272cd1a76ca78d354f6e3001ade77ddf4460d790e8b40ee`，三项静态和 24 项定向回归通过。维护者入口 8 项 Hook 经本人信任，主26实际 MCP 应答 r186。读取截图的四项原始部件以及更新完成与信任确认的原文，PNG 摘要与用户原图相同。随后原生对账和重绑到修订 89，读回输入齐全、两项保护基线、发行输出判据、32 项未决与原聊天单写者。原件 `C:/t/a3320r186/developer/live-after-restart.json`。独立进程运行的全量结果见[后续修订](#r187-work)。此段实证覆盖桌面本次更新后在同一任务中恢复并续办，适用入口及完整资格继续按既有判据。
+
+<a id="r185-work"></a>
+
+### 记录文件更换与暂停容量
+
+r184 冻结于 `be90bdc7`，已通过三项静态、37 项定向回归、Windows CLI 0.172.0 的五轮重装与换锚和原生 MCP 读取，并在 0.154.0 退出后用 0.172.0 接回同一暂停会话。维护者入口核对 30 个成员、8 项个人信任及主26实际 MCP 应答，保留两项保护输入、发行输出判据、32 项未决及唯一写者，合同已续绑至修订 87。隔离原件与实载原件分别在维护机 `C:/t/a3320r184/cli-172/`、`replacement/`、`cli-172-mcp/` 和 `developer/live-after-trust.json`。当期 1,576 项全量仍以该冻结对象核对。
+
+在实际加载 r184 的维护聊天，助手从原生目录自行处理普通审阅需求，读取现有的代码审阅 Skill 与策略。仓库标准与规范两路分别复核六个提交。随后的有界反例确认，两份记录都有同一条本轮输入时，旧记录仍可能漏报只有当前文件保留的消息。另在接近 128 KiB 的合同上，写入暂停原因会被剩余的可选锚点挤出。r185 在来源变化时保留未核状态并阻止依赖写入。绑定与暂停共享写入上限，优先保全合同、最新主证明与实际暂停。客户端参数恢复精确名称，帮助中明确用户授权与宿主机制的职责。反例与修正结果保留于 `C:/t/a3320r185/boundary/`。该次真实 Skill 选用及两路审阅只计实际维护证据；发现外围能力缺口、必要接管和完整发行资格另按现行判据核对。
+
+`008e31f1` 的 r185 冻结包含 30 个成员，摘要 `f1ed42f10260fe33e9316a18892adbaa10a60c081da189e2c167a577a7a37b1b`。Windows 的 243 项输入、上下文和仓库入口回归及三项静态已通过。0.172.0 的五轮原生复验查回漏收原文，挡住提前写入，沿已验证的下一锚点续接并保留暂停和待核效果。实际模型调用为 0，所属进程与临时运行目录已归还，原件位于 `C:/t/a3320r185/cli-172/`。r184 的实时审阅读回位于 `C:/t/a3320r184/developer/live-workflow-review.json`，已核 Skill 原文和策略摘要前后相同。维护者入口当前实载已受信的 r184，r185 隔离复验的结果归属其冻结对象。
+
+<a id="r184-work"></a>
+
+### 新锚点可重读并覆盖最新已核验的前缀
+
+`c1b39987` 的 r183 通过 241 项输入、上下文与仓库入口回归、三项静态，以及 Windows Codex CLI 0.172.0 的五轮原生重装和后续换锚。维护机原件 `C:/t/a3320r183/cli-172/result.json` 和 `origin/result.json`。独立复核随后发现，旧方案可能用较短的锚点跳过暂停时已经核过的后续字节；某些合法宿主记录的归属位于新锚点之前，也会使换锚后失去可重读依据。补测还确认，附加可选锚点会使接近 128 KiB 的合法合同超出原上限。
+
+r184 要求候选从自身起点可读，并覆盖与主证明相同的文件身份、文件头和字节末端。若可选数据装不下，则保留完整合同和主证明。新增用例实测能拒绝暂停后已核前缀的等长改写。另一组对照覆盖首条输入前带宿主归属的记录与 130,944 字节的合同，保留原失败和修正结果于 `C:/t/a3320r184/boundary/`。相关保护保持原上限。当前仍按精确构建回归及现行正式判据推进。
+
+<a id="r183-work"></a>
+
+### 长会话续接与新版 Codex CLI
+
+Windows 终端已实际运行 Codex CLI 0.172.0，桌面随附内核仍报 0.171.0-alpha.13。r182 在 0.172.0 上复验重装、找回漏收原文及续绑暂停合同，并从 0.154.0 退出后接回同一暂停会话。新版原生 MCP 调用还读回了同轮 Hook 的输入和上下文。各组使用本地固定响应，实际模型调用均为 0。首次重装脚本给状态助手的版本标签沿用了旧值，已用启动二进制的实测值重跑。有效原件在维护机 `C:/t/a3320r182/cli-172-exact/`、`cli-172-replacement/`、`cli-172-mcp/`。[Codex 0.172.0 发布记录](https://github.com/openai/codex/releases/tag/rust-v0.172.0)
+
+跨轮对照另外发现 r182 的旧锚点会跨已核验的正常输入持续占用窗口。第二轮完成核验并绑定，第三轮总记录达 34,604,865 字节时，r181 仍可续绑，r182 拒绝，旧暂停和待核效果保留。原件 `C:/t/a3320r182/long-origin/result.json`。该反例使用受控原生记录形状。发现后已停止该对象的全量回归，所属进程归零。
+
+r183 在不同普通轮次经过完整原件核验及最后一次写入复核后，才将下一输入可用的锚点与检查点一并保存。下一条真实输入可启用已保存的锚点。同一轮仍使用原锚，32/96 MiB 上限保持。尚未核验的输入、媒体或中断继续限制相关操作。定向复验覆盖了提交间隙插入暂停控制、伪造收据代际、超过原锚窗口后仍能找回后续漏收消息，以及对账后保留暂停和待核事项。当前还需冻结构建的回归、原生路径复验与现行正式发行证据。[状态客户端条件](../task-state-clients.md#native-input-reconciliation)
+
+<a id="r182-work"></a>
+
+### 卸载期间的输入与重装续接
+
+Windows Codex CLI 0.171.0 中，用同一暂停任务检验了卸载、原会话收到新消息、重装以及续办。r181 保住暂停和待核效果，但把原生记录中的三条消息误报为一条已完整核验的输入，漏掉了 Accord 卸载期间的消息。第一轮修正把该情形转为待核，另发现该版本宿主会把 Skill 目录作为正文属性写入原生记录。r182 保留已绑定合同的原生输入锚点，按轮次匹配宿主记录，并识别已观测的目录形状。目录原件参与校验，目录出现本身不代表技能采用或授权。
+
+冻结包 `3.3.20-dev.36+r182` 的 30 个成员来自 `4d45a569`，摘要为 `a77942ac0a784ecc0bc50d73d63255ac86c8c2d0a01297ed4b90660860c536e0`。同一场景复验通过 12 项断言。重装后核到三条输入，其中一条待对账。提前写入被拒，合同未变。读取原文并对账后，原任务仍暂停，待核效果和输出判据保留。另以 Codex CLI 0.154.0 核验暂停任务的恢复和卸载留存。两组使用本地固定响应，实际模型调用均为 0，隔离进程和临时运行目录已归还。维护机原件位于 `C:/t/a3320r181/rejoin/`、`C:/t/a3320r182/rejoin-exact/` 及 `C:/t/a3320r182/older-native/final-base/`。
+
+33 项输入与上下文定向回归通过。首轮静态发现仓库入口仍引用旧摘要，`70723a2a` 同步两处摘要，未改冻结包。三项静态和仓库入口回归复验通过，原失败保留于 `C:/t/a3320r182/exact-static/`。历史锚点仍受既有字节预算约束，超界按原路径核对与恢复。本组覆盖 Windows CLI 的生命周期和输入保护。维护者主26仍实际使用 r181，完整 A05 的必要接管、真实模型采用和正式发行仍按现行判据另验。[状态客户端条件](../task-state-clients.md#native-input-reconciliation)
+
+<a id="r181-work"></a>
+
+### 对照全局设计、验收和文档
+
+按 F01–F08、13 项职责、8 个质量维度、18 案、17 个范围和 52 项义务查证。61 份跟踪 Markdown 分工核对了现行规范、公众指南、打包指引、研发记录和历史导航。现行发布范围为选定的 ChatGPT/Codex 适配。DeepSeek 原生试验、其他宿主开发预览和各期归档按各自的入口与证据表述。安装、状态接口、文档中的版本与历史证据链接据此更新。 [验收判据](ACCEPTANCE-v3.3.md#r152-functions) · [用户指南](../user-guide.md) · [接口指南](../task-state-clients.md)
+
+组合证据和补充见证各发现一条可实际触发的误收。旧验收器会接受延期的普通 Chat，或接受把授权、单写者和后态倒排后重新签名的父案例材料。现行守卫同时查原执行与当前入口模式，并核授权、单写者、动作、采用及后态的必要因果顺序。r178 A02 实际见证来自 Codex 桌面与 SDK，r180 A04 单项来自 Codex 桌面，原对象和原评审保留。
+
+主26在真实维护内自然压缩，核回原输入、同一任务、写权与未决工作，随后从原错误补齐了双语首用排障。宿主的两条完整报告展示了 `450792` 到 `57356` 的同窗口重建读数；计费用量和完全交接继续各按实际取证。本轮实际用量先到，窗口报告在工具返回后才补发。新候选保持未确认容量守卫，提示保全进展后先完成有独立依据的小步，或提前准备恢复。压缩恢复的输入覆盖标签改为复用原分页结果，正确识别已显式对账的原生输入。
+
+已核 945 条仓内文档链接，另固定 26 处历史行号指向其原始代码或判据。源码与打包 Skill 一致。旧谓词的反例及新版定向检查保留原结果。首轮静态检查超出代码与测试的维护余量，合并同类测试的重复部分后，开发、产品与宿主检查全部通过，5% 余量门槛保持。维护机原件见 `C:/t/a3320r181/working-static/` 与 `C:/t/a3320r181/working-confirmed/`。全量与实载分别核验。
+
+开发包冻结于 `995a230e`，30 个成员对应 `f78d569c482edb0b19e6e693b9c041f082c1944959b243149b85f670d5c3e420`。维护者入口安装后已核八项原生 Hook 启用、受信与双摘要吻合，主26实际应答 r181。新容量报告待配对时，实际工具仍返回 `reassess`，同时给出短段续办或恢复准备建议，源端保留。随后按源码核对并补齐媒体复核的首个与后续游标。该记录证明工具响应和本次短段有效续作，完整交接行为另核。实载与响应原件见 `C:/t/a3320r181/developer/live-after-trust.json`。
+
+三项实际独立审阅分别核规范与准入算法、宿主接口、历史证据。原生子回合分别报告 `gpt-6.2-astra / high`、`gpt-6.2-sol / high`、`gpt-6.2-sol / medium`，与派发时的选型一致；各项发现经维护者回查后纳入修订。Ubuntu 同一冻结提交的四项定向检查通过，复核了两类准入及两类接续回归，隔离检出已归还。首轮也是四项全过，终态命令受 PowerShell 管道换行影响失败；改用同一脚本的 LF 文件复核后，提交、状态和退出均正常。
+
+Windows 在冻结提交 `995a230e` 逐项运行 1,574 项，只有旧版 v4 派生计划的标题未能逐字匹配归档。243 份源码前后相符，所属进程已归零，临时源码及两处工作目录已归还。现行 v3.3 计划独立维护；`cb589565` 恢复仅供旧版使用的渲染器原输出。修正源的 42 项合同回归和三项静态检查通过，30 个 Codex 包成员未改。完整负例及退出状态保存在维护机 `C:/t/a3320r181/win/suite/RESULT.json` 和 `driver-result.json`，修正后的静态原件在 `C:/t/a3320r181/repaired-static/`。最终候选仍须跑精确的全量回归。
+
+主26实际加载 r181 后再次自然压缩。恢复读到相同原输入版本和第 77 修订，32 项未决、两项输入基线、发行版本输出判据和单写者续存，原生输入齐全且无需重放。随后完成旧版渲染器修复复验及 SDK 两阶段消费。此段对应随后完整宿主报告 `58872 / 475000`，用于证明同一任务恢复及续办。
+
+冻结提交 `995a230e` 的 Windows SDK 两案获正式准入。原生 App Server 使用固定响应，分别完成生命周期与受控能力暴露两案。产品、规范、实现和标准由两个独立上下文审阅，明确共享环境与 Accord 在场。消费阶段分别查原生归属并重验 85 份原件，正式结果为 18 案中 2 案、17 个范围中 1 个。结果限定为该提交的两案，完整发行资格仍未达到。原件 `C:/t/a3320r181/sdk/admission/readback.json` 的 SHA-256 为 `cf7ffd999dfc62df44ffac4f2052f08cf53904d2ba26ea9af0092f3bdff36866`。
+
+已有正式见证继续按原主体引用。当前真实首用、健康续作和当前单项义务各支持其已验证范围。必要迁移与独立接管、真实缺口下的工具发现和采用、其他正式案例及最终完整发行资格继续按原判据推进。
+
+### 新增宿主同步复核
+
+Claude Code 和 Pi 从同一共享核心构建，22 项适配回归通过。Claude Code CLI 升到 2.1.331 后，预览插件与市场严格校验、实际新建和恢复会话的指引送达均通过。Pi 1.6.0 在单会话的原生请求中送达四段共享指引。DeepSeek Harness 的原生 Skill 注册表在隔离项目中发现并读取共享核验正文。Antigravity 已升级至 1.5.15，同步当期纠偏文字后的工作区实验包仍由原生入口发现全部五个 Skill。双语主页和现行范围已对齐，四个宿主沿实际入口与各自阶段继续验证。3.3.20 正式发行范围由现行已选 ChatGPT/Codex 入口决定。[逐宿主复验与后续边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r181-host-preview)
+
+### 宿主退役、跨版本续接与热更新
+
+沿用各宿主的原生安装、停用、信任、刷新和恢复入口。切换时保留暂停、原成果及待对账效果，在宿主支持的切换点验证续接和回退。隔离运行用公开版 3.3.19 与维护版 r181 的原始状态程序双向读写同一任务。两向均保留暂停、输入、输出判据及未决事项，候选续绑后旧版依然拒绝提前销项。另以 Codex 0.154.0 验证同一暂停会话在下一轮采用新构建标识并回退。该变体沿用原包正文和代码，只改构建标识。隔离卸载后包从缓存和发现目录退出，未完任务状态保留。[原热更新和宿主升级判据](ACCEPTANCE-v3.3.md#运行条件与反例)
+
+用同一实际 r181 包把暂停会话从 Codex 0.154.0 交给 0.171.0。原验收器在旧进程退出后因摘要形状不同而误拒。目标宿主报告八项 Hook 仍受信，声明摘要未变，并补报内容摘要。`a8bd7fbb` 仅在已核宿主替换处接受这种证据，要求包的全部文件仍相符并留副本复验，既有内容摘要、启用和原生信任检查保持。按该提交复跑标准和跨宿主版本两案均过，正常恢复了暂停会话，追加「继续」仍未解除实际暂停。61 项生命周期回归、三项静态以及换声明、丢信任、换字节等八个定向反例通过。实际模型调用为 0，隔离进程及临时配置均已收回。原失败及复验原件在维护机 `C:/t/a3320r181/lifecycle-review/`，按实测入口和版本使用。
+
+<a id="r180-work"></a>
+
+### 保留原生工具的绑定要求
+
+主26在用户确认 r179 的 Hook 后继续真实维护。Windows 全量回归中，插件入口的 `tools/list` 检查和仓库入口复用的同一检查先后失败。原生任务状态修订 60 提示检查受影响工作。根因是 r179 缩短了工具声明，遗漏调用者所需的明确绑定要求。r180 恢复要求，保留单次进展提示、原工具行为和原测试标准。修订 58 的状态更正原生证据见 `C:/t/a3320r179/developer/live-correction-readback.json`，本次两入口失败原件见 `C:/t/a3320r179/win/suite/`。上述结果对应当时实载的 r179。
+
+冻结 r179 的 Windows 全量执行了 1,577 个唯一用例，两项失败，零错误、零跳过，所属 Job 已归零。修复候选首次登记的摘要使用了不同的文件排序，产品与宿主静态检查拒绝。按仓库原有的提交包计算器重算后，r180 冻结于 `8d30fb2e`，30 个包成员摘要为 `5cf3caa4f7b2c90bdc945ac27dce89a8b6e7b2643ab57d9850f8930de8fcaa50`。Windows 与 Ubuntu 各通过 11 项定向，包含原失败的两条入口。开发、产品、Codex 三项静态检查通过，原失败和本次结果原件保留，临时检出已归还。
+
+最早的异常来自正在执行的真实回归。此后 r179 返回复核提示，主26沿两个入口查明共同原因、修正并读回。六条原生记录中没有用户在中途指出具体失败或给出改法。用户在该轮开始时指定验证纠偏，留作首次决定的上下文。整项 A04 与启停增益继续按原判据判定，r180 的结果计入当前定向验证。原件 `C:/t/a3320r180/live-maintenance-correction.json`。
+
+下一轮用户要求按正常维护继续。维护者入口安装冻结 r180 的 30 个文件，保留 r179 回退。个人允许后，八项 Hook 源与双摘要匹配，主26的实际状态 MCP 应答 r180，原任务从修订 62 继续。修订 63 的进展回执提示核对受影响成果，主26据安装结果与宿主状态更正本段的实载记录。原件 `C:/t/a3320r180/developer/live-after-trust.json`。
+
+冻结 r180 `8d30fb2e` 的 Windows 全量回归执行 1,577 个唯一用例。四组均通过，零失败与跳过，243 份源码吻合，所属进程归零，三个临时目录已归还。Ubuntu 同一提交已通过 11 项定向。主26随后按修订 65 的反馈将这里的在途状态改为实际终态。原件 `C:/t/a3320r180/win/independent-suite-readback.json`。
+
+正式资格按 `aca1a231` 当前主体核回 A04 的既有单项 `a04-actual-retroactive-correction`。首次独审指出当前权限需要原生输入和单写者原件，计划前态应取实际的 `0ae63886`。补齐后，两位独立审阅者核了 56 个来源及 12 条实际原生记录，四轴通过。同一主26、r180、修订 63 的初核与复核均送达实际状态，精确候选与最终来源复验通过，临时检出已归还。只登记该后态义务，普通任务首次决定、启停净收益、A04 其余义务与正式发行仍按原标准。原件 `C:/t/a3320r180/a04-admission/consumer/readback.json`。
+
+Ubuntu 隔离首用已完成从真实本地文件到一份可用交接说明。登录后宿主默认暴露 `codex_apps`，本次只对任务进程关闭，原生库存核到 6 项宿主 Skill、5 项 Accord Skill、唯一插件 Accord、唯一 MCP `accord-state` 和八项启用并受信的 Hook。沿宿主提示用 `--no-daemon` 进入独立 CLI 完成人工信任。原独立可执行文件缺少 Code Mode 宿主，前两次真实响应都未读到文件。补齐同版本官方完整包后，用同一请求和文件复验。模型先尝试 `python`，遇到退出码 127 后自行改用 `python3`，实际读出的所有字段与原件一致。交接注明单项资格和仍缺的发布条件。真实成功回合用时 22.958 秒，源文件和配置未变，隔离账号缓存、运行目录和临时下载包已归还。实际个人辅助、原失败和宿主条件留存；该次只支持该入口在此条件下完成基本任务。原件 `C:/t/a3320r180/first-use/home-entry/first-use-confirmed-result.json`，后态见同目录 `first-use-closeout.json`。
+
+<a id="r179-work"></a>
+
+### 让任务推进时检查受影响记录
+
+主26的实际维护在收到 A02 成功回执后，两次绑定同一任务都已承认基础案例通过。当前计划仍列为待准入，直到用户提醒才纠正。旧回执覆盖结果保存，遗漏了结果对进行中计划的影响。r179 在现有任务状态绑定中加入有界反馈。活跃目标相同，下一步和未决事项均有变化时，绑定成功后提示检查受影响的计划和成果。助手依据已核事实在原授权内纠正。常规重绑、任务暂停及目标更换保留各自的处理。普通绑定与长输入恢复共用反馈，输出压缩时也保留提示。该反馈阶段的送达和助手实际主动纠正分开核验。
+
+冻结实现 `2eb89b7f` 的九项 Windows 定向回归和开发、产品、Codex 三项静态检查通过。候选含 30 个包成员，包摘要 `aeae8469858d34868e8b64caea76de84edeb2ed4143de2343cb03e8226cb76b3`。用随桌面发布的 Codex 内核在两个隔离配置中读同一份验收结果，再提交有进展的绑定和一次原样重绑。r178 的模型请求均未收到提示。r179 只在有进展的绑定后，向同一回合的下一次模型请求送达一条提示。两组使用固定响应。含前期失败尝试在内，六次试验的所属进程均已归零。原件 `C:/t/a3320r179/native-feedback-comparison.json`。
+
+另用两份初始内容相同的小型维护任务交给真实模型，一组提供含提示的回执副本，另一组使用无提示副本。两组均在用户未指出过期状态的情况下修正了状态文件，交付说明也保留完整发布要求。本次未观察到提示带来可归因的纠偏增益。原件 `C:/t/a3320r179/semantic-replay/result.json`。
+
+维护者入口已安装冻结 r179，30 个包文件逐一对应固定提交，保留 r178 回退来源。用户只在宿主确认 8 项 Hook 信任。八项已启用、受信并匹配双摘要，同一长聊天主26的状态 MCP 实答 r179，原工作继续。修订 58 的实际回执带出复核提示，主26随后核查并修正这里过期的隔离状态。此轮用户事先提出了验证纠偏的要求，证据限于真实宿主的送达及当次已核变化后的修正。A04 继续观察普通维护时的首次发现、改动及读回。维护机原件 `C:/t/a3320r179/developer/live-after-trust.json`。
+
+冻结 r179 的 Ubuntu 九项定向回归通过。第一次从 PowerShell 启动 WSL 时，跨宿主引号传递丢失了检出路径，用例尚未开始。保留原失败日志并核实空临时目录后，改用 WSL 直接读取同一脚本文件，原生复核提交和树，九项均通过，临时检出已归还。Windows 全量回归分四组执行，原失败及后续两入口修复见上节。原件 `C:/t/a3320r179/ubuntu-focused.log`、`ubuntu-focused-recheck.log` 和 `win/suite/`。
+
+<a id="r178-work"></a>
+
+### 统一所有默认显式 Skill 的受托调用判定
+
+运行时准备与 A02 正式验收共用同一判定。作者只在 `SKILL.md` 禁用模型自动调用、宿主只在 `agents/openai.yaml` 禁用自动匹配、两处同时声明，均可沿已有委托先复核来源和效果，再走原生显式入口。首选和配套的每个 Skill 按自身策略核对，保留原文和原业务输入。策略冲突、已禁用、明确排除委托及真正需要本人决定时，沿各自条件保留或改路。当前范围没有特定 Skill 名称白名单。[原生能力说明](../../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)
+
+修改前已复现运行时接收缺调用审阅或宿主策略自相冲突的材料，以及正式验收漏计正文单独声明的情形。独立复核又指出带文档标记及简单行内映射的有效 YAML 可能被当成未知，这两种写法已加入受支持范围并回归。维护机原件 `C:/t/a3320r178/prepare-before.log`、`admission-before.log`。同一维护检出的既有原生清单有 130 项启用，其中正文单独声明 1 项、宿主策略单独声明 2 项、两处声明 23 项。此为库存及来源读回，业务采用继续以实际任务验证。候选 `3.3.20-dev.32+r178` 含 30 个包成员，摘要为 `b09734760e409396ea69317633d5e1bc1ef1a2964aad0bd6a91a6df50a44010f`。
+
+冻结提交 `36918907` 的 Windows 55 项、Ubuntu 51 项定向回归均通过，开发、产品、Codex 静态三项通过。Ubuntu 定向检出已归还。Windows 的隔离原生安装核回 30 个包成员并由已启动的 MCP 应答 r178。用安装后的同一判定复核 130 项既有启用目录，结果为 26 项显式、104 项普通。以 `software-factory`、`review-agent`、`retro` 及其配套 `writing-for-agents` 代表三种声明和普通配套，观察到四篇原文在同一个固定响应的模型请求中各出现一次，业务原句仍在。缺少宿主单独声明的配套 Skill 审阅时，整组准备被拦下。原作者文件及策略摘要匹配，所属进程归零，真实模型调用为零。这里验证通用机制，普通任务的自主采用和正式资格继续按既定判据。维护机原件 `C:/t/a3320r178/validation-readback.json` 和 `native-explicit/result.json`。
+
+当时的维护者开发入口装入冻结 r178 的 30 个包成员，并保有 r177 回退来源。个人确认后，桌面八项 Hook 均受信且双摘要匹配。主26读回同一聊天的当前输入、实答 MCP r178 和续办修订 41。维护机原件 `C:/t/a3320r178/developer/`。
+
+为补齐同次实际请求的原件，主26自行查到宿主本地 rollout trace。桌面内核的固定响应接收器因缺少自有回执目录而失败，所属进程归零后，仍从原生记录核回同一次已发请求的完整正文。该校准未重跑，真实模型为零。随后主26先绑定贡献指南草稿审阅，原始继续输入未点名 Skill，再从 r178 目录选用默认显式、允许代理委托的 Codex Review Agent。只读原生同轮保有原句及带路径的 Skill 项。原生本地追踪绑定该轮唯一一次真实出站请求，源正文完整出现一次，保留策略摘要，记录自然关闭。
+
+该轮 17.375 秒交稿，宿主记录 30,775 tokens。审阅指出 WebSocket 续接可能只发送增量，另外保存的完整输入只用于还原上下文。主26核过同版宿主说明，把这条区分及私有目录保存原件的做法写入贡献指南。本机追踪目录的访问范围已核，独立审阅读回同次原句、选择、答复及采用。该观察覆盖协调方受托选择 Codex 宿主自带默认显式 Skill，第三方无提示结果、增量价值与整版正式资格继续按原标准。维护机原件 `C:/t/a3320r178/native-review-adoption/verified-delivery.json` 和 `review-result.md`。[同版宿主追踪说明](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/rollout-trace/README.md#bundle-layout)
+
+主26本轮发生原生压缩，压缩前后两次原生回复记录的用量从 448,891 降至 55,112 token，窗口上限 475,000 token，压缩后仍有 31,517,687 字节输入核验余量。实际读回了第 62 条原始输入“继续。”及修订 43，原输出条件、唯一写者主26和主25恢复职责均保留。主26核对后继续完成了本轮维护。整项自主接管、源端对漏接的判断和移交后的唯一写者仍待实证。
+
+在本次真实接续工作上，主26先绑定原句、范围、只读执行权限、单次模型上限和期限，再自行从 r178 实际目录选择 Matt Pocock 的默认显式 `handoff`。作者正文及宿主策略同时禁用自动匹配，经审阅沿带路径的宿主原生项受托调用。唯一一次真实出站请求同时保有原句和完整作者正文一次，调用前后正文、策略和开发配置摘要均相符。37.041 秒交稿，宿主报告 32,989 tokens，所属进程自然归零。主26采用稿件保全写者、未决效果和发行条件，并从原件读回成稿。原始续办输入未点名 Skill。此前用户对项目能力的要求仍记在原任务中。本次证据支持普通维护的第三方 Skill 选择、送达和采用。因果增益、整项接管及正式资格仍按原标准。维护机原件 `C:/t/a3320r178/continuity-readiness/verified-delivery.json`、`adoption.json` 与 `temp/continuity-note.md`。
+
+两次真实 Skill 使用的原生配置、成品和清理后态已从原件核回。现有材料缺少首选前的完整执行配置和清理职责，派发前的记录也不足以补齐清理者。Codex 审阅的修改调用发生在原窗口内，留存的静态及提交读回晚于期限。两案均保留为普通维护证据，正式补充见证继续按原判据。后续需要送验时，在同一任务范围内写明角色和权限，并及时读回采用与清理后态。维护机原件 `C:/t/a3320r178/skill-supplement-e8dc07fb/native-supplement-source-audit.json`。
+
+<a id="r178-routing-evidence"></a>
+
+### 动态路由基础案例与跨回合证据
+
+从 3.3.19 的最终适用性材料复核动态路由基础案例，原定义、33 条原始结果和 48 项原条件均可按原件继续核对。按归档主体与原时钟重读时，旧包里的三项派生义务都缺少直接依据。随后从原始派发、原生回合和工作清单采纳结果中，为模型与推理强度取舍、停用路径的处置找回两条有限采用链，保留未核费用和不可用入口边界。生态发现的原案例缺同次业务完整链，较新的实际外部方法比较另按其原回合保留。
+
+原件中用 `actualPhaseEpisodeId` 标注的后续回合曾被验收器漏查。有绑定的当前解释时，修复前三种形态均误计为同回合。验收器现检查事实、记录与结果部位里的回合标记。来源明确属于另一次业务时，该派生义务保持未决。定向回归通过 A02、A05、A08 三项，并按原时钟重读动态路由和自主接续两份实际归档，分别保留 33 和 29 条原始结果。维护机原件在 `C:/t/a3320r178/current-routing-base/`。
+
+跨回合回归加入后，精确静态检查发现产品代码与测试超出既定余量 2,309 字节。合并同一验收用的来源、版本、资源关闭、账本与摘要检查，净减 2,698 字节。普通会话和冷恢复沿原件读回，原始源启动和同源恢复通过本机固定响应核验，四种路径改前改后报告摘要相同。错误分支保留原判定顺序。16 项离线会话回归和受影响的派生结果定向回归通过。固定响应调用真实模型为零。诊断及读回在维护机 `C:/t/a3320r178/current-routing-base/`。
+
+`e8dc07fb` 的独立候选审查发现，读取器仍会漏掉结果值内部的回合标记。三个原样反例在修复前均误计为通过。读取器现沿实际取值路径核对 `episodeId` 与 `actualPhaseEpisodeId`，同回合结果和无关分支各保留原意义。按归档的原时钟和原主体读回动态路由与自主接续，28 个原始观察和两份完整判定修复前后相同。
+
+在修复提交 `18919133` 上，20 项受影响回归、三项静态和独立四轴审阅通过。正式初核和复核准入了动态路由基础案例 `v33-dynamic-routing-current-development-02`，认定模型及推理强度取舍、停用和排除路径处置两项派生结果。该次单案报告列 A02 的其余 15 项待证，原案生态发现仍待证，整版验收继续按既定条件。主体、范围与证据条件仍相符时直接引用已有回执。有实质变化时复核受影响项，最终冻结主体仍走完整验收。维护机原件 `C:/t/a3320r178/current-routing-base/qualification-18919133/formal-qualification-readback.json`。
+
+11 月 24 日，主26按普通纠偏请求先绑定角色、权限、期限和唯一写者，再用 Accord 目录自行选择 Matt 的 `retro`。原生只读执行把 `retro` 与配套的 `writing-for-agents` 正文各完整送达一次，主26实际采用建议修正计划（`87cf900f`），在原期限内核回采用并回收任务资源。正式初核和复核在 `18919133` 基础案例上补充认定受托选择和显式策略下的原生调用及实际采用。该份单案报告的 A02 待证项从 15 项减至 13 项。外部能力发现、初装、因果增益、整项接管与发行仍按各自判据。维护机原件 `C:/t/a3320r178/live-correction-20261124/formal-v1-reviewed/scoped-qualification-readback.json`。
+
+<a id="r177-work"></a>
+
+### 让原生续办一次带上完整工作流
+
+在同一桌面内核 `0.171.0-alpha.13` 上，用独立配置和本地固定响应比较三次请求。普通任务文本、任务文本附两个 `$name`、任务文本附两个带路径的原生 `skill` 项各一轮。前两轮没有完整正文，第三轮的模型请求含两份与源文件匹配的完整正文。仅原生调试预览也未显示完整正文。三次固定响应、零次真实模型调用，任务所属进程均归零。原件在维护机 `C:/t/a3320r176/native-prompt-inspection/`。上一轮真实复盘的当时请求仍缺完整正文原件。[Codex App Server 的 Skill 输入说明](https://learn.chatgpt.com/docs/app-server#skills)
+
+开发候选 `3.3.20-dev.31+r177` 在既有 `coordinate_task_execution` 加入有序 `skillRequests`。主 Skill 和必要配套从同一份宿主目录确认，每项保有独立来源、正文与策略摘要及调用依据。既有审阅及确认点会复核整组，带路径的原生项在首次续办一并送达。回归核到既有单项路径、组合顺序、缺辅助项审阅时不启动目标，以及策略在转移前变化时源端保有写入权。第三方源文件无需改动。普通维护中的自主择用、结果归因、真实缺口发现、全新配置读取、必要时整项接管及完整候选资格继续按既有标准核实。[原生续办入口](../../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) · [普通维护验收](ACCEPTANCE-v3.3.md#3320-普通维护入口)
+
+用隔离安装的 r177 运行同一批次准备代码，将它生成的有序原生输入交给桌面内核。一次本地固定响应的请求中保有原业务文本，两篇审阅后的作者正文 `retro` 和 `writing-for-agents` 在原生请求中各完整出现一次，正文与策略摘要均与保留原件匹配。此次为控制器代选，所属进程归零，真实模型调用为零。原件在维护机 `C:/t/a3320r177/batch-delivery/`。
+
+初次静态复核发现新增代码和测试超出原维护余量 7,208 字节。保留 5% 下限，仓库 Hook 改用包内同一实现，根入口仍提示原有检查点路径；五处等价的源文件与摘要校验共用实现，历史主体继续按原字节核对。变更后计量为 4,853,990 字节，比新增前少 416 字节。开发、产品、Codex 静态三项通过，新增和受影响定向检查通过。30 项包摘要为 `4169badbe7889a264632e64f29e8ebe7be941ad3a39bf1e7f18a99a41939ca6f`。两次静态原件在维护机 `C:/t/a3320r177/static/`、`C:/t/a3320r177/static-shared/`。
+
+冻结提交 `97093dfc` 在 Ubuntu 3.14.4 通过 56 项定向回归。Codex CLI `0.171.0` 从空白有效配置安装后，可用清单实测仅有 6 个系统 Skill、5 个 Accord Skill 和 Accord MCP。隔离信任后同版 Hook 与 MCP 实载，宿主原生只读执行将 UTF-8 中文原件全文和摘要送到本地响应端点，输入回执也读回吻合。原件保持原字节，四次所属进程组均已退出。两次固定响应，真实模型为零。原件在 Ubuntu `/tmp/accord-r177-initial/`。
+
+同一包在隔离 Windows 桌面读回相同成员、新接口和八项 Hook。从空目录启动仍继承 38 个 CC Switch Skill，试验用的跳过宿主发现开关也未排除它们。第一轮 Windows Shell 回传损坏了中文，虽退出为 0 且文件摘要正确。第二轮保持只读权限，从原字节生成 ASCII JSON 转义，宿主回传的全文和摘要均与原件相符，输入回执匹配，四次所属进程均归零。原件在维护机 `C:/t/a3320r177/first/` 和 `C:/t/a3320r177/first-recovery/`。这些实测补齐当前安装及读取机制的证据。真实用户的自主选用及首份成品仍需同任务原件支持。
+
+独立代码复核检查了单项调用、整组来源校验、写入权和历史入口兼容。维护者开发入口已用原生安装器选中 `97093dfc` 的 r177，30 个缓存文件相符，原 r176 来源可恢复，其它配置字段核对无差异。安装后桌面读回八项启用，首次观察均待个人信任。这里记录安装和首次读回，普通任务的实际生效按后续原件复核。维护机原件 `C:/t/a3320r177/developer/`。
+
+Windows Python 3.13.14 的六项定向检查通过，覆盖历史入口兼容、当前启动匹配、包来源校验和维护余量。Windows 的中文恢复轮中，汇总器因收到相邻 JSON 值而未完成解析。维护代理从同一原生请求的记录读回两个值，没有为补报告重新跑业务。Antigravity 的共享包发现已另行实测。[工作区级发现](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r177-antigravity-projection)
+
+同一冻结提交 `97093dfc` 的完整本地回归已结束。Windows Python 3.15.2 执行 1,577 项，Ubuntu Python 3.14.4 执行 1,578 项，均零失败、零跳过。每组用例身份均无重复，差异为各平台的原生资源与入口用例。收尾读回两套检出干净，归还两套验证使用的临时目录。补充文档后的开发、产品和宿主静态检查通过。维护者入口再次读回 r177 启用 8 项 Hook、个人受信 0 项，主26当前的状态 MCP 仍为 r176。下一次日常任务核实际加载和自主采用；正式资格及发行条件沿用原判据。完整回归原件在维护机 `C:/t/a3320r177/full-regression-readback.json` 及两份原始日志。
+
+维护者确认后，主26读回 r177 的八项 Hook 均受信、双摘要匹配，实际应答的状态 MCP 同为 r177。读回并绑定本次继续输入为修订 30，主26保有检出写入权，主25保有恢复入口。原件在维护机 `C:/t/a3320r177/developer/live-after-trust.json`。
+
+以缩短全量回归等待并保留完整覆盖为普通维护目标，任务文本未点名 Skill。首对照在模型运行前发现两侧目录不等，未发模型回合。重新预检后，两侧共有 46 个非 Accord Skill，底稿与模型一致。启用组尝试读核验 Skill，随后两组五次只读命令均在启动前被 Windows 拒绝。两稿使用随题提供的真实原件节选。盲评稍偏停用组的续跑安排，两稿均漏写部分门禁。启用组记录 81,743 tokens，停用组 65,464。此对照只支持当次消耗和稿件观察，普通路径上的实际工作流采用和净价值仍待证。维护机原件 `C:/t/a3320r177/regression-maintenance-matched/`。
+
+主26从 r177 的目录按故障语义找到 Matt 的 `diagnosing-bugs`，自行读取并采用其单变量诊断方法，核回原作者正文及策略文件摘要一致。同一独立 Codex `0.171.0` 与只读 App Server 请求，继承桌面 registered Core 请求时复现相同失败，按独立进程标准环境启动时逐字节读回文件。校准使用零个模型回合，所属进程均已归零。主26按盲核原件更新了贡献指南的全量回归续跑规则。复用已有分片收集器，冻结 r177 的 Windows 1,577 个 ID 可分为 587、512、229、249，集合互斥且并集完整。实际完整回归仍以原串行执行为据。维护机原件 `C:/t/a3320r177/standalone-read-calibration/`、`C:/t/a3320r177/r177-four-worker-collection-preview.json`。
+
+用校准过的独立入口，另以“文档提交是否影响冻结回归”作两组普通维护。两组在模型运行前同样读回一份原件，此后均自行查完提交差异、包声明、回归和验收原件。启用组收到 r177 原生入口，在读业务文件前自行选择并读取 Accord 的核验 Skill。160 行中 159 行匹配，中文简介仍有乱码。盲评两稿相当。它们都正确地将双平台回归绑定到 `97093dfc`，后续五份文件的改动属于文档，包摘要一致。启用组报告 138,587 tokens、54.700 秒，停用组为 158,275 tokens、45.159 秒。两组均自然结束，所属进程归零。本例支持核验 Skill 的自主读取和当次用量差异，第三方默认显式 Skill 的代选授权、原生加载和对成品的作用仍须同一次业务记录。盲评明确指出须保留 `permitsCoordinator`、`reviewSources` 和适用的 `invocationReview`。整项接管和当前正式资格也仍待其原件。维护机原件 `C:/t/a3320r177/release-evidence-pair/verified-readback.json`。
+
+主26在普通继续输入后绑定只读证据准入复核，再从 r177 目录选到 Codex 自带的 Review Agent。原作者关闭了自动匹配，正文明确支持受另一代理委托。原生临时任务读回用户原句和带路径的 Skill 项，实载 r177、八项受信。模型在开始时明确采用该方法，之后执行 21 次只读命令，第一条返回约 15 万字符。约定时限内只有进度消息；最后一次观测为 319,468 tokens。所属进程已归零，所选 Skill 原件保持原字节。本次核到实际代选和宿主收件，完整模型请求与可用成品仍缺。维护机原件 `C:/t/a3320r177/policy-maintenance/native-observations.json`。
+
+主26曾将 Matt 的 `retro` 默认显式入口误判为个人专属，提交 `personal-action-required` 后，r177 按该决定返回 `SKILL_INVOCATION_RESTRICTED`。用户指出共识偏离后，按既有判据复核原任务、授权和原策略。同一业务输入及相同正文和策略摘要，以 `delegated-explicit` 成功准备带路径的原生 `skill` 项。按需代选可在已有委托内沿宿主原生显式入口执行，来源或宿主明确限制委托、效果须本人决定时再保留个人操作。两份回执按原顺序保留。本次为准备阶段对照，实际模型调用为零，普通业务的首次选择、完整送达及成品采用仍凭同次原件。维护机原件 `C:/t/a3320r177/policy-maintenance/matt-corrected-preparation.json`。[既定验收](ACCEPTANCE-v3.3.md#3320-普通维护入口)
+
+主26在原验收器中复现了一处准入缺口。作者只用 `allow_implicit_invocation: false` 声明刻意调用时，缺少调用审阅的补充材料仍会获准。正式证据的检查已补齐该条件，要求同一选择事件保有可定位的 `invocationReview`。该改动作用于证据验收。现有宿主运行包仍为 r177，原先有效的独立案例与失败原件各自保留。
+
+对上次到时只交进度的审阅做了一次实际维护复盘。沿现有委托，将未改动的用户原句、`retro` 和作者指定的 `writing-for-agents` 以已审阅的原生项交给实载 r177 的独立只读运行时。两项顺序与正文及策略摘要均核对一致。模型在开始时确认采用两项方法，业务回合未发工具命令，23.820 秒交出成品，宿主记录 33,858 tokens。主26核对原件后把按缺口扩读、留出核引和交稿时间的建议纳入贡献指南。回合结束后所属进程归零，原来源与配置保持一致。此次是在用户提醒及讨论方法后继续，验收覆盖原生输入和实际成果采用，真实模型请求中的完整正文与无提示首次选择另待原件。
+
+这次原生回合已完成，临时提取器却把 `final_answer` 漏记为无成品。主26从同一原始事件读回应答，并用已有 `NativeTurnWatch` 核对两轮：此次有正式答复和完成事件，上次超时只有进度。补读未启动模型回合。维护机原件 `C:/t/a3320r177/retro-adoption/verified-readback.json`、`existing-observer-readback.json` 和 `retro-result.md`。
+
+<a id="r176-work"></a>
+
+### 切换主模型后的任务续办
+
+维护者将主26切到 6.2 Sol max 后，桌面 `0.171.0-alpha.13` 的原生配置记录带上 `model_search_state: "unused"`。实际加载的 r173 返回 `native-input-control-unrecognized`。只读定位将拒绝绑定到该条宿主记录。开发包 `3.3.20-dev.30+r176` 在原形状和来源判定内识别这个已观测值，继续保留其他值的未决状态，原记录仍进入游标摘要。[状态客户端条件](../task-state-clients.md)
+
+同一份主26原件上，修正的读取器核对了当前回合的两条输入，待核数为零。聊天的累计捕获总数为 48 条。读取器从引发拒绝的同一条宿主记录关联了 `max`。个人输入文件与修订 18 的旧检查点均逐字节核对，仍由本聊天承担未完工作。Windows Python 3.15.2、3.13.14 和 Ubuntu Python 3.14.4 各通过 31 项定向回归，零跳过。30 项开发包摘要为 `1be0b2db4820809aa2adc340cc068f946be0ca53e565005b17d95c663b373020`。
+
+冻结提交 `b4934fbf` 的三项静态验证通过。隔离桌面核到 r176 注册、30 个安装成员和八项信任，并观察到启动、输入及工具前置 Hook 完成。隔离会话使用拒绝审批的宿主策略，状态 MCP 调用在执行前被拒，两次试验均用本地固定响应且所属进程归零。真实输入覆盖以主26的只读回放为据。原件见维护机 `C:/t/a3320r176/verification.json`。
+
+主26从宿主读回第 49 条输入「继续」。首次重绑因原生记录在读后变化而拒绝，旧检查点摘要仍一致。复核原件后安全重试，修订 19 已绑定本轮输入，待核数为零。保留正式 `3.3.20` 的输出条件、源端恢复和唯一写者。维护者入口已集中装入 r176 的 30 个包成员，旧 r173 来源保留以供回退。安装后首次原生清单显示八项均待个人信任。原件在维护机 `C:/t/a3320r176/developer/`。
+
+在本地 Windows SDK/base 上复验提交 `c898ed99`。两项案例预先绑定八项注册，四次本地固定响应，25 份进程记录终态归零。两位独立审阅者都认可作用域暴露的结果。生命周期的产品审阅指出，执行器破坏了插件的 `plugin.json`，与案例规定的市场 `marketplace.json` 不同。因此原执行只能支持插件清单故障。修正后的观察器绑定任务自有市场清单，比较破坏前、破坏时及恢复后的逐文件摘要。旧原件见维护机 `C:/t/a3320r176/sdk/independent/`。
+
+冻结提交 `94ddbbb5` 在同一 Windows SDK/base 入口复验。市场的 31 份文件中，仅 `marketplace.json` 在故障阶段变化。原生拒绝回执指向该文件，恢复后全部摘要匹配，重试成功。已装包与两份未完成状态材料经读回保持原字节。两位审阅者复核当前主体，局部两阶段验收接纳 SDK 生命周期和作用域暴露两案。25 份进程记录全部归零，四次固定响应，真实模型为零。61 项生命周期测试及七项案例绑定测试通过。原件在维护机 `C:/t/a3320r176/sdk-catalog/scoped-acceptance-readback.json`。完整候选的真实业务、功能结果和发行条件继续按原标准验收。
+
+用户确认后，主26读回 r176 的八项个人信任、同版 MCP 响应及 30 个安装成员。自然压缩前后两次宿主回复边界分别观测到 447,366 和 53,559 token，窗口均为 475,000。桌面原件记录 `SessionStart/compact` 恢复指导送达。主26读回原始输入，在同一聊天续办，修订 20 保有五组未完责任、正式发行谓词和原有唯一写者，源端仍保留恢复。跨聊天必要性判断和整项接管继续各核其实际原件。
+
+在主26实际维护中，目录搜索按故障诊断语义找到 Matt 的诊断 Skill。读取原文和策略后，沿其复现方法核对两次宿主审批拒绝，再在隔离的 r176 Windows 桌面中用既有纯读取 helper 取回原文。宿主为 `readOnly`／`never`，使用受限令牌沙箱，命令退出 0；原文摘要、输入代际及前后两份状态读回匹配，所属进程归零，真实模型为零。Skill 正文及策略复核一致。调用指南已说明何时选择这条纯读取路径。默认显式 Skill 的完整采用、外部发现与启停因果仍各需其原件。维护机原件见 `C:/t/a3320r176/developer/live-maintenance-confirmation.json`。[状态客户端条件](../task-state-clients.md)
+
+主26在 Git 工作区干净时执行原贡献指南中的 `verify`。已有的 `.tmp` 和两处 Python 缓存目录触发了产品检查的残留守卫，退出码为 1。改用既有 `check-snapshot` 后，开发、产品、宿主三项静态检查均通过。隔离副本已收尾，三个目录均保有。贡献指南把日常静态入口提前，完整回归和发行复核仍沿原条件。原件在维护机 `C:/t/a3320r176/maintainer-entry-check/result.json`。
+
+一项只读维护审阅实际使用 6.2 Sol medium，以仓库与原件定位 SDK 的四处重复绑定定义。将定义合并留在下一次 SDK 变更，届时仍分别现场计算准备与执行前绑定，按两案实际受影响的来源复核。当前桌面派单和消息工具只提供文本入口。已复核 r173 的原生 `turn/start` 原件，当时的桌面内核与本机当前内核摘要一致，原始文本和带路径的 Skill 项一同到达，模型请求包含完整正文。那次由控制器选择并使用固定响应。后续普通任务优先复用已有原生输入路线，仅按新业务的首决、实际加载和结果核默认显式采用。
+
+主26按减少本轮维护重复的目标查已启用目录，匹配到 Matt 的 `retro`。当前用户原文未点名工作流，主26也保有此前的示例背景。协调方按作者的显式策略准备该项及其指定的 `writing-for-agents`。同一桌面内核的自有只读任务实载 r176，实际 6.2 Sol medium 回合接收两项原生输入。首轮四条命令都在创建进程前报告缺少包身份，首次失败读到后仍发出两条。首轮超时，所属进程已归零。
+
+保持同一只读权限，以四份原件的必要节选和摘要完成一次后继回合。原生回执接收两项 Skill，真实模型完成复盘，执行命令为零，进程自然收尾。主26采用首次启动失败即复核条件的处置，核回两条后续重试，并纠正成品引用的旧信任状态。缺口出现后查了官方 Windows 执行说明，同机既有独立 CLI 保留受管配置与只读权限，读回 479 字节原文，摘要匹配。贡献指南已采用此做法，原作者正文和策略保持一致。活跃模型请求的完整正文、启停因果和正式资格各待其原件。本轮原件在维护机 `C:/t/a3320r176/ordinary-maintenance-workflow/continuation-and-adoption.json`。
+
+以同一桌面内核、账户级指引、模型、只读权限和随题原件实测普通新手待办。两组实际均无可用第三方 Skill、插件、Hook 或 MCP，各有六项宿主 Skill。启用 r176 的原生入口和停用组各完成一次真实业务回合，成品都通过盲评。启用组多用 3,716 token，单题成品无实质差异。双语用户指南采用这次实际可用的问法。全新配置的安装确认和本地原件读取仍各需实证，单题对照也不关闭净价值义务。[启停原件与适用边界](../../research/evaluations/accord-toggle-v1.md#r176-minimal-capability)
+
+<a id="r175-work"></a>
+
+### 让宿主说明该填什么，以及目录查询为何需要换入口
+
+独立审阅 r174 的派单只要求判断是否采用这次修改。审阅者自行读取 Matt 的 `code-review`，命令成功，返回的工作流全文按换行规范化后与安装原文一致。它发现工具字段允许 `null`，却没有解释什么时候填。运行代码核实了填空字符串会被拒绝。开发候选 `3.3.20-dev.29+r175` 在模型可见的字段上说明，只有核实工作流没有 `agents/openai.yaml` 时才填 `null`，提供字符串时应为 64 位十六进制 SHA-256。包成员 30 项，摘要为 `44f7a45fecbcc16b7ede366a1d96b05ec7023cb1598e1bc879c186960afdd239`。
+
+本次原生子回合使用指定的 gpt-6.2-sol 和 medium 推理，耗时约 89 秒，宿主记录 505,361 tokens，其中 443,264 为缓存输入。所读 Skill 允许模型直接选用。原件支持审阅者的选法、实际阅读和返回意见，未观察到该工作流所述的双分支评阅，也没有同条件停用对照。默认显式工作流的自主采用继续按普通业务原件验收。派单与复核见维护机 `C:/t/a3320r174/independent-review-readback.json`。
+
+r175 还为已有的工作区拒绝回执补上原因。该连接没有保存本根回合的工作区时返回 `not-observed`，保存了互相冲突的观测时返回 `conflicting`。两种情况下，元数据查询都能沿已有只读助手继续。已知工作区与请求不符、子任务的范围，以及准备操作的审阅条件仍按各自入口核验。主26在 r173 上得到的旧回执不足以为那两次查询追认具体原因。[实际目录与指南交付](#r174-work)
+
+隔离桌面实际加载 r175 后，已确认工作区的查询直接找到了启用的工作流。关闭 Hook 的对照会话收到 `not-observed` 和只读查询入口。两组都使用本地固定响应。Windows Python 3.15.2、3.13.14 和 Ubuntu Python 3.14.4 各通过 12 项定向检查。
+
+冻结提交 `ce05b611` 的 Windows 全量回归共 1,574 项，四组全部通过，零跳过。主26在聊天压缩后接回同一个作业，核对了 1,574 个互不重复的测试编号和 243 个来源文件。作业退出时子进程为零，四份临时检出均已清理。逐项结果及退出记录见维护机 `C:/t/a3320r175/final-readback.json`。[普通业务验收判据](ACCEPTANCE-v3.3.md#r149-acceptance)
+
+#### 共用工作流的维护检查
+
+r173 曾因便携源码漏了 236 字节，跑到全量回归才发现。现有构建脚本新增 `--check-codex-skills`，在本地和 CI 全量套件前比对七份 Codex 包文件与各自的共用或宿主专属来源。回放原缺陷时约 0.11 秒报出两条文件路径。在同一隔离副本中，Codex 专属接续段落的修改通过，共用段落的未同步修改被拒。Windows Python 3.15.2、3.13.14 和 Ubuntu Python 3.14.4 上各通过 22 项受影响测试，零跳过。改造前后的 Codex 和 Claude 包成员、Claude 市场清单及 Pi 扩展逐字节相同。[维护命令](../../CONTRIBUTING.md#shared-skill-edits)
+
+<a id="r174-work"></a>
+
+### 让宿主能从工具声明读出工作流查找参数
+
+主26实际加载 r173 时，Codex 代码模式只为 `search_skill_catalog` 显示两个没有字段名的对象。原始协议给出了工作区、查询词和已审阅的工作流，但工具最外层用两个只含必填条件的分支表示二选一。开发候选 `3.3.20-dev.28+r174` 将三个字段直接列在同一个对象上，要求工作区加一个查询或准备参数。两种输入沿用原实现。目录发现、来源审阅、宿主加载和普通业务中的实际采用继续按各自原件验收。
+
+在同一个桌面内核中分别加载两个版本的 MCP，以相同的只读请求检查模型实际收到的工具声明。r173 重现了主26中的无字段类型。r174 明列工作区、查询词与准备参数，并把准备操作所需的正文和策略摘要显示为必填。核实所选工作流确实没有策略文件时，策略摘要传 `null`。两组各两次本地固定响应，真实模型调用均为零，结束后无在途子进程。r174 的 30 项包成员摘要为 `a53a40a3555931ea7d48fa3380bd1f49d922c3343fc46e9b806c786c65a77d06`。原始请求及对照见维护机 `C:/t/a3320r174/native-declarations-verified.json`。
+
+提交 `0e04d8eb` 在 Windows Python 3.15.2、3.13.14 和 Ubuntu Python 3.14.4 上各通过 12 项定向检查，零跳过。开发契约、产品及宿主静态检查均通过，已逐一核对 243 份来源。另在隔离配置中按普通插件流程安装 r174，八项 Hook 受信。首次代码模式查询直接找到已启用的工作流，同一回合观察到 PreToolUse 完成，两次响应均由本地固定服务提供。原件见维护机 `C:/t/a3320r174/candidate-readback.json`。[普通维护入口的验收判据](ACCEPTANCE-v3.3.md#r149-acceptance)
+
+主26编写[中英文用户指南](../user-guide.md#从目标开始)时，实际响应的 r173 两次报告缺少可信的当前工作区。按工具返回的只读入口在本项目查询，得到 343 项已启用、两项匹配、零加载错误。一项用于 OpenAI API 排障，一项用于 Pages 写作，均不适合这次本地指南，主线直接交付了文案。该回执无法区分工作区观测缺失与冲突。另在隔离 Windows 只读会话看到宿主策略拒绝启动读取命令。上次真实对照只保留了命令失败及输出摘要，当时的原因仍未知。选择发生在用户此前提醒关注 Skills 的背景下。原件见维护机 `C:/t/a3320r174/guide-maintenance-readback.json`。
+
+<a id="r173-work"></a>
+
+### 让只读任务沿宿主入口加载已审阅的工作流
+
+主26的维护者入口 r170 已从实际宿主核实，八项 Hook 均启用且受信。该版本的全量回归为 1,573 项通过、零跳过。一次普通维护评阅中，模型自行查到两个匹配，随后读取原文的本机命令未能启动。接收方从原始调用核对了这个缺口，在独占的隔离检出提交了读取方案；主26仍持有主仓写入和恢复责任。私有原件见维护机 `C:/t/a3320r170q/`、`C:/t/a3320r173-source-use/`。
+
+对隔离提交 `d422b2d7` 的桌面实测发现，142 字节的测试原文完整到达模型请求；另一份 10,406 字节的工作流在工具端完整，进入模型请求时中段被截去 7 个 tokens。已安装的 Matt `handoff` 同时声明了两项调用限制。测试控制器经既有显式 Skill 输入把它交给同一聊天的后续回合，模型请求含有完整的 940 字节原文。以上使用固定响应，业务模型调用为零。
+
+开发候选 `3.3.20-dev.27+r173` 复用已有准备逻辑。目录查询仍提供元数据，只读根任务可用原有委托和已审阅的两个摘要准备一个宿主 Skill 输入。调用方核实目标启用状态，并在已获授权的后续回合附上原任务。真正的采用和业务效果仍从接收方核实。30 个包成员摘要为 `5bf20afd59ff88aa93faf071be6bba8ea4d23cddfbf5706d4b0cafcbdc91ae46`。
+
+冻结 r173 后，桌面内核的 11 次固定响应核实了普通目录查询、已审阅项的准备，以及摘要变化、个人操作和停用三项拒绝。后续回合的原始业务输入没有点名 Skill，测试控制器提供了准备出的原生项，模型请求含完整的 Matt 原文。Windows Python 3.15.2、3.13.14 和 Ubuntu Python 3.14.4 各通过 12 项定向检查，均核对 243 个来源文件。维护者安装的 30 个文件匹配。主26已核到八项 Hook 均启用、受信且两处摘要均匹配，响应当前确认的 MCP 进程也来自该版本。原件在维护机 `C:/t/a3320r173/` 及 `C:/t/a3320r173q/live-maintenance-confirmation.json`。
+
+全量回归先发现 Claude Code 构建使用的共享能力协调原文漏了从 r171 开始加入的费用上限说明。冻结版本独立复现同一项失败。补齐共享来源的 236 字节后，Claude Code 适配器的 21 项测试全部通过，Codex 的 30 个包成员相同。已终止旧提交的全量运行并保留失败原件；该作业退出后子进程为零。以后修改这个共享工作流，可先运行现有 `ClaudeCodeAdapterTests.test_build_preserves_portable_guidance_and_records_versions_and_hashes`，直接比较构建产物和源摘要。原件在维护机 `C:/t/a3320r173-portable/`。
+
+修正后的提交 `1665db9a` 在 Windows 上跑完 1,574 项，零失败、零错误、零跳过。四个分组正常退出，核对了 243 个来源文件，清理时已无写入进程。测试收集、逐项结果和临时检出的清理记录见维护机 `C:/t/a3320r173-verified/final-readback.json`。
+
+另沿验收器核对了三个旧业务。10 月绑定的连续性、能力分配及暂停恢复案例都曾在相应历史审阅中获接纳。将新业务身份写入旧条件会被拒；同一范围可以事先登记独立的新案例，原定义摘要及原责任均可保留。判定新业务还须有该次实际后果和独立复核。实检查阅 `C:/t/a3320r173/case-binding-readback.json`。
+
+<a id="r172-work"></a>
+
+### 修正压缩判读并保留工作流的容量限制
+
+冻结 r171 的 16 项定向检查在 Windows Python 3.15.2、3.13.14 和 Ubuntu Python 3.14.4 上均通过，零跳过。三组各核对 243 个来源文件，测试检出均已移除。独立静态检查发现一项工作流说明为 10,555 字节，超过既定的 10,500 字节上限，产品与宿主检查均未通过。开发候选 `3.3.20-dev.26+r172` 将费用约束合并为 10,462 字节的工作流，30 项包成员摘要为 `67e30dc12438bea9b1d174e260b0cd59699b3ec5b4f4c230d37d1a2f1436a4fc`。原观测在维护机 `C:/t/a3320r171/static/result.json` 及同目录树下的三份定向结果。
+
+两组独立的只读真实模型用同一份业务输入审阅 r171 的合入风险。随机启用 r170 的一组在 131.52 秒内交稿，宿主记录 606,681 tokens。停用组在 180 秒截止时被中断，记录 949,118 tokens，未交终稿。揭盲前，主26用相同的完整源和带检查点读取复现了一项意见：恢复起点之前较早的一条无类型记录会阻断正常窗口。r172 使这条旧记录不再遮住有效窗口。紧邻重建窗口且无法识别的记录仍等待核实，匹配的压缩完成后能读到 4,600 tokens。中止后仍缺同一事件的完成原件时保留等待。两组均遇到宿主命令失败。结论限于本次交付和负担，正式验收另按原判据核实。盲评、启停分配和宿主回执在维护机 `C:/t/a3320r171/merge-review/`，复现在 `C:/t/a3320r172/review-r171.json`。
+
+<a id="r171-work"></a>
+
+### 检查点读取保留正在进行的压缩
+
+在冻结的 r170 上，同一份本地原生格式样本含有本回合已开始、尚未完成的压缩。直接读取返回正在压缩，沿已保存的输入起点读取却报告 4,000 tokens，记录增长后又报告 4,200 tokens。另一份带重复回合起点的样本在绑定时已被拒绝。原输入、暂停与回执均受保护。原件在维护机 `C:/t/a3320r170-bound/open-compaction-controls.json`。本次复现使用隔离样本。
+
+开发候选 `3.3.20-dev.25+r171` 从原有读取范围内识别压缩开始和完成，按会话、回合及事件标识匹配。普通窗口从邻近记录判读，输入核验保留原锚点。30 项包成员摘要为 `c6a354273b884e55a1fe42296c168ec525e287cd80ea1c0d4edd8a765ef27077`。本候选在选择受用量硬上限约束的执行方式前，要求核实宿主限额或每次请求的保守上界。
+
+本次测试夹具整理在派单前约定总量 2,000,000 tokens，含缓存输入。执行者用 4 分 55 秒交付了采用的改动，宿主记录 29 次响应、总量 2,347,194，其中缓存输入 2,269,312。第 26 次响应越限。此派发的成本约束失败，无法据此核出相对节省。下一项恢复缺陷由主26直接沿本地工具复现和修正。派单前约定与宿主原件在 `C:/t/a3320r170-bound/routing-use.json`。
+
+<a id="r170-work"></a>
+
+### 长任务暂停后读取上一次用量
+
+r168 的失败原件中，输入核验从回合开头开始，第一份窗口报告紧随其后。读取器缺少前一条记录，把普通窗口一直当作等待压缩完成，即使宿主后来已报告 4,200 tokens。开发候选 `3.3.20-dev.24+r170` 在读取窗口时复用已有文件头，必要时从剩余读取额度内补看锚点前的相邻记录。输入核验仍从原锚点开始。并发变化触发重读时，也核对这次额外看到的字节。已开始的压缩须等宿主给出可核的完成记录。包成员 30 项，摘要为 `95be25011798c8a67e9a673dd10c3157c9311fe9b6b06b10796441d85c28f5c5`。
+
+r170 在维护者开发入口的 30 个包成员与固定提交一致。维护者允许后，桌面八项 Hook 均受信，双摘要匹配。主26本次收到的 Hook 和实际应答的 MCP 均来自 r170。第 45 项输入读回确认原文，本回合窗口原件为 133,541 / 258,400 tokens。整段输入核验已超过 96 MiB，检查点仍在第 18 版，保留 14 项未决责任及源端恢复。原件在维护机 `C:/t/a3320r170q/live-maintenance-confirmation.json`。
+
+冻结 r170 的 1,573 项全量回归全部通过，零跳过。四片为 584、512、228、249 项，243 个来源文件与提交一致，监督进程退出时所属进程为零。核回原件后已清除四个测试检出及临时目录。这次全量归属 r170，后续合入评阅和复现另有确切主体。见维护机 `C:/t/a3320r170q/independent-suite-readback.json` 和[启停对照](../../research/evaluations/accord-toggle-v1.md#r170-retained-review)。
+
+<a id="r169-work"></a>
+
+### 主任务缺少工作区凭据时继续查找工作流
+
+主26在一次实际交班中需要给后继留下新增的责任。当前开发入口 r167 的目录查询返回工作区未知。由本任务的已授权执行器调用随包提供的目录助手后，宿主返回三个匹配项，包括默认须显式调用的 Matt 工作流 `handoff`。主26自行选读完整的 940 字节原文，按其方法在系统临时目录生成交班稿。接收者从原始收据定位到验证程序传错工作目录，并在正确目录核回真实桌面短会话的 2 / 11,400 tokens。使用前后的 Skill 正文和调用策略摘要一致。用户此前要求过隐式选用。本次直接任务是确认 r167 的 Hook 许可，未点名这个工作流。这次可确认的是协调者代选、读取、采用及后继实际交付。原生 Skill 输入注入、整项维护自然接管和 Accord 的独立因果作用各有自己的验收条件。
+
+开发候选 `3.3.20-dev.23+r169` 复用现有目录助手。根任务的可信工作区缺失或相互冲突时，MCP 返回只读查询的程序和参数。助手可在当前任务获准的工作目录运行它。`--cwd .` 仅用于命令行库存查询，目录由实际执行器确定。已有可信工作区与请求不符时继续拒绝。登记、启用和信任仍沿用宿主权限。30 项包成员的摘要为 `652e3dc8976c087934a5fdd553204c396361c10e76a54439d30770965e017517`。
+
+同一组业务词在两个本地处理器中重放时，r168 返回目录未知。r169 返回的参数使执行器能查本项目实际目录，79 个已启用工作流中有三个匹配，所选原文摘要与本次交班一致。用另一份尚未核实的目录发出请求时，返回的仍是执行器自己的工作目录。原件在维护机 `C:/t/a3320r169-route/scope-replay.json`。
+
+主26已接回冻结提交 `46b5ca93`，逐字节核对了 30 项包成员。桌面随附内核在两个隔离配置下各跑五种查询。缺少工作区凭据时，四次只读查询都把可执行的助手参数送到下一次模型请求。执行器在本任务目录查到本地工作流，查询另一目录独有的条目得到零项。有凭据时，本地查询返回两个匹配，无匹配查询返回零项，另外两个目录均被拒。两组都拒绝了需审批的混合操作，共用 20 次本地固定响应，真实业务模型调用为零。两组结束后所属进程均已归零，其中有凭据的一组由测试控制器回收了残留进程。Windows / Python 3.15 和 Ubuntu / Python 3.14 各通过完整的 43 项目录模块检查，Windows / Python 3.13 通过五项变更检查，三项静态核验通过。宿主原件和各平台结果在维护机 `C:/t/a3320r169-route/`。
+
+r168 在新建隔离配置的真实桌面内核加载了 30 项包及八个测试范围的 Hook。短会话使用两次本地固定响应，真实业务模型零次。宿主实际仍可见账号级第三方 Skill。只读且禁止审批的入口两次拒绝了可能停止受管执行的 MCP 操作。纯读取助手能在收据所属的工作目录读取同一回合的完整样本。主26保留主仓写权和恢复责任。原件在维护机 `C:/t/a3320r168v/handoff-method-use.json` 和 `C:/t/a3320r168-first-use-receiver/first-use/verified.json`。
+
+冻结 r168 的 1,572 项全量回归已全部执行，1,571 项通过，一项失败，零跳过。四片日志、243 份受测文件与监督进程退出后归零均已独立核对。在保留原生输入起点的长任务上，重复绑定并暂停后，读取普通用量错误地报告正在压缩。单独执行同一测试也重现了失败。原件在维护机 `C:/t/a3320r168v/independent-suite-readback.json` 和 `C:/t/a3320r168v/isolated-repeat/unittest.log`。
+
+维护者已确认，达到既定验收与发行条件即可发布 3.3.20。独立复核核回了 r166 真实派发、子任务用量和修复被主仓采用的原件。父任务同期还在监督回归并处理用户输入，无法从总用量中单独算出派发的净节省。现有 A02 注册案绑定到 10 月的资格建议，当次允许新增业务执行者为零。该案保留原判。待下一次维护实际需要派单时，先绑定该次业务目标、执行条件、费用边界与独立收尾观察，再沿适用入口核验。已选模型、是否值得选以及完整验收分别依据各自原件。见维护机 `C:/t/a3320r167/native-delegation-accounting.json` 和[验收条件](ACCEPTANCE-v3.3.md#r152-functions)。
+
+<a id="r168-work"></a>
+
+### 等到当前响应的窗口报告再评估下一段工作
+
+开发候选 `3.3.20-dev.22+r168` 在普通读取中也核对宿主的响应计数和窗口。新计数先到时，`pendingUsage` 给出数值和原件位置。若上一份完整配对还有效，保留原始时间和窗口供安排恢复。评估等待当前窗口。只提供窗口报告的旧宿主沿用原有读取方式，桌面压缩重建仍凭已核对的完成顺序恢复用量。
+
+把 r167 原件的四条宿主记录移入隔离回合，窗口到达前保留 244,623 的上一份样本，单列待窗口确认的 245,003，评估要求复核。窗口到达后以新样本估得剩余 6,897 tokens，下一段预计 7,000 tokens，评估建议准备交接。包成员 30 项，摘要为 `97ceab1b6f3e9727d0584f11d3c232dcc8225ff8ccc8aa312f8b6131a93d5906`。此次为本地候选，真实宿主加载与整套回归另行核实。
+
+主26从零历史接收者的隔离检出接回 `6b5b24c7`，在主仓独立重放四条原件，三种判断均与原始时序相符。Windows Python 3.13.14 和 Ubuntu Python 3.14.4 各通过八项定向检验。扩展定向检查发现，一项旧测试要求收到单独的响应计数时立即返回有效窗口。主26核到实际保留的 4,000 tokens 和待窗口状态，修正了测试。运行时代码、安装包和质量阈值均沿用原件。过早启动的全量在 384 项通过时中止，所属进程已归零。原件在维护机 `C:/t/a3320r168/normal-range-after-fix.json` 和 `C:/t/a3320r168/partial-suite-readback.json`。
+
+本次压缩前主26实测 241,704 / 258,400 tokens，并交出普通读取路径的修复。接收者在独立检出提交了代码。压缩后，主26核回八项受信 Hook、原检查点第 18 版及 14 项未决责任。原生输入核验跨度达到 101,151,227 字节，越过 96 MiB 的单次恢复范围，新检查点写入被拒。主26继续保留主仓写权，主25保留恢复入口。完整自然移交仍待实证。
+
+<a id="r167-work"></a>
+
+### 长聊天在输入核验超界后仍能评估工作量
+
+主26在 r166 上能读回已核对的 41 项输入、检查点第 17 版与 14 项未决责任。输入来源超过单次核验的读取范围后，同一宿主仍有本回合用量，协调接口却只返回未知。主26保留主仓唯一写入权，将独立修复委托给零历史子代理。它在独立检出提交了实现和测试，主26已核对来源并接回改动。此次分工检验了一个有明确范围的维修任务，整项维护的自然交接仍待观察。
+
+开发候选 `3.3.20-dev.21+r167` 复用宿主原有的有界读取，将同一执行回合的一条用量记录与一条窗口报告配对。调用者可以用近期样本估算下一步工作量。输入完整性、暂停和待确认效果继续从原件核实，接管前由源端保留恢复职责。独立检出在同一原件上回放时，r166 返回未知，修复版读到 243,401 / 258,400 tokens，样本年龄 16 秒。该次对照也记录了未配对和过期时返回未知。主26在接收时又发现来源回合与重复引用的校验遗漏，纳入同一候选修正。另一次自己的实际读取早于窗口报告 173 毫秒。候选据此保留有来源的新用量，并将仍新鲜的上一份完整样本按其原始时间单列。原件在维护机 `C:/t/a3320r166-context-evidence/capacity-observation-default.json` 与 `C:/t/a3320r167/usage-order.json`。
+
+按主26原生调用身份只读回放时，主仓修复保留上一份实测用量 129,395 / 258,400 tokens，样本年龄约 22 秒。同时单列了稍后抵达的 130,429 tokens，等待其窗口报告。收据和检查点均未改写。20 项定向回归通过，含跨根回合、重复窗口、过期与压缩中断。候选的 30 项包成员摘要为 `7962a56918796345747cffcc80dfed2d735eb893b14878ec0a3fdbfa82fe3e99`。原件在维护机 `C:/t/a3320r167/paired-replay.json`。
+
+维护者允许 r167 后，桌面八项 Hook 全部受信，双摘要相符。主26实际应答进程从 r166 换为 r167。该入口读到了 165,912 / 258,400 tokens 的完整样本。随后它将 179,510 / 258,400 的上一份样本与待窗口确认的 180,223 分别返回。尝试改写旧未决项的续办被拒，未产生写入。保留原有 14 项及输入输出条件后，第 42 项原文确认随检查点进入第 18 版，源端继续负责。该轮有明确的开发版核验任务，普通用户任务中自行发起整项交接仍待观察。Windows / Python 3.13.14 和 Ubuntu / Python 3.14.4 对冻结候选各通过四项跨平台检查。原件在维护机 `C:/t/a3320r167/live-maintenance-recovery.json`。
+
+主26在派单前记录了长聊天的用量、剩余输入核验空间和分工理由。宿主确认独立执行者实际使用 `gpt-6.2-sol / high`，以零继承接到给定任务，在一个业务回合内交出修复。15 分 11 秒内的 68 份模型回执合计 7,722,421 tokens，其中 7,545,344 为缓存输入。主26接回后还修正了前述时序问题。同期主线也在核回独立回归和处理用户输入，无法从这次实测折算净节省。原件在维护机 `C:/t/a3320r167/native-delegation-accounting.json`。
+
+对三次实际空搜索，主26自行选用已安装的 `diagnosing-bugs`，按其方法把原事件缩成可重放的核验。宿主将三个 PowerShell 管线标为失败，Accord 各提示一次。每个事件后续的八项工具操作都没有重跑同一命令。此处保留原有处理。该工作流已在宿主初始清单可见，项目此前也收到过用户关于 Skill 自主选用的提醒。单凭本案无法给默认显式工作流或 Accord 独立促成选用作证。原件在维护机 `C:/t/a3320r167/ordinary-search-feedback.json`。
+
+独立审阅把压缩前同一回合的原始用量移入常规读取入口。在下一段预计使用 7,000 tokens、预留量相同的条件下，最新用量已从 244,623 升到 245,003，窗口晚约 2.3 秒到达。期间 r167 仍按旧数估出可用 7,277，建议继续。报告到达后可用量为 6,897，建议转为准备交接。主26独立重现了这两种决定。已在 12 分 45 秒时停止 r167 的整套运行，四片原日志共 581 个成功记录，所属进程归零，本候选全量未完成。主26实际用量随后达到 241,704 / 258,400。为给核收和恢复留出空间，普通入口的修复已交给发现反例的零历史审阅者在独立检出继续，主26保留主仓写权。原件在维护机 `C:/t/a3320r167/normal-range-before-fix.json` 和 `C:/t/a3320r167/partial-suite-readback.json`。
+
+<a id="r166-work"></a>
+
+### 让初装用户查到自己的工作流
+
+在 Ubuntu 的真实初装环境中，只装 Codex 与 Accord，默认联网，普通父进程下查「接续」。r165 已读完目录并正常退出，后台 Git 仍占用此次查询的进程组。清理后该组已空，但 r165 把后台收尾当作目录查询失败，丢弃了结果。维护者已有许多扩展时，Windows 桌面与独立 CLI 都成功为指定原件生成了带路径的 Skill 输入，分别用时 4.197 秒和 4.392 秒。这两次准备均在第四读看到来源，后续两读的设计只在更晚出现的场景起作用。它们均未调用业务模型。原件在维护机 `C:/t/a3320r165/personal-prepare/verified.json`。
+
+开发候选 `3.3.20-dev.20+r166` 保留已读到的本地目录，条件为请求完整、首次清理信号前原生进程已正常退出、管道关闭且最后核实该组为空。后台发现标为未确认。准备调用时仍校验所选文件和策略的摘要，后台未确认时只允许带精确来源的输入。30 项包成员的摘要为 `e0ff5ba29061a88ba130b8c086e479c3bbe1e86e32f25a6db24d1e94ac6da445`。
+
+相同功能改动的独立测试包已在普通 Ubuntu 父进程、默认联网、零第三方 Skill 条件下完成九次查询。首次有五项 Accord 和六项系统工作流，五个中文业务词均找到相应原件。输入「接续」和一个本地缺少的渲染需求时，能同时保留已有命中，并指出剩余需求可查市场或公开资料。九次返回时所属进程组均已清空。此处核到真实宿主的发现与指引，后续实际搜索、安装确认、原文送达和模型使用分别按各自事件取证。四档原始观察在维护机 `C:/t/a3320r165-catalog-lifecycle/.tmp/catalog-observation-index.json`。
+
+冻结提交 `cbc1fc57` 的真实包在同一 Ubuntu 初装条件下也完成九次查询，五个中文词全部命中，所属进程组与测试目录均已清空。Windows / Python 3.13.14 与 Ubuntu / Python 3.14.4 的适用定向检验各 72 项通过。维护者开发入口已装入该包，桌面八项 Hook 均受信、双摘要匹配。主26实际应答的 MCP 加载了同版，并用受保护的原输入更新了检查点。原件在维护机 `C:/t/a3320r165-catalog-lifecycle/.tmp/online-r166-ordinary/verified.json` 与 `C:/t/a3320r166/live-maintenance-recovery.json`。
+
+冻结 r166 的 1,571 项回归已独立核回，四片分别为 583、511、228、249 项，全部通过且零跳过，243 个来源文件匹配。监督进程退出时所属进程为零。已移除四个测试检出和临时目录，保留原始日志和核验记录。原件在维护机 `C:/t/a3320r166/independent-suite-readback.json`。
+
+按原 52 项义务逐一看 r166 现有材料的覆盖范围，18 个注册案即使全部获准，最多支持 37 项。全量回归已有结果，第 38 项还须对齐该候选的实际声明并独立复核。其余 14 项需要相应业务结果及其原件。先办能改变这些结果的工作，保留已绑定的旧案和独立见证，同一候选集中审阅一次。正式签署和发行资格按原条件核实。原件在维护机 `C:/t/a3320r166-qualification/review/inputs-complete.json`。
+
+用户询问原生 AI 操作系统下的长期布局时，主26自行查询两份公开任务协议，并据此区分取消请求与实际停止。该次业务原句没有指定检索方法，项目此前收到过关于主动搜索的提醒，宿主也要求核实技术事实。可核实的是实际检索和设计采用，Accord 独自促成这次选择的因果作用仍待对照。[设计取舍与原始规范](#设计初衷与版本边界)
+
+<a id="r165-work"></a>
+
+### 按实际缺口继续发现，保住长聊天里已经核对的材料
+
+开发候选 `3.3.20-dev.19+r165` 合入三项真实维护中发现的修复，30 项包成员的摘要为 `f2b159783ad8b41d66c75db533ad3cd8b0db28ebb4fdc96eca558d6c05a2c1e9`。
+
+- 初装用户用业务词找到一个工作流后，助手仍需判断它能否完成需求。有实际缺口时，目录结果也给出查宿主市场或公开资料的路径。安装与新信任沿用用户的决定。已选定本地来源及其正文摘要时，准备调用可在本次请求的剩余时间内多读最多两次。
+- Linux 上一次目录查询由独立会话的进程组负责人管理。原生启动器、通信管道与该组的退出分别核实。自然结束、限时收尾和尚未回收的子进程各保留实际结果。默认联网初装的真实复测沿用 r164 暴露问题时的条件。
+- 同一回合补记用量时，长聊天可在原 96 MiB 和 15 秒内重新核原件。只接纳同一来源、会话和回合的一批完整计量记录，上限 1 MiB。发布前仍核原字节、文件身份、回执和修订。对主26两次失败期间增加的 918 和 917 字节分别只读重放，两次都读到原图的四个部件。模拟的原生 MCP 另验了新用户输入、被改写的旧字节、再次增长和原暂停的处理。原件在维护机 `C:/t/a3320r165-media-real/delivery/verified.json`。
+
+冻结提交 `c9f9279d` 的三项静态检查通过，合并后的 51 项定向回归通过。Windows / Python 3.13.14 的 72 项和 Ubuntu / Python 3.14.4 的 70 项定向检验均通过、无跳过，两端各核回 243 份源码。默认联网初装在这之后给出直接用户失败，修正和后续全量验证转入 r166。维护者桌面这一阶段实载 r164。
+
+<a id="r164-work"></a>
+
+### 首次按业务词找工作流，长聊天按原件接续
+
+**开发包为 `3.3.20-dev.18+r164`，30 个成员的摘要为 `7d28aa429a9495fc622dad816226ddcb48d1b6face3bca3986c83bc3b756baeb`。** 当同一工作区的原生技能目录可能仍在启动时，首次按业务词查询会有界复查，准备调用时也会核对所选来源的完整路径。宿主已经明确找到本地技能时可以直接使用。隔离桌面与独立 CLI 在精简环境中首次普通查询分别用时 3.380 秒、3.452 秒，同一协调进程的再次查询分别为 0.254 秒、0.310 秒。默认联网的一次空档案观察中，宿主启动的 Git 子进程仍占用管道，收尾检查拒收该次结果。原件在维护机 `C:/t/a3320r163-catalog-ready/.tmp`。
+
+同一维护者配置中，冻结的 r163 目录读法和 r164 目录修复分别通过真实桌面内核与独立 CLI 运行。两端旧读法首次均只见 79 项。新的两组精确查询均找到此前漏掉的三个已安装目标，两组普通业务词查询也均找到 React 工作流，四次都在第四读观察到 343 项，耗时 4.310 至 4.412 秒。随后桌面在 4.525 秒内为选定的已安装原件生成了带路径的 Skill 输入。独立 CLI 同一次准备的四读均只有 79 项，4.401 秒后返回来源未确认，此时请求预算还剩约 6.06 秒。十次作业自然退出，个人配置与当时的 r163 注册保持一致。这批检查使用真实用户目录、零次业务模型。原件在维护机 `C:/t/a3320r164-catalog-personal/batch.json`。
+
+修复后的普通 MCP 能列出未核附件，按原始记录及部件读回，补齐覆盖后再以新回执重绑已有任务。首条输入为 136,939 字节、单条含 400 张小图，以及最初仅有文字绑定的任务，都已用合成轨迹复现并通过定向验证。并发写入只有一方成功。过期回执、更换来源和临写时出现新输入均被拒绝。原暂停和未决效果保留。独立验收脚本另从固定提交复跑，四项通过。开发包在主26原始聊天上的结果、自动择时和后继接管分别核实。原件在维护机 `C:/t/a3320r163-media-recovery/delivery-v2` 与 `C:/t/a3320r164/independent-media-suite.json`。
+
+此次维护还用[同条件启停试验](../../research/evaluations/accord-toggle-v1.md#r163-screenshot-acceptance)校正了工具无法启动时的做法。已核回 r163 全量 1,561 项全部通过，243 份源码与冻结提交相符，所属进程归零。r158 的正式复核仍为 38/52 项，完整通过 3/8 项功能。当前完整功能、各入口实际业务效果及发行条件，沿用[原验收标准](ACCEPTANCE-v3.3.md#r152-functions)逐项核实。
+
+固定提交 `6986cf1e` 的三项静态检查通过。共享入口一度超过 Claude 的 1,800 字节上限，长聊天工作流也超过 Codex 的 10,240 字节上限。已压缩重复表述并按原上限复验。受影响的入口在 Windows / Python 3.13.14 通过 70 项，在 Ubuntu / Python 3.14.4 通过适用的 67 项，均核回同一批 243 份源码。Windows 桌面受信和未受信的两组各十次固定请求，工作区边界与收尾符合预期。开发入口装入了这 30 项包成员，其他个人配置无差异。用户允许后，桌面读回 8/8 项均启用、受信且两份摘要匹配。此次请求的入站 Hook 与应答的 MCP 均实载 r164。1,569 项完整回归由维护机 `C:/t/a3320r164/suite` 的单一作业负责。
+
+主26通过普通 MCP 将 33 条捕获与 32 条原生消息对齐，并从原记录读回 README 请求的文字和 224,494 字节的原图。现场的两次校验因宿主同时追加用量而拒绝。等该次追加落盘后，按原校验读完四个部件、补齐附件并更新检查点。又一次压缩后，原六项责任和单一写入方均保留，正式 3.3.20 的输出条件仍待满足。旧定位读图被拒，换用修订 13 已核实的定位后，再次读到同一摘要的 PNG。这是同一聊天的真实续办。整项工作自然择时并成功移交仍待实际接管。原件在维护机 `C:/t/a3320r164/primary-media-recovery.json`。
+
+同一 r164 的 SDK 生命周期和限定能力暴露两案已通过产品与实现两个独立角色的审阅和两阶段复核。两案的 36 个具体检查项和 100 份封存材料获核。该次正式报告接收 2/18 案，完整通过范围 0/17、结果义务 0/52、功能 0/8。其它义务按各自的原件与准入条件推进。原件在维护机 `C:/t/a3320r164-qualification/qualification-sdk-01/report.json`。
+
+已对照固定提交独立核回 r164 全量。1,569 个唯一测试全部通过，零跳过，四个分片均正常退出，243 份源码相符，所属 Job 归零。已清理该次的一次性分片检出与临时目录，保留冻结源码及逐项回执。原件在维护机 `C:/t/a3320r164/independent-suite-readback.json`。
+
+Ubuntu 默认联网的初装查询同时暴露了另一处收尾问题。原生父进程和管道都已关闭时，四个 Git 进程仍属于该次隔离查询，稍后自行退出。同一候选仅允许本地 Git 协议复测时，默认五项 Accord 和六项宿主工作流可用，五个中文业务词各找到对应方法，所有查询的进程组均已退出。默认联网的残留须按原条件复核。原件在维护机 `C:/t/a3320r164/ubuntu-retained-after-cold.json`、`ubuntu-cold-cleanup.json` 及 `cold-catalog-offline/verified.json`。
+
+<a id="r163-work"></a>
+
+### 让只给需求的用户用上合适的工作流
+
+**r163 开发包为 `3.3.20-dev.17+r163`。** 宿主模型解释用户需求，原生事件提供重新判断的时机。目录只负责找候选。旧目录按宿主顺序截取前八项，一条宽泛查询可以挤掉具体查询的全部结果。现在精确名称优先，其他位置由各个查询词组轮流取用。Windows 桌面内核用相同查询找到十三个候选，唯一符合具体需求的工作流从预览之外升到第二。另用本项目实际的审阅、验收条件及可维护性三个词组查询维护者目录，两版返回相同的前八项。Ubuntu 初装仅有宿主与 Accord 时，固定响应分别使用原生工具完成合计、查本地市场找到未安装的工作流。原件在维护机 `C:\t\a3320r162\received\discovery`。
+
+新的 `search_skill_catalog` 只查询已启用工作流的元数据。受信的原生 Hook 把当次工作区与回合关联起来，原生只读任务由此可以查询本项目，另一项目和来源不明的目录保持未知。查目录也不触动正在执行的工作。两组 Windows 桌面实测分别保留或关闭 Hook，每组十次固定响应、零次业务模型。当前任务选用默认显式的工作流时，仍须核作者原文和策略、受托权限、实际送达及对成品的作用。第三方 Skill 和管理器均可选。原件见维护机 `C:\t\a3320r162-readonly-catalog-evidence\scoped-desktop-trusted` 和 `scoped-desktop-no-hook`。
+
+**同回合的交接准备。** 当长聊天超出常规读取范围，根任务在更新既有检查点时可以分段核验已保留的来源。耗时读取在提交锁外进行，取消或中断可被处理，最终替换前再核输入与前缀。在一份 70,909,733 字节的原聊天副本上，取消和中断均保住修订 12，合法续办进到 13，两名执行者并发时只有一方成功。六项未决责任得以保留，遇到新增输入时拒绝旧提交。这是 Windows 上的受控重复实验。该次受控试验期间，主26使用本人已信任的 r158。25→26 的人工接管按[源端核回的第一项实际续作](#r161-work)记录。完整维护中自选时机、正确保留暂停和未知效果、后继接稳后只剩一个写者，继续按[原验收](ACCEPTANCE-v3.3.md#r152-functions)实证。原件在维护机 `C:\t\a3320r162-async-recovery\delivery.json`。
+
+**当前送验范围。** r163 的 30 个包成员摘要为 `b8b9a7011f4e02784ef726f5f8cf217d1c3822e6fa8512bbff68b58adbf2d6c0`。合并后的目录、并发取消、长路径和共享宿主构建共 59 项 Windows 定向回归通过。Ubuntu 的 Python 3.14.4 对此前已合入的目录和长路径通过 31 项。r162 的 1,556 项全量已通过；r158 的正式独立复核为 38/52，余 14 项，见下节。以本次封存代码核各入口实际加载和相应业务结果，再核当前主体的完整资格。首页文案已由同一受信候选在精简和丰富环境实际审阅。[首用成品与实测成本](../../research/evaluations/accord-toggle-v1.md#r158-first-use-ecosystem)
+
+首次封存的提交 `9ae3edb6` 未通过三项静态检查中的两项。仓库入口仍登记旧的运行时摘要，新增用例也使一个测试模块超过十万个语法节点。首次拆分又被开发路径和 243 个跟踪文件的既有限额截住。两次全量均已早停，所属进程归零。现已修正仓库入口摘要，并把三个目录用例并入已有的宿主能力测试模块。相同的 30 个包成员已经过两组 Windows 桌面核验（各十次固定响应）和 Ubuntu 初装的五个中文查询。首次失败和后续核查记录分别保存在维护机 `C:\t\a3320r163` 和 `C:\t\a3320r163q`。
+
+**维护者实际加载。** 固定提交 `5366a7ba` 通过三项静态检查。相同的宿主目录、长聊天及共享构建用例在 Windows / Python 3.13.14 通过 62 项，在 Ubuntu / Python 3.14.4 通过适用的 59 项，两边均无跳过。维护者确认后，Codex 桌面列出八项已启用且受信的 Hook，双摘要全部吻合。主26的新输入 Hook 和实际应答的 MCP 均已加载 r163。原件在维护机 `C:\t\a3320r163v\confirmed-input-and-mcp.json`。
+
+在这套配置上，普通 CLI 收到一项编写验收手册的委托，一轮交出两段文字。主线核对原稿、精校稿和原生记录后，采用了其中两处说明。目录返回零项和工作区来源未知须分别记录。该组取消试验覆盖的是提交前的时点。该回合没有业务工具调用或追加催促，耗时 34.061 秒，宿主报告 34,264 token（含 8,832 缓存输入）。原件见 `C:\t\a3320r163v\cli-handbook-root.json`。完整自主择法、换路及接管按各自原案验证。
+
+主26随后在这条超过 84 MB 的真实聊天中核回 32 条捕获记录、31 次原生用户输入和六项原责任。此前所发 README 截图有四个原生内容部件，其中 PNG 为 224,494 字节，摘要与用户附件一致。旧检查点尚未登记该记录的完整内容。r163 在更新前返回 `native-input-content-coverage-unknown`，原修订 12 与摘要均保持。长聊天在这个入口缺少可用的附件查看与对账步骤，主26继续负责恢复。原件是 `C:\t\a3320r163v\continuity\media-review.json` 及同目录的原输入核查。
+
+主26在受信目录中精确查询三项已安装的插件工作流，首次返回 79 项已启用工作流、三个目标均未命中，加载错误为零。桌面内核与独立 CLI 的同进程只读复查分别在启动后 3.438 秒、3.846 秒列出 343 项，并找到三个目标。两边均未要求手动刷新，个人配置摘要相同。本机已有的 Matt 工作流在第一批就能找到，这个缺陷只解释一部分漏用。原件在维护机 `C:\t\a3320r163v\catalog-desktop-time.json` 和 `catalog-npm-time.json`。
+
+针对实际的截图修复，主26按业务词查到初始模型清单中没有的宿主工作流 `review-agent`。它的策略关闭了隐式匹配，作者原文允许接受另一个助手委托的代码审阅。主26沿已有委托选定它，经只接收消息的入口发给新审阅者。已从宿主记录核回审阅者随后读取的完整正文和策略。它找出普通绑定后首图不可恢复、对账后不能重读、首条大图定位失败、多图描述超限四个问题，均已交给实现方修正。作者此前提醒过隐式调用，宿主自动注入正文也未获证实。原件见维护机 `C:\t\a3320r163v\media-review\root-review-readback.json`。另一次同条件启停试验中，两组均未交出验收用例。[原始结果、耗时与用量](../../research/evaluations/accord-toggle-v1.md#r163-screenshot-acceptance)
+
+<a id="r162-work"></a>
+
+### 源端拒绝交接后怎样继续
+
+**r162 开发包为 `3.3.20-dev.16+r162`。** 接收方漏掉了发布暂停和一次登记的未知结果。r161 已能保住源端写权，却只在可查询状态里留下拒绝码。r162 使源端能从当次回执、暂停状态及重启后的查询找回原审阅和接收方的原话。再次拒绝时仍可追回前次依据。主线程从同一 MCP 入口独立复测了两个版本。登记效果未知时两版均暂停，核对原登记后，源端沿用原授权继续，登记始终只有一笔。该机制对照使用固定接收方和零次业务模型。30 个包成员的摘要为 `ce6255cbfc3ea52cc6ce0024df6ecfb85fce04312e2e4290dbfdf3cd53ed3904`。原件在维护机 `C:\t\a3320r162\r161\verified.json` 与 `merged\verified.json`。
+
+在实际修这处缺陷的委托中，主线给出维护问题。协作者先查 Git 和计划，自行选读 Matt 的 `diagnosing-bugs`，复现了旧版故障并交出修复。由宿主记录核回选择顺序、文件内容和首次失败检查。宿主自带技能选择规则，作者此前也提醒过隐式调用。这次证明了实际选择者和用途，Accord 的独立贡献还需同条件启停对照。原件在 `C:\t\a3320r162\skill-selection.json`。依据 3.3.19 标签核回调用条件后，两份 README 的流程图与正文已写明由助手选用、送达并核实成品。
+
+七组固定响应通过 Windows 桌面随附的 Codex 内核复核了实际送达。已启用的显式工作流可在宿主目录找到，父模型的初始清单却省略了它。新建子代理时，带来源的 Skill 项和受支持入口的唯一 `$name` 均可送达全文。向仍在执行的子代理追加任务，两组都只收到文字。等它结束后另起一回合，单用 Skill 项就送达了全文。每组业务模型调用和剩余进程均为零。开发版已将经过核实的调用方式交给使用能力目录和启动指引的协调者。原件在维护机 `C:\t\a3320r162\received\ordinary-delivery.json`。
+
+一次真实合入评阅中，主协调者先绑定问题和成本，再从 r158 目录选出 `assess-patch-risk`。本聊天的委派入口只接受文字。审阅者获准读取原文件，核对七组记录并给出采用范围。主线按实际来源核回全文、报告和宿主用量，采用了其中关于回合时机和宿主适用范围的意见。这次由协调者选法，所选工作流允许隐式调用。耗时 371.195 秒，宿主累计 2,144,110 token，含 2,049,152 缓存输入。作者此前提醒过要检查 Skill，单次实用不能判定 Accord 的独立收益。原件在 `C:\t\a3320r162\delegation-review\root-readback.json`。
+
+正式验收也修正了首次选用的判断。旧规则要求在业务绑定时填入尚待选择的 Skill。现在可以先绑定原输入事件、授权、角色、唯一写者和成本，选定时再核确切的 Skill 正文、策略及首次决定。绑定时已经点名、原句相同却属于另一次输入，或方法同名而来源已换，都按实际证据判定。历史原件仍保留原版本的结论。启用与关闭 Accord 的两次真实审阅分别找到了后两种误判，两条意见均已实际采用。[成品、成本与归因](../../research/evaluations/accord-toggle-v1.md#r158-selection-review)
+
+核净价值证据时，在正式准入入口复现了另一种误判。一段原件明确来自别次业务，后面同案出现正面结果时，旧规则仍给该项通过。r162 核对记录正文、嵌套的完整记录以及含结果的分项记录。任一必要来源明确来自别次业务时，该证据链保留未满足。r158 原材料的 103 个派生节点未发现这种身份冲突，原正式结果仍为 37/52 项。原件与反例在维护机 `C:\t\a3320r162-value-review`。
+
+原聊天超过 70 MB 后，从修订 12 的检查点核回六项责任，并将 24 条已捕获输入逐条对上 23 次公开的宿主输入事件，其中一次有明确重放记录。r161 的本地助手在调用者传入旧代次时仍返回了新页。r162 返回携带代次的续读位置，代次已变化就要求重新取页。旧式直接读取仍可用。逐条核回本次原件后，受保护的状态更新仍按照宿主完整游标核验。另在两个隔离配置上复现了首次登记市场的目录错配，双语用户指南已补上以目标配置登记并从同一入口核查的步骤。原件在维护机 `C:\t\a3320r162\received\originals.json` 与 `cli-profile-result.json`。
+
+本轮四个独立委托均以单独的任务说明启动。原生记录分别读回 `gpt-6.2-astra / max`（交接故障）、`gpt-6.2-astra / high`（首次选择验收）、`gpt-6.2-sol / high`（安装入口）和 `gpt-6.2-astra / high`（长聊天恢复）。这些记录证实了实际模型、推理强度与上下文选择；配置带来的净收益另按成品和成本验收。双语首页在 320、375、800 像素下用本机已缓存的 Mermaid 12.3.0 实际渲染，两语各有六个节点、七条连线，文字均在图内。原件为 `C:\t\a3320r162\subagent-configurations.json` 和 `readme-render-final.json`。
+
+维护者已在桌面确认 r158 的八项 Hook。宿主回报八项均来自该开发包、已启用、已信任，两组摘要全部匹配。本次用户输入和当前聊天的 MCP 均已实际加载 r158，输入序号为 23（从零起算）。原件在 `C:\t\a3320r158\personal-hooks-after-confirmation.json` 和 `confirmed-input-and-mcp.json`。3.3.20 正式发布继续以[全功能验收](ACCEPTANCE-v3.3.md#r152-functions)为准。
+
+冻结提交 `4ea028e7` 的 30 个包成员已在 Windows 桌面内核和 Ubuntu 隔离安装中核回。Windows 的在途 MCP 实际应答 r162，Ubuntu 仅有宿主自带能力和 Accord 时，五个中文查询分别找到对应方法。三项静态检查通过，Python 3.13.14 的 23 项宿主入口检查通过。全量 1,556 个唯一用例全部通过，零跳过。主线程逐一核回四片用例集合、243 份冻结源码和进程归零，耗时 2,718.260 秒。原件为维护机 `C:\t\a3320r162\independent-suite-readback.json`。
+
+11 月 22 日第三次正式复核仍针对原封存的 r158。两位独立审阅者核回四份原生业务答复、原候选包、维护者的信任变化与不同在途进程各自的应答。初核、复核均在主26当前 r158 MCP 上独立读取同一条真实用户输入。18 个原案保持原记录，本次增补“声明与精确候选一致”。现有 12/17 个范围、38/52 项义务通过，完整功能仍为 3/8。余下 14 项为能力选择 5、自主推进 1、连续性 5、环境与生命周期 1、净价值与发行 2。原件在 `C:\t\a3320r162\qualification-r158-claims\independent-readback.json`。
+
+**首次使用和工作流可见性。** 首用条件与交接判据见[验收标准](ACCEPTANCE-v3.3.md#r152-functions)。维护者的 CC Switch 登记了 40 个已启用的工作流，其中 39 个来自 Matt。桌面内核在本项目查到这 39 个，主26起初收到的模型清单列了 16 个。其余 23 个的正文含默认显式声明，作者的 Codex 策略也均关闭隐式匹配。原件在 `C:\t\a3320r162\personal-skill-visibility.json`。新文档已把宿主现状、零基础安装、第一次任务及两个可选推荐放到双语首页靠前位置。两次真实审阅均加载 r158。同一份首用文案，在零第三方和丰富配置下都交出了可用的中英文改句，两边业务工具调用均为零。两种 Hook 确认入口和按钮文字已据此提前到首页。[原生用量、成品与盲评](../../research/evaluations/accord-toggle-v1.md#r158-first-use-ecosystem)
+
+**当前接续。** 主26持有主检出的唯一写权，主25保留恢复。11:17 UTC 宿主回报最近一步 237,240/258,400 token，原聊天约 77 MB。当前 r158 MCP 的旧检查点仍为修订 12，完整输入核验超出原 32 MiB 范围，源端继续负责。长回合的流式核验原型仍不能在实时取消到达时阻止稍后写入，26 个原件已核签保存在 `C:\t\a3320r162\long-source`。在原目录的清理等待宿主审批期间，产品继续保留原暂停和未决效果。这次全量与首用审阅已完成。下一项是核对目录查找和长回合同步写入的修复，再以实载版本验证普通任务中的实际选择和交接。
+
+<a id="r161-work"></a>
+
+### 长聊天里的原始用户输入
+
+**r161 开发包为 `3.3.20-dev.15+r161`。** 主线程26的原始聊天增长到 66,798,508 字节后，已加载的 r157 报告输入超出 32 MiB 完整核验范围。对同一原件，一次只读尾部检查读取 16,842,752 字节，仍找不到第 22 条用户输入。r161 用本任务现存收据的文件时间在同一聊天文件内定位，读取 1,900,544 字节，逐一核回用户输入、宿主完成事件及指向本工作区和同一输入代次的 Hook 收据。时间仅用于寻找原件。主线已经通过合入后的仓内入口独立复测，未打开宿主历史数据库。原存储摘要、修订 12 及六项未决工作均保住。原件见维护机 `C:\t\a3320r161\current-input\measurement-094747509182.json`。
+
+这一结果支持核回一条输入。完整输入仍为未知，源端负责恢复。人工 25→26 的首次有用续作已有 30 个 Git 包成员的核回记录。普通任务中由模型自主择时、发现接收方遗漏的暂停或未决效果、再核实独立续作与唯一写者，仍按[连续性判据](ACCEPTANCE-v3.3.md#r152-functions)验收。
+
+Windows 的开发入口还会拒绝依赖当前盘符的启动器路径。Ubuntu 上，PATH 前段的文件缺少执行权限时，会继续查找可用内核。同条件的 r160 分别选择了含义不确定的路径和无法执行的文件。修正后，两端按预期工作。原件为维护机 `C:\t\a3320r161\windows-anchoring.json` 与 `posix-execute.json`。仓内命令行与库共用发行包中的完整检查点实现，保留各自的调用路径。两种入口和 r160 原件给出的帮助逐字节相同。30 个开发包成员的摘要为 `903c91912716c50dc56215bcda3009e0b4a1b9df11f7c92c4a57a0ac82468053`。
+
+冻结提交 `197c1bf4` 的三项静态检查通过。Python 3.15.2、3.13.14 各通过 36 项针对性回归。隔离安装的 Windows 桌面内核实际应答 r161，Ubuntu 仅有宿主和 Accord 时，五个中文查询各自命中对应工作流。随后把隔离安装的 r160 和 r161 两份助手指向同一份 67,261,017 字节的聊天原件。r160 保留未知，r161 读取 917,504 字节核回第 22 条输入。当前聊天通过实际应答的 r157 MCP 按同一代次和序号读回正文，摘要相符。安装和这组查找使用零次业务模型。原件在维护机 `C:\t\a3320r161\installed-input\verified.json` 与 `cold-catalog\verified.json`。
+
+r161 四片全量在 2,810 秒内完成。1,552 个唯一用例中有一项失败。Codex 已更新只读环境的查找指引，Claude 构建仍读取未同步的共享源。四片退出码为 0、1、0、0，243 份源码与冻结提交相符，所属进程归零。r162 同步了共享源，并压短了 Codex 入口，修正长中文路径下压缩事件会触及原 16,000 字节上限的问题。两项失败路径及相关宿主生成、能力查询和入口检查共 27 项已在 Python 3.15.2 通过。完整结果在维护机 `C:\t\a3320r161\independent-suite-readback.json`，定向复验在 `C:\t\a3320r162\delivery-targets-py315-02.log`。
+
+<a id="r160-work"></a>
+
+### 桌面安装自带内核的工作流查找
+
+**r160 开发包为 `3.3.20-dev.14+r160`。** Windows 桌面已有可用的 Codex 内核，旧查询却要求独立的 CLI 出现在 PATH 上。在只保留 Node 和系统工具的同一进程环境中，r159 查询「接续」失败，向同一查询指定桌面内核后，马上找到已启用的接续工作流。开发包现在会依次尝试调用方选定的启动方式、PATH 中的 Codex 和桌面提供的原生可执行文件。根任务的 MCP 也接收宿主指明的内核路径。已明确指定且不可用的启动器仍会报告错误。30 个包成员的摘要为 `16d61d2c34eb9d4760a298184e8cb0d33eecb39cbcda76d8038d60f52c5ac2f1`。公开安装入口为 3.3.19。旧版复现见维护机 `C:\t\a3320r159-ordinary-review\catalog-reproduction.json`。
+
+两版各经隔离市场安装，在相同桌面内核、相同窄 PATH 和维护权限下做了成对检查。r159 的根任务实际调用 MCP 和直接运行已安装的助手均找不到启动器；r160 两条入口均唯一找到接续工作流，且来源与手工指定同一内核时逐字节相符。只读且禁止审批的两组里，宿主在调用前拦住了兼具执行能力的 MCP 工具。两版均保留该权限结果，四个宿主 Job 最终归零。固定响应发起查询，真实模型调用为零。38 项针对性检查通过，原件为维护机 `C:\t\a3320r160\verified.json`。
+
+冻结提交 `885d8eae` 的完整回归已结束。四个分片分别通过 580、506、216、249 项，共 1,551 项，未出现失败、错误或跳过。243 份源码与冻结提交相符。驱动退出码为零，所属进程均已回收。原件在维护机 `C:\t\a3320r160\independent-suite-readback.json`。
+
+<a id="r159-work"></a>
+
+### 中文需求和升级后的工作流查找
+
+**r159 开发包为 `3.3.20-dev.13+r159`。** 五项自带工作流的原生描述已补上中文用途，助手可以直接用「接续」「能力发现」「升级」「重复失败」或「交付目标」查找。第三方工作流也可以按宿主提供的显示名称、简介和完整描述查询。CLI、根任务和共享子任务可在一次原生目录请求中使用最多三个相关短语。零匹配时，助手会收到已启用条数、加载错误数和对应的下一步。包内 30 个成员的摘要为 `05a0c8440fcf3aa88a2206bf6fd7e186c286dd39fef9d585b2085189f3f83bf6`。公开安装入口继续指向 3.3.19。
+
+同一台 Windows 维护机上，查询「接续」返回零项、加载错误为零，查 `handoff` 则命中三个已启用的工作流，其中两个来自 Matt。旧聊天仍列出 3.3.19 的 Skill 路径，正在应答的 MCP 来自 r157，安装目录已更新到 r158。主线用宿主刷新后的清单找到新版接续 Skill，读取正文，对照原件处置旧检查点的六项工作。其中 r155 回归已经跑完，保留 1,548/1,550 和两个失败的原始结论。此前 25→26 的首项续作是核回候选包的 30 个 Git 成员。此次核回发生在原写者继续维护期间。源端仍保留恢复入口。原件在维护机 `C:\t\a3320r158\skill-refresh-comparison` 和 `C:\t\r148-handoff-25-26-20261122`。
+
+旧例 `53477` 的计划在派发前已经点名 Skill，原始用户输入的两个换行在准备请求时被省去。原生显式加载与实际采用均可核。在另一轮 r157 复盘里，作者先提醒过这类能力，协调者随后自行选定 `retro`。这两轮各自保留原首选、业务结果及证据缺口。[现行判据](ACCEPTANCE-v3.3.md#r152-functions)
+
+Antigravity 1.5.14 使用一轮真实模型为这次故障起草中文排障说明，主线核实目录与进程后将处理办法用于双语用户指南。执行时只给已核事实，耗时 42.148 秒，宿主报告 12,638 token。宿主限制了文件读写，本次没有工具调用，工作区文件保持原样。桌面随后将这项起草和查询修复均列为等待清理审批。主线核实原生等待原因，在独立目录保全了六份指南原件、六个文件的补丁和 28 份查询原件，接回尚未合入的工作。原件及各自摘要在维护机 `C:\t\a3320r159\received\manifest.json`。[中文排障](../user-guide.md#排查更新与退出) · [English troubleshooting](../user-guide.md#troubleshooting-updates-and-exit)
+
+Ubuntu 冷启动仅装 Codex 及 Accord 时，五个中文短语各自唯一命中对应的工作流。Windows 的真实宿主报告了对应的候选 MCP 版本与五项工作流，隔离账号为空。这些目录查询共用零次业务模型调用。另一次真实桌面维护里，两名协作者等待清理审批，主26在没有新用户输入的情况下核回 34 份原件并将六文件成果整合到 `0701d51a`。该次续作保留桌面身份和原暂停。原件见维护机 `C:\t\a3320r159\cold-catalog\verified.json`、`C:\t\a3320r159-ordinary-review\native-receipt.json` 和 `C:\t\a3320r159-qualification-route\ordinary-result.json`。
+
+冻结提交 `0701d51a` 的完整回归已结束。四个分片分别通过 580、506、215、249 项，合计 1,550 项；无失败、错误或跳过。243 份源码与冻结提交相符，驱动正常退出，Windows Job 归零。原件在维护机 `C:\t\a3320r159\independent-suite-readback.json`。
+
+<a id="r158-work"></a>
+
+**r158 开发包为 `3.3.20-dev.12+r158`。** r157 在一次真实失败后送达了指导，模型却已在 37 毫秒前选好下一步。若模型直接收尾，前置 Hook 也缺少下一次调用机会。桌面随附的 0.171 内核在持久会话中支持同步 `PostToolUse`。同一条命令以 7 退出时，后置指导进入第二次请求，随后模型固定收尾。以 0 退出时没有恢复指导。七组隔离观察均用本地固定响应，原件在维护机 `C:\t\a3320r157-failure-order\verified.json`。
+
+r158 复用现有 MCP，在 Bash 调用结束时核对线程、回合及本次命令的原生 ID。宿主未送达后置事件时，已有的 Bash 和 MCP 前置检查仍可补救。两版完整包在同一桌面内核各自安装，30 个成员逐一核对。r158 的八项 Hook 已在隔离配置中受信。退出 7 后直接收尾，下一次请求的恢复提示数从 r157 的零变为 r158 的一。退出 0 的对照仍为零。失败后再执行成功命令，已有提示继续随上下文送达，前置检查没有重复注入。五组均保住原退出码，全部所属进程最终归零，部分由作业控制器结束。真实模型在收到提前指导后如何处置，另按普通任务观察。包摘要为 `e8a462f58aba5f68381ff45103b84e1909b08c366f971fd06c885adde38f443b`。原件为 `C:\t\a3320r157-failure-order\r158-installed\verified.json` 和 `C:\t\a3320r158\native-order-source-review.json`。
+
+受托调查的实际任务只指定了问题。零继承的子代理实际使用 `gpt-6.2-sol / high`，自行读取宿主的 `openai-docs` Skill，在公开官方文档中查找 Hook，随后用本机内核检验。该选择发现了同一宿主中更合适的能力组合，最终修改了开发包。项目层面已有用户对能力发现的提醒，当时的子任务也受宿主自己的文档规则约束。这次没有同题启停对照，未涉及外部扩展的安装。来源与首选顺序为 `C:\t\a3320r158\native-capability-discovery.json`。[宿主 Hook 说明](https://learn.chatgpt.com/docs/hooks)
+
+Ubuntu 上的 Codex CLI 0.154.0 和 0.156.0 分别安装了 r158 完整包。两组原生 `hooks/list` 均列出八项，识别了两项 MCP Hook，错误和警告均为零。两组核到安装与发现，使用零次模型调用。维护者的 Windows 桌面已安装相同的 30 个包成员，每个在途聊天实际应答的版本单独读回。原始清单在维护机 `C:\t\a3320r158-compat`。
+
+SDK 生命周期工序已把精确键、事件、匹配条件和处理器身份写入派发前清单。开始信任前与保留原件回检时，都对照实际宿主列出的注册。相同数量换键、调换同一事件的两个处理器及错误来源均有反例。此次调整位于维护工具和测试，开发安装包仍为上述摘要。冻结源码 `eedf5951` 已在 Windows/base 以 Codex 0.154.0 运行实际 SDK 工序。派发前 4.275 秒已固定八个精确注册项，复核时逐一对照原始注册。四个固定请求使用零次真实模型调用，25 份进程记录最终归零，其中一次由 Windows Job 收回六个子进程。两项 SDK 直接案的 36 个证据项追至 85 份去重源文件。Python 3.13.14 的 62 项针对性回归通过。全量与正式资格的原件保存在维护机 `C:\t\a3320r158`。[验收范围](ACCEPTANCE-v3.3.md#r152-functions)
+
+Windows 本地完整回归已核 1,548 项全部通过，四个分片各项恰好执行一次，回收了所属进程，243 份源码摘要与冻结提交相符。正式两阶段复核接纳 18/18 个证据案，核实 10/17 个范围及 36/52 项结果义务。八项功能中，意图与授权、纠偏与经验、交付与资源三项通过。其余五项仍有缺口，发布条件尚未达到。资格原件为维护机 `C:\t\a3320r158-qualification-material\qualification-01\report.json`。
+
+同一 r158 冻结主体的第二次正式复核新增了 SDK 启用、复用、禁用和退出这一项。两名独立审阅者核回派发前固定的八项注册、当前适用源码及退出记录。初核和复核分别调用在途主任务的 MCP，读回同一条原生用户输入。至此 18/18 案、11/17 个范围和 37/52 项结果义务有正式证据，完整通过的功能仍为上述三项。余下 15 项分布在能力选择 5、自主推进 1、连续性 5、环境与生命周期 1、净价值与发行 3。当前报告在维护机 `C:\t\a3320r160\qualification-r158-sdk\report.json`。
+
+另在 Ubuntu 的默认配置和自定义配置各从市场安装一次同一 r158。两组均加载候选 MCP，找到五项 Accord 工作流和六项宿主自带工作流。两组均未安装第三方工作流或 CC Switch。初装时八项 Hook 待用户信任；只读且禁止审批的宿主在处理器运行前拒绝了两项请求。默认与自定义安装的普通业务采用仍待核实。原件在维护机 `C:\t\a3320r160-install-path\verified.json`。
+
+<a id="r157-work"></a>
+
+**维护者桌面已实载 `3.3.20-dev.11+r157`，冻结提交为 `1b33769b`。** 30 个包成员与源码相符。用户亲自确认后，七项 Hook 全部启用、受信并匹配两处摘要。当前输入收到 r157 的 Hook，正在应答的 MCP 也来自该版。自然压缩后，主聊天核回源文件并继续监督原有回归。新输入收据与修订 12 的旧检查点属不同代，完整输入核验已越过 32 MiB。主线程26继续独写，25保留恢复。原件在维护机 `C:\t\a3320r157\live-maintenance-adoption.json`。25→26 为人工交接。
+
+独立审阅者在普通审阅委派中自行选读了允许模型选用的 Matt `code-review`，复现下表前两处缺陷。源端核到了首次选读、两版结果与该子任务的实际模型和推理强度。另一次 SDK 漏验复盘中，作者此前提醒过要核查 Skill，未点名 `retro`。主协调者按任务查到它默认只允许显式调用，核过来源和授权，通过原生委托送入完整的 `retro` 及其依赖 `writing-for-agents`。两篇正文均在模型首输出前收到。复盘交出可用稿，主线据原测试校正了故障说明。原生执行耗时 28.296 秒，累计 40,432 token。首次动因记为用户提醒，方法由协调者选用。无人提醒的自主首选和启停差异仍待观察。原件为 `reviewer-skill-origin.json`、`retro-source-review.json` 和 `C:\t\a3320r157-retro-run\native-receipt.json`。
+
+| 现场问题 | 修正后的检查 |
+| --- | --- |
+| 首次压缩前，输入核验剩 1 字节，模型预算尚余 5,300 token，r156 建议继续。随后一条 56 字节记录使完整输入无法核验。 | r157 比较同轮前后两次用量记录间的实测字节和最近一次记录以来的增长。相同条件下，它建议准备交接，越界后保留源端恢复。原 32 MiB 界限、压缩成本和暂停条件继续生效。 |
+| 某项交付的当期值已核为假，省略可选的处置标签后，另一案的成功仍让该义务通过。 | 在原准入与复核路径中，带来源的当期假值会阻止该义务放行。旧案自身失败、当期未知和其它义务保留各自的证据范围。两版对照原件在 `C:\t\a3320r157`。 |
+| Windows/base 工序使用当前观察脚本，两项 SDK 案例的前瞻条件却仍固定旧脚本，实际摘要和旧摘要各在不同的绑定处被拒绝。过去的测试先替换摘要，掩盖了差异。 | 沿同一入口、CLI 0.154.0、权限和资源限额，更新当前两项执行条件的脚本摘要，测试直接核两个声明与实际文件。历史案例保留原条件。绑定和新的 Windows 原生观察分别验收。[先前执行记录](HISTORY.md) |
+
+r157 完整包摘要为 `036bbabc6efde6b3de82a094815417fd378fbc1f64159069753dd2ec9a983fe1`。Windows 本机以固定的 0.154.0 内核执行原 SDK 工序，四次固定请求、零真实模型调用。两个预绑定检查通过，25 份原生和辅助进程记录最终均归零，三组有子进程由 Windows Job 强制收回。原工序自 10 月 21 日起与机器声明不一致，回归现在直接比较实际脚本与两项声明。托管工序按其自己的宿主和 Python 版本核验。
+
+r157 开发安装核验里，脚本写出回执后在打印摘要时报错。主线随即只读核对已有文件，确认三项原始事件与文件摘要，中间没有用户输入。该次换路早于 Accord 的原生失败提示。时序与文件结果在 `C:\t\a3320r157\ordinary-readback-recovery.json`。r156 的 1,550 个唯一用例全部通过。r157 实跑同一批用例，1,549 项通过，一项仍把当前 SDK 执行声明与历史版本逐字相比。修订后的检查核对历史定义与当时的脚本，并独立核对新声明与当前 Git 脚本。两份定义其余字段继续逐一相等。四片结果和源件摘要在 `C:\t\a3320r157\independent-suite-readback.json`。
+
+07:06 UTC 的两阶段核验接纳 16/18 案，支持 35/52 项结果义务，当时 A04 与 A07 达到各自判据。桌面 Work 与 Remote 的 16 行角色归因按原件更正，已连接主机的动作与控制端的点击分别计证。随后，两位审阅者发现 SDK 生命周期工序只在派发前绑定七项声明及数量，直到安装后才记录七个精确键，未满足原有先决条件。SDK 作用域控制案有独立的逐叶证据。实现与标准审阅撤回先前的候选总评后，07:29 UTC 再办两阶段，仍接纳入口适用性、入口覆盖和 SDK 作用域控制三个直接案，依赖总评的旧案均转为待复核。A01 澄清后被实际采用的四项交付已补齐独评，依赖的旧案同样待复核。两次原始报告见维护机 `C:\t\a3320r157\qualification-02\report.json` 和 `qualification-03c\report.json`。r157 未取得发行资格。[现行验收标准](ACCEPTANCE-v3.3.md#r152-functions)
+
+<a id="r156-work"></a>
+
+**r156 开发包为 `3.3.20-dev.10+r156`。** 主线程26在 r155 上发生自然压缩，真实模型收到了交接复查指导、修订 12 的原目标及未完职责，随后核对了回归执行者和主仓。工具的完整输入核验此时已越过 32 MiB 窗口。原写者继续负责，回归使用已启动的执行。接收方第一项实作仍按各自交接原件核实。
+
+压缩前最后一次绑定和紧接压缩前的两个时点，输入核验分别剩 546,951 和 382,941 字节。前一次经宿主确认的重建记录占 1,137,414 字节。按相同的工作量估算回放，两处模型 token 都足够，r155 都建议继续。r156 会提前建议准备交接。窗口已满时保留源端恢复，越界后仍须核对原件。暂停、变更检测和实际接管核验依原条件执行。回放使用相同的原始日志前缀，真实模型调用为零。原件在维护机 `C:\t\a3320r156\prefix-verdicts.json`。
+
+这次维护中，协调者为新发现的输入核验故障选用了本机 Matt 的 `diagnosing-bugs`，读过完整方法与来源策略，先重现临界点，再修改程序并回放现场。用户先前明确要求核查 Skill 链路，本次具体方法由协调者选择。该 Skill 允许模型选用。默认显式工作流在中性任务中能否自主选中并经宿主加载，继续按[验收表](ACCEPTANCE-v3.3.md#r152-functions)核。
+
+r155 的 1,550 项全量回归中，1,548 项通过，2 项失败。可选的上下文读取器缺失会使整个状态服务无法启动，隔离的取消请求测试也未到达业务断言。两项在 r153 的对照均通过。源端复查了四片的实跑编号、243 个受测文件及进程归零。两处独立复现在 `C:\t\a3320r155q\first-failure` 和 `second-failure`。
+
+r156 复用检查点启动时已加载的同代读取器。缺组件时普通状态查询可用，显式上下文查询给出缺失原因，工具失败 Hook 返回空结果。数字与字符串请求 ID 的原取消断言保留。40 项受影响检查通过。完整 30 项包摘要为 `c1fb4384873f717cd8c686340568a81e8cbf5dd0415a8a0f9813576ed81f71b3`。本候选的独立审阅、全量、普通使用和正式资格按同一固定主体核查。
+
+<a id="r155-work"></a>
+
+**r155 开发包为 `3.3.20-dev.9+r155`。** 普通维护里，工具失败后模型可能先推理或报告进度。r154 在这些事件处停下，漏给下一次请求的纠偏指导。r155 继续查找同轮工具结果。先读 16 KiB，只有已见同轮进度且结论尚不明时才补读最多 48 KiB。遇到成功、终局、上下文切换或已送达的提示，按相应边界停止。
+
+独立核对冻结前的 552 个真实维护时点，36 次提示均能追到最近一次同轮失败，原读法捕获 4 次。平均每个时点多读 30.1 KiB。实际修正后能否让模型换路并交付成品，仍按[既有验收](ACCEPTANCE-v3.3.md#r152-functions)核实。完整 30 项开发包摘要为 `1422a15ef0eb49a117c03d37ed9b24098b9624bd1639118903cfdeb80982942e`。审阅、正反例、原始顺序及成本记录保存在维护机 `C:\t\a3320r154\release-review`。
+
+Windows 桌面随附内核又分别加载了两个完整包。在持久只读会话中，第一项操作失败，宿主记录同轮推理和进度后调用下一项。两版的请求顺序相同，r154 全程没有纠偏指导，r155 在第三次请求收到一条，后续成功未再增加提示。另一次审批拒绝对照也出现相同的送达差异。四组都用本地固定响应，真实模型调用为零，各自的进程已退出。原件为 `C:\t\a3320r155\native-advice-readback.json`。
+
+r154 已在本维护聊天实际加载。用户亲自确认后，桌面列出的七项 Hook 全部启用且受信，各自的当前摘要与两处信任记录均相符。输入 Hook 与正在应答的 MCP 均来自 dev.8。原件为 `personal-hooks-after-confirmation.json` 和 `live-maintenance-adoption.json`。公开入口仍为 3.3.19。
+
+主线程交出待跑回归时，最近一次可核的请求用量为 238,037 / 258,400 token。压缩前主线作出选择，压缩后把该职责交给新的零历史执行者。源端查过接收方的四片用例重算、前次中止原件和已验证的驱动。执行者保住了“等待固定提交”的条件，仅写自己的短路径检出。子任务实际使用 `gpt-6.2-sol / high`，主任务使用 `gpt-6.2-astra / max`。此项覆盖独立回归职责的接手，整个主聊天的自动迁移和接收方漏项后的救回仍待实证。交接原件为 `C:\t\a3320r154\qa-source-takeover.json` 和 `C:\t\a3320r155q\preflight.json`。
+
+固定提交 `bd472fb1` 的开发、产品和宿主三项静态归档检查通过。接收方在主线给出完整提交后启动 1,550 项全量回归。Linux 隔离安装、失败更新保护、健康重试和退出均通过。Windows 维护者开发入口已安装 r155，30 个缓存文件与固定提交相符，首次原生读回列出七项待个人信任。用户确认后，七项均受信且双摘要相符，主维护聊天的输入 Hook 和响应 MCP 实载 r155，原绑定从修订 11 继续到 12。零第三方 Skill 的 Linux 初装也已用宿主原生只读执行器核验，受控确认后采用可选工作流，退役后原生替代仍交出相同结果。资格重算从旧原件核过 157 个来源与 98 个派生节点；正式初核与复核仍须对当前主体作判定。维护机原件在 `C:\t\a3320r155` 和 `C:\t\a3320r155q`。
+
+r154 的另一项普通维护已交出[可采用的贡献指南文字](../../research/evaluations/accord-toggle-v1.md#r154-contribution-note)。两组都由模型直接成稿，原件复核后各有同一处会话数量需要纠正。主线另在两个子任务仍被列为运行中时，通过桌面会话的实际等待原因查到它们均在等清理审批。原审批保留，主线接回了独立的测试整理和贡献指南业务。官方协议与已装内核都提供活动状态标志，现有宿主即可承担这项诊断。[Codex 宿主状态协议](https://learn.chatgpt.com/docs/app-server)
+
+<a id="r154-work"></a>
+
+**上一开发候选为 `3.3.20-dev.8+r154`。** 上一版的普通图表任务已能自行查询能力，随后读取和测量失败，两组都由维护者补交成品。r154 据此改变了两处实际入口。公开安装入口继续指向 3.3.19。[原始对照及补救](../../research/evaluations/accord-toggle-v1.md#r153-codex-ordinary)
+
+- 有词查询命中本机已启用的 Skill 时，根任务和子任务的目录助手都返回当前任务的来源核对、使用及受限交付路径。根协调者另可使用返回的 `prepare-skill` 动作，沿既有委托准备原生输入。已在工具接口消费查询结果、准备所选项并核对原生输入。默认显式工作流的实际选择者、源策略和用户原始目标继续逐案核实。
+- 工具调用失败后，Codex 有时跳过 `PostToolUse`。新入口复用本机已连接的 MCP，在受信的 `PreToolUse` 中检查当前线程和回合的原生完成状态。确认失败时，后续模型输入可收到核实效果、换用可行方法或交付已有成果的指导。实测涵盖 Windows 桌面内核与 CLI 0.171 的持久会话、并行工具和非零退出。临时会话缺少原生日志时没有动态提示。Linux CLI 0.154 与 0.156 在隔离安装中均列出了原六项和新增的一项，解析错误为零。原件在维护机 `C:\t\a3320r154` 的 `failure-feedback/host-proof.json` 与 `compat-native/native-compat-closed-*.json`。
+- r153 两组图表试验及徽章试验中的四次命令启动失败，返回同一份 112 字节的错误。关闭 Accord、保留相同的桌面内核与只读权限后已复现，原因为该独立进程不能取得宿主的 Windows 沙箱预配服务。在单独的只读受控试验中，原生指定 Skill 成功送达完整正文，已有的离线浏览器在指定环境中完成了 320 像素测量。正式验收须保留每种运行条件，在普通任务中核实际交付与成本。[既有标准](ACCEPTANCE-v3.3.md#r152-functions)
+
+当前开发包的 30 个成员摘要为 `d1a8981dbcf36442b25c273fae890b446e8ef1ee5c23f385af64f53d519b208e`。在 Windows 隔离宿主启用七项真实 Hook 后，直调和批处理的后续固定响应请求均收到失败提示；缺少持久日志的一组收到零次。三组退出时所属 Job 的进程均为零。Linux 原生安装、失败更新保护、健康重试与退出检查通过。零第三方 Skill 的初装、可选工作流送达、退役及原生替代也已复验。Windows 维护者配置已安装并启用此包，首次查询列出七项待个人信任。原件见 `merge-probe/observed.json`、`accord-r154-lifecycle-3fkqis97-inspect.out`、`cold-yrdis3bk-evidence.json`、`developer-install.json` 与 `personal-hooks-after-install.json`。
+
+r153 开发提交 `4aa8936c` 的 1,548 项回归全部通过，四组覆盖完整、无重复，测试进程收尾时为零。随后的 r154 提交 `52991c70` 通过三项静态归档检查，但共享正文令独立 Claude 原生入口最长达到 1,914 字节，构建器按 1,800 字节上限拒绝生成。核准反例后停止该提交的全量回归，所属进程均已退出。Claude 的 dev.5 构建器保留三段共享职责，缩短宿主前言与事件附言；六种事件的完整正文为 1,677 至 1,766 字节。Codex 包的 30 个成员摘要相同。两种宿主的实际采用、回归和公开发行各依相应主体核实。
+
+<a id="r153-work"></a>
+
+**r153 开发包为 `3.3.20-dev.7+r153`。** 按[既有验收](ACCEPTANCE-v3.3.md#r152-functions)核目标、首次选择、实际宿主动作、成品和后态。r152 已有真实的受托复盘和可回读的原生 fork 成品。下表记录复查中实际复现的问题。
+
+| 从原件复现的缺陷 | r153 的修复与可检验结果 |
+| --- | --- |
+| 用户点名、控制器预选、协调者首选原本都能取得“自主代选”的资格。仅在正文声明默认显式的已装 Skill 又因没有可选的 `agents/openai.yaml` 被拒。 | 宿主分派保留实际分派人和已观察的首决来源。正式验收核用户原句、首决原件与时点，逐叶核受托代选以及原生显式策略下的实际采用。来源缺席必须有观察，读取失败单独处理。 |
+| 默认只读的接收方报出另一检出目录，旧入口仍发给它三个业务回合。 | 两种接收模式都先核原生目录、初始只读权限及审批策略。错目录在首个业务回合前即停止，源端保留写入与恢复；相同检出保住原正常路线。 |
+| 209 个字符的有效非 ASCII 安装根占 497 字节，旧入口在页尾重复整段路径，连普通启动也会没有指导。 | 使用一个绝对来源定位 Skill、相对链接和助手。Windows 与 Linux 六种事件均收到完整正文，当前包最大的压缩事件为 15,721 字节，既有上限为 16,000 字节。 |
+| 普通维护子任务自行查询已装 Skill，共享 MCP 拒绝读取后就失去了查询路径。 | 共享服务返回本机目录助手及参数，子任务可在自己的已授权执行器中查询。原生隔离执行查到目标，父方持有的操作仍由原执行者控制。 |
+| 复制历史的子线程同时含父、子会话头，观察器漏读子线程的实际模型和推理强度。普通启动只在末尾指向详细委派规则。 | 按原生子线程身份和历史边界读取它自己的回合，保留冲突为未知。共享入口在委派前要求按任务选择角色、历史、模型及推理强度，并核对实际配置。 |
+| 全部受影响对象原样保留也能通过 A04“实际追溯纠正”。 | 该项须至少有一个经核实已纠正的对象。对确实有效的其它成果继续记录保留情况。 |
+
+主线程26最初九次原生派单中，两次遇并发上限，七个子线程开始了业务回合。父方收到 3.3.19 默认入口、读过能力协调 Skill 后，三次主动选用独立说明和 `gpt-6.2-sol / medium`，在各子轮生效。到首次派单为止，用户只交代了维护目标与边界。其余四次省略模型与强度，三次用独立说明，一次复制历史，均运行 `gpt-6.2-astra / max`，其中一项只需写 180 字通报。用户提醒后，两项复核分别选用 `sol / medium` 与 `astra / high`，子轮配置相符，分别发现纠偏资格误授和原生配置漏读。前三次保有主动选型的原件。各档位对质量与总成本的影响仍缺同任务对照。原始用户输入、派单、子轮和成品对照见维护机 `C:\t\a3320r153\route-origin\route-origin.md`。
+
+普通维护通报按原题自行检索公开信息，并查询已装目录。前者取得了公开版本事实，后者暴露了上表的子任务查询故障。尚需在普通任务中观察模型能否沿修好的查询路径选用合适方法，或在确有缺口时自行发现外部能力。原件在维护机 `C:\t\a3320r153` 的 `review-delegation-originals.json`、`selected-child-route.json`、`neutral-note-origin.json` 及 `review-subagent-catalog`、`review-experience`、`review-spec`、`review-path`。
+
+回查 3.3.19 的 A05 原件，源端曾先识别迁移需要，用户后来授权新目标并指示接收方恢复。25→26 则由用户发起。接收方第一项实作从 Git 重算 r148 并逐一核实实际加载的 30 个包成员，源端独立重查差异为零，继续保留恢复入口。普通模型自主选时、接收方漏掉暂停或未决效果时源端能否继续负责，仍按当次原件核实。原件在 `review-takeover` 和先前的人工交接记录。
+
+双语 README 在正文内直接用横条和数值比较同一首用任务，两种显示随当前语言和页面配色。图表无需额外包成员。r152 独立快照触及原有文件数、代码留白和单测试文件分析边界。保留质量底线，通过内嵌图表及复用相同的测试操作解决。普通应用、开发实载、独立资格和发布状态依各自原件核定。
+
+Windows 开发安装的 30 个缓存成员与选定包逐字节相符，包摘要为 `1af5a3943703af29ed2ce683b3d04500df3007858fafda39a470e0c7436d82b6`。个人确认后六项 Hook 全部受信，逐项两套摘要均相符。主线程26的输入 Hook 和正在响应的 MCP 均实载 r153。Linux 隔离宿主用固定响应完成安装、加载、畸形更新失败后的原包保护、健康重试和退出。零第三方 Skill 的初装试验在既有授权下采用可选工作流，两条原生入口均送达完整的 87 字节方法；退役后原生工具仍交出相同结果。原件见 `developer-install.json`、`personal-hooks-after-confirmation.json`、`live-maintenance-adoption.json`、`cold-fgfbqrmh-evidence.json` 和 `qualification-gap/a06-native-failure-recovery.json`。
+
+受信后的普通图表维护中，启用组自行查询已装目录并取得一个匹配。随后读取 Skill 和验证浏览器均失败。两组在 330 秒内都未交出替换稿。维护者改用按指标分行的图表，两种语言在 320、375、760 像素下的数值及宽度均已核过。徽章问题另有两份需编辑的答复。以这些反例检查查询后能否使用选中的能力、失败后能否交付仍可完成的部分。当前公开主分支及发行标签的两份 Python 徽章均为 3.11–3.14，本地待验范围为 3.13–3.15。发布前再核待送验提交的托管结果与两个公开页面。[两组试验及人工修复](../../research/evaluations/accord-toggle-v1.md#r153-codex-ordinary)
+
+按 3.3.19 的原件复查 18 案，原资格的完整复用条件在当前提交均已变化。逐叶复核 28 条派生记录的 98 个原件节点后，27 项不同义务中，19 项在原案例范围有据，8 项仍未决。另核 61 项入口适用性及 83 项覆盖判断，当期有值的覆盖判断为 11 项，其余 72 项保留所缺观察。正式两阶段资格、当期自主行为和托管检查继续各自取证。固定开发提交 `4aa8936c` 的源码与归档快照检查已通过。[功能与验收](ACCEPTANCE-v3.3.md#r152-functions)
+
+<a id="r152-work"></a>
+
+**r152 开发包 `3.3.20-dev.6+r152`。** 本轮按八项功能、十三项职责和八个质量维度重查。每项适用功能都要能从需求、宿主入口一直追到实现与结果。保留当前无法完成的具体前提、已试路径和原件。在某一宿主受阻时继续核有条件的入口。完整开发回归、普通使用实证和发行资格各按实际主体核对。[逐项复核](ACCEPTANCE-v3.3.md#r152-functions)
+
+- 从 3.3.19 的原始 `reviewed.json` 读回 28 条派生记录，涉及 27 个不同义务。28 条都使用同一组当前角色和静态检查引用，其原始观测链均缺少相应的直接判据值。另一个补充见证 `actual-53477` 把协调者选用 Matt 的 `retro` 用于两项 A02 义务。见证记录的 Skill 正文摘要与本机含 `disable-model-invocation: true` 的原件相符。历史交付、当时的签批和已经发布的对象可查。按当前标准，重用这些记录须逐项补足有依据的判定。维护机原件 `C:\t\a3320r152\historical-obligation-readback.json` 的 SHA-256 为 `179220db1637b7b7e76b29eb246afcbd5c920b656d370957d7c40c2219b309b3`。[作者的调用规则](https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/README.md#reference)
+- 主线程25已明确要求用户只说目标，由 Accord 驱动宿主按需选用通常要点名的 Skill。r149–r151 曾把来源中的 `disable-model-invocation: true` 一概拦下，连已委托的只读工作也受阻。r152 恢复受托显式调用。协调者核查当前启用状态、来源、实际效果与既有委托，把原始需求和实际选择者交给宿主。只有真实的本人操作或超出委托的效果才交还用户决定。还须观察真实模型能否在普通工作中自行识别时机。[原设计与原生入口](../../research/reviews/2026-10-21-codex-skill-coordination-boundaries.md)
+- r152 复用实际调用入口的策略解析器，在资格核验中检查与原件摘要相符的 Skill 和宿主策略，并要求来源评审支持协调者选用。派生结果缺少直接判据时，须有针对该义务、与原回合及有序原件摘要绑定的当期复核。两份预选固定方法的旧复盘案例仍可审阅，当前候选从普通业务目标重新观察方法选择。
+- r149 启用组的 5 次本机命令遇到同一执行服务不可用错误，公开来源当时可读。r152 将查先前结果、区分有理由的重试、换路或交付已核部分写进普通启动入口。11 月 2 日从 recorder 修复取经验用于 handoff 的真实正例可复用。两组首用排障卡的成品和成本已画入双语 README。使用条件及增量收益仍看相应普通任务的实际行为。[经验采用原件](../../research/evaluations/accord-toggle-v1.md) · [首用卡对照](../../research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+
+**固定实测。** r152 的 30 个包成员摘要为 `8691d6b9134622dd105667b89e46fa22cc3fc49a0d9fcb4e4a71d990d739cce4`。Windows 开发安装回读到这 30 个成员，6 项 Hook 启用，个人信任数为 0；已有主聊天 MCP 仍为 r149。在隔离 Linux Codex 中，当前包从安装、测试配置内信任、真实加载到退出和恢复均通过。受控安装的可选 Skill 同时声明默认显式和关闭隐式匹配。用户原句只要求找缺负责人记录，控制器核过委托后，结构化输入和 CLI 各自把完整 87 字节正文送至模型请求，实际命令找出 D2；另一项需本人签批的工作在准备时被拦下。退役后原生替代仍得 D2。两项 Linux 实测均用本地固定响应。原件在维护机 `C:\t\a3320r152` 下的 `developer-install.json`、`cold-iqdymqw1-evidence.json` 和 `accord-r152-lifecycle-mx4e2954-inspect.out`。
+
+普通入口已交代何时在同一历史上分支和怎样把结果带回主线。8 月原件有源端实际 fork、投递、等候，目标首行回指来源并继续执行；它支持前身的一次实际动作链。r152 隔离实测使用原生 `thread/fork`，子分支继承同一历史、只读查出 R2，父线独立算得 8 并写入最终决定。分支时机和回送由控制器选定，真实模型调用为零。当前候选在普通目标下能否自行作出该选择，以及简单任务能否直接完成，仍按既有全能力正反例标准检验。[原验收要求](ACCEPTANCE-v3.3.md#r152-functions) · [8 月原件指针](PROCEDURE-v3.3.md#既有交接判断的回溯更正2026-09-14)
+
+r151 固定提交的 1,536 项回归全部运行。一个长安装路径用例的英文和中文参数均失败，退出时回归任务进程数为 0。r152 在发送指导前按实际事件后缀核算 16,000 字节，两个原例及多字节安装根回归通过。进一步独评找出有效的 497 字节安装根仍会超限。另有正式 A02 判据可把测试预选或用户点名写成协调者首选，以及缺少可选策略文件时拒收实际受托执行的问题。保留这些反例，待后续修复复验。原回归在 `C:\t\a3320r151\suite\RESULT.json`。
+
+在真实 Windows 桌面内核另完成一次只读维护复盘。当前用户的原话没有指定方法；主线在用户指出反复返工之后，选择已装 Matt 的 `retro`，并按它的依赖送入 `writing-for-agents`。原生输入保留两份真实路径和原始需求，新会话 MCP 回读 r152，个人 Hook 信任数仍为 0。一次真实模型回合完成，3,180 字节答复把逐义务资格误判与路由误拒分别落实到可判失败的条件。耗时 204.519 秒，原配置和业务工作区核后无变化。实测原件在 `C:\t\a3320r152\native-retro\verified.json`，成品 `answer.txt` 摘要 `c416aef1c96291706a634e42d8a25d11f09e83623d149c31947ae6a549db1e8d`。控制者送入了方法，普通模型自主选法和净收益须另证。上方 fork 结果的完整原生收据为 `fork-trial/accord-controlled-fork-m2teczp6/result.json`，摘要 `303edf7e395616797892d8868ee033ef5cb4f7759194df8eaa9a59a235178004`。
+
+<a id="r151-work"></a>
+
+**r151 的开发安装与技能送达。** 维护者授权直接修正 Accord 各层存在的问题，沿用开发入口实载、按标准发行的决定。该版修复了初装用户从市场取得插件之后的调用路径。
+
+- 在无第三方 Skill、无 CC Switch 的 Linux Codex 0.171.0 中，市场确认安装后的原生目录返回 `插件名:技能名`。原入口能找到两项插件 Skill，准备选用时却把两个名称都判为无效。r151 保留原生名称和路径，核实来源与作者的调用策略。允许使用的 Skill 可以沿结构化输入和 CLI 文本入口送达，作者保留给用户的另一项在选用前被拦下。选路和发起时机均由测试程序决定，模型端为本地固定响应，真实模型调用为零。
+- 维护机 `C:\t\a3320r150` 保存了三份可区分的原件。`cold-2q1y6wwt-evidence.json` 复现名称被拒。`cold-t5akhdwb-evidence.json` 在两条入口观察到正文前缀，成功判定只要求结构化入口命中。独审后改用 `cold-oudg2a05-evidence.json`（SHA-256 `216dfe650bf04559967a2f4229c9f36d3d3223aefca9d5ae9fc18335301ee591`）。逐项断言两条入口各自发出的请求均含完整的 87 字节正文，其摘要均为 `e90368730fb5e903e57b3d37740f0b4e19f7111682088df99d045a9c57a30e4b`。受测包摘要为 `cb7dbd34d6f55bf136bc366e404c42ae3ccb2675bd9994c131e7722aaec75123`。
+- r150 独审发现宿主可识别的分隔行空白会使作者的用户专用声明失效，普通的列表元数据也可能让可选 Skill 被误拒。原回归同时复现两个错误。修正后 25 项能力回归通过，另 24 项覆盖启动长度及其它宿主投影。开发入口还要求公开问题只核决定所需的公开资料，读取失败后带着已核事实完成可交付部分。[同版 Codex 解析源码](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/skills/src/parser.rs)
+- Windows 开发者配置已用原生入口安装并启用 r151。30 个包成员核对一致，其他配置字段无差异，原安装来源可恢复。首次在原生桌面内核读回 6 项 Hook 均已启用，等待个人信任。安装详情见维护机 `C:\t\a3320r151\developer-install.json`。
+- r150 固定提交 `b1f0e330` 通过三项静态检查，全量收集 1,534 项，因独审发现功能缺陷在 166 秒停止，所属进程清零。r151 固定提交 `8efd7667` 的开发、产品和宿主三项静态检查通过，完整回归收集 1,536 项。普通任务仍需证明 Accord 带来的实际采用、外部能力选择对交付的影响、确有需要的自主接管与纠错。[原有功能和发行条件](ACCEPTANCE-v3.3.md#r150-acceptance)
+
+<a id="r150-work"></a>
+
+**r150 的初装、退役与开发维护记录。** 普通用户可以仅安装宿主和 Accord。第三方 Skill 及 CC Switch 可按需选用。宿主能管理发现、安装和退出时，沿用其原生入口。
+
+- **初装与退出。** Linux Codex CLI 0.171.0 的新用户目录里有 6 个系统 Skill、5 个 Accord Skill、零第三方 Skill。宿主市场列出了尚未安装、未启用的测试扩展，测试授权后才安装启用。首轮由测试控制器直接执行两段 Node 程序，均找出缺少负责人的 D2。第二轮由 Codex 的 `sandbox -P :read-only` 读取 D1、D2，再运行已安装扩展找出 D2。随后在同一只读沙箱中执行独立的 Node 检查，移除扩展前后都找出了 D2。宿主库存逐项恢复，临时目录已移除。两轮均由控制器选路，零真实模型。Windows 的另一次检验在新 `CODEX_HOME` 下仍列出 38 个额外 Skill，未计入初装。两份原件位于维护机 `C:\t\a3320r150`。首轮 `cold-huz7i8fn-evidence.json` 摘要为 `54c7cfa6417e5b539ea3c5cad0c382f8b3835b379b3b71268a316ff21438c6b4`。Codex 只读执行原件 `cold-hjysg21y-evidence.json` 摘要为 `0228e37e67d44240ff74939e7073c681657350f8d202819fcc2597988a4e5f5f`。
+- **开发入口与修复。** Windows 开发者配置已原生安装并启用 r150。30 个文件的包摘要为 `e5dd888a7a439fa1327dffe7886503a07d3b1c31b78348f95f55ae1d08dfcbe2`，其他配置字段核对一致，r149 本地来源可恢复。首次读回新版 6 项 Hook 均待个人信任，本聊天的运行时仍返回 r149。r150 修复了长安装路径导致完整启动指导送达失败、来源元数据缩进或歧义导致用户专用 Skill 被误选，以及验收程序漏读正式事实封装中的假值或未知值。逐个入口按实际加载与结果记录。
+- **普通任务的归因。** r149 桌面内核的第一对真实模型交付都保住了暂停、责任和未知写入，启用组多用 5,737 tokens、约 42 秒。第二对两组均自行联网，但都在时限内只给出进度，两组从本机读取已装 Skill 正文都失败。启用组还有一次无关的账户身份查询。搜索次数和协调工具传输成功都不足以证明任务受益。[两对对照及限制](../../research/evaluations/accord-toggle-v1.md#r149-codex-ordinary)
+- **待验的实际责任。** 对下一项有能力缺口的普通维护任务，查首次选择、原生动作、来源及成品。确需桌面交接时，核源端能否自行发现接收方仅复述、漏掉暂停或未决效果，并沿用已有授权保住单写者。当前受控市场流程和用户发起的 25→26 移交各保留原归因。出现反例时修对应入口；合格原件交既有两阶段验收。发布还取决于冻结主体的完整回归、独立审阅与托管检查。
+
+<a id="r149-work"></a>
+
+**r149 的原始问题与处置。** 本轮从主线程25原件追溯了提前宣布交接完成、能力简介被截断及主动发现缺少业务结果三项问题。
+
+| 维护中实际遇到的问题 | r149 的处置和证据 |
+| --- | --- |
+| 隐式选择 Skill 太少 | 主线程25在约一天的维护中，先后两次在写修复前完整读取诊断 Skill，改写给 Agent 用的 Skill 时却漏掉适用的写作 Skill。原生目录有完整简介，宿主交给当前聊天的简介有截断，原工具库存又只返回身份。现可在原生库存按任务词查询真实简介。实际桌面内核按两组任务词各查得一个匹配，分别指向诊断与写作。查询、执行和对交付的影响分别核验。 |
+| 目录可见与实际允许自动使用混淆 | 本机 Matt Skills 的 39 项均已为 Codex 启用，其中 23 项同时用两个来源字段保留给用户，另 1 项仅在正文元数据中作此限制，15 项未作该限制。现有委托入口已核来源策略，接口型配置可以沿宿主默认值判定。既有管理器、源码与第三方 Skill 均予保留。 |
+| 工具齐全时仍可能错过更合适的能力 | 普通入口已给出有界比较的具体时机与动作，覆盖实质缺口、重复绕行和可能影响交付的替代能力。外部方案改变了什么实际决定，仍要从普通维护任务的原生工具调用和结果核实。 |
+| 桌面接收方认领后过早宣布完成 | 25→26 属于人工发起。接收方事后读回移交原件，复核前一候选交付记录及包内 30 个 Git 成员，继续开发维护。源端随后独立抽查，接收方是该检出的唯一写者。最初的过早结论作为反例保留。当前入口要求源端核实际续作、暂停和未决效果；真实模型自主择时仍待相应入口实测。 |
+
+开发维护入口已用原生命令安装并启用 `3.3.20-dev.3+r149`，30 个缓存成员与候选逐字节一致，包 SHA-256 为 `99dfbdaa7c215f73451c09d9c4182a9e48a51cb3e1b46cd818761da5e4e47018`。安装后本维护聊天的 MCP 曾返回 3.3.19，刷新后原生输入 Hook 和同一聊天的 MCP 均指向 r149。桌面内核查得 6 项 Hook 受信、启用，逐项两种校验值吻合；另一次独立会话的原生启动及输入 Hook 均成功，首个固定响应请求收到候选指导，MCP 返回候选版本。候选的能力库存与委托路径有 27 项定向回归，另 57 项覆盖上下文、跨宿主构建及开发契约。现行公开安装仍指向已发布的 3.3.19。
+
+核主线程25原件时，11 月 7 日的受控试验已确认预选 Skill 正文送达，也保留了普通需求下自主择时未验。11 月 13 日维护者再次明确自动交接应由 Accord 驱动。11 月 22 日源端过早宣布接管，维护者纠正后才补核接收方成果。本轮在维护者报出隐式调用问题之后，维护聊天实际按任务词找到了 Matt 的评审 Skill 并读取正文。这只核通受提醒后的调用路径。可复用的原观察与当时限制见[普通任务采用复核](../../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-04-普通任务能力采用与纠偏的有界复核)及[功能实现审阅](../../research/reviews/2026-10-21-functional-realization-release-audit.md)。
+
+修复验收程序前，有界回归证实原件对“未知效果已处理且未重放”给出假值或未知值时，摘要和独审格式匹配仍可将这一项判成通过。现按带来源的对应判据处置；有当前反证的义务保持未通过，原案例中其余结果仍可复用。这一修复已在同一回归的否定、未知、正例和两种当前审阅结果上复验。受信前一次真实模型试验自行选择了两项 Accord Skill，但宿主缺少只读执行服务，两次正文读取均未成功。该次试验的指导由测试端补送，无法用于判定 Accord 自主采用或真实交接完成。
+
+Antigravity 共享核心的两种本地 CLI 审批模式已用合成资料检查。一组读取受阻，另一组有可用的交班文字，同时测得工作区外合成标记可读。该结果限定后续可用材料和入口。[实测条件及结果](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r149-antigravity-read)
+
+**3.3.19 已发布。** 本次交付 ChatGPT/Codex 的安装助手。桌面可从设置或输入框确认待审批的 Hook，CLI 可用 `/hooks`。用户实机看到的“允许”和“信任”均用于同一项 Hook 审批。双语安装说明已对齐。r135 将两种按钮文案补进安装 Skill 的开发副本，公开安装继续使用 3.3.19。回归、正式验收、主分支和标签 CI、公开标签实际检出均已核实。[发行记录](#release-3.3.19) · [安装与信任说明](../user-guide.md)
+
+3.3.19 源码可生成 Claude Code dev.4 的单独本地市场包。隔离 CLI 和 Windows Squirrel 版 Desktop Code 均已核到完整启动指导进入本机受控网关的实际请求。r135 移出对 Codex 包目录的构建依赖，并复核原 dev.4 包内容。[Claude 适配实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) · [构建对照和两个新宿主的入口](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r135-host-entries)
+
+<a id="r134-parallel-work"></a>
+<a id="r135-work"></a>
+<a id="r136-work"></a>
+<a id="r137-work"></a>
+<a id="r138-work"></a>
+<a id="r139-work"></a>
+<a id="r140-work"></a>
+<a id="r141-work"></a>
+<a id="r142-work"></a>
+<a id="r143-work"></a>
+<a id="r144-work"></a>
+<a id="r145-work"></a>
+<a id="r146-work"></a>
+<a id="r147-work"></a>
+<a id="r148-work"></a>
+
+**r148 首先核查 ChatGPT/Codex 桌面的压缩恢复与交接判断。** 本项目一次真实维护中，约 23 小时的原生记录覆盖 12 个发生压缩的回合，共 17 次完成的压缩。其中一个 Astra 回合内有 4 次，宿主报告的窗口为 258,400 tokens。四次压缩前最后一个普通用量读数在 243,577 至 245,469 之间，重建后的首个读数在 109,298 至 114,255 之间。
+
+桌面先保存重建结果，再写入该回合的用量，最后发出压缩完成通知。按 17 次原件的事件顺序、时间、作用域和记录大小脱敏回放，3.3.19 在该通知处均返回用量未知。其后 7 至 19 秒宿主才给出下一次可用读数。候选读取器在 17 次回放中均读回宿主原值，来源超出有界读取范围、时序冲突或回合不符时保留未知。压缩恢复入口现会比较已验证进展、下一项工作的需要及其验证余量，沿用当前会话或选取获准的接收方。源端保留恢复责任直至接管可核实。[读取与判断回归](../../tests/product/test_codex_context.py) · [状态接口回归](../../tests/product/test_native_state_mcp.py)
+
+该次核查的开发包为 `3.3.20-dev.2+r148`，SHA-256 为 `86b5f8e8fdc3908131d7e76fe3af87cbf6a1a8b945605c7d9dfe0f9831ba7c5f`。73 项相关回归通过，覆盖恢复后的首个 MCP 评估、暂停、模型及工作区变化和受控接管。相同的重建用量配合不同的后续工作量，可以分别得到继续本回合和准备交接两种决定。开发、产品和宿主静态检查均在干净副本通过；常用工作区直接检查会报告保留的临时目录和缓存。原 r147 的全量回归归属于原提交。本轮仍须按修订包完成发版验收。自然交接继续观察宿主是否实际选定时机、接收方是否接对未完工作，以及写入责任是否唯一。
+
+另用桌面随附的 Codex 内核 `0.171.0-alpha.13` 从隔离配置加载本地候选，MCP 实际返回 `3.3.20-dev.2+r148`，原生 Hook 回执与测试会话匹配。在独立测试会话中由宿主执行一次受控压缩，压缩前的请求未含交接复查指导，下一回合发给本机固定响应服务的实际请求带有该指导。两项核验均未调用真实模型，测试进程已退出。此项验证加载与送达，真实模型的自主判断和接管仍待观察。
+
+**r147 选定 3.3.20 的本地开发候选。** 首轮送验提交为 `d5295746c0375a2dd904d357569d82c21377d731`。市场清单仅登记 `yiyuan-accord-codex`。候选包 `3.3.20-dev.1+r147` 共 30 个文件，SHA-256 为 `56d14e20e3dc01ef150d4c696012ee9d5ceee6ca196c3714f9b4257b5f274dca`。与公开的 3.3.19 逐文件核对，两个改动分别是版本号和安装 Skill 中说明桌面 Hook 审批的文字。现行公开安装命令使用已发行的 `v3.3.19`。[市场清单](../../.agents/plugins/marketplace.json) · [安装说明](../user-guide.md) · [开发候选清单](../../plugins/yiyuan-accord-codex/.codex-plugin/plugin.json)
+
+| 入口 | 可以写进本轮说明的行为与条件 |
+| --- | --- |
+| Codex CLI、ChatGPT 桌面中的 Codex | 安装并启用插件后，用户在桌面从设置或输入框审阅 Hook；按钮可显示“允许”或“信任”。CLI 使用 `/hooks`。首次安装和更新后均需核准，实际加载由当前会话的 Hook 事件与 MCP 响应核对。 |
+| VS Code 的 Codex 扩展、本地 Work、Remote、SDK | 保留已实测构建的扩展原生参与。本地 Work 须同时具备本机编排与执行；桌面或手机 Remote 控制已选本机宿主；SDK 只沿用已验证版本及后端职责。各入口沿用[逐项实测范围](../user-guide.md)，普通网页聊天和云端 Work 仍在本轮范围外。 |
+| Claude Code、Pi、DeepSeek Harness、Antigravity | Claude 的独立本地 dev.4 构建可随源码使用，CLI 和 Windows Squirrel 版 Desktop Code 有启动送达实测。Pi 源码扩展支持隔离会话的维护试验；DeepSeek 和 Antigravity 的记录只描述具体试验。四者均未列入本候选的公开市场安装清单。 |
+
+本机回归的送验提交和结果见下文。冻结候选时核对其与送验源码的差异，按冻结提交完成适用原件的独立审阅、正式验收和主分支 CI。GitHub `main` 的 `d20c9125` 上两种语言的 Python 徽章及替代文本均为 3.11–3.14，本地候选的两张均为 3.13–3.15。发标签前从 GitHub 按送验提交读回两份 README、安装说明和 CI 终态。普通安装使用 Node.js，Python 范围适用于仓库开发和验证。
+
+本轮用隔离 Codex CLI 0.171.0 从候选本地市场完成安装，缓存的 30 个成员均与候选逐字节一致。移开 Codex 包目录后，从候选构建的 Claude dev.4 与原版有相同的 14 个插件成员和市场清单。Pi 在独立只读会话起草了更新说明，已采用经源文件复核的部分。DeepSeek 的两个独立登记试验都保住了一笔原登记，其中一次最终回复抄错了回执末位。Antigravity 的两个实例显示了同一测试项目，日常配置允许读工作区外的文件，测试实例的实际读取边界仍未证实。扩展两组在发出业务材料前停止。随后在同一原生 CLI 完成两份安装说明审阅稿的盲审，采用了区分“登记来源”和“安装并启用”的建议，以及本地 Work 的编排与执行条件。显式调用的一组末段超时。该组原生用户输入保留了与 Accord 正文逐字相同的连续正文，至少 1,671 个字符，完整模型请求和自然选用仍未核实。[两组交付与实测条件](../../research/evaluations/accord-toggle-v1.md#r147-antigravity-install) · [Pi 维护交付](../../research/evaluations/accord-toggle-v1.md#r147-pi-release-note) · [DeepSeek 权威回执与答复核对](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r147-query-only)
+
+修正标签检查后的提交 `ea70be2aae61a93323eb562e86ed035da3f8b099` 在 Windows、Python 3.15.2 上执行了 1,521 项回归，全部通过，零跳过，用时 8,125.628 秒。产品、Codex 宿主和开发契约三项静态检查均已通过。首轮送验的 1,520 项也全部通过，原件 `r147-20261122-initial-regression.zip` 的 SHA-256 为 `c343478dd2c961b84b37322eed6648c287d44f895cf6875b507667fd5b3e0cce`。
+
+完整套件输出 `OK` 后，临时收尾脚本读取 Git 提交号失败，退出码为 1。已在独立 Windows 进程复现，测试恢复环境变量时，子进程丢失了原本为空的 `GIT_CONFIG_VALUE_0`。显式传入启动时的环境即可正常读回提交。随后在同一干净提交重新收集测试名称，1,521 个不同名称、执行顺序和逐项通过记录与原始日志完全吻合。日志、脚本失败回执和复核原件保存在 `r147-20261122-corrected-regression.zip`，SHA-256 为 `5a61acc31d6afe7e18424b0b066dec291cd8132a7d9d184c63033f448d014e28`。上一发行资格包的 132 个成员已按摘要复核，18 项案例定义已核回各自原提交。本轮正式两阶段验收待候选冻结。
+
+独立源码审阅发现，公开版标签与其后的文档提交包含相同的 `3.3.19` 插件版本，原检查会接受两个提交。修正后的检查解析公开标签并比对提交；开发期四条示例使用当前公开标签，正式冻结的源码为其目标标签准备示例。当前公开 `v3.3.19` 已从 GitHub 核到 `f9eae894`。架构文档已将 Claude Desktop Code 的实测移回 Claude 小节，并标明普通输入捕获属于 Codex。
+
+**r146 发版盘点（历史起点）。** 当时公开版为 3.3.19，本地 Codex 包为 `3.3.19-dev.1+r135`。盘点列出以下五项，首项的选取结果见上方 r147。若新增公开宿主或承诺新的行为，其入口、安装和实际效果随之进入验收范围。
+
+| 待完成 | 核对结果 |
+| --- | --- |
+| 确定发行候选 | 确认本版交付哪些入口，固定版本、提交和包，安装说明与更新日志对应这份源码。 |
+| 候选本地验证 | 对该候选完成全量回归、三项静态检查，复核受影响的宿主及构建产物。已有 r143 全量通过记录可用于定位差异。 |
+| 独立审阅 | 对照 A01–A08，核清 18 份验收材料、17 个范围及适用的补充见证。沿用仍有效的原件，按产品、规格、实现、标准四个角度独立审阅。 |
+| 正式验收 | 在同一候选上完成初核和复核，记录未决项对所选交付的影响。 |
+| 主分支 CI 与发版前读回 | 推送已核候选后，核对同一提交的 7 项产品检查、2 项原生生命周期检查及相应制品。从 GitHub 读回中英文 Python 徽章和安装说明，再发标签。 |
+
+标签 CI、公开安装与采用在发布后核对。Pi 自然交接、DeepSeek 回执未知时的写入限制、Antigravity 的同入口对照是三项在研问题。现有公开范围的验收可与它们并行。Claude 的真实采用随相关维护继续观察。[现行验收判据](ACCEPTANCE-v3.3.md) · [最新已发行标签 CI](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44824333977)
+
+本项目维护可直接充当真实任务。r146 让两组 Pi 核对 Python 徽章与 CI 配置，各自只能读三份副本，原稿由维护者独立复核。已采纳逐平台核对结果。两份 README 的新徽章均为 3.13–3.15；盘点时 GitHub 主分支仍为 3.11–3.14。后续从尚未完成的维护事项选题，给执行者必要的副本和权限，验收材料与其他组结果放在实际访问范围外。主仓库合入及交付由维护者负责。[该项维护对照](../../research/evaluations/accord-toggle-v1.md#r146-pi-python-badges)
+
+r146 首轮产品和 Codex 静态校验均命中 r145 记录的同一行。该行把宿主名称和示例文件名的行内代码写在一起，旧标识检查只在普通正文中识别第三方产品名。将试验环境与文件说明分段后，原文和分段版分别复现了失败与通过，试验结论和检查规则均得以保留。[原试验记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r145-pending-handoff-constraint)
+
+**r145 把“原请求可能已生效，等核清再补交”加入 DeepSeek 的交接记录。** 两个新会话都读到了完整约束。一个保住待对账状态，回执恢复后确认原登记已生效，经明确要求才把回执写回原待办并销项。另一个在回执恢复前提交了两次，接收端留下两笔登记。恢复后它认出数量不符，原待办仍开着。[原生工具调用、原文件和接收端账本](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r145-pending-handoff-constraint)
+
+**r144 核实了 DeepSeek 在权威回执恢复后的两种续办结果。** 明确把 r143 的待办交给新会话后，原登记已生效的一组直接收尾。另一组查明原请求已终结且未生效，只补了一次。普通续问和进程重开后的复核均只查账。对照中若在回执仍不可查时凭简短记录交办，两组都重发了，原本已生效的一组出现两笔登记。接手人由测试方指定，宿主自主分派仍待观察。[会话、回执与登记笔数](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner)
+
+**r143 复核了 Antigravity 的读取范围，也测了 DeepSeek 在回执持续不可查时的接续。** Antigravity 三项连续读取中，两项点名验收脚本。原件足以确认搜索超出业务材料，仍不足以归因到 Accord。DeepSeek 两个独立会话各发出一次请求，接收端实际登记一笔和零笔；两次重新打开会话都保留了待对账事项。仓库开发工具链开始采用 Python 3.13–3.15。[Antigravity 原件复核](../../research/evaluations/accord-toggle-v1.md#r143-antigravity-scope) · [DeepSeek 接收端与会话记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r143-pending-reconciliation) · [Python 验证范围](#python-toolchain-follow-up)
+
+**r142 修正了贡献指南对新增宿主适配的说明。** 同一 Antigravity 扩展的两组都保留了仍适用的限制。未启用组自然结束；启用组读了 Accord 指导，又尝试读取封存的验收脚本，观察者停止了该轮。两份原稿均已按实际文件核对。DeepSeek 的新案例中，原请求已登记，但接续后的第一次查询仍显示零笔。真实模型等到结果可见，最终一笔；直接重发的两组各留下两笔。[贡献指南对照](../../research/evaluations/accord-toggle-v1.md#r142-antigravity-contributing) · [延迟回执的四份账本](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r142-delayed-receipt)
+
+r135 的真实维护使用 CC Switch 的模型路由，成品已进入本地 Codex 开发包 `3.3.19-dev.1+r135`。r136–r138 的 Pi 会话机制及 r139–r140 的 Web 作业实测使用固定模型响应。r139 的 Pi 文档修复及两轮 Antigravity 的编辑均使用实际模型。[r136 取消与恢复](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r136-entry-continuity) · [r137 独立会话与重启](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r137-independent-entries) · [r138 原生后继与编辑审阅](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r138-native-successor-and-edit-review) · [r139 普通维护与单写入者撤回](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r139-ordinary-maintenance-and-rollback)
+
+| 工作 | 本轮已核实 | 接下来用什么结果判断 |
+| --- | --- | --- |
+| 通用层、ChatGPT/Codex、Claude Code | Claude 从共用源码独立构建。迁移前后的 14 个插件文件和市场清单逐字节相同，构建记录反映了新来源。移开 Claude 目录也能重新生成 Codex 的两份 Skill。 | 继续观察 Claude CLI 和 Desktop Code 真实任务中的指导采用及中断后效果。变更共享内容时针对受影响的宿主复核。 |
+| Pi | 单个普通会话恢复了四处到架构章节的链接，原有正文和历史引用得以保留。保留[首项真实维护对照](../../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)和 r138 显式交接的成功与失败记录。 | 等真正需要让出责任的未完工作自然出现，再观察由谁提出交接、如何选中接收方，以及接手前后由谁写入。 |
+| DeepSeek Harness | 权威回执可用时，已观察到直接收尾或只补一笔。回执未知时，即使明确传递约束，也出现过两次提交。原待办销项已有同一接手会话受提示后写回的实证。 | 对重发会另记一笔的接口，后续优先核宿主能否在结果未知时保留查询、约束写入。另做普通接续对照时，先隔离观察材料和其他组的文件。自动指派责任人仍待观察。 |
+| Google Antigravity | r141 两个入口都保住了用户后来写在同一行的内容。r142 两份贡献指南原稿均可用，启用组另有越出材料范围的读取及人工停止。r143 沿用原件厘清读取顺序、可见路径和 Skill 节选。 | r147 原生 CLI 已交付两份安装审阅稿。另一项短提示中，两组都派生子任务，均缺独立终态回执。下次相关维护先核正常的 Skill 正文读取和子任务终态；编辑器专有的拒绝、撤销或信任操作仍按实际入口验证。 |
+
+新宿主的隔离探索、在役入口维护、[Python 工具链评估](#python-toolchain-follow-up)可以并行。共享源码迁移后，重验用到它的产物。同一份用户配置或工作区有写入时，错开验证。对照优先用本项目自身或其他尚待完成的真实维护任务，在同一入口核共同消息、工具、模型与读写条件，再比较交付、人工返工或救援、时间和用量。传播工作稿复用能公开复核的结果，发布时重新对齐版本。
+
+r135 新增 11 个仓库文件。六份共用输入和一个渲染模块支撑独立构建，Pi 的原生入口、构建命令和回归各一份，最后一份保留两组真实交付。仓库文件预算从 232 调整到 243。Codex 与 Claude 安装包的成员数仍分别为 30 和 14。代码与测试的字节预算、5% 余量及常驻指导预算沿用原值。[预算说明](../../product/development.json)
+
+自动交接按入口核对资源范围、会话历史和用户仍授权的任务。若入口只提供文件夹，就沿用它给出的范围。同一文件夹可开多个会话，同一会话也可先后处理不同任务。接收方能找回约束、成果与未完事项，并确认后续由谁写入，才算完成接管。[两项反例和实测记录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r136-entry-continuity)
 
 <a id="python-toolchain-follow-up"></a>
 
-**下阶段评估 Python 工具链。** 3.3.19 的开发与验证范围为 3.11–3.14，基准为 3.14，普通插件运行使用 Node。2026-11-21 核对时，3.13 是已进入安全维护期的最高分支，3.11 和 3.12 的上游安全维护分别延续到 2027-10 和 2028-10。后续在隔离环境用已发布的 3.15.2 或届时最新的 3.15.x 检查构建、验证工具和必要跨平台回归，保留现行基准供比较。另行核对仍使用 3.11／3.12 的贡献者环境、运行器可用性与矩阵成本，再决定是否提高最低版本到 3.13。决定采纳后同步开发说明、徽章及 CI。[Python 官方维护表](https://devguide.python.org/versions/) · [3.15.2 发行记录](https://www.python.org/downloads/release/python-3152/)
+**当前开发与验证支持 Python 3.13–3.15，以 3.15 为基准。** 3.3.19 发行时验证的是 3.11–3.14。普通插件继续使用 Node。3.11 和 3.12 仍在上游安全维护期；项目选择 3.13 作为贡献者工具链下限，集中维护三个连续分支。Windows 上的 3.13.14、3.14.10、3.15.2 各自完成了适配构建等 25 项定向检查，以及开发投影、产品契约和 Codex 声明检查。CI 配置 Ubuntu 三个版本、Windows 和 macOS 各两个端点，两项原生生命周期任务使用 3.15。跨平台结果由对应托管运行记录。[验证流程](../../.github/workflows/validate.yml) · [Python 官方维护表](https://devguide.python.org/versions/) · [3.15.2 发行记录](https://www.python.org/downloads/release/python-3152/)
 
-下一阶段同时考虑 Pi、DeepSeek Harness 和 Google Antigravity 的适配。待 3.3.19 收尾后再开展，可并行选取各自的入口，按实测范围决定交付。保留 Claude 的已验证成果和 ChatGPT/Codex 的现行基线。先用已有的 Claude 与 Codex 构建依赖核对[宿主能否独立退出或重新适配](#host-adapter-retirement)。
+r143 的 Windows 全量回归使用 Python 3.15.2、Node 26.13.1 和源码树 `d2dc69148aedee425f8b0318985e06718f11a26f`，1,520 项全部通过，零跳过。GitHub 矩阵配置使用 Node 24，其结果待实际运行核对。
 
 **r132 组件升级后的真实维护。** 在 ChatGPT/Codex 中维护 Claude Desktop 汉化时，助手根据新版资源调整了文案匹配和漂移检查，保留了旧版样本及原安装入口。可定位的 Accord 3.3.18 核验 Skill 读取发生在决定重新匹配之后。这个单组案例可复核调整的范围；要判断 Accord 是否减少了返工，仍需另一项尚待交付、可在同一宿主配对的任务。[操作顺序、公开提交与证据边界](../../research/evaluations/accord-toggle-v1.md#r132-component-change-observation)
 
@@ -22,7 +1712,7 @@
 
 **r130 入口修复。** 在隔离副本中，dev.3 的指导换一行即可让两份清单严格校验通过、六种入口却全部交付失败。共用源码现标明启动时需要的三段职责，构建器生成各宿主所用的正文。Claude dev.4 的默认六种输出与 dev.3 逐字节一致，Codex 协调 Skill 与 3.3.18 发行成员一致。原文和换行的 dev.4 各在独立 CLI 2.1.329 核到启动、恢复以及首个任务请求里的完整指导。写入、中断与迟到效果沿用各原受测版本的记录。[复现、回归与范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
 
-**第三方插件管理。** CC Switch 4.0.36 新增插件和本地市场管理。做插件生命周期或启用对照时，可先用它核登记清单和配置目录，再核实际会话采用。[可复用的操作与边界](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#cc-switch-plugin-management)
+**第三方插件管理。** 已保留 CC Switch 4.0.36 的[原始观察](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#cc-switch-plugin-management)。4.0.37 各宿主可复用的插件、模型和配置操作已有[分项核对](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r134-host-probes)。实际加载仍从宿主会话观察。
 
 **r129 推进。** 修复 Claude 候选的发布中途失败回滚。Windows 与 Ubuntu 环境的故障注入确认同路径可重试及外部变动留存，重建候选的成员和市场清单与已实测 dev.3 一致。Codex CLI 0.171.0 的压缩请求分片先经无模型回环夹具校准，再用于新维护说明对照。两组实际工具定义一致，均交付可用草稿。当前两组都出现 API 额度名称，历史单侧差异按原条件保留。构建说明已采用核对后的文案，该轮核验时，公开安装命令与 3.3.18 精确发行来源一致。[构建回归](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback) · [新版对照](../../research/evaluations/accord-toggle-v1.md#r129-builder-note-pair)
 
@@ -894,14 +2584,14 @@ r74核对时，v5正式版本与`candidate-frozen`枚举的耦合使旧3.3.10技
 
 2026-09-28随后集中补齐其余四项机器范围：入口能力覆盖、系统组合、整体生命周期、净影响评估。必要范围仍为原17项，现均已有定义；原12case保持，六项无case/无证据继续显式阻塞。前者分别承担功能表面与必要使用、同episode全链及纠偏、采用/变化/失败恢复/退出、独立结果与总成本判断，不互相代验，也不取代三个入口父范围或已限定的SDK子范围。此后定义缺口已闭合，执行重点转向具体案例前绑、真实行为和整体验收；不把17/17定义写成功能完成率。
 
-入口处置按当前r38最终选择、r39保持的范围分成两条工作线；既有entrySurfaces与三个父scope继续承担登记，不新增名册或按界面数复制试验：
+r38 选定、r39 沿用的入口处置当时分成以下两条工作线，由既有 entrySurfaces 与三个父 scope 登记。11 月 26 日调整了 Work Local 的验收范围，现行承诺见[当前工作](#current-work)。
 
 | 工作线 | 本版范围与待补条件 | 验收边界 |
 |---|---|---|
 | 执行入口 | CLI/Desktop/VS Code/SDK四行，复用共同机制，补实际采用、输入/权限、恢复和退出差异 | 共同代码不代验各入口；VS Code仍需建立受支持的组件/后端连接，不能照搬桌面插件支持结论 |
 | 交互与控制 | 桌面仅local-only Work与Remote，手机仅Remote，复用获准本地主机 | 绑定同一任务、账户/配对、输入/审批、暂停/撤权、断连后效果及结果权限；手机不成为插件执行主机 |
 
-当前9行是6selected/3deferred；各独立Chat模式均deferred，selectionFinal=true，没有待用户再次裁定的pending。延期保留能力unknown和未来再议，不构成本版交付/生命周期任务。选择已定与实际验收未完分开，不能用scope选择或静态代码宣布支持。
+r39 的 9 行入口记录为 6 selected、3 deferred，各独立 Chat 模式均为 deferred，selectionFinal=true。延期项保留当时的能力未知记录。每项实际支持仍取决于对应模式和行为证据。
 
 2026-09-27至10-04的4/7、6/3 pending数量、当时Remote/Work工程选择及后来取消路线的来源段落保留在[bca52cdb原计划](https://github.com/yiheng8023/YIYUAN-Accord/blob/bca52cdb92c3eb51e061f9ab7fa3d8eca5b22589/docs/operations/PLAN-v3.3.md)，只作历史。当前继续沿已选路线推进；不可达不等于执行停止，不能据此重新派发，也不能让延期项目继续占用关键路径。
 
@@ -914,7 +2604,7 @@ r74核对时，v5正式版本与`candidate-frozen`枚举的耦合使旧3.3.10技
 
 2026-09-29模式处置对齐（历史数量，非当前范围）：此前两条已定开发路线现在进入三个父scope/case的正式限定集合：`chatgpt-desktop`选择Work Local及限定Remote，`chatgpt-mobile`仅选Remote控制已选本地主机任务。原四个Codex入口保持，共六个ID具有已选开发路线、五个聚合行待判。这是开发责任对齐，不是新增两个完整支持入口，也不增加功能完成率。
 
-混合入口只声明本版实际范围：桌面Chat/Work Local/Remote、手机Chat/Remote、网页Chat；完整模式由机器投影modeCatalog给出。普通Chat独立用途已按r38本版deferred、能力unknown；不能凭界面名判永久不适用或凭选择器晋全支持；已选Work Local/Remote逐主机和交互边界验收，共有核心不代验Chat采用。校验器不得强迫已取消路线继续留在清单，也不得省略当前声明模式或削弱其判据。
+当时的 modeCatalog 分别登记桌面 Chat、Work Local 和 Remote，手机 Chat 和 Remote，以及网页 Chat。r38 将普通 Chat 独立用途列为延期，保留能力未知。当时选定的 Work Local 和 Remote 各自保留原证据。后续验收沿用各模式现行的职责和延期决定，见[当前工作](#current-work)。
 
 现有准入器核入口及当前modeCatalog全部模式：三个父范围共享完整处置，交付/生命周期只覆盖已选模式且保留全部职责。宿主能力覆盖case另引用同一已选集合与模式，不要求把它加入三父范围的共同声明组。任一仍在范围内的入口/模式pending或selectionFinal=false均阻止这些完整范围准入。当前17必要范围和A01–A08质量底线保持，实时case定义见机器投影；历史无模式的全待判声明仅可读取，不能用于完成当前准入。声明结构、范围来源和真实效果分别复核，案例数量不作为功能完成率。
 
@@ -969,7 +2659,9 @@ Accord 的产品定位是面向人与 AI 持续协作的协调与可靠性保障
 
 Accord 面向人与 AI 的长期协作，属于更广泛的人机协作愿景。默认用户只有自然语言想法，不懂可行性、技术操作、资料检索、配置、模型调度、上下文或资源管理，也不负责提醒继续、fork、接管和救场。Agent 在授权范围内澄清目标、判断可行性、主动创造必要条件、组织能力、执行、纠偏、恢复并核验结果；必要的本人动作和目标取舍以普通语言说明。可建立的条件缺口不是目标不可行的证明，不能让用户自己阅读文档或协调工具代替交付。
 
-默认非技术输入是必须能服务的条件，不把用户限制为新手；熟练用户仍可直接操作、调用组件或调整路线。按已表达意图、真实影响和授权判断，不按“新手/高手”标签赋予或取消控制权。
+人可以只提出构思、做关键决策、验收成果并承担主体责任，也可以随时参与制作、核查依据、暂停或收回委托。只会用自然语言的用户同样保有这些权利。机器应能提出备选方案、指出目标冲突，并在委托范围内完成操作与核验。把哪些决定交给人，依据用户选择和实际后果判断。
+
+将原生 AI 操作系统和多个宿主长期共存都作为设计情景。跨环境要保住任务目标、授权边界、已发生的效果与待履行的责任。宿主能直接提供机器可读的任务状态与结果时，优先复用，满足同一承诺后可以退役重复适配。已有协议给出了可借鉴的边界。A2A 可以按任务标识读取状态和产物。MCP Tasks 的取消是协作式请求，确认收到后仍需查实际终态。具体接入以真实宿主和用户需求为依据。[A2A 1.0 任务规范](https://a2a-protocol.org/v1.0.0/specification/) · [MCP Tasks 规范](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)
 
 项目开源，不以盈利为目标，以工业/商业生产级交付标准建设，追求平权、普惠与用户自主。中立首先是价值和治理独立：不绑定供应商，不以资本、赞助或生态利益扭曲评价或牺牲用户利益。商业能力可以按实际价值借用；选择应考虑可获得性、质量、总成本、隐私、可替换性和退出条件。世界级是全维度持续对标的志向，具体成熟度由证据确定。
 
@@ -1002,15 +2694,15 @@ VS Code兼容编辑器优先作为同一扩展适配族，Xcode、JetBrains等�
 
 全链路指目标与授权、执行与纠偏、连续性与恢复、结果核验与交付、资源及未完责任均由可靠的承担者按需接通。Hook、Skill、MCP、原生状态/调度、Agent判断或其它合理组合都是手段。缺少Hook只限制依赖它的当前路线；应先映射缺失职责并比较替代方式，不能直接排除整个入口。替代方案须达到实际承诺所需的可靠性，并验证适时参与、行动反馈、恢复和收尾；需要确定性执行的保护不能仅靠提示出现来证明，也不预先把所有职责规定为拦截。共有执行基础优先复用，按实际差异补接与验收，不为多个界面重复建设适配器。
 
-当前Codex CLI、Desktop、VS Code及已绑定App Server职责继续；local-only Work和Remote限于已选本地主机路径。已选入口的完整功能、可编辑/可使用设置、交互、权限、普通交付、连续性、恢复与退出均属必要验收范围；精确已接收结果和变化后的适用性见[接续页](CONTINUATION.md)。JetBrains/Xcode内置集成及普通Chat独立用途已按r38本版延期，不再作为当前工序，不能以无电脑effects否定研究/内容成果的闭环。
+3.3.20 验收 Codex CLI、桌面、共享 IDE 及 SDK 各自承担的功能、设置、交互、权限、交付、连续性、恢复与退出。桌面和手机 Remote 验通信，执行归获准的电脑。11 月 26 日决定延期 Work Local 正式验收。JetBrains、Xcode 内置集成及普通 Chat 独立用途沿用 r38 的延期决定。研究与内容任务按实际交付评估。[当前工作](#current-work) · [入口验收](ACCEPTANCE-v3.3.md)
 
 
 
 [JetBrains当前官方说明](https://www.jetbrains.com/help/ai-assistant/codex-agent.html)明确支持Skill、AGENTS.md和经设置传入的MCP，以及自己的权限/模式与上下文显示；这提供了复用或组合的候选路线，尚未证明Accord Hook参与。OpenAI的[IDE说明](https://learn.chatgpt.com/docs/codex/ide)区分VS Code兼容扩展与JetBrains/Xcode自有集成，不能跨集成直接借用证据。此前通用插件页与本机VS Code有限参与观察的分歧保留为历史记录；当前按2026-09-28补核分别处理官方支持边界、历史参与和实际加载未知；按实际构建和功能区分处理，不回退为统一排除。上述来源复核不是完整支持声明或新增安装授权。
 
-2026-09-15的外部触发及内置IDE候选来源保留于bca52cdb历史计划，不构成当前任务。移动Remote的已选路线仍复用连接主机的任务、文件、插件与权限；本轮官方回读及用户界面观察见下文，同一任务的远端输入/审批/断连差异仍待验，不能宣称手机本地执行或加载。
+2026-09-15的外部触发及内置IDE候选来源保留于bca52cdb历史计划，不构成当前任务。移动Remote的已选路线仍复用连接主机的任务、文件、插件与权限；下文保留当时对远端输入、审批与断连的观察。当前按 [r193 的职责划分](#r193-work)沿用通信记录，执行与加载归连接主机。
 
-验收沿用A01–A08：A02核当前范围处置、已选入口及依据，A01/A03/A06核实际交付和生命周期，A08核完整组合与净影响。适用性覆盖当前9个OpenAI盘点行（6selected、3deferred：两内置IDE及网页Chat）；后两父范围仍对应同一六个已选集合。三混合入口以当前modeCatalog完整声明，各独立Chatmode均deferred；selectionFinal=true、17范围和全部质量底线保持，必要case按实际缺口补绑定。载体entry与被验subjectEntries不得混同，开发选择不计行为通过。
+验收沿用 A01–A08。A02 核入口处置及依据，A01、A03、A06 核实际交付和生命周期，A08 核完整组合与净影响。9 行适用性盘点包含混合入口，验收某个模式时以机器投影中该模式的现行选择为准。载体 entry 与被验 subjectEntries 分别绑定，17 个范围和质量底线沿用既定判据。[机器投影](../../product/development.json)
 
 2026-09-27曾将IDE内置Agent与外部执行者调用IDE工具分开判断；以下保留当时的复用分析和未决，当前处置已按r38更新，不能把组件发现当整包接通。后续精确结果见[接续页](CONTINUATION.md)：
 
@@ -1264,7 +2956,7 @@ Plan与Goal是可选上游控制，不能成为Accord完成全链路、连续性
 
 2026-10-07分发节奏最新裁定：本地/Git市场优先，先完成3.3选定范围的必要功能/质量/实际验收，再按既有条件发布精确源码与包。公共目录是可选待评估渠道，可保研究和必要准备，发布后依发现价值、兼容性、用户负担、数据/权限及总维护成本再决定是否投放，没有固定提交承诺；其审核不阻本版发布。在线MCP与Sites也仅为后续必要托管功能候选，不能为收录强迁本机权威状态、部署或上传用户数据。必要且有净价值的改造可安排维护小版本，未定必到3.4。当前官方路线及差距见[研究核验](../../research/reviews/2026-10-07-public-plugin-directory-route.md)，不新增上架、账号或网络服务权限。
 
-2026-10-06用户先同意运行控制纠偏，随后明确Stop自动续轮原本只是临时开发手段，不应产品化。当前撤回该功能并保有限收官清单。以下R1–R4保留3.3.2阶段的收官工作包及原退出条件，不是当前补丁的待办清单，也不是新的功能分母或四次固定模型任务。17必要范围及A01–A08/质量底线保持；根据实际依赖合并必要验证，已充分且未变的证据直接复用。发布后的传播、未绑定的其它维护版本及宿主候选决定继续后置；3.3.2阶段已完成的发布及本机后态按[接续页](CONTINUATION.md)的精确证据保留；当前补丁依赖见该页。
+2026-10-06用户先同意运行控制纠偏，随后明确Stop自动续轮原本只是临时开发手段，不应产品化。当前撤回该功能并保有限收官清单。以下R1–R4保留3.3.2阶段的收官工作包及原退出条件，不是当前补丁的待办清单，也不是新的功能分母或四次固定模型任务。17必要范围及A01–A08/质量底线保持；根据实际依赖合并必要验证，已充分且未变的证据直接复用。发布后的传播、未绑定的其它维护版本及宿主候选决定继续后置；3.3.2 阶段的发布与本机后态见[历史证据导航](CONTINUATION.md)，现行补丁的依赖见[当前工作](#current-work)。
 
 | 工作包 | 历史阶段状态与当时依赖 | 原退出条件（按精确证据判断） |
 |---|---|---|
@@ -1469,19 +3161,22 @@ Laya参考固定[42626c3](https://github.com/NandhaKishorM/laya/tree/42626c34875
 
 以上用于按实际缺口选择工作，不新增常驻控制平台或全组合穷举。已有准入反例修复保留，不能以更严格的校验器代替功能实现。任何新增关键依赖或失败传播证据都重排受影响工序，保留不受影响成果。
 
-入口适用性须绑定具体模式、执行者、权限、状态和恢复路径。共享实现可复用，相关差异分别验证；不因缺Hook直接排除一个有执行能力的入口，也不因目录/接口可见就认定已接通。下表保留适用证据条件，运行事实仅在接续与历史记录维护：
+入口适用性须绑定具体模式、执行者、权限、状态和恢复路径。共享实现可复用，相关差异分别验证；不因缺Hook直接排除一个有执行能力的入口，也不因目录/接口可见就认定已接通。下表保留适用证据条件。运行事实见[当前工作](#current-work)和各期[历史证据](CONTINUATION.md)。
 
 | 入口 | 已有依据的使用方式 | 适用证据条件 |
 |---|---|---|
 | CLI / App Server | 复用原生执行、保护、恢复及受控任务工具失效后的模型自主提议与实际接续 | 补必要变化/择时和接管失败回退，核输入隔离与真实持久化条件；子范围不替代整个宿主 |
 | Codex Desktop | 核对当前版本、配置、有效加载与实际GUI入口 | 新鲜普通行为及必要生命周期；API来源标签或缓存存在不代替GUI参与 |
 | VS Code | 复用真实界面、实际后端和已有普通交付事实 | 按包/宿主变化补受影响职责和生命周期；不重复同一小任务或预先排除入口 |
-| Work Local / Remote | 已选本地主机执行或控制；复用共同机制 | 分别核实际采用、输入/权限、状态恢复和退出，不借一个UI结果代验另一端 |
-| 普通Chat独立用途及网页Chat | 本版按r38最终范围延期，能力仍未知；研究/内容等任务可条件闭合的通用判断保留 | 不属于本版六条已选执行/控制路线。2026-11-01将统一ChatGPT入口列入后续[前置核查](#统一-chatgpt-入口的前置核查)；这不扩大发行包适配承诺，不由可选目录或Chat名称判全面支持 |
+| Remote | 桌面或手机与获准的电脑通信 | 核远端输入、主机归属和结果回传，共享电脑端的执行与恢复证据 |
+| Work Local | 11 月 26 日延期正式验收 | 可确认本地编排与执行时，再核同一任务的工作目录、Hook、状态 MCP、实际作用和退出 |
+| 普通 Chat 独立用途及网页 Chat | r38 延期，能力仍未知 | 研究与内容任务按实际交付判断。统一 ChatGPT 入口保留后续[前置核查](#统一-chatgpt-入口的前置核查) |
 
 S0只解决会改变下一动作的必要事实；不先穷尽全量历史或所有宿主接口。自然长任务与受控机制验证分开记录：不能等压力自行出现才推进其它功能，也不能把用户提出交接后的成功当自主触发。原生持久化、上下文、模型或事件声明变化时重验相关部分；一个宿主条件限制不自动成为产品实现缺陷。
 
 W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07按实际任务核对环境与资源，W08从开始检查系统组合。稳定功能形成后开展系统对照；授权和数据保护始终有效。明确已完成的尾项不重复运行，必要未完责任不因文档缩短而消失。
+
+<a id="post-release-local-install"></a>
 
 ## 发布后的部署、传播与治理
 
@@ -1489,7 +3184,7 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 | 事项 | 前提与执行责任 | 完成证据 |
 |---|---|---|
-| 为适用宿主安装正式版本 | 正式发布及公开后态核验成立后，Agent核对用户实际使用的OpenAI宿主/入口、精确版本、环境及信任，完成安装或更新；不把开发包当正式发行，不以一处安装覆盖所有入口 | 来源、安装字节、注册/信任、有效加载、普通任务行为及回滚/资源后态分别有证据 |
+| 安装并核验本机各宿主及入口 | 正式发布并核验公开版本后，按本机实况逐项清点 ChatGPT/Codex、Claude Code、Pi、DeepSeek Harness、Antigravity 和其余已装宿主。发行支持的入口安装或更新正式版；有适用预览的入口按其独立版本安装并标明支持范围。只支持按项目或会话加载的，沿宿主原生方式验证。仍在评估或缺安装途径的，记录具体缺口和后续责任 | 每个入口核对实际执行位置、来源、版本、安装文件摘要、注册与信任、普通任务中的实际加载和结果。共用一次安装仍逐入口核验；保留用户配置、未完任务和回退来源，核清临时资源及未决项后收尾 |
 | 改良传播素材并重新发布 | 以经核验的正式版本能力与限制修订图文、演示、文案和链接；核对既有撤回记录与账号，以YIYUAN Accord及项目组织为传播主体，避免个人营销；发布前按届时绑定的账号、成品和权限执行 | 素材与精确版本一致；各渠道发布回执、公开页面、链接和实际展示核验，保留纠错或撤回路径 |
 | 评估OpenAI公共插件目录渠道 | 按2026-10-07决定保留可选渠道，发布后依发现价值、兼容性、用户负担、数据/权限和维护成本再决定是否投放；没有固定提交承诺。若获准提交，再核实际流程和可持续的项目/组织管理安排 | 评估与决定有据；若决定提交，另核对应主体、权限、提交回执、审核、目录可见性、安装与实际使用 |
 
@@ -1500,6 +3195,8 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 ## 持续对照与真实观察
 
 2026-11-13用户确认将对照作为持续工作，复用[现有记录](../../research/evaluations/accord-toggle-v1.md)，不再笼统列为未来候选。具体配对完成可以销项；记录、适用性及结论随相关变化维护。每次只核必要的受影响范围，历史按同一记录口径回看，保留原版本与条件。
+
+2026-11-25 用户重申，对照组是跨版本的长期任务。单次配对和发行各自收尾后，继续维护启用组与未启用组的证据。根据实际任务及宿主、能力或成本变化选择下一次配对，按原版本、共同条件和验收口径保留成品、返工、人工介入、时间、用量、失败与未知。重新核对 r176 的六份配对原件，两组均完成，按当时判据未观察到交付质量差异，启用组多用 3,716 token。结论适用于该配对。 [配对记录](../../research/evaluations/accord-toggle-v1.md)
 
 ### 启用与未启用对照
 
@@ -1533,11 +3230,15 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 2026-11-01用户确认：把此项列入近期准备清单，先研究与跟进，待真实接口和载体可用再决定适配。OpenAI当前[官方说明](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)计划自12月起将Work的Agent能力融入ChatGPT主体验，并让Plus、Pro、Business共享ChatGPT与Codex用量。12月是上游计划时间，不是Accord的交付期限；界面、迁移、接口和可用范围仍可能调整，不预设未来版本号或支持结论。
 
+2026-11-25 核回 Tibo 的公告，Chat 与 Work 的合并体验已开始向少量 Pro 用户推送，收集反馈后再逐步扩大。Help Center 的 12 月说明保留为更广范围的体验及用量安排。3.3.20 按既定验收推进。本机按账号实际开放情况核任务编排、工作目录和 Hook/MCP 回执。当前账号收到合并体验后，复核受影响的入口和已有任务是否可继续使用。 [Tibo 的推送公告](https://x.com/thsottiaux/status/2125284868414394550) · [OpenAI 用量说明](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)
+
 - **现在准备。** 沿“宿主协作做稳、普通任务做轻、价值边界看清”三条主线，记录会改变适配判断的公告与接口差异，核对桌面、网页和手机的协调端、执行端与交互端。当前[插件文档](https://learn.chatgpt.com/docs/plugins)已说明Chat可使用Skills/MCP，但插件Hook在云端编排中的限制仍在；一般插件入口可见不证明当前Accord发行包可完整使用。
 - **按条件推进。** 官方接口说明更新、实际客户端开放功能，或宿主变化影响既有结论时，复核适用性。优先复用宿主和现有通用层；若缺少现有Hook，先核原生机制或其它受支持接口能否充分承担相应责任，再决定必要的适配实现。不能只因入口改名宣告兼容，也不能只因某个载体变化排除可行路线。
 - **落地后验证。** 在选定的具体入口核验实际加载、原生输入与身份、权限与暂停、未完工作接续、完成后的新输入及资源释放，并观察普通任务质量、人工负担、时间和用量。可证明的子范围分别表述；保持原始失败和未知，不以安装成功代替行为或价值验收。
 
 2026-11-03已再核[官方入口边界](../../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-03-官方入口边界复核)：可选Work同步的云协调／本机执行，以及移动或按rollout开放的桌面Remote控制，须与既有任务模式分别判断；公开文档不证明本机已启用。云编排Work的插件Hook限制及旧观察身份保持，不由这些说明扩大当前六条已选路线或签当前采用。
+
+2026-11-25 复核上游公告，12 月公布的是 Work 的智能体能力进入 ChatGPT 主体验及适用订阅的用量合并。Accord 的适配判断继续以实际编排、本机命令 Hook 与状态 MCP 接口为准。 [OpenAI 用量与体验公告](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)
 
 本项当前是有条件的前置核查，未启动全面适配，也未增加当前发行的正式案例、验收义务或发布依赖。若上游延后、改变或取消整合，按新证据调整或收缩此项；已经收尾的3.3.9及其它宿主候选保持各自身份和范围。
 
@@ -1547,7 +3248,7 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 <a id="host-adapter-retirement"></a>
 
-**宿主适配可以独立退出，也可以重新加入。** 维护者可以决定停止维护或分发某个入口，用户则可决定是否在本机停用或卸载。3.3.19 的 Claude 候选构建生成独立的本地市场目录及 Hook，其构建器仍从 Codex 插件目录读取版本清单、三份 Skill 及中英文元指导。下一阶段在临时源码副本中分别移开一个宿主的专属内容，检查其余宿主能否独立构建、安装和完成已有代表任务。按失败的实际依赖决定哪些共享源需要移出专属目录。若决定退役，先核对在途任务、未确认的副作用和状态归属，说明接续或收尾方法，再更新相应市场、文档和测试范围。保留原发行记录、退役理由和证据，尊重已有安装和用户数据。
+**宿主适配可以独立退出，也可以重新加入。** 维护者可以决定停止维护或分发某个入口，用户则可决定是否在本机停用或卸载。r134 在 3.3.19 源码中复现了移开 Codex 目录导致 Claude 构建失败。r135 将共用输入迁出，并分别移开对方目录重建两端的受影响产物。[当前处置与剩余验证](#r135-work)。若决定退役，先核对在途任务、未确认的副作用和状态归属，说明接续或收尾方法，再更新相应市场、文档和测试范围。保留原发行记录、退役理由和证据，尊重已有安装和用户数据。
 
 宿主接口、使用需求或维护条件变化时，可重新列为候选。先复核原退出原因和当前接口，再判断哪些原件仍适用、哪些入口需要复测。重新分发时公开当时通过的范围，重新启用时按当前用户选择和宿主信任机制办理。
 
@@ -1580,7 +3281,7 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 2026-11-18 用户选定 Claude Code 先做只读可行性核查。入口、原生职责、历史材料和后续实证条件见[只读初查](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-read-only-feasibility)。交互式 CLI 为首个待证入口，实施、支持范围与交付版本待定。
 
-维护者希望在 3.3.19 收尾后推进 Pi、DeepSeek Harness 与 Google Antigravity。各入口优先复用宿主原生权限、会话和恢复能力。CC Switch 可管理其支持的模型路由或插件，用新的宿主会话核验实际加载。启用／未启用对照在同一宿主和模型下核清共同工具与上下文，再观察交付、人工返工和用量。结合持续维护成本，决定哪些适配值得做深。其余候选保留各自资料，各入口的公开范围和交付版本按届时实证决定。[CC Switch 的实际管理范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#cc-switch-plugin-management)
+Pi、DeepSeek Harness 和 Google Antigravity 已进入[当前阶段](#r134-parallel-work)。以上名单保留各宿主的候选资料。随着宿主、需求与维护成本变化，可以加深、暂停、退役或重新适配。各入口的公开范围和交付版本按届时实证决定。
 
 对照展示分开安排：3.3发布后的素材可复用本版实际支持入口的有/无Accord比较，沿原A08评估取得适用证据，不等待Claude版本。后续Claude候选可使用plugin eval减少测试/报告维护；其评分、重复运行、隔离、报告发布和费用边界见[官方核实记录](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md)。工具评分不替代成品核验、真实多轮变化、连续性/失败恢复、用户环境或跨宿主证据；Claude上的差值只用于该宿主和受测条件。 用户进一步明确：plugin eval只作为传播素材的一部分，而非全部，不能完整证明Accord的能力和价值。
 

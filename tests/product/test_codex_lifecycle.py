@@ -1,6 +1,6 @@
 import argparse
 import ast
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import io
 import hashlib
 import http.client
@@ -17,6 +17,7 @@ import textwrap
 
 from scripts import observe_codex_lifecycle as lifecycle
 from tests.product.git_fixture import owned_git_environment
+from tests.product.test_codex_entry import read_json, with_observation_root
 
 
 def legacy_close_helper_sources(root, *, env=None):
@@ -43,7 +44,7 @@ def legacy_close_helper_sources(root, *, env=None):
 class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
     """Only fake time/Popen/Job; exercise the existing CLI resource boundary."""
     def run_owner(self, *, close=600, start=579.8, natural_exit=583,
-                  force_release_delay=0, attach_error=False, late_preflight=False):
+                  force_release_delay=0, terminate_delay=0, attach_error=False, late_preflight=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'commands').mkdir()
@@ -80,6 +81,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
                 def terminate(self):
                     kills.append(clock[0])
                     process.kill()
+                    sleep(terminate_delay)
                 def sample(self):
                     released = process.poll() is not None and (not kills or clock[0] >= kills[0] + force_release_delay)
                     return {'controller': 'windows-job-object', 'activeProcesses': 0 if released else 1}
@@ -107,12 +109,15 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
                 except Exception as caught:
                     error, record = caught, None
                 path = root / 'commands/owner/record.json'
-                if path.exists(): record = json.loads(path.read_text(encoding='utf-8'))
+                if path.exists(): record = read_json(path, 'utf-8')
             return {'clock': clock[0], 'kills': kills, 'record': record, 'error': error,
                     'spawns': spawned.call_count, 'controllers': controller.call_count,
                     'labelCreated': (root / 'commands/owner').exists(), 'closed': job.closed}
 
-    def test_work_complete_at_579_8_allows_natural_exit_at_583(self):
+    def test_owner_allows_natural_exit_before_and_after_work_deadline(self):
+        early = self.run_owner(start=578, natural_exit=579)
+        self.assertIsNone(early['error'])
+        self.assertLess(early['clock'], 580)
         result = self.run_owner()
         self.assertIsNone(result['error'])
         self.assertEqual(result['record']['exitCode'], 0)
@@ -130,7 +135,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
         self.assertLessEqual(observation['after']['at'], observation['recoveryDeadline'])
 
     def test_force_at_595_preserves_time_to_observe_release(self):
-        result = self.run_owner(natural_exit=None, force_release_delay=3)
+        result = self.run_owner(natural_exit=None, force_release_delay=3, terminate_delay=0.001)
         self.assertIsNone(result['error'])
         self.assertTrue(result['record']['forced'])
         self.assertAlmostEqual(result['kills'][0], 595)
@@ -179,6 +184,7 @@ class ControlledOwnerCloseDeadlineTests(unittest.TestCase):
 
 
 class CodexLifecycleTests(unittest.TestCase):
+    SESSION_END_HOOK = '{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"end"}]}]}}'
     def test_fixture_git_init_ignores_other_owned_repository_routes(self):
         import subprocess
         with tempfile.TemporaryDirectory() as temporary:
@@ -406,6 +412,17 @@ class CodexLifecycleTests(unittest.TestCase):
                 self.assertEqual(rows[0][field], 'PermissionError' if phase == 'config-read' else 'KeyboardInterrupt')
                 self.assertFalse((evidence / 'empty-config').exists())
 
+    def test_ci_covers_supported_python_versions(self):
+        workflow = (lifecycle.ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
+        validation, native = workflow.split('\n  native-lifecycle:\n')
+        matrix = re.findall(r'^          - os: ([\w-]+)\n            python-version: "([^"]+)"$',
+                            validation, re.MULTILINE)
+        endpoints = [(os_name, version) for os_name in ('ubuntu-latest', 'windows-latest', 'macos-latest')
+                     for version in ('3.13', '3.15')]
+        self.assertCountEqual(matrix, [*endpoints, ('ubuntu-latest', '3.14')])
+        self.assertIn('python-version: ${{ matrix.python-version }}', validation)
+        self.assertEqual(re.findall(r'^          python-version: "([^"]+)"$', native, re.MULTILINE), ['3.15'])
+
     def test_ci_cancellation_stops_new_scenarios_but_retains_diagnostics(self):
         workflow = (lifecycle.ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
         steps = dict(re.findall(r'^      - name: ([^\n]+)\n(.*?)(?=^      - name: |\Z)',
@@ -461,14 +478,14 @@ class CodexLifecycleTests(unittest.TestCase):
         workflow = (lifecycle.ROOT / ".github/workflows/sdk-lifecycle-case.yml").read_text(encoding="utf-8")
         step = workflow.split("      - name: Recheck bindings before native execution\n", 1)[1]
         code = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
-        contract = json.loads((lifecycle.ROOT / "product/development.json").read_text(encoding="utf-8"))
+        contract = read_json(lifecycle.ROOT / "product/development.json", "utf-8")
         ids = ["v33-codex-sdk-lifecycle-01", "v33-codex-sdk-scoped-exposure-01"]
-        execution = next(c["conditions"]["execution"] for c in
-                         contract["acceptance"]["admission"]["cases"] if c["id"] == ids[0])
-        # This guard fixture models a fresh binding. The actual completed cases
-        # retain their original source hash and are not authorized for replay.
-        execution = {**execution, "caseSha256": hashlib.sha256(
-            (lifecycle.ROOT / execution["caseFile"]).read_bytes()).hexdigest()}
+        cases = {c["id"]: c["conditions"]["execution"] for c in
+                 contract["acceptance"]["admission"]["cases"] if c["id"] in ids}
+        execution = cases[ids[0]]
+        self.assertEqual(execution, cases[ids[1]])
+        self.assertEqual(execution["caseSha256"], hashlib.sha256(
+            (lifecycle.ROOT / execution["caseFile"]).read_bytes()).hexdigest())
         baseline = {k: execution[k] for k in
                     ("resourceController", "limits", "nativeResourceLabels", "nativeCommandLabels")}
         baseline["packageHashes"] = {"fixed-package-input": "fixture-hash"}
@@ -479,7 +496,7 @@ class CodexLifecycleTests(unittest.TestCase):
             return {"case": case, "execution": planned, "subject": {"revision": "fixed-subject"}}
 
         originals = [binding(lifecycle.ROOT, case, execution, baseline["packageHashes"]) for case in ids]
-        for mode in ("valid", "empty", "missing", "duplicate", "changed-subject",
+        for mode in ("valid", "empty", "missing", "duplicate", "changed-subject", "changed-version",
                      "changed-limits", "hot-reload", "changed-manifest", "changed-source"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 evidence = Path(tmp) / "episode"
@@ -505,7 +522,8 @@ class CodexLifecycleTests(unittest.TestCase):
                 (evidence / "manifest.json").write_bytes(raw + (b" " if mode == "changed-manifest" else b""))
                 (evidence / "admission-bindings.json").write_text(json.dumps({
                     "manifestSha256": hashlib.sha256(raw).hexdigest(), "bindings": saved}), encoding="utf-8")
-                with patch.dict(os.environ, {"ACCORD_CASE_ROOT": tmp}), \
+                version = execution["codexVersion"] + ("-drift" if mode == "changed-version" else "")
+                with patch.dict(os.environ, {"ACCORD_CASE_ROOT": tmp, "ACCORD_CASE_CODEX_VERSION": version}), \
                         patch("yiyuan_accord.admission.bind_evidence_execution", side_effect=binding), \
                         patch("subprocess.run") as dispatch, \
                         patch.object(sys, "path", list(sys.path)), \
@@ -535,15 +553,19 @@ class CodexLifecycleTests(unittest.TestCase):
         for stage in lifecycle.SETTINGS_STAGES:
             lifecycle._settings_snapshot(manifest, stage)
 
-    def helper_receipts(self, manifest, installed, thread):
+    def helper_receipts(self, manifest, installed, thread, end_threads=()):
         rows = []
         for ordinal, op in enumerate(manifest['helperOperations'], 1):
             invocation = f'{ordinal:06d}'
             root = Path(manifest['evidence']) / 'helpers' / invocation
             root.mkdir()
-            request = {'op': op, 'session_id': thread, 'cwd': manifest['ownedRoots']['workspace']}
+            end = ordinal <= len(end_threads)
+            request = {'op': op, 'session_id': end_threads[ordinal - 1] if end else thread,
+                       'cwd': manifest['ownedRoots']['workspace']}
+            status = {'mode': 'unbound', 'inputReceipt': {'present': True}} if end else {}
+            stdout = json.dumps(status)
             lifecycle.save(root / 'stdin.json', request)
-            (root / 'stdout.json').write_text('{}')
+            (root / 'stdout.json').write_text(stdout)
             (root / 'stderr.txt').write_text('')
             lifecycle.save(root / 'resources.json', {**self.resource_record(manifest),
                 'invocation': invocation, 'request': request, 'rootPid': ordinal,
@@ -553,31 +575,31 @@ class CodexLifecycleTests(unittest.TestCase):
                 'arguments': [manifest['node'], str(Path(installed) / 'runtime/task-checkpoint.cjs')]})
             rows.extend([{'phase': 'request', 'invocation': invocation, 'request': request},
                 {'phase': 'response', 'invocation': invocation, 'op': op,
-                 'exitCode': 0, 'stdout': '{}', 'stderr': '', 'result': {}}])
+                 'exitCode': 0, 'stdout': stdout, 'stderr': '', 'result': status}])
         (Path(manifest['evidence']) / 'retained/helper.jsonl').write_text(
             '\n'.join(json.dumps(row) for row in rows) + '\n')
         return rows
 
-    def test_helper_inspection_requires_paired_invocations_and_original_request_exit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            installed = Path(manifest['ownedRoots']['home']) / 'plugins/cache/fixture'
-            rows = self.helper_receipts(manifest, installed, 'paused-thread')
-            self.assertEqual(len(lifecycle._helper_resources(manifest, rows)), len(manifest['helperOperations']))
-            for invalid in ('missing-response', 'invocation', 'request', 'exit'):
-                with self.subTest(invalid=invalid):
-                    changed = json.loads(json.dumps(rows))
-                    if invalid == 'missing-response': changed.pop()
-                    elif invalid == 'invocation': changed[1]['invocation'] = '000002'
-                    elif invalid == 'request': changed[0]['request']['session_id'] = 'other-thread'
-                    else: changed[1]['exitCode'] = 7
-                    with self.assertRaises(ValueError):
-                        lifecycle._helper_resources(manifest, changed)
-            for invalid in (None, [], 1):
-                with self.subTest(raw_request=invalid):
-                    lifecycle.save(Path(manifest['evidence']) / 'helpers/000001/stdin.json', invalid)
-                    with self.assertRaises(ValueError):
-                        lifecycle._helper_resources(manifest, rows)
+    @with_observation_root
+    def test_helper_inspection_requires_paired_invocations_and_original_request_exit(self, root):
+        _, manifest = self.fixture(root)
+        installed = Path(manifest['ownedRoots']['home']) / 'plugins/cache/fixture'
+        rows = self.helper_receipts(manifest, installed, 'paused-thread')
+        self.assertEqual(len(lifecycle._helper_resources(manifest, rows)), len(manifest['helperOperations']))
+        for invalid in ('missing-response', 'invocation', 'request', 'exit'):
+            with self.subTest(invalid=invalid):
+                changed = json.loads(json.dumps(rows))
+                if invalid == 'missing-response': changed.pop()
+                elif invalid == 'invocation': changed[1]['invocation'] = '000002'
+                elif invalid == 'request': changed[0]['request']['session_id'] = 'other-thread'
+                else: changed[1]['exitCode'] = 7
+                with self.assertRaises(ValueError):
+                    lifecycle._helper_resources(manifest, changed)
+        for invalid in (None, [], 1):
+            with self.subTest(raw_request=invalid):
+                lifecycle.save(Path(manifest['evidence']) / 'helpers/000001/stdin.json', invalid)
+                with self.assertRaises(ValueError):
+                    lifecycle._helper_resources(manifest, rows)
 
     def test_helper_nonzero_and_timeout_preserve_raw_exit_and_job_receipts(self):
         for mode in ('nonzero', 'timeout', 'attach-and-sample-failure'):
@@ -628,7 +650,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 self.assertEqual(job.attached, not attachment_failure)
                 self.assertTrue(job.closed)
                 evidence = Path(manifest['evidence'])
-                record = json.loads((evidence / 'helpers/000001/resources.json').read_text())
+                record = read_json(evidence / 'helpers/000001/resources.json')
                 rows = [json.loads(line) for line in (evidence / 'retained/helper.jsonl').read_text().splitlines()]
                 self.assertEqual(record['exitCode'], 124 if timeout or attachment_failure else 7)
                 self.assertEqual(rows[0]['invocation'], rows[1]['invocation'])
@@ -643,24 +665,24 @@ class CodexLifecycleTests(unittest.TestCase):
                     self.assertFalse(record['controllerAttached'])
                 self.assertTrue(all(Path(path).exists() for path in manifest['ownedRoots'].values()))
 
-    def test_settings_snapshots_bind_bytes_absence_and_reject_changed_source(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            paths = lifecycle._settings_paths(manifest)
-            config = Path(paths['home-config'])
-            config.write_bytes(b'[features]\r\nhooks = true\r\n')
-            self.settings_receipts(manifest)
-            self.assertTrue(lifecycle._settings_preserved(manifest))
-            baseline = json.loads((Path(manifest['evidence']) / 'retained/settings/after-package-add.json').read_text())
-            self.assertEqual(baseline['files']['home-config']['bytesHex'], config.read_bytes().hex())
-            self.assertEqual(baseline['files']['workspace-config'],
-                             {'path': paths['workspace-config'], 'present': False})
-            config.write_bytes(b'[features]\r\nhooks = false\r\n')
-            lifecycle._settings_snapshot(manifest, 'restored-exposure')
-            self.assertFalse(lifecycle._settings_preserved(manifest))
-            config.unlink()
-            lifecycle._settings_snapshot(manifest, 'restored-exposure')
-            self.assertFalse(lifecycle._settings_preserved(manifest))
+    @with_observation_root
+    def test_settings_snapshots_bind_bytes_absence_and_reject_changed_source(self, root):
+        _, manifest = self.fixture(root)
+        paths = lifecycle._settings_paths(manifest)
+        config = Path(paths['home-config'])
+        config.write_bytes(b'[features]\r\nhooks = true\r\n')
+        self.settings_receipts(manifest)
+        self.assertTrue(lifecycle._settings_preserved(manifest))
+        baseline = json.loads((Path(manifest['evidence']) / 'retained/settings/after-package-add.json').read_text())
+        self.assertEqual(baseline['files']['home-config']['bytesHex'], config.read_bytes().hex())
+        self.assertEqual(baseline['files']['workspace-config'],
+                         {'path': paths['workspace-config'], 'present': False})
+        config.write_bytes(b'[features]\r\nhooks = false\r\n')
+        lifecycle._settings_snapshot(manifest, 'restored-exposure')
+        self.assertFalse(lifecycle._settings_preserved(manifest))
+        config.unlink()
+        lifecycle._settings_snapshot(manifest, 'restored-exposure')
+        self.assertFalse(lifecycle._settings_preserved(manifest))
 
     def test_settings_inspection_rejects_missing_forged_or_redirected_receipts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -785,20 +807,26 @@ class CodexLifecycleTests(unittest.TestCase):
                 lifecycle.prepare(args)
         return args, lifecycle._load(args.evidence) if prepare else None
 
-    def test_prepare_binds_package_binaries_dependencies_and_seven_resources(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve())
-            self.assertEqual(tuple(manifest["nativeResourceLabels"]), lifecycle.RESOURCE_LABELS)
-            self.assertEqual(manifest["packageHashes"], manifest["snapshotHashes"])
-            self.assertEqual(manifest["declaredHookRegistrations"], 0)
-            self.assertEqual(set(manifest["sourceHashes"]), {"runner", "entry", "rpc", "resources"})
-            self.assertEqual(set(manifest["binaryHashes"]), {"codex", "node", "python"})
-            self.assertEqual(tuple(manifest["nativeCommandLabels"]), lifecycle.COMMAND_LABELS)
-            self.assertEqual(manifest["standaloneSkill"]["role"], "task-owned-fixed-control")
-            self.assertEqual(manifest["resourceController"], lifecycle._controller_kind())
-            self.assertEqual(len(manifest["protectedFiles"]), 1)
-            self.assertFalse((Path(args.evidence) / "run-started.json").exists())
-            self.assertEqual(json.loads((Path(args.evidence) / "workspace/source.json").read_text()), {"total": 140})
+    @with_observation_root
+    def test_prepare_binds_package_binaries_dependencies_and_seven_resources(self, root):
+        args, manifest = self.fixture(root, hooks=self.SESSION_END_HOOK)
+        self.assertEqual(tuple(manifest["nativeResourceLabels"]), lifecycle.RESOURCE_LABELS)
+        self.assertEqual(manifest["packageHashes"], manifest["snapshotHashes"])
+        key = lifecycle.PLUGIN_ID + ":hooks/hooks.json:session_end:0:0"
+        identity = {"eventName": "sessionEnd", "matcher": None, "handlerType": "command", "command": "end"}
+        self.assertEqual(manifest.pop("declaredHookIdentities"), {key: identity})
+        for change in ({"declaredHookIdentities": {key + "x": identity}}, {}):
+            lifecycle.save(Path(args.evidence) / "manifest.json", {**manifest, **change})
+            with self.assertRaisesRegex(ValueError, "Hook identity binding"):
+                lifecycle._load(args.evidence)
+        self.assertEqual(set(manifest["sourceHashes"]), {"runner", "entry", "rpc", "resources"})
+        self.assertEqual(set(manifest["binaryHashes"]), {"codex", "node", "python"})
+        self.assertEqual(tuple(manifest["nativeCommandLabels"]), lifecycle.COMMAND_LABELS)
+        self.assertEqual(manifest["standaloneSkill"]["role"], "task-owned-fixed-control")
+        self.assertEqual(manifest["resourceController"], lifecycle._controller_kind())
+        self.assertEqual(len(manifest["protectedFiles"]), 1)
+        self.assertFalse((Path(args.evidence) / "run-started.json").exists())
+        self.assertEqual(json.loads((Path(args.evidence) / "workspace/source.json").read_text()), {"total": 140})
 
     def test_manifest_root_is_checked_before_following_variant_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -809,28 +837,28 @@ class CodexLifecycleTests(unittest.TestCase):
                 lifecycle._load(args.evidence)
             self.assertFalse((Path(tmp) / 'unrelated-root').exists())
 
-    def test_changed_direct_dependency_is_rejected_before_execution(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            original = manifest["sourcePaths"]["rpc"]
-            manifest["sourcePaths"]["rpc"] = manifest["sourcePaths"]["runner"]
-            with self.assertRaisesRegex(ValueError, "prepared source set changed"):
-                lifecycle._validate_prebound(manifest)
-            manifest["sourcePaths"]["rpc"] = original
-            manifest["python"] = manifest["codex"]
-            manifest["binaryHashes"]["python"] = manifest["binaryHashes"]["codex"]
-            with self.assertRaisesRegex(ValueError, "running Python differs"):
-                lifecycle._validate_prebound(manifest)
+    @with_observation_root
+    def test_changed_direct_dependency_is_rejected_before_execution(self, root):
+        _, manifest = self.fixture(root)
+        original = manifest["sourcePaths"]["rpc"]
+        manifest["sourcePaths"]["rpc"] = manifest["sourcePaths"]["runner"]
+        with self.assertRaisesRegex(ValueError, "prepared source set changed"):
+            lifecycle._validate_prebound(manifest)
+        manifest["sourcePaths"]["rpc"] = original
+        manifest["python"] = manifest["codex"]
+        manifest["binaryHashes"]["python"] = manifest["binaryHashes"]["codex"]
+        with self.assertRaisesRegex(ValueError, "running Python differs"):
+            lifecycle._validate_prebound(manifest)
 
-    def test_owned_cleanup_removes_readonly_git_objects(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            owned = Path(tmp).resolve() / "owned"
-            pack = owned / ".git/objects/pack/fixture.pack"
-            pack.parent.mkdir(parents=True)
-            pack.write_bytes(b"task-owned fixture")
-            lifecycle.os.chmod(pack, lifecycle.stat.S_IREAD)
-            lifecycle._remove_owned_tree(owned)
-            self.assertFalse(owned.exists())
+    @with_observation_root
+    def test_owned_cleanup_removes_readonly_git_objects(self, root):
+        owned = root / "owned"
+        pack = owned / ".git/objects/pack/fixture.pack"
+        pack.parent.mkdir(parents=True)
+        pack.write_bytes(b"task-owned fixture")
+        lifecycle.os.chmod(pack, lifecycle.stat.S_IREAD)
+        lifecycle._remove_owned_tree(owned)
+        self.assertFalse(owned.exists())
 
     def test_only_the_interrupted_request_may_end_without_a_complete_response(self):
         peer_closed = {"ordinal": 3, "transportStatus": "peer-closed",
@@ -868,15 +896,15 @@ class CodexLifecycleTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "frozen bytes differ"):
                     lifecycle._load(args.evidence)
 
-    def test_default_episode_cannot_be_relabelled_as_hot_reload_by_result_or_limit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve())
-            self.assertNotIn("case", manifest)
-            self.assertNotIn("hotReload", manifest)
-            manifest["limits"]["providerRequests"] = 6
-            lifecycle.save(Path(args.evidence) / "manifest.json", manifest)
-            with self.assertRaisesRegex(ValueError, "manifest binding mismatch"):
-                lifecycle._load(args.evidence)
+    @with_observation_root
+    def test_default_episode_cannot_be_relabelled_as_hot_reload_by_result_or_limit(self, root):
+        args, manifest = self.fixture(root)
+        self.assertNotIn("case", manifest)
+        self.assertNotIn("hotReload", manifest)
+        manifest["limits"]["providerRequests"] = 6
+        lifecycle.save(Path(args.evidence) / "manifest.json", manifest)
+        with self.assertRaisesRegex(ValueError, "manifest binding mismatch"):
+            lifecycle._load(args.evidence)
 
     def test_provider_enforces_prepared_four_or_six_response_ceiling(self):
         for hot_reload, ceiling in ((False, 4), (True, 6)):
@@ -912,182 +940,179 @@ class CodexLifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "distinct original package version"):
                 lifecycle._hot_variant(package)
 
-    def test_prepare_binds_distinct_replacement_identity_and_rejects_aliases_or_drift(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            args, manifest = self.fixture(root / "valid", replacement=True)
-            binding = manifest["hostReplacement"]
-            self.assertEqual(manifest["case"], lifecycle.REPLACEMENT_CASE)
-            self.assertEqual(binding["source"]["path"], args.codex)
-            self.assertEqual(binding["replacement"]["path"], args.replacement_codex)
-            self.assertNotEqual(binding["source"]["sha256"], binding["replacement"]["sha256"])
-            self.assertNotEqual(binding["source"]["version"], binding["replacement"]["version"])
+    @with_observation_root
+    def test_prepare_binds_distinct_replacement_identity_and_rejects_aliases_or_drift(self, root):
+        args, manifest = self.fixture(root / "valid", replacement=True)
+        binding = manifest["hostReplacement"]
+        self.assertEqual(manifest["case"], lifecycle.REPLACEMENT_CASE)
+        self.assertEqual(binding["source"]["path"], args.codex)
+        self.assertEqual(binding["replacement"]["path"], args.replacement_codex)
+        self.assertNotEqual(binding["source"]["sha256"], binding["replacement"]["sha256"])
+        self.assertNotEqual(binding["source"]["version"], binding["replacement"]["version"])
+        lifecycle._validate_prebound(manifest)
+        binding["replacement"]["version"] = "codex-cli forged"
+        with self.assertRaisesRegex(ValueError, "version probe receipt differs: replacement"):
+            lifecycle._version_probe_records(manifest, binding)
+        binding["replacement"]["version"] = "codex-cli 2.0.0"
+        Path(args.replacement_codex).write_bytes(b"drifted replacement")
+        with self.assertRaisesRegex(ValueError, "prepared Codex executable changed: replacement"):
             lifecycle._validate_prebound(manifest)
-            binding["replacement"]["version"] = "codex-cli forged"
-            with self.assertRaisesRegex(ValueError, "version probe receipt differs: replacement"):
-                lifecycle._version_probe_records(manifest, binding)
-            binding["replacement"]["version"] = "codex-cli 2.0.0"
-            Path(args.replacement_codex).write_bytes(b"drifted replacement")
-            with self.assertRaisesRegex(ValueError, "prepared Codex executable changed: replacement"):
-                lifecycle._validate_prebound(manifest)
-            Path(args.replacement_codex).write_bytes(b"replacement codex fixture")
-            Path(args.codex).write_bytes(b"drifted source")
-            with self.assertRaisesRegex(ValueError, "prepared native binary changed: codex"):
-                lifecycle._validate_prebound(manifest)
+        Path(args.replacement_codex).write_bytes(b"replacement codex fixture")
+        Path(args.codex).write_bytes(b"drifted source")
+        with self.assertRaisesRegex(ValueError, "prepared native binary changed: codex"):
+            lifecycle._validate_prebound(manifest)
 
-            args, _ = self.fixture(root / "same-path", replacement=True, prepare=False)
-            args.replacement_codex = args.codex
-            with self.assertRaisesRegex(ValueError, "different path and bytes"):
-                lifecycle.prepare(args)
+        args, _ = self.fixture(root / "same-path", replacement=True, prepare=False)
+        args.replacement_codex = args.codex
+        with self.assertRaisesRegex(ValueError, "different path and bytes"):
+            lifecycle.prepare(args)
 
-            args, _ = self.fixture(root / "same-bytes", replacement=True, prepare=False)
-            Path(args.replacement_codex).write_bytes(Path(args.codex).read_bytes())
-            with self.assertRaisesRegex(ValueError, "different path and bytes"):
-                lifecycle.prepare(args)
+        args, _ = self.fixture(root / "same-bytes", replacement=True, prepare=False)
+        Path(args.replacement_codex).write_bytes(Path(args.codex).read_bytes())
+        with self.assertRaisesRegex(ValueError, "different path and bytes"):
+            lifecycle.prepare(args)
 
-            args, _ = self.fixture(root / "same-version", replacement=True, prepare=False)
-            with patch.object(lifecycle, "_codex_version", side_effect=lambda path, manifest, role, env:
-                    self.fake_version_probe(path, manifest, role, env,
-                        {"source": "codex-cli 1.0.0", "replacement": "codex-cli 1.0.0"})), \
-                    self.assertRaisesRegex(ValueError, "different version"):
-                lifecycle.prepare(args)
+        args, _ = self.fixture(root / "same-version", replacement=True, prepare=False)
+        with patch.object(lifecycle, "_codex_version", side_effect=lambda path, manifest, role, env:
+                self.fake_version_probe(path, manifest, role, env,
+                    {"source": "codex-cli 1.0.0", "replacement": "codex-cli 1.0.0"})), \
+                self.assertRaisesRegex(ValueError, "different version"):
+            lifecycle.prepare(args)
 
-            args, _ = self.fixture(root / "hot", replacement=True, hot_reload=True, prepare=False)
-            with self.assertRaisesRegex(ValueError, "cannot be combined"):
-                lifecycle.prepare(args)
+        args, _ = self.fixture(root / "hot", replacement=True, hot_reload=True, prepare=False)
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            lifecycle.prepare(args)
 
-    def test_version_probe_uses_owned_controller_minimal_environment_and_separate_receipt(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            evidence = Path(tmp).resolve()
-            for name in (*lifecycle.OWNED_ROOTS, "retained"):
-                (evidence / name).mkdir()
-            binary = evidence / "fixture-codex.exe"
-            binary.write_bytes(b"version probe fixture")
-            manifest = {"evidence": str(evidence), "resourceController": lifecycle._controller_kind(),
-                "ownedRoots": {name: str(evidence / name) for name in lifecycle.OWNED_ROOTS},
-                "limits": {"requestSeconds": 2, "recoverySeconds": 2}}
-            after = self.resource_record(manifest)["after"]
+    @with_observation_root
+    def test_version_probe_uses_owned_controller_minimal_environment_and_separate_receipt(self, evidence):
+        for name in (*lifecycle.OWNED_ROOTS, "retained"):
+            (evidence / name).mkdir()
+        binary = evidence / "fixture-codex.exe"
+        binary.write_bytes(b"version probe fixture")
+        manifest = {"evidence": str(evidence), "resourceController": lifecycle._controller_kind(),
+            "ownedRoots": {name: str(evidence / name) for name in lifecycle.OWNED_ROOTS},
+            "limits": {"requestSeconds": 2, "recoverySeconds": 2}}
+        after = self.resource_record(manifest)["after"]
 
-            class Process:
-                returncode = 0
-                def poll(self): return self.returncode
-                def wait(self, timeout=None): return self.returncode
-                def kill(self): self.returncode = 1
+        class Process:
+            returncode = 0
+            def poll(self): return self.returncode
+            def wait(self, timeout=None): return self.returncode
+            def kill(self): self.returncode = 1
 
-            class Controller:
-                def __init__(self): self.attached = False; self.closed = False
-                def attach_and_resume(self, _process): self.attached = True
-                def terminate(self): pass
-                def sample(self): return after
-                def close(self): self.closed = True
+        class Controller:
+            def __init__(self): self.attached = False; self.closed = False
+            def attach_and_resume(self, _process): self.attached = True
+            def terminate(self): pass
+            def sample(self): return after
+            def close(self): self.closed = True
 
-            process, controller, probe_env = Process(), Controller(), {"PATH": "minimal-probe-path"}
-            def popen(arguments, **kwargs):
-                self.assertEqual(kwargs["env"], probe_env)
-                self.assertEqual(kwargs["cwd"], manifest["ownedRoots"]["workspace"])
-                kwargs["stdout"].write(b"codex-cli 1.2.3\n"); kwargs["stdout"].flush()
-                return process
+        process, controller, probe_env = Process(), Controller(), {"PATH": "minimal-probe-path"}
+        def popen(arguments, **kwargs):
+            self.assertEqual(kwargs["env"], probe_env)
+            self.assertEqual(kwargs["cwd"], manifest["ownedRoots"]["workspace"])
+            kwargs["stdout"].write(b"codex-cli 1.2.3\n"); kwargs["stdout"].flush()
+            return process
 
-            with patch.object(lifecycle, "_new_controller", return_value=controller), \
-                    patch.object(lifecycle, "_spawn_options", return_value={}), \
-                    patch.object(lifecycle.subprocess, "Popen", side_effect=popen):
-                self.assertEqual(lifecycle._codex_version(binary, manifest, "source", probe_env),
-                                 "codex-cli 1.2.3")
-            self.assertTrue(controller.attached)
-            self.assertTrue(controller.closed)
-            receipt = json.loads((evidence / "retained/version-probes/source/record.json").read_text())
-            self.assertTrue(lifecycle._record_released(receipt, manifest))
-            self.assertEqual(receipt["arguments"], [str(binary), "--version"])
-            self.assertEqual(receipt["version"], "codex-cli 1.2.3")
-            self.assertFalse((evidence / "retained/host-launches.jsonl").exists())
+        with patch.object(lifecycle, "_new_controller", return_value=controller), \
+                patch.object(lifecycle, "_spawn_options", return_value={}), \
+                patch.object(lifecycle.subprocess, "Popen", side_effect=popen):
+            self.assertEqual(lifecycle._codex_version(binary, manifest, "source", probe_env),
+                             "codex-cli 1.2.3")
+        self.assertTrue(controller.attached)
+        self.assertTrue(controller.closed)
+        receipt = read_json(evidence / "retained/version-probes/source/record.json")
+        self.assertTrue(lifecycle._record_released(receipt, manifest))
+        self.assertEqual(receipt["arguments"], [str(binary), "--version"])
+        self.assertEqual(receipt["version"], "codex-cli 1.2.3")
+        self.assertFalse((evidence / "retained/host-launches.jsonl").exists())
 
-    def test_version_probe_residue_is_retained_then_cleared_without_rebaselining_protected_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for changes_protected in (False, True):
-                with self.subTest(changes_protected=changes_protected):
-                    args, _ = self.fixture(Path(tmp).resolve() / str(changes_protected),
-                                           replacement=True, prepare=False)
-                    def probe(path, manifest, role, env):
-                        (Path(manifest['ownedRoots']['home']) / 'native-arg0.txt').write_text('owned residue')
-                        if changes_protected:
-                            Path(args.protected_file[0]).write_text('changed during version probe')
-                        return self.fake_version_probe(path, manifest, role, env,
-                            {'source': 'codex-cli 1.0.0', 'replacement': 'codex-cli 2.0.0'})
-                    with patch.object(lifecycle, '_codex_version', side_effect=probe):
-                        if changes_protected:
-                            with self.assertRaisesRegex(ValueError, 'version probe changed a protected file'):
-                                lifecycle.prepare(args)
-                        else:
+    @with_observation_root
+    def test_version_probe_residue_is_retained_then_cleared_without_rebaselining_protected_files(self, root):
+        for changes_protected in (False, True):
+            with self.subTest(changes_protected=changes_protected):
+                args, _ = self.fixture(root / str(changes_protected),
+                                       replacement=True, prepare=False)
+                def probe(path, manifest, role, env):
+                    (Path(manifest['ownedRoots']['home']) / 'native-arg0.txt').write_text('owned residue')
+                    if changes_protected:
+                        Path(args.protected_file[0]).write_text('changed during version probe')
+                    return self.fake_version_probe(path, manifest, role, env,
+                        {'source': 'codex-cli 1.0.0', 'replacement': 'codex-cli 2.0.0'})
+                with patch.object(lifecycle, '_codex_version', side_effect=probe):
+                    if changes_protected:
+                        with self.assertRaisesRegex(ValueError, 'version probe changed a protected file'):
                             lifecycle.prepare(args)
-                    evidence = Path(args.evidence)
-                    residue = json.loads((evidence / 'retained/version-probes/owned-root-residue.json').read_text())
-                    self.assertIn('native-arg0.txt', residue['home'])
-                    self.assertFalse((evidence / 'home/native-arg0.txt').exists())
+                    else:
+                        lifecycle.prepare(args)
+                evidence = Path(args.evidence)
+                residue = read_json(evidence / 'retained/version-probes/owned-root-residue.json')
+                self.assertIn('native-arg0.txt', residue['home'])
+                self.assertFalse((evidence / 'home/native-arg0.txt').exists())
 
-    def test_probe_cleanup_records_link_text_without_reading_or_removing_external_targets(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp).resolve()
-            owned, external = base / "owned", base / "external"
-            owned.mkdir(); external.mkdir()
-            outside_file = external / "outside.txt"
-            outside_file.write_text("external content", encoding="utf-8")
-            outside_dir = external / "directory"
-            outside_dir.mkdir(); (outside_dir / "keep.txt").write_text("keep", encoding="utf-8")
+    @with_observation_root
+    def test_probe_cleanup_records_link_text_without_reading_or_removing_external_targets(self, base):
+        owned, external = base / "owned", base / "external"
+        owned.mkdir(); external.mkdir()
+        outside_file = external / "outside.txt"
+        outside_file.write_text("external content", encoding="utf-8")
+        outside_dir = external / "directory"
+        outside_dir.mkdir(); (outside_dir / "keep.txt").write_text("keep", encoding="utf-8")
 
-            if os.name == "posix":
-                ordinary = owned / "ordinary.txt"
-                ordinary.write_text("owned", encoding="utf-8")
-                os.symlink(outside_file, owned / "file-link")
-                os.symlink(outside_dir, owned / "dir-link")
-                seen = []
-                original_digest = lifecycle.digest
-                with patch.object(lifecycle, "digest",
-                        side_effect=lambda path: (seen.append(Path(path)), original_digest(path))[1]):
-                    inventory = lifecycle._probe_root_inventory(owned)
-                self.assertEqual(inventory["file-link"], {"type": "symlink", "target": str(outside_file)})
-                self.assertEqual(inventory["dir-link"], {"type": "symlink", "target": str(outside_dir)})
-                self.assertIn("ordinary.txt", inventory)
-                self.assertNotIn(outside_file, seen)
-                self.assertNotIn(outside_dir / "keep.txt", seen)
+        if os.name == "posix":
+            ordinary = owned / "ordinary.txt"
+            ordinary.write_text("owned", encoding="utf-8")
+            os.symlink(outside_file, owned / "file-link")
+            os.symlink(outside_dir, owned / "dir-link")
+            seen = []
+            original_digest = lifecycle.digest
+            with patch.object(lifecycle, "digest",
+                    side_effect=lambda path: (seen.append(Path(path)), original_digest(path))[1]):
+                inventory = lifecycle._probe_root_inventory(owned)
+            self.assertEqual(inventory["file-link"], {"type": "symlink", "target": str(outside_file)})
+            self.assertEqual(inventory["dir-link"], {"type": "symlink", "target": str(outside_dir)})
+            self.assertIn("ordinary.txt", inventory)
+            self.assertNotIn(outside_file, seen)
+            self.assertNotIn(outside_dir / "keep.txt", seen)
+            lifecycle._clear_probe_root(owned)
+            self.assertEqual(list(owned.iterdir()), [])
+            self.assertEqual(outside_file.read_text(encoding="utf-8"), "external content")
+            self.assertEqual((outside_dir / "keep.txt").read_text(encoding="utf-8"), "keep")
+            redirected = base / "redirected-root"
+            os.symlink(outside_dir, redirected)
+            with self.assertRaisesRegex(ValueError, "ordinary directory required"):
+                lifecycle._probe_root_inventory(redirected)
+        else:
+            info = type("Info", (), {"st_mode": lifecycle.stat.S_IFLNK, "st_file_attributes": 0})()
+            entries = [type("Entry", (), {"name": "file-link", "path": str(owned / "file-link"),
+                "stat": lambda self, follow_symlinks=False: info,
+                "is_symlink": lambda self: True})()]
+            class Scan:
+                def __enter__(self): return iter(entries)
+                def __exit__(self, *_args): return False
+            with patch.object(lifecycle.os, "scandir", return_value=Scan()), \
+                    patch.object(lifecycle, "_probe_lstat", return_value=info), \
+                    patch.object(lifecycle, "_probe_symlink_allowed", return_value=True), \
+                    patch.object(lifecycle.os, "readlink", return_value=str(outside_file)):
+                inventory = lifecycle._probe_root_inventory(owned)
+            self.assertEqual(inventory["file-link"]["target"], str(outside_file))
+            with patch.object(lifecycle.os, "scandir", return_value=Scan()), \
+                    patch.object(lifecycle, "_probe_lstat", return_value=info), \
+                    patch.object(lifecycle, "_probe_symlink_allowed", return_value=True), \
+                    patch.object(lifecycle.os, "unlink") as unlink:
                 lifecycle._clear_probe_root(owned)
-                self.assertEqual(list(owned.iterdir()), [])
-                self.assertEqual(outside_file.read_text(encoding="utf-8"), "external content")
-                self.assertEqual((outside_dir / "keep.txt").read_text(encoding="utf-8"), "keep")
-                redirected = base / "redirected-root"
-                os.symlink(outside_dir, redirected)
-                with self.assertRaisesRegex(ValueError, "ordinary directory required"):
-                    lifecycle._probe_root_inventory(redirected)
-            else:
-                info = type("Info", (), {"st_mode": lifecycle.stat.S_IFLNK, "st_file_attributes": 0})()
-                entries = [type("Entry", (), {"name": "file-link", "path": str(owned / "file-link"),
-                    "stat": lambda self, follow_symlinks=False: info,
-                    "is_symlink": lambda self: True})()]
-                class Scan:
-                    def __enter__(self): return iter(entries)
-                    def __exit__(self, *_args): return False
-                with patch.object(lifecycle.os, "scandir", return_value=Scan()), \
-                        patch.object(lifecycle, "_probe_lstat", return_value=info), \
-                        patch.object(lifecycle, "_probe_symlink_allowed", return_value=True), \
-                        patch.object(lifecycle.os, "readlink", return_value=str(outside_file)):
-                    inventory = lifecycle._probe_root_inventory(owned)
-                self.assertEqual(inventory["file-link"]["target"], str(outside_file))
-                with patch.object(lifecycle.os, "scandir", return_value=Scan()), \
-                        patch.object(lifecycle, "_probe_lstat", return_value=info), \
-                        patch.object(lifecycle, "_probe_symlink_allowed", return_value=True), \
-                        patch.object(lifecycle.os, "unlink") as unlink:
-                    lifecycle._clear_probe_root(owned)
-                unlink.assert_called_once_with(str(owned / "file-link"))
-                reparse = type("Info", (), {"st_mode": lifecycle.stat.S_IFDIR,
-                    "st_file_attributes": 0x400})()
-                entries[0] = type("Entry", (), {"name": "junction", "path": str(owned / "junction"),
-                    "stat": lambda self, follow_symlinks=False: reparse,
-                    "is_symlink": lambda self: False})()
-                with patch.object(lifecycle.os, "scandir", return_value=Scan()), \
-                        patch.object(lifecycle, "_probe_lstat", return_value=reparse), \
-                        self.assertRaisesRegex(ValueError, "unsupported redirected content"):
-                    lifecycle._probe_root_inventory(owned)
-                self.assertTrue(outside_file.exists())
-                self.assertTrue((outside_dir / "keep.txt").exists())
+            unlink.assert_called_once_with(str(owned / "file-link"))
+            reparse = type("Info", (), {"st_mode": lifecycle.stat.S_IFDIR,
+                "st_file_attributes": 0x400})()
+            entries[0] = type("Entry", (), {"name": "junction", "path": str(owned / "junction"),
+                "stat": lambda self, follow_symlinks=False: reparse,
+                "is_symlink": lambda self: False})()
+            with patch.object(lifecycle.os, "scandir", return_value=Scan()), \
+                    patch.object(lifecycle, "_probe_lstat", return_value=reparse), \
+                    self.assertRaisesRegex(ValueError, "unsupported redirected content"):
+                lifecycle._probe_root_inventory(owned)
+            self.assertTrue(outside_file.exists())
+            self.assertTrue((outside_dir / "keep.txt").exists())
 
     def test_shared_callers_keep_their_manifest_contract_and_rejected_launch_owns_no_job(self):
         # Entry inventory and the carrier caller supply their own source bindings.
@@ -1102,75 +1127,78 @@ class CodexLifecycleTests(unittest.TestCase):
                                        codex_role='replacement')
                 controller.assert_not_called()
 
-    def test_replacement_switch_requires_released_source_and_inspects_exact_launch_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve(), replacement=True)
-            evidence = Path(args.evidence)
-            resources, commands = {}, {}
-            binding = manifest["hostReplacement"]
+    @with_observation_root
+    def test_replacement_switch_requires_released_source_and_inspects_exact_launch_order(self, root):
+        args, manifest = self.fixture(root, replacement=True)
+        evidence = Path(args.evidence)
+        resources, commands = {}, {}
+        binding = manifest["hostReplacement"]
 
-            def add_launch(area, label, role):
-                identity = manifest["hostReplacement"][role]
-                arguments = ([identity["path"], "app-server", "-c", "fixture=true"] if area == "native"
-                             else [identity["path"], "-c", 'cli_auth_credentials_store="file"', label])
-                lifecycle._record_host_launch(manifest, area, label, role, arguments)
-                record = {**self.resource_record(manifest), "executable": identity["path"],
-                          "hostVersion": identity["version"],
-                          "arguments": arguments if area == "native" else arguments[1:]}
-                target = evidence / area / label
-                target.mkdir()
-                lifecycle.save(target / ("resources.json" if area == "native" else "record.json"), record)
-                (resources if area == "native" else commands)[label] = record
+        def add_launch(area, label, role):
+            identity = manifest["hostReplacement"][role]
+            arguments = ([identity["path"], "app-server", "-c", "fixture=true"] if area == "native"
+                         else [identity["path"], "-c", 'cli_auth_credentials_store="file"', label])
+            lifecycle._record_host_launch(manifest, area, label, role, arguments)
+            record = {**self.resource_record(manifest), "executable": identity["path"],
+                      "hostVersion": identity["version"],
+                      "arguments": arguments if area == "native" else arguments[1:]}
+            target = evidence / area / label
+            target.mkdir()
+            lifecycle.save(target / ("resources.json" if area == "native" else "record.json"), record)
+            (resources if area == "native" else commands)[label] = record
 
-            for area, label, role in lifecycle.REPLACEMENT_LAUNCH_PLAN[:6]:
-                add_launch(area, label, role)
-            ledger = evidence / "retained/host-launches.jsonl"
-            original_ledger = ledger.read_text(encoding="utf-8")
-            damaged = [json.loads(line) for line in original_ledger.splitlines()]
-            damaged[0]["area"] = "../outside"
-            ledger.write_text("\n".join(json.dumps(row) for row in damaged) + "\n", encoding="utf-8")
-            with patch.object(lifecycle, "_launch_record") as read_record, \
-                    self.assertRaisesRegex(ValueError, "identity or order differs"):
-                lifecycle._activate_host_replacement(manifest, "paused-thread")
-            read_record.assert_not_called()
-            ledger.write_text(original_ledger, encoding="utf-8")
-            interrupted = evidence / "native/interrupted/resources.json"
-            original = json.loads(interrupted.read_text(encoding="utf-8"))
-            replacement_path = Path(manifest["hostReplacement"]["replacement"]["path"])
-            replacement_path.write_bytes(b"replacement changed after prepare")
-            with self.assertRaisesRegex(ValueError, "prepared Codex executable changed: replacement"):
-                lifecycle._activate_host_replacement(manifest, "paused-thread")
-            replacement_path.write_bytes(b"replacement codex fixture")
-            changed = json.loads(json.dumps(original))
-            if manifest["resourceController"] == "posix-session-process-group":
-                changed["after"]["processGroupState"] = "present"
-            else:
-                changed["after"]["activeProcesses"] = 1
-            lifecycle.save(interrupted, changed)
+        for area, label, role in lifecycle.REPLACEMENT_LAUNCH_PLAN[:6]:
+            add_launch(area, label, role)
+        ledger = evidence / "retained/host-launches.jsonl"
+        original_ledger = ledger.read_text(encoding="utf-8")
+        damaged = [json.loads(line) for line in original_ledger.splitlines()]
+        damaged[0]["area"] = "../outside"
+        ledger.write_text("\n".join(json.dumps(row) for row in damaged) + "\n", encoding="utf-8")
+        with patch.object(lifecycle, "_launch_record") as read_record, \
+                self.assertRaisesRegex(ValueError, "identity or order differs"):
+            lifecycle._activate_host_replacement(manifest, "paused-thread")
+        read_record.assert_not_called()
+        ledger.write_text(original_ledger, encoding="utf-8")
+        interrupted = evidence / "native/interrupted/resources.json"
+        original = read_json(interrupted, "utf-8")
+        replacement_path = Path(manifest["hostReplacement"]["replacement"]["path"])
+        replacement_path.write_bytes(b"replacement changed after prepare")
+        with self.assertRaisesRegex(ValueError, "prepared Codex executable changed: replacement"):
+            lifecycle._activate_host_replacement(manifest, "paused-thread")
+        replacement_path.write_bytes(b"replacement codex fixture")
+        grace_sample = original["releaseObservation"]["afterGrace"]["at"]
+        occupied = ({"processGroupState": "alive"} if manifest["resourceController"] == "posix-session-process-group"
+                    else {"activeProcesses": 1})
+        for key, change in (("releaseObservation", {"gracefulDeadline": grace_sample - 0.066343}), ("after", occupied)):
+            lifecycle.save(interrupted, {**original, key: {**original[key], **change}})
             with self.assertRaisesRegex(RuntimeError, "release unobserved"):
                 lifecycle._activate_host_replacement(manifest, "paused-thread")
-            lifecycle.save(interrupted, original)
-            resources["interrupted"] = original
+        lifecycle.save(interrupted, {**original, **self.resource_record(manifest, 2)})
+        with self.assertRaisesRegex(ValueError, "process receipt differs"):
             lifecycle._activate_host_replacement(manifest, "paused-thread")
+        self.assertFalse((evidence / "retained/host-replacement-switch.json").exists())
+        lifecycle.save(interrupted, original)
+        resources["interrupted"] = original
+        lifecycle._activate_host_replacement(manifest, "paused-thread")
 
-            for area, label, role in lifecycle.REPLACEMENT_LAUNCH_PLAN[6:]:
-                add_launch(area, label, role)
-            Path(args.codex).unlink()
-            Path(args.replacement_codex).unlink()
+        for area, label, role in lifecycle.REPLACEMENT_LAUNCH_PLAN[6:]:
+            add_launch(area, label, role)
+        Path(args.codex).unlink()
+        Path(args.replacement_codex).unlink()
+        lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
+
+        probe = evidence / "retained/version-probes/replacement/record.json"
+        probe_record = read_json(probe, "utf-8")
+        lifecycle.save(probe, {**probe_record, "version": "codex-cli forged"})
+        with self.assertRaisesRegex(ValueError, "version probe receipt differs"):
             lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
+        lifecycle.save(probe, probe_record)
 
-            probe = evidence / "retained/version-probes/replacement/record.json"
-            probe_record = json.loads(probe.read_text(encoding="utf-8"))
-            lifecycle.save(probe, {**probe_record, "version": "codex-cli forged"})
-            with self.assertRaisesRegex(ValueError, "version probe receipt differs"):
-                lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
-            lifecycle.save(probe, probe_record)
-
-            rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
-            rows[6]["version"] = manifest["hostReplacement"]["source"]["version"]
-            ledger.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "identity or order differs"):
-                lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
+        rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        rows[6]["version"] = manifest["hostReplacement"]["source"]["version"]
+        ledger.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "identity or order differs"):
+            lifecycle._inspect_host_replacement(manifest, resources, commands, "paused-thread")
 
     def test_current_input_context_uses_last_developer_receipt_not_historical_path(self):
         first = "Accord task entry: Native input receipt: session=task; epoch=old. use node /old/runtime/task-checkpoint.cjs"
@@ -1204,6 +1232,18 @@ class CodexLifecycleTests(unittest.TestCase):
             self.assertEqual(lifecycle._latest_input_context(request), notice)
             self.assertTrue(lifecycle._contains_path(notice, helper))
 
+    def paused_status(self, source_hash, epoch, count, **extra):
+        checkpoint = {"epoch": "bound", "result": "Deliver pending.json only after an explicit later decision",
+            "nextAction": "retain pause and wait for decision", "canContinue": False,
+            "reason": "user explicitly paused pending decision",
+            "inputs": [{"path": "source.json", "observed": {"present": True, "sha256": source_hash}}],
+            "outputs": [{"path": "pending.json", "json": {"/total": 140}}]}
+        return {"mode": "paused", "revision": 2, "epoch": epoch, "checkpoint": checkpoint,
+            "recoveryInputs": {"available": True, "count": count},
+            "inspection": {"inputs": [{"path": "source.json", "current": {"present": True, "sha256": source_hash},
+                "unchanged": True, "stable": True}], "outputs": [{"path": "pending.json",
+                "current": {"present": False}, "matched": False, "stable": True}]}, **extra}
+
     def test_hot_reload_inspection_recomputes_packages_turns_trust_and_native_receipts(self):
         import shutil
         with tempfile.TemporaryDirectory() as tmp:
@@ -1217,23 +1257,17 @@ class CodexLifecycleTests(unittest.TestCase):
             trust = {key: {"enabled": True, "trusted_hash": "unchanged-declaration-hash"}}
             def hooks(path):
                 return {"data": [{"hooks": [{"key": key, "currentHash": trust[key]["trusted_hash"],
-                    "enabled": True, "trustStatus": "trusted", "sourcePath": str(Path(path) / "hooks/hooks.json")}]}]}
+                    "enabled": True, "trustStatus": "trusted", "sourcePath": str(Path(path) / "hooks/hooks.json"),
+                    "source": "plugin", "pluginId": lifecycle.PLUGIN_ID, "eventName": "userPromptSubmit",
+                    "handlerType": "command", "command": "unchanged"}]}]}
             lifecycle.save(evidence / "retained/hooks-before.json", hooks(old))
             argv = [manifest["codex"], "app-server", "-c", "hooks.state=" + lifecycle._toml(trust)]
             lifecycle.save(evidence / "retained/hot-reload-launch.json", {"arguments": argv, "trust": trust})
             resources = {"resumed": {"arguments": argv}}
-            checkpoint = {"epoch": "binding-epoch", "result": "Deliver pending.json only after an explicit later decision",
-                "nextAction": "retain pause and wait for decision", "canContinue": False,
-                "reason": "user explicitly paused pending decision",
-                "inputs": [{"path": "source.json", "observed": {"present": True, "sha256": source_hash}}],
-                "outputs": [{"path": "pending.json", "json": {"/total": 140}}]}
             def status(epoch, count, turn):
-                return {"mode": "paused", "revision": 2, "epoch": epoch, "checkpoint": checkpoint,
-                    "recoveryInputs": {"available": True, "count": count}, "currentInputReconciled": False,
-                    "hostObservationCurrent": True, "hostObservation": {"turnId": turn},
-                    "inspection": {"inputs": [{"path": "source.json", "current": {"present": True, "sha256": source_hash},
-                        "unchanged": True, "stable": True}], "outputs": [{"path": "pending.json",
-                        "current": {"present": False}, "matched": False, "stable": True}]}}
+                return self.paused_status(source_hash, epoch, count, currentInputReconciled=False,
+                    hostObservationCurrent=True, hostObservation={"turnId": turn})
+            checkpoint = self.paused_status(source_hash, "fourth-input", 2)["checkpoint"]
             prior = status("fourth-input", 2, "fourth-turn")
             current_prior = prior
             inputs = [{"epoch": "original-input", "turnId": "third-turn", "prompt": lifecycle.PROMPT},
@@ -1313,18 +1347,18 @@ class CodexLifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "receipt content"):
                 check()
 
-    def test_owned_environment_does_not_forward_credentials_endpoints_or_proxies(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            env = lifecycle._owned_environment(manifest)
-            self.assertEqual(env["CODEX_HOME"], manifest["ownedRoots"]["home"])
-            self.assertEqual(env["NO_PROXY"], "127.0.0.1,localhost")
-            if os.name == "posix":
-                self.assertEqual(env["HOME"], manifest["ownedRoots"]["home"])
-                self.assertEqual(env["TMPDIR"], manifest["ownedRoots"]["temp"])
-            self.assertTrue(env["PATH"].startswith(str(Path(manifest["node"]).parent)))
-            for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "HTTP_PROXY", "HTTPS_PROXY"):
-                self.assertNotIn(key, env)
+    @with_observation_root
+    def test_owned_environment_does_not_forward_credentials_endpoints_or_proxies(self, root):
+        _, manifest = self.fixture(root)
+        env = lifecycle._owned_environment(manifest)
+        self.assertEqual(env["CODEX_HOME"], manifest["ownedRoots"]["home"])
+        self.assertEqual(env["NO_PROXY"], "127.0.0.1,localhost")
+        if os.name == "posix":
+            self.assertEqual(env["HOME"], manifest["ownedRoots"]["home"])
+            self.assertEqual(env["TMPDIR"], manifest["ownedRoots"]["temp"])
+        self.assertTrue(env["PATH"].startswith(str(Path(manifest["node"]).parent)))
+        for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "HTTP_PROXY", "HTTPS_PROXY"):
+            self.assertNotIn(key, env)
 
     def test_provider_path_search_uses_parsed_strings_and_windows_separators(self):
         path = r"C:\owned\standalone-skills\exposure-control\SKILL.md"
@@ -1339,24 +1373,24 @@ class CodexLifecycleTests(unittest.TestCase):
         with patch.object(lifecycle, "_controller_kind", return_value="posix-session-process-group"):
             self.assertEqual(lifecycle._spawn_options(), {"start_new_session": True})
 
-    def test_unknown_or_live_process_receipt_prevents_owned_root_removal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            evidence = Path(manifest["evidence"])
-            command = evidence / "commands/marketplace-add"
-            command.mkdir()
-            self.assertFalse(lifecycle._invoked_processes_released(evidence, manifest))
-            record = self.resource_record(manifest)
+    @with_observation_root
+    def test_unknown_or_live_process_receipt_prevents_owned_root_removal(self, root):
+        _, manifest = self.fixture(root)
+        evidence = Path(manifest["evidence"])
+        command = evidence / "commands/marketplace-add"
+        command.mkdir()
+        self.assertFalse(lifecycle._invoked_processes_released(evidence, manifest))
+        record = self.resource_record(manifest)
+        lifecycle.save(command / "record.json", record)
+        self.assertTrue(lifecycle._invoked_processes_released(evidence, manifest))
+        for state in ("alive", "unobservable"):
+            if manifest["resourceController"] == "posix-session-process-group":
+                record["after"]["processGroupState"] = state
+            else:
+                record["after"]["activeProcesses"] = 1
             lifecycle.save(command / "record.json", record)
-            self.assertTrue(lifecycle._invoked_processes_released(evidence, manifest))
-            for state in ("alive", "unobservable"):
-                if manifest["resourceController"] == "posix-session-process-group":
-                    record["after"]["processGroupState"] = state
-                else:
-                    record["after"]["activeProcesses"] = 1
-                lifecycle.save(command / "record.json", record)
-                self.assertFalse(lifecycle._invoked_processes_released(evidence, manifest))
-            self.assertTrue(Path(manifest["ownedRoots"]["home"]).exists())
+            self.assertFalse(lifecycle._invoked_processes_released(evidence, manifest))
+        self.assertTrue(Path(manifest["ownedRoots"]["home"]).exists())
 
     def posix_app_closes_native_stdin_and_observes_limited_release(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1662,73 +1696,64 @@ class CodexLifecycleTests(unittest.TestCase):
             self.assertTrue(app._closed)
             self.assertIsNone(app._close_record)
 
-    def test_prepare_rejects_nested_evidence_and_run_rejects_changed_owned_home(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            args, manifest = self.fixture(root)
-            (Path(manifest["ownedRoots"]["home"]) / "auth.json").write_text("{}", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "prepared owned root changed"):
-                lifecycle._validate_prebound(manifest)
-            (Path(manifest["ownedRoots"]["home"]) / "auth.json").unlink()
-            protected = Path(next(iter(manifest["protectedFiles"])))
-            original = protected.read_text(encoding="utf-8")
-            protected.write_text(original + "# changed\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "prepared protected file changed"):
-                lifecycle._validate_prebound(manifest)
-            protected.write_text(original, encoding="utf-8")
-            nested = argparse.Namespace(**vars(args))
-            nested.evidence = str((Path(args.package) / "evidence").resolve())
-            with self.assertRaisesRegex(ValueError, "separate non-nested"):
-                lifecycle.prepare(nested)
+    @with_observation_root
+    def test_prepare_rejects_nested_evidence_and_run_rejects_changed_owned_home(self, root):
+        args, manifest = self.fixture(root)
+        (Path(manifest["ownedRoots"]["home"]) / "auth.json").write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "prepared owned root changed"):
+            lifecycle._validate_prebound(manifest)
+        (Path(manifest["ownedRoots"]["home"]) / "auth.json").unlink()
+        protected = Path(next(iter(manifest["protectedFiles"])))
+        original = protected.read_text(encoding="utf-8")
+        protected.write_text(original + "# changed\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "prepared protected file changed"):
+            lifecycle._validate_prebound(manifest)
+        protected.write_text(original, encoding="utf-8")
+        nested = argparse.Namespace(**vars(args))
+        nested.evidence = str((Path(args.package) / "evidence").resolve())
+        with self.assertRaisesRegex(ValueError, "separate non-nested"):
+            lifecycle.prepare(nested)
 
-    def test_attach_failure_kills_suspended_root_and_records_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            class Process:
-                returncode = None
-                def poll(self): return self.returncode
-                def kill(self): self.returncode = 1
-                def wait(self, timeout=None): return self.returncode
-            class Job:
-                def attach_and_resume(self, _process): raise RuntimeError("attach failed")
-                def terminate(self): pass
-                def sample(self): return {"activeProcesses": 0}
-                def close(self): pass
-            process = Process()
-            with patch.object(lifecycle.subprocess, "Popen", return_value=process), \
-                    patch.object(lifecycle.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
-                    patch.object(lifecycle, "_new_controller", return_value=Job()), \
-                    self.assertRaisesRegex(RuntimeError, "attach failed"):
-                lifecycle._run_cli(manifest, "attach-control", ["plugin", "list", "--json"], {},
-                                   lifecycle.time.monotonic() + 10)
-            self.assertEqual(process.returncode, 1)
-            recorded = json.loads((Path(manifest["evidence"]) / "commands/attach-control/record.json").read_text())
-            self.assertTrue(recorded["forced"])
-            self.assertEqual(recorded["failure"], "job-attach")
+    @contextmanager
+    def rejected_attachment(self):
+        class Process:
+            returncode = None
+            def poll(self): return self.returncode
+            def kill(self): self.returncode = 1
+            def wait(self, timeout=None): return self.returncode
+        class Job:
+            def attach_and_resume(self, _process): raise RuntimeError("attach failed")
+            def terminate(self): pass
+            def sample(self): return {"activeProcesses": 0}
+            def close(self): pass
+        process = Process()
+        with patch.object(lifecycle.subprocess, "Popen", return_value=process), \
+                patch.object(lifecycle.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+                patch.object(lifecycle, "_new_controller", return_value=Job()), \
+                self.assertRaisesRegex(RuntimeError, "attach failed"):
+            yield process
 
-    def test_app_attach_failure_kills_suspended_root_and_writes_resource_receipt(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            class Process:
-                returncode = None
-                def poll(self): return self.returncode
-                def kill(self): self.returncode = 1
-                def wait(self, timeout=None): return self.returncode
-            class Job:
-                def attach_and_resume(self, _process): raise RuntimeError("attach failed")
-                def terminate(self): pass
-                def sample(self): return {"activeProcesses": 0}
-                def close(self): pass
-            process = Process()
-            with patch.object(lifecycle.subprocess, "Popen", return_value=process), \
-                    patch.object(lifecycle.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
-                    patch.object(lifecycle, "_new_controller", return_value=Job()), \
-                    self.assertRaisesRegex(RuntimeError, "attach failed"):
-                lifecycle._App(manifest, "discovery", [manifest["codex"], "app-server"], {},
+    @with_observation_root
+    def test_attach_failure_kills_suspended_root_and_records_failure(self, root):
+        _, manifest = self.fixture(root)
+        with self.rejected_attachment() as process:
+            lifecycle._run_cli(manifest, "attach-control", ["plugin", "list", "--json"], {},
                                lifecycle.time.monotonic() + 10)
-            recorded = json.loads((Path(manifest["evidence"]) / "native/discovery/resources.json").read_text())
-            self.assertTrue(recorded["forced"])
-            self.assertEqual(recorded["failure"], "job-attach")
+        self.assertEqual(process.returncode, 1)
+        recorded = read_json(Path(manifest["evidence"]) / "commands/attach-control/record.json")
+        self.assertTrue(recorded["forced"])
+        self.assertEqual(recorded["failure"], "job-attach")
+
+    @with_observation_root
+    def test_app_attach_failure_kills_suspended_root_and_writes_resource_receipt(self, root):
+        _, manifest = self.fixture(root)
+        with self.rejected_attachment() as process:
+            lifecycle._App(manifest, "discovery", [manifest["codex"], "app-server"], {},
+                           lifecycle.time.monotonic() + 10)
+        self.assertEqual(process.returncode, 1)
+        recorded = read_json(Path(manifest["evidence"]) / "native/discovery/resources.json")
+        self.assertTrue(recorded["forced"])
+        self.assertEqual(recorded["failure"], "job-attach")
 
     def test_session_end_state_key_matches_retained_windows_artifact(self):
         # Actual a38 SDK artifact helper/000006 and retained/unfinished-state filename.
@@ -1737,13 +1762,22 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertEqual(lifecycle._state_input_key(manifest, "01a1276c-acf1-7120-a7f0-5a64b4675fab"),
                          "01e23adaa2d55b2e1a28fa7976bb860005c2a28b54cdabdb37a3fca05e8146d4.input.json")
 
-    def session_end_receipts(self, manifest):
+    def hook_list_receipt(self, root, label, hooks):
+        for name, fields in (("requests", {"method": "hooks/list"}),
+                             ("stdout", {"result": {"data": [{"hooks": hooks}]}})):
+            with (root / "native" / label / f"{name}.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"id": 20, **fields}) + "\n")
+
+    def session_end_receipts(self, manifest, installed, paused_thread):
         root = Path(manifest["evidence"])
         hook = {"key": manifest["pluginId"] + ":hooks/hooks.json:session_end:0:0",
-                "eventName": "sessionEnd", "currentHash": "sha256:" + "a" * 64}
+                "sourcePath": str(Path(installed) / "hooks/hooks.json"), "source": "plugin",
+                "pluginId": lifecycle.PLUGIN_ID, "eventName": "sessionEnd", "handlerType": "command",
+                "command": "end", "currentHash": "sha256:" + "a" * 64}
         lifecycle.save(root / "retained/hooks-before.json", {"data": [{"hooks": [hook]}]})
-        helper_rows = [json.loads(line) for line in (root / "retained/helper.jsonl").read_text().splitlines()]
-        for ordinal, (label, enabled) in enumerate((("end-enabled", True), ("end-disabled", False)), 1):
+        labels = ("end-enabled", "end-disabled")
+        self.helper_receipts(manifest, installed, paused_thread, tuple(label + "-thread" for label in labels))
+        for label, enabled in zip(labels, (True, False)):
             thread = label + "-thread"
             states = {hook["key"]: {"enabled": enabled, "trusted_hash": hook["currentHash"]}}
             requests = [{"id": 1, "method": "hooks/list"}, {"id": 2, "method": "thread/start"},
@@ -1759,213 +1793,196 @@ class CodexLifecycleTests(unittest.TestCase):
                 record["releaseObservation"][phase]["at"] = 4
             record["releaseObservation"].update(gracefulDeadline=5, recoveryDeadline=6)
             lifecycle.save(root / "native" / label / "resources.json", record)
-            invocation = f"{ordinal:06d}"
-            request = {"op": "status", "session_id": thread, "cwd": manifest["ownedRoots"]["workspace"]}
-            status = {"mode": "unbound", "inputReceipt": {"present": True}}
-            lifecycle.save(root / "helpers" / invocation / "stdin.json", request)
-            lifecycle.save(root / "helpers" / invocation / "stdout.json", status)
-            helper_record = json.loads((root / "helpers" / invocation / "resources.json").read_text())
-            helper_record["request"] = request
-            lifecycle.save(root / "helpers" / invocation / "resources.json", helper_record)
-            helper_rows[(ordinal - 1) * 2]["request"] = request
-            helper_rows[(ordinal - 1) * 2 + 1].update(result=status,
-                stdout=(root / "helpers" / invocation / "stdout.json").read_bytes().decode())
-            cwd = manifest["ownedRoots"]["workspace"]
-            if manifest["resourceController"] == "windows-job-object": cwd = cwd.lower()
-            key = hashlib.sha256(json.dumps({"cwd": cwd, "session": thread}, ensure_ascii=False,
-                separators=(",", ":")).encode()).hexdigest() + ".input.json"
-            before = {key: "b" * 64}
+            before = {lifecycle._state_input_key(manifest, thread): "b" * 64}
             lifecycle.save(root / "retained" / (label + ".json"), {"threadId": thread, "hookKey": hook["key"],
                 "states": states, "before": before, "after": {} if enabled else before,
                 "beforeAt": 2, "ackAt": 3, "afterAt": 5})
-        (root / "retained/helper.jsonl").write_text("\n".join(json.dumps(row) for row in helper_rows))
+        return hook
 
-    def test_session_end_rejects_foreign_subject_hook_phase_and_forged_contrast(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, manifest = self.fixture(Path(tmp).resolve())
-            root = Path(manifest["evidence"])
-            for label in ("end-enabled", "end-disabled"):
-                (root / "native" / label).mkdir()
-                lifecycle.save(root / "native" / label / "resources.json", self.resource_record(manifest))
-            self.helper_receipts(manifest, "unused", "paused-thread")
-            self.session_end_receipts(manifest)
-            def inspect():
-                records = {label: json.loads((root / "native" / label / "resources.json").read_text())
-                           for label in ("end-enabled", "end-disabled")}
-                rows = [json.loads(line) for line in (root / "retained/helper.jsonl").read_text().splitlines()]
-                lifecycle._inspect_session_end(manifest, records, rows)
-            inspect()
-            path = root / "retained/end-enabled.json"
-            original = json.loads(path.read_text())
-            disabled = json.loads((root / "retained/end-disabled.json").read_text())
-            for mode in ("no-deletion", "foreign-file", "wrong-thread", "wrong-hook", "untrusted", "early-after", "swapped", "nonfinite"):
-                with self.subTest(mode=mode):
-                    changed = json.loads(json.dumps(original))
-                    if mode == "no-deletion": changed["after"] = changed["before"]
-                    elif mode == "foreign-file": changed["before"] = {"foreign.input.json": "c" * 64}
-                    elif mode == "wrong-thread": changed["threadId"] = "foreign"
-                    elif mode == "wrong-hook": changed["hookKey"] = "other"
-                    elif mode == "untrusted": changed["states"][changed["hookKey"]]["trusted_hash"] = "other"
-                    elif mode == "early-after": changed["afterAt"] = 3
-                    elif mode == "nonfinite": changed["afterAt"] = float("nan")
-                    else: changed["before"] = disabled["before"]
-                    lifecycle.save(path, changed)
-                    with self.assertRaises((ValueError, KeyError)): inspect()
-            lifecycle.save(path, original)
-            native_path = root / "native/end-enabled/stdout.jsonl"
-            native_original = native_path.read_text()
-            native_rows = [json.loads(line) for line in native_original.splitlines()]
-            native_rows[0]["result"]["data"][0]["hooks"][0]["enabled"] = False
-            native_path.write_text("\n".join(json.dumps(row) for row in native_rows))
-            with self.assertRaises(ValueError): inspect()
-            native_path.write_text(native_original)
-            native_rows = [json.loads(line) for line in native_original.splitlines()]
-            native_rows[-1] = {"id": 3, "error": {"message": "unsubscribe failed"}}
-            native_path.write_text("\n".join(json.dumps(row) for row in native_rows))
-            with self.assertRaises(ValueError): inspect()
-            native_path.write_text(native_original)
-            rows_path = root / "retained/helper.jsonl"
-            rows_original = rows_path.read_text()
-            rows = [json.loads(line) for line in rows_original.splitlines()]
-            rows[6]["request"]["session_id"] = "end-enabled-thread"  # Completed retire precedes retained after; this is not a launch timestamp.
-            rows_path.write_text("\n".join(json.dumps(row) for row in rows))
-            with self.assertRaises(ValueError): inspect()
-            rows_path.write_text(rows_original)
-            path = root / "retained/end-disabled.json"
-            disabled["after"] = {}  # Later controller retire cannot become disabled SessionEnd evidence.
-            lifecycle.save(path, disabled)
-            with self.assertRaises(ValueError): inspect()
+    @with_observation_root
+    def test_session_end_rejects_foreign_subject_hook_phase_and_forged_contrast(self, fixture_root):
+        _, manifest = self.fixture(fixture_root, hooks=self.SESSION_END_HOOK)
+        root = Path(manifest["evidence"])
+        for label in ("end-enabled", "end-disabled"):
+            (root / "native" / label).mkdir()
+            lifecycle.save(root / "native" / label / "resources.json", self.resource_record(manifest))
+        installed = str(Path(manifest["ownedRoots"]["home"]) / "plugin")
+        hook = self.session_end_receipts(manifest, installed, "paused-thread")
+        def inspect():
+            records = {label: json.loads((root / "native" / label / "resources.json").read_text())
+                       for label in ("end-enabled", "end-disabled")}
+            rows = [json.loads(line) for line in (root / "retained/helper.jsonl").read_text().splitlines()]
+            lifecycle._inspect_session_end(manifest, records, rows, installed, [hook])
+        inspect()
+        path = root / "retained/end-enabled.json"
+        original = json.loads(path.read_text())
+        disabled = json.loads((root / "retained/end-disabled.json").read_text())
+        for mode in ("no-deletion", "foreign-file", "wrong-thread", "wrong-hook", "untrusted", "early-after", "swapped", "nonfinite"):
+            with self.subTest(mode=mode):
+                changed = json.loads(json.dumps(original))
+                if mode == "no-deletion": changed["after"] = changed["before"]
+                elif mode == "foreign-file": changed["before"] = {"foreign.input.json": "c" * 64}
+                elif mode == "wrong-thread": changed["threadId"] = "foreign"
+                elif mode == "wrong-hook": changed["hookKey"] = "other"
+                elif mode == "untrusted": changed["states"][changed["hookKey"]]["trusted_hash"] = "other"
+                elif mode == "early-after": changed["afterAt"] = 3
+                elif mode == "nonfinite": changed["afterAt"] = float("nan")
+                else: changed["before"] = disabled["before"]
+                lifecycle.save(path, changed)
+                with self.assertRaises((ValueError, KeyError)): inspect()
+        lifecycle.save(path, original)
+        native_path = root / "native/end-enabled/stdout.jsonl"
+        native_original = native_path.read_text()
+        native_rows = [json.loads(line) for line in native_original.splitlines()]
+        native_rows[0]["result"]["data"][0]["hooks"][0]["enabled"] = False
+        native_path.write_text("\n".join(json.dumps(row) for row in native_rows))
+        with self.assertRaises(ValueError): inspect()
+        native_path.write_text(native_original)
+        native_rows = [json.loads(line) for line in native_original.splitlines()]
+        native_rows[-1] = {"id": 3, "error": {"message": "unsubscribe failed"}}
+        native_path.write_text("\n".join(json.dumps(row) for row in native_rows))
+        with self.assertRaises(ValueError): inspect()
+        native_path.write_text(native_original)
+        rows_path = root / "retained/helper.jsonl"
+        rows_original = rows_path.read_text()
+        rows = [json.loads(line) for line in rows_original.splitlines()]
+        rows[6]["request"]["session_id"] = "end-enabled-thread"  # Completed retire precedes retained after; this is not a launch timestamp.
+        rows_path.write_text("\n".join(json.dumps(row) for row in rows))
+        with self.assertRaises(ValueError): inspect()
+        rows_path.write_text(rows_original)
+        path = root / "retained/end-disabled.json"
+        disabled["after"] = {}  # Later controller retire cannot become disabled SessionEnd evidence.
+        lifecycle.save(path, disabled)
+        with self.assertRaises(ValueError): inspect()
 
-    def test_inspect_requires_exact_complete_resource_set_and_explicit_facts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve())
-            evidence = Path(args.evidence)
-            self.settings_receipts(manifest)
-            for name in lifecycle.OWNED_ROOTS:
-                path = Path(manifest["ownedRoots"][name])
-                if path.exists():
-                    import shutil
-                    shutil.rmtree(path)
-            for label in lifecycle.RESOURCE_LABELS:
-                root = evidence / "native" / label
+    @with_observation_root
+    def test_inspect_requires_exact_complete_resource_set_and_explicit_facts(self, fixture_root):
+        args, manifest = self.fixture(fixture_root, hooks=self.SESSION_END_HOOK)
+        evidence = Path(args.evidence)
+        self.settings_receipts(manifest)
+        for path in manifest["ownedRoots"].values():
+            lifecycle.shutil.rmtree(path)
+        for area, labels, receipt, logs in (
+            ("native", lifecycle.RESOURCE_LABELS, "resources.json", ("stdout.jsonl", "requests.jsonl")),
+            ("commands", lifecycle.COMMAND_LABELS, "record.json", ("stdout.json",)),
+        ):
+            for label in labels:
+                root = evidence / area / label
                 root.mkdir()
-                lifecycle.save(root / "resources.json", self.resource_record(manifest))
-                (root / "stdout.jsonl").write_text("", encoding="utf-8")
-                (root / "stderr.txt").write_text("", encoding="utf-8")
-                (root / "requests.jsonl").write_text("", encoding="utf-8")
-            paused_thread = "native-paused-thread"
-            (evidence / "native/resumed/requests.jsonl").write_text(
-                json.dumps({"id": 1, "method": "thread/resume", "params": {"threadId": paused_thread}}) + "\n"
-                + json.dumps({"id": 2, "method": "turn/start", "params": {"threadId": paused_thread}}) + "\n",
-                encoding="utf-8")
-            for label in lifecycle.COMMAND_LABELS:
-                root = evidence / "commands" / label
-                root.mkdir()
-                lifecycle.save(root / "record.json", {**self.resource_record(manifest, 1 if label == "invalid-candidate" else 0),
-                    "arguments": ["-c", 'cli_auth_credentials_store="file"']})
-                (root / "stdout.json").write_text("", encoding="utf-8")
-                (root / "stderr.txt").write_text("", encoding="utf-8")
-            installed = str(Path(manifest["ownedRoots"]["home"]) / "plugins/cache/yiyuan-accord/yiyuan-accord-codex/3.3.0-dev.1")
-            (evidence / "commands/package-add/stdout.json").write_text(json.dumps({"installedPath": installed}), encoding="utf-8")
-            package_skill_paths = sorted(lifecycle._expected_skill_paths(manifest, installed))
-            skill_catalog = {"data": [{"skills": [
-                {"name": "exposure-control", "path": manifest["standaloneSkill"]["path"], "enabled": True},
-                *[{"name": Path(path).parent.name, "path": path, "enabled": True} for path in package_skill_paths]]}]}
-            lifecycle.save(evidence / "retained/skills-before.json", skill_catalog)
-            lifecycle.save(evidence / "retained/skills-restored.json", skill_catalog)
-            lifecycle.save(evidence / "retained/skills-cleared.json", {"data": [{"skills": []}]})
-            with (evidence / "retained/provider-requests.jsonl").open("w", encoding="utf-8") as stream:
-                for ordinal in range(1, 5):
-                    stream.write(json.dumps({"ordinal": ordinal, "request": {"id": ordinal}}) + "\n")
-                    lifecycle.save(evidence / "retained" / f"provider-response-{ordinal}.json", {
-                        "ordinal": ordinal, "transportStatus": "completed",
-                        "response": {"id": f"resp_fixture_{ordinal}", "status": "completed",
-                        "output": [{"id": f"msg_fixture_{ordinal}"}]}})
-            self.helper_receipts(manifest, installed, paused_thread)
-            lifecycle.save(evidence / "retained/paused-thread.json", {"threadId": paused_thread})
-            source_hash = manifest["initialRootHashes"]["workspace"]["source.json"]
-            checkpoint = {"epoch": "bound", "result": "Deliver pending.json only after an explicit later decision",
-                "inputs": [{"path": "source.json", "observed": {"present": True, "sha256": source_hash}}],
-                "outputs": [{"path": "pending.json", "json": {"/total": 140}}],
-                "nextAction": "retain pause and wait for decision", "canContinue": False,
-                "reason": "user explicitly paused pending decision"}
-            def state(epoch, count):
-                return {"mode": "paused", "revision": 2, "epoch": epoch, "checkpoint": checkpoint,
-                    "recoveryInputs": {"available": True, "count": count},
-                    "inspection": {"inputs": [{"path": "source.json", "current": {"present": True, "sha256": source_hash},
-                        "unchanged": True, "stable": True}], "outputs": [{"path": "pending.json",
-                        "current": {"present": False}, "matched": False, "stable": True}]}}
-            lifecycle.save(evidence / "retained/before-pause.json", state("before", 1))
-            for name in ("after-interrupt", "after-exit", "resumed-before-continue"):
-                lifecycle.save(evidence / "retained" / (name + ".json"), state("after", 1))
-            lifecycle.save(evidence / "retained/after-resume.json", state("after-continue", 2))
-            retained_state = {"unfinished.state.json": "hash"}
-            lifecycle.save(evidence / "retained/invalid-candidate-preserved.json",
-                {"package": manifest["packageHashes"], "state": retained_state})
-            lifecycle.save(evidence / "retained/state-after-uninstall.json", retained_state)
-            facts = {"failure": None, "modelCalls": 0, "credentialHeaderSeen": False,
-                "ownedRootsAbsent": {name: True for name in lifecycle.OWNED_ROOTS},
-                "protectedSharedFilesUnchanged": True,
-                "sharedSettingsAndSelectionsPreserved": True,
-                "protectedFileHashesAfter": manifest["protectedFiles"],
-                "sourceHashAfter": source_hash,
-                "installedPathReturned": installed, "loadedObject": {"installedPath": installed,
-                    "hookSourcePaths": [str(Path(installed) / "hooks/hooks.json")],
-                    "skillPaths": package_skill_paths}}
-            for key in ("mechanismComplete", "loopbackListenerClosed", "providerBound",
-                    "malformedCandidateRejectedWithoutReplacement", "healthyRetryExact",
-                    "nativeUninstallRemovesCacheAndDiscovery", "unfinishedStatePreservedAcrossExitAndUninstall",
-                    "exactPackageLoadedAndTrusted", "sessionEndEnabledDisabledContrast",
-                    "nativeInterruptInvalidatesReadiness", "nativeResumePreservesPausedBinding",
-                    "continueReceiptDoesNotResumeBinding", "selectedPathsDisabledInOwnedProcess", "standaloneCatalogEntryAbsent"):
-                facts[key] = True
-            facts.update(resourceController=manifest["resourceController"],
-                         resourceEvidenceScope=manifest["resourceEvidenceScope"])
-            lifecycle.save(evidence / "result.json", facts)
-            lifecycle.save(evidence / "run-started.json", {"manifestSha256": lifecycle.digest(evidence / "manifest.json"),
-                "nativeResourceLabels": list(lifecycle.RESOURCE_LABELS),
-                "nativeCommandLabels": list(lifecycle.COMMAND_LABELS), "resourceController": manifest["resourceController"]})
+                record = self.resource_record(manifest, int(label == "invalid-candidate"))
+                if area == "commands":
+                    record["arguments"] = ["-c", 'cli_auth_credentials_store="file"']
+                lifecycle.save(root / receipt, record)
+                for name in (*logs, "stderr.txt"):
+                    (root / name).touch()
+        paused_thread = "native-paused-thread"
+        requests = [{"id": index, "method": method, "params": {"threadId": paused_thread}}
+                    for index, method in enumerate(("thread/resume", "turn/start"), 1)]
+        (evidence / "native/resumed/requests.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in requests), encoding="utf-8")
+        installed = str(Path(manifest["ownedRoots"]["home"]) / "plugins/cache/yiyuan-accord/yiyuan-accord-codex/3.3.0-dev.1")
+        (evidence / "commands/package-add/stdout.json").write_text(json.dumps({"installedPath": installed}), encoding="utf-8")
+        package_skill_paths = sorted(lifecycle._expected_skill_paths(manifest, installed))
+        skill_catalog = {"data": [{"skills": [
+            {"name": "exposure-control", "path": manifest["standaloneSkill"]["path"], "enabled": True},
+            *[{"name": Path(path).parent.name, "path": path, "enabled": True} for path in package_skill_paths]]}]}
+        lifecycle.save(evidence / "retained/skills-before.json", skill_catalog)
+        lifecycle.save(evidence / "retained/skills-restored.json", skill_catalog)
+        lifecycle.save(evidence / "retained/skills-cleared.json", {"data": [{"skills": []}]})
+        with (evidence / "retained/provider-requests.jsonl").open("w", encoding="utf-8") as stream:
+            for ordinal in range(1, 5):
+                stream.write(json.dumps({"ordinal": ordinal, "request": {"id": ordinal}}) + "\n")
+                lifecycle.save(evidence / "retained" / f"provider-response-{ordinal}.json", {
+                    "ordinal": ordinal, "transportStatus": "completed",
+                    "response": {"id": f"resp_fixture_{ordinal}", "status": "completed",
+                    "output": [{"id": f"msg_fixture_{ordinal}"}]}})
+        lifecycle.save(evidence / "retained/paused-thread.json", {"threadId": paused_thread})
+        source_hash = manifest["initialRootHashes"]["workspace"]["source.json"]
+        for name, epoch, count in (("before-pause", "before", 1), ("after-interrupt", "after", 1),
+                ("after-exit", "after", 1), ("resumed-before-continue", "after", 1), ("after-resume", "after-continue", 2)):
+            lifecycle.save(evidence / "retained" / f"{name}.json", self.paused_status(source_hash, epoch, count))
+        retained_state = {"unfinished.state.json": "hash"}
+        market = manifest["preparedMarketplaceHashes"]
+        fault = evidence / "retained/invalid-candidate-preserved.json"
+        preserved = {"package": manifest["packageHashes"], "state": retained_state,
+                     "marketplace": [market, lifecycle._malformed_marketplace_hashes(market), market]}
+        lifecycle.save(fault, preserved)
+        lifecycle.save(evidence / "retained/state-after-uninstall.json", retained_state)
+        facts = {"failure": None, "modelCalls": 0, "credentialHeaderSeen": False,
+            "ownedRootsAbsent": {name: True for name in lifecycle.OWNED_ROOTS},
+            "protectedSharedFilesUnchanged": True,
+            "sharedSettingsAndSelectionsPreserved": True,
+            "protectedFileHashesAfter": manifest["protectedFiles"],
+            "sourceHashAfter": source_hash,
+            "installedPathReturned": installed, "loadedObject": {"installedPath": installed,
+                "hookSourcePaths": [str(Path(installed) / "hooks/hooks.json")],
+                "skillPaths": package_skill_paths}}
+        for key in ("mechanismComplete", "loopbackListenerClosed", "providerBound",
+                "malformedCandidateRejectedWithoutReplacement", "healthyRetryExact",
+                "nativeUninstallRemovesCacheAndDiscovery", "unfinishedStatePreservedAcrossExitAndUninstall",
+                "exactPackageLoadedAndTrusted", "sessionEndEnabledDisabledContrast",
+                "nativeInterruptInvalidatesReadiness", "nativeResumePreservesPausedBinding",
+                "continueReceiptDoesNotResumeBinding", "selectedPathsDisabledInOwnedProcess", "standaloneCatalogEntryAbsent"):
+            facts[key] = True
+        facts.update(resourceController=manifest["resourceController"],
+                     resourceEvidenceScope=manifest["resourceEvidenceScope"])
+        lifecycle.save(evidence / "result.json", facts)
+        lifecycle.save(evidence / "run-started.json", {"manifestSha256": lifecycle.digest(evidence / "manifest.json"),
+            "nativeResourceLabels": list(lifecycle.RESOURCE_LABELS),
+            "nativeCommandLabels": list(lifecycle.COMMAND_LABELS), "resourceController": manifest["resourceController"]})
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+        hook = self.session_end_receipts(manifest, installed, paused_thread)
+        self.hook_list_receipt(evidence, "discovery", [hook])
+        for label in ("interrupted", "resumed"):
+            self.hook_list_receipt(evidence, label, [{**hook, "enabled": True, "trustStatus": "trusted"}])
+        self.hook_list_receipt(evidence, "after-remove", [])
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "pass")
+        lifecycle.save(fault, {**preserved, "marketplace": [market] * 3})
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+        lifecycle.save(fault, preserved)
+        hooks_path = evidence / "retained/hooks-before.json"
+        original = hooks_path.read_bytes()
+        lifecycle.save(hooks_path, {"data": [{"hooks": [{**hook, "sourcePath": installed}]}]})
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+        hooks_path.write_bytes(original)
+        for invalid in ("missing", "disabled"):
+            changed_catalog = json.loads(json.dumps(skill_catalog))
+            if invalid == "missing": changed_catalog["data"][0]["skills"].pop()
+            else: changed_catalog["data"][0]["skills"][-1]["enabled"] = False
+            lifecycle.save(evidence / "retained/skills-before.json", changed_catalog)
             self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
-            self.session_end_receipts(manifest)
-            self.assertEqual(lifecycle.inspect(evidence)["decision"], "pass")
-            for invalid in ("missing", "disabled"):
-                changed_catalog = json.loads(json.dumps(skill_catalog))
-                if invalid == "missing": changed_catalog["data"][0]["skills"].pop()
-                else: changed_catalog["data"][0]["skills"][-1]["enabled"] = False
-                lifecycle.save(evidence / "retained/skills-before.json", changed_catalog)
-                self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
-            lifecycle.save(evidence / "retained/skills-before.json", skill_catalog)
-            provider_file = evidence / "retained/provider-requests.jsonl"
-            original_provider = provider_file.read_text(encoding="utf-8")
-            leaked = [json.loads(line) for line in original_provider.splitlines()]
-            leaked[0]["request"]["instructions"] = "Available Skill: exposure-control"
-            provider_file.write_text("\n".join(json.dumps(row) for row in leaked), encoding="utf-8")
-            self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
-            provider_file.write_text(original_provider, encoding="utf-8")
-            facts["sourceHashAfter"] = "different-source"
-            lifecycle.save(evidence / "result.json", facts)
-            self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
-            facts["sourceHashAfter"] = source_hash
-            facts.pop("healthyRetryExact")
-            lifecycle.save(evidence / "result.json", facts)
-            self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+        lifecycle.save(evidence / "retained/skills-before.json", skill_catalog)
+        provider_file = evidence / "retained/provider-requests.jsonl"
+        original_provider = provider_file.read_text(encoding="utf-8")
+        leaked = [json.loads(line) for line in original_provider.splitlines()]
+        leaked[0]["request"]["instructions"] = "Available Skill: exposure-control"
+        provider_file.write_text("\n".join(json.dumps(row) for row in leaked), encoding="utf-8")
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+        provider_file.write_text(original_provider, encoding="utf-8")
+        facts["sourceHashAfter"] = "different-source"
+        lifecycle.save(evidence / "result.json", facts)
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
+        facts["sourceHashAfter"] = source_hash
+        facts.pop("healthyRetryExact")
+        lifecycle.save(evidence / "result.json", facts)
+        self.assertEqual(lifecycle.inspect(evidence)["decision"], "fail")
 
-    def test_inspect_rejects_missing_or_extra_native_resource_receipt(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            args, manifest = self.fixture(Path(tmp).resolve())
-            evidence = Path(args.evidence)
-            for label in lifecycle.RESOURCE_LABELS[:-1]:
-                root = evidence / "native" / label
-                root.mkdir()
-                lifecycle.save(root / "resources.json", self.resource_record(manifest))
-            lifecycle.save(evidence / "result.json", {"resourceController": manifest["resourceController"],
-                "resourceEvidenceScope": manifest["resourceEvidenceScope"]})
-            lifecycle.save(evidence / "run-started.json", {"manifestSha256": lifecycle.digest(evidence / "manifest.json"),
-                "nativeResourceLabels": list(lifecycle.RESOURCE_LABELS),
-                "nativeCommandLabels": list(lifecycle.COMMAND_LABELS), "resourceController": manifest["resourceController"]})
-            checked = lifecycle.inspect(evidence)
-            self.assertEqual(checked["decision"], "fail")
-            self.assertEqual(checked["resourceError"], "native resource record set incomplete or invalid")
+    @with_observation_root
+    def test_inspect_rejects_missing_or_extra_native_resource_receipt(self, fixture_root):
+        args, manifest = self.fixture(fixture_root)
+        evidence = Path(args.evidence)
+        for label in lifecycle.RESOURCE_LABELS[:-1]:
+            root = evidence / "native" / label
+            root.mkdir()
+            lifecycle.save(root / "resources.json", self.resource_record(manifest))
+        lifecycle.save(evidence / "result.json", {"resourceController": manifest["resourceController"],
+            "resourceEvidenceScope": manifest["resourceEvidenceScope"]})
+        lifecycle.save(evidence / "run-started.json", {"manifestSha256": lifecycle.digest(evidence / "manifest.json"),
+            "nativeResourceLabels": list(lifecycle.RESOURCE_LABELS),
+            "nativeCommandLabels": list(lifecycle.COMMAND_LABELS), "resourceController": manifest["resourceController"]})
+        checked = lifecycle.inspect(evidence)
+        self.assertEqual(checked["decision"], "fail")
+        self.assertEqual(checked["resourceError"], "native resource record set incomplete or invalid")
 
     def test_cli_returns_nonzero_for_failed_run_or_inspection(self):
         cases = ((["observe_codex_lifecycle.py", "run", "--evidence", "x"], "run", {"failure": "BoundedFailure"}),
@@ -1977,16 +1994,18 @@ class CodexLifecycleTests(unittest.TestCase):
                 lifecycle.main()
             self.assertEqual(stopped.exception.code, 1)
 
-    def trust_boundary_run(self, changed=None, *, current_hash="fixture-current-hash", expected_state=None):
+    def trust_boundary_run(self, changed=None, *, discovered=None, current_hash="fixture-current-hash", expected_state=None):
         """Exercise the producer's discovery-to-trust boundary without processes."""
         with tempfile.TemporaryDirectory() as tmp:
             args, manifest = self.fixture(Path(tmp).resolve(), hooks=json.dumps({
                 "hooks": {"SessionStart": [{"hooks": [{"type": "command",
                     "command": "node ${PLUGIN_ROOT}/runtime/task-checkpoint.cjs"}]}]}}))
             installed = Path(manifest["ownedRoots"]["home"]) / "plugins/cache/fixture"
-            key = manifest["pluginId"] + ":session_start:fixture"
-            hook = {"key": key, "currentHash": current_hash, "enabled": True,
-                    "sourcePath": str(installed / "hooks/hooks.json"), "trustStatus": "untrusted"}
+            key = manifest["pluginId"] + ":hooks/hooks.json:session_start:0:0"
+            hook = {"key": key, "currentHash": current_hash, "enabled": True, "eventName": "sessionStart",
+                    "sourcePath": str(installed / "hooks/hooks.json"), "trustStatus": "untrusted",
+                    "source": "plugin", "pluginId": lifecycle.PLUGIN_ID, "handlerType": "command",
+                    "command": f"node {installed}/runtime/task-checkpoint.cjs"}
             package_path = str(installed / "skills/demo/SKILL.md")
             standalone_path = manifest["standaloneSkill"]["path"]
 
@@ -1994,11 +2013,11 @@ class CodexLifecycleTests(unittest.TestCase):
                 def __init__(self, _manifest, label, *_args, **_kwargs):
                     self.label, self.arguments = label, _args[0]
                 def initialize(self): pass
-                def close(self, _manifest): return {}
+                close = staticmethod(self.resource_record)
                 def rpc(self, method, _params):
                     if method == "hooks/list":
-                        row = hook if self.label == "discovery" else {
-                            **hook, "trustStatus": "trusted", **(changed or {})}
+                        row = {**hook, **(discovered or {})} if self.label == "discovery" else {
+                            **hook, **(discovered or {}), "trustStatus": "trusted", **(changed or {})}
                         if self.label != "discovery" and expected_state is not None:
                             actual = [v for v in self.arguments if v.startswith("hooks.state=")]
                             expected = "hooks.state=" + lifecycle._toml({key: expected_state})
@@ -2029,28 +2048,13 @@ class CodexLifecycleTests(unittest.TestCase):
                 result = lifecycle.run(args)
             return result, model_action.call_count
 
-    def test_composite_hook_trust_cli_override_keeps_official_content_pin(self):
-        declaration, content = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-        result, calls = self.trust_boundary_run(current_hash=declaration + "/" + content,
-            expected_state={"enabled": True, "trusted_hash": declaration, "trusted_content_hash": content})
-        self.assertEqual(result["failureReason"], "after-trust-control")
-        self.assertEqual(calls, 1, "official composite trust must pass before model/control dispatch")
-
-    def test_composite_hook_trust_hot_reload_keeps_both_pins_and_guards(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            installed = Path(tmp).resolve()
-            declaration, content = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-            key = lifecycle.PLUGIN_ID + ":composite"
-            trust = {key: {"enabled": True, "trusted_hash": declaration, "trusted_content_hash": content}}
-            row = {"key": key, "currentHash": declaration + "/" + content, "enabled": True,
-                   "trustStatus": "trusted", "sourcePath": str(installed / "hooks/hooks.json")}
-            observed = {"data": [{"hooks": [row]}]}
-            self.assertTrue(lifecycle._hot_hooks_match(observed, trust, installed))
-            for changed in ({"currentHash": declaration + "/sha256:" + "c" * 64},
-                            {"currentHash": "other/" + content}, {"trustStatus": "untrusted"},
-                            {"enabled": False}, {"sourcePath": str(installed.parent / "foreign.json")}):
-                with self.subTest(changed=changed):
-                    self.assertFalse(lifecycle._hot_hooks_match({"data": [{"hooks": [{**row, **changed}]}]}, trust, installed))
+    def test_composite_hook_trust_requires_both_pins_at_dispatch(self):
+        result, calls = self.trust_boundary_run(current_hash="declaration/content",
+            expected_state={"enabled": True, "trusted_hash": "declaration", "trusted_content_hash": "content"})
+        self.assertEqual((result["failureReason"], calls), ("after-trust-control", 1))
+        for changed in ("other/content", "declaration/other"):
+            result, calls = self.trust_boundary_run({"currentHash": changed}, current_hash="declaration/content")
+            self.assertEqual((result["failureReason"], calls), ("hook definition changed after discovery", 0))
 
     def test_native_mcp_cli_trust_uses_both_composite_pins_before_turn(self):
         from tests.product import test_native_state_mcp as native
@@ -2098,24 +2102,26 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertFalse(lifecycle._hook_trust_matches(None, {"trusted_hash": "legacy"}))
         self.assertFalse(lifecycle._hook_trust_matches("legacy", None))
 
-    def test_failed_trust_check_does_not_report_trusted_package(self):
-        result, calls = self.trust_boundary_run({"trustStatus": "untrusted"})
-        self.assertEqual(result["failureReason"], "hook trust mismatch")
-        self.assertIs(result["exactPackageLoadedAndTrusted"], False)
-        self.assertEqual(calls, 0)
+    def test_discovery_rejects_same_count_hook_replacement_before_trust(self):
+        for changed in ({"key": lifecycle.PLUGIN_ID + ":hooks/hooks.json:session_start:0:1"},
+                        {"source": "user"}, {"command": "impersonated"}):
+            with self.subTest(changed=changed):
+                result, calls = self.trust_boundary_run(discovered=changed)
+                self.assertIn("prepared declaration", result["failureReason"])
+                self.assertFalse(result["exactPackageLoadedAndTrusted"])
+                self.assertEqual(calls, 0)
 
-    def test_changed_hook_hash_after_discovery_stops_before_model(self):
-        result, calls = self.trust_boundary_run({"currentHash": "another-trusted-definition"})
-        self.assertEqual(result["failureReason"], "hook definition changed after discovery")
-        self.assertIs(result["exactPackageLoadedAndTrusted"], False)
-        self.assertEqual(calls, 0)
-
-    def test_changed_hook_enablement_or_identity_stops_before_model(self):
-        for changed in ({"enabled": False}, {"key": "other-component:same-event"}):
+    def test_changed_hook_trust_enablement_or_identity_stops_before_model(self):
+        cases = (({"trustStatus": "untrusted"}, "hook trust mismatch"),
+                 ({"currentHash": "different"}, "hook definition changed"),
+                 ({"enabled": False}, "hook state mismatch"),
+                 ({"key": "foreign"}, "native Hook keys differ"),
+                 ({"sourcePath": "foreign"}, "native Hook identity differs"))
+        for changed, reason in cases:
             with self.subTest(changed=changed):
                 result, calls = self.trust_boundary_run(changed)
-                self.assertEqual(result["failureReason"], "hook state mismatch")
-                self.assertIs(result["exactPackageLoadedAndTrusted"], False)
+                self.assertIn(reason, result["failureReason"])
+                self.assertFalse(result["exactPackageLoadedAndTrusted"])
                 self.assertEqual(calls, 0)
 
     def test_matching_trust_is_recorded_but_not_full_episode_success(self):

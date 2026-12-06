@@ -9,12 +9,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawn, spawnSync} = require('node:child_process');
 const {performance} = require('node:perf_hooks');
-const {operate} = require('./task-checkpoint.cjs');
+const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./task-checkpoint.cjs');
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
-const {openCarrierRecorder} = require('./carrier-recorder.cjs');
+const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
-const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
+const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
+const TARGET_WRITE_PHASES = new Set(['writer-transferred', 'first-continuation-running',
+  'external-source-duty-released', 'post-release-running']);
 const text = (v, n = 4096) => typeof v === 'string' && v.trim() && v.length <= n && !v.includes('\0');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -133,11 +135,35 @@ async function launcherVersion(launch, cwd, signal) {
   return output.trim();
 }
 const string = {type: 'string', minLength: 1, maxLength: 4096};
+const semanticOffset = {type: 'integer', minimum: 0, maximum: 4095};
+const skillQuery = {anyOf: [{...string, maxLength: 160},
+  {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
+  description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
+function skillRequestSchema(...requiredHashes) {
+  const pattern = '^[a-fA-F0-9]{64}$';
+  return {type: 'object', additionalProperties: false, properties: {
+    originalRequest: {...string, maxLength: 16384},
+    delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
+    selection: {type: 'object', additionalProperties: false, properties: {name: string, path: string,
+      firstSelection: {type: 'object', additionalProperties: false, properties: {
+        origin: {enum: capabilities.selectionOrigins}, sourceRef: {...string, maxLength: 4096}},
+        required: ['origin', 'sourceRef']},
+      expectedSha256: {type: 'string', pattern},
+      expectedPolicySha256: {type: ['string', 'null'], pattern,
+        description: 'Use null only after verifying that the selected Skill has no agents/openai.yaml.'},
+      invocationReview: {type: 'object', additionalProperties: false,
+        description: 'Coordinator review of a deliberate native invocation under the existing user delegation. Verify the selected source permits this effect and personal actions remain with their owner. Pin both reviewed hashes.',
+        properties: {disposition: {enum: ['delegated-explicit', 'personal-action-required']},
+          sourceRef: {...string, maxLength: 4096}, basis: {...string, maxLength: 2048}},
+        required: ['disposition', 'sourceRef', 'basis']}}, required: ['name', 'path', ...requiredHashes]},
+  }, required: ['originalRequest', 'delegation', 'selection']};
+}
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'Discover native skills or coordinate one bounded fresh target for this root task. Targets default to the read-only filesystem sandbox; this tool can start owned execution and write its operation evidence. Optional workspace-write requires declared checkpoint outputs, protected write-authority evidence, exact original hashes and independent write-prepare review; after natural closure of the read-only peer, cold resume must report the restricted actual native policy before commit review or writing. Unsupported policy stays held; no setup or permission fallback. Selected-file snapshots total at most 1 MiB and are not an OS file allowlist or proof of outside-scope effects. Optional skillRequest reuses prepare-skill selection and fresh native inventory for exact typed input in the first continuation; policy metadata is observed, not automatic authorization or prohibition. Root reads the exact Skill source and applicable restrictions. Supply explicit cwd. Capability queries retain the helper defaults: 10 seconds for querying plus at most three 5-second cleanup windows, within the separately configured host tool timeout. prepare requires a current active checkpoint and complete reconciled native input; authoritySourceRef identifies the actual delegation and quiescenceSourceRef must name a protected checkpoint input containing the inspected drain/writer evidence. Those references do not prove authorization or absence of writers. Root must inspect each exact awaiting-review observation and submit its own independent judgment using reviewId and observationSha256. prepare/commit/release run asynchronously; inspect/read-evidence/cancel remain available. reconcile only settles an exact known-stopped source-retained lease after independent review of current authority, original pauses, old actor quiescence and effects; it starts no target and preserves the original failure/deadline. reconcile-target is separate and also covers one completed read-only intake with the source lease retained; that branch only permits source-current and never grants an untransferred target writer. It requires an active current source, exact stopped-target record/lease and a workspace-relative effectSourceRef JSON of kind external-target-effects/v1 with operationId, recordSha256, actorSourceRef, authoritySourceRef, effects[{disposition:no-effect-verified|applied-verified|partial-effects-reviewed,sourceRef}], and unresolved:[]. Its exact bytes are hash-bound in this recovery operation evidence store and re-read before settlement; it need not consume a business checkpoint input. Existing protected-input sources remain supported. These are review inputs, not proofs. Root reviews original invariants, actual local/external effects, actor quiescence and explicit source-current or target-retained ownership. The bounded reader only reads persistent target facts; its fresh connection and actual version are recorded in review and settlement. Root judges sufficient complete facts and current reader compatibility; a changed version label alone grants no equivalence or authority. notLoaded does not prove absence of another controller. After hash-bound review and rechecks, settlement rotates the fence and may return the exact original public scope to the current source. It neither resumes a target nor replays a turn, alters a pause, erases original failures/ACK loss, or declares business completion. The target result is never self-approved. Source identity comes only from native metadata. No default GUI control, permission escalation, replay, permanent daemon or shutdown-survival claim.',
+  description: 'Prepare Skill input and coordinate native targets. For standalone workflow discovery use search_skill_catalog when available. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
+    skillQuery, semanticOffset,
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
@@ -147,20 +173,28 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
       outputs: {type: 'array', minItems: 1, maxItems: 64, items: {type: 'object', additionalProperties: false,
         properties: {path: string, expectedSha256: {type: ['string', 'null'], pattern: '^[a-f0-9]{64}$'}, expectedEffect: string},
         required: ['path', 'expectedSha256', 'expectedEffect']}}}, required: ['authoritySourceRef', 'outputs']},
+    applicationGraph: {type: 'boolean', description: 'On inspect, return the scoped recorder relation graph.'},
     operationId: string, reviewId: string, observationSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
     recordRevision: {type: 'integer', minimum: 0}, recordSha256: string, leaseSha256: string,
     effectSourceRef: string, writerDisposition: {type: 'string', enum: ['source-current', 'target-retained']},
     decision: {type: 'string', enum: ['allow', 'deny']}, sourceRef: string, reason: string,
     evidenceId: {type: 'string', pattern: '^[a-f0-9]{64}$'}, offset: {type: 'integer', minimum: 0},
     maxChars: {type: 'integer', minimum: 1, maximum: 16000},
-    skillRequest: {type: 'object', additionalProperties: false, properties: {
-      originalRequest: {...string, maxLength: 16384},
-      delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
-      selection: {type: 'object', additionalProperties: false, properties: {name: string, path: string,
-        expectedSha256: {type: 'string', pattern: '^[a-fA-F0-9]{64}$'},
-        expectedPolicySha256: {type: ['string', 'null']}}, required: ['name', 'path']},
-    }, required: ['originalRequest', 'delegation', 'selection']},
+    skillRequest: skillRequestSchema(),
+    skillRequests: {type: 'array', minItems: 1, maxItems: capabilities.MAX_REVIEWED_SKILLS,
+      description: 'For prepare only. Ordered reviewed Skills for the first continuation. Supply this or skillRequest. Bind both hashes for every source.',
+      items: skillRequestSchema('expectedSha256', 'expectedPolicySha256')},
   }, required: ['action', 'cwd']},
+});
+
+const catalogSkillRequest = skillRequestSchema('expectedSha256', 'expectedPolicySha256');
+catalogSkillRequest.properties.useInCurrentTask = {type: 'boolean',
+  description: 'Return the verified source in this response for application in the current task. Requires the same enabled source, pinned policy and invocation review as the native Skill item.'};
+const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
+  description: 'Supply cwd and exactly one of skillQuery or skillRequest. Discover enabled Skills by task. Compare candidate descriptions by meaning after a word-search miss or with semanticOffset to browse. Use a reviewed skillRequest to apply the source in this task or prepare a native item for an authorized turn.',
+  annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'], minProperties: 2, maxProperties: 3,
+    properties: {cwd: string, skillQuery, semanticOffset, skillRequest: catalogSkillRequest}},
 });
 
 function createNativeTaskExecution(options) {
@@ -174,19 +208,65 @@ function createNativeTaskExecution(options) {
       hostVersion, signal});
   });
   const slots = new Map(), capabilitiesPending = new Set(), requestOperations = new Map();
-  const pendingRecorderClosures = new Map();
+  const pendingRecorderClosures = new Map(), sourceReads = new Map(), pendingSourceRequests = new Map();
+  const pendingReconciliations = new Map();
   let closing = false;
-  function rootSource(params) {
-    const source = sourceOf(params);
+  function rootSource(source) {
     if (!source) fail('native-call-metadata-unavailable');
     if (source.threadId !== source.sessionTreeId) fail('shared-session-scope-requires-reconciliation');
     if (!text(source.model) || !text(source.hostVersion)) fail('native-host-metadata-unavailable');
     return source;
   }
-  function currentState(source, cwd, expected, stage = 'source-check') {
+  const cancellationCode = signal => signal?.reason?.code === 'source-host-or-turn-changed'
+    ? 'source-host-or-turn-changed' : 'native-input-recovery-cancelled';
+  function checkSourceRead(deadlineMs, signal) {
+    if (closing || signal?.aborted) fail(cancellationCode(signal));
+    if (Date.now() >= deadlineMs) fail('native-input-recovery-expired');
+  }
+  async function recoverSource(request, deadlineMs, signal) {
+    const deadline = Math.min(deadlineMs, Date.now() + 15000);
+    checkSourceRead(deadline, signal);
+    const host = request.currentHost;
+    const key = JSON.stringify([request.session_id, request.cwd, request.epoch, request.expectedRevision,
+      request.checkpointSha256, host.threadId, host.turnId, host.model, host.hostVersion]);
+    let scan = sourceReads.get(key);
+    if (!scan) {
+      if (sourceReads.size >= 2) fail('native-input-recovery-busy');
+      scan = {waiters: 0};
+      sourceReads.set(key, scan);
+      const scanDeadline = Date.now() + 15000;
+      scan.promise = Promise.resolve().then(() => recoverLongExecutionSource(request, () => {
+        if (!scan.waiters) fail('native-input-recovery-cancelled');
+        checkSourceRead(scanDeadline);
+      })).finally(() => sourceReads.delete(key));
+    }
+    scan.waiters++;
+    let timer, cancel;
+    try {
+      const proof = await new Promise((resolve, reject) => {
+        cancel = () => {
+          const code = cancellationCode(signal);
+          reject(Object.assign(new Error(code), {code}));
+        };
+        timer = setTimeout(() => reject(Object.assign(new Error('native-input-recovery-expired'),
+          {code: 'native-input-recovery-expired'})), Math.max(0, deadline - Date.now()));
+        signal?.addEventListener('abort', cancel, {once: true});
+        if (signal?.aborted) cancel();
+        scan.promise.then(resolve, reject);
+      });
+      checkSourceRead(deadline, signal);
+      return proof;
+    } finally {
+      scan.waiters--;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+  function currentState(source, cwd, expected, stage = 'source-check', {memo, monitor = false, signal, activeWriteOutputs} = {}) {
     const request = {op: 'status', session_id: source.sessionTreeId, cwd,
-      nativeInputEvidence: true, currentHost: {threadId: source.threadId, turnId: source.turnId,
+      currentHost: {threadId: source.threadId, turnId: source.turnId,
         model: source.model, hostVersion: source.hostVersion, sourceRef: 'codex-mcp-call:' + source.callId}};
+    const inspectionOptions = activeWriteOutputs ? {activeWriteOutputs} : undefined;
     const checks = snapshot => ({
       active: snapshot.mode === 'active', checkpoint: Boolean(snapshot.checkpoint),
       canContinue: snapshot.checkpoint?.canContinue === true,
@@ -198,35 +278,85 @@ function createNativeTaskExecution(options) {
       latestInputsComplete: snapshot.nativeInputEvidence?.latestNativeInputsComplete === true,
       noPendingInputs: Array.isArray(snapshot.nativeInputEvidence?.pendingInputs) && snapshot.nativeInputEvidence.pendingInputs.length === 0,
     });
+    const nativeChecks = ['evidenceObserved', 'latestInputReconciled', 'latestInputsComplete', 'noPendingInputs'];
+    const independent = gates => Object.entries(gates).every(([key, value]) => value || nativeChecks.includes(key));
     const sameBasis = snapshot => !expected || snapshot.epoch === expected.epoch && snapshot.revision === expected.expectedRevision;
     const protectedSource = snapshot => Boolean(snapshot.checkpointSource && /^[a-f0-9]{64}$/.test(snapshot.checkpointSource.sha256) &&
       Array.isArray(snapshot.inspection?.inputs) && snapshot.inspection.inputs.every(row => row.unchanged === true && row.stable === true));
+    const savedBasis = snapshot => JSON.stringify([snapshot.epoch, snapshot.revision, snapshot.checkpointSource,
+      snapshot.hostObservation, snapshot.storage]);
     const observations = [];
-    let snapshot;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      snapshot = readState(request);
+    const record = (snapshot, method = null) => {
       const gates = checks(snapshot), evidence = snapshot.nativeInputEvidence;
-      observations.push({attempt, gates, sameBasis: sameBasis(snapshot), protectedSource: protectedSource(snapshot),
+      observations.push({attempt: observations.length + 1, gates, sameBasis: sameBasis(snapshot), protectedSource: protectedSource(snapshot),
+        ...(method ? {method} : {}),
         nativeInputs: {state: ['observed', 'unknown', 'unavailable'].includes(evidence?.state) ? evidence.state : 'unavailable',
           reason: safeCode({code: evidence?.reason}), pendingCount: Array.isArray(evidence?.pendingInputs) ? evidence.pendingInputs.length : null}});
-      const transient = evidence?.state === 'unknown' && ['transcript-changed-before-read',
-        'transcript-changed-during-read', 'transcript-path-changed-after-read'].includes(evidence.reason);
-      const independent = Object.entries(gates).filter(([key]) => !['evidenceObserved', 'latestInputReconciled',
-        'latestInputsComplete', 'noPendingInputs'].includes(key)).every(([, value]) => value);
-      if (attempt === 2 || !transient || !independent || !sameBasis(snapshot) || !protectedSource(snapshot) ||
-          !Number.isSafeInteger(expected?.deadlineMs) || Date.now() >= expected.deadlineMs) break;
-    }
+      return {gates, evidence};
+    };
     const reject = code => { throw Object.assign(new Error(code), {code,
       sourceObservation: {stage, observations}}); };
-    if (Object.values(checks(snapshot)).some(value => !value)) reject('current-source-not-executable');
-    if (!sameBasis(snapshot)) reject('source-basis-changed');
-    if (!protectedSource(snapshot)) reject('protected-source-unavailable');
-    const protectedInputsDigest = hash(JSON.stringify(snapshot.inspection.inputs.map(row => ({path: row.path, current: row.current}))));
-    return {snapshot, facts: {sourceThreadId: source.threadId, sourceTurnId: source.turnId,
-      epoch: snapshot.epoch, revision: snapshot.revision,
-      authorityRef: 'native-input:' + snapshot.epoch + ':checkpoint:' + snapshot.checkpointSource.sha256,
-      snapshotRef: snapshot.checkpointSource.sha256, protectedInputsDigest,
-      inputComplete: true, paused: false, recoveryRequired: false}};
+    const verify = snapshot => {
+      if (Object.values(checks(snapshot)).some(value => !value)) reject('current-source-not-executable');
+      if (!sameBasis(snapshot)) reject('source-basis-changed');
+      if (!protectedSource(snapshot)) reject('protected-source-unavailable');
+      const protectedInputsDigest = hash(JSON.stringify(snapshot.inspection.inputs.map(row => ({path: row.path, current: row.current}))));
+      return {snapshot, facts: {sourceThreadId: source.threadId, sourceTurnId: source.turnId,
+        epoch: snapshot.epoch, revision: snapshot.revision,
+        authorityRef: 'native-input:' + snapshot.epoch + ':checkpoint:' + snapshot.checkpointSource.sha256,
+        snapshotRef: snapshot.checkpointSource.sha256, protectedInputsDigest,
+        inputComplete: true, paused: false, recoveryRequired: false}};
+    };
+    if (memo) {
+      if (closing || signal?.aborted) fail(cancellationCode(signal));
+      if (monitor && memo.proof) {
+        const latest = readState(request, inspectionOptions);
+        if (savedBasis(latest) !== memo.basis) reject('source-basis-changed');
+        if (memo.proof.unchanged()) {
+          const observed = {...latest, nativeInputEvidence: memo.proof.evidence};
+          record(observed, 'unchanged-long-input-monitor');
+          checkSourceRead(expected.deadlineMs, signal);
+          return verify(observed);
+        }
+      }
+    }
+    let snapshot;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      snapshot = readState({...request, nativeInputEvidence: true}, inspectionOptions);
+      const {gates, evidence} = record(snapshot);
+      const eligible = independent(gates) && sameBasis(snapshot) && protectedSource(snapshot);
+      if (memo && eligible && snapshot.nativeContextSourceAvailable &&
+          evidence?.state === 'unknown' && evidence.reason === 'native-input-recovery-range-exceeded') {
+        const basis = savedBasis(snapshot);
+        return (async () => {
+          let proof;
+          try {
+            proof = await recoverSource({...request, nativeTurnId: source.turnId, epoch: snapshot.epoch,
+              expectedRevision: snapshot.revision, checkpointSha256: snapshot.checkpointSource.sha256}, expected.deadlineMs, signal);
+          } catch (error) {
+            const reason = nativeInputDiagnostic(error)?.readerReason ?? safeCode(error);
+            record({...snapshot, nativeInputEvidence: {state: 'unknown', reason}}, 'long-input-recheck');
+            reject(['source-host-or-turn-changed', 'native-input-recovery-cancelled',
+              'native-input-recovery-expired', 'native-input-recovery-busy']
+              .includes(reason) ? reason : 'current-source-not-executable');
+          }
+          const latest = readState(request, inspectionOptions);
+          if (savedBasis(latest) !== basis || !proof.unchanged()) reject('source-basis-changed');
+          const observed = {...latest, nativeInputEvidence: proof.evidence};
+          record(observed, 'long-input-recheck');
+          checkSourceRead(expected.deadlineMs, signal);
+          const result = verify(observed);
+          Object.assign(memo, {proof, basis});
+          return result;
+        })();
+      }
+      const transient = evidence?.state === 'unknown' && ['transcript-changed-before-read',
+        'transcript-changed-during-read', 'transcript-path-changed-after-read'].includes(evidence.reason);
+      if (attempt === 2 || !transient || !eligible || !Number.isSafeInteger(expected?.deadlineMs) ||
+          Date.now() >= expected.deadlineMs) break;
+    }
+    if (memo) memo.proof = null;
+    return verify(snapshot);
   }
   function directory(source, cwd, create = false) {
     const base = options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state');
@@ -299,11 +429,13 @@ function createNativeTaskExecution(options) {
       workspace: {cwd: slot.cwd, binding: 'caller-selected'},
       target: view?.target || null, writer: view?.writer || 'source',
       sourceRecovery: view?.sourceRecovery || 'retained',
+      intakeSupplementCount: view?.intakeSupplements?.length ?? 0,
       pendingEffect: view?.pendingEffect ? {kind: view.pendingEffect.kind, method: view.pendingEffect.method || null,
         requestRef: view.pendingEffect.requestRef || null} : null,
       nativeClosed: view?.nativeClosed || null, failure: slot.failure || view?.failure?.code || null,
       reviewRequest: slot.review ? {reviewId: slot.review.id, stage: slot.review.stage,
         observationSha256: slot.review.evidence.sha256, evidence: slot.review.evidence} : null,
+      lastDeniedReview: slot.lastDeniedReview || null,
       stateEvidence: slot.stateEvidence || null, controllerState: slot.recovery ? 'reconciliation-only-current-process' : 'owned-current-process',
       reconciliationBasis: stoppedBasis(slot),
       targetReconciliationBasis: stoppedBasis(slot, true),
@@ -337,8 +469,8 @@ function createNativeTaskExecution(options) {
     if (!['held', 'cancelled-held', 'awaiting-stopped-review'].includes(phase)) return null;
     try { return stoppedRecord(slot, target).basis; } catch (_) { return null; }
   }
-  function beginReconciliation(slot, args, source, target = false) {
-    if (slot.review || slot.engine?.inspect().busy || slot.recovery?.committing || slot.recovery?.reading) fail('operation-busy');
+  async function beginReconciliation(slot, args, source, target, signal) {
+    if (slot.transitionCheck || slot.review || slot.engine?.inspect().busy || slot.recovery?.committing || slot.recovery?.reading) fail('operation-busy');
     if (pendingRecorderClosures.has(slot.dir)) fail('recovery-resource-unverified');
     const resource = slot.targetRecoveryResource || slot.saved?.targetRecoveryResource;
     if (resource && resource.state !== 'closed') fail('recovery-resource-unverified');
@@ -346,29 +478,48 @@ function createNativeTaskExecution(options) {
     const original = stoppedRecord(slot, target);
     for (const key of Object.keys(original.basis)) if (args[key] !== original.basis[key]) fail('stopped-record-basis-changed');
     if (!Number.isSafeInteger(args.deadlineMs) || args.deadlineMs <= Date.now() || args.deadlineMs > Date.now() + 300000) fail('bounded-reconciliation-deadline-required');
-    const currentObserved = currentState(source, slot.cwd, args), current = currentObserved.facts;
     if (target && (!text(args.effectSourceRef) || !['source-current', 'target-retained'].includes(args.writerDisposition))) fail('invalid-target-reconciliation');
     if (target && original.record.state.writer === 'source' && args.writerDisposition !== 'source-current') fail('source-writer-must-remain-current');
+    const memo = {};
+    const currentObserved = await currentState(source, slot.cwd, args, 'recovery-entry', {memo, signal});
+    checkSourceRead(args.deadlineMs, signal);
+    if (!slots.has(slot.id) && slots.size >= 16) reclaimFinishedSlots();
+    if (!slots.has(slot.id) && slots.size >= 16) fail('execution-operation-limit');
+    const current = currentObserved.facts;
     const recovery = {original, current, target, args: clone(args), deadlineMs: args.deadlineMs, startCancellation: new AbortController(),
       view: {...original.record.state, phase: target ? 'reading-stopped-target' : 'awaiting-stopped-review'}};
-    const fresh = {...slot, saved: null, engine: null, source: original.record.state.source,
-      caller: source, recovery, recorderClosed: false, failure: null,
+    const fresh = {id: slot.id, dir: slot.dir, cwd: slot.cwd, source: original.record.state.source,
+      caller: source, recovery, recorderClosed: false, failure: null, guardCancellation: recovery.startCancellation,
+      lastDeniedReview: slot.lastDeniedReview, targetRecoveryResource: resource,
+      sourceFailureEvidence: slot.sourceFailureEvidence || slot.saved?.sourceFailureEvidence,
+      sourceFailureDiagnosticError: slot.sourceFailureDiagnosticError || slot.saved?.sourceFailureDiagnosticError,
       bytes: fs.readdirSync(slot.dir).filter(name => /^[a-f0-9]{64}\.json$/.test(name))
         .reduce((sum, name) => sum + readFile(path.join(slot.dir, name)).length, 0),
       recorder: openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite')})};
-    fresh.current = () => {
-      if (recovery.cancelled) fail('reconciliation-cancelled');
-      if (fresh.caller.turnId !== source.turnId || fresh.caller.model !== source.model || fresh.caller.hostVersion !== source.hostVersion) fail('source-host-or-turn-changed');
-      const observation = currentState(fresh.caller, slot.cwd, args), now = observation.facts;
-      if (hash(JSON.stringify(now)) !== hash(JSON.stringify(current))) fail('reconciliation-source-changed');
-      if (Date.now() >= args.deadlineMs) fail('reconciliation-review-expired');
-      if (target && hash(JSON.stringify(targetMaterial(fresh, observation))) !== recovery.materialSha256) fail('target-effects-or-invariants-changed');
-      return now;
+    const checkCaller = () => {
+      if (recovery.cancelled) fail(fresh.failure || 'reconciliation-cancelled');
+      if (!sameHost(fresh.caller, source)) fail('source-host-or-turn-changed');
+    };
+    fresh.current = (stage, {monitor = false, signal: requestSignal} = {}) => {
+      checkCaller();
+      const owned = recovery.startCancellation.signal;
+      const gateSignal = requestSignal ? AbortSignal.any([owned, requestSignal]) : owned;
+      const validateSource = observation => {
+        checkCaller();
+        checkSourceRead(args.deadlineMs, gateSignal);
+        if (hash(JSON.stringify(observation.facts)) !== hash(JSON.stringify(current))) fail('reconciliation-source-changed');
+        if (target && hash(JSON.stringify(targetMaterial(fresh, observation))) !== recovery.materialSha256) fail('target-effects-or-invariants-changed');
+        return observation.facts;
+      };
+      const observation = currentState(fresh.caller, slot.cwd, args, stage, {memo, monitor, signal: gateSignal});
+      return observation?.then ? observation.then(validateSource) : validateSource(observation);
     };
     // Until registration succeeds, this frame owns the new recorder. Keep the
     // old slot unchanged; no timer or native reader starts before the handoff.
     let registered = false;
     try {
+      const rechecked = stoppedRecord({...slot, recorder: fresh.recorder, recorderClosed: false}, target);
+      if (JSON.stringify(rechecked.basis) !== JSON.stringify(original.basis)) fail('stopped-record-basis-changed');
       if (target) {
         recovery.material = targetMaterial(fresh, currentObserved);
         recovery.materialSha256 = hash(JSON.stringify(recovery.material));
@@ -385,7 +536,8 @@ function createNativeTaskExecution(options) {
       recovery.timer = setTimeout(() => stop(fresh, target ? 'Target reconciliation expired' : 'Reconciliation review expired').catch(() => {}), args.deadlineMs - Date.now());
       if (target) fresh.running = prepareTargetReview(fresh).catch(async error => {
         retainSourceFailure(fresh, error);
-        fresh.failure ||= safeCode(error); recovery.view = original.record.state;
+        fresh.failure ||= recovery.cancelled && safeCode(error) === 'CANCELLED' ? 'reconciliation-cancelled' : safeCode(error);
+        recovery.view = original.record.state;
         if (!recovery.reader) fresh.targetRecoveryResource = {state: 'unverified',
           startupFailure: clone(error.startupFailure || null), process: error.processState || null};
         try { await closeTargetReader(fresh); } finally { fresh.recorder.close(); fresh.recorderClosed = true; }
@@ -457,8 +609,8 @@ function createNativeTaskExecution(options) {
     slot.targetRecoveryResource = {...slot.targetRecoveryResource, state: closed ? 'closed' : 'unverified', closure};
     save(slot); return closure;
   }
-  async function targetFacts(slot) {
-    slot.current();
+  async function targetFacts(slot, signal) {
+    await slot.current('before-target-recovery-read', {signal});
     const recovery = slot.recovery, state = recovery.original.record.state;
     const sameReader = () => ['connectionId', 'hostVersion'].every(key => recovery.reader?.[key] === recovery.nativeReader[key]);
     if (!sameReader()) fail('target-reader-identity-changed');
@@ -470,28 +622,31 @@ function createNativeTaskExecution(options) {
         readRequest = clone(ref); recovery.readRequest = readRequest;
         slot.targetRecoveryResource.lastReadRequest = readRequest; save(slot);
       });
-    slot.current();
+    await slot.current('after-target-recovery-read', {signal});
     if (!readRequest || !sameReader()) fail('target-reader-identity-changed');
     const thread = reply?.thread;
     if (thread?.id !== state.target.threadId || thread.ephemeral !== false ||
         !['idle', 'notLoaded'].includes(thread.status?.type) || !Array.isArray(thread.turns) ||
         thread.turns.length > state.turnStarts || new Set(thread.turns.map(turn => turn.id)).size !== thread.turns.length ||
         thread.turns.some(turn => !text(turn.id) || !['completed', 'interrupted', 'failed'].includes(turn.status))) fail('target-activity-unresolved');
-    for (const turn of [state.intake, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean)) {
+    const intakes = verifiedIntakeTurns(state);
+    if (!intakes) fail('target-terminal-evidence-mismatch');
+    for (const turn of [...intakes, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean)) {
       if (!thread.turns.some(row => row.id === turn.turnId && row.status === turn.terminal)) fail('target-terminal-evidence-mismatch');
     }
-    if (state.writer === 'source' && (thread.turns.length !== 1 ||
-        thread.turns[0].id !== state.intake.turnId || thread.turns[0].status !== 'completed')) fail('target-terminal-evidence-mismatch');
+    if (state.writer === 'source' && (thread.turns.length !== intakes.length || intakes.some(
+      (turn, index) => thread.turns[index].id !== turn.turnId || thread.turns[index].status !== 'completed'))) fail('target-terminal-evidence-mismatch');
     if (state.pendingEffect?.kind === 'native-turn' && !thread.turns.some(row => row.id === state.pendingEffect.turnId)) fail('target-terminal-evidence-mismatch');
     return {id: thread.id, ephemeral: thread.ephemeral, status: thread.status, turns: thread.turns};
   }
   async function prepareTargetReview(slot) {
     const recovery = slot.recovery;
-    slot.current(); slot.targetRecoveryResource = {state: 'starting'}; save(slot);
+    await slot.current('before-target-recovery-start');
+    slot.targetRecoveryResource = {state: 'starting'}; save(slot);
     recovery.reader = await factory({cwd: slot.cwd, source: slot.caller,
       deadlineMs: Math.min(recovery.deadlineMs, Date.now() + 10000), signal: recovery.startCancellation.signal});
     slot.targetRecoveryResource = {state: 'open', connectionId: recovery.reader.connectionId, hostVersion: recovery.reader.hostVersion}; save(slot);
-    slot.current();
+    await slot.current('after-target-recovery-start');
     if (!text(recovery.reader.connectionId) || recovery.reader.connectionId === recovery.original.record.state.connection.connectionId ||
         recovery.reader.connectionId === recovery.original.record.state.priorNative?.connection?.connectionId ||
         !text(recovery.reader.hostVersion)) fail('target-reader-identity-changed');
@@ -507,18 +662,18 @@ function createNativeTaskExecution(options) {
     recovery.view = {...recovery.view, phase: 'awaiting-target-effect-review'};
     slot.review = {id: crypto.randomUUID(), stage: 'external-known-stopped-target', evidence, reject() {}};
   }
-  async function finishTargetReconciliation(slot, args, source, decision, review) {
+  async function finishTargetReconciliation(slot, args, source, decision, review, signal) {
     const recovery = slot.recovery;
     if (recovery.committing) fail('operation-busy');
     recovery.committing = true;
     try {
       if (args.decision !== 'allow') { recovery.view = recovery.original.record.state; return save(slot); }
-      const facts = await targetFacts(slot);
+      const facts = await targetFacts(slot, signal);
       if (hash(JSON.stringify(facts)) !== hash(JSON.stringify(recovery.nativeFacts))) fail('target-facts-changed');
       const readerClosed = await closeTargetReader(slot);
       if (slot.targetRecoveryResource.state !== 'closed') fail('recovery-resource-unverified');
       if (['connectionId', 'hostVersion'].some(key => recovery.reader[key] !== recovery.nativeReader[key])) fail('target-reader-identity-changed');
-      const current = slot.current(), exact = stoppedRecord(slot, true);
+      const current = await slot.current('target-recovery-settlement', {signal}), exact = stoppedRecord(slot, true);
       if (JSON.stringify(exact.basis) !== JSON.stringify(recovery.original.basis)) fail('stopped-record-basis-changed');
       const state = exact.record.state, receipt = {kind: 'external-known-stopped-target', ...exact.basis,
         originalFailure: state.failure, originalDeadlineMs: state.plan.deadlineMs,
@@ -528,7 +683,6 @@ function createNativeTaskExecution(options) {
         decision: args.decision, sourceRef: args.sourceRef, observationSha256: review.evidence.sha256,
         decisionEvidence: decision.sha256, materialSha256: recovery.materialSha256,
         nativeFactsSha256: hash(JSON.stringify(facts)), nativeReader: recovery.nativeReader, nativeReadRequest: recovery.readRequest, readerClosed};
-      slot.current();
       slot.targetSettlementAttempt = {id: crypto.randomUUID(), state: 'outcome-unknown',
         recordRevision: exact.record.revision, leaseSha256: exact.basis.leaseSha256, decisionEvidence: decision.sha256};
       save(slot);
@@ -538,7 +692,7 @@ function createNativeTaskExecution(options) {
       if (seen.revision !== settled.revision || JSON.stringify(scope) !== JSON.stringify(settled.scope) ||
           seen.state.phase !== 'external-target-reconciled' || seen.state.reconciliation.decisionEvidence !== decision.sha256) fail('target-settlement-unknown');
       slot.targetSettlementAttempt.state = 'observed-settled';
-      slot.current(); return save(slot);
+      await slot.current('after-target-recovery-settlement', {signal}); return save(slot);
     } catch (error) {
       slot.failure = safeCode(error);
       try { recovery.view = slot.recorder.read(slot.id, recovery.original.record.state.scopeRef).state; } catch (_) { /* Keep the unknown outcome. */ }
@@ -553,14 +707,14 @@ function createNativeTaskExecution(options) {
       }
     }
   }
-  function finishReconciliation(slot, args, source, decision, review) {
+  async function finishReconciliation(slot, args, source, decision, review, signal) {
     const recovery = slot.recovery;
+    recovery.committing = true;
     clearTimeout(recovery.timer);
     try {
       if (args.decision !== 'allow') { recovery.view = recovery.original.record.state; return save(slot); }
-      const current = slot.current(), exact = stoppedRecord(slot);
+      const current = await slot.current('source-recovery-settlement', {signal}), exact = stoppedRecord(slot);
       if (JSON.stringify(exact.basis) !== JSON.stringify(recovery.original.basis)) fail('stopped-record-basis-changed');
-      slot.current();
       const record = exact.record, receipt = {kind: 'external-known-stopped', ...exact.basis,
         originalPhase: record.state.phase, originalFailure: record.state.failure,
         originalDeadlineMs: record.state.plan.deadlineMs, currentSource: source, currentBasis: current,
@@ -571,11 +725,13 @@ function createNativeTaskExecution(options) {
       recovery.view = observed.state;
       if (observed.revision !== settled.revision || JSON.stringify(scope) !== JSON.stringify(settled.scope) ||
           observed.state.phase !== 'external-source-retained' || JSON.stringify(observed.state.reconciliation) !== JSON.stringify(receipt)) fail('reconciliation-settlement-unknown');
-      slot.current();
+      await slot.current('after-source-recovery-settlement', {signal});
       return save(slot);
     } catch (error) {
       slot.failure = safeCode(error); save(slot); throw error;
-    } finally { slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot); }
+    } finally {
+      recovery.committing = false; slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot); save(slot);
+    }
   }
   function load(source, cwd, id) {
     if (!/^[a-f0-9-]{36}$/.test(id || '')) fail('invalid-operation-id');
@@ -588,30 +744,130 @@ function createNativeTaskExecution(options) {
     const dir = safeDirectory(path.join(directory(source, cwd), id));
     const summary = JSON.parse(readFile(path.join(dir, 'status.json')));
     if (summary.operationId !== id || summary.source.threadId !== source.threadId) fail('operation-owner-mismatch');
-    return {id, dir, cwd, source, saved: {...summary, busy: null, controllerState: 'not-owned-current-process',
+    return {id, dir, cwd, source, lastDeniedReview: summary.lastDeniedReview, saved: {...summary, busy: null, controllerState: 'not-owned-current-process',
       recovery: 'Read retained evidence; no execution, cancellation of an unknown process, or replay is authorized by this record.'}};
+  }
+  function handoffGraph(slot, caller) {
+    const subject = {operationId: slot.id, threadId: caller.threadId, workspace: slot.cwd};
+    const graph = {schema: 'yiyuan-accord-relation-graph/v1', domain: 'application',
+      state: 'unavailable', subject, sources: {}, nodes: [], edges: [],
+      observations: {scopeWriter: 'unknown', firstContinuation: 'unknown', coldBinding: 'unknown'}};
+    let opened;
+    try {
+      let view = slot.engine?.inspect() || slot.recovery?.view;
+      if (!view) {
+        const locator = slot.saved?.stateEvidence;
+        if (!/^[a-f0-9]{64}$/.test(locator?.evidenceId || '') || locator.evidenceId !== locator.sha256) fail('scope-evidence-unavailable');
+        const bytes = readFile(path.join(slot.dir, locator.evidenceId + '.json'));
+        if (hash(bytes) !== locator.sha256) fail('scope-evidence-changed');
+        view = JSON.parse(bytes);
+      }
+      const scopeRef = view.scopeRef;
+      if (!/^[a-f0-9]{64}$/.test(scopeRef || '') || view.transferId !== slot.id ||
+          view.source?.threadId !== caller.threadId) fail('scope-binding-unavailable');
+      const recorder = slot.recorder && !slot.recorderClosed ? slot.recorder
+        : (opened = openCarrierRecorder({path: path.join(path.dirname(slot.dir), 'carrier.sqlite'), readOnly: true}));
+      const {revision, settled, state, lease} = recorder.read(slot.id, scopeRef);
+      if (state.kind !== 'external-source-handoff/v1' || state.transferId !== slot.id ||
+          state.scopeRef !== scopeRef || lease.scopeRef !== scopeRef || state.source?.threadId !== caller.threadId ||
+          state.source.sessionTreeId !== caller.threadId || !text(state.plan?.cwd) || !samePath(state.plan.cwd, slot.cwd)) fail('scope-binding-unavailable');
+
+      const {threadId, turnId, terminal} = state.firstContinuation || {};
+      const firstContinuation = text(threadId, 256) && threadId === state.target?.threadId && text(turnId, 256) && terminal === 'completed'
+        ? {threadId, turnId, terminal} : null;
+      const writer = text(lease.writerThreadId, 256) ? lease.writerThreadId : null;
+      const observation = {revision, settled: typeof settled === 'boolean' ? settled : null,
+        transferId: slot.id, phase: state.phase, scopeRef, scopeActiveTransferId: lease.transferId,
+        scopeWriterThreadId: writer, firstContinuation, coldBinding: null};
+      const cold = state.intake?.coldBinding, receipt = cold?.receipt, checkpoint = cold?.source?.checkpoint;
+      if (cold?.kind === 'external-target-cold-intake/v1' && cold.inputOrigin === 'controller-delegated' &&
+          cold.transferId === slot.id && cold.scopeRef === scopeRef && cold.source?.threadId === state.source.threadId &&
+          cold.source.turnId === state.source.turnId && cold.source.callId === state.source.callId &&
+          checkpoint && ['epoch', 'revision', 'snapshotRef', 'authorityRef', 'protectedInputsDigest'].every(
+            key => checkpoint[key] !== undefined && checkpoint[key] === state.basis?.[key]) &&
+          /^[a-f0-9]{64}$/.test(checkpoint.protectedInputsDigest) &&
+          text(cold.target?.threadId, 256) && cold.target.threadId === state.target?.threadId &&
+          text(cold.target.cwd) && samePath(cold.target.cwd, slot.cwd) &&
+          cold.target.sandbox === 'readOnly' && cold.target.approvalPolicy === 'never' &&
+          text(cold.authorization?.sourceRef) && text(cold.authorization.quiescenceEvidenceRef) &&
+          text(cold.authorization.prepareEvidenceRef) && cold.authorization.prepareEvidenceRef === state.verification?.prepare &&
+          text(cold.authorization.targetCreatedEvidenceRef) && cold.authorization.targetCreatedEvidenceRef === state.verification?.targetCreated &&
+          state.intake.terminal === 'completed' && receipt?.threadId === cold.target.threadId &&
+          receipt.threadId === state.intake.threadId && text(receipt.turnId, 256) && receipt.turnId === state.intake.turnId &&
+          text(receipt.itemId, 256) && /^[a-f0-9]{64}$/.test(receipt.inputSha256) && receipt.requestRef?.method === 'turn/start' &&
+          Array.isArray(state.intake.events) && state.intake.events.some(event => event?.method === 'item/completed' &&
+            event.itemType === 'userMessage' && event.threadId === receipt.threadId && event.turnId === receipt.turnId &&
+            event.itemId === receipt.itemId && event.inputSha256 === receipt.inputSha256)) {
+        observation.coldBinding = {inputOrigin: cold.inputOrigin, threadId: receipt.threadId, turnId: receipt.turnId,
+          itemId: receipt.itemId, inputSha256: receipt.inputSha256, protectedInputsDigest: checkpoint.protectedInputsDigest};
+      }
+      graph.sources.recorder = {locator: 'codex-mcp-call:' + caller.callId, observation};
+      const refs = field => [{source: 'recorder', pointer: '/applicationGraph/sources/recorder/observation/' + field}];
+      function node(kind, identity, field) {
+        const id = kind + ':' + identity;
+        graph.nodes.push({id, kind, labels: {kind: [kind]}, properties: {}, sourceRefs: refs(field)});
+        return id;
+      }
+      function edge(from, type, to, field) {
+        graph.edges.push({from, type, to, properties: {}, sourceRefs: refs(field)});
+      }
+      const transfer = node('transfer', slot.id, 'transferId');
+      const scope = node('scope', scopeRef, 'scopeRef');
+      if (writer) {
+        graph.observations.scopeWriter = 'observed';
+        edge(scope, 'has-cooperative-writer', node('thread', writer, 'scopeWriterThreadId'), 'scopeWriterThreadId');
+      }
+      if (firstContinuation) {
+        graph.observations.firstContinuation = 'observed';
+        edge(transfer, 'observed-first-continuation', node('turn', threadId + ':' + turnId, 'firstContinuation'), 'firstContinuation');
+      }
+      if (observation.coldBinding) {
+        graph.observations.coldBinding = 'observed';
+        edge(transfer, 'has-cold-receiver-binding', node('user-message', receipt.threadId + ':' + receipt.turnId + ':' + receipt.itemId,
+          'coldBinding'), 'coldBinding');
+      }
+      if (state.intakeSupplements?.length) {
+        const intakes = observation.coldBinding && verifiedIntakeTurns(state);
+        graph.observations.intakeSupplements = intakes ? 'observed' : 'unknown';
+        if (intakes) {
+          observation.intakeSupplements = intakes.slice(1).map(({supplementBinding}) => {
+            const {threadId, turnId, itemId, inputSha256} = supplementBinding.receipt;
+            return {sequence: supplementBinding.sequence, threadId, turnId, itemId, inputSha256};
+          });
+          observation.intakeSupplements.forEach(({threadId, turnId, itemId}, index) => {
+            const field = 'intakeSupplements/' + index;
+            edge(transfer, 'has-verified-intake-supplement', node('user-message', threadId + ':' + turnId + ':' + itemId, field), field);
+          });
+        }
+      }
+      graph.state = 'observed';
+      return graph;
+    } catch (error) {
+      return {...graph, reason: safeCode(error)};
+    } finally { if (opened) opened.close(); }
   }
   function validate(args) {
     const common = ['action', 'cwd'], fields = {
-      inventory: [], 'prepare-skill': ['skillRequest'],
-      prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'sandbox', 'writeScope'],
-      inspect: ['operationId'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
-      commit: ['operationId'], release: ['operationId'],
+      inventory: ['skillQuery', 'semanticOffset'], 'prepare-skill': ['skillRequest'],
+      prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'],
+      inspect: ['operationId', 'applicationGraph'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
+      'supplement-intake': ['operationId', 'intake', 'sourceRef'], commit: ['operationId'], release: ['operationId'],
       review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef'], cancel: ['operationId', 'reason'],
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
     };
     if (!args || !ACTIONS.includes(args.action) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
+        (Object.hasOwn(args, 'applicationGraph') && typeof args.applicationGraph !== 'boolean') ||
         Object.keys(args).some(key => !common.includes(key) && !fields[args.action].includes(key)) ||
         Buffer.byteLength(JSON.stringify(args)) > 128 * 1024) fail('invalid-task-execution-request');
-    safeDirectory(args.cwd);
+    if (Object.hasOwn(args, 'skillRequests') && (Object.hasOwn(args, 'skillRequest') ||
+        !Array.isArray(args.skillRequests) || !args.skillRequests.length ||
+        args.skillRequests.length > capabilities.MAX_REVIEWED_SKILLS)) fail('invalid-task-execution-request');
   }
   function launch(slot, action) {
     if (slot.saved) fail('controller-not-owned');
     if (slot.engine.inspect().busy) fail('operation-busy');
-    let promise;
-    try { promise = action(); } catch (error) { promise = Promise.reject(error); }
-    slot.running = promise.catch(async error => {
+    slot.running = action().catch(async error => {
       slot.failure ||= safeCode(error);
       retainSourceFailure(slot, error);
       const view = slot.engine.inspect();
@@ -630,6 +886,7 @@ function createNativeTaskExecution(options) {
         if (slot.review) { slot.review.reject(Object.assign(new Error('operation-ended'), {code: 'operation-ended'})); slot.review = null; }
         try { save(slot); } finally {
           if (['completed', 'held', 'cancelled-held'].includes(slot.engine.inspect().phase)) {
+            slot.guardCancellation.abort();
             slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot);
           }
         }
@@ -640,22 +897,21 @@ function createNativeTaskExecution(options) {
     return save(slot);
   }
   async function stop(slot, reason) {
+    slot.guardCancellation?.abort();
     if (slot.review) { slot.review.reject(Object.assign(new Error(reason), {code: 'execution-stopped'})); slot.review = null; }
     if (slot.recovery) {
-      clearTimeout(slot.recovery.timer);
-      if (slot.recovery.target) {
-        slot.recovery.cancelled = true;
-        slot.recovery.startCancellation.abort(Object.assign(new Error('reconciliation-cancelled'), {code: 'reconciliation-cancelled'}));
-        await closeTargetReader(slot);
-        if (slot.running) { try { await slot.running; } catch (_) {} }
-        if (slot.recovery.view.phase !== 'external-target-reconciled') slot.recovery.view = slot.recovery.original.record.state;
+      const recovery = slot.recovery;
+      clearTimeout(recovery.timer);
+      recovery.cancelled = true;
+      if (recovery.target) await closeTargetReader(slot);
+      try { await slot.running; } catch (_) { /* Retain the observed or unresolved settlement. */ }
+      if (['awaiting-stopped-review', 'reading-stopped-target', 'awaiting-target-effect-review'].includes(recovery.view.phase)) {
+        recovery.view = recovery.original.record.state;
       }
-      if (slot.recovery.view.phase === 'awaiting-stopped-review') slot.recovery.view = slot.recovery.original.record.state;
-      slot.recorder.close(); slot.recorderClosed = true;
-    } else if (!slot.recorderClosed) await slot.engine.cancel(reason);
-    if (slot.running) {
-      if (slot.recovery?.target) { try { await slot.running; } catch (_) {} }
-      else await slot.running;
+      if (!slot.recorderClosed) { slot.recorder.close(); slot.recorderClosed = true; }
+    } else {
+      if (!slot.recorderClosed) await slot.engine.cancel(reason);
+      if (slot.running) await slot.running;
     }
     if (slot.recorderClosed) releaseRequests(slot);
     return save(slot);
@@ -696,42 +952,149 @@ function createNativeTaskExecution(options) {
       } catch (_) { /* Uncertain records retain their controller slot. */ }
     }
   }
+  const sameHost = (left, right) => ['turnId', 'model', 'hostVersion'].every(key => left[key] === right[key]);
+  const sameOwner = (owner, source, cwd) => owner.source.threadId === source.threadId && samePath(owner.cwd, cwd);
+  function holdChangedSource(slot, error) {
+    if (slot.recorderClosed || slot.guardCancellation?.signal.aborted) return;
+    slot.failure ||= safeCode(error);
+    retainSourceFailure(slot, error);
+    slot.cancellation ||= stop(slot, 'Source authority or input changed').catch(() => { slot.failure ||= 'source-cancellation-unverified'; });
+  }
   function observe(params) {
-    let source; try { source = rootSource(params); } catch (_) { return; }
+    let source; try { source = rootSource(sourceOf(params)); } catch (_) { return; }
     const cwd = params.arguments?.cwd;
     if (!text(cwd) || !path.isAbsolute(cwd)) return;
-    for (const slot of slots.values()) {
-      if (slot.source.threadId !== source.threadId || !samePath(slot.cwd, cwd) || slot.recorderClosed) continue;
-      slot.caller = source;
-      try { slot.current(); }
-      catch (error) {
-        slot.failure ||= safeCode(error);
-        retainSourceFailure(slot, error);
-        slot.cancellation ||= stop(slot, 'Source authority or input changed').catch(() => { slot.failure ||= 'source-cancellation-unverified'; });
+    for (const pending of pendingSourceRequests.values()) {
+      if (sameOwner(pending, source, cwd) && !sameHost(pending.source, source)) {
+        pending.controller.abort(Object.assign(new Error('source-host-or-turn-changed'), {code: 'source-host-or-turn-changed'}));
       }
+    }
+    for (const slot of slots.values()) {
+      if (!sameOwner(slot, source, cwd) || slot.recorderClosed || slot.guardCancellation?.signal.aborted) continue;
+      const previous = slot.caller;
+      slot.caller = source;
+      if (slot.observing && sameHost(previous, source)) continue;
+      try {
+        const observed = slot.current('source-check', {monitor: true});
+        if (observed?.then) {
+          const task = observed.catch(error => holdChangedSource(slot, error)).finally(() => {
+            if (slot.observing === task) slot.observing = null;
+          });
+          slot.observing = task;
+        }
+      } catch (error) { holdChangedSource(slot, error); }
     }
   }
   async function cancelRequest(requestId) {
+    pendingSourceRequests.get(requestId)?.controller.abort();
     const slot = requestOperations.get(requestId);
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
+  function inventoryFallback(args, source, phrases, missingWorkspace = false) {
+    if (!source) return null;
+    const root = source.threadId === source.sessionTreeId;
+    if (root && !missingWorkspace) return null;
+    return {isError: true, value: {schema: root ? 'yiyuan-accord-capability-inventory/v1' : 'yiyuan-accord-task-execution/v1', state: 'unavailable',
+      reason: root ? 'native-workspace-unavailable' : 'shared-session-scope-requires-reconciliation',
+      inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
+        args: ['inventory', '--cwd', root ? '.' : args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase]),
+          ...(Object.hasOwn(args, 'semanticOffset') ? ['--semantic-offset', String(args.semanticOffset)] : [])]},
+      claimLimit: 'Use Node in the current task executor and its authorized workspace. If unavailable, keep inventory unknown.'}};
+  }
+  async function queryCapabilities(args, prepareSkill = false, useInCurrentTask = false) {
+    if (capabilitiesPending.size >= 2) fail('capability-query-busy');
+    // Keep the helper's measured default query/cleanup windows. A host's
+    // tool timeout is configured separately; never shorten healthy cleanup.
+    const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
+    if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
+    if (Object.hasOwn(args, 'semanticOffset')) query.semanticOffset = args.semanticOffset;
+    if (useInCurrentTask) query.useInCurrentTask = true;
+    const pending = prepareSkill ? capability.prepare(args.skillRequest, query) : capability.inventory(query);
+    capabilitiesPending.add(pending);
+    try { return await pending; } finally { capabilitiesPending.delete(pending); }
+  }
+  async function searchCatalog(params, nativeWorkspace) {
+    try {
+      if (closing) fail('execution-transport-closing');
+      const args = params.arguments;
+      if (!args || typeof args !== 'object' || Array.isArray(args) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
+          Object.hasOwn(args, 'skillQuery') === Object.hasOwn(args, 'skillRequest') ||
+          Object.keys(args).some(k => !['cwd', 'skillQuery', 'skillRequest', 'semanticOffset'].includes(k)) ||
+          (Object.hasOwn(args, 'semanticOffset') && !Object.hasOwn(args, 'skillQuery'))) {
+        fail('explicit-workspace-and-skill-query-required');
+      }
+      if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(args.cwd)) fail('local-workspace-required');
+      const source = sourceOf(params);
+      const preparing = Object.hasOwn(args, 'skillRequest');
+      if (!preparing) {
+        if (Object.hasOwn(args, 'semanticOffset')) capabilities.semanticOffset(args.semanticOffset);
+        const fallback = inventoryFallback(args, source, capabilities.queryPhrases(args.skillQuery), !nativeWorkspace);
+        if (fallback) return fallback;
+      }
+      rootSource(source);
+      if (!nativeWorkspace) fail('native-workspace-unavailable');
+      if (!samePath(args.cwd, nativeWorkspace)) fail('native-workspace-mismatch');
+      safeDirectory(args.cwd);
+      if (!preparing) return {isError: false, value: await queryCapabilities(args)};
+      const selection = args.skillRequest?.selection;
+      if (!selection || !Object.hasOwn(selection, 'expectedSha256') || !Object.hasOwn(selection, 'expectedPolicySha256')) {
+        fail('reviewed-skill-hashes-required');
+      }
+      const useInCurrentTask = Object.hasOwn(args.skillRequest, 'useInCurrentTask') ? args.skillRequest.useInCurrentTask : false;
+      if (typeof useInCurrentTask !== 'boolean') fail('invalid-task-execution-request');
+      const prepared = await queryCapabilities(args, true, useInCurrentTask);
+      const {origin, source: reviewed, nativeInput, status, process: processState} = prepared;
+      if (useInCurrentTask && typeof prepared.reviewedSource?.text !== 'string') fail('reviewed-skill-source-unavailable');
+      return {isError: false, value: capabilities.boundResult({
+        schema: 'yiyuan-accord-reviewed-skill-item/v1', status, skillItem: nativeInput[1],
+        firstSelection: origin.firstSelection, originalMentionsSkill: origin.originalMentionsSkill,
+        sha256: reviewed.sha256, policySha256: reviewed.policySha256, process: processState,
+        ...(useInCurrentTask ? {reviewedSource: prepared.reviewedSource} : {}),
+        nextStep: useInCurrentTask ?
+          'Apply the reviewed original to the current authorized task and verify its practical result.' :
+          'Check that the destination enables this exact Skill. At the start of its next supported turn, attach the Skill item alongside the original business request. Verify source delivery and its use in the result.',
+      })};
+    } catch (error) {
+      return {isError: true, value: {schema: 'yiyuan-accord-capability-inventory/v1', state: 'unavailable',
+        reason: safeCode(error), ...(error.processState ? {process: error.processState} : {}),
+        claimLimit: 'The requested lookup or preparation is unverified. Use the available evidence and permitted host routes.'}};
+    }
+  }
   async function call(params, requestId = null) {
-    let preparation = null;
+    let preparation = null, transitionSlot, pendingSource;
+    const sourceSignal = (source, cwd) => {
+      if (requestId !== null && pendingSourceRequests.has(requestId)) fail('operation-busy');
+      pendingSource = {source, cwd, controller: new AbortController()};
+      if (requestId !== null) pendingSourceRequests.set(requestId, pendingSource);
+      return pendingSource.controller.signal;
+    };
     try {
       if (closing) fail('execution-transport-closing');
       const args = params.arguments; validate(args);
-      const source = rootSource(params);
+      const source = sourceOf(params);
+      let phrases = [];
+      if (Object.hasOwn(args, 'skillQuery')) {
+        try { phrases = capabilities.queryPhrases(args.skillQuery); }
+        catch (_) { fail('invalid-task-execution-request'); }
+      }
+      if (args.action === 'inventory') {
+        if (Object.hasOwn(args, 'semanticOffset')) {
+          if (!phrases.length) fail('invalid-task-execution-request');
+          capabilities.semanticOffset(args.semanticOffset);
+        }
+        const fallback = inventoryFallback(args, source, phrases);
+        if (fallback) return fallback;
+      }
+      rootSource(source);
+      safeDirectory(args.cwd);
       observe(params);
       if (args.action === 'inventory' || args.action === 'prepare-skill') {
-        if (capabilitiesPending.size >= 2) fail('capability-query-busy');
-        // Keep the helper's measured default query/cleanup windows. A host's
-        // tool timeout is configured separately; never shorten healthy cleanup.
-        const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
-        const pending = args.action === 'inventory' ? capability.inventory(query) : capability.prepare(args.skillRequest, query);
-        capabilitiesPending.add(pending);
-        let value; try { value = await pending; } finally { capabilitiesPending.delete(pending); }
-        if (Buffer.byteLength(JSON.stringify(value)) > 100 * 1024) fail('bounded-capability-result-exceeded');
-        return {isError: false, value};
+        const value = await queryCapabilities(args, args.action === 'prepare-skill');
+        if (args.action === 'inventory' && value?.skillUse) value.skillUse.nativePreparation = {
+          action: 'prepare-skill', requestField: 'skillRequest',
+          when: 'For an authorized native dispatch, pass the original request, delegation and exact reviewed selection. Root prepare also accepts skillRequest with an active checkpoint and complete reconciled input.',
+        };
+        return {isError: false, value: capabilities.boundResult(value)};
       }
       if (args.action === 'prepare') {
         if (slots.size >= 16) reclaimFinishedSlots();
@@ -739,7 +1102,13 @@ function createNativeTaskExecution(options) {
         if (!['epoch', 'scopeRef', 'model', 'intake', 'continuation', 'postRelease', 'authoritySourceRef', 'quiescenceSourceRef'].every(k => text(args[k], k === 'intake' || k === 'continuation' || k === 'postRelease' ? 32768 : 4096)) ||
             args.effort !== undefined && !text(args.effort) ||
             !Number.isSafeInteger(args.expectedRevision) || !Number.isSafeInteger(args.deadlineMs) || args.deadlineMs <= Date.now() || args.deadlineMs > Date.now() + 3600000) fail('invalid-execution-plan');
-        const observed = currentState(source, args.cwd, args, 'prepare-entry');
+        const memo = {};
+        const signal = sourceSignal(source, args.cwd);
+        const checked = currentState(source, args.cwd, args, 'prepare-entry', {memo, signal});
+        const observed = checked?.then ? await checked : checked;
+        if (checked?.then) checkSourceRead(args.deadlineMs, signal);
+        if (slots.size >= 16) reclaimFinishedSlots();
+        if (slots.size >= 16) fail('execution-operation-limit');
         const baseline = writeBaseline(args, observed);
         const quiescence = observed.snapshot.inspection.inputs.find(row => row.path === args.quiescenceSourceRef && row.current.present === true);
         if (!quiescence) fail('quiescence-protected-source-required');
@@ -760,15 +1129,15 @@ function createNativeTaskExecution(options) {
         }
         const slot = {id, dir, cwd: args.cwd, source, caller: source, bytes: 0, recorder,
           expected: {epoch: args.epoch, expectedRevision: args.expectedRevision, deadlineMs: args.deadlineMs},
-          requestedDeadlineMs: args.deadlineMs, failure: null, review: null};
-        const current = stage => {
-          if (slot.caller.turnId !== source.turnId || slot.caller.model !== source.model || slot.caller.hostVersion !== source.hostVersion) fail('source-host-or-turn-changed');
-          const now = currentState(slot.caller, args.cwd, slot.expected, stage);
+          requestedDeadlineMs: args.deadlineMs, failure: null, review: null, guardCancellation: new AbortController()};
+        const useSource = (now, stage) => {
+          if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           const row = now.snapshot.inspection.inputs.find(x => x.path === args.quiescenceSourceRef && x.current.present === true);
           if (!row || row.current.sha256 !== quiescence.current.sha256) fail('quiescence-source-changed');
-          if (slot.skillSource) {
-            const skill = slot.skillSource, policy = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
-            if (hash(readFile(skill.realPath)) !== skill.sha256 ||
+          for (const skill of slot.skillSources || []) {
+            const policy = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
+            if (!samePath(fs.realpathSync(skill.path), skill.realPath) ||
+                hash(readFile(skill.realPath)) !== skill.sha256 ||
                 (fs.existsSync(policy) ? hash(readFile(policy)) : null) !== skill.policySha256) fail('skill-source-changed');
           }
           if (slot.outputReview && (slot.review || stage === 'after-' + slot.outputReview.stage) &&
@@ -776,20 +1145,37 @@ function createNativeTaskExecution(options) {
           return {...now.facts, quiescence: {noInFlightEffects: true, noOtherWriters: true,
             evidenceRef: 'root-reviewed-protected-source:' + row.path + ':' + row.current.sha256}};
         };
+        const current = (stage, {monitor = false, signal} = {}) => {
+          if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
+          const owned = slot.guardCancellation.signal;
+          const gateSignal = signal ? AbortSignal.any([signal, owned]) : owned;
+          // Acknowledgment can arrive after the target has already opened an output.
+          const inFlightCheck = monitor || stage === 'after-turn/start';
+          const activeWriteOutputs = inFlightCheck && baseline && TARGET_WRITE_PHASES.has(slot.engine?.inspect().phase)
+            ? baseline.map(output => output.path) : undefined;
+          const now = currentState(slot.caller, args.cwd, slot.expected, stage,
+            {memo, monitor, signal: gateSignal, activeWriteOutputs});
+          return now?.then ? now.then(observed => useSource(observed, stage)) : useSource(now, stage);
+        };
         slot.current = current;
         if (baseline) slot.baseline = {fingerprints: outputHashes(baseline),
           evidence: putEvidence(slot, {kind: 'selected-write-files', files: baseline})};
         slot.engine = createExternalHandoff({source, recorder, current,
+          authoritySourceRef: args.authoritySourceRef, requestedScope: args.scopeRef,
           async prepareSkill(request) {
-            current();
+            await current('skill-source-prepare');
             if (capabilitiesPending.size >= 2) fail('capability-query-busy');
-            const pending = capability.prepare(request, {cwd: args.cwd,
+            const batch = Array.isArray(request);
+            const pending = capability[batch ? 'prepareBatch' : 'prepare'](request, {cwd: args.cwd,
               ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})});
             capabilitiesPending.add(pending);
             let result;
             try { result = await pending; } finally { capabilitiesPending.delete(pending); }
-            if (slot.skillSource && hash(JSON.stringify(result.source)) !== hash(JSON.stringify(slot.skillSource))) fail('skill-source-changed');
-            slot.skillSource = clone(result.source); current(); return result;
+            const sources = (batch ? result : [result]).map(item => item.source);
+            if (slot.skillSources && hash(JSON.stringify(sources)) !== hash(JSON.stringify(slot.skillSources))) fail('skill-source-changed');
+            slot.skillSources = clone(sources);
+            await current('skill-source-confirm');
+            return result;
           },
           nativeFactory: async opts => {
             try { return await factory({...opts, source}); }
@@ -799,9 +1185,9 @@ function createNativeTaskExecution(options) {
               throw error;
             }
           },
-          verify(stage, supplied, state) {
+          async verify(stage, supplied, state) {
             if (closing || slot.review) fail('review-state-unavailable');
-            current();
+            await current('review-' + stage);
             let writes = null;
             if (baseline) {
               const files = outputFiles(args.cwd, args.writeScope.outputs), fingerprints = outputHashes(files);
@@ -826,14 +1212,19 @@ function createNativeTaskExecution(options) {
         slots.set(id, slot);
         preparation = null; // The registered slot now owns its recorder and evidence.
         if (requestId !== null) requestOperations.set(requestId, slot);
-        const plan = Object.fromEntries(['model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'sandbox', 'writeScope'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
+        const plan = Object.fromEntries(['model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
         return {isError: false, value: launch(slot, () => slot.engine.prepare({...plan, cwd: args.cwd, transferId: id, scopeRef}))};
       }
       const slot = load(source, args.cwd, args.operationId);
       if (args.action === 'reconcile' || args.action === 'reconcile-target') {
-        const value = beginReconciliation(slot, args, source, args.action === 'reconcile-target');
-        if (requestId !== null) requestOperations.set(requestId, slots.get(slot.id));
-        return {isError: false, value};
+        if (pendingReconciliations.has(slot.id)) fail('operation-busy');
+        const signal = sourceSignal(source, args.cwd);
+        pendingReconciliations.set(slot.id, pendingSource.controller);
+        try {
+          const value = await beginReconciliation(slot, args, source, args.action === 'reconcile-target', signal);
+          if (requestId !== null) requestOperations.set(requestId, slots.get(slot.id));
+          return {isError: false, value};
+        } finally { pendingReconciliations.delete(slot.id); }
       }
       if (args.action === 'read-evidence') {
         if (!/^[a-f0-9]{64}$/.test(args.evidenceId || '') || !Number.isSafeInteger(args.offset ?? 0) || (args.offset ?? 0) < 0 ||
@@ -847,6 +1238,13 @@ function createNativeTaskExecution(options) {
           offset, text: body.slice(offset, end), totalChars: body.length, complete: end === body.length,
           next: end === body.length ? null : {operationId: slot.id, evidenceId: args.evidenceId, offset: end}}};
       }
+      if (args.action === 'inspect' && args.applicationGraph) return {isError: false,
+        value: {operationId: slot.id, applicationGraph: handoffGraph(slot, source)}};
+      if (args.action === 'cancel' && pendingReconciliations.has(slot.id)) {
+        if (!text(args.reason)) fail('cancel-reason-required');
+        pendingReconciliations.get(slot.id).abort();
+        return {isError: false, value: slot.saved || save(slot)};
+      }
       if (slot.saved) return {isError: args.action !== 'inspect', value: {...slot.saved,
         reconciliationBasis: stoppedBasis(slot), targetReconciliationBasis: stoppedBasis(slot, true)}};
       if (args.action === 'inspect') return {isError: false, value: save(slot)};
@@ -854,7 +1252,13 @@ function createNativeTaskExecution(options) {
         if (!text(args.reason)) fail('cancel-reason-required');
         return {isError: false, value: await stop(slot, args.reason)};
       }
-      slot.current();
+      if (slot.transitionCheck) fail('operation-busy');
+      const signal = sourceSignal(source, args.cwd);
+      slot.transitionCheck = pendingSource;
+      transitionSlot = slot;
+      await slot.current('request-' + args.action, {signal});
+      checkSourceRead(slot.expected?.deadlineMs ?? slot.recovery?.deadlineMs, signal);
+      if (slot.guardCancellation?.signal.aborted || slot.recorderClosed) fail('operation-not-executable');
       if (args.action === 'review') {
         const review = slot.review;
         if (!review || args.reviewId !== review.id || args.observationSha256 !== review.evidence.sha256 ||
@@ -863,20 +1267,27 @@ function createNativeTaskExecution(options) {
         if (hash(bytes) !== args.observationSha256) fail('execution-evidence-changed');
         const decision = putEvidence(slot, {reviewId: review.id, observationSha256: args.observationSha256,
           stage: review.stage, decision: args.decision, sourceRef: args.sourceRef,
+          ...(args.decision === 'deny' && slot.lastDeniedReview ? {previousDenialSha256: slot.lastDeniedReview.sha256} : {}),
           nativeSource: {threadId: source.threadId, turnId: source.turnId, callId: source.callId}});
+        if (args.decision === 'deny') slot.lastDeniedReview = decision;
         slot.review = null;
-        if (slot.recovery?.target) {
-          slot.running = finishTargetReconciliation(slot, args, source, decision, review);
+        if (slot.recovery) {
+          if (requestId !== null) requestOperations.set(requestId, slot);
+          slot.running = slot.recovery.target
+            ? finishTargetReconciliation(slot, args, source, decision, review, signal)
+            : finishReconciliation(slot, args, source, decision, review, signal);
           return {isError: false, value: await slot.running};
         }
-        if (slot.recovery) return {isError: false, value: finishReconciliation(slot, args, source, decision, review)};
         review.resolve({decision: args.decision, evidenceRef: decision.sha256});
         return {isError: false, value: save(slot)};
       }
-      if (args.action === 'commit' || args.action === 'release') {
+      if (args.action === 'supplement-intake' || args.action === 'commit' || args.action === 'release') {
         if (slot.recovery) fail('operation-not-executable');
+        const run = args.action === 'supplement-intake' ? () => slot.engine.supplement({input: args.intake, sourceRef: args.sourceRef})
+          : () => slot.engine[args.action]({requestedByCall: source.callId});
+        const value = launch(slot, run);
         if (requestId !== null) requestOperations.set(requestId, slot);
-        return {isError: false, value: launch(slot, () => slot.engine[args.action]({requestedByCall: source.callId}))};
+        return {isError: false, value};
       }
       fail('invalid-task-execution-request');
     } catch (error) { return {isError: true, value: {schema: 'yiyuan-accord-task-execution/v1', state: 'unavailable', reason: safeCode(error),
@@ -884,11 +1295,17 @@ function createNativeTaskExecution(options) {
       ...(error.sourceObservation ? {sourceObservation: error.sourceObservation} : {}),
       ...(error.recorderCleanup?.state === 'close-unverified' ? {recorderCleanup:
         {state: 'close-unverified', code: safeCode({code: error.recorderCleanup.code})}} : {}),
-      ...(error.processState ? {process: Object.fromEntries(['pid', 'started', 'exitObserved', 'closeObserved', 'exitCode', 'signal', 'forced', 'terminationAttempt', 'queryPhase', 'terminationExitCode', 'terminationSignal', 'terminationError', 'terminationElapsedMs', 'primaryFallback', 'descendantVerification'].filter(key => Object.hasOwn(error.processState, key)).map(key => [key, error.processState[key]]))} : {}),
+      ...(error.processState ? {process: Object.fromEntries(['pid', 'started', 'exitObserved', 'closeObserved', 'exitCode', 'signal', 'forced', 'terminationAttempt', 'queryPhase', 'terminationExitCode', 'terminationSignal', 'terminationError', 'terminationElapsedMs', 'terminationScope', 'primaryFallback', 'descendantVerification', 'processGroupId', 'processGroupState', 'groupSample'].filter(key => Object.hasOwn(error.processState, key)).map(key => [key, error.processState[key]]))} : {}),
       claimLimit: 'No new authority or success is implied. Inspect the exact existing operation before retrying an uncertain effect.'}}; }
+    finally {
+      if (pendingSource && pendingSourceRequests.get(requestId) === pendingSource) pendingSourceRequests.delete(requestId);
+      if (transitionSlot && transitionSlot.transitionCheck === pendingSource) transitionSlot.transitionCheck = null;
+    }
   }
   async function close() {
     closing = true;
+    for (const pending of pendingSourceRequests.values()) pending.controller.abort();
+    for (const controller of pendingReconciliations.values()) controller.abort();
     const results = await Promise.allSettled([...slots.values()].map(async slot => {
       const result = await stop(slot, 'MCP transport closed');
       slot.recorder.close(); slot.recorderClosed = true; return result;
@@ -896,10 +1313,10 @@ function createNativeTaskExecution(options) {
     const recorderResults = await Promise.allSettled([...pendingRecorderClosures].map(async ([dir, recorder]) => {
       recorder.close(); pendingRecorderClosures.delete(dir); return {state: 'preparation-recorder-closed'};
     }));
-    await Promise.allSettled([...capabilitiesPending]);
+    await Promise.allSettled([...capabilitiesPending, ...Array.from(sourceReads.values(), scan => scan.promise)]);
     return [...results, ...recorderResults].map(row => row.status === 'fulfilled' ? row.value : {state: 'cleanup-unverified'});
   }
-  return Object.freeze({call, close, observe, cancelRequest});
+  return Object.freeze({call, close, observe, cancelRequest, searchCatalog});
 }
 function safeCode(error) { return /^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(error?.code || error?.message || '') ? error.code || error.message : 'task-execution-unavailable'; }
-module.exports = {TOOL, createNativeTaskExecution};
+module.exports = {TOOL, CATALOG_TOOL, createNativeTaskExecution};

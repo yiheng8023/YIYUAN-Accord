@@ -38,7 +38,7 @@
     "resumeReconciliation": "SessionStart/resume-gates-old-binding; new-native-input-or-retained-input-replay; caller-rechecks-authority-effects-and-writer; input-loss-replay-remains-strict",
     "contextAssessment": "assess-context: read-only caller-bound forecasts; native-window-not-occupancy; reserve-takeover-and-recovery; unknown-without-evidence; no-dispatch-or-release-authority",
     "contextSignals": "--context-signals: caller-owned App Server notifications; connection-and-turn-bound capacity; invalidate-on-reroute-compaction-disconnect-expiry; no-live-occupancy-inference",
-    "nativeContext": "observe-context: bounded read of Hook-bound current rollout metadata; assess-context nativeContext=true consumes fresh response counters with sourced tail forecasts; changed-generation-reassess; missing-is-unknown; no-transcript-text-or-dispatch",
+    "nativeContext": "observe-context: bounded read of Hook-bound current rollout metadata; assess-context nativeContext=true consumes fresh response counters and retained-input byte reserve against observed response spans and rebuilds; changed-generation-reassess; missing-is-unknown; no-transcript-text-or-dispatch",
     "nativeHostObservation": "UserPromptSubmit model/permission_mode snapshots; missing-is-unknown; changed-host-continuation-invalidates-old-readiness-without-new-user-authority; no-collaboration-mode-or-all-settings-inference",
     "storage": {
       "default": "user-home/.yiyuan-accord/task-state",
@@ -55,8 +55,8 @@
     "tool": "inspect_task_state",
     "inputTool": "read_task_input",
     "stateTool": "manage_task_state",
-    "stateWrite": "root-native-metadata-bound bind/pause/retire; caller epoch/revision retained; native turn checked at read and publication; reasons are not authorization; no business-file write or host-mode change",
-    "inputRead": "root-native-metadata-bound read-native-input; bounded Unicode pages with receipt-bound next cursor; preserve input-loss/resume/interruption flags; captured input is not complete history, replay or authority",
+    "stateWrite": "root-native-metadata-bound bind/pause/retire/reconcile-input/renew-input-origin; caller epoch/revision retained; native turn checked at read and publication; reasons are not authorization; no business-file write or host-mode change",
+    "inputRead": "root-native-metadata-bound bounded Unicode pages and selected native source parts with receipt-bound cursors; preserve input-loss/resume/interruption flags; captured input is not complete history, replay or authority",
     "scope": "calling-thread-metadata-and-explicit-caller-selected-workspace",
     "effect": "checkpoint reads do not write checkpoint/business files or dispatch; shared handler may stop existing owned execution and retain operation evidence on invalid source; separate explicit bounded execution and independent review",
     "identity": "Codex callId and x-codex-turn-metadata; root-thread-only-checkpoint-access; descendant-shared-session-remains-unavailable; metadata-is-not-authentication",
@@ -70,7 +70,8 @@
       "envVars": [
         "YIYUAN_ACCORD_TASK_STATE_DIR",
         "CODEX_HOME",
-        "CODEX_CLI_PATH"
+        "CODEX_CLI_PATH",
+        "CODEX_APP_RUNTIME_CLI_PATH"
       ],
       "startupTimeoutSeconds": 10,
       "toolTimeoutSeconds": 30
@@ -134,18 +135,19 @@
     "startupEntry": "SessionStart/startup and clear inject shared core guidance and same-package detail paths without reading or writing task-state storage; no receipt, restored state or new authority. Node and current Hook trust remain prerequisites.",
     "metaGuidance": {
       "source": "skills/deliver-demand-driven-outcome/references/meta-guidance.md",
-      "sourceSha256": "14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026",
-      "sourceBytes": 4656,
+      "sourceSha256": "1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff",
+      "sourceBytes": 5825,
       "effect": "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand",
       "subagentEvent": "SubagentStart-guidance-only; no-parent-task-state-access",
       "additionalContextLimit": 4000,
       "limits": "host-priority-and-user-authority-preserved; enabled-trusted-host-support-required; injection-is-not-behavior-or-all-surface-coverage",
       "sourceLanguage": "en",
       "originalSource": "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
-      "originalSourceSha256": "9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a",
-      "originalSourceBytes": 3418,
+      "originalSourceSha256": "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f",
+      "originalSourceBytes": 4157,
       "originalSourceLanguage": "zh-CN"
-    }
+    },
+    "toolFailureFeedback": "Trusted Bash PostToolUse checks the completed command ID. Bash/MCP PreToolUse checks recent failures. Both read a 16 KiB tail via accord-state, up to 64 KiB for bound model progress. A failure requires up to 64 KiB of header. Only verified failures return advice."
   },
   "nativeOnboarding": {
     "manifestField": "extensions.com.openai.onboardingSkill",

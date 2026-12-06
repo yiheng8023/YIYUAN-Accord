@@ -411,27 +411,60 @@ function externalNaturalClose(closed) {
     Number.isSafeInteger(closed.pid) && closed.pid > 0 && closed.recoveryRequired === false && closed.terminationAttempt === null;
 }
 
-function externalIntakeReceipt(state, receipt, connection) {
+function verifiedIntakeTurns(state) {
+  const intake = state.intake, rows = state.intakeSupplements ?? [];
+  if (!state.target?.threadId || !intake || intake.threadId !== state.target.threadId || intake.terminal !== 'completed' ||
+      typeof intake.turnId !== 'string' || !intake.turnId.trim() || !Array.isArray(rows) || rows.length > 4) return null;
+  const cold = intake.coldBinding;
+  let previous = cold?.receipt;
+  const turns = [intake], seen = new Set([intake.turnId]);
+  for (const row of rows) {
+    const binding = row?.supplementBinding, receipt = binding?.receipt;
+    if (cold?.kind !== 'external-target-cold-intake/v1' || !previous?.requestRef || !binding || !receipt ||
+        binding.sequence !== turns.length || binding.scopeRef !== state.scopeRef || binding.intakeBindingSha256 !== stateDigest(cold) ||
+        !isDeepStrictEqual(binding.previousReceipt, previous) || typeof binding.sourceRef !== 'string' || !binding.sourceRef.trim() ||
+        !/^[a-f0-9]{64}$/.test(binding.inputSha256) || !/^[a-f0-9]{64}$/.test(receipt.inputSha256) ||
+        row.threadId !== state.target.threadId || row.terminal !== 'completed' || receipt.threadId !== row.threadId ||
+        typeof row.turnId !== 'string' || !row.turnId.trim() || receipt.turnId !== row.turnId || seen.has(row.turnId) ||
+        typeof receipt.itemId !== 'string' || !receipt.itemId.trim() || receipt.requestRef?.method !== 'turn/start' ||
+        receipt.requestRef.connectionId !== previous.requestRef.connectionId || receipt.requestRef.hostVersion !== previous.requestRef.hostVersion ||
+        !Array.isArray(row.events)) return null;
+    const inputs = row.events.filter(event => event?.itemType === 'userMessage');
+    if (inputs.length !== 1 || inputs[0].method !== 'item/completed' || inputs[0].threadId !== receipt.threadId ||
+        inputs[0].turnId !== receipt.turnId || inputs[0].itemId !== receipt.itemId || inputs[0].inputSha256 !== receipt.inputSha256) return null;
+    turns.push(row); seen.add(row.turnId); previous = receipt;
+  }
+  return turns;
+}
+
+function externalIntakeReceipt(state, receipt, connection, intake) {
   const request = receipt?.request;
+  const observed = intake.supplementBinding?.receipt ?? intake.coldBinding?.receipt;
   return receipt?.method === 'turn/start' && request?.method === 'turn/start' &&
     request.params?.threadId === state.target.threadId &&
     isDeepStrictEqual(request.params.sandboxPolicy, {type: 'readOnly'}) &&
     request.requestRef?.method === 'turn/start' && request.requestRef.connectionId === connection?.connectionId &&
     request.requestRef.hostVersion === connection?.hostVersion &&
     typeof request.requestRef.requestId === 'string' && request.requestRef.requestId.trim() &&
-    receipt.response?.turn?.id === state.intake.turnId;
+    receipt.response?.turn?.id === intake.turnId &&
+    (!observed || isDeepStrictEqual(observed.requestRef, request.requestRef));
+}
+
+function workspaceWriteResumeParams(threadId) {
+  return {threadId, excludeTurns: true, sandbox: 'workspace-write', approvalPolicy: 'never', config: {
+    sandbox_workspace_write: {writable_roots: [], network_access: false,
+      exclude_tmpdir_env_var: true, exclude_slash_tmp: true}}};
 }
 
 function externalStoppedIntake(state, lease) {
-  const intake = state.intake;
+  const intakes = verifiedIntakeTurns(state);
   if (!(state.writer === 'source' && state.writerThreadId === state.source.threadId &&
     lease.writerThreadId === state.source.threadId && state.sourceRecovery === 'retained' &&
-    state.turnStarts === 1 && state.pendingEffect === null &&
-    intake?.threadId === state.target.threadId && typeof intake.turnId === 'string' && intake.turnId.trim() &&
-    intake.terminal === 'completed' && !state.stoppedTurn && !state.firstContinuation &&
+    intakes && state.turnStarts === intakes.length && state.pendingEffect === null && !state.stoppedTurn && !state.firstContinuation &&
     !state.postReleaseTurn && !state.release && !state.verification?.commit)) return false;
+  const intake = intakes.at(-1);
   if (['intake-complete', 'awaiting-intake-review'].includes(state.failure?.priorPhase)) {
-    return externalIntakeReceipt(state, state.lastNativeReceipt, state.connection);
+    return externalIntakeReceipt(state, state.lastNativeReceipt, state.connection, intake);
   }
   const prior = state.priorNative, receipt = state.lastNativeReceipt, request = receipt?.request;
   if (state.failure?.priorPhase !== 'write-policy-transition' || state.plan?.sandbox !== 'workspace-write' ||
@@ -439,13 +472,14 @@ function externalStoppedIntake(state, lease) {
       !externalNaturalClose(prior?.closure) || typeof prior?.connection?.connectionId !== 'string' ||
       !prior.connection.connectionId.trim() || prior.connection.connectionId === state.connection?.connectionId ||
       prior.connection.hostVersion !== state.connection?.hostVersion ||
-      !externalIntakeReceipt(state, prior.intakeReceipt, prior.connection)) return false;
+      !externalIntakeReceipt(state, prior.intakeReceipt, prior.connection, intake)) return false;
   if (isDeepStrictEqual(receipt, prior.intakeReceipt)) return !Object.hasOwn(state, 'writePolicy');
+  const expectedResume = workspaceWriteResumeParams(state.target.threadId);
+  // Older operations used CLI-style dotted keys. Preserve recovery for their exact recorded request.
+  const legacyResume = {...expectedResume, config: Object.fromEntries(
+    Object.entries(expectedResume.config.sandbox_workspace_write).map(([key, value]) => ['sandbox_workspace_write.' + key, value]))};
   return receipt?.method === 'thread/resume' && request?.method === 'thread/resume' &&
-    isDeepStrictEqual(request.params, {threadId: state.target.threadId, excludeTurns: true,
-      sandbox: 'workspace-write', approvalPolicy: 'never', config: {
-        'sandbox_workspace_write.writable_roots': [], 'sandbox_workspace_write.network_access': false,
-        'sandbox_workspace_write.exclude_tmpdir_env_var': true, 'sandbox_workspace_write.exclude_slash_tmp': true}}) &&
+    (isDeepStrictEqual(request.params, expectedResume) || isDeepStrictEqual(request.params, legacyResume)) &&
     request.requestRef?.method === 'thread/resume' && request.requestRef.connectionId === state.connection?.connectionId &&
     request.requestRef.hostVersion === state.connection?.hostVersion &&
     typeof request.requestRef.requestId === 'string' && request.requestRef.requestId.trim() &&
@@ -485,13 +519,17 @@ function noteUnverifiedClose(cause, closeError) {
 function openCarrierRecorder(options) {
   if (!plainObject(options)) throw new TypeError('options must be an object');
   for (const key of Object.keys(options)) {
-    if (!['path', 'create', 'busyTimeoutMs'].includes(key)) {
+    if (!['path', 'create', 'readOnly', 'busyTimeoutMs'].includes(key)) {
       throw new TypeError(`unsupported option: ${key}`);
     }
   }
   const create = options.create === true;
   if (Object.hasOwn(options, 'create') && typeof options.create !== 'boolean') {
     throw new TypeError('create must be a boolean');
+  }
+  const readOnly = options.readOnly === true;
+  if ((Object.hasOwn(options, 'readOnly') && typeof options.readOnly !== 'boolean') || (readOnly && create)) {
+    throw new TypeError('readOnly must be a boolean and requires an existing recorder');
   }
   const busyTimeoutMs = Object.hasOwn(options, 'busyTimeoutMs') ? options.busyTimeoutMs : DEFAULT_BUSY_TIMEOUT_MS;
   if (!Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0 || busyTimeoutMs > MAX_BUSY_TIMEOUT_MS) {
@@ -515,6 +553,10 @@ function openCarrierRecorder(options) {
           readOnly: true, allowExtension: false, timeout: busyTimeoutMs,
         });
         validateDatabase(inspection);
+        if (readOnly) {
+          database = inspection;
+          inspection = null;
+        }
       } catch (cause) { inspectionFailure = cause; throw cause; }
       finally {
         if (inspection) {
@@ -524,11 +566,13 @@ function openCarrierRecorder(options) {
           }
         }
       }
-      statOrdinary(databasePath, false);
-      database = new DatabaseSync(databasePath, {allowExtension: false, timeout: busyTimeoutMs});
-      validateDatabase(database);
-      database.exec('PRAGMA synchronous=FULL');
-      database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
+      if (!readOnly) {
+        statOrdinary(databasePath, false);
+        database = new DatabaseSync(databasePath, {allowExtension: false, timeout: busyTimeoutMs});
+        validateDatabase(database);
+        database.exec('PRAGMA synchronous=FULL');
+        database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
+      }
     }
     getScope = database.prepare(
       'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes WHERE scope_ref = ?',
@@ -605,7 +649,7 @@ function openCarrierRecorder(options) {
     });
   }
 
-  function begin(transferId, planDigest, initialState) {
+  function begin(transferId, planDigest, initialState, expectedScope) {
     ensureOpen();
     text(transferId, 'transferId');
     text(planDigest, 'planDigest');
@@ -615,6 +659,7 @@ function openCarrierRecorder(options) {
     }
     const scopeRef = text(normalized.scopeRef, 'initialState.scopeRef');
     const writerThreadId = text(normalized.writerThreadId, 'initialState.writerThreadId');
+    const expected = expectedScope === undefined ? null : inactiveScopeSnapshot(expectedScope, scopeRef);
     if (!plainObject(normalized.source) || normalized.source.threadId !== writerThreadId) {
       throw new TypeError('initial state source writer differs');
     }
@@ -622,7 +667,8 @@ function openCarrierRecorder(options) {
       const prior = getTransfer.get(transferId);
       if (prior) return immutable({created: false, revision: prior.revision});
       const scope = getScope.get(scopeRef);
-      if (!scope || scope.active_transfer_id !== null || scope.writer_thread_id !== writerThreadId) {
+      if (!scope || scope.active_transfer_id !== null || scope.writer_thread_id !== writerThreadId ||
+          expected && (expected.writerThreadId !== writerThreadId || expected.token !== scope.fence_token)) {
         return immutable({created: false, revision: 0});
       }
       const fenceToken = token();
@@ -636,6 +682,11 @@ function openCarrierRecorder(options) {
         scopeRef, transferId, token: fenceToken, writerThreadId,
       }});
     });
+  }
+
+  function beginFromScope(transferId, planDigest, initialState, expectedScope) {
+    if (expectedScope === undefined) throw new TypeError('expectedScope is required');
+    return begin(transferId, planDigest, initialState, expectedScope);
   }
 
   function compareAndSet(transferId, revision, nextState, expectedLease) {
@@ -685,6 +736,7 @@ function openCarrierRecorder(options) {
       }
       return immutable({
         revision: transfer.revision,
+        settled: transfer.settled === 1,
         state: parseState(transfer.state_json),
         lease: leaseView(scope),
       });
@@ -692,21 +744,36 @@ function openCarrierRecorder(options) {
   }
 
   function settle(transferId, revision, expectedLease) {
+    return settleTransfer(transferId, revision, expectedLease, null);
+  }
+
+  function settleOwnerTransfer(transferId, revision, expectedLease, review, assertCurrent) {
+    if (!plainObject(review) || typeof assertCurrent !== 'function') {
+      reject('OWNER_REVIEW_REQUIRED', 'owner adoption needs a current source guard and independent review');
+    }
+    return settleTransfer(transferId, revision, expectedLease, {review: immutable(review), assertCurrent});
+  }
+
+  function readSettlementState(transferId, revision, lease, conflictMessage) {
+    const transfer = getTransfer.get(transferId);
+    const scope = getScope.get(lease.scopeRef);
+    if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
+        transfer.scope_ref !== lease.scopeRef || lease.transferId !== transferId ||
+        !scope || scope.active_transfer_id !== transferId ||
+        scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) {
+      reject('CAS_CONFLICT', conflictMessage);
+    }
+    return parseState(transfer.state_json);
+  }
+
+  function settleTransfer(transferId, revision, expectedLease, owner) {
     ensureOpen();
     text(transferId, 'transferId');
     safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return transaction(database, 'IMMEDIATE', () => {
-      const transfer = getTransfer.get(transferId);
-      const scope = getScope.get(lease.scopeRef);
-      if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
-          transfer.scope_ref !== lease.scopeRef || !scope ||
-          scope.active_transfer_id !== transferId || scope.writer_thread_id !== lease.writerThreadId ||
-          scope.fence_token !== lease.token) {
-        reject('CAS_CONFLICT', 'scope lease or transfer revision changed');
-      }
-      const state = parseState(transfer.state_json);
+      const state = readSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
       const complete = state.phase === 'source-subscription-released' && state.pendingEffect === null &&
         state.writer === 'target' && state.writerThreadId === lease.writerThreadId &&
         state.sourceRecovery === 'retained' && plainObject(state.source) &&
@@ -718,6 +785,23 @@ function openCarrierRecorder(options) {
         plainObject(state.verification) && typeof state.verification.release === 'string' &&
         Boolean(state.verification.release.trim());
       if (!complete) reject('TRANSFER_NOT_SETTLEABLE', 'transfer has not reached a verified released shape');
+      if (state.ownerDecision || owner) {
+        const original = state.ownerDecision, review = owner?.review;
+        if (!review || !original || original.origin !== 'connection-owner' ||
+            !isDeepStrictEqual(review.ownerDecision, original) ||
+            review.connectionId !== state.connection?.connectionId ||
+            review.authorityRef !== state.authorityRef || review.stateRef !== state.stateRef ||
+            review.writerThreadId !== lease.writerThreadId ||
+            state.releaseObservation?.nativeStatus !== 'unsubscribed') {
+          reject('OWNER_REVIEW_REQUIRED', 'owner transfer requires its independently verified adoption');
+        }
+        text(review.sourceRef, 'review.sourceRef');
+        const guardResult = owner.assertCurrent();
+        if (guardResult !== undefined) {
+          if (typeof guardResult?.then === 'function') Promise.resolve(guardResult).catch(() => {});
+          reject('OWNER_REVIEW_REQUIRED', 'owner source guard must complete synchronously');
+        }
+      }
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
       const nextRevision = revision + 1;
       const nextToken = token();
@@ -746,14 +830,7 @@ function openCarrierRecorder(options) {
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     const receipt = immutable(reconciliation);
     return transaction(database, 'IMMEDIATE', () => {
-      const transfer = getTransfer.get(transferId);
-      const scope = getScope.get(lease.scopeRef);
-      if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
-          transfer.scope_ref !== lease.scopeRef || !scope || scope.active_transfer_id !== transferId ||
-          scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) {
-        reject('CAS_CONFLICT', 'scope lease or transfer revision changed');
-      }
-      const state = parseState(transfer.state_json);
+      const state = readSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
       const targetId = state.target?.threadId ?? null;
       if (!['held', 'reconciliation-required'].includes(state.phase) || state.pendingEffect !== null ||
           state.writer !== 'source' || state.writerThreadId !== lease.writerThreadId ||
@@ -798,13 +875,8 @@ function openCarrierRecorder(options) {
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return transaction(database, 'IMMEDIATE', () => {
-      const transfer = getTransfer.get(transferId), scope = getScope.get(lease.scopeRef);
-      if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
-          transfer.scope_ref !== lease.scopeRef || !scope || scope.active_transfer_id !== transferId ||
-          scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) {
-        reject('CAS_CONFLICT', 'external transfer lease or revision changed');
-      }
-      const state = parseState(transfer.state_json), targetId = state.target?.threadId;
+      const state = readSettlementState(transferId, revision, lease, 'external transfer lease or revision changed');
+      const targetId = state.target?.threadId;
       const complete = state.kind === 'external-source-handoff/v1' && state.phase === 'external-completed' &&
         state.pendingEffect === null && state.writer === 'target' && state.writerThreadId === targetId &&
         targetId === lease.writerThreadId && state.sourceRecovery === 'controller-owned' &&
@@ -841,11 +913,7 @@ function openCarrierRecorder(options) {
     const lease = exactLease(expectedLease), receipt = immutable(reconciliation);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return transaction(database, 'IMMEDIATE', () => {
-      const transfer = getTransfer.get(transferId), scope = getScope.get(lease.scopeRef);
-      if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
-          transfer.scope_ref !== lease.scopeRef || !scope || scope.active_transfer_id !== transferId ||
-          scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) reject('CAS_CONFLICT', 'external stopped lease changed');
-      const state = parseState(transfer.state_json);
+      const state = readSettlementState(transferId, revision, lease, 'external stopped lease changed');
       if (!externalStopped(state, lease) || receipt.kind !== 'external-known-stopped' ||
           receipt.recordRevision !== revision || receipt.recordSha256 !== stateDigest(state) ||
           receipt.leaseSha256 !== stateDigest(lease) || receipt.originalPhase !== state.phase ||
@@ -889,11 +957,8 @@ function openCarrierRecorder(options) {
     ensureOpen(); text(transferId, 'transferId'); safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease), receipt = immutable(reconciliation);
     return transaction(database, 'IMMEDIATE', () => {
-      const transfer = getTransfer.get(transferId), scope = getScope.get(lease.scopeRef);
-      if (!transfer || transfer.settled !== 0 || transfer.revision !== revision || transfer.scope_ref !== lease.scopeRef ||
-          lease.transferId !== transferId || !scope || scope.active_transfer_id !== transferId ||
-          scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) reject('CAS_CONFLICT', 'target recovery lease changed');
-      const state = parseState(transfer.state_json), current = receipt.currentSource;
+      const state = readSettlementState(transferId, revision, lease, 'target recovery lease changed');
+      const current = receipt.currentSource;
       if (!externalStoppedTarget(state, lease) || receipt.kind !== 'external-known-stopped-target' ||
           state.writer === 'source' && receipt.writerDisposition !== 'source-current' ||
           receipt.recordRevision !== revision || receipt.recordSha256 !== stateDigest(state) || receipt.leaseSha256 !== stateDigest(lease) ||
@@ -933,8 +998,9 @@ function openCarrierRecorder(options) {
     });
   }
 
-  return Object.freeze({bindScope, readScope, claimScope, begin, compareAndSet, read, settle, settleFailedTransfer, settleExternal,
+  if (readOnly) return Object.freeze({readScope, read, close});
+  return Object.freeze({bindScope, readScope, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 
-module.exports = {openCarrierRecorder, CarrierRecorderError};
+module.exports = {openCarrierRecorder, CarrierRecorderError, workspaceWriteResumeParams, verifiedIntakeTurns};

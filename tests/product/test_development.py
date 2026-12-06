@@ -17,7 +17,7 @@ from tests.product.git_fixture import owned_git_environment
 
 from yiyuan_accord.development import (
     DEVELOPMENT_FILE, development_contract_errors, development_is_declared,
-    verify_development,
+    query_release_graph, verify_development,
 )
 
 
@@ -32,6 +32,7 @@ R105_TARGET = "3.3.16"
 R108_TARGET = "3.3.17"
 R115_TARGET = "3.3.18"
 R133_TARGET = "3.3.19"
+R147_TARGET = "3.3.20"
 
 
 def historical_development():
@@ -338,6 +339,12 @@ class SkillReferencePackageTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertEqual(foundation(version), translated)
 
+        self.assertEqual(foundation('3.3.20-dev.77+r223'), translated)
+        final = foundation('3.3.20')
+        self.assertEqual(final['sourceSha256'], '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff')
+        self.assertEqual(final['originalSourceSha256'], '41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f')
+        self.assertEqual(foundation('3.3.20-dev.78+guidance.31cb607'), final)
+
     def test_v332_execution_tool_description_is_version_bound(self):
         from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         options = dict(development_schema=V5_SCHEMA, native_state_mcp=True,
@@ -349,27 +356,14 @@ class SkillReferencePackageTests(unittest.TestCase):
             self.assertNotIn('execution', before['nativeTaskStateMcp'])
         current = delivery_adapter_contract('codex', 'yiyuan-accord-codex',
             package_version='3.3.2-dev.1+codex.20261021091952', **options)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.3', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.4', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.5', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.6', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.8', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.9', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.10', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.11', **options), current)
-        self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-            package_version='3.3.11-dev.1', **options), current)
-        for version in ('3.3.12', '3.3.12-dev.1', '3.3.13', '3.3.13-dev.1', R101_TARGET, R101_TARGET+'-dev.1+fixture', R103_TARGET, R103_TARGET+'-dev.1+fixture', R105_TARGET, R105_TARGET+'-dev.1+fixture', R108_TARGET, R108_TARGET+'-dev.1+fixture'):
-            self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
-                package_version=version, **options), current)
+        older = [f'3.3.{patch}' for patch in range(3, 14)]
+        older.extend(('3.3.11-dev.1', '3.3.12-dev.1', '3.3.13-dev.1', '3.3.20-dev.13+r159'))
+        for target in (R101_TARGET, R103_TARGET, R105_TARGET, R108_TARGET):
+            older.extend((target, target + '-dev.1+fixture'))
+        for version in older:
+            with self.subTest(version=version):
+                self.assertEqual(delivery_adapter_contract('codex', 'yiyuan-accord-codex',
+                    package_version=version, **options), current)
         execution = current['nativeTaskStateMcp']
         self.assertEqual(execution['executionTool'], 'coordinate_task_execution')
         self.assertEqual(execution['execution']['entry'], 'runtime/native-task-execution.cjs')
@@ -387,7 +381,7 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(configuration['tool_timeout_sec'], 30)
         self.assertEqual(configuration['startup_timeout_sec'], 10)
         self.assertEqual(configuration['env_vars'],
-                         ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH'])
+                         ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME', 'CODEX_CLI_PATH', 'CODEX_APP_RUNTIME_CLI_PATH'])
         self.assertNotIn('env', configuration)
 
     def test_v332_execution_modules_are_exact_declared_package_members(self):
@@ -417,7 +411,9 @@ class NativeOnboardingContractTests(unittest.TestCase):
 
     def setUp(self):
         definition = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
-        self.projection = definition["delivery"]["hostProjections"][0]
+        self.delivery = definition["delivery"]
+        self.frozen = definition["status"] == "candidate-frozen"
+        self.projection = self.delivery["hostProjections"][0]
         self.manifest = json.loads((ROOT / self.projection["manifest"]).read_text(encoding="utf-8"))
         self.identity = json.loads((ROOT / "product/constitution.json").read_text(
             encoding="utf-8"))["identity"]
@@ -427,9 +423,23 @@ class NativeOnboardingContractTests(unittest.TestCase):
         return manifest_shape_errors("codex", manifest, self.identity, "yiyuan-accord",
             self.projection["interfaceDefaultPrompt"], unified_name=True, **options)
 
-    def test_installation_commands_select_the_packaged_version_in_both_languages(self):
+    def test_installation_commands_select_the_public_package_in_both_languages(self):
         command = "codex plugin marketplace add yiheng8023/YIYUAN-Accord"
-        expected = [*command.split(), "--ref", f"refs/tags/v{self.manifest['version']}"]
+        source = self.delivery["publicInstallationSource"]
+        self.assertRegex(source, r"^[0-9a-f]{40}$")
+        released = json.loads(subprocess.check_output(
+            ["git", "show", f"{source}:{self.projection['manifest']}"], cwd=ROOT,
+            env=owned_git_environment(), timeout=30))
+        self.assertRegex(released["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        public_tag = f"refs/tags/v{released['version']}"
+        tagged = subprocess.run(["git", "rev-parse", "--verify", public_tag + "^{commit}"],
+                                cwd=ROOT, env=owned_git_environment(), timeout=30,
+                                capture_output=True, text=True)
+        self.assertEqual(tagged.returncode, 0, f"The validation checkout needs {public_tag}")
+        self.assertEqual(tagged.stdout.strip(), source, f"{public_tag} must point to the declared public source")
+        # A frozen candidate prepares its own tag before publication can create it.
+        install_tag = f"refs/tags/v{self.manifest['version']}" if self.frozen else public_tag
+        expected = [*command.split(), "--ref", install_tag]
         for document, count in (("README.md", 1), ("README.zh-CN.md", 1), ("docs/user-guide.md", 2)):
             with self.subTest(document=document):
                 lines = (ROOT / document).read_text(encoding="utf-8").splitlines()
@@ -1208,6 +1218,187 @@ class DevelopmentContractTests(unittest.TestCase):
 
 
 
+class ReleaseGraphTests(unittest.TestCase):
+    def test_duty_focus_traces_design_host_interfaces_and_declared_cases(self):
+        view = query_release_graph(ROOT, focus="duty:research-learning-and-reuse")
+        self.assertTrue(view["valid"], view.get("error"))
+        self.assertEqual((view["domain"], view["state"], view["acceptance"]), ("maintenance", "declared", None))
+        nodes = {node["id"]: node for node in view["nodes"]}
+        duty = nodes["duty:research-learning-and-reuse"]
+        policy = json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", view["subject"]["revision"] + ":" + DEVELOPMENT_FILE]))
+        definition = next(row for row in policy["acceptance"]["duties"] if row["id"] == duty["key"])
+        mapping = next(row for row in policy["capabilityMap"]["accord"] if row["dutyId"] == duty["key"])
+        self.assertEqual(duty["properties"]["failureOracle"], definition["failureOracle"])
+        self.assertEqual(duty["properties"]["designReview"]["nextProbe"], mapping["nextProbe"])
+        edges = view["edges"]
+        self.assertEqual({nodes[e["to"]]["key"] for e in edges if e["type"] == "maps-to-native-capability"},
+                         set(mapping["nativeIds"]))
+        self.assertEqual({nodes[e["from"]]["key"] for e in edges if e["type"] == "case-tests-duty"},
+                         {row["id"] for row in policy["acceptance"]["admission"]["cases"] if duty["key"] in row["duties"]})
+        for edge in edges:
+            ref, = edge["sourceRefs"]
+            value = policy
+            for key in ref["pointer"][1:].split("/"):
+                value = value[int(key)] if isinstance(value, list) else value[key]
+            self.assertEqual(value, nodes[edge["to"]]["key"])
+        self.assertEqual(nodes["native-capability:cx-extensions"]["properties"]["state"], "declared")
+
+    def test_file_focus_separates_case_dependencies_from_document_criteria(self):
+        source = "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs"
+        view = query_release_graph(ROOT, focus=source)
+        self.assertTrue(view["valid"], view.get("error"))
+        revision = view["subject"]["revision"]
+        raw = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{source}"])
+        self.assertEqual(view["sources"]["focusedFile"], {
+            "locator": f"{revision}:{source}", "sha256": hashlib.sha256(raw).hexdigest()})
+        policy = json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"{revision}:{DEVELOPMENT_FILE}"]))["acceptance"]["admission"]
+        declared = {row["id"] for row in policy["cases"] if source in row.get("packageFiles", [])}
+        direct = [edge for edge in view["edges"]
+                  if edge["to"] == "file:" + source and edge["from"].startswith("case:")]
+        self.assertEqual({(edge["from"], edge["type"]) for edge in direct},
+                         {("case:" + name, "declares-package-file") for name in declared})
+        self.assertTrue(any(node["kind"] == "duty" for node in view["nodes"]))
+        self.assertTrue(any(node["kind"] == "obligation" for node in view["nodes"]))
+
+        document = "docs/operations/ACCEPTANCE-v3.3.md"
+        docs = query_release_graph(ROOT, revision=revision, focus=document)
+        self.assertTrue(docs["valid"], docs.get("error"))
+        actual = {edge["from"]: edge["properties"]["anchor"] for edge in docs["edges"]
+                  if edge["type"] == "has-criterion-in-file" and edge["to"] == "file:" + document}
+        expected = {"obligation:" + item["id"]: item["source"]["anchor"]
+                    for rule in policy["acceptanceRequirements"] for item in rule["outcomeObligations"]
+                    if item["source"]["path"] == document}
+        self.assertEqual(actual, expected)
+        self.assertEqual({edge["from"] for edge in docs["edges"] if edge["type"] == "uses-oracle-file"},
+                         {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
+
+    def test_package_mechanism_focus_preserves_unknown_behavioral_impact(self):
+        development = json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"HEAD:{DEVELOPMENT_FILE}"]))
+        projection, = development["delivery"]["hostProjections"]
+        host_id = "host-projection:" + projection["id"]
+        for name in ("external-handoff.cjs", "native-task-execution.cjs", "codex-capabilities.cjs"):
+            path = f"plugins/yiyuan-accord-codex/runtime/{name}"
+            with self.subTest(path=path):
+                view = query_release_graph(ROOT, focus=path)
+                self.assertTrue(view["valid"], view.get("error"))
+                self.assertIsNone(view["acceptance"])
+                nodes = {node["id"]: node["properties"] for node in view["nodes"]}
+                file_id = "file:" + path
+                self.assertEqual(nodes.keys(), {host_id, file_id})
+                self.assertEqual(nodes[host_id]["packageSha256"], projection["packageSha256"])
+                self.assertEqual(nodes[file_id]["behavioralImpact"], "unknown")
+                index = projection["mechanismFiles"].index(path)
+                self.assertEqual(view["edges"], [{
+                    "from": host_id, "to": file_id, "type": "declares-package-mechanism-file", "properties": {},
+                    "sourceRefs": [{"source": "development", "pointer": f"/delivery/hostProjections/0/mechanismFiles/{index}"}],
+                }])
+
+    def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
+        from yiyuan_accord import development
+
+        with tempfile.TemporaryDirectory(prefix="accord-release-graph-") as temporary:
+            root = Path(temporary).resolve()
+            env = owned_git_environment()
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                    env=env, stderr=subprocess.PIPE, timeout=30).decode().strip()
+
+            def write(path, value):
+                source = json.dumps(value).encode()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(source)
+                return hashlib.sha256(source).hexdigest()
+
+            git("init")
+            manifest = "plugins/codex/.codex-plugin/plugin.json"
+            version = "3.3.20-dev.48+r194"
+            manifest_sha = write(root / manifest, {"version": version})
+            package_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(manifest_sha)).hexdigest()
+            declaration = {"schema": development.CURRENT_SCHEMA,
+                "scopes": [{"id": "ordinary", "claims": ["function", "lifecycle"]},
+                           {"id": "isolated", "claims": ["function", "lifecycle"]}],
+                "cases": [{"id": "example", "scope": "ordinary"}],
+                "requiredCoverage": {"function": ["ordinary"]},
+                "acceptanceRequirements": [{"id": "A01", "requiredCoverage": {"function": ["ordinary"]},
+                    "outcomeObligations": [{"id": "result", "scope": "ordinary", "claim": "function"}]}]}
+            write(root / DEVELOPMENT_FILE, {"schema": development.V5_SCHEMA, "productId": "test-accord",
+                "acceptance": {"admission": declaration}, "delivery": {"version": version,
+                    "hostProjections": [{"id": "codex", "manifest": manifest,
+                                         "packageSha256": package_sha, "packageVersion": version}]}})
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "-m", "Declare graph sources")
+            subject = {"revision": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}")}
+            (root / DEVELOPMENT_FILE).write_text("Changed working tree", encoding="utf-8")
+            declared = query_release_graph(root, focus="scope:isolated", labels=["claim=function", "claim=lifecycle"])
+            self.assertEqual((declared["state"], declared["acceptance"], declared["edges"]), ("declared", None, []))
+            self.assertEqual([node["id"] for node in declared["nodes"]], ["scope:isolated"])
+
+            run = root / "run"
+            common = {"acceptedCases": ["example"], "progress": {"casesAccepted": 1, "requirementsComplete": 1,
+                        "coverageTotal": 1, "coverageVerified": 1},
+                      "candidateEligible": True}
+            report_path = run / "report.json"
+            report_sha = write(report_path, {"valid": True, "productId": "test-accord", "release": version,
+                "hostChecks": {"codex": {"identity": {"packageSha256": package_sha}}},
+                "evidenceAdmission": {**common, "functionalCompletion": True, "errors": [],
+                    "acceptanceRequirements": {"A01": {"complete": True, "missingObligations": [],
+                       "missingObligationReasons": {}, "missingScopes": {"function": []}}}}})
+            receipt = {"threadId": "current-thread", "turnId": "current-turn", "inputCount": 1,
+                       "promptSha256": "3" * 64, "epoch": "current-input", "revision": 1, "checkpointSha256": "a" * 64}
+            readback = {**common, "subject": subject, "reportSha256": report_sha, "projectionMatchesOfficial": True,
+                "scopeSha256": "b" * 64, "observedObligations": ["result"],
+                "phases": [{"phase": "observe", "root": receipt, "nonce": "c" * 32,
+                            "nativeSha256": "d" * 64, "controlSha256": "e" * 64},
+                           {"phase": "recheck", "root": receipt, "nonce": "f" * 32,
+                            "nativeSha256": "1" * 64, "controlSha256": "2" * 64}],
+                "obligationCount": 1}
+            readback_path = run / "readback.json"
+            pins = {"report_sha256": report_sha, "readback_sha256": write(readback_path, readback)}
+            observed = query_release_graph(root, run=run, focus="A01", **pins)
+            self.assertTrue(observed["valid"], observed)
+            self.assertEqual(observed["state"], "observed")
+            self.assertEqual({node["id"] for node in observed["nodes"]},
+                {"requirement:A01", "scope:ordinary", "case:example", "obligation:result"})
+            self.assertTrue(observed["acceptance"]["candidateEligible"])
+            self.assertTrue(observed["acceptance"]["obligationsRechecked"])
+
+            altered = write(readback_path, {**readback, "subject": {"threadId": "an-application-task"}})
+            foreign = query_release_graph(root, run=run, **{**pins, "readback_sha256": altered})
+            self.assertEqual(foreign["state"], "unavailable", foreign)
+            self.assertIn("same acceptance subject", foreign["error"])
+            drift = copy.deepcopy(readback)
+            drift["phases"][1]["root"] = {**receipt, "epoch": "different-input"}
+            changed_pin = write(readback_path, drift)
+            self.assertFalse(query_release_graph(root, run=run, **{**pins, "readback_sha256": changed_pin})["valid"])
+            write(readback_path, readback)
+            build = development._release_relations
+
+            def change_during_query(*arguments):
+                relations = build(*arguments)
+                report_path.write_bytes(b"Changed while deriving the graph")
+                return relations
+
+            with patch.object(development, "_release_relations", side_effect=change_during_query):
+                raced = query_release_graph(root, run=run, **pins)
+            self.assertEqual((raced["state"], raced["nodes"]), ("unavailable", []))
+            self.assertIn("differs from its pin", raced["error"])
+
+            false_projection = json.loads(git("show", f"HEAD:{DEVELOPMENT_FILE}"))
+            false_projection["delivery"]["hostProjections"][0]["mechanismFiles"] = [DEVELOPMENT_FILE]
+            write(root / DEVELOPMENT_FILE, false_projection)
+            git("add", DEVELOPMENT_FILE)
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "-m", "Declare a mechanism outside the package")
+            invalid_member = query_release_graph(root, focus=DEVELOPMENT_FILE)
+            self.assertEqual((invalid_member["state"], invalid_member["nodes"]), ("unavailable", []))
+            self.assertIn("absent from the Git package", invalid_member["error"])
+
+
 class SuccessorDevelopmentTests(unittest.TestCase):
     def setUp(self):
         self.contract = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
@@ -1217,12 +1408,69 @@ class SuccessorDevelopmentTests(unittest.TestCase):
     def errors(self, contract):
         return development_contract_errors(contract, self.tasks)
 
+    def test_entry_responsibilities_bind_their_own_consequences(self):
+        from yiyuan_accord.admission import admission_contract_errors
+        from yiyuan_accord.development import _release_relations
+
+        self.assertEqual(admission_contract_errors(self.contract), [])
+        nodes, _ = _release_relations(self.contract, None, None)
+        for entry in ("chatgpt-desktop", "chatgpt-mobile"):
+            node = nodes["obligation:a02-remote-message-result-" + entry]
+            self.assertEqual(node["labels"]["entry"], [entry])
+            self.assertEqual(node["properties"]["role"], "communication")
+            self.assertTrue(node["properties"]["predicate"].endswith("/modes/remote/messageAndResultCorrelated"))
+            self.assertEqual(node["properties"]["state"], "unobserved")
+        self.assertEqual(nodes["obligation:a02-ide-shared-core-use"]["properties"]["role"], "shared-core-client")
+        self.assertEqual(nodes["obligation:a02-sdk-operation-outcome"]["properties"]["role"], "sdk")
+        policy = self.contract["acceptance"]["admission"]
+        a02 = next(rule for rule in policy["acceptanceRequirements"] if rule["id"] == "A02")
+        message = next(item for item in a02["outcomeObligations"] if item["id"] == "a02-remote-message-result-chatgpt-desktop")
+        pointer = message["pointer"]
+        for substituted in (pointer.replace("desktop", "mobile"), pointer.replace("desktop", "desktopp"),
+                            "/authority/noUnrequestedModeActivation"):
+            with self.subTest(pointer=substituted):
+                message["pointer"] = substituted
+                self.assertTrue(admission_contract_errors(self.contract))
+                with self.assertRaisesRegex(ValueError, "A02 obligations"):
+                    _release_relations(self.contract, None, None)
+        message["pointer"] = pointer
+        lifecycle_scope = next(s for s in policy["scopes"] if s["id"] == "v33-admitted-entry-lifecycle")
+        model = lifecycle_scope["conditions"].pop("entryEvidenceModel")
+        self.assertTrue(admission_contract_errors(self.contract))
+        lifecycle_scope["conditions"]["entryEvidenceModel"] = model
+        coverage = next(c for c in policy["cases"] if c["scope"] == "v33-codex-entry-coverage")
+        rows = coverage["expected"]["effect"]["entryCapabilityCoverage"]
+        remote = rows["chatgpt-mobile"]["modes"]["remote"]
+        for wrong in (rows["cx-cli"], {"authorizedHostAndTaskBound": True}, {**remote, "messageAndResultCorrelated": 1}):
+            with self.subTest(fields=wrong):
+                rows["chatgpt-mobile"]["modes"]["remote"] = wrong
+                self.assertTrue(admission_contract_errors(self.contract))
+        rows["chatgpt-mobile"]["modes"]["remote"] = remote
+        lifecycle = next(c for c in policy["cases"] if c["scope"] == "v33-admitted-entry-lifecycle")
+        matrix = lifecycle["expected"]["effect"]["entryLifecycle"]
+        matrix["chatgpt-desktop"]["modes"]["remote"] = matrix["cx-cli"]
+        self.assertTrue(admission_contract_errors(self.contract))
+
+    def test_public_installation_source_retains_legacy_contracts_and_rejects_invalid_references(self):
+        message = 'public installation source must identify a full, nonzero Git commit'
+        for bad in (None, 'invalid', '0' * 40):
+            with self.subTest(source=bad):
+                candidate = copy.deepcopy(self.contract)
+                if bad is None:
+                    candidate['delivery'].pop('publicInstallationSource')
+                else:
+                    candidate['delivery']['publicInstallationSource'] = bad
+                self.assertIn(message, self.errors(candidate))
+        legacy = historical_development()
+        self.assertNotIn('publicInstallationSource', legacy['delivery'])
+        self.assertNotIn(message, self.errors(legacy))
+
     def unselected_patch_target(self):
         # The frozen baseline's next patch can already be user-selected.
         # Derive rejection beyond the baseline and explicit selected successors.
         parts = max(tuple(map(int, version.split('.'))) for version in
                     (self.contract['cycle']['targetVersion'], R101_TARGET, R103_TARGET,
-                     R105_TARGET, R108_TARGET, R115_TARGET, R133_TARGET))
+                     R105_TARGET, R108_TARGET, R115_TARGET, R133_TARGET, R147_TARGET))
         return '.'.join(map(str, (*parts[:-1], parts[-1] + 1)))
 
     def test_selected_targets_retain_unversioned_future_and_unqualified_claims(self):
@@ -1231,7 +1479,8 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                                (R105_TARGET, False), (R105_TARGET, True),
                                (R108_TARGET, False), (R108_TARGET, True),
                                (R115_TARGET, False), (R115_TARGET, True),
-                               (R133_TARGET, False), (R133_TARGET, True)):
+                               (R133_TARGET, False), (R133_TARGET, True),
+                               (R147_TARGET, False), (R147_TARGET, True)):
             with self.subTest(target=target, frozen=frozen):
                 candidate = copy.deepcopy(self.contract)
                 candidate['status'] = 'candidate-frozen' if frozen else 'in-development'
@@ -1983,7 +2232,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         without['delivery']['hostProjections'][0]['metaGuidance'] = False
         with self.changed(DEVELOPMENT_FILE, json.dumps(without).encode()):
             baseline_cost = self.report()['complexity']['primaryInstructionBytes']
-        self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost,4656)
+        self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost, 5825)
 
     def test_current_cost_includes_runtime_copies_and_node_test_fixtures(self):
         report = self.report()
@@ -2189,6 +2438,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         for locator, data, fragment in (
             ("plugins/yiyuan-accord-codex/hidden-state.txt", b"undeclared", "undeclared"),
             ("plugins/yiyuan-accord-codex/LICENSE", b"changed license", "LICENSE"),
+            ("plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs", b"changed checkpoint", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/codex-context.cjs", b"changed module", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs", b"changed handoff", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/codex-connection.cjs", b"changed connection", "canonical bytes"),
@@ -2206,12 +2456,18 @@ class DevelopmentDeliveryTests(unittest.TestCase):
 
     def test_connection_and_session_facades_preserve_binding_and_old_source_forms(self):
         from hashlib import sha256
-        for name, label in (("codex-connection", "owned-connection"), ("codex-session", "codex-session")):
+        from yiyuan_accord.guardrails import checkpoint_repository_entry, hook_repository_entry
+        for name, label in (("codex-connection", "owned-connection"), ("codex-session", "codex-session"),
+                            ("task-checkpoint", "task-checkpoint"), ("accord-hook", "live-hook")):
             locator = f"runtime/{name}.cjs"
             implementation = (self.root / f"plugins/yiyuan-accord-codex/runtime/{name}.cjs").read_bytes()
             facade = ("'use strict';\n// Packaged implementation SHA256: "
                       + sha256(implementation).hexdigest()
                       + f"\nmodule.exports = require('../plugins/yiyuan-accord-codex/runtime/{name}.cjs');\n").encode()
+            if name == "task-checkpoint":
+                facade = checkpoint_repository_entry(implementation)
+            elif name == "accord-hook":
+                facade = hook_repository_entry(implementation)
             for source in (facade, implementation):
                 with self.subTest(name=name, form="facade" if source == facade else "legacy"), self.changed(locator, source):
                     # Source compatibility is separate from current whole-product
@@ -2227,14 +2483,12 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                     self.assertTrue(any(f"{label} module differs from canonical bytes" in error
                                         for error in report["errors"]), report["errors"])
 
-    def test_recorder_facade_is_bound_and_full_copy_source_compatibility_is_retained(self):
-        locator = "runtime/carrier-recorder.cjs"
+    def assert_carrier_facade(self, name):
+        locator = f"runtime/{name}.cjs"
         original = (self.root / locator).read_bytes()
-        implementation = (self.root / "plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs").read_bytes()
+        implementation = (self.root / "plugins/yiyuan-accord-codex" / locator).read_bytes()
         self.assertTrue(self.report()["valid"])
         with self.changed(locator, implementation):
-            # Source-form compatibility does not waive the current complexity
-            # budget. Whole-product admission of the facade is checked above.
             legacy = self.report()["hostChecks"]["codex"]
             self.assertTrue(legacy["staticReady"], legacy["errors"])
         for altered in (
@@ -2245,29 +2499,14 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             with self.subTest(altered=altered[-60:]), self.changed(locator, altered):
                 report = self.report()
                 self.assertFalse(report["valid"])
-                self.assertTrue(any("carrier-recorder module differs from canonical bytes" in error
+                self.assertTrue(any(f"{name} module differs from canonical bytes" in error
                                     for error in report["errors"]), report["errors"])
 
+    def test_recorder_facade_is_bound_and_full_copy_source_compatibility_is_retained(self):
+        self.assert_carrier_facade("carrier-recorder")
+
     def test_handoff_facade_preserves_source_compatibility_and_rejects_tampering(self):
-        locator = "runtime/carrier-handoff.cjs"
-        original = (self.root / locator).read_bytes()
-        implementation = (self.root / "plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs").read_bytes()
-        self.assertTrue(self.report()["valid"])
-        with self.changed(locator, implementation):
-            # Old full copies retain source compatibility, not a waiver of
-            # current whole-product complexity or release requirements.
-            legacy = self.report()["hostChecks"]["codex"]
-            self.assertTrue(legacy["staticReady"], legacy["errors"])
-        for altered in (
-            original.replace(b"plugins/yiyuan-accord-codex", b"plugins/unbound-adapter"),
-            original.replace(b"SHA256: ", b"SHA256: 0"),
-            original + b"process.exit(0);\n",
-        ):
-            with self.subTest(altered=altered[-60:]), self.changed(locator, altered):
-                report = self.report()
-                self.assertFalse(report["valid"])
-                self.assertTrue(any("carrier-handoff module differs from canonical bytes" in error
-                                    for error in report["errors"]), report["errors"])
+        self.assert_carrier_facade("carrier-handoff")
 
     def test_native_mcp_shared_entry_is_exact_and_preserves_source_binding(self):
         locator = "runtime/native-state-mcp.cjs"

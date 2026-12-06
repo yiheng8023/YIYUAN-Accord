@@ -5,6 +5,7 @@ import errno
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts import accord_skill_sources
 from scripts import build_claude_plugin as builder
 
 
@@ -22,13 +24,17 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.market = Path(temporary.name) / "local market"
         self.package = builder.build(self.market)
-        self.current = builder.ROOT / builder.CURRENT
+        self.current = builder.ROOT / "plugins/yiyuan-accord-codex"
 
     def test_build_preserves_portable_guidance_and_records_versions_and_hashes(self):
-        source_manifest = json.loads((self.current / ".codex-plugin/plugin.json").read_bytes())
+        source_metadata = (builder.ROOT / builder.METADATA_SOURCE).read_bytes()
+        source_manifest = json.loads(source_metadata)
         manifest = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())
         record = json.loads((self.market / "build.json").read_bytes())
         self.assertEqual(source_manifest["version"], record["accordSourceVersion"])
+        self.assertEqual(sha256(source_metadata).hexdigest(), record["sources"][builder.METADATA_SOURCE])
+        for field in ("description", "author", "homepage", "repository", "license", "keywords"):
+            self.assertEqual(source_manifest[field], manifest[field])
         self.assertEqual(manifest["version"], record["candidateVersion"])
         self.assertTrue(manifest["version"].startswith(record["accordSourceVersion"] + "-"))
         self.assertEqual(record["sources"]["scripts/build_claude_plugin.py"],
@@ -36,7 +42,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         common = (builder.ROOT / builder.LIFECYCLE_SOURCE).read_bytes()
         self.assertEqual(record["sources"][builder.LIFECYCLE_SOURCE], sha256(common).hexdigest())
         self.assertNotIn(builder.CODEX_LIFECYCLE_SOURCE, record["sources"])
-        self.assertNotIn(f"{builder.CURRENT}/{builder.LIFECYCLE_SKILL}", record["sources"])
+        self.assertFalse(any(path.startswith("plugins/yiyuan-accord-codex/") for path in record["sources"]))
         self.assertEqual(record["marketplaceSha256"],
                          sha256((self.market / ".claude-plugin/marketplace.json").read_bytes()).hexdigest())
         self.assertEqual(
@@ -49,7 +55,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 ("coordinate-capabilities", "verify-and-close-outcome")):
             with self.subTest(name=name):
                 self.assertEqual((self.current / name).read_bytes(), (self.package / name).read_bytes())
-                source = f"{builder.CURRENT}/{name}"
+                source = builder.SHARED_MEMBERS[name]
                 self.assertEqual(sha256((self.current / name).read_bytes()).hexdigest(), record["sources"][source])
         translation, original = (self.package / name for name in builder.FOUNDATION)
         self.assertIn(f"[Chinese source]({original.name})", translation.read_text(encoding="utf-8"))
@@ -167,7 +173,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
 
     def test_unavailable_atomic_publication_leaves_the_destination_free_for_retry(self):
         output = self.market.parent / "retry.md"
-        operation = ((Path, "rename") if builder.os.name == "nt" else (builder.os, "link"))
+        operation = (Path, "rename") if os.name == "nt" else (os, "link")
         with patch.object(*operation, side_effect=OSError(errno.EPERM, "publication denied")):
             with self.assertRaises(OSError):
                 builder.write_new_projection(output, b"complete")
@@ -178,7 +184,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
     def test_codex_lifecycle_edit_leaves_claude_package_unchanged(self):
         source_root = self.copy_build_sources()
         record = (self.market / "build.json").read_bytes()
-        codex_skill = f"{builder.CURRENT}/{builder.LIFECYCLE_SKILL}"
+        codex_skill = f"plugins/yiyuan-accord-codex/{builder.LIFECYCLE_SKILL}"
         codex_paths = (builder.CODEX_LIFECYCLE_SOURCE, codex_skill)
         for name in codex_paths:
             data = (builder.ROOT / name).read_bytes() + b"\nTemporary Codex lifecycle note.\n"
@@ -192,6 +198,41 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(record, (rebuilt.parents[1] / "build.json").read_bytes())
         for name in json.loads(record)["packageFiles"]:
             self.assertEqual((self.package / name).read_bytes(), (rebuilt / name).read_bytes(), name)
+
+    def test_each_host_builds_from_source_without_the_peer_directory(self):
+        root = self.copy_build_sources()
+        self.assertFalse((root / "plugins/yiyuan-accord-codex").exists())
+        script = root / "scripts/build_claude_plugin.py"
+        output = self.market.parent / "without codex"
+        subprocess.run([sys.executable, "-B", str(script), "--output", str(output)], check=True,
+                       capture_output=True)
+        expected = {p.relative_to(self.market): p.read_bytes() for p in self.market.rglob("*") if p.is_file()}
+        actual = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
+        self.assertEqual(expected, actual)
+
+        (root / "plugins/yiyuan-accord-claude-code").rename(root / "withheld")
+        source = root / builder.CODEX_LIFECYCLE_SOURCE
+        shutil.copyfile(builder.ROOT / builder.CODEX_LIFECYCLE_SOURCE, source)
+        for flag, member in (("entry", f"skills/{builder.ENTRY}/SKILL.md"),
+                             ("lifecycle", builder.LIFECYCLE_SKILL)):
+            dest = root / f"{flag}.md"
+            subprocess.run([sys.executable, "-B", str(script), f"--codex-{flag}-output", str(dest)],
+                           check=True, capture_output=True)
+            self.assertEqual((self.current / member).read_bytes(), dest.read_bytes())
+
+    def test_codex_skill_check_passes_current_files_and_reports_drift(self):
+        self.assertEqual(builder.check_codex_skills(), 7)
+        member = "skills/coordinate-capabilities/SKILL.md"
+        source = builder.ROOT / builder.SHARED_MEMBERS[member]
+        read = Path.read_bytes
+
+        def read_changed_source(path):
+            data = read(path)
+            return data + b"\nNew shared duty.\n" if path == source else data
+
+        with patch.object(Path, "read_bytes", read_changed_source):
+            with self.assertRaisesRegex(ValueError, f"{member} is out of sync"):
+                builder.check_codex_skills()
 
     def test_build_rejects_existing_market_without_editing_it(self):
         record = (self.market / "build.json").read_bytes()
@@ -218,41 +259,64 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertTrue((package / ".claude-plugin/plugin.json").is_file())
         self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
 
-    def test_failed_publication_removes_partial_output_and_allows_retry(self):
-        rename = Path.rename
-        for final_name in ("build.json", "plugins", ".claude-plugin"):
-            with self.subTest(final_name=final_name):
-                output = self.market.parent / f"interrupted publication {final_name}"
+    def test_failed_publication_leaves_destination_absent_and_allows_retry(self):
+        output = self.market.parent / "interrupted publication"
 
-                def fail_move(source, target):
-                    if Path(target) == output / final_name:
-                        raise OSError("simulated publication failure")
-                    return rename(source, target)
+        def fail_publish(staged, destination):
+            self.assertTrue((staged / ".claude-plugin/marketplace.json").is_file())
+            self.assertTrue((staged / "plugins" / builder.PACKAGE / ".claude-plugin/plugin.json").is_file())
+            self.assertFalse(destination.exists())
+            raise OSError("simulated publication failure")
 
-                with patch.object(Path, "rename", fail_move):
-                    with self.assertRaisesRegex(OSError, "simulated publication failure"):
-                        builder.build(output)
-                self.assertFalse(output.exists())
-                package = builder.build(output)
-                self.assertTrue((package / ".claude-plugin/plugin.json").is_file())
-                self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
-
-    def test_failed_publication_preserves_a_changed_output_entry(self):
-        output = self.market.parent / "publication with an external addition"
-        unrelated = output / "plugins" / "other-project.txt"
-        rename = Path.rename
-
-        def fail_move(source, target):
-            if Path(target) == output / ".claude-plugin":
-                unrelated.write_bytes(b"independent contents")
-                raise OSError("simulated publication failure")
-            return rename(source, target)
-
-        with patch.object(Path, "rename", fail_move):
-            with self.assertRaisesRegex(OSError, "output remaining"):
+        with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish):
+            with self.assertRaisesRegex(OSError, "simulated publication failure"):
                 builder.build(output)
-        self.assertEqual(unrelated.read_bytes(), b"independent contents")
-        self.assertFalse((output / ".claude-plugin/marketplace.json").exists())
+        self.assertFalse(output.exists())
+        package = builder.build(output)
+        self.assertTrue((package / ".claude-plugin/plugin.json").is_file())
+
+    def test_publication_preserves_a_concurrent_destination(self):
+        rename = accord_skill_sources._rename_new_directory
+        for directory in (False, True):
+            with self.subTest(directory=directory):
+                output = self.market.parent / f"concurrent output {directory}"
+
+                def publish(staged, destination):
+                    if directory:
+                        destination.mkdir()
+                    else:
+                        destination.write_bytes(b"independent contents")
+                    return rename(staged, destination)
+
+                with patch.object(accord_skill_sources, "_rename_new_directory", publish):
+                    with self.assertRaises(FileExistsError):
+                        builder.build(output)
+                if directory:
+                    self.assertEqual([], list(output.iterdir()))
+                else:
+                    self.assertEqual(b"independent contents", output.read_bytes())
+
+    def test_cleanup_error_reports_published_package(self):
+        output = self.market.parent / "completed market"
+
+        @contextmanager
+        def fail_cleanup(parent, prefix):
+            staging = Path(parent) / f"{prefix}test"
+            staging.mkdir()
+            yield str(staging)
+            shutil.rmtree(staging)
+            raise OSError("cleanup failure")
+
+        with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
+            with self.assertRaisesRegex(OSError, "Package published"):
+                builder.build(output)
+        self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
+
+        proj = self.market.parent / "completed-projection.md"
+        with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
+            with self.assertRaisesRegex(OSError, "Projection published"):
+                accord_skill_sources.write_new_projection(proj, b"# entry\n")
+        self.assertEqual(b"# entry\n", proj.read_bytes())
 
     def invoke_hook(self, data, package=None):
         return subprocess.run(

@@ -31,14 +31,11 @@ or claiming improvement. Existing acceptance may be questioned with evidence and
 impact review, never retroactively changed to pass a result. Future adaptations
 remain candidates without preset versions or dates.
 
-The repository now supports Python 3.11–3.14, with 3.14 as the validation baseline.
-Python 3.15 remains under observation and outside current CI. Reassess actual
-dependency/tooling readiness and relevant validation before later adoption; no
-date is preset. Ordinary plugin use needs no Python.
-Python 3.10 upstream support ended on 2026-10-01; retain its compatibility repairs,
-original failures and historical version identities when updating current CI and
-copy. The [baseline](docs/operations/BASELINE-v3.3.md) links the current support
-and maintenance records.
+Use Python 3.13–3.15 for repository development, with 3.15 as the validation
+baseline. CI runs the product suite on 3.13 and 3.15 on Windows and macOS, and
+on all three versions on Ubuntu. The native lifecycle jobs use 3.15. Ordinary
+plugin use needs Node.js and does not require Python. The [current plan](docs/operations/PLAN-v3.3.md#python-toolchain-follow-up)
+tracks verification of the development toolchain.
 Use the existing result and acceptance views; do not add parallel governance.
 
 These project documents govern Accord development and evidence review. Ordinary
@@ -46,6 +43,9 @@ application tasks use sufficient host state and necessary continuity support;
 users do not maintain this repository's plans or continuation log. Keep one
 current source for each decision or status, and link ended stages at exact
 Git revisions while retaining applicable limits and unfinished duties.
+When a change affects a graph-backed view, update its owning source and use
+the [graph's source and refresh rules](docs/architecture.md#dynamic-relation-graph)
+to verify the regenerated view.
 
 Maintainers and Agents own:
 
@@ -117,9 +117,43 @@ Preserve unrelated verified work and superseded evidence; recheck affected claim
 Repeated same-purpose repair calls for premise and replacement review.
 Keep one writer per mutable target. Bind necessary user-authorized configuration
 changes to a specific scope, verified backup, affected sessions and recovery;
-do not change settings to manufacture a pass. Additional host adaptation remains deferred.
+do not change settings to manufacture a pass. Work on a new host adapter can
+proceed in isolation alongside maintenance of existing adapters. See the
+[current plan](docs/operations/PLAN-v3.3.md#current-work) for work in progress
+and the [README](README.md) for released support.
 
 ## Verification and publication
+
+### Shared Skill edits
+
+Start with the [portable source and host-specific build instructions](docs/architecture.md#local-claude-code-candidate).
+After editing, run this from the repository root to check the tracked Codex copies.
+
+```sh
+python -B scripts/build_claude_plugin.py --check-codex-skills
+```
+
+The command reads the shared files and renders the generated portions in memory.
+On a mismatch it names the package file and its source. CI runs it before the
+full suite. Use the relevant adapter tests to check build and Hook behavior.
+
+### Load and validate a development package
+
+For development and maintenance, load the selected development package through
+the host's native plugin installer. Start in an isolated profile when it can
+answer the question. Use the maintainer's own profile for effects that depend on
+it, such as an existing chat loading an update or a person confirming Hook trust.
+Group changes that need the same personal check so one review can cover the
+selected package. Record which profile and trust decision each result covers.
+Check the version and contents of the cached package, the current Hook approval,
+an actual Hook event and the version returned
+by the running MCP server. An existing session can still have an earlier
+runtime while the new package is on disk. Public installation follows the
+published tag. Qualify behavior on the selected version with the existing
+[ordinary-entry criteria](docs/operations/ACCEPTANCE-v3.3.md#r150-acceptance).
+Development machines may use CC Switch and third-party Skill packs. For
+initial-installation checks, inspect the effective native Skill inventory.
+A new configuration directory can still inherit account-level Skills.
 
 Run current development and package admission from a Git checkout with the
 repository's full history. Source archives alone are not a validation checkout:
@@ -128,6 +162,23 @@ For an existing shallow clone, fetch the missing history from the configured
 trusted origin before validation. The history readers fail with an unmet-source
 prerequisite rather than substituting current helpers. The product-suite CI
 matrix uses `fetch-depth: 0`.
+
+During edits, run the cases that exercise the changed behavior. For release
+checks, use a clean checkout of the exact candidate. Keep temporary run
+outputs outside that checkout, and retain the originals still needed to
+verify outcomes. The hosted matrix checks the complete candidate.
+
+The installation check resolves the last published tag to the commit in
+`delivery.publicInstallationSource`. A checkout made with `--no-tags` needs that
+tag from its trusted origin. Development examples use the published tag. An
+approved frozen candidate prepares examples for its own tag, whose public
+checkout is verified after publication.
+
+After editing the Codex package, run
+`python -B -m yiyuan_accord host-check --adapter codex --root . --json`.
+For a readable package, `details.identity.packageSha256` gives the computed
+digest, including on a declared-digest mismatch. Review the package change
+before updating its declaration, then rerun the check.
 
 On Windows, use a short full-history checkout and a separately owned short
 `TEMP`/`TMP`/`TMPDIR` for the checker process. Keep those environment changes
@@ -140,21 +191,34 @@ whole class with its historical objects and assertions unchanged. A successful
 class recheck does not turn a timed-out full suite into a pass; keep the complete
 required checks and exact hosted CI bound to their actual subjects.
 
-Run these commands from the repository root:
+If a Windows Codex command fails before process creation, record the affected
+check as unrun. Errors such as `app runtime provisioning service is unavailable`
+and `registered Core process has no package identity` identify launch conditions
+to check before retrying. For a read-only subtask, the coordinator can supply
+the necessary source excerpts it already holds, with their locators and digests.
+When shell access is essential, verify a known read with exit code 0 and an exact
+byte match in the intended entry and permission profile. Start an available
+standalone CLI in its own process environment so it does not inherit the desktop's
+registered Core request. Keep the same permission profile and verify each entry
+separately. When the shell returns damaged Unicode despite a successful
+exit and a matching file digest, re-read the original bytes within the same
+permissions and carry decoded text as ASCII JSON escapes. Verify the recovered
+text and digest before using it. See the [Windows sandbox documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox).
+
+Start local static validation with `check-snapshot` from the repository root.
+It runs the three current development checks on tracked working-tree bytes
+in a new directory outside the checkout. This lets the maintenance checkout
+keep ignored evidence such as `.tmp` while the product checker examines the
+isolated copy.
+When editing the packaged `codex-context.cjs` or `accord-hook.cjs`, refresh the
+SHA-256 pin in the corresponding checkout entry
+([context](runtime/codex-context.cjs), [Hook](runtime/accord-hook.cjs)).
+Use an existing short parent directory and a fresh check directory.
 
 ~~~powershell
-python -B -m yiyuan_accord verify-development --root . --json
-python -B -m yiyuan_accord verify --root . --json
-python -B -m yiyuan_accord host-check --adapter codex --root . --json
-python -B -X utf8 -m unittest discover -s tests/product -v
-~~~
-
-For the current v5 development contract, `check-snapshot` runs the three static
-checks on tracked working-tree bytes in a new directory outside the source.
-Use a verified full commit SHA and an existing parent for the new work directory:
-
-~~~powershell
-python -B -m yiyuan_accord check-snapshot --root . --work-dir C:/accord-checks/new-check --expected-head <full-commit-sha> --adapter codex --archive --summary --json
+$sourceCommit = git rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) { throw "Could not identify the source commit." }
+python -B -m yiyuan_accord check-snapshot --root . --work-dir C:/accord-checks/new-check --expected-head $sourceCommit --adapter codex --summary --json
 $checkExitCode = $LASTEXITCODE
 if ($checkExitCode -ne 0) { throw "Static check failed; retain the full report and original exit code $checkExitCode." }
 ~~~
@@ -165,7 +229,8 @@ remain in `source.json` and `result.json`; individual check details remain in th
 named reports inside that directory. Preflight failure may create no directory,
 and report-write failure remains an error with a nonzero exit code. The view does
 not change checks, retained evidence, cleanup or exit status. Omit it for the
-original full stdout report. `--json` changes formatting only.
+original full stdout report. `--json` changes formatting only. Add `--archive`
+when the check needs a retained copy of the exact source bytes.
 
 For other commands or a full stdout report, preserve the output to a new file
 and select the fields needed for the next decision before emitting it. Keep a
@@ -188,12 +253,36 @@ cleanup. The command runs no test suite, model, CI, release or installation, and
 does not replace their necessary checks or authority. Review reports for private
 paths and context before sharing them.
 
+Run individual static checks and the product suite from a clean standalone
+checkout when preparing exact local verification.
+
+~~~powershell
+python -B -m yiyuan_accord verify-development --root . --json
+python -B -m yiyuan_accord verify --root . --json
+python -B -m yiyuan_accord host-check --adapter codex --root . --json
+python -B -X utf8 -m unittest discover -s tests/product -v
+~~~
+
 Keep source and package identity stable while a dependent check reads them.
 Finish edits and candidate sealing first; parallel work must be independent of
 those inputs. If a change crosses a running check, retain that result and rerun
 the affected check against the fixed identity rather than changing its assertion.
 Bind fault injection to the relevant action or receipt boundary, rather than an
 incidental number of helper reads that changes when a safety check is added.
+
+For a parallel full regression on one platform, record the frozen commit,
+package digest, Python version and effective test configuration. Collect the
+complete test IDs once, keep shared fixtures together and assign each ID to one
+worker. Retain each worker's log, executed test IDs and exit status. Before
+accepting the result, compare the collected, assigned and executed IDs, verify
+that each ID ran exactly once, then check zero failures, errors or skips, all
+worker exits successful, and the frozen inputs unchanged.
+
+If only aggregation failed, rebuild the summary from the retained worker
+receipts. With unchanged inputs and execution conditions, rerun only missing or
+unverified groups. Preserve the original failure alongside the recovery. Bind
+the required checks to the new identity if the candidate changes. Record full
+local regression, real host behavior, hosted checks and publication separately.
 
 For a valid current contract, `verify-development` also emits
 `declarationSummary`: the admission verifier's existing case-binding gaps,
@@ -430,6 +519,22 @@ For ephemeral App Server tasks, retain native input/item/turn events while they
 occur. Codex 0.154 rejects `thread/read(includeTurns=true)` for these tasks;
 do not append that unsupported history read as a completion prerequisite.
 Preserve any auxiliary observation error separately from the required evidence.
+Use [NativeTurnWatch](scripts/codex_events.py) on the bound thread and turn to
+verify the final answer and terminal status. Verify a submitted Skill item from
+the turn input and the corresponding user-message event. For diagnostics before
+inference, `codex debug prompt-input` previews locally assembled input. See the
+[Codex developer command reference](https://learn.chatgpt.com/docs/developer-commands#codex-debug-prompt-input).
+
+For a check of which Skill instructions reached the model, set
+`CODEX_ROLLOUT_TRACE_ROOT` on the owned App Server process when the build supports
+local rollout tracing. Point it at a private directory. Reduce the bundle with
+the recording executable using `codex debug trace-reduce`. Follow the target
+turn's raw outgoing request and compare its Skill body with the reviewed source.
+A WebSocket continuation can carry only incremental input. Use separately linked
+full input to reconstruct context and attribute delivery to the request that
+carried the body. Reuse the same recording for further reviews of that inference.
+Keep raw captures local and share the verified findings and digests. See the
+[Codex rollout trace format](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/rollout-trace/README.md#bundle-layout).
 
 Evidence sufficiency follows the bound criteria, not a reviewer's preferred
 capture format. Distinguish an expected flag from a measurement produced by an
@@ -495,6 +600,12 @@ and verify their enforcement; when unavailable, disclose the limit of guidance.
 Choose reviewer roles and fresh contexts by actual risk and coordination cost,
 not a fixed five-Agent pipeline. Changes to checks need affected review and
 counterexamples, not permission to redefine an unmet requirement as a pass.
+
+For a time-bounded maintenance review, set an evidence-gathering cutoff that
+leaves time to verify source references and deliver findings. Start with the
+passages needed to establish scope and apply the relevant criteria. Expand reads
+to resolve specific gaps. Use the reserved time to submit supported findings
+and identify any required checks still unverified.
 
 For functional claims, bind the actual entry, executor, composition, exact package,
 conditions, observable effects, independent post-state and evidence limits.

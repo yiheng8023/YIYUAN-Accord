@@ -5,7 +5,7 @@
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/releases/latest"><img src="https://img.shields.io/github/v/release/yiheng8023/YIYUAN-Accord?color=blue&amp;label=Release" alt="Latest release"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/stargazers"><img src="https://img.shields.io/github/stars/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=ffaa00" alt="GitHub stars"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/network/members"><img src="https://img.shields.io/github/forks/yiheng8023/YIYUAN-Accord?style=flat&amp;logo=github&amp;color=grey" alt="GitHub forks"></a>
-  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.11%E2%80%933.14-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11 through 3.14 CI"></a>
+  <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Python_CI-3.13%E2%80%933.15-3776AB?logo=python&amp;logoColor=white" alt="Python 3.13 through 3.15 CI"></a>
   <a href="https://github.com/yiheng8023/YIYUAN-Accord/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/CI-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="CI on Linux, Windows, and macOS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yiheng8023/YIYUAN-Accord?color=green" alt="Apache-2.0 license"></a>
 </p>
@@ -18,7 +18,56 @@
 
 YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to let you describe what you want to achieve while the AI assistant and its host work together to understand the request, choose capabilities, carry out the task and check the result. You should not have to study the host's settings, options, models, tools and workflows before coordinating them yourself.
 
-Accord's general design is independent of any model vendor or host. **The current release provides a ChatGPT/Codex adaptation.** See the [user guide](docs/user-guide.md#current-entries-and-runtime) for desktop Codex, local Work, CLI, IDE and Remote entry conditions. The source also includes a separately buildable Claude Code adapter tested with CLI and Windows Desktop Code. [Claude test results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
+Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
+
+The 3.3.20 development work adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+
+## Where can I use Accord?
+
+| Your application | What you can use today |
+| --- | --- |
+| **ChatGPT / Codex** | **Released plugin (3.3.19).** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the assistant to check your build. With Remote, the plugin runs on the connected host. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
+| **Claude Code** | **Source preview.** Build the adapter separately. CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
+| **Pi** | **Source preview.** Load the extension for one local session. Pi 1.6.1 sent all four guidance sections in a local comparison. The extension has also been used to draft release notes. [Current comparison](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Session results](research/evaluations/accord-toggle-v1.md#r147-pi-release-note) |
+| **DeepSeek Harness** | **Host observations.** In a headless session with fixed responses, 0.2.2-rc.5 read a shared Skill through its native tool and sent the full body in the next model request. [Skill delivery trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Recovery after interruption](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r144-reconciliation-owner) · [First-use guide](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
+| **Google Antigravity** | **Source preview.** CLI 1.5.18 found five Skills. Both groups held the release while CI was running. Strict permissions blocked an explicit Skill read. ACP 1.5.19 honored write approvals and denials. In a project-scoped test, Desktop 2.36.0 remembered a pause after interruption and stopped on a denied write. [CLI comparison](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [ACP and Desktop results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) · [Installation guide review](research/evaluations/accord-toggle-v1.md#r147-antigravity-install) |
+
+## Get started
+
+For a first installation, download and open the ChatGPT desktop app, select Codex and send the message below. If you already use Codex CLI, you can send it there. [Desktop app and downloads](https://learn.chatgpt.com/docs/app)
+
+> Please install and enable the current release of YIYUAN Accord from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Tell me where to click if I need to approve something, then verify which version actually loads in a new task.
+
+After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review them. Hooks let the host load Accord when a task starts.
+
+If the app asks for a new task, open it in the same Codex entry you used for installation. Once the assistant verifies the loaded version and its tools, try asking “I’ll send Lin the quote by Friday. Lin still needs to confirm the acceptance date. Turn those notes into a to-do list.” Check that the list keeps your Friday deadline and marks the acceptance date as pending. Accord and the tools already in your host are enough for this task.
+
+For a task run both ways, compare what each assistant delivered and the time and tokens it used. [Ordinary-use evaluation](#ordinary-use-evaluation)
+
+<details>
+<summary>Manual installation steps and runtime requirements</summary>
+
+Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. We plan to publish the 3.3.20 plugin for Codex. The host table above also tracks development and tests for Claude Code, Antigravity, Pi and DeepSeek Harness. Formal acceptance for Work Local is deferred until its local orchestration and execution can be verified. See the [entry guide](docs/user-guide.md#current-entries-and-runtime). The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+
+1. **Register the marketplace source.** The CLI command below adds the published 3.3.19 source. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
+
+   ```sh
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
+   ```
+
+2. **Install and enable Accord.** With plugins allowed in your host, open `/plugins` in the CLI, select the marketplace, install **YIYUAN Accord**, and press `Space` on the installed entry to enable it. On desktop, install it from the plugin catalog and enable it in the scope you use.
+3. **Manually allow Hooks after installation and updates.** A Hook lets the host call a plugin when an event occurs, such as a task starting. On the tested desktop, review each pending hook after the first installation and after each update. The approval action reads **Allow** or, in some localized interfaces, **Trust**. Open **Settings → Hooks → YIYUAN Accord** or use the hook indicator beside the chat input. In the CLI, review the current definitions with `/hooks`. [Installation and verification](docs/user-guide.md)
+
+**Installation, enablement, Hook trust and actual loading are all necessary.** See the [user guide](docs/user-guide.md#english-user-guide) for complete steps, an installation request template and troubleshooting, including the [specific IDE, Work and Remote routes](docs/user-guide.md#current-entries-and-runtime).
+
+</details>
+
+### Optional recommendations
+
+Choose either of these when you want to add a workflow or connect another tool.
+
+- **CC Switch** manages extensions from a desktop app. Use **Skills** to add workflows and **MCP** to add servers that connect the assistant to other tools or data. Use **Plugins** to add plugins for hosts that support them. Choose your host and enable the items you want. [CC Switch repository](https://github.com/farion1231/cc-switch)
+- **Matt Pocock’s Skills** cover requirements, design, debugging, testing and code review. In CC Switch, add `mattpocock/skills` in the **Skills** repository manager. Open **Discover** to choose and install the workflows you want. You can add other compatible skill repositories the same way. [Matt’s Skills repository](https://github.com/mattpocock/skills) · [CC Switch Skills guide](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/en/3-extensions/3.3-skills.md)
 
 ## How it works
 
@@ -26,7 +75,7 @@ Here is how the roles fit together when you ask for a quick-start troubleshootin
 
 ```mermaid
 flowchart TD
-    U["You ask for a result<br/>A quick-start card"] --> A["Accord coordinates<br/>Goals, limits and tools"]
+    U["You ask for a result<br/>A quick-start card"] --> A["The assistant follows<br/>Accord’s guidance<br/>to choose tools"]
     A -- Ready --> H["The assistant drafts<br/>with host tools"]
     H --> V["The assistant checks<br/>Steps and sources"]
     V -- Meets the goal --> R["You get the card<br/>Sources and scope"]
@@ -35,7 +84,9 @@ flowchart TD
     Q -. Decision received .-> A
 ```
 
-The host provides models, tools and execution. Accord helps the assistant keep track of what still applies when the request changes or work is interrupted. [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+Tell the assistant what you want to achieve. It can combine the host's tools, enabled Skills, integrations and reliable sources when that serves the task. Install third-party Skills and their managers as needed.
+
+You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the assistant can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the assistant checks which requirements and results still apply. [Find and use Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
 ## What problem it addresses
 
@@ -45,34 +96,29 @@ The host provides models, tools and execution. Accord helps the assistant keep t
 - **An interruption means explaining everything again.** Preserve goals, progress and unfinished work for recovery through supported host workflows.
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 
-In one comparison, both runs produced a usable quick-start card. The enabled run explained installation, enablement, trust and loading more clearly. It also took longer and had higher reported token usage. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+## Ordinary-use evaluation
 
-## Get started
+In one Codex CLI 0.170 comparison, each configuration delivered a usable troubleshooting card without human intervention. The Accord card grouped installation, enablement, trust and loading checks. This run took 10.7 seconds longer and used 8,149 more tokens with Accord enabled.
 
-Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app, then use a supported Codex or local Work entry. The host needs a compatible Node executable; Node 24 is the current tested recommendation. Ordinary use does not require Python. Repository development and verification support Python 3.11–3.14, with 3.14 as the validation baseline; Python 3.15 remains under observation. See [Contributing](CONTRIBUTING.md).
+| Configuration | Delivery time | Cumulative tokens, including cached input |
+| --- | ---: | ---: |
+| Host only | 33.1 s | 174,296 |
+| Accord 3.3.17 | 43.8 s | 182,445 |
 
-1. **Install.** Register the 3.3.19 marketplace source with the command below. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
+The evaluation keeps the two outputs and the conditions of this run together. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
-   ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.19
-   ```
-
-2. **Enable plugins and Accord.** Allow plugin use in the host and enable Accord in the scope you actually use. In CLI `/plugins`, select the marketplace, install, and press `Space` on the installed plugin to turn it on or off.
-3. **Manually allow Hooks after installation and updates.** Hooks are plugin scripts that run at task events. On the tested desktop, review each pending hook after the first installation and after each update. The approval action reads **Allow** or, in some localized interfaces, **Trust**. Open **Settings → Hooks → YIYUAN Accord** or use the hook indicator beside the chat input. In the CLI, review the current definitions with `/hooks`. [Installation and verification](docs/user-guide.md)
-4. **Start a new task and describe the goal.** For example: “Help me complete this task. If conditions change, correct the affected work and check the result before delivery.”
-
-**Installation, enablement, Hook trust and actual loading are all necessary.** See the [user guide](docs/user-guide.md#english-user-guide) for complete steps, an installation request template and troubleshooting, including the [specific IDE, Work and Remote routes](docs/user-guide.md#current-entries-and-runtime).
+In a separate Windows CLI review of bilingual release notes, the enabled r195 run inherited a flag that called for rechecking earlier workspace input. It timed out at 105.3 seconds without delivering. The next run, with Accord disabled for that process, delivered in 43.5 seconds. [Review outputs and starting conditions](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
 
 ## Before you use it
 
 - Your chosen models, reasoning effort and usage limits remain in force. Accord cannot bypass host permissions or enable features you have disabled, and does not require resetting your environment. Subagents are optional.
-- Accord does not train models, enlarge context windows or add conversation turns automatically. Long-running work still uses host capabilities under your choices.
+- Accord uses the host's existing model and context window. The host controls you choose govern long-running work in the source chat. An authorized handoff may start native turns in the receiving chat.
 - With the input Hook enabled, root-task input is retained locally for recovery and may contain sensitive text; ending a session does not necessarily delete it immediately. See [input retention and privacy](docs/user-guide.md#input-retention-and-privacy).
 - Coordination may add context, latency and compute overhead. Existing qualification and CI have bounded scopes and do not replace a comparison of ordinary-use benefits. See [versions and evidence](docs/user-guide.md#versions-and-evidence).
 
 ## Learn more and participate
 
-[User guide](docs/user-guide.md#english-user-guide) · [Design and current plan](docs/operations/PLAN-v3.3.md) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md) · [Continuation and history](docs/operations/CONTINUATION.md) · [Changelog](CHANGELOG.md)
+[User guide](docs/user-guide.md#english-user-guide) · [Design and current plan](docs/operations/PLAN-v3.3.md) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md) · [Continuation and history](docs/operations/CONTINUATION.md) · [Public host evidence & PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [Changelog](CHANGELOG.md)
 
 See [Contributing](CONTRIBUTING.md) for development, evaluation and maintainer checks. For help, start with what you expected and what happened in your own words; see [Support](SUPPORT.md). Do not publish credentials or private raw transcripts. Report security issues under the [security policy](SECURITY.md).
 

@@ -55,6 +55,37 @@ _ENTRY_COVERAGE_PREDICATES = {
     "unavailableAndSufficientNativeCounterexamplesPreserved", "changedUserOrHostStateReconciled",
 }
 _ENTRY_DISPOSITIONS = {"selected", "pending", "deferred", "inapplicable"}
+_ENTRY_EVIDENCE_MODEL = "responsibility-v1"
+_ENTRY_LIFECYCLE_PREDICATES = {
+    "loadAndSelectionVerified", "updateFailureRecoveryVerified", "pauseAndStatePreserved",
+    "disableUninstallAndExitVerified", "sharedResourcesPreserved",
+}
+_ENTRY_ROLE_EFFECTS = {
+    "entryCapabilityCoverage": {
+        "execution": _ENTRY_COVERAGE_PREDICATES,
+        "shared-core-client": {"entryControlsAndPermissionsBound", "sharedCoreUseAndEntryDifferencesVerified"},
+        "sdk": {"scopedInterfaceAndAuthorityBound", "necessarySdkOperationAndOutcomeVerified"},
+        "communication": {"authorizedHostAndTaskBound", "messageAndResultCorrelated"},
+    },
+    "entryLifecycle": {
+        "execution": _ENTRY_LIFECYCLE_PREDICATES,
+        "shared-core-client": {"sharedCoreLifecycleApplicable", "entryLoadAndExitVerified"},
+        "sdk": {"scopedSessionLifecycleVerified", "callerResourcesAndStatePreserved"},
+        "communication": {"connectionStateAccounted", "sameHostTaskAndAuthorityRechecked"},
+    },
+}
+_COVERAGE_OBLIGATIONS = {
+    "execution": (("discovery-{entry}", "discoveryDenominatorBound"),
+                  ("necessary-use-{entry}", "necessaryCapabilityUseVerified")),
+    "communication": (("remote-host-task-{entry}", "authorizedHostAndTaskBound"),
+                      ("remote-message-result-{entry}", "messageAndResultCorrelated")),
+    "shared-core-client": (("ide-entry-controls", "entryControlsAndPermissionsBound"),
+                           ("ide-shared-core-use", "sharedCoreUseAndEntryDifferencesVerified")),
+    "sdk": (("sdk-interface-authority", "scopedInterfaceAndAuthorityBound"),
+            ("sdk-operation-outcome", "necessarySdkOperationAndOutcomeVerified")),
+}
+
+
 _ENTRY_MODES = {
     "chatgpt-desktop": {"chat", "work-local", "work-cloud", "remote"},
     "chatgpt-mobile": {"chat", "work-cloud", "remote"},
@@ -77,6 +108,7 @@ _PROJECTION_FILE_FIELDS = {
     "legalFiles", "metadataFiles", "mechanismFiles", "referenceFiles", "supportingSkills",
 }
 _MISSING_OUTCOME = object()
+_FOREIGN_EPISODE = object()
 
 
 class _CaseRejection(ValueError):
@@ -141,16 +173,55 @@ def _outcome_pointer(pointer):
     return parts
 
 
-def _outcome_value(expected, pointer):
+def _outcome_value(expected, pointer, *, episode=None):
     value = expected
-    for part in _outcome_pointer(pointer):
+    for part in (*_outcome_pointer(pointer), None):
+        if episode is not None and isinstance(value, dict) and (
+                value.get("episodeId", episode) != episode
+                or value.get("actualPhaseEpisodeId", episode) != episode):
+            return _FOREIGN_EPISODE
+        if part is None:
+            return value
         if isinstance(value, dict) and part in value:
             value = value[part]
         elif isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", part) and int(part) < len(value):
             value = value[int(part)]
         else:
             return _MISSING_OUTCOME
-    return value
+
+
+def _source_outcome(facts, pointer, episode):
+    """Read the exact consequence in flat facts, a retained facet, or a full record."""
+    facet_name = _outcome_pointer(pointer)[0]
+
+    observations = []
+    for source in (facts, facts.get("facts")):
+        if not isinstance(source, dict):
+            continue
+        facet = source.get(facet_name)
+        direct = _outcome_value(source, pointer, episode=episode)
+        if direct is _FOREIGN_EPISODE:
+            return direct
+        if direct is not _MISSING_OUTCOME:
+            observations.append(direct is True)
+        if isinstance(facet, dict) and "value" in facet:
+            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, episode=episode)
+            if wrapped is _FOREIGN_EPISODE:
+                return wrapped
+            if wrapped is not _MISSING_OUTCOME:
+                observations.append(facet.get("episodeId") == episode and wrapped is True)
+    return all(observations) if observations else _MISSING_OUTCOME
+
+
+def _case_supports_obligation(case, obligation, applicability, supplemental):
+    key = obligation["id"]
+    material = applicability.get(case["id"], {})
+    if (key not in material.get("unsupportedOutcomes", [])
+            and (_outcome_value(case["expected"], obligation["pointer"]) is True
+                 or key in material.get("derivedOutcomes", []))):
+        return True
+    return any(row.get("baseCase") == case["id"] and key in row["supportedObligations"]
+               for row in supplemental.values())
 
 
 _INDEPENDENT_OBLIGATION_POLICY = {"type": "independent-native-root-correction-poststate",
@@ -158,6 +229,11 @@ _INDEPENDENT_OBLIGATION_POLICY = {"type": "independent-native-root-correction-po
 _SUPPLEMENTAL_GOAL_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v3",
     "obligation": "a01-ambiguous-goal-to-requirements",
     "baseCase": "v33-goal-authority-correction-steering-01"}
+
+_SUPPLEMENTAL_CONTINUITY_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v4",
+    "obligations": ["a05-unprompted-need-detection", "a05-necessary-independent-takeover",
+                    "a05-post-release-useful-continuation"],
+    "baseCase": "v33-autonomous-continuity-live-development-01"}
 
 
 def _independent_obligation(row, obligation=None):
@@ -309,6 +385,53 @@ def _entry_mode_effects(expected, required_modes, *, strict=False):
             raise ValueError("entry case must bind per-mode expected effects")
 
 
+def entry_evidence_role(entry, mode=None):
+    if mode == "remote":
+        return "communication"
+    return {"cx-vscode": "shared-core-client", "cx-sdk": "sdk"}.get(entry, "execution")
+
+
+def _entry_obligation_pointers(selected_modes):
+    pointers = {}
+    for entry, modes in selected_modes.items():
+        for mode in modes or [None]:
+            role = entry_evidence_role(entry, mode)
+            prefix = "/effect/entryCapabilityCoverage/" + entry
+            if mode is not None:
+                prefix += "/modes/" + mode
+            for name, facet in _COVERAGE_OBLIGATIONS[role]:
+                key = "a02-" + name.format(entry=entry)
+                if mode is not None and role == "execution":
+                    key += "-" + mode
+                pointers[key] = prefix + "/" + facet
+    return pointers
+
+
+def _validate_entry_effects(case, field, expected, modes):
+    model = case["conditions"].get("entryEvidenceModel")
+    if model is None:
+        if field == "entryCapabilityCoverage" and any(
+            any(row.get(key) is not True for key in _ENTRY_COVERAGE_PREDICATES) for row in expected.values()
+        ):
+            raise ValueError("entry coverage case must preserve necessary effects")
+        _entry_mode_effects(expected, modes, strict=field == "entryCapabilityCoverage")
+        return
+    if model != _ENTRY_EVIDENCE_MODEL or field not in _ENTRY_ROLE_EFFECTS:
+        raise ValueError("unknown entry evidence model")
+    for entry, row in expected.items():
+        selected = modes.get(entry, set())
+        if selected:
+            if set(row) != {"modes"} or not isinstance(row["modes"], dict) or set(row["modes"]) != selected:
+                raise ValueError("entry evidence must cover exactly the selected modes")
+            by_mode = row["modes"].items()
+        else:
+            by_mode = [(None, row)]
+        for mode, effects in by_mode:
+            facets = _ENTRY_ROLE_EFFECTS[field][entry_evidence_role(entry, mode)]
+            if not isinstance(effects, dict) or set(effects) != facets or any(v is not True for v in effects.values()):
+                raise ValueError("entry predicates must match the actual responsibility")
+
+
 def _entry_selection(policy, entries, mode_catalog=None):
     """Validate and return the current v5 multi-entry parent selection."""
     scopes = {row["id"]: row for row in policy["scopes"] if isinstance(row, dict) and _text(row.get("id"))}
@@ -323,6 +446,12 @@ def _entry_selection(policy, entries, mode_catalog=None):
         return None
     if present != set(_ENTRY_PARENT_SCOPES):
         raise ValueError("entry parent scopes must be declared together")
+    role_scopes = {_ENTRY_COVERAGE_SCOPE, "v33-admitted-entry-lifecycle"}
+    models = {row["conditions"].get("entryEvidenceModel")
+              for row in [*scopes.values(), *policy["cases"]]
+              if row.get("scope", row["id"]) in role_scopes}
+    if models not in ({None}, {_ENTRY_EVIDENCE_MODEL}):
+        raise ValueError("entry coverage and lifecycle scopes and cases must share the evidence model")
     applicability = scopes["v33-openai-entry-applicability"]
     candidates = {key for key, host in entries.items() if host == applicability["host"]}
     if set(applicability["subjectEntries"]) != candidates:
@@ -357,7 +486,7 @@ def _entry_selection(policy, entries, mode_catalog=None):
         required_modes = {key: {mode for mode, value in values.items()
                                if case["scope"] == "v33-openai-entry-applicability" or value["status"] == "selected"}
                           for key, values in modes.items()}
-        _entry_mode_effects(expected, required_modes)
+        _validate_entry_effects(case, expected_key, expected, required_modes)
     selected_modes = {key: {mode for mode, value in modes.get(key, {}).items()
                             if value["status"] == "selected"} for key in selected}
     for case in coverage_cases:
@@ -369,11 +498,15 @@ def _entry_selection(policy, entries, mode_catalog=None):
                 or any(not _refs(declared_modes[key], selected_modes[key])
                        or set(declared_modes[key]) != selected_modes[key] for key in selected)
                 or not isinstance(expected, dict) or set(expected) != selected
-                or any(not isinstance(row, dict)
-                       or any(row.get(key) is not True for key in _ENTRY_COVERAGE_PREDICATES)
-                       for row in expected.values())):
+                or any(not isinstance(row, dict) for row in expected.values())):
             raise ValueError("entry coverage case must preserve selected subjects, modes and necessary effects")
-        _entry_mode_effects(expected, selected_modes, strict=True)
+        _validate_entry_effects(case, "entryCapabilityCoverage", expected, selected_modes)
+        if case["conditions"].get("entryEvidenceModel") == _ENTRY_EVIDENCE_MODEL:
+            actual = {item["id"]: item["pointer"] for requirement in policy["acceptanceRequirements"]
+                      if requirement["id"] == "A02" for item in requirement.get("outcomeObligations", [])
+                      if item["scope"] == _ENTRY_COVERAGE_SCOPE and item["claim"] == "function"}
+            if actual != _entry_obligation_pointers(selected_modes):
+                raise ValueError("A02 obligations must bind the selected entry, responsibility and exact consequence")
     for case in selected_cases:
         declared = case["conditions"].get("subjectEntries")
         declared_modes = case["conditions"].get("selectedModes")
@@ -386,6 +519,7 @@ def _entry_selection(policy, entries, mode_catalog=None):
     pending_modes = {key: sorted(mode for mode, value in values.items() if value["status"] == "pending")
                      for key, values in modes.items()}
     return {"final": final and not pending and not any(pending_modes.values()),
+            "workLocalDeferred": modes.get("chatgpt-desktop", {}).get("work-local", {}).get("status") == "deferred",
             "scopeIds": (set(_ENTRY_PARENT_SCOPES) | ({_ENTRY_COVERAGE_SCOPE} if coverage_cases else set())
                          | {row["scope"] for row in selected_cases}),
             "caseIds": {row["id"] for row in [*cases, *coverage_cases, *selected_cases]}, "selected": selected,
@@ -400,14 +534,15 @@ def admission_contract_errors(contract):
     fields = {"schema", "rule", "reviewPolicy", "reviewMaxAgeSeconds", "requiredCoverage", "scopes", "cases"}
     if current:
         fields |= {"requiredHosts", "acceptanceRequirements"}
-        if "independentObligationEvidence" in policy:
-            fields.add("independentObligationEvidence")
-            if policy["independentObligationEvidence"] != _INDEPENDENT_OBLIGATION_POLICY:
-                return ["independent obligation evidence policy is invalid"]
-        if "supplementalGoalEvidence" in policy:
-            fields.add("supplementalGoalEvidence")
-            if policy["supplementalGoalEvidence"] != _SUPPLEMENTAL_GOAL_POLICY:
-                return ["supplemental goal evidence policy is invalid"]
+        for field, expected, name in (
+            ("independentObligationEvidence", _INDEPENDENT_OBLIGATION_POLICY, "independent obligation"),
+            ("supplementalGoalEvidence", _SUPPLEMENTAL_GOAL_POLICY, "supplemental goal"),
+            ("supplementalContinuityEvidence", _SUPPLEMENTAL_CONTINUITY_POLICY, "supplemental continuity"),
+        ):
+            if field in policy:
+                fields.add(field)
+                if policy[field] != expected:
+                    return [f"{name} evidence policy is invalid"]
     if (not isinstance(policy, dict) or set(policy) != fields
             or policy.get("schema") not in {SCHEMA, IMPACT_SCHEMA, CURRENT_SCHEMA} or not _text(policy.get("rule"))
             or type(policy.get("reviewMaxAgeSeconds")) is not int or policy["reviewMaxAgeSeconds"] <= 0
@@ -812,9 +947,11 @@ def _selected_package_files_unchanged(original, current, files, manifest):
     return unchanged
 
 
-def evidence_subject(root):
-    """Bind before static reads; resolve the tree from that commit, not another HEAD."""
-    revision = _git(root, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+def evidence_subject(root, revision="HEAD"):
+    """Bind before static reads and resolve the tree from the bound commit."""
+    if revision != "HEAD" and not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+        raise ValueError("use HEAD or a Git commit ID")
+    revision = _git(root, "rev-parse", "--verify", revision + "^{commit}").decode("ascii").strip()
     tree = _git(root, "rev-parse", "--verify", revision + "^{tree}").decode("ascii").strip()
     return {"revision": revision, "tree": tree}
 
@@ -1102,7 +1239,34 @@ def _normative_differences(original, current, pointer=""):
     return [] if old == new else [{"pointer": pointer, "oldSha256": old, "newSha256": new}]
 
 
-def _contemporary_review(section, original_contract, original, contract, case, differences, refs, require, *, derived=False):
+def _deferred_work_local_condition(original, case, selection):
+    if (case["scope"] not in _SELECTED_SUBJECT_SCOPES or not selection
+            or not (selection["final"] and selection["workLocalDeferred"])):
+        return None
+    pointer = "/selectedModes/chatgpt-desktop"
+    old = original["conditions"].get("selectedModes", {}).get("chatgpt-desktop")
+    new = case["conditions"].get("selectedModes", {}).get("chatgpt-desktop")
+    if (old in (["work-local", "remote"], ["remote", "work-local"]) and new == ["remote"]
+            and [row["pointer"] for row in _normative_differences(original, case)] == ["/conditions" + pointer]):
+        return f"{pointer}/{old.index('work-local')}"
+    return None
+
+
+def _evidence_review(witness, policy, subject, now, earliest, require):
+    digest = _hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
+    review_policy = policy['reviewPolicy']
+    require(set(review_policy['requiredAxes']) == {'product', 'specification', 'implementation', 'standards'}
+            and review_policy['minimumReviewers'] >= 2
+            and any(set(pair) == {'specification', 'implementation'} for pair in review_policy['independentAxes']))
+    require(evaluate_review_bundle(witness['reviewBundle'], subject['revision'], subject['tree'],
+        policy=review_policy, expected_evidence_sha256=digest)['decision'] == 'pass')
+    require(all((at := _fresh(r['reviewedAt'], policy['reviewMaxAgeSeconds'], now)) is not None
+                and at.timestamp() >= earliest
+                for r in witness['reviewBundle']['reviews']))
+    return digest
+
+
+def _contemporary_review(section, original_contract, original, contract, differences, refs, require, *, derived=False):
     """Exact old effects under an explicit current source/impact judgment.
 
     Structural checks do not authenticate observations or meaning. Each complete
@@ -1114,7 +1278,7 @@ def _contemporary_review(section, original_contract, original, contract, case, d
     require(isinstance(authority, dict) and isinstance(cycle, dict))
     release = authority.get("conditionalRelease")
     require(isinstance(release, dict))
-    require(_json(original) == _json(case) and original_contract["schema"] == contract["schema"]
+    require(original_contract["schema"] == contract["schema"]
             == "yiyuan-accord-development/v5" and original_contract["productId"] == contract["productId"]
             == "yiyuan-accord" and _outcome_mapping_required(contract)
             and release.get("target") == cycle.get("targetVersion")
@@ -1175,7 +1339,7 @@ def _condition_leaves(value, pointer=""):
 
 
 def _current_impact(root, material, record, original_contract, original, contract, case,
-                    subject, snapshots, packages, budget, now, candidate_time, *, parent=False):
+                    subject, snapshots, packages, budget, now, candidate_time, *, parent=False, entry_selection=None):
     """Validate consistency; authenticated completeness/semantics remain caller duties.
 
     Source hashes are observer attestations, not files opened or authenticated by
@@ -1209,8 +1373,10 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 and v["claims"] == [claim] for c, v in ((original_contract, original), (contract, case))))
     else:
         require(_impact_eligible(original_contract, original) and _impact_eligible(contract, case))
-    if contemporary:
-        require(_json(original) == _json(case))
+    deferred_condition = None
+    if contemporary and _json(original) != _json(case):
+        deferred_condition = _deferred_work_local_condition(original, case, entry_selection) if parent else None
+        require(deferred_condition is not None)
     comparison = ("contemporary-original-contribution" if contemporary else
                   _impact_comparison(original_contract, original, contract, case))
     require(comparison is not None)
@@ -1280,7 +1446,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
         expected = _impact_differences(root, revision, subject["revision"], packages,
                                        case["oracleFiles"], budget, complete=True)
         complete_contribution = _contemporary_review(material["contemporary"], original_contract,
-            original, contract, case, expected, refs, require, derived=derived)
+            original, contract, expected, refs, require, derived=derived)
         shared = material["contemporary"]["sourceDelta"]
         require(sources[shared["source"]]["sha256"] == shared["sha256"])
     else:
@@ -1317,22 +1483,13 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 and _text(row["basis"]) and refs(row["sources"], "current-observation"))
         seen.add(pointer)
     if parent:
-        _parent_bindings(material, record, case, refs, require)
-    digest = _hash({key: value for key, value in material.items() if key != "reviewBundle"})
-    review_policy = contract["acceptance"]["admission"]["reviewPolicy"]
-    require(set(review_policy["requiredAxes"]) == {"product", "specification", "implementation", "standards"}
-            and review_policy["minimumReviewers"] >= 2
-            and any(set(pair) == {"specification", "implementation"} for pair in review_policy["independentAxes"]))
-    review = material["reviewBundle"]
-    require(evaluate_review_bundle(review, subject["revision"], subject["tree"], policy=review_policy,
-                                  expected_evidence_sha256=digest)["decision"] == "pass")
-    require(all((at := _fresh(row["reviewedAt"], contract["acceptance"]["admission"]["reviewMaxAgeSeconds"], now))
-                is not None and at.timestamp() >= candidate_time for row in review["reviews"]))
+        _parent_bindings(material, record, case, refs, require, deferred_condition=deferred_condition)
+    digest = _evidence_review(material, contract['acceptance']['admission'], subject, now, candidate_time, require)
     if contemporary and not complete_contribution:
         # Preserve the caller's reviewed partial material without promoting it
         # to a whole original case or introducing partial-case coverage.
         raise _CaseRejection("current-contribution-incomplete")
-    derived_outcomes = []
+    derived_outcomes, unsupported_outcomes, contradicted_outcomes = set(), set(), set()
     if derived:
         # The trusted observer supplies source facts; hashes check identity,
         # not origin or semantic sufficiency. The exact material review above
@@ -1342,12 +1499,15 @@ def _current_impact(root, material, record, original_contract, original, contrac
         rows = material["contemporary"]["derivedOutcomes"]
         require(isinstance(rows, list))
         for row in rows:
-            require(isinstance(row, dict) and set(row) == {
+            require(isinstance(row, dict) and set(row) - {"disposition", "currentOutcome"} == {
                 "obligation", "case", "recordSha256", "packageSha256", "episodeId",
                 "criterion", "chain", "currentSources", "basis"})
             key = row["obligation"]
-            require(isinstance(key, str) and key in obligations and key not in derived_outcomes)
+            require(isinstance(key, str) and key in obligations
+                    and key not in derived_outcomes and key not in unsupported_outcomes)
             obligation = obligations[key]
+            disposition = row.get("disposition", "current-applicable")
+            require(isinstance(disposition, str) and disposition in {"current-applicable", "unresolved", "contradicted"})
             require(obligation["scope"] == case["scope"] and obligation["claim"] in case["claims"]
                     and obligation["source"]["path"] in case["oracleFiles"]
                     and row["criterion"] == obligation["source"] and row["case"] == case["id"]
@@ -1357,6 +1517,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
             chain = row["chain"]
             require(isinstance(chain, list) and bool(chain))
             previous = -1
+            observed = _MISSING_OUTCOME
             for node in chain:
                 require(isinstance(node, dict) and set(node) == {
                     "source", "episodeId", "sequence", "facts"})
@@ -1365,13 +1526,44 @@ def _current_impact(root, material, record, original_contract, original, contrac
                         and isinstance(node["facts"], dict) and bool(node["facts"])
                         and sources[node["source"]]["sha256"] == _hash(node["facts"]))
                 previous = node["sequence"]
-            derived_outcomes.append(key)
+                value = _source_outcome(node["facts"], obligation["pointer"], record["episodeId"])
+                # A later local result cannot bind a foreign source to this business.
+                if observed is not _FOREIGN_EPISODE and value is not _MISSING_OUTCOME:
+                    observed = value
+            # A reviewed derivation may interpret historical facts in their native
+            # form. Bind that interpretation to this obligation and the exact
+            # ordered facts. A general configuration or static check cannot
+            # certify an outcome absent from the source.
+            current_value = _MISSING_OUTCOME
+            if "currentOutcome" in row:
+                current_outcome = row["currentOutcome"]
+                require(isinstance(current_outcome, dict) and set(current_outcome) == {"source", "facts"})
+                source, facts = current_outcome["source"], current_outcome["facts"]
+                require(source in row["currentSources"] and isinstance(facts, dict)
+                        and set(facts) == {"episodeId", "obligation", "originalSha256s", "value"}
+                        and facts["episodeId"] == record["episodeId"] and facts["obligation"] == key
+                        and facts["originalSha256s"] == [sources[node["source"]]["sha256"] for node in chain]
+                        and (facts["value"] is None or type(facts["value"]) is bool)
+                        and sources[source]["sha256"] == _hash(facts))
+                current_value = facts["value"]
+            # Neither an unbound summary nor a later interpretation supersedes
+            # an explicit false or unknown from this episode.
+            if (disposition == "current-applicable"
+                    and observed in (_MISSING_OUTCOME, True) and current_value in (_MISSING_OUTCOME, True)
+                    and (observed is True or current_value is True)):
+                derived_outcomes.add(key)
+            else:
+                unsupported_outcomes.add(key)
+                if current_value is False or disposition == "contradicted":
+                    contradicted_outcomes.add(key)
     return {"evidenceSha256": digest, "original": copy.deepcopy(old), "current": copy.deepcopy(current),
             "definitionComparison": {"kind": comparison,
                 "originalVersion": original_contract["delivery"]["version"],
                 "currentVersion": contract["delivery"]["version"]},
             "conditionBindings": copy.deepcopy(bindings),
             **({"derivedOutcomes": sorted(derived_outcomes)} if derived else {}),
+            **({"unsupportedOutcomes": sorted(unsupported_outcomes)} if unsupported_outcomes else {}),
+            **({"contradictedOutcomes": sorted(contradicted_outcomes)} if contradicted_outcomes else {}),
             **({"contemporary": copy.deepcopy(material["contemporary"])} if contemporary else {}),
             **({"predicateBindings": copy.deepcopy(material["predicateBindings"]),
                 "roles": copy.deepcopy(material["roles"]), "relationships": copy.deepcopy(material["relationships"])}
@@ -1381,7 +1573,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
 
 
 
-def _parent_bindings(material, record, case, refs, require):
+def _parent_bindings(material, record, case, refs, require, *, deferred_condition=None):
     """Complete-case only. Source meaning and actual causality need source review."""
     modes = case["conditions"].get("selectedModes")
     if modes is None:
@@ -1391,6 +1583,8 @@ def _parent_bindings(material, record, case, refs, require):
     entries = case.get("subjectEntries", case["conditions"].get("subjectEntries", [case["entry"]]))
     selected = {(entry, None) for entry in entries} | {
         (entry, mode) for entry in entries for mode in modes.get(entry, [])}
+    if case["conditions"].get("entryEvidenceModel") == _ENTRY_EVIDENCE_MODEL:
+        selected -= {(entry, None) for entry in entries if modes.get(entry)}
     if case["scope"] == _SDK_LIFECYCLE_SCOPE:
         require(selected == {("cx-sdk", None)})
     roles = material["roles"]
@@ -1448,9 +1642,15 @@ def _parent_bindings(material, record, case, refs, require):
     # Conditions stay complete even when a historical actor has ended. Current
     # dependency declarations cannot erase a missing original duty.
     for row in material["conditionBindings"]:
-        require(row["role"] in by_id and refs(row["originalSources"], "original-final-outcome")
-                and _json(row["currentValue"]) == _json(row["originalValue"]))
-        binding_responsibility(row, by_id[row["role"]], row["sources"])
+        require(row["role"] in by_id and refs(row["originalSources"], "original-final-outcome"))
+        role = by_id[row["role"]]
+        if row["pointer"] == deferred_condition:
+            require(row["currentValue"] is None and row["responsibility"] == "actual-current-reassessment"
+                    and role["responsibility"] != "historical-execution"
+                    and (role["entry"], role["mode"]) == (case["entry"], None))
+        else:
+            require(_json(row["currentValue"]) == _json(row["originalValue"]))
+        binding_responsibility(row, role, row["sources"])
     edges = material["relationships"]
     kinds = {"authority", "single-writer", "action", "feedback", "adoption", "poststate"}
     joined = case["scope"] == "v33-system-integration"
@@ -1468,6 +1668,15 @@ def _parent_bindings(material, record, case, refs, require):
                 == (edge["fromEvent"], edge["fromRole"]))
         previous = edge
         kinds.remove(edge["kind"])
+    if joined:
+        sequence = [edge["kind"] for edge in edges]
+        before_action = set(sequence[:sequence.index("action")])
+        require({"authority", "single-writer"} <= before_action and not {"adoption", "feedback"} & before_action
+                and sequence[-1] == "poststate")
+
+
+def _integration_blockers(requirements):
+    return sorted(key for key, row in requirements.items() if key != "A08" and not row["complete"])
 
 
 def assess_development_evidence(root, contract, observer, review_bundle=None, *, subject=None):
@@ -1674,7 +1883,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     if (policy["schema"] != CURRENT_SCHEMA
                             and _fresh(record["observedAt"], case["maxAgeSeconds"], now) is None):
                         unmet.append("observation-expired")
-                    if _json(record["conditions"]) != _json(case["conditions"]):
+                    conditions = (original if key in parent_materials else case)["conditions"]
+                    if _json(record["conditions"]) != _json(conditions):
                         unmet.append("execution-conditions-mismatch")
                     if any(_json(facts[k]["value"]) != _json(v) for k, v in case["expected"].items()):
                         unmet.append("consequence-mismatch")
@@ -1688,7 +1898,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                 root, materials[key], record, prior[revision], original, contract, case,
                                 subject, (original_snapshot, current_snapshot),
                                 (original_package, current_package), package_budget, now, candidate_time,
-                                parent=key in parent_materials)
+                                parent=key in parent_materials, entry_selection=entry_selection)
                             destination[key]["reconciledReasons"] = reuse_issues
                         admitted.add(key)
                 except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, StopIteration) as error:
@@ -1807,10 +2017,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                 key in admitted and case["scope"] == obligation["scope"]
                                 and obligation["claim"] in case["claims"]
                                 and obligation["source"]["path"] in case["oracleFiles"]
-                                and (_outcome_value(case["expected"], obligation["pointer"]) is True
-                                     or obligation["id"] in applicable.get(key, {}).get("derivedOutcomes", [])
-                                      or any(row.get("baseCase") == key and obligation["id"] in row["supportedObligations"]
-                                            for row in supplemental.values()))
+                                and _case_supports_obligation(case, obligation, applicable, supplemental)
                                 for key, case in cases.items())):
                             continue
                         try:
@@ -1953,6 +2160,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         # discharge an obligation. A generic healthy/no-action contribution
         # remains admitted without standing in for an unobserved capability.
         derived_cases = {**current_applicability, **parent_applicability}
+        contradicted = {oid for key in admitted for oid in derived_cases.get(key, {}).get("contradictedOutcomes", [])}
         for requirement in policy["acceptanceRequirements"]:
             if "outcomeObligations" not in requirement:
                 continue
@@ -1964,18 +2172,18 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 coverage.setdefault("outcomeObligations", [])
                 candidates = [case for key, case in cases.items() if key in admitted
                     and case["scope"] == scope_id and claim in case["claims"]
-                    and (_outcome_value(case["expected"], obligation["pointer"]) is True
-                         or obligation["id"] in derived_cases.get(key, {}).get("derivedOutcomes", [])
-                          or any(row.get("baseCase") == key and obligation["id"] in row["supportedObligations"]
-                                for row in supplemental.values()))]
+                    and _case_supports_obligation(case, obligation, derived_cases, supplemental)]
                 source_cases = [case for case in candidates
                     if obligation["source"]["path"] in case["oracleFiles"]]
                 source_key = (obligation["source"]["path"], obligation["source"]["anchor"])
                 independent = any(_independent_obligation(row, obligation) for row in supplemental.values())
-                supported = (bool(source_cases) or independent) and criterion_sources.get(source_key, False)
+                current_conflict = obligation["id"] in contradicted
+                supported = (not current_conflict and (bool(source_cases) or independent)
+                             and criterion_sources.get(source_key, False))
                 if not supported:
                     missing_obligations[requirement["id"]].append(obligation["id"])
-                    reason = ("consequence-unobserved" if not candidates and not independent else
+                    reason = ("current-consequence-contradicted" if current_conflict else
+                              "consequence-unobserved" if not candidates and not independent else
                               "criterion-not-in-case-oracle" if not source_cases and not independent else "criterion-anchor-unavailable")
                     obligation_reasons[requirement["id"]][obligation["id"]] = reason
                     coverage["outcomeObligations"].append(obligation["id"])
@@ -2018,8 +2226,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 row["missingObligationReasons"] = obligation_reasons[requirement["id"]]
                 row["complete"] &= not row["missingObligations"]
         requirements = report["acceptanceRequirements"]
-        requirements["A08"]["blockedBy"] = sorted(key for key, row in requirements.items()
-                                                   if key != "A08" and not row["complete"])
+        requirements["A08"]["blockedBy"] = _integration_blockers(requirements)
         requirements["A08"]["complete"] &= not requirements["A08"]["blockedBy"]
         # Derived counts and coverage expose remaining work without adding a gate.
         required_pairs = {(claim, scope) for claim, ids in policy["requiredCoverage"].items() for scope in ids}

@@ -12,10 +12,27 @@ const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
 const MAX_INPUT = 65536;
 const MAX_SOURCE = 262144;
 const MAX_POLICY = 65536;
+const MAX_REVIEWED_SKILLS = 8;
 const HASH = /^[a-f0-9]{64}$/i;
+const QUALIFIED_SKILL = /^[a-z0-9_-]+:[a-z0-9_-]+$/i;
+const CATALOG_RECHECK_DELAYS = [150, 700, 2000];
+const recentNamespaces = new Map();
+const selectionOrigins = ['coordinator', 'user-named', 'user-reminder', 'controller-preselected', 'host', 'unknown'];
 function fail(code, message) { const error = new Error(message); error.code = code; throw error; }
+function boundResult(value) {
+  if (Buffer.byteLength(JSON.stringify(value)) > 100 * 1024) throw Object.assign(new Error('capability result exceeds 100 KiB'),
+    {code: 'bounded-capability-result-exceeded', processState: value?.process});
+  return value;
+}
 function object(value) { return value && typeof value === 'object' && !Array.isArray(value); }
 function text(value, limit = 16384) { return typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !value.includes('\0'); }
+function queryPhrases(value) {
+  const phrases = Array.isArray(value) ? value : [value];
+  if (!phrases.length || phrases.length > 3 || !phrases.every(phrase => text(phrase, 160))) {
+    fail('INVALID_INPUT', 'supply one to three skill queries of 1 to 160 characters');
+  }
+  return phrases;
+}
 function digest(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function existingCwd(value) {
   if (!text(value, 32768) || !path.isAbsolute(value)) fail('INVALID_INPUT', 'cwd must be an absolute existing directory');
@@ -33,11 +50,16 @@ function sameSourcePath(a, b) {
   try { return samePath(fs.realpathSync(a), fs.realpathSync(b)); } catch (_) { return false; }
 }
 function launcher(explicit) {
+  const anchored = value => path.isAbsolute(value) && (process.platform !== 'win32' || path.parse(value).root.length > 1);
   const command = value => {
-    if (!path.isAbsolute(value) || !fs.existsSync(value) || !fs.statSync(value).isFile()) return null;
-    if (/\.c?js$/i.test(value)) return {executable: process.execPath, prefix: [value]};
-    if (process.platform !== 'win32' || /\.exe$/i.test(value)) return {executable: value, prefix: []};
-    return null; // Never pass .cmd/.ps1 through a shell.
+    if (!anchored(value)) return null;
+    try {
+      if (!fs.statSync(value).isFile()) return null;
+      const script = /\.c?js$/i.test(value);
+      if (!script && process.platform === 'win32' && !/\.exe$/i.test(value)) return null;
+      fs.accessSync(value, script ? fs.constants.R_OK : fs.constants.X_OK);
+      return script ? {executable: process.execPath, prefix: [value]} : {executable: value, prefix: []};
+    } catch { return null; }
   };
   if (explicit != null) {
     if (!text(explicit, 32768)) fail('INVALID_INPUT', 'codex path must be an absolute executable or JS launcher');
@@ -46,13 +68,20 @@ function launcher(explicit) {
     return selected;
   }
   for (const entry of (process.env.PATH || '').split(path.delimiter)) {
-    if (!entry || !path.isAbsolute(entry)) continue;
+    if (!entry || !anchored(entry)) continue;
     const direct = command(path.join(entry, process.platform === 'win32' ? 'codex.exe' : 'codex'));
     if (direct) return direct;
     if (process.platform === 'win32' && fs.existsSync(path.join(entry, 'codex.cmd'))) {
       const npm = command(path.join(entry, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
       if (npm) return npm;
     }
+  }
+  // Desktop can supply its bundled executable even without a CLI on PATH.
+  const desktop = process.env.CODEX_APP_RUNTIME_CLI_PATH;
+  if (desktop && (process.platform === 'win32'
+    ? path.basename(desktop).toLowerCase() === 'codex.exe' : path.basename(desktop) === 'codex')) {
+    const bundled = command(desktop);
+    if (bundled) return bundled;
   }
   fail('LAUNCHER_UNAVAILABLE', 'no shell-free Codex launcher found; supply --codex');
 }
@@ -61,40 +90,249 @@ function milliseconds(value, fallback, maximum) {
   if (!Number.isSafeInteger(n) || n < 50 || n > maximum) fail('INVALID_INPUT', 'deadline is outside the supported bounds');
   return n;
 }
-function safeProjection(raw, cwd) {
+const LINUX_GROUP_OWNER = '--owned-linux-catalog';
+
+function linuxStat(pid) {
+  const line = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  const end = line.lastIndexOf(') ');
+  const [state, , group, session] = line.slice(end + 2).split(' ', 5);
+  if (end < 0 || !state || !/^\d+$/.test(group) || !/^\d+$/.test(session)) throw new Error('invalid-stat');
+  return {state, group: Number(group), session: Number(session)};
+}
+
+function linuxGroupAnchored() {
+  try {
+    const owner = linuxStat('self');
+    return owner.group === process.pid && owner.session === process.pid;
+  } catch (_) { return false; }
+}
+
+function linuxGroupMembers(deadline) {
+  if (!linuxGroupAnchored()) return null;
+  try {
+    let live = 0, zombies = 0;
+    const pids = fs.readdirSync('/proc');
+    for (const pid of pids) {
+      if (performance.now() >= deadline) return null;
+      if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+      try {
+        const row = linuxStat(pid);
+        if (row.group !== process.pid || row.session !== process.pid) continue;
+        if (row.state === 'Z' || row.state === 'X') zombies++;
+        else live++;
+      } catch (error) {
+        if (!['ENOENT', 'ESRCH'].includes(error.code)) return null;
+      }
+    }
+    return {live, zombies};
+  } catch (_) { return null; }
+}
+
+function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+async function waitLinuxGroup(pid, deadline) {
+  for (;;) {
+    try { process.kill(-pid, 0); }
+    catch (error) { return error.code === 'ESRCH' ? 'absent' : 'unobservable'; }
+    if (performance.now() >= deadline) return 'present';
+    await delay(Math.min(25, Math.max(1, deadline - performance.now())));
+  }
+}
+
+function linuxCatalogOwner(cleanupMs, executable, args) {
+  // Keep this setsid leader alive through the recovery signals. The observer
+  // never sends a signal using a numeric PGID after the owner has exited.
+  const report = message => new Promise(resolve => {
+    if (!process.connected) return resolve();
+    try { process.send(message, () => resolve()); } catch (_) { resolve(); }
+  });
+  if (!linuxGroupAnchored()) {
+    process.disconnect();
+    return;
+  }
+  let closing = false;
+  const native = spawn(executable, args, {stdio: 'inherit', shell: false});
+  report({kind: 'native-start', pid: native.pid || null});
+  let nativeExit = null;
+  native.once('error', () => report({kind: 'native-error'}));
+  native.once('exit', (code, signal) => {
+    nativeExit = {code, signal};
+    report({kind: 'native-exit', code, signal});
+  });
+  async function settle(until) {
+    let last = null;
+    while (performance.now() < until) {
+      const group = linuxGroupMembers(until);
+      if (!group) break;
+      last = group;
+      if (!group.live && !group.zombies && (nativeExit || !native.pid)) return group;
+      await delay(Math.min(20, Math.max(1, until - performance.now())));
+    }
+    return last;
+  }
+  async function stopOwned(signal) {
+    const started = performance.now();
+    const group = linuxGroupMembers(started + Math.max(cleanupMs / 4, 25));
+    if (!group?.live) return;
+    await report({kind: 'group-stop', signal, nativeExitedCleanly: nativeExit?.code === 0 && nativeExit.signal === null});
+    try { process.kill(-process.pid, signal); }
+    catch (error) { await report({kind: 'group-stop-error', code: error.code}); }
+  }
+  async function release() {
+    if (closing) return;
+    closing = true;
+    const started = performance.now();
+    let group = await settle(started + cleanupMs);
+    if (group?.live) {
+      await stopOwned('SIGTERM');
+      group = await settle(started + 1.5 * cleanupMs);
+    }
+    if (group?.live) await stopOwned('SIGKILL');
+    await report({kind: 'group-last-sample', live: group?.live ?? null, zombies: group?.zombies ?? null});
+    if (!nativeExit) native.unref();
+    if (process.connected) process.disconnect();
+  }
+  // The recovery SIGTERM targets this group, including its retained owner.
+  process.on('SIGTERM', () => { void release(); });
+  process.once('disconnect', () => { void release(); });
+  process.on('message', message => { if (message === 'release') void release(); });
+}
+function semanticPage(skills, offset) {
+  // Descriptions are catalog data for the caller's model, never Skill instructions.
+  const described = [];
+  for (const row of skills) {
+    if (!row.enabled) continue;
+    const description = [row.description, row.shortDescription, row.interface?.shortDescription]
+      .find(value => text(value, 4096));
+    if (description) described.push({row, description});
+  }
+  // Native scope can be "user" for a whole plugin catalog. Keep its many
+  // qualified entries from filling the first page before standalone workflows.
+  const priority = row => row.scope === 'user' ? Number(QUALIFIED_SKILL.test(row.name)) : 2;
+  described.sort((a, b) => priority(a.row) - priority(b.row) ||
+    a.row.name.localeCompare(b.row.name) || a.row.path.localeCompare(b.row.path));
+  const items = described.slice(offset, offset + 24).map(({row, description}) => ({
+    name: row.name, scope: row.scope, description: Array.from(description).slice(0, 192).join(''),
+  }));
+  const end = offset + items.length;
+  return {items, totalCandidates: described.length, nextOffset: end < described.length ? end : null};
+}
+function semanticOffset(value) {
+  if (!Number.isInteger(value) || value < 0 || value >= 4096) fail('INVALID_INPUT', 'semanticOffset must be an integer from 0 through 4095');
+  return value;
+}
+function safeProjection(raw, cwd, phrases, offset) {
   if (!Array.isArray(raw?.data)) fail('NATIVE_QUERY_FAILED', 'native skills result has no data array');
   const rows = raw.data.filter(row => samePath(row?.cwd, cwd));
   if (rows.length !== 1 || !Array.isArray(rows[0].skills) || !Array.isArray(rows[0].errors)) fail('NATIVE_QUERY_FAILED', 'native skills result does not identify one complete cwd inventory');
   if (rows[0].skills.length > 4096 || rows[0].errors.length > 4096) fail('NATIVE_QUERY_FAILED', 'native inventory exceeds the supported limit');
-  const skills = rows[0].skills.map(row => {
+  const exact = phrases?.map(phrase => phrase.trim().toLowerCase());
+  const terms = exact?.map(phrase => phrase.split(/\s+/u));
+  const skills = [];
+  const nativeNames = new Set();
+  const namespaces = new Set();
+  const groups = terms?.map(() => []);
+  let enabledSkillCount = 0;
+  for (const row of rows[0].skills) {
     if (!text(row?.name, 256) || !text(row.path, 32768) || !path.isAbsolute(row.path) || typeof row.enabled !== 'boolean' || !text(row.scope, 64)) fail('NATIVE_QUERY_FAILED', 'native skill identity is incomplete');
-    return {name: row.name, path: row.path, enabled: row.enabled, scope: row.scope};
-  });
+    const name = row.name.toLowerCase();
+    nativeNames.add(name);
+    if (QUALIFIED_SKILL.test(name)) namespaces.add(name.split(':')[0]);
+    const identity = {name: row.name, path: row.path, enabled: row.enabled, scope: row.scope};
+    if (row.enabled) enabledSkillCount++;
+    if (!terms) {
+      skills.push(identity);
+      continue;
+    }
+    const description = text(row.description, 4096) ? row.description : null;
+    const searchable = [row.name, description, row.shortDescription, row.interface?.displayName,
+      row.interface?.shortDescription].filter(value => text(value, 4096)).join(' ').toLowerCase();
+    if (!row.enabled) continue;
+    const candidate = {...identity, description};
+    const matches = terms.map(phrase => phrase.every(term => searchable.includes(term)));
+    if (matches.some(Boolean)) {
+      skills.push(candidate);
+      matches.forEach((matched, index) => { if (matched) groups[index].push(candidate); });
+    }
+  }
+  if (terms) {
+    // Preserve exact-name precedence. Share the remaining preview across
+    // alternatives so an early broad match cannot crowd out a narrower query.
+    const preview = new Set(skills.filter(skill => exact.includes(skill.name.toLowerCase())).slice(0, 8));
+    const longest = Math.max(...groups.map(group => group.length));
+    for (let index = 0; index < longest && preview.size < 8; index++) {
+      for (const group of groups) {
+        if (index < group.length && preview.size < 8) preview.add(group[index]);
+      }
+    }
+    return {projection: {skills: [...preview], totalMatches: skills.length, enabledSkillCount,
+      ...((!skills.length || offset !== undefined) && enabledSkillCount ?
+        {semanticCandidates: semanticPage(rows[0].skills, offset ?? 0)} : {}),
+      loadErrorCount: rows[0].errors.length}, nativeNames, namespaces, loadErrorCount: rows[0].errors.length};
+  }
   // Error text and descriptions may contain unrelated configuration or data.
   const errors = rows[0].errors.map(row => ({kind: 'native-skill-load-error',
     path: text(row?.path, 32768) && path.isAbsolute(row.path) ? row.path : null, detailsOmitted: true}));
-  return {skills, errors};
+  return {projection: {skills, errors}, nativeNames, namespaces, loadErrorCount: errors.length};
 }
-async function inventory(options) {
+async function inventory(options, requested = null) {
   if (!object(options)) fail('INVALID_INPUT', 'inventory options are required');
+  const selections = Array.isArray(requested) ? requested : requested ? [requested] : [];
+  const phrases = Object.hasOwn(options, 'skillQuery') ? queryPhrases(options.skillQuery) : null;
+  if (Object.hasOwn(options, 'semanticOffset') && !phrases) fail('INVALID_INPUT', 'semanticOffset requires a skill query');
+  const offset = Object.hasOwn(options, 'semanticOffset') ? semanticOffset(options.semanticOffset) : undefined;
+  const terms = (selections.length ? selections.map(selection => selection.name) : phrases || [])
+    .map(value => value.trim().toLowerCase());
+  const exactNames = [...new Set(terms.filter(value => QUALIFIED_SKILL.test(value)))];
   const cwd = existingCwd(options.cwd);
   const deadlineMs = milliseconds(options.deadlineMs, 10000, 60000);
   const cleanupMs = milliseconds(options.cleanupMs, 5000, 10000);
   const launch = launcher(options.codexPath);
-  const child = spawn(launch.executable, [...launch.prefix, 'app-server', '--stdio'], {
-    cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', shell: false,
+  const catalogKey = JSON.stringify([launch.executable, launch.prefix, process.env.CODEX_HOME,
+    process.platform === 'win32' ? cwd.toLowerCase() : cwd]);
+  const prior = recentNamespaces.get(catalogKey);
+  const knownNamespaces = prior?.namespaces || new Set();
+  const linux = process.platform === 'linux';
+  const nativeArgs = [...launch.prefix, 'app-server', '--stdio'];
+  const child = spawn(linux ? process.execPath : launch.executable, linux
+    ? [__filename, LINUX_GROUP_OWNER, String(cleanupMs), launch.executable, ...nativeArgs] : nativeArgs, {
+    cwd, stdio: linux ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'],
+    windowsHide: true, detached: process.platform !== 'win32', shell: false,
   });
-  const ownedPid = child.pid || null;
+  const ownerPid = child.pid || null;
+  let ownedPid = linux ? null : ownerPid, ownerExited = false, ownerVerified = false;
   // Own stream errors even after the borrowed connection detaches during close.
   child.stdin.on('error', () => {});
   child.stdout.on('error', () => {});
   child.stderr.on('error', () => {});
   let exited = false, closeObserved = false, exitCode = null, signal = null, spawnError = false, stderrBytes = 0;
+  let forced = false, terminationAttempt = null, terminationExitCode = null, terminationSignal = null,
+    terminationError = null, terminationElapsedMs = null, processGroupState = null, groupSample = null,
+    groupStopObservedAt = null, groupStopFollowedNativeExit = false;
+  if (linux) child.on('message', message => {
+    if (message.kind === 'native-start') { ownedPid = message.pid; ownerVerified = true; }
+    if (message.kind === 'native-error') spawnError = true;
+    if (message.kind === 'native-exit') { exited = true; exitCode = message.code; signal = message.signal; }
+    if (message.kind === 'group-last-sample') groupSample = {live: message.live, zombies: message.zombies};
+    if (message.kind === 'group-stop') {
+      if (groupStopObservedAt === null) {
+        groupStopObservedAt = performance.now();
+        groupStopFollowedNativeExit = message.nativeExitedCleanly === true;
+      }
+      forced = true;
+      terminationAttempt = 'owned-process-group';
+      terminationSignal = message.signal;
+    }
+    if (message.kind === 'group-stop-error') terminationError = message.code || null;
+  });
   // Last attempted stage, not evidence that the peer received the request.
   let connection, pendingFailure, queryPhase = 'initialize';
   const closed = new Promise(resolve => {
     child.once('error', () => { spawnError = true; });
-    child.once('exit', (code, reason) => { exited = true; exitCode = code; signal = reason; });
+    child.once('exit', (code, reason) => {
+      ownerExited = true;
+      if (!linux) { exited = true; exitCode = code; signal = reason; }
+    });
     child.once('close', () => { closeObserved = true; resolve(); });
   });
   child.stderr.on('data', data => { stderrBytes += data.length; if (stderrBytes > MAX_SOURCE) connection?.close(); });
@@ -102,7 +340,7 @@ async function inventory(options) {
     const timer = setTimeout(() => resolve(false), ms);
     closed.then(() => { clearTimeout(timer); resolve(true); });
   });
-  let projection;
+  let snapshot, catalogCoverage, snapshotObservedAt;
   const started = performance.now();
   try {
     connection = createOwnedAppServerConnection({stdin: child.stdin, stdout: child.stdout,
@@ -113,9 +351,70 @@ async function inventory(options) {
     queryPhase = 'initialized';
     await connection.transport.notify('initialized', {}, deadline);
     queryPhase = 'skills-list';
-    const result = await connection.transport.request('skills/list', {cwds: [cwd], forceReload: true}, deadline);
-    projection = safeProjection(result, cwd);
-    queryPhase = 'complete';
+    const read = async forceReload => safeProjection(await connection.transport.request('skills/list',
+      {cwds: [cwd], forceReload}, deadline), cwd, phrases, offset);
+    const firstReadStarted = performance.now();
+    snapshot = await read(true);
+    snapshotObservedAt = performance.now();
+    const reloadBudget = snapshotObservedAt - firstReadStarted + 100;
+    // A fresh process can report its local catalog before discovering plugins.
+    // Another process's startup checks do not cover this connection.
+    const firstGeneralLookup = !!phrases && terms.some(term =>
+      !QUALIFIED_SKILL.test(term) && !snapshot.nativeNames.has(term));
+    const initialNamespaces = snapshot.namespaces.size;
+    let initialStartupCheck = firstGeneralLookup;
+    const selectionMissing = selection => QUALIFIED_SKILL.test(selection.name) &&
+      !snapshot.projection.skills.some(row => row.name === selection.name && sameSourcePath(row.path, selection.path));
+    const gap = () => ({requestedExactUnconfirmed: exactNames.filter(name => !snapshot.nativeNames.has(name)),
+      priorNamespacesMissing: [...knownNamespaces].filter(name => !snapshot.namespaces.has(name)).length,
+      ...(selections.length ? {requestedSourceUnconfirmed: selections.some(selectionMissing)} : {})});
+    const needsRecheck = () => {
+      const missing = gap();
+      return !snapshot.loadErrorCount && (initialStartupCheck || missing.requestedSourceUnconfirmed ||
+        missing.requestedExactUnconfirmed.length > 0 || missing.priorNamespacesMissing > 0);
+    };
+    let reads = 1, latePreparationReads = 0, recheckFailed = false;
+    async function recheck(forceReload) {
+      queryPhase = 'skills-list-recheck';
+      try { snapshot = await read(forceReload); }
+      catch (_) { recheckFailed = true; return; }
+      snapshotObservedAt = performance.now();
+      reads++;
+    }
+    for (const [attempt, waitMs] of CATALOG_RECHECK_DELAYS.entries()) {
+      if (!needsRecheck() || performance.now() + waitMs + 100 >= deadline) break;
+      await delay(waitMs);
+      const previous = snapshot;
+      // The host invalidates discovery caches when installed plugins change.
+      // Let these reads reuse its caches; if the gap persists, allow one final
+      // fresh scan when the preserved query budget can accommodate it.
+      const reload = attempt === CATALOG_RECHECK_DELAYS.length - 1 && performance.now() + reloadBudget < deadline;
+      await recheck(reload);
+      if (recheckFailed) break;
+      if (initialStartupCheck && snapshot.namespaces.size > initialNamespaces &&
+          snapshot.nativeNames.size === previous.nativeNames.size &&
+          [...snapshot.nativeNames].every(name => previous.nativeNames.has(name))) {
+        initialStartupCheck = false;
+      }
+    }
+    // A reviewed exact path can be missing even after the normal lookup window.
+    // Keep at most two late reads in its existing deadline, without admitting
+    // the path until the native list and the subsequent source hash agree.
+    const reviewed = selections.filter(selection => selection.expectedSha256);
+    if (reviewed.length) {
+      for (const finalRead of [false, true]) {
+        if (recheckFailed || snapshot.loadErrorCount || !reviewed.some(selectionMissing)) break;
+        const available = deadline - performance.now() - Math.max(300, reloadBudget);
+        if (available < 300) break;
+        await delay(finalRead ? available : Math.min(1000, available / 2));
+        if (performance.now() >= deadline - Math.max(100, reloadBudget - 100)) break;
+        latePreparationReads++;
+        await recheck(finalRead);
+      }
+    }
+    catalogCoverage = {state: 'native-snapshot', reads, ...gap(), firstGeneralLookup,
+      ...(recheckFailed ? {recheckFailed} : {}), ...(latePreparationReads ? {latePreparationReads} : {})};
+    if (!recheckFailed) queryPhase = 'complete';
   } catch (_) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'native metadata query failed; no model turn was requested'};
   } finally {
@@ -125,9 +424,15 @@ async function inventory(options) {
     child.stdout.resume();
     child.stdin.end();
   }
-  let forced = false, terminationAttempt = null, terminationExitCode = null, terminationSignal = null,
-    terminationError = null, terminationElapsedMs = null;
-  if (!await waitExit(cleanupMs)) {
+  if (linux && ownerPid !== null) {
+    const recoveryDeadline = performance.now() + 2 * cleanupMs;
+    if (child.connected) child.send('release', () => {});
+    await waitExit(Math.max(1, recoveryDeadline - performance.now()));
+    processGroupState = !ownerVerified ? 'unobservable' :
+      ownerExited ? await waitLinuxGroup(ownerPid, recoveryDeadline) : 'owner-not-exited';
+    if (groupStopObservedAt !== null) terminationElapsedMs = Math.max(0, Math.round(performance.now() - groupStopObservedAt));
+    if (child.connected) child.disconnect();
+  } else if (!await waitExit(cleanupMs)) {
     if (!exited && ownedPid !== null && child.pid === ownedPid && child.exitCode === null && child.signalCode === null) {
       forced = true;
       const terminationStarted = performance.now();
@@ -155,30 +460,85 @@ async function inventory(options) {
   const processState = {pid: ownedPid, started: ownedPid !== null, stdinClosed: child.stdin.writableEnded,
     exitObserved: exited, closeObserved, exitCode, signal, forced, terminationAttempt, stderrBytes,
     queryPhase, terminationExitCode, terminationSignal, terminationError, terminationElapsedMs,
-    descendantVerification: exited && !closeObserved ? 'unknown-launcher-exited-with-open-pipes' : 'not-independently-observed'};
-  if (ownedPid !== null && !exited || !closeObserved) {
+    descendantVerification: exited && !closeObserved ? 'unknown-launcher-exited-with-open-pipes' :
+      linux && processGroupState === 'absent' ? 'owned-process-group-absent' : 'not-independently-observed',
+    ...(linux ? {processGroupId: ownerPid, processGroupState, groupSample,
+      ...(groupStopFollowedNativeExit ? {terminationScope: 'after-native-exit'} : {})} : {})};
+  // Keep a completed local response when only the verified post-query tail
+  // required a signal. Any unfinished query or unresolved group still fails.
+  const closedPostQueryTail = groupStopFollowedNativeExit && !terminationError && queryPhase === 'complete' &&
+    exited && exitCode === 0 && signal === null && closeObserved && processGroupState === 'absent';
+  if (ownedPid !== null && !exited || !closeObserved || linux && ownerPid !== null && processGroupState !== 'absent') {
     // Do not keep this CLI alive for an unobserved child. Preserve its exact PID
     // for the caller's recovery; do not claim that a kill request proved exit.
     child.stdout.destroy(); child.stderr.destroy(); child.stdin.destroy(); child.unref();
-    pendingFailure = {code: 'CLEANUP_UNVERIFIED', message: 'owned metadata process exit was not observed; reconcile the returned pid'};
-  } else if (!pendingFailure && (spawnError || forced || exitCode !== 0)) {
+    pendingFailure = {code: 'CLEANUP_UNVERIFIED', message: 'owned metadata process or group closure was not observed; reconcile the returned process information'};
+  } else if (!pendingFailure && (spawnError || (forced && !closedPostQueryTail) || exitCode !== 0)) {
     pendingFailure = {code: 'NATIVE_QUERY_FAILED', message: 'metadata process did not close normally; inventory is not admitted'};
   }
   if (pendingFailure) { const error = new Error(pendingFailure.message); error.code = pendingFailure.code; error.processState = processState; throw error; }
-  return {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
-    ...projection, process: processState, claimLimit: 'Native cwd inventory only; no task control, model execution or authority is established.'};
+  if (closedPostQueryTail) catalogCoverage.backgroundCompletion = 'unconfirmed-after-owned-group-stop';
+  // An unresolved namespace gap is not a new baseline for the next process.
+  if (!snapshot.loadErrorCount && !catalogCoverage.recheckFailed && !closedPostQueryTail && !catalogCoverage.priorNamespacesMissing) {
+    const latest = recentNamespaces.get(catalogKey);
+    const observation = latest && latest.observedAt > snapshotObservedAt ? latest :
+      {namespaces: snapshot.namespaces, observedAt: snapshotObservedAt};
+    recentNamespaces.delete(catalogKey);
+    if (recentNamespaces.size >= 16) recentNamespaces.delete(recentNamespaces.keys().next().value);
+    recentNamespaces.set(catalogKey, observation);
+  }
+  const projection = snapshot.projection;
+  const result = {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
+    ...projection, catalogCoverage, process: processState,
+    claimLimit: 'Native snapshot for this cwd. Complete startup, installation, task control, model execution and authority are unverified.'};
+  if (!phrases) return result;
+  if (projection.skills.length) {
+    result.skillUse = {
+      currentTask: 'These are candidate descriptions. Review the selected source, policy and effects with your permitted tools. For an already reviewed workflow, search_skill_catalog can prepare its native Skill item with skillRequest and both pinned hashes. Keep personal actions with the user.',
+      authorizedDelegation: 'For an authorized delegation, include a native skill item (reviewed name and path) with the task in spawn_agent.items when offered, or send_input.items for a new turn after the recipient finishes. Verify source delivery; an accepted message to a running agent can lose the Skill item.',
+      unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
+    };
+  }
+  if (projection.semanticCandidates?.items.length) {
+    result.semanticGuidance = 'Compare these enabled descriptions with the task by meaning, including across languages. Look up a suitable exact name and review its source and invocation policy before use. For more descriptions, repeat the query with semanticOffset set to nextOffset.';
+  }
+  let coverage;
+  if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
+  else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. A native recheck failed, so this is the previous observed snapshot.';
+  else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
+  else if (catalogCoverage.firstGeneralLookup && catalogCoverage.reads === 1) coverage = 'Coverage is incomplete. The available query time did not permit a check for later plugin discovery.';
+  else if (!projection.skills.length) coverage = projection.enabledSkillCount ?
+    'If it could change the work, try one lookup with related catalog terms or another language.' : 'No enabled Skills in this native list.';
+  if (closedPostQueryTail) {
+    const background = 'Background discovery completion is unconfirmed. The local snapshot was observed before the owned background processes were stopped.';
+    coverage = coverage ? coverage + ' ' + background : background;
+  }
+  const nextStep = 'Choose and apply a fitting enabled workflow by the meaning of the task. Verify the original and its effect. Use host tools when the local catalog has no fitting workflow. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
+  result.nextStep = coverage ? coverage + ' ' + nextStep : nextStep;
+  return boundResult(result);
 }
 function requestInput(raw) {
   if (!object(raw) || Buffer.byteLength(JSON.stringify(raw), 'utf8') > MAX_INPUT ||
       !text(raw.originalRequest) || !object(raw.delegation) || !text(raw.delegation.sourceRef, 4096) ||
       !text(raw.delegation.scope, 8192) || !object(raw.selection) ||
-      !text(raw.selection.name, 128) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(raw.selection.name) ||
+      !text(raw.selection.name, 256) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9][a-zA-Z0-9_-]*)?$/.test(raw.selection.name) ||
       !text(raw.selection.path, 32768) || !path.isAbsolute(raw.selection.path)) fail('INVALID_INPUT', 'bounded original request, delegation source/scope and exact skill selection are required');
   if (Object.hasOwn(raw.selection, 'expectedSha256') &&
       (typeof raw.selection.expectedSha256 !== 'string' || !HASH.test(raw.selection.expectedSha256))) fail('INVALID_INPUT', 'expected source hash must be SHA-256');
   if (Object.hasOwn(raw.selection, 'expectedPolicySha256') &&
       (!Object.hasOwn(raw.selection, 'expectedSha256') || raw.selection.expectedPolicySha256 !== null &&
        (typeof raw.selection.expectedPolicySha256 !== 'string' || !HASH.test(raw.selection.expectedPolicySha256)))) fail('INVALID_INPUT', 'reviewed policy requires the reviewed skill hash and a SHA-256 or absent-policy null');
+  if (Object.hasOwn(raw.selection, 'firstSelection')) {
+    const first = raw.selection.firstSelection;
+    if (!object(first) || Object.keys(first).length !== 2 || !selectionOrigins.includes(first.origin) ||
+        !text(first.sourceRef, 4096)) fail('INVALID_INPUT', 'identify the observed first selection and its source');
+  }
+  if (Object.hasOwn(raw.selection, 'invocationReview')) {
+    const review = raw.selection.invocationReview;
+    if (!object(review) || !['delegated-explicit', 'personal-action-required'].includes(review.disposition) ||
+        !text(review.sourceRef, 4096) || !text(review.basis, 2048) ||
+        !Object.hasOwn(raw.selection, 'expectedPolicySha256')) fail('INVALID_INPUT', 'bind the invocation review to both reviewed source hashes, its source and the delegated effect');
+  }
   return raw;
 }
 function readSource(file, maximum, optional = false) {
@@ -202,45 +562,174 @@ function readSource(file, maximum, optional = false) {
   try { body = new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch (_) { fail('INVALID_SOURCE', 'selected source is not UTF-8'); }
   return {realPath, sha256: digest(bytes), body};
 }
+function sourceInvocationRestriction(skill) {
+  // Codex trims Unicode whitespace on the opening and closing lines.
+  const rows = skill.split('\n');
+  const delimiter = /^\p{White_Space}*---\p{White_Space}*$/u;
+  if (!delimiter.test(rows[0])) return 'unknown';
+  const end = rows.findIndex((line, index) => index > 0 && delimiter.test(line));
+  if (end < 0) return 'unknown';
+  const lines = rows.slice(1, end).map(line => line.replace(/\r$/, '')).filter(line => !/^\s*(?:#.*)?$/.test(line));
+  if (!lines.length) return 'unknown';
+  const indent = /^ */.exec(lines[0])[0];
+  let restriction = 'unspecified';
+  let sequenceValue = false;
+  for (const line of lines) {
+    if (!line.startsWith(indent)) return 'unknown';
+    const field = line.slice(indent.length);
+    if (field.startsWith(' ')) continue; // Nested value or literal block text.
+    if (sequenceValue && /^-(?:[ \t]|$)/.test(field)) continue;
+    // Only ordinary block-mapping keys have an unambiguous identity here.
+    // Complex keys, aliases and merges require the author's native entry.
+    const entry = /^(?:([A-Za-z0-9_-]+)|"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)')[ \t]*:(?:[ \t]+(.*)|$)/.exec(field);
+    if (!entry) return 'unknown';
+    sequenceValue = /^(?:#.*)?$/.test((entry[4] || '').trim());
+    if ((entry[1] || entry[2] || entry[3]) !== 'disable-model-invocation') continue;
+    const value = /^(true|false)(?:[ \t]+#.*)?$/i.exec((entry[4] || '').trim());
+    if (restriction !== 'unspecified' || !value) return 'unknown';
+    restriction = value[1].toLowerCase() === 'true';
+  }
+  return restriction;
+}
+function nativePolicyBoolean(token) {
+  if (['true', 'True', 'TRUE'].includes(token)) return true;
+  if (['false', 'False', 'FALSE'].includes(token)) return false;
+  return 'unknown';
+}
+function implicitMatching(yaml) {
+  if (yaml == null) return 'unspecified';
+  const lines = yaml.split(/\r?\n/).filter(line => !/^\s*(?:#.*)?$/.test(line));
+  if (/^---(?:\s+#.*)?\s*$/.test(lines[0])) lines.shift();
+  if (/^\.\.\.(?:\s+#.*)?\s*$/.test(lines.at(-1))) lines.pop();
+  if (!lines.length) return 'unspecified';
+  const indent = /^ */.exec(lines[0])[0].length;
+  const mappingField = /^(?:([\w-]+)|"([\w-]+)"|'([\w-]+)')[ \t]*:(?:[ \t]+(.*)|$)/;
+  let inPolicy = false, seenPolicy = false, childIndent = null, value = 'unspecified';
+  for (const line of lines) {
+    const depth = /^ */.exec(line)[0].length, field = line.slice(depth);
+    if (depth < indent || field.startsWith('\t')) return 'unknown';
+    if (depth === indent) {
+      const root = mappingField.exec(field);
+      if (!root) return 'unknown';
+      inPolicy = (root[1] || root[2] || root[3]) === 'policy';
+      if (inPolicy) {
+        const raw = (root[4] || '').trim();
+        const inline = /^\{\s*(?:allow_implicit_invocation:[ \t]+([A-Za-z]+)\s*)?\}(?:\s+#.*)?$/.exec(raw);
+        if (seenPolicy || !inline && !/^(?:#.*)?$/.test(raw)) return 'unknown';
+        seenPolicy = true;
+        if (inline) {
+          childIndent = -1;
+          if (inline[1]) value = nativePolicyBoolean(inline[1]);
+        }
+      }
+    } else if (inPolicy) {
+      childIndent ??= depth;
+      if (childIndent < 0 || depth < childIndent) return 'unknown';
+      if (depth !== childIndent) continue;
+      const child = mappingField.exec(field);
+      if (!child) return 'unknown';
+      if ((child[1] || child[2] || child[3]) !== 'allow_implicit_invocation') continue;
+      const flag = /^([A-Za-z]+)(?:[ \t]+#.*)?$/.exec((child[4] || '').trim());
+      if (value !== 'unspecified' || !flag) return 'unknown';
+      value = nativePolicyBoolean(flag[1]);
+    }
+  }
+  return value;
+}
 function invocationPolicy(skill, yaml) {
-  const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skill)?.[1] || '';
-  const model = [...frontmatter.matchAll(/^disable-model-invocation:\s*(true|false)\s*$/gm)];
-  const sections = yaml == null ? [] : [...yaml.matchAll(/^policy:\s*\r?\n((?:[ \t]+[^\n]*(?:\n|$)|\r?\n)*)/gm)];
-  const implicit = sections.length === 1 ? [...sections[0][1].matchAll(/^[ \t]+allow_implicit_invocation:\s*(true|false)\s*$/gm)] : [];
-  return {allowImplicitInvocation: implicit.length === 1 ? implicit[0][1] === 'true' : yaml == null ? 'unspecified' : 'unknown',
-    disableModelInvocation: model.length === 1 ? model[0][1] === 'true' : /^disable-model-invocation:/m.test(frontmatter) ? 'unknown' : 'unspecified',
-    interpretation: 'Observed metadata only; false implicit matching is not a delegation prohibition. Review source-body restrictions separately.'};
+  return {allowImplicitInvocation: implicitMatching(yaml),
+    disableModelInvocation: sourceInvocationRestriction(skill),
+    interpretation: 'Review source restrictions before using this metadata for delegated work.'};
+}
+function requiresExplicitInvocation({allowImplicitInvocation, disableModelInvocation}) {
+  return allowImplicitInvocation === 'unknown' || disableModelInvocation === 'unknown' ? 'unknown' :
+    allowImplicitInvocation === false || disableModelInvocation === true;
+}
+function requestMentionsSkill(request, name) {
+  // A native $skill reference is observable. Plain-language choices and reminders require review of the original.
+  return Array.from(request.matchAll(/\$([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9][a-zA-Z0-9_-]*)?)/g),
+    match => match[1]).includes(name);
+}
+function prepareSelected(request, current, useInCurrentTask) {
+  const exact = current.skills.filter(row => row.name === request.selection.name && samePath(row.path, request.selection.path));
+  const matches = exact.length ? exact : current.skills.filter(row => row.name === request.selection.name && sameSourcePath(row.path, request.selection.path));
+  if (!matches.length && QUALIFIED_SKILL.test(request.selection.name) && current.catalogCoverage.requestedSourceUnconfirmed) {
+    fail('SKILL_CATALOG_UNCONFIRMED', 'exact selected plugin Skill was not observed in this native snapshot');
+  }
+  if (!matches.length || matches.some(row => row.enabled !== matches[0].enabled || !sameSourcePath(row.path, matches[0].path))) fail('SKILL_NOT_FOUND', 'exact selected skill is not unique in this native cwd inventory');
+  const chosen = matches[0];
+  if (!chosen.enabled) fail('SKILL_DISABLED', 'selected skill is disabled; no input was prepared');
+  const skill = readSource(chosen.path, MAX_SOURCE);
+  const policyPath = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
+  const yaml = readSource(policyPath, MAX_POLICY, true);
+  const expected = request.selection;
+  if (useInCurrentTask && (!Object.hasOwn(expected, 'expectedSha256') ||
+      !Object.hasOwn(expected, 'expectedPolicySha256'))) {
+    fail('INVALID_INPUT', 'bind both reviewed hashes before loading the source for the current task');
+  }
+  if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
+      Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
+  const policy = invocationPolicy(skill.body, yaml?.body ?? null);
+  const explicit = requiresExplicitInvocation(policy), review = expected.invocationReview;
+  if (explicit === 'unknown' || review?.disposition === 'personal-action-required') {
+    fail('SKILL_INVOCATION_RESTRICTED', 'the source declaration is ambiguous or the reviewed workflow requires personal action');
+  }
+  if (explicit && !review) {
+    fail('SKILL_INVOCATION_REVIEW_REQUIRED', 'review the source and delegated effect; pin both hashes before preparing the native input');
+  }
+  const mentioned = requestMentionsSkill(request.originalRequest, chosen.name);
+  const first = expected.firstSelection ?? {origin: 'unknown', sourceRef: null};
+  const origin = {selection: 'coordinator-dispatched', originalRequest: request.originalRequest,
+    firstSelection: mentioned && first.origin === 'coordinator' ? {...first, origin: 'unknown'} : first,
+    originalMentionsSkill: mentioned,
+    sourceRef: request.delegation.sourceRef, scope: request.delegation.scope,
+    ...(review ? {invocationReview: {disposition: review.disposition, sourceRef: review.sourceRef, basis: review.basis}} : {})};
+  const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
+    policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
+    policy};
+  const instruction = `$${chosen.name}\nThe coordinator dispatched this bounded subtask. The recorded first selection identifies its trigger.\n` +
+    'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
+    JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
+  const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
+  const coverage = current.catalogCoverage;
+  const cliAvailable = uniqueName && !coverage.priorNamespacesMissing && !coverage.recheckFailed && !coverage.backgroundCompletion;
+  return {schema: 'yiyuan-accord-prepared-skill-input/v1', status: 'prepared-not-authorized-or-executed',
+    cwd: current.cwd, origin, source, nativeInput: [{type: 'text', text: instruction}, {type: 'skill', name: chosen.name, path: chosen.path}],
+    ...(useInCurrentTask ? {reviewedSource: {path: chosen.path, text: skill.body}} : {}),
+    cli: {available: cliAvailable, reason: !uniqueName ? 'ambiguous-enabled-name' :
+      cliAvailable ? 'unique-enabled-name' : 'native-catalog-coverage-unconfirmed',
+      stdin: cliAvailable ? instruction : null, requiresNativeLoadVerification: true},
+    catalogCoverage: current.catalogCoverage, process: current.process,
+    claimLimit: 'Preparation is neither source-body approval nor execution. Reconcile current authority and source restrictions, then verify actual native source loading, effects and exit. No sandbox/model or parent-thread change is requested.'};
+}
+async function prepareSelections(requests, options) {
+  if (options && Object.hasOwn(options, 'skillQuery')) fail('INVALID_INPUT', 'skill query applies only to inventory');
+  const current = await inventory(options, requests.map(request => request.selection));
+  try {
+    const prepared = requests.map(request => prepareSelected(request, current, options?.useInCurrentTask === true));
+    for (const [index, item] of prepared.entries()) {
+      if (prepared.slice(0, index).some(other => item.source.name === other.source.name ||
+          sameSourcePath(item.source.realPath, other.source.realPath))) {
+        fail('INVALID_INPUT', 'select distinct Skill names and source files');
+      }
+    }
+    return prepared;
+  } catch (error) { error.processState = current.process; throw error; }
 }
 async function prepare(raw, options) {
-  const request = requestInput(raw); // Reject invalid origin before any process.
-  const current = await inventory(options);
-  try {
-    const exact = current.skills.filter(row => row.name === request.selection.name && samePath(row.path, request.selection.path));
-    const matches = exact.length ? exact : current.skills.filter(row => row.name === request.selection.name && sameSourcePath(row.path, request.selection.path));
-    if (!matches.length || matches.some(row => row.enabled !== matches[0].enabled || !sameSourcePath(row.path, matches[0].path))) fail('SKILL_NOT_FOUND', 'exact selected skill is not unique in this native cwd inventory');
-    const chosen = matches[0];
-    if (!chosen.enabled) fail('SKILL_DISABLED', 'selected skill is disabled; no input was prepared');
-    const skill = readSource(chosen.path, MAX_SOURCE);
-    const policyPath = path.join(path.dirname(skill.realPath), 'agents', 'openai.yaml');
-    const yaml = readSource(policyPath, MAX_POLICY, true);
-    const expected = request.selection;
-    if (Object.hasOwn(expected, 'expectedSha256') && expected.expectedSha256.toLowerCase() !== skill.sha256 ||
-        Object.hasOwn(expected, 'expectedPolicySha256') && (expected.expectedPolicySha256?.toLowerCase() ?? null) !== (yaml?.sha256 ?? null)) fail('SOURCE_CHANGED', 'selected skill or policy differs from the reviewed hash');
-    const origin = {selection: 'coordinator-selected', originalRequest: request.originalRequest,
-      sourceRef: request.delegation.sourceRef, scope: request.delegation.scope};
-    const source = {...chosen, realPath: skill.realPath, sha256: skill.sha256,
-      policyPath: yaml ? policyPath : null, policySha256: yaml?.sha256 ?? null,
-      policy: invocationPolicy(skill.body, yaml?.body ?? null)};
-    const instruction = `$${chosen.name}\nThis is a coordinator-selected bounded subtask, not a claim that the human named this Skill.\n` +
-      'The following JSON retains request/delegation provenance; it grants no new authority. Preserve the caller-selected model, permissions and pauses.\n' +
-      JSON.stringify({origin, source, cwd: current.cwd}) + '\n';
-    const uniqueName = current.skills.filter(row => row.enabled && row.name === chosen.name).every(row => sameSourcePath(row.path, chosen.path));
-    return {schema: 'yiyuan-accord-prepared-skill-input/v1', status: 'prepared-not-authorized-or-executed',
-      cwd: current.cwd, origin, source, nativeInput: [{type: 'text', text: instruction}, {type: 'skill', name: chosen.name, path: chosen.path}],
-      cli: {available: uniqueName, reason: uniqueName ? 'unique-enabled-name' : 'ambiguous-enabled-name',
-        stdin: uniqueName ? instruction : null, requiresNativeLoadVerification: true}, process: current.process,
-      claimLimit: 'Preparation is neither source-body approval nor execution. Reconcile current authority and source restrictions, then verify actual native source loading, effects and exit. No sandbox/model or parent-thread change is requested.'};
-  } catch (error) { error.processState = current.process; throw error; }
+  const [prepared] = await prepareSelections([requestInput(raw)], options);
+  return prepared;
+}
+async function prepareBatch(raw, options) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_REVIEWED_SKILLS) {
+    fail('INVALID_INPUT', 'provide an ordered, bounded set of reviewed Skill requests');
+  }
+  const requests = raw.map(requestInput);
+  if (requests.some(({selection}) => !Object.hasOwn(selection, 'expectedSha256') ||
+      !Object.hasOwn(selection, 'expectedPolicySha256'))) {
+    fail('INVALID_INPUT', 'bind both reviewed hashes for each Skill in the batch');
+  }
+  return prepareSelections(requests, options);
 }
 async function readStdin(deadlineMs) {
   if (process.stdin.isTTY) fail('INVALID_INPUT', 'prepare requires piped JSON, not an interactive prompt');
@@ -257,22 +746,32 @@ async function readStdin(deadlineMs) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (_) { fail('INVALID_INPUT', 'stdin must contain one JSON request'); }
 }
 async function main(args) {
-  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [same options] < request.json'],
-    prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'}, selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null'}},
+  if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE|. [--skill-query "task words" (up to 3)] [--semantic-offset N] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
+    prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'},
+      selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null',
+        firstSelection: {origin: selectionOrigins.join(' | '), sourceRef: 'observed first decision or reminder'},
+        invocationReview: {disposition: 'delegated-explicit or personal-action-required', sourceRef: 'reviewed source and delegation', basis: 'effect covered by delegation or reserved for the person'}}},
     effects: 'One shell-free metadata process; no model turns, configuration changes, credential copying or existing-thread control.',
     timing: 'Prepare allows one input deadline before the query deadline, plus at most three cleanup windows. The caller must retain process ownership through this bound; forcible termination of this helper itself is outside its recovery guarantee.'};
   const op = args.shift(), options = {}, keys = {'--cwd': 'cwd', '--codex': 'codexPath', '--deadline-ms': 'deadlineMs', '--cleanup-ms': 'cleanupMs'};
   if (!['inventory', 'prepare'].includes(op)) fail('INVALID_INPUT', 'expected inventory or prepare');
+  if (op === 'inventory') Object.assign(keys, {'--skill-query': 'skillQuery', '--semantic-offset': 'semanticOffset'});
   while (args.length) {
     const key = keys[args.shift()], value = args.shift();
-    if (!key || value === undefined || Object.hasOwn(options, key)) fail('INVALID_INPUT', 'unsupported, duplicate or incomplete option');
-    options[key] = value;
+    if (!key || value === undefined || key !== 'skillQuery' && Object.hasOwn(options, key)) fail('INVALID_INPUT', 'unsupported, duplicate or incomplete option');
+    if (key === 'skillQuery') (options.skillQuery ??= []).push(value);
+    else if (key === 'semanticOffset') options[key] = semanticOffset(/^\d+$/u.test(value) ? Number(value) : NaN);
+    else options[key] = value;
   }
+  if (op === 'inventory' && options.cwd === '.') options.cwd = process.cwd();
   return op === 'inventory' ? inventory(options) : prepare(await readStdin(milliseconds(options.deadlineMs, 10000, 60000)), options);
 }
-if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
+if (require.main === module && process.platform === 'linux' && process.send && process.argv[2] === LINUX_GROUP_OWNER) {
+  linuxCatalogOwner(milliseconds(process.argv[3], 5000, 10000), process.argv[4], process.argv.slice(5));
+} else if (require.main === module) main(process.argv.slice(2)).then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => {
   process.stdout.write(JSON.stringify({status: 'failed', error: {code: typeof error.code === 'string' ? error.code : 'CAPABILITY_ERROR',
-    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
+    message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, launcher};
+module.exports = {inventory, prepare, prepareBatch, boundResult, launcher, invocationPolicy, requiresExplicitInvocation,
+  selectionOrigins, requestMentionsSkill, queryPhrases, semanticOffset, MAX_REVIEWED_SKILLS};

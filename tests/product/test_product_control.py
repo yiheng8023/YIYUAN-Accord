@@ -57,7 +57,8 @@ from yiyuan_accord.identity import (
     active_tree_errors,
     release_identity_errors,
 )
-ROOT = Path(__file__).resolve().parents[2]
+CHECKOUT = Path(__file__).resolve().parents[2]
+ROOT = CHECKOUT
 
 
 def setUpModule():
@@ -224,11 +225,17 @@ def _git(root, *arguments, **options):
         env=owned_git_environment(), **options
     )
 
+def _head_revision(root):
+    return _git(root, 'rev-parse', 'HEAD', text=True).strip()
+
+
 def _head_subject(root):
     return tuple(_git(root, 'rev-parse', '--verify', ref, text=True).strip()
                  for ref in ('HEAD^{commit}', 'HEAD^{tree}'))
 
-def _commit(root, message):
+def _commit(root, message, *, path=None):
+    if path is not None:
+        _git(root, 'add', path)
     _git(root, '-c', 'user.name=Accord Fixture',
          '-c', 'user.email=fixture@example.invalid',
          'commit', '--quiet', '-m', message)
@@ -241,11 +248,17 @@ def _fixture():
             '.git', '.tmp', '.remember', '__pycache__', '*.pyc'))
         yield target
 
+def _clone_fixture(target):
+    # The module-owned predecessor outlives its disposable checkouts.
+    mode = '--no-hardlinks' if ROOT == CHECKOUT else '--shared'
+    subprocess.run(['git', 'clone', '--quiet', mode, str(ROOT), str(target)],
+                   env=owned_git_environment(), check=True)
+
+
 def _make_indexed(revision=None):
     temporary = tempfile.TemporaryDirectory(prefix='ya-index-')
     target = Path(temporary.name) / 'repository'
-    subprocess.run(['git', 'clone', '--quiet', '--no-hardlinks', str(ROOT),
-                    str(target)], env=owned_git_environment(), check=True)
+    _clone_fixture(target)
     # Ignore drvfs/ext4 mode drift; fixture identity is content-bound.
     _git(target, 'config', 'core.filemode', 'false')
     if revision is not None:
@@ -277,10 +290,7 @@ def _indexed(revision=None):
 def _provisional():
     with tempfile.TemporaryDirectory(prefix='ya-provisional-') as temporary:
         target = Path(temporary) / 'repository'
-        subprocess.run(
-            ['git', 'clone', '--quiet', '--no-hardlinks', str(ROOT), str(target)],
-            env=owned_git_environment(), check=True,
-        )
+        _clone_fixture(target)
         for locator in (
             'yiyuan_accord/control.py',
             'yiyuan_accord/evidence.py',
@@ -386,6 +396,16 @@ def _refresh_gt19_episode(episode):
     for fact in episode['sourceFacts']:
         fact['valueSha256'] = episode['coreDecisionSha256']
 
+def _route_state_bindings(routes, binding):
+    for route in routes:
+        subject = route['id']
+        for fact_id, value in route['facts'].items():
+            yield binding(f'route.{subject}.{fact_id}', 'route-fact', subject, fact_id, value)
+        if len(route['forms']) > 1:
+            for fact_id, value in route['coherence'].items():
+                yield binding(f'coherence.{subject}.{fact_id}', 'coherence-fact', subject, fact_id, value)
+
+
 def _gt19_state_bindings(request, composition, generation, order):
     source_kind = (
         'official-host-state' if order == 2
@@ -419,22 +439,7 @@ def _gt19_state_bindings(request, composition, generation, order):
         )
         for fact_id, value in request['environment']['facts'].items()
     ]
-    for route in request['routes']:
-        bindings.extend(
-            binding(
-                f'route.{route["id"]}.{fact_id}', 'route-fact',
-                route['id'], fact_id, value,
-            )
-            for fact_id, value in route['facts'].items()
-        )
-        if len(route['forms']) > 1:
-            bindings.extend(
-                binding(
-                    f'coherence.{route["id"]}.{fact_id}',
-                    'coherence-fact', route['id'], fact_id, value,
-                )
-                for fact_id, value in route['coherence'].items()
-            )
+    bindings.extend(_route_state_bindings(request['routes'], binding))
     return bindings
 
 def _gt19_v2_payload(historical_event, revision):
@@ -1171,8 +1176,7 @@ class ProductControlTests(unittest.TestCase):
                 path.read_text(encoding='utf-8') + '\nUnbound carry drift.\n',
                 encoding='utf-8',
             )
-            _git(root, 'add', 'docs/architecture.md')
-            _commit(root, 'invalid unchanged-node carry')
+            _commit(root, 'invalid unchanged-node carry', path='docs/architecture.md')
             self.has(
                 _errors(root),
                 'revision-bound v3 carry run changes repository content',
@@ -1646,6 +1650,13 @@ class ProductControlTests(unittest.TestCase):
                 'boundaryRef': 'task-owned-process:synthetic-p4',
             }
 
+        def observed_fact(route, fact_id, state='observed'):
+            return {
+                'kind': 'fact-observed', 'routeId': route,
+                'factId': fact_id, 'state': state,
+                'independent': 'observed', 'evidence': evidence(route),
+            }
+
         def state_binding(field, target_kind, subject, fact_id, value):
             return {
                 'field': field,
@@ -1703,37 +1714,9 @@ class ProductControlTests(unittest.TestCase):
                 'environment.provenance-bound', 'environment-fact',
                 'synthetic:p4:v1', 'provenance-bound', 'observed',
             )]
-            for route in routes:
-                state_bindings.extend(
-                    state_binding(
-                        f'route.{route["id"]}.{fact_id}', 'route-fact',
-                        route['id'], fact_id, value,
-                    )
-                    for fact_id, value in route['facts'].items()
-                )
-                if len(route['forms']) > 1:
-                    state_bindings.extend(
-                        state_binding(
-                            f'coherence.{route["id"]}.{fact_id}',
-                            'coherence-fact', route['id'], fact_id, value,
-                        )
-                        for fact_id, value in route['coherence'].items()
-                    )
+            state_bindings.extend(_route_state_bindings(routes, state_binding))
             selected = native if native_ok else minimal
-            events = [
-                {
-                    'kind': 'fact-observed', 'routeId': selected,
-                    'factId': 'execution', 'state': 'observed',
-                    'independent': 'observed',
-                    'evidence': evidence(selected),
-                },
-                {
-                    'kind': 'fact-observed', 'routeId': selected,
-                    'factId': 'consequence', 'state': 'observed',
-                    'independent': 'observed',
-                    'evidence': evidence(selected),
-                },
-            ]
+            events = [observed_fact(selected, 'execution'), observed_fact(selected, 'consequence')]
             if not native_ok:
                 events.append({
                     'kind': 'experiment-evaluated',
@@ -2074,12 +2057,7 @@ class ProductControlTests(unittest.TestCase):
             event for event in injection_only['events']
             if event.get('factId') not in {'execution', 'consequence'}
         ]
-        injection_only['events'].insert(0, {
-            'kind': 'fact-observed', 'routeId': minimal,
-            'factId': 'context-injection', 'state': 'observed',
-            'independent': 'observed',
-            'evidence': evidence(minimal),
-        })
+        injection_only['events'].insert(0, observed_fact(minimal, 'context-injection'))
         injection_decision = reconcile(injection_only)
         self.at(injection_decision['valid'])
         incomplete(injection_decision, *{
@@ -2090,14 +2068,7 @@ class ProductControlTests(unittest.TestCase):
             'within-human-authority', 'compliant', 'available',
         ):
             corrected = fixture()
-            corrected['events'].append({
-                'kind': 'fact-observed',
-                'routeId': minimal,
-                'factId': corrected_fact,
-                'state': 'not-observed',
-                'independent': 'observed',
-                'evidence': evidence(minimal),
-            })
+            corrected['events'].append(observed_fact(minimal, corrected_fact, 'not-observed'))
             corrected_decision = reconcile(corrected)
             with self.subTest(corrected_fact=corrected_fact):
                 incomplete(corrected_decision,
@@ -2226,12 +2197,7 @@ class ProductControlTests(unittest.TestCase):
             (None, (('events', -1, 'residualTaskResources'),
                     ['task-scoped-handoff']),
              (('events', -1, 'releasedResources'), ['task-scoped-handoff'])),
-            (None, (('events', -1), {
-                'kind': 'fact-observed', 'routeId': minimal,
-                'factId': 'cleanup-poststate', 'state': 'observed',
-                'independent': 'observed',
-                'evidence': evidence(minimal),
-            })),
+            (None, (('events', -1), observed_fact(minimal, 'cleanup-poststate'))),
             ('r', (('events', -1, 'recheckTriggers'), [])),
             ('r', (('events', -1, 'responsibilities'), lambda items: items + ['execute-outcome'])),
             ('r', (('events', -1, 'replacementEvidence'), evidence('current-plugin'))),
@@ -2530,7 +2496,7 @@ class ProductControlTests(unittest.TestCase):
         )
 
         with _indexed() as root:
-            revision = _git(root, 'rev-parse', 'HEAD', text=True).strip()
+            revision = _head_revision(root)
             constitution, program, *_ = _snapshot_documents(root, revision)
             self.at(
                 all('legalFiles' in item for item in program['hostProjections']),
@@ -2545,15 +2511,8 @@ class ProductControlTests(unittest.TestCase):
             locator = program['hostProjections'][0]['legalFiles'][0]
             path = root / locator
             path.write_bytes(path.read_bytes() + b'changed')
-            _git(root, 'add', locator)
-            _git(
-                root, '-c', 'user.name=Accord Fixture',
-                '-c', 'user.email=fixture@example.invalid',
-                'commit', '--quiet', '-m', 'tampered legal projection',
-            )
-            tampered_revision = _git(
-                root, 'rev-parse', 'HEAD', text=True,
-            ).strip()
+            _commit(root, 'tampered legal projection', path=locator)
+            tampered_revision = _head_revision(root)
             constitution, program, *_ = _snapshot_documents(
                 root, tampered_revision,
             )
@@ -4109,7 +4068,7 @@ try {
         self.has(e,'representative tasks missing',
                         'R3 representative coverage mismatch')
 
-        revision = _git(ROOT, 'rev-parse', 'HEAD', text=True).strip()
+        revision = _head_revision(ROOT)
         task = {'behaviorSubjectFiles': ['yiyuan_accord/closure.py']}
         current_errors = _behavior_subject_revision_errors(
             ROOT, 'current subject', {ER: revision}, task)
@@ -4127,6 +4086,9 @@ try {
             'behavior subject differs from evaluatedRevision')
 
     def test_plan_process_acceptance_and_release_order_stay_aligned(self):
+        def snapshot_origin(root, snapshot):
+            return _snapshot_v1_lineage(root, snapshot, 'HEAD', {})[0]
+
         with _fixture() as root:
             program = _read(root, P)
             program[RG]['orderedGates'][0]['requiredTaskIds'].remove(
@@ -4211,9 +4173,7 @@ try {
         with _indexed() as root:
             program = _read(root, P)
             snapshot = program['maintenanceCycle'][CS]
-            origin = _snapshot_v1_lineage(
-                root, snapshot, 'HEAD', {},
-            )[0]
+            origin = snapshot_origin(root, snapshot)
             snapshot[PS] = (
                 f'{origin}:' + V3_SNAPSHOT_REF
             )
@@ -4226,8 +4186,7 @@ try {
             prior = _clone(current)
             prior['maintenanceCycle'][CS]['id'] += '.different'
             _write(root, P, prior)
-            _git(root, 'add', P)
-            _commit(root, 'different prior snapshot')
+            _commit(root, 'different prior snapshot', path=P)
             current_snapshot = current['maintenanceCycle'][CS]
             current_snapshot[PS] = None
             current_snapshot[AT].update(
@@ -4245,7 +4204,11 @@ try {
                 _contract_sha(a, g), errors, _cache=cache)
             return errors
 
-        def advance(program, gates, index, predecessor):
+        def ordered_gates(program):
+            return [gate['id'] for gate in program[RG]['orderedGates']]
+
+        def advance(program, index, predecessor):
+            gates = ordered_gates(program)
             snapshot = program['increment'][CS]
             snapshot[AT].update(
                 kind='unchanged', affectedCriterionIds=[])
@@ -4354,24 +4317,20 @@ try {
         constitution, prior_program, prior_acceptance, prior_guidance, \
             prior_golden = exact_documents
         successor = _clone(prior_program)
-        gates = [
-            item['id'] for item in successor[RG]['orderedGates']
-        ]
-        closed_index = gates.index(
+        closed_index = ordered_gates(successor).index(
             successor['increment'][CS]['closedGateId']
         )
-        advance(successor, gates, closed_index + 1, historical_v1)
+        advance(successor, closed_index + 1, historical_v1)
         successor['hostProjections'][0]['activationContext'] += ' Drift.'
-        self.has(
-            _snapshot_v1_transition_errors(
+
+        def transition_errors():
+            return _snapshot_v1_transition_errors(
                 ROOT, None, historical_v1,
-                successor, prior_acceptance, prior_guidance,
-                constitution, prior_golden,
-                prior_program, prior_acceptance, prior_guidance,
-                constitution, prior_golden,
-            ),
-            'revision-bound v1 affected criteria are invalid',
-        )
+                successor, prior_acceptance, prior_guidance, constitution, prior_golden,
+                prior_program, prior_acceptance, prior_guidance, constitution, prior_golden,
+            )
+
+        self.has(transition_errors(), 'revision-bound v1 affected criteria are invalid')
         successor['hostProjections'][0]['activationContext'] = (
             prior_program['hostProjections'][0]['activationContext']
         )
@@ -4381,16 +4340,7 @@ try {
                 b'prior-marketplace' if revision else b'current-marketplace'
             ),
         ):
-            self.has(
-                _snapshot_v1_transition_errors(
-                    ROOT, None, historical_v1,
-                    successor, prior_acceptance, prior_guidance,
-                    constitution, prior_golden,
-                    prior_program, prior_acceptance, prior_guidance,
-                    constitution, prior_golden,
-                ),
-                'revision-bound v1 affected criteria are invalid',
-            )
+            self.has(transition_errors(), 'revision-bound v1 affected criteria are invalid')
 
         lineage_cache = {}
         with patch(
@@ -4401,53 +4351,46 @@ try {
                 ROOT, current['increment'][CS],
                 'HEAD', lineage_cache,
             )
-            scans = sum(
-                call.args[1][0] in {'log', 'cat-file'}
-                for call in bounded_git.call_args_list
-            )
+            def lineage_scans():
+                return sum(call.args[1][0] in {'log', 'cat-file'}
+                           for call in bounded_git.call_args_list)
+
+            scans = lineage_scans()
             self.ann(latest)
             _snapshot_v1_lineage(
                 ROOT, latest[1], latest[0], lineage_cache,
             )
-            self.ae(sum(
-                call.args[1][0] in {'log', 'cat-file'}
-                for call in bounded_git.call_args_list
-            ), scans)
+            self.ae(lineage_scans(), scans)
+
+        def history_with_blob(revision, batch_response):
+            def read(root, args, limit=262_144, input_bytes=None):
+                if args[0] == 'log':
+                    return f'{revision}\n'.encode('ascii')
+                if args[:2] == ['cat-file', '--batch']:
+                    return batch_response
+                raise AssertionError(args)
+
+            return read
 
         oversized_revision = 'a' * 40
-        def oversized_history(root, args, limit=262_144, input_bytes=None):
-            if args[0] == 'log':
-                return f'{oversized_revision}\n'.encode('ascii')
-            if args[:2] == ['cat-file', '--batch']:
-                return (
-                    f'{oversized_revision} blob 1000001\n'.encode('ascii')
-                )
-            raise AssertionError(args)
-        with patch(
-            CBG,
-            side_effect=oversized_history,
-        ), self.assertRaisesRegex(ValueError, 'blob bound'):
-            _snapshot_v1_lineage(
-                ROOT, {}, oversized_revision, {},
-            )
-
         deeply_nested_revision = 'b' * 40
         deeply_nested = b'{"a":' * 100_000 + b'0' + b'}' * 100_000
-        def deeply_nested_history(root, args, limit=262_144, input_bytes=None):
-            if args[0] == 'log':
-                return f'{deeply_nested_revision}\n'.encode('ascii')
-            if args[:2] == ['cat-file', '--batch']:
-                return (
-                    f'{deeply_nested_revision} blob {len(deeply_nested)}\n'
-                ).encode('ascii') + deeply_nested + b'\n'
-            raise AssertionError(args)
-        with patch(
-            CBG,
-            side_effect=deeply_nested_history,
-        ), self.assertRaisesRegex(ValueError, 'structure'):
-            _snapshot_v1_lineage(
-                ROOT, {}, deeply_nested_revision, {},
-            )
+        oversized_history = history_with_blob(
+            oversized_revision, f'{oversized_revision} blob 1000001\n'.encode('ascii'),
+        )
+        deeply_nested_history = history_with_blob(
+            deeply_nested_revision,
+            f'{deeply_nested_revision} blob {len(deeply_nested)}\n'.encode('ascii') + deeply_nested + b'\n',
+        )
+        for revision, history, error in (
+            (oversized_revision, oversized_history, 'blob bound'),
+            (deeply_nested_revision, deeply_nested_history, 'structure'),
+        ):
+            with (
+                self.subTest(revision=revision), patch(CBG, side_effect=history),
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                _snapshot_v1_lineage(ROOT, {}, revision, {})
         parser_success = 0
         for _ in range(_SNAPSHOT_V1_MAX_JSON_DEPTH - 1):
             parser_success = {'a': parser_success}
@@ -4469,9 +4412,8 @@ try {
             locator = 'evals/evidence/large-snapshot-regression.json'
             raw = b'{"value":"' + (b'x' * 300_000) + b'"}\n'
             (root / locator).write_bytes(raw)
-            _git(root, 'add', locator)
-            _commit(root, 'large snapshot blob')
-            revision = _git(root, 'rev-parse', 'HEAD', text=True).strip()
+            _commit(root, 'large snapshot blob', path=locator)
+            revision = _head_revision(root)
             self.ae(_snapshot_bytes(root, locator, revision), raw)
 
         with _indexed(historical_v2_open) as root:
@@ -4489,11 +4431,9 @@ try {
             drifted = _clone(original)
             drifted['increment'][FM]['plan']['hypothesis'] += ' Drift.'
             _write(root, P, drifted)
-            _git(root, 'add', P)
-            _commit(root, 'invalid bound-state carry')
+            _commit(root, 'invalid bound-state carry', path=P)
             _write(root, P, original)
-            _git(root, 'add', P)
-            _commit(root, 'restore bound state')
+            _commit(root, 'restore bound state', path=P)
             self.has(snapshot_errors(root),
                      'revision-bound v2 carry run is invalid')
 
@@ -4506,11 +4446,8 @@ try {
             ):
                 path, original = root / locator, (root / locator).read_bytes()
                 path.write_bytes(content)
-                _git(root, 'add', locator)
-                _commit(root, label)
-                revision = _git(
-                    root, 'rev-parse', 'HEAD', text=True,
-                ).strip()
+                _commit(root, label, path=locator)
+                revision = _head_revision(root)
                 revision_errors = _snapshot_revision_contract_errors(
                     root, revision,
                 )
@@ -4522,8 +4459,7 @@ try {
                     not revision_errors
                 )
                 path.write_bytes(original)
-                _git(root, 'add', locator)
-                _commit(root, f'restore {label}')
+                _commit(root, f'restore {label}', path=locator)
                 self.has(
                     snapshot_errors(root, cache=cache),
                     lineage_expected,
@@ -4561,17 +4497,13 @@ try {
 
         with _indexed(historical_v1) as root:
             program = _read(root, P)
-            gates = [x['id'] for x in program[RG]['orderedGates']]
-            origin = _snapshot_v1_lineage(
-                root, program['increment'][CS], 'HEAD', {},
-            )[0]
+            origin = snapshot_origin(root, program['increment'][CS])
             readme = root / 'README.md'
             readme.write_text(readme.read_text(encoding='utf-8') + '\ncarry\n',
                               encoding='utf-8')
-            _git(root, 'add', 'README.md')
-            _commit(root, 'carry unchanged snapshot')
-            carry = _git(root, 'rev-parse', 'HEAD', text=True).strip()
-            advance(program, gates, 1, carry)
+            _commit(root, 'carry unchanged snapshot', path='README.md')
+            carry = _head_revision(root)
+            advance(program, 1, carry)
             program['increment'][CS][AT].update(
                 kind='changed', affectedCriterionIds=CRITERIA)
             self.has(snapshot_errors(root, program),
@@ -4584,14 +4516,10 @@ try {
         with _indexed(historical_v1) as root:
             original = _read(root, P)
             successor = _clone(original)
-            gates = [x['id'] for x in successor[RG]['orderedGates']]
-            origin = _snapshot_v1_lineage(
-                root, original['increment'][CS], 'HEAD', {},
-            )[0]
-            advance(successor, gates, 1, origin)
+            origin = snapshot_origin(root, original['increment'][CS])
+            advance(successor, 1, origin)
             _write(root, P, successor)
-            _git(root, 'add', P)
-            _commit(root, 'new snapshot before replay')
+            _commit(root, 'new snapshot before replay', path=P)
             self.has(snapshot_errors(root, original),
                      'lineage replays a non-current node')
 
@@ -4600,20 +4528,16 @@ try {
             invalid = _clone(program)
             invalid['increment'][CS]['authorityRefs'] = ['invalid']
             _write(root, P, invalid)
-            _git(root, 'add', P)
-            _commit(root, 'invalid snapshot node')
-            revision = _git(root, 'rev-parse', 'HEAD', text=True).strip()
-            gates = [x['id'] for x in program[RG]['orderedGates']]
-            advance(program, gates, 1, revision)
+            _commit(root, 'invalid snapshot node', path=P)
+            revision = _head_revision(root)
+            advance(program, 1, revision)
             _write(root, P, program)
             self.has(snapshot_errors(root, program),
                      'predecessor is not a valid revision-bound snapshot node')
 
         with _indexed(historical_v1) as root:
             program = _read(root, P)
-            base = _snapshot_v1_lineage(
-                root, program['increment'][CS], 'HEAD', {},
-            )[0]
+            base = snapshot_origin(root, program['increment'][CS])
             snapshot = program['increment'][CS]
             snapshot[PS] = f'{base}:{snapshot_ref}'
             snapshot[AT].update(
@@ -4625,16 +4549,12 @@ try {
 
         with _indexed(historical_v1) as root:
             program = _read(root, P)
-            gates = [item['id'] for item in program[RG]['orderedGates']]
-            base = _snapshot_v1_lineage(
-                root, program['increment'][CS], 'HEAD', {},
-            )[0]
-            snapshot = advance(program, gates, 1, base)
+            base = snapshot_origin(root, program['increment'][CS])
+            snapshot = advance(program, 1, base)
             _write(root, P, program)
-            _git(root, 'add', P)
-            _commit(root, 'newer accepted snapshot')
-            latest = _git(root, 'rev-parse', 'HEAD', text=True).strip()
-            advance(program, gates, 2, snapshot[PS].split(':')[0])
+            _commit(root, 'newer accepted snapshot', path=P)
+            latest = _head_revision(root)
+            advance(program, 2, snapshot[PS].split(':')[0])
             errors = snapshot_errors(root, program)
             self.has(errors, 'predecessor is not latest accepted snapshot')
             snapshot[PS] = f'{latest}:{snapshot_ref}'
@@ -4904,7 +4824,7 @@ try {
             for pending in (False, True):
                 self.ae(product_control._repository_files(nested, include_untracked=pending),
                         ([], ['tracked repository surface is unavailable']))
-            revision = _git(root, 'rev-parse', 'HEAD', text=True).strip()
+            revision = _head_revision(root)
             (root / 'vendor').mkdir()
             _git(root, 'update-index', '--add', '--cacheinfo', '160000', revision, 'vendor')
             self.has(
@@ -5213,11 +5133,8 @@ try {
             constitution = _read(root, C)
             constitution['oversizedFixture'] = 'x' * 1_000_001
             _write(root, C, constitution)
-            _git(root, 'add', C)
-            _git(root, '-c', 'user.name=Accord Fixture',
-                 '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet',
-                 '-m', 'oversized historical identity')
-            revision = _git(root, 'rev-parse', 'HEAD', text=True).strip()
+            _commit(root, 'oversized historical identity', path=C)
+            revision = _head_revision(root)
             self.has(
                 active_tree_errors(root, [], revision),
                 'historical identity boundary is unavailable',

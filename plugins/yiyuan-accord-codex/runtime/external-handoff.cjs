@@ -11,9 +11,24 @@ const {spawn, spawnSync} = require('node:child_process');
 const {EventEmitter} = require('node:events');
 const {StringDecoder} = require('node:string_decoder');
 const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
+const {workspaceWriteResumeParams} = require('./carrier-recorder.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const text = value => typeof value === 'string' && value.trim() && value.length <= 1024 * 1024;
+function inputDigest(input) {
+  if (!Array.isArray(input) || !input.length) return null;
+  const normalized = [];
+  for (const item of input) {
+    if (item?.type === 'text' && typeof item.text === 'string' &&
+        ['text_elements', 'textElements'].every(key => !Object.hasOwn(item, key) ||
+          (Array.isArray(item[key]) && item[key].length === 0))) {
+      normalized.push({type: 'text', text: item.text});
+    } else if (item?.type === 'skill' && text(item.name) && text(item.path)) {
+      normalized.push({type: 'skill', name: item.name, path: item.path});
+    } else return null;
+  }
+  return digest(normalized);
+}
 const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' &&
   (process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
 function reject(code) { throw Object.assign(new Error(code), {code}); }
@@ -37,9 +52,11 @@ function sourceIdentity(value) {
 
 function createExternalHandoff(options) {
   const source = sourceIdentity(options.source);
-  const {recorder, current, verify, nativeFactory} = options;
+  const {recorder, current, verify, nativeFactory, authoritySourceRef, requestedScope} = options;
   if (!recorder || ['bindScope', 'begin', 'read', 'readScope', 'compareAndSet', 'settleExternal'].some(key => typeof recorder[key] !== 'function') ||
       [current, verify, nativeFactory].some(fn => typeof fn !== 'function')) reject('INTERNAL_DEPENDENCIES_REQUIRED');
+  if (!text(authoritySourceRef)) reject('SOURCE_AUTHORITY_REFERENCE_REQUIRED');
+  if (requestedScope !== undefined && !text(requestedScope)) reject('SOURCE_SCOPE_INVALID');
   let state = {kind: 'external-source-handoff/v1', phase: 'new', source,
     writer: 'source', writerThreadId: source.threadId, pendingEffect: null,
     sourceRecovery: 'retained', nativeClosed: null, turnStarts: 0};
@@ -65,9 +82,9 @@ function createExternalHandoff(options) {
       revision = receipt.revision; lease = receipt.lease; state = next;
     } catch (error) { recordCertain = false; throw error; }
   }
-  async function guard(stage) {
+  async function guard(stage, {monitor = false} = {}) {
     live();
-    const observed = copy(await bounded(() => current(stage), deadline));
+    const observed = copy(await bounded(() => current(stage, {monitor, signal: startCancellation.signal}), deadline));
     live();
     if (!observed || observed.sourceThreadId !== source.threadId || observed.sourceTurnId !== source.turnId) reject('SOURCE_IDENTITY_CHANGED');
     if (observed.inputComplete !== true || observed.recoveryRequired !== false) reject('SOURCE_INPUT_UNAVAILABLE');
@@ -111,16 +128,52 @@ function createExternalHandoff(options) {
     if (intent) record({pendingEffect: null});
     return response;
   }
-  async function turn(input, purpose) {
-    if (purpose !== 'intake') await prepareSkill();
-    const skillInput = purpose === 'first-continuation' ? state.preparedSkill?.nativeInput || [] : [];
+  async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
+    const readOnlyIntake = purpose === 'intake' || purpose === 'supplement';
+    if (!readOnlyIntake) await prepareSkill();
+    const skillInput = purpose === 'first-continuation'
+      ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:
-      'Bound task write scope; this metadata grants no additional authority. Intake is read-only. ' +
+      'Bound task write scope. This metadata grants no additional authority. ' +
+      (readOnlyIntake ? 'The current intake is read-only. ' : '') +
       'Workspace sandbox capability does not authorize other effects. Preserve immutable inputs and follow the current reviewed delegation.\n' +
       JSON.stringify(plan.writeScope)}] : [];
+    const intakeBinding = purpose === 'first-continuation' ? state.intake.coldBinding : null;
+    let writerAssignment = null;
+    if (intakeBinding && plan.writeScope) {
+      const target = state.target.threadId;
+      const {commit, writePrepare} = state.verification ?? {};
+      if (state.writer !== 'target' || state.writerThreadId !== target ||
+          lease?.writerThreadId !== target || lease.transferId !== plan.transferId ||
+          lease.scopeRef !== plan.scopeRef || intakeBinding.scopeRef !== plan.scopeRef ||
+          intakeBinding.target?.threadId !== target || state.writePolicy?.sandbox?.type !== 'workspaceWrite' ||
+          !Number.isSafeInteger(revision) || revision < 1 || !text(commit) || !text(writePrepare)) {
+        reject('TARGET_WRITER_ASSIGNMENT_UNVERIFIED');
+      }
+      writerAssignment = {kind: 'external-target-writer-assignment/v1', operationId: plan.transferId,
+        scopeRef: plan.scopeRef, threadId: target, recorderRevision: revision,
+        commitEvidenceRef: commit, writePrepareEvidenceRef: writePrepare};
+    }
+    const continuation = intakeBinding ? {intakeBindingSha256: digest(intakeBinding),
+      intakeReceipt: intakeBinding.receipt, scopeRef: intakeBinding.scopeRef,
+      ...(writerAssignment ? {writerAssignment} : {}),
+      ...(state.intakeSupplements?.length ? {latestSupplementReceipt: state.intakeSupplements.at(-1).supplementBinding.receipt} : {})} : null;
+    const bindingInput = coldBinding ? [{type: 'text', text:
+      'Read-only continuity intake. The binding gives the provenance of this delegated task. ' +
+      'Use the task context and original sources within the supplied scope. Preserve pauses and unresolved effects. ' +
+      'Return the first useful verified result and its source for independent review.\n' + JSON.stringify(coldBinding)}]
+      : supplementBinding ? [{type: 'text', text: 'Read-only intake supplement for the same scope. Resolve the identified gap and retain outstanding duties.\n' +
+        JSON.stringify(supplementBinding)}]
+      : continuation ? [{type: 'text', text: (writerAssignment
+        ? 'The recorder confirms the approved assignment of the sole writer to this target. Carry out the authorized work for the outputs in the bound task write scope. '
+        : 'Continuation of the reviewed read-only intake. ') +
+        'Follow only the authorized scope and preserve outstanding limits.\n' + JSON.stringify(continuation)}] : [];
+    const nativeInput = [...copy(skillInput), ...scopeInput, ...bindingInput, {type: 'text', text: input}];
+    const expectedInputSha256 = coldBinding || supplementBinding || continuation ? inputDigest(nativeInput) : null;
+    if ((coldBinding || supplementBinding || continuation) && !expectedInputSha256) reject('TARGET_INPUT_UNSUPPORTED');
     const started = await request('turn/start', {threadId: state.target.threadId,
-      input: [...copy(skillInput), ...scopeInput, {type: 'text', text: input}],
-      sandboxPolicy: purpose === 'intake' ? {type: 'readOnly'} : state.writePolicy?.sandbox || {type: 'readOnly'},
+      input: nativeInput,
+      sandboxPolicy: readOnlyIntake ? {type: 'readOnly'} : state.writePolicy?.sandbox || {type: 'readOnly'},
       ...(plan.effort ? {effort: plan.effort} : {})}, true);
     if (!text(started?.turn?.id) || seenTurns.has(started.turn.id)) {
       record({pendingEffect: {...state.lastNativeReceipt.request, identityUnknown: true, purpose}}); reject('TURN_IDENTITY_UNKNOWN');
@@ -128,7 +181,8 @@ function createExternalHandoff(options) {
     seenTurns.add(started.turn.id);
     activeTurn = {threadId: state.target.threadId, turnId: started.turn.id};
     record({phase: purpose + '-running', pendingEffect: {kind: 'native-turn', ...activeTurn, purpose}});
-    const result = copy(await bounded(() => native.waitTurn(activeTurn.threadId, activeTurn.turnId, deadline, () => guard(purpose)), deadline));
+    const result = copy(await bounded(() => native.waitTurn(activeTurn.threadId, activeTurn.turnId, deadline,
+      () => guard(purpose, {monitor: true})), deadline));
     await guard('after-' + purpose);
     const terminal = result?.terminal;
     if (terminal?.method !== 'turn/completed' || terminal.params?.threadId !== activeTurn.threadId ||
@@ -147,33 +201,58 @@ function createExternalHandoff(options) {
           event.method !== 'item/completed' || event.threadId !== activeTurn.threadId || event.turnId !== activeTurn.turnId)) reject('TARGET_EVIDENCE_UNAVAILABLE');
     const observation = {...activeTurn, output: result.output, events: result.events,
       terminal: terminal.params.turn.status, observedAfterRelease: state.release?.kind === 'cooperative-duty-release'};
+    if (expectedInputSha256) {
+      const received = result.events.filter(event => event.itemType === 'userMessage');
+      const inputVerified = received.length === 1 && text(received[0].itemId) && received[0].inputSha256 === expectedInputSha256;
+      if (!inputVerified || !text(result.output)) {
+        record({pendingEffect: {...state.pendingEffect, terminal: 'completed', effectsUnreviewed: true,
+          expectedInputSha256, observedInputs: received}});
+        reject(inputVerified ? 'TARGET_OUTPUT_UNAVAILABLE' : 'TARGET_INPUT_UNVERIFIED');
+      }
+      const receipt = {...activeTurn, itemId: received[0].itemId,
+        inputSha256: received[0].inputSha256, requestRef: state.lastNativeReceipt.request.requestRef};
+      if (coldBinding) observation.coldBinding = {...coldBinding, receipt};
+      else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
+      else observation.intakeContinuation = {...continuation, receipt};
+    }
     activeTurn = null;
+    if (supplementBinding) {
+      record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
+      return;
+    }
     record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
   }
   async function prepareSkill() {
-    if (!plan.skillRequest) return;
+    const requests = plan.skillRequests ?? plan.skillRequest;
+    if (!requests) return;
     if (typeof options.prepareSkill !== 'function') reject('SKILL_PREPARATION_UNAVAILABLE');
     await guard('before-skill-preparation');
     skillPreparationPending = true;
     const prepared = copy(await bounded(async () => {
-      try { return await options.prepareSkill(plan.skillRequest); }
+      try { return await options.prepareSkill(requests); }
       catch (error) {
         state = {...state, skillPreparationFailure: {code: error.code || 'SKILL_PREPARATION_FAILED',
           process: copy(error.processState || null)}};
         throw error;
       } finally { skillPreparationPending = false; }
     }, deadline));
-    const rows = prepared?.nativeInput, selected = prepared?.source;
-    if (prepared?.schema !== 'yiyuan-accord-prepared-skill-input/v1' ||
-        selected?.enabled !== true ||
-        !Array.isArray(rows) || rows.length !== 2 || rows[0]?.type !== 'text' || !text(rows[0].text) ||
-        rows[1]?.type !== 'skill' || rows[1].name !== selected.name || rows[1].path !== selected.path ||
-        Object.keys(rows[0]).some(k => !['type', 'text'].includes(k)) ||
-        Object.keys(rows[1]).some(k => !['type', 'name', 'path'].includes(k))) reject('SKILL_EXECUTION_NOT_ADMITTED');
-    if (state.preparedSkill && digest({source: selected, nativeInput: rows}) !==
-        digest({source: state.preparedSkill.source, nativeInput: state.preparedSkill.nativeInput})) reject('SKILL_SOURCE_CHANGED');
+    const batch = Array.isArray(requests);
+    const items = batch ? prepared : [prepared];
+    if (!Array.isArray(items) || items.length !== (batch ? requests.length : 1)) reject('SKILL_EXECUTION_NOT_ADMITTED');
+    for (const item of items) {
+      const rows = item?.nativeInput, selected = item?.source;
+      if (item?.schema !== 'yiyuan-accord-prepared-skill-input/v1' ||
+          selected?.enabled !== true ||
+          !Array.isArray(rows) || rows.length !== 2 || rows[0]?.type !== 'text' || !text(rows[0].text) ||
+          rows[1]?.type !== 'skill' || rows[1].name !== selected.name || rows[1].path !== selected.path ||
+          Object.keys(rows[0]).some(k => !['type', 'text'].includes(k)) ||
+          Object.keys(rows[1]).some(k => !['type', 'name', 'path'].includes(k))) reject('SKILL_EXECUTION_NOT_ADMITTED');
+    }
+    const previous = batch ? state.preparedSkills : state.preparedSkill && [state.preparedSkill];
+    const basis = entries => entries.map(({source, nativeInput}) => ({source, nativeInput}));
+    if (previous && digest(basis(items)) !== digest(basis(previous))) reject('SKILL_SOURCE_CHANGED');
     await guard('after-skill-preparation');
-    if (!state.preparedSkill) state = {...state, preparedSkill: prepared};
+    if (!previous) state = {...state, [batch ? 'preparedSkills' : 'preparedSkill']: prepared};
   }
   async function closeNative() {
     if (!native) return null;
@@ -224,10 +303,7 @@ function createExternalHandoff(options) {
     const limits = requirements.requirements;
     if (limits?.allowedSandboxModes != null && (!Array.isArray(limits.allowedSandboxModes) || !limits.allowedSandboxModes.includes('workspace-write')) ||
         limits?.allowedApprovalPolicies != null && (!Array.isArray(limits.allowedApprovalPolicies) || !limits.allowedApprovalPolicies.includes('never'))) reject('NATIVE_REQUIREMENTS_DENIED');
-    const resumed = await request('thread/resume', {threadId: state.target.threadId, excludeTurns: true,
-      sandbox: 'workspace-write', approvalPolicy: 'never', config: {
-        'sandbox_workspace_write.writable_roots': [], 'sandbox_workspace_write.network_access': false,
-        'sandbox_workspace_write.exclude_tmpdir_env_var': true, 'sandbox_workspace_write.exclude_slash_tmp': true}}, true);
+    const resumed = await request('thread/resume', workspaceWriteResumeParams(state.target.threadId), true);
     const sandbox = resumed?.sandbox;
     record({writePolicy: {sandbox: sandbox || null, cwd: resumed?.cwd || null, approvalPolicy: resumed?.approvalPolicy || null,
       requirements: limits === null ? null : Object.fromEntries(['allowedSandboxModes', 'allowedApprovalPolicies', 'allowedPermissionProfiles', 'defaultPermissions', 'network'].filter(k => Object.hasOwn(limits, k)).map(k => [k, limits[k]])),
@@ -263,11 +339,13 @@ function createExternalHandoff(options) {
   function prepare(raw) {
     if (busy) return Promise.reject(Object.assign(new Error('OPERATION_BUSY'), {code: 'OPERATION_BUSY'}));
     if (state.phase !== 'new') return Promise.reject(Object.assign(new Error('ALREADY_PREPARED'), {code: 'ALREADY_PREPARED'}));
-    const allowed = new Set(['transferId', 'scopeRef', 'cwd', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'sandbox', 'writeScope']);
+    const allowed = new Set(['transferId', 'scopeRef', 'cwd', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope']);
     if (!raw || Object.keys(raw).some(key => !allowed.has(key)) ||
         !['transferId', 'scopeRef', 'cwd', 'model', 'intake', 'continuation', 'postRelease'].every(key => text(raw[key])) ||
         !path.isAbsolute(raw.cwd) || !Number.isSafeInteger(raw.deadlineMs) || raw.deadlineMs <= Date.now() || raw.deadlineMs - Date.now() > 0x7fffffff ||
         (raw.effort !== undefined && !text(raw.effort)) ||
+        (Object.hasOwn(raw, 'skillRequests') && (Object.hasOwn(raw, 'skillRequest') ||
+          !Array.isArray(raw.skillRequests) || !raw.skillRequests.length)) ||
         ![undefined, 'read-only', 'workspace-write'].includes(raw.sandbox) ||
         (raw.sandbox === 'workspace-write' ? !raw.writeScope : raw.writeScope !== undefined)) return Promise.reject(Object.assign(new Error('INVALID_PLAN'), {code: 'INVALID_PLAN'}));
     plan = Object.freeze(copy(raw)); deadline = performance.now() + plan.deadlineMs - Date.now();
@@ -281,7 +359,7 @@ function createExternalHandoff(options) {
     }, remaining(deadline));
     return execute(async () => {
       state = {...state, phase: 'preparing'};
-      await guard('prepare');
+      const observed = await guard('prepare');
       await prepareSkill();
       const prepareEvidence = await review('prepare', {plan, basis});
       const binding = recorder.bindScope(plan.scopeRef, source.threadId);
@@ -299,17 +377,40 @@ function createExternalHandoff(options) {
         record({pendingEffect: {...state.lastNativeReceipt.request, identityUnknown: true, receipt: started}}); reject('TARGET_IDENTITY_UNKNOWN');
       }
       record({target: {threadId: started.thread.id}, phase: 'target-created'});
-      if (plan.sandbox === 'workspace-write' && (started.sandbox?.type !== 'readOnly' ||
-          started.approvalPolicy !== 'never' || !samePath(started.cwd, plan.cwd))) reject('NATIVE_INITIAL_POLICY_UNVERIFIED');
+      if (!path.isAbsolute(started.cwd || '') || !samePath(started.cwd, plan.cwd) ||
+          started.sandbox?.type !== 'readOnly' || started.approvalPolicy !== 'never') reject('NATIVE_INITIAL_POLICY_UNVERIFIED');
       const targetEvidence = await review('target-created', started);
       record({verification: {...state.verification, targetCreated: targetEvidence}});
-      await turn(plan.intake, 'intake');
+      const coldBinding = {kind: 'external-target-cold-intake/v1', inputOrigin: 'controller-delegated',
+        transferId: state.transferId, scopeRef: state.scopeRef, ...(requestedScope ? {requestedScope} : {}),
+        source: {threadId: source.threadId, turnId: source.turnId, callId: source.callId, checkpoint: basis},
+        target: {threadId: started.thread.id, cwd: started.cwd, sandbox: started.sandbox.type, approvalPolicy: started.approvalPolicy},
+        authorization: {sourceRef: authoritySourceRef, prepareEvidenceRef: prepareEvidence,
+          targetCreatedEvidenceRef: targetEvidence, quiescenceEvidenceRef: observed.quiescence.evidenceRef}};
+      await turn(plan.intake, 'intake', coldBinding);
       record({phase: 'awaiting-intake-review'});
     });
+  }
+  function supplement(args) {
+    if (busy) reject('OPERATION_BUSY');
+    if (state.phase !== 'awaiting-intake-review' || !state.intake?.coldBinding || state.writer !== 'source' ||
+        lease?.writerThreadId !== source.threadId || state.writePolicy) reject('INTAKE_SUPPLEMENT_NOT_READY');
+    if (!args || Object.keys(args).some(key => !['input', 'sourceRef'].includes(key)) ||
+        !text(args.input) || args.input.length > 32768 || !text(args.sourceRef) || args.sourceRef.length > 4096) reject('INVALID_INTAKE_SUPPLEMENT');
+    const {input, sourceRef} = args, prior = state.intakeSupplements || [], inputSha256 = digest(input);
+    if (prior.some(row => row.supplementBinding.sourceRef === sourceRef &&
+        row.supplementBinding.inputSha256 === inputSha256)) reject('INTAKE_SUPPLEMENT_ALREADY_RECEIVED');
+    // Keep bounded room for initial intake, continuation and release in the shared recorder.
+    if (prior.length >= 4) reject('INTAKE_SUPPLEMENT_LIMIT');
+    const intake = state.intake.coldBinding;
+    const binding = {sequence: prior.length + 1, sourceRef, inputSha256, scopeRef: intake.scopeRef,
+      intakeBindingSha256: digest(intake), previousReceipt: prior.at(-1)?.supplementBinding.receipt || intake.receipt};
+    return execute(() => turn(input, 'supplement', null, binding));
   }
   function commit(supplied) {
     if (state.phase !== 'awaiting-intake-review') return Promise.reject(Object.assign(new Error('INTAKE_REVIEW_NOT_READY'), {code: 'INTAKE_REVIEW_NOT_READY'}));
     return execute(async () => {
+      if (!state.intake?.coldBinding) reject('COLD_TARGET_BINDING_REQUIRED');
       await prepareSkill();
       await prepareWritePolicy();
       const evidenceRef = await review('commit', supplied);
@@ -339,10 +440,24 @@ function createExternalHandoff(options) {
       const closedEvidence = await review('closed', closure);
       record({phase: 'external-completed', pendingEffect: null, nativeClosed: closure,
         verification: {...state.verification, closed: closedEvidence}});
-      const settled = recorder.settleExternal(plan.transferId, revision, lease);
-      const scope = recorder.readScope(plan.scopeRef);
-      if (digest(scope) !== digest(settled.scope)) reject('SETTLE_READBACK_CHANGED');
-      revision = settled.revision; lease = {scopeRef: scope.scopeRef, transferId: null, writerThreadId: scope.writerThreadId, token: scope.token};
+      try {
+        const settled = recorder.settleExternal(plan.transferId, revision, lease);
+        const seen = recorder.read(plan.transferId, plan.scopeRef);
+        const finalLease = {scopeRef: plan.scopeRef, transferId: null,
+          writerThreadId: state.target.threadId, token: settled.scope.token};
+        if (settled.revision !== revision + 1 || seen.revision !== settled.revision || seen.settled !== true ||
+            settled.scope.scopeRef !== finalLease.scopeRef || settled.scope.activeTransferId !== null ||
+            settled.scope.writerThreadId !== finalLease.writerThreadId || !text(finalLease.token) ||
+            Object.entries(finalLease).some(([key, value]) => seen.lease[key] !== value) ||
+            digest(seen.state) !== digest(state)) reject('SETTLE_READBACK_CHANGED');
+        revision = seen.revision; lease = seen.lease;
+      } catch (error) {
+        // Publication might have succeeded before the acknowledgement or read
+        // failed. Retain the last checked receipt and let the caller inspect it.
+        recordCertain = false;
+        state = {...state, pendingEffect: {kind: 'scope-settlement', scopeRef: plan.scopeRef, expectedRevision: revision}};
+        throw error;
+      }
       state = {...state, phase: 'completed', settled: true};
       clearTimeout(deadlineTimer);
     });
@@ -359,7 +474,7 @@ function createExternalHandoff(options) {
     else await hold(Object.assign(new Error('CANCELLED'), {code: 'CANCELLED'}));
     return inspect();
   }
-  return Object.freeze({prepare, commit, release, cancel, inspect});
+  return Object.freeze({prepare, supplement, commit, release, cancel, inspect});
 }
 
 // This process owner is deliberately separate from transfer policy. The passive
@@ -413,7 +528,8 @@ async function createOwnedNativeRunner(options) {
       if (frame.method !== 'item/completed') continue;
       const p = frame.params, item = p?.item;
       if (!text(p?.threadId) || !text(p?.turnId) || !item) continue;
-      events.push({method: frame.method, threadId: p.threadId, turnId: p.turnId, itemType: item.type});
+      events.push({method: frame.method, threadId: p.threadId, turnId: p.turnId, itemType: item.type,
+        ...(item.type === 'userMessage' ? {itemId: text(item.id) ? item.id : null, inputSha256: inputDigest(item.content)} : {})});
       if (events.length > 4096) { collectorFailure = 'NATIVE_EVIDENCE_LIMIT'; return; }
       if (item.type === 'agentMessage' && typeof item.text === 'string') {
         outputBytes += Buffer.byteLength(item.text);
