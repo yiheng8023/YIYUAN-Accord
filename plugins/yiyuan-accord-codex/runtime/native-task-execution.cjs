@@ -163,6 +163,7 @@ const HANDOFF_GUIDANCE = Object.freeze({
   when: 'An independent task needs to retain responsibility after this root releases its scope.',
   beforePrepare: 'Inspect the native input and checkpoint. Bind the authorized scope and actual quiescence evidence before preparing a successor.',
   authority: 'An output-file grant covers that output. System scheduling and persistent services require separate authorization.',
+  resume: 'Verify takeover before releasing the source scope. Verify host resumption separately if the source will close.',
   procedure: 'skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface',
 });
 
@@ -1102,7 +1103,7 @@ function createNativeTaskExecution(options) {
           action: 'prepare-skill', requestField: 'skillRequest',
           when: 'For an authorized native dispatch, pass the original request, delegation and exact reviewed selection. Root prepare also accepts skillRequest with an active checkpoint and complete reconciled input.',
         };
-        const result = args.action === 'inventory' ? {...value, handoff: HANDOFF_GUIDANCE} : value;
+        const result = args.action === 'inventory' ? {handoff: HANDOFF_GUIDANCE, ...value} : value;
         return {isError: false, value: capabilities.boundResult(result)};
       }
       if (args.action === 'prepare') {

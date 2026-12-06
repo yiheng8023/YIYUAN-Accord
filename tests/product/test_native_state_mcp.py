@@ -6814,6 +6814,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         reply = call('inventory', skillQuery='unused description')
         self.assertFalse(reply['isError'], reply)
         self.assertEqual(reply['structuredContent']['totalMatches'], 2)
+        self.assertEqual(reply['structuredContent']['handoff'], inventory['handoff'])
         alternative = call('inventory', skillQuery=['接续', 'unused description'])
         self.assertFalse(alternative['isError'], alternative)
         self.assertEqual(alternative['structuredContent']['skills'], reply['structuredContent']['skills'])

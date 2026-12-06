@@ -101,10 +101,11 @@ metadata exists. Keep requested and observed settings distinct; parent metadata,
 request arguments and self-reported names do not establish that observation.
 Retain unknowns and correct the affected allocation when evidence warrants it.
 
-For responsibility that must continue independently after this root closes, use
-the host's scoped handoff route. When Codex exposes `coordinate_task_execution`,
-inspect the native task state and follow its `prepare` route after binding the
-authorized scope and quiescence evidence.
+When a successor must own work after this root releases its scope, use the
+host's scoped handoff route. In Codex, inspect native task state and use
+`coordinate_task_execution` with `prepare` after binding the authorized scope
+and quiescence evidence. Verify takeover before releasing the source scope.
+Verify host resumption separately when work must survive closing that source.
 
 Delegate material independent review when host rules permit and parallel work
 can advance. Bind the goal, frozen sources, read-only scope, expected findings
