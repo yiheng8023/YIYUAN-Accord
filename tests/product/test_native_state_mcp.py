@@ -43,8 +43,34 @@ def rollout_text_message(text, /, *, role='user', **fields):
     return rollout_item('message', **payload)
 
 
+def user_text_metadata(turn):
+    return {'turn_id': turn, 'content_item_kinds': ['user.text'],
+            'content_item_metadata': [{'provenance': {'type': 'user'}}]}
+
+
+def typed_user_text(turn, item_id, text):
+    return rollout_item('message', role='user', id=item_id, content=[input_text(text)],
+                        internal_chat_message_metadata_passthrough=user_text_metadata(turn))
+
+
+def completed_user_input(thread, turn, item_id, text, start, end, *attachments):
+    content = [{'type': 'text', 'text': text, 'text_elements': []}, *attachments]
+    return rollout_event('item_completed', thread_id=thread, turn_id=turn, started_at_ms=start, completed_at_ms=end,
+                         item={'type': 'UserMessage', 'id': item_id, 'content': content})
+
+
 def hook_input_provenance():
     return {'provenance': {'type': 'harness', 'hook': True}}
+
+
+def attributed_message(turn, role, content, kind, attribution):
+    return rollout_text_message(content, role=role, id=role + '-item',
+        internal_chat_message_metadata_passthrough={
+            'turn_id': turn, 'content_item_kinds': [kind], 'content_item_metadata': [attribution]})
+
+
+def hook_message(turn, notice):
+    return attributed_message(turn, 'developer', notice, 'hooks.additional_context', hook_input_provenance())
 
 
 def host_input_provenance():
@@ -62,6 +88,16 @@ def task_started(turn_id, root_turn_id, trigger, *, parent=None):
             'initiating_agent_path': None,
         },
     )
+
+
+def applied_settings(thread, settings):
+    return rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings)
+
+
+def started_root(turn, trigger, started_at):
+    start = task_started(turn, turn, trigger)
+    start['payload'].update(started_at=started_at, collaboration_mode_kind='default')
+    return start
 
 
 def source_part(evidence, record, part_index):
@@ -973,6 +1009,24 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             'internal_chat_message_metadata_passthrough': {'turn_id': turn, 'create_time': 1.5,
                 'content_item_kinds': ['environments.environment_context'],
                 'content_item_metadata': [host_input_provenance()]}}
+
+    def context_message(self, turn, text, kind, origin, role):
+        payload = self.environment_context_payload(turn)
+        payload['role'] = role
+        payload['content'][0]['text'] = text
+        payload['internal_chat_message_metadata_passthrough'].update(
+            content_item_kinds=[kind], content_item_metadata=[origin])
+        return rollout_record('response_item', payload)
+
+    def native_message(self, turn, text, kind, origin):
+        role = 'user' if kind == 'user.text' else 'developer'
+        row = self.context_message(turn, text, kind, origin, role)
+        row['metadata'] = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
+        return row
+
+    def deferred_tools(self, turn):
+        origin = {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}
+        return self.native_message(turn, 'Deferred tools.', 'tools.deferred_namespaces', origin)
 
     def png_fixture(self, red=0):
         import struct
@@ -1906,13 +1960,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         }
         item = {'id': 'synthetic-ui-id-not-source-id', **items[kind]}
         if kind == 'user':
-            self.goal_record_source = rollout_item('message', role='user', id='synthetic-source-id',
-                content=[input_text('Continue this work.')],
-                internal_chat_message_metadata_passthrough={
-                    'turn_id': old, 'content_item_kinds': ['user.text'],
-                    'content_item_metadata': [{'provenance': {'type': 'user'}}],
-                },
-            )
+            self.goal_record_source = typed_user_text(old, 'synthetic-source-id', 'Continue this work.')
         return rollout_event('item_completed', thread_id=session, turn_id=old,
             started_at_ms=1, completed_at_ms=2, item=item,
         )
@@ -2001,13 +2049,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             mutation(payload)
         self.rows.append(record)
         prompt = 'Synthetic late human input.'
-        user = rollout_item('message', role='user', id='synthetic-late-human',
-            content=[input_text(prompt)],
-            internal_chat_message_metadata_passthrough={
-                'turn_id': turn, 'content_item_kinds': ['user.text'],
-                'content_item_metadata': [{'provenance': {'type': 'user'}}],
-            },
-        )
+        user = typed_user_text(turn, 'synthetic-late-human', prompt)
         self.rows.append(user)
         self.goal_write_source()
         self.submit_native_prompt(prompt, self.transcript, meta, session=meta['thread_id'], turn_id=turn)
@@ -2085,16 +2127,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             rollout_event('task_complete', turn_id=goal, root_turn_id=root, error=None),
             task_started(human, human, 'composer'),
             rollout_record('turn_context', {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'}),
-            rollout_item('message',
-                    role='user',
-                    id=item_id,
-                    content=[input_text(text)],
-                    internal_chat_message_metadata_passthrough={
-                        'turn_id': human,
-                        'content_item_kinds': ['user.text'],
-                        'content_item_metadata': [{'provenance': {'type': 'user'}}],
-                    },
-                ),
+            typed_user_text(human, item_id, text),
         ]
 
     def goal_then_human_source(self, change=None):
@@ -2151,10 +2184,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
     def user_goal_source(self):
         self.goal_setup_source()
         human = next(r for r in self.rows if r['type'] == 'response_item' and r['payload'].get('role') == 'user')
-        human['payload']['internal_chat_message_metadata_passthrough'] = {
-            'turn_id': self.turn_metadata['turn_id'],
-            'content_item_kinds': ['user.text'],
-            'content_item_metadata': [{'provenance': {'type': 'user'}}]}
+        human['payload']['internal_chat_message_metadata_passthrough'] = user_text_metadata(self.turn_metadata['turn_id'])
         human['metadata'] = {'client_authored': True, 'user_input_order': 2704}
         at = self.rows.index(human)
         self.rows[at:at] = [self.user_goal_record(), self.user_goal_state()]
@@ -2185,8 +2215,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     'root_turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)})
                 human = rollout_item('message', id=new, role='user',
                     content=[input_text('Synthetic native human reply')],
-                    internal_chat_message_metadata_passthrough={'turn_id': new, 'content_item_kinds': ['user.text'],
-                    'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+                    internal_chat_message_metadata_passthrough=user_text_metadata(new))
                 start = task_started(new, new, 'composer')
                 done = lambda turn, error=None: rollout_event('task_complete',
                     turn_id=turn, root_turn_id=turn, error=error)
@@ -2216,8 +2245,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             payload = {'type': 'message', 'id': turn, 'role': 'user',
                 'content': [input_text('Actual synthetic answer')]}
             if provenance:
-                payload['internal_chat_message_metadata_passthrough'] = {'turn_id': turn,
-                    'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}
+                payload['internal_chat_message_metadata_passthrough'] = user_text_metadata(turn)
             return case.append_timed_rows([
                 case.turn_context_record(turn, meta['model']),
                 rollout_record('response_item', payload)])
@@ -2272,8 +2300,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 def human(turn, identity=None):
                     return rollout_item('message', id=identity or turn,
                         role='user', content=[input_text(identity or turn)],
-                        internal_chat_message_metadata_passthrough={'turn_id': turn,
-                            'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+                        internal_chat_message_metadata_passthrough=user_text_metadata(turn))
                 done = lambda turn: rollout_event('task_complete', turn_id=turn, root_turn_id=turn, error=None)
                 rows = [context('first'), human('first'), done('first'), context('second'), human('second')]
                 if mode == 'ambient':
@@ -4279,16 +4306,9 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         notice = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
         stamp = clock.isoformat()
         os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
-        def message(role, content, kind, attribution):
-            return rollout_item('message', id=role + '-item', role=role,
-                content=[input_text(content)], internal_chat_message_metadata_passthrough={
-                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [attribution]})
-        hook_metadata = hook_input_provenance()
-        rows = [message('user', text, 'user.text', {'provenance': {'type': 'user'}}),
-            rollout_event('item_completed', thread_id=meta['session_id'],
-                turn_id=meta['turn_id'], started_at_ms=10, completed_at_ms=10,
-                item={'type': 'UserMessage', 'id': 'native-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]}),
-            message('developer', notice, 'hooks.additional_context', hook_metadata)]
+        rows = [typed_user_text(meta['turn_id'], 'user-item', text),
+            completed_user_input(meta['session_id'], meta['turn_id'], 'native-completed', text, 10, 10),
+            hook_message(meta['turn_id'], notice)]
         offset = path.stat().st_size
         for index, row in enumerate(rows):
             self.append_rollout(path, {'timestamp': stamp, 'ordinal': 100 + index, **row})
@@ -4318,17 +4338,15 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, initial['nativeInputEvidence']['cursor'])['isError'])
         # The original input is now beyond a 16 MiB suffix. Equal later text with
         # a different receipt epoch cannot substitute for the exact older triplet.
-        if not switch_rollout:
-            timed_rows(1, 2250)
+        timed_rows(1, 2250)
         duplicate = json.loads(json.dumps(rows))
         duplicate[2]['payload']['content'][0]['text'] = notice.replace(snapshot['epoch'], initial['epoch'])
         for index, row in enumerate(duplicate):
             self.append_rollout(path, {'timestamp': (clock + timedelta(seconds=2251)).isoformat(), 'ordinal': 2400 + index, **row})
-        if not switch_rollout:
-            self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
+        self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
         # Even a later unseen input cannot be acknowledged by this one positive witness.
         if switch_rollout:
-            self.append_rollout(path, message('user', 'Halt the pending write.', 'user.text', {'provenance': {'type': 'user'}}))
+            self.append_rollout(path, typed_user_text(meta['turn_id'], 'user-item', 'Halt the pending write.'))
         else:
             self.append_native_message(text='Halt the pending write.', id='newer-uncaptured')
         held = self.native_input_preview()
@@ -5213,8 +5231,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.automatic_capacity_retry('later-human-turn')
         meta = self.turn_metadata
         transcript = self.append_native_message(text='Human C', id='human-c',
-            internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
-                'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+            internal_chat_message_metadata_passthrough=user_text_metadata(meta['turn_id']))
         preview = self.native_input_preview()
         self.assert_reconciled(preview['epoch'], preview['revision'], preview['nativeInputEvidence']['cursor'])
         original = self.read_receipt()
@@ -7524,6 +7541,31 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.assertEqual(self.stored_status(self.turn_metadata['thread_id'])['mode'], 'paused')
                 self.assert_mcp_error(result, 'native-input-evidence-changed')
 
+    def check_directory_delta(self, placement, state, allowed, *, kind=None, section=None):
+        self.setUp()
+        self.native_context()
+        transcript, rows = self.read_current_rollout()
+        row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
+               'payload': {'full': False, 'state': state}}
+        if kind == 'extra':
+            row['payload']['permission'] = 'allow'
+        if kind == 'wrong-full':
+            row['payload']['full'] = 'false'
+        if kind == 'missing-state':
+            row['payload'].pop('state')
+        if kind == 'old-time':
+            row['timestamp'] = '2000-01-01T00:00:00Z'
+        rows.insert(2 if placement == 'early' else len(rows), row)
+        self.write_rollout(transcript, rows)
+        evidence = self.input_evidence()
+        self.assertEqual(evidence['state'], 'observed' if allowed else 'unknown', evidence)
+        if allowed:
+            control = evidence['controls'][0]
+            if section:
+                self.assertEqual(control['section'], section)
+            self.assertEqual(control['recordSha256'], hashlib.sha256(json.dumps(row).encode()).hexdigest())
+            self.assertEqual(control['recordOffset'], int(control['sourceRef'].split('#byte=')[1]))
+
     def test_skill_directory_delta_shape_origin_and_cursor(self):
         ident = json.dumps(['authority', 'package', 'skill'])
         valid = [
@@ -7547,8 +7589,21 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 'roots': {}, 'usage': {'tokens': 1, 'characters': 2}, 'instructionsSent': True,
                 'omitDescriptions': False, 'allocation': {'totalBudget': {'tokens': 20},
                 'cloudLimit': 10, 'cloudCatalogFingerprint': [0] * 32}}},
+            {'additional_context': None},
+            {'additional_context': {'codex_apps_client_time_context': ['a' * 40, 'msg_clock'],
+                                    'browser_tabs': ['b' * 40, 'fco_selection']}},
+            {'additional_context': {'browser_tabs': None}},
+            {'command_sessions': {'sessions': {'7': {'session_id': 7, 'status': 'Running', 'in_use': True}},
+                                  'omitted': 0, 'polling_unavailable': False}},
+            {'command_sessions': {'sessions': {'7': {'status': 'Exited'}, '8': None}}},
         ]
         invalid = [
+            {'additional_context': {'browser_tabs': ['a' * 40, 'msg_clock']}},
+            {'additional_context': {'codex_apps_client_time_context': ['?', 'msg_clock']}},
+            {'additional_context': {'permissions': None}},
+            {'command_sessions': {'sessions': {'7': {'session_id': 8}}}},
+            {'command_sessions': {'sessions': {'7': {'status': 'Running', 'approval': True}}}},
+            {'command_sessions': {'sessions': {'7': None}}, 'permissions': {}},
             {'environments': {}, 'host_skills': {'entries': {}}, 'permissions': {}},
             {'environments': [], 'host_skills': {'entries': {}}},
             {'host_skills': {'version': 2}},
@@ -7578,32 +7633,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         for placement in ('early', 'late'):
             for state, allowed in [(v, True) for v in valid] + [(v, False) for v in invalid]:
                 with self.subTest(placement=placement, state=state):
-                    self.setUp(); self.native_context()
-                    transcript, rows = self.read_current_rollout()
-                    row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
-                           'payload': {'full': False, 'state': state}}
-                    rows.insert(2 if placement == 'early' else len(rows), row)
-                    self.write_rollout(transcript, rows)
-                    evidence = self.input_evidence()
-                    self.assertEqual(evidence['state'], 'observed' if allowed else 'unknown', evidence)
-                    if allowed:
-                        control = evidence['controls'][0]
-                        self.assertEqual(control['recordSha256'], hashlib.sha256(json.dumps(row).encode()).hexdigest())
-                        self.assertEqual(control['recordOffset'], int(control['sourceRef'].split('#byte=')[1]))
-
+                    self.check_directory_delta(placement, state, allowed)
         for kind in ('old-time', 'wrong-full', 'extra'):
             with self.subTest(kind=kind):
-                self.setUp(); self.native_context()
-                transcript, rows = self.read_current_rollout()
-                row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
-                       'payload': {'full': False, 'state': valid[0]}}
-                if kind == 'old-time': row['timestamp'] = '2000-01-01T00:00:00Z'
-                if kind == 'wrong-full': row['payload']['full'] = 'false'
-                if kind == 'extra': row['payload']['permission'] = 'allow'
-                rows.append(row)
-                self.write_rollout(transcript, rows)
-                self.assertEqual(self.input_evidence()['state'], 'unknown')
-
+                self.check_directory_delta('late', valid[0], False, kind=kind)
         self.setUp()
         self.check_paused_world_state_change(valid[0])
 
@@ -7633,8 +7666,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 if change != 'reused-earlier-turn':
                     self.assertFalse(self.bind_output(prior['epoch'], result='Keep the task',
                         next_action='Verify the next legitimate input')['isError'])
-                start = task_started(new_turn, new_turn, 'composer')
-                start['payload'].update(started_at=2, collaboration_mode_kind='default')
+                start = started_root(new_turn, 'composer', 2)
 
                 def instruction(kind):
                     metadata = {'turn_id': new_turn, 'create_time': 1.0, 'content_item_kinds': [kind],
@@ -7774,30 +7806,14 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         for placement in ('early', 'late'):
             for kind in ('map', 'null', 'mixed', 'value', 'array', 'extra', 'permission', 'wrong-full', 'missing-state', 'old-time'):
                 with self.subTest(placement=placement, kind=kind):
-                    self.setUp(); self.native_context()
-                    transcript, rows = self.read_current_rollout()
                     state = {'tools': {'arbitrary.namespace': 'x' * 251, 'removed': None}}
                     if kind == 'null': state['tools'] = None
                     if kind == 'mixed': state['permissions'] = {}
                     if kind == 'value': state['tools']['bad'] = 1
                     if kind == 'array': state['tools'] = []
                     if kind == 'permission': state = {'permissions': {}}
-                    row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
-                           'payload': {'full': False, 'state': state}}
-                    if kind == 'extra': row['payload']['permission'] = 'allow'
-                    if kind == 'wrong-full': row['payload']['full'] = 'false'
-                    if kind == 'missing-state': row['payload'].pop('state')
-                    if kind == 'old-time': row['timestamp'] = '2000-01-01T00:00:00Z'
-                    rows.insert(2 if placement == 'early' else len(rows), row)
-                    self.write_rollout(transcript, rows)
-                    evidence = self.input_evidence()
-                    if kind in ('map', 'null'):
-                        self.assertEqual(evidence['state'], 'observed', evidence)
-                        control = evidence['controls'][0]
-                        self.assertEqual((control['section'], control['recordSha256']),
-                            ('tools', hashlib.sha256(json.dumps(row).encode()).hexdigest()))
-                        self.assertEqual(control['recordOffset'], int(control['sourceRef'].split('#byte=')[1]))
-                    else: self.assertEqual(evidence['state'], 'unknown', evidence)
+                    self.check_directory_delta(placement, state, kind in ('map', 'null'),
+                                               kind=kind, section='tools')
         self.setUp()
         self.check_paused_world_state_change({'tools': None})
 

@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, host_input_provenance, output_contract, rollout_event,
-    rollout_item, rollout_record, source_part, task_started,
+    NativeStateMcpFixture, append_assistant_padding, attributed_message, completed_user_input, hook_message,
+    hook_input_provenance, host_input_provenance, output_contract, rollout_event,
+    rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
 )
 
 
@@ -595,11 +596,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 task_started(next_turn, next_turn, 'composer'),
                 rollout_record('turn_context', {'turn_id': next_turn, 'root_turn_id': next_turn,
                     'cwd': str(self.work), 'model': meta['model']}),
-                rollout_item('message', role='user', id='next-human',
-                    content=[{'type': 'input_text', 'text': next_prompt}],
-                    internal_chat_message_metadata_passthrough={'turn_id': next_turn,
-                        'content_item_kinds': ['user.text'],
-                        'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                typed_user_text(next_turn, 'next-human', next_prompt),
             ]
             if variant in self.foreign_edges:
                 next_rows[self.foreign_edges[variant]]['payload']['thread_id'] = 'another-session'
@@ -1122,13 +1119,12 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         current = settings('max')
         context = {k: v for k, v in current.items() if k != 'reasoning_effort'}
         context.update(turn_id=turn, root_turn_id=turn, effort='max')
-        start = task_started(turn, turn, 'composer')
-        start['payload'].update(started_at=2, collaboration_mode_kind='default')
+        start = started_root(turn, 'composer', 2)
         photo = self.png_fixture(red=24)
         parent_rows = [
             rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1),
-            rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings('xhigh')),
-            rollout_event('thread_settings_applied', thread_id=session, thread_settings=current),
+            applied_settings(session, settings('xhigh')),
+            applied_settings(session, current),
             start, first, bundled, delta, rollout_record('turn_context', context),
             rollout_record('response_item', self.wrapped_png(photo, 'Review the picture', 'inherited-photo')),
             rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=3)]
@@ -1147,8 +1143,7 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         notice = self.submit_native_prompt(latest, child, meta)['hookSpecificOutput']['additionalContext']
         append(child, ordinal + 2, [
             message(chosen, 'user', ['user.text'], [latest], [{'provenance': {'type': 'user'}}]),
-            rollout_event('item_completed', thread_id=session, turn_id=chosen, started_at_ms=4, completed_at_ms=5,
-                item={'type': 'UserMessage', 'id': 'human', 'content': [{'type': 'text', 'text': latest, 'text_elements': []}]}),
+            completed_user_input(session, chosen, 'human', latest, 4, 5),
             message(chosen, 'developer', ['hooks.additional_context'], [notice], [hook_input_provenance()])])
         stored = self.state_snapshot()
         call = self.direct_state_caller(timeout=20)
@@ -1235,7 +1230,10 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
     def test_reviewed_adopted_rollout_binds_the_latest_of_multiple_roots(self):
         self.check_native_rollout_rotation(abandoned=True, edited=True, adopted=True)
 
-    def check_native_rollout_rotation(self, *, abandoned, edited=False, adopted=False):
+    def test_adopted_rollout_with_model_and_tool_catalog_change(self):
+        self.check_native_rollout_rotation(abandoned=True, edited=True, adopted=True, catalog=True)
+
+    def check_native_rollout_rotation(self, *, abandoned, edited=False, adopted=False, catalog=False):
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
         session, old_turn = meta['session_id'], meta['turn_id']
@@ -1253,7 +1251,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                     'collaboration_mode': {'mode': 'default', 'settings': {'model': meta['model']}}}
         old_context = next(row for row in old_rows if row['type'] == 'turn_context')
         old_context['payload'].update(settings, root_turn_id=old_turn)
-        applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+        applied = applied_settings(session, settings)
         old_rows.extend([applied, permission_snapshot()])
         old_rows.extend(rollout_item('function_call', namespace='mcp__accord_state', name=name, call_id=ident,
             internal_chat_message_metadata_passthrough={'turn_id': old_turn})
@@ -1277,28 +1275,22 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         base = deepcopy(old_rows[0])
         base['payload']['history_base'] = {'thread_id': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
                                            'end_ordinal_exclusive': ordinal, 'end_byte_offset': cut}
-        def message(role, value, kind, source):
-            return rollout_item('message', id=role + '-item', role=role,
-                content=[{'type': 'input_text', 'text': value}], internal_chat_message_metadata_passthrough={
-                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [source]})
-        user_source = {'provenance': {'type': 'user'}}
-        hook_source = hook_input_provenance()
+
         def root_rows(turn, text, *, permissions=False, trigger=None):
             meta['turn_id'] = turn
-            start = task_started(turn, turn, trigger)
-            start['payload'].update(started_at=11, collaboration_mode_kind='default')
+            start = started_root(turn, trigger, 11)
             return [start, *([permission_snapshot()] if permissions else []),
                 rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}),
-                message('user', text, 'user.text', user_source),
-                rollout_event('item_completed', thread_id=session, turn_id=turn, started_at_ms=12, completed_at_ms=13,
-                    item={'type': 'UserMessage', 'id': 'user-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]})]
+                typed_user_text(turn, 'user-item', text),
+                completed_user_input(session, turn, 'user-completed', text, 12, 13)]
         turn, text = 'new-paginated-root', 'Read the pending deliverable.'
         if abandoned:
             interrupted_turn = 'interrupted-root'
             original_text = 'Read the deliverable.' if edited else text
             interrupted = root_rows(interrupted_turn, original_text)
             original_notice = self.submit_native_prompt(original_text, old, meta)['hookSpecificOutput']['additionalContext']
-            interrupted.extend([message('developer', original_notice, 'hooks.additional_context', hook_source),
+            interrupted.extend([hook_message(interrupted_turn, original_notice),
+                                rollout_event('token_count', info=None, rate_limits=None),
                                 rollout_event('turn_aborted', turn_id=interrupted_turn, reason='interrupted')])
             for row in rows_at(interrupted, ordinal):
                 self.append_rollout(old, row)
@@ -1306,9 +1298,13 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
 
         successor = [base, applied, *root_rows(turn, text, permissions=True,
                                                trigger='edit_user_message' if edited else None)]
-        self.write_rollout(child, rows_at(successor, ordinal))
+
+        def write_successor(rows=successor, start=ordinal):
+            self.write_rollout(child, rows_at(rows, start))
+
+        write_successor()
         notice = self.submit_native_prompt(text, child, meta)['hookSpecificOutput']['additionalContext']
-        successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+        successor.append(hook_message(turn, notice))
         if adopted:
             successor.append(rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=14))
             later = 'Check the same result before continuing.'
@@ -1317,13 +1313,14 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 'mode': 'default', 'settings': {'model': later_model}}}
             meta['model'] = later_model
             start, context, *originals = root_rows('later-paginated-root', later, trigger='composer')
-            settings_applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+            settings_applied = applied_settings(session, settings)
 
             def ambient(role, kind, value):
-                row = message(role, value, kind, host_input_provenance())
+                row = attributed_message(meta['turn_id'], role, value, kind, host_input_provenance())
                 row['payload']['internal_chat_message_metadata_passthrough']['create_time'] = 1.0
-                row['metadata'] = {'client_authored': False, 'history_sequence': 2,
-                                   'sampled_through_sequence': 1, 'model_search_state': 'unused'}
+                row['metadata'] = dict(client_authored=False, history_sequence=2, sampled_through_sequence=1)
+                if not catalog:
+                    row['metadata']['model_search_state'] = 'unused'
                 return row
 
             date = '2026-11-28'
@@ -1334,16 +1331,23 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 'collaboration_mode': {'model': later_model},
                 'environments': {'current_date': date},
                 'model': {'model': later_model, 'instructions': 'a' * 40}}})
-            successor.extend([settings_applied, start, ambient('developer', 'model.instructions', 'Model change.'),
-                              ambient('developer', 'collaboration_mode.instructions', 'Host settings.'),
-                              environment, delta, context, *originals])
+            messages = [ambient('developer', 'model.instructions', 'Model change.'),
+                        ambient('developer', 'collaboration_mode.instructions', 'Host settings.'), environment]
+            if catalog:
+                messages.insert(0, ambient('developer', 'exec.command_sessions', 'Active commands.'))
+                messages.append(self.deferred_tools(meta['turn_id']))
+                state = delta['payload']['state']
+                del state['model']['instructions']
+                state['environments']['subagents'] = 'Agents'
+                state.update(host_skills={'entries': {}}, tools={'read': 'active'})
+            successor.extend([settings_applied, start, *messages, delta, context, *originals])
             notice = self.submit_native_prompt(later, child, meta)['hookSpecificOutput']['additionalContext']
-            successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+            successor.append(hook_message(meta['turn_id'], notice))
             steering = 'Keep the pending result open while checking.'
             successor.extend(root_rows(meta['turn_id'], steering)[2:])
             notice = self.submit_native_prompt(steering, child, meta)['hookSpecificOutput']['additionalContext']
-            successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
-        self.write_rollout(child, rows_at(successor, ordinal))
+            successor.append(hook_message(meta['turn_id'], notice))
+        write_successor()
         before = self.state_snapshot()
         call = self.direct_state_caller(timeout=20) if adopted else None
         preview = lambda: call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
@@ -1366,23 +1370,28 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                                  expectedRevision=2, reviewedAdoptedHistorySha256=digest, **contract)['isError'])
             self.assertEqual(self.state_snapshot(), before)
 
-            delta['payload']['state']['environments']['current_date'] = '2026-11-29'
-            self.write_rollout(child, rows_at(successor, ordinal))
-            self.assertTrue(review(digest)['isError'])
-            self.assertEqual(self.state_snapshot(), before)
-            delta['payload']['state']['environments']['current_date'] = date
-            self.write_rollout(child, rows_at(successor, ordinal))
+            if catalog:
+                write_successor([row for row in successor if row is not delta])
+                self.assertNotIn('adoptedReview', preview()['nativeInputEvidence'])
 
-            pending = message('user', 'Uncaptured turn input', 'user.text', user_source)
+            def reject_changed_rollout():
+                self.assertTrue(review(digest)['isError'])
+                self.assertEqual(self.state_snapshot(), before)
+
+            delta['payload']['state']['environments']['current_date'] = '2026-11-29'
+            write_successor()
+            reject_changed_rollout()
+            delta['payload']['state']['environments']['current_date'] = date
+            write_successor()
+
+            pending = typed_user_text(meta['turn_id'], 'user-item', 'Uncaptured turn input')
             self.append_rollout(child, rows_at([pending], ordinal + len(successor))[0])
-            self.assertTrue(review(digest)['isError'])
-            self.assertEqual(self.state_snapshot(), before)
-            self.write_rollout(child, rows_at(successor, ordinal))
+            reject_changed_rollout()
+            write_successor()
 
             self.append_rollout(child, rows_at([permission_snapshot()], ordinal + len(successor))[0])
-            self.assertTrue(review(digest)['isError'])
-            self.assertEqual(self.state_snapshot(), before)
-            self.write_rollout(child, rows_at(successor, ordinal))
+            reject_changed_rollout()
+            write_successor()
 
             later_output = rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'Observed.'}])
             self.append_rollout(child, rows_at([later_output], ordinal + len(successor))[0])
@@ -1434,8 +1443,8 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 if fault == 'cut-tails': changed[0]['payload']['history_base']['end_byte_offset'] -= 1
                 if fault == 'permission-change': changed[3]['payload']['state']['permissions']['instructions'] = 'different'
                 if fault == 'settings-change': changed[1]['payload']['thread_settings']['approvals_reviewer'] = 'different'
-                if fault == 'earlier-input': changed.insert(2, message('user', 'Unreviewed', 'user.text', user_source))
-                self.write_rollout(child, rows_at(changed, ordinal))
+                if fault == 'earlier-input': changed.insert(2, typed_user_text(meta['turn_id'], 'user-item', 'Unreviewed'))
+                write_successor(changed)
                 denied = bind()
                 self.assert_mcp_error(denied, 'native-input-evidence-unavailable')
                 self.assertEqual(denied['value']['nativeInputDiagnostic']['readerReason'], 'native-input-evidence-changed')
@@ -1450,7 +1459,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             duplicate_close = deepcopy(successor)
             duplicate_close[0]['payload']['history_base'].update(end_ordinal_exclusive=ordinal + 1,
                                                                  end_byte_offset=old.stat().st_size)
-            self.write_rollout(child, rows_at(duplicate_close, ordinal + 1))
+            write_successor(duplicate_close, ordinal + 1)
         self.assertTrue(bind()['isError'])
         self.assertEqual(self.state_snapshot(), before)
         old.write_bytes(old_bytes)
@@ -1470,7 +1479,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             self.assertEqual(self.state_snapshot(), held)
             self.receipt_path().write_bytes(before[self.receipt_path().name])
             old.write_bytes(old_bytes)
-        self.write_rollout(child, rows_at(successor, ordinal))
+        write_successor()
         bound = bind()
         self.assertFalse(bound['isError'], bound)
         snapshot = self.native_input_preview()
@@ -1680,8 +1689,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             with self.subTest(change=change):
                 with transcript.open('r+b') as stream:
                     stream.truncate(edge_offset)
-                start = task_started(turn, turn, 'composer')
-                start['payload'].update(started_at=2, collaboration_mode_kind='default')
+                start = started_root(turn, 'composer', 2)
                 if change == 'subagent':
                     start['payload']['turn_attribution']['parent_turn_id'] = previous
                 context = {'turn_id': turn, 'root_turn_id': turn, 'cwd': str(self.work), 'model': model,
@@ -1689,8 +1697,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 rows = [rollout_event('task_complete', turn_id=previous,
                                       root_turn_id='foreign' if change == 'foreign-close' else previous,
                                       completed_at=1, error='failed' if change == 'failed-close' else None),
-                        rollout_event('thread_settings_applied', thread_id=meta['thread_id'],
-                                      thread_settings={'model': model, 'cwd': str(self.work)}),
+                        applied_settings(meta['thread_id'], {'model': model, 'cwd': str(self.work)}),
                         start, rollout_record('world_state', {'full': False, 'state': {
                             'unknown': {}} if change == 'unknown-directory' else {'host_skills': {'version': 1}}}),
                         rollout_record('turn_context', context)]
@@ -1767,7 +1774,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                     'last_started_turn_id': turn, 'turn_attribution': start['payload']['turn_attribution'],
                     'previous_turn_settings': {'model': model}}}),
                 rollout_record('world_state', {'full': True, 'state': world}), rollout_record('turn_context', rebuilt),
-                rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+                applied_settings(thread, settings),
                 rollout_event('token_count', info={}, rate_limits={}),
                 rollout_event('item_completed', thread_id=thread, turn_id=turn, started_at_ms=millis,
                               completed_at_ms=millis, item={'type': 'ContextCompaction', 'id': 'rebuild'})]
