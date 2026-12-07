@@ -5894,6 +5894,9 @@ fs.readSync = function(fd, data, pos, count, offset) {
             isT(too_many_supplied['isError'])
             eq(sc(too_many_supplied)['reason'], 'invalid-unresolved-conditions')
             eq(ckpt(), saved)
+            early = bind(epoch, rev, unresolved=contract['unresolved'][:-1], revisionReason='Checked')
+            eq(sc(early)['reason'], 'long-recovery-disposition-required')
+            eq(ckpt(), saved)
         bound = bind(epoch, rev)
         isF(bound['isError'], bound)
         final = ckpt()
@@ -5902,6 +5905,17 @@ fs.readSync = function(fd, data, pos, count, offset) {
         ain('Codex capacity failure stopped', final['unresolved'][-1])
         reread = sc(call('inspect_task_state'))['checkpoint']['snapshot']['checkpoint']
         eq(reread['unresolved'], final['unresolved'])
+        if not renew:
+            old_receipt = rcpt()
+            omitted = bind(epoch, final['revision'])
+            eq(sc(omitted)['reason'], 'changed-unresolved-conditions-need-reason')
+            eq(ckpt(), final)
+            reason = 'Recorded the independently checked target effect.'
+            updated = bind(epoch, final['revision'], revisionReason=reason)
+            isF(updated['isError'], updated)
+            eq(ckpt(), {**final, 'revision': final['revision'] + 1,
+                       'unresolved': contract['unresolved'], 'revisionReason': reason})
+            eq(rcpt(), old_receipt)
 
     def test_reviewed_media_interrupted_host_recovery_chain_and_model_switch(self):
         self.check_reviewed_recovery_chain(renew=False)

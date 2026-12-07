@@ -1132,6 +1132,8 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             params = {**self.params, 'name': 'coordinate_task_execution',
                       'arguments': {'cwd': str(self.work), 'action': action, **arguments}}
             ident = send('tools/call', params)
+            if action == 'prepare':
+                call.prepare_request_id = ident
             response = responses.get(timeout=8)
             self.assertEqual(response['id'], ident, response)
             return response['result']
@@ -1433,6 +1435,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
 
     def check_target_effect_reconciliation(self, mode):
         contract = self.execution_write_contract()
+        same_controller = mode == 'source-intake-same-controller'
         late_effect = mode.startswith('late-effect')
         capacity = mode.startswith('source-intake-capacity')
         # Full-capacity filesystem verification has a separate prospective fixture budget.
@@ -1456,7 +1459,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                        'source-policy-commit-denied': 'workspace-write',
                        'source-policy-reader-prior-connection': 'policy-readonly'}.get(mode)
         source_intake = mode.startswith('source-intake') or policy_mode is not None
-        process, _, _, call = self.start_execution_wire(peer_mode=policy_mode or ('normal' if source_intake else
+        process, _, send, call = self.start_execution_wire(peer_mode=policy_mode or ('normal' if source_intake else
             'late-write-on-close' if late_effect else 'write-ack-loss' if mode=='ack-loss' else 'write-interrupted'),
             contain=late_effect or mode=='source-intake-reader-start-cancel')
         operation_id = self.execution_intake(call, contract, timeout=phase_timeout)
@@ -1491,7 +1494,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             old = call('cancel', operationId=operation_id, reason='Inspect uncertain ACK and actual partial effects')['structuredContent']
         else:
             old = self.execution_at_phase(call, operation_id, 'held', timeout=phase_timeout)
-        process.stdin.close(); process.wait(timeout=5)
+        if not same_controller:
+            process.stdin.close(); process.wait(timeout=5)
         original_writer = 'source' if source_intake else 'target'
         self.assertEqual(old['writer'], original_writer)
         if source_intake:
@@ -1518,9 +1522,9 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 elif reader_mode=='extra': turns += [{'id': 'extra-turn', 'status': 'completed'}]
                 else: turns[0]['status'] = 'inProgress'
                 write_fixture_json(history, turns)
-        _, _, _, fresh = self.start_execution_wire(peer_mode='reader-'+reader_mode if reader_mode else
-            'target-still-active' if mode=='active-target' else None,
-            contain=late_effect or reader_mode=='start-cancel')
+        fresh = call if same_controller else self.start_execution_wire(
+            peer_mode='reader-'+reader_mode if reader_mode else 'target-still-active' if mode=='active-target' else None,
+            contain=late_effect or reader_mode=='start-cancel')[3]
         self.env.pop('ACCORD_TEST_READER_CONNECTION_ID', None)
         old = fresh('inspect', operationId=operation_id)['structuredContent']
         basis = old.get('targetReconciliationBasis')
@@ -1714,7 +1718,13 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.assertEqual([row['path'] for row in after['checkpoint']['inputs']], protected_inputs)
             self.assertEqual(after['checkpoint']['outputs'], [{'path': 'review.json'}])
         self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+        if same_controller:
+            status = next(self.state.rglob(operation_id + '/status.json'))
+            reconciled = status.read_bytes()
+            send('notifications/cancelled', {'requestId': call.prepare_request_id}, notification=True)
         state = self.execution_evidence(fresh, operation_id, done['stateEvidence']['sha256'], maxChars=16000)
+        if same_controller:
+            self.assertEqual(status.read_bytes(), reconciled)
         if reader_mode:
             self.assertEqual(state['reconciliation']['nativeReader'], packet['nativeReader'])
             self.assertEqual(state['reconciliation']['nativeReadRequest']['connectionId'], packet['nativeReader']['connectionId'])
@@ -7270,6 +7280,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
 
     def test_completed_intake_source_lease_uses_effect_reconciliation_without_replay(self):
         self.check_target_effect_reconciliation('source-intake')
+
+    def test_old_cancel_preserves_same_controller_reconciliation(self):
+        self.check_target_effect_reconciliation('source-intake-same-controller')
 
     def test_completed_intake_reconciliation_cannot_grant_untransferred_writer(self):
         self.check_target_effect_reconciliation('source-intake-grant-target')

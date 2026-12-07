@@ -1316,11 +1316,14 @@ function prepareBinding(request, where, prior, currentInput, recoveredUnresolved
   return {state, observation};
 }
 
-function requireRetainedContract(request, prior, reason) {
+function requireRetainedContract(request, prior, reason, allowReduction = false) {
+  const inherited = savedUnresolved(prior), unresolved = request.unresolved;
+  const reduced = allowReduction && Array.isArray(unresolved) && unresolved.length < inherited.length &&
+    unresolved.every(item => inherited.includes(item));
   if (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
       canonical(request.outputs) !== canonical(prior.outputs) ||
       canonical(request.inputs) !== canonical(prior.inputs.map(item => item.path)) ||
-      request.unresolved && savedUnresolved(prior).some(item => !request.unresolved.includes(item))) fail(reason);
+      unresolved && !reduced && inherited.some(item => !unresolved.includes(item))) fail(reason);
 }
 
 function reconciledReceipt(raw, input, checked, basis) {
@@ -1549,9 +1552,13 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check);
   }
   if (adopting) return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check, publishing);
-  // Reverify an existing contract. Only a separately reviewed disposition may
-  // replace a result, remove an unknown effect, or lift a pause.
-  if (request.op === 'bind') requireRetainedContract(request, prior, 'long-recovery-disposition-required');
+  // The first recovery preserves all effects. A later bind on an already
+  // verified receipt can review away retained overflow without reopening scope.
+  if (request.op === 'bind') {
+    const afterRecovery = savedUnresolved(prior).length > UNRESOLVED_LIMIT && !request.inputRevisions?.length &&
+      Boolean(checkpointOriginProof(input, request, prior));
+    requireRetainedContract(request, prior, 'long-recovery-disposition-required', afterRecovery);
+  }
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check);
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
@@ -2387,7 +2394,7 @@ const HELP = {
     nextAction: 'finish and verify both affected files', canContinue: true},
   result: 'Keep the authorized outcome in result, progress in nextAction and open work in unresolved. Scope changes require authority.',
   revisions: {op: 'bind', rules: 'Changed outputs require revisionReason. For each changed or removed input, supply {path, observed, reason} matching status.inspection.inputs[].current. Use {present:false} for removal. Recheck status.checkpoint.inputRevisions. Drift preserves prior state. Resuming a pause needs authorized resumeReason. Reasons are 1..2048 characters.'},
-  unresolved: 'Omit to inherit saved conditions, or supply up to 32 distinct 1..2048-char entries (or up to the saved count when maintaining/disposing >32 retained interruption items within the shared size budget; <=32 restores older-runtime compatibility). Removals/rewording need revisionReason. Open items hold verified-local and retirement. Pause only on user decision.',
+  unresolved: 'Omit to inherit. Supply up to 32 distinct 1..2048-character items, or up to the saved count for retained interruption items within the shared size budget. On a long input, reduce items only after the same receipt is verified and bound. Removals or rewording need revisionReason. At most 32 meets the older item limit. Verify older input recovery separately. Open items hold verified-local and retirement. Pause only on user decision.',
   pause: 'op=pause with current epoch/revision and reason; preserve pending work without continuation.',
   retire: 'Retire with verified-local and resolved pause, or explicit user-cancelled plus reason. Without a checkpoint, current epoch, expectedRevision=0 and reason retire only the receipt. Failure marks remain. A text-free acknowledgement may remain.',
   recovery: 'recover-lock requires a confirmed dead owner. Choose lock=state or input. Input recovery persists invalidation before unlock and replay. Recover an abandoned .lock.recovery only with quiescence and authority.',

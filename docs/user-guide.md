@@ -36,7 +36,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。
 
 1. 核对当前宿主、运行时、已有配置和插件，以及正式发行的精确 tag。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 请已有权限的助手通过宿主支持的插件管理入口登记 v3.3.20 发行源，也可以自行登记。使用终端时可运行下面的命令。安装 3.3.18 可用[对应版本的指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. v3.3.20 标签正式发布后，由你或已有权限的助手通过宿主支持的插件管理入口登记来源。终端可用下方命令。已核验的公开基线见 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
@@ -102,6 +102,8 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
+
+回退到 3.3.19 前，在兼容版本中逐项核对并处置超额未决，减到 32 项及以下。先确认旧版能读检查点，再核对旧版能否续接实际输入。长转录仍受旧版读取上限约束。[检查点回退条件](task-state-clients.md#retained-unresolved)
 
 ### 版本与证据
 
@@ -194,7 +196,7 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient.
 
 1. Check the host, runtime, existing configuration/plugins and exact official release tag. Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Ask an authorized assistant to register the v3.3.20 marketplace through a supported plugin manager, or register it yourself. For a terminal, use the command below. For 3.3.18, use the [corresponding installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Once the v3.3.20 tag is published, register the marketplace through a supported plugin manager or ask an authorized assistant to do so. For a terminal, use the command below. For the verified public baseline, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
@@ -265,6 +267,8 @@ When changing a fixed source revision, if the host reports an existing different
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).
+
+Before rolling back to 3.3.19, use a compatible release to verify and resolve outstanding items until the checkpoint contains at most 32. Then verify that 3.3.19 can read the checkpoint and resume the actual input. Long transcripts remain subject to the older reader's limit. [Checkpoint rollback conditions](task-state-clients.md#retained-unresolved)
 
 ### Versions and evidence
 

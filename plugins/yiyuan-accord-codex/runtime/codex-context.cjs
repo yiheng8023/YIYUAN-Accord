@@ -1677,6 +1677,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let resumeIndex = 0, pendingResume = null;
   const recoveredInterruptOffsets = [];
   const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding, ancestor = scan.adoptedAncestor;
+  const sealedHostlessEnd = extension?.cursor.endOffset ?? scan.checkpointCursor?.endOffset ?? 0;
   const crossExtension = Boolean(extension?.previousTurn || extension?.reviewedPrefixBoundary);
   let previousOrdinal = null, lastOrdinalGap = -1, sealedPreviousTurn = extension?.previousTurn ?? null;
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = null;
@@ -1910,7 +1911,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (independentOrigin?.source.turnId === turn) independentOrigin = previousOrigin;
       const settings = applied?.settings, next = hooks[inputIndex], at = rolloutUtcTime(line.timestamp);
       // 恢复回合未携带任何已捕获输入时，进入宿主恢复链而不是人工更新核对。
-      const hostless = trigger === RESUME_TRIGGER && interrupted && freshRoot && extension.multipleRoots &&
+      const hostless = stream && trigger === RESUME_TRIGGER && interrupted &&
+        (freshRoot && extension.multipleRoots || row.offset < sealedHostlessEnd) &&
         !hooks.some(hook => hook.turnId === payload.turn_id);
       if (!stream || update || !applied?.unchanged || !at || at < applied.at || applied.ordinal + 1 !== line.ordinal ||
           !activeContextAt || !hookAt || activeRootOffset === null || lastOrdinalGap >= activeRootOffset ||

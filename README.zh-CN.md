@@ -49,7 +49,7 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。本版公开分发 Codex 插件。Claude Code、Antigravity、Pi 和 DeepSeek Harness 也在本期适配范围内，各自的可用入口和实测结果见上表。等实际本地编排和执行可核验后，再正式验收 Work Local。见[入口说明](docs/user-guide.md#当前入口与运行条件)。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **登记插件来源。** 下方 CLI 命令使用 v3.3.20 发行标签。安装 3.3.18 可用[已核验的 3.3.18 说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.zh-CN.md#开始使用)。
+1. **登记插件来源。** v3.3.20 标签正式发布后可用下方命令。已核验的公开基线见 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20

@@ -49,7 +49,7 @@ For a task run both ways, compare what each assistant delivered and the time and
 
 Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. This release distributes the Codex plugin. The host table above also tracks development and tests for Claude Code, Antigravity, Pi and DeepSeek Harness. Formal acceptance for Work Local is deferred until its local orchestration and execution can be verified. See the [entry guide](docs/user-guide.md#current-entries-and-runtime). The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
-1. **Register the marketplace source.** The CLI command below uses the v3.3.20 release tag. For 3.3.18, use the [verified 3.3.18 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/53a0adbd4da924eb438b673125080347f24ff6b2/README.md#get-started).
+1. **Register the marketplace source.** Use the CLI command below after the v3.3.20 tag is published. For the verified public baseline, use the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20

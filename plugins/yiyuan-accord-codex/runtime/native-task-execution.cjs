@@ -523,8 +523,8 @@ function createNativeTaskExecution(options) {
       const observation = currentState(fresh.caller, slot.cwd, args, stage, {memo, monitor, signal: gateSignal});
       return observation?.then ? observation.then(validateSource) : validateSource(observation);
     };
-    // Until registration succeeds, this frame owns the new recorder. Keep the
-    // old slot unchanged; no timer or native reader starts before the handoff.
+    // Until registration succeeds, this frame owns the new recorder. The
+    // stopped slot remains inspectable until its replacement is published.
     let registered = false;
     try {
       const rechecked = stoppedRecord({...slot, recorder: fresh.recorder, recorderClosed: false}, target);
@@ -540,6 +540,10 @@ function createNativeTaskExecution(options) {
           requiredJudgment: 'Independently verify current authority and original pause disposition, old actor quiescence, target initialization effects, resource closure and source-retained ownership. No target turn is replayed.'});
         fresh.review = {id: crypto.randomUUID(), stage: 'external-known-stopped', evidence, reject() {}};
       }
+      if (slot.recorder) {
+        slot.guardCancellation?.abort();
+        closeRecorder(slot);
+      }
       const summary = save(fresh);
       slots.set(slot.id, fresh); registered = true;
       recovery.timer = setTimeout(() => stop(fresh, target ? 'Target reconciliation expired' : 'Reconciliation review expired').catch(() => {}), args.deadlineMs - Date.now());
@@ -549,8 +553,8 @@ function createNativeTaskExecution(options) {
         recovery.view = original.record.state;
         if (!recovery.reader) fresh.targetRecoveryResource = {state: 'unverified',
           startupFailure: clone(error.startupFailure || null), process: error.processState || null};
-        try { await closeTargetReader(fresh); } finally { fresh.recorder.close(); fresh.recorderClosed = true; }
-      }).finally(() => { recovery.reading = false; save(fresh); if (fresh.recorderClosed) releaseRequests(fresh); });
+        try { await closeTargetReader(fresh); } finally { closeRecorder(fresh); }
+      }).finally(() => { recovery.reading = false; save(fresh); });
       return summary;
     } catch (error) {
       if (!registered) {
@@ -712,7 +716,7 @@ function createNativeTaskExecution(options) {
     finally {
       clearTimeout(recovery.timer);
       try { await closeTargetReader(slot); } finally {
-        recovery.committing = false; slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot); save(slot);
+        recovery.committing = false; closeRecorder(slot); save(slot);
       }
     }
   }
@@ -739,7 +743,7 @@ function createNativeTaskExecution(options) {
     } catch (error) {
       slot.failure = safeCode(error); save(slot); throw error;
     } finally {
-      recovery.committing = false; slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot); save(slot);
+      recovery.committing = false; closeRecorder(slot); save(slot);
     }
   }
   function load(source, cwd, id) {
@@ -896,7 +900,7 @@ function createNativeTaskExecution(options) {
         try { save(slot); } finally {
           if (['completed', 'held', 'cancelled-held'].includes(slot.engine.inspect().phase)) {
             slot.guardCancellation.abort();
-            slot.recorder.close(); slot.recorderClosed = true; releaseRequests(slot);
+            closeRecorder(slot);
           }
         }
         // Only this proven pre-execute rejection is dropped after persistence
@@ -906,6 +910,7 @@ function createNativeTaskExecution(options) {
     return save(slot);
   }
   async function stop(slot, reason) {
+    if (slots.get(slot.id) !== slot) fail('execution-superseded');
     slot.guardCancellation?.abort();
     if (slot.review) { slot.review.reject(Object.assign(new Error(reason), {code: 'execution-stopped'})); slot.review = null; }
     if (slot.recovery) {
@@ -917,15 +922,24 @@ function createNativeTaskExecution(options) {
       if (['awaiting-stopped-review', 'reading-stopped-target', 'awaiting-target-effect-review'].includes(recovery.view.phase)) {
         recovery.view = recovery.original.record.state;
       }
-      if (!slot.recorderClosed) { slot.recorder.close(); slot.recorderClosed = true; }
     } else {
       if (!slot.recorderClosed) await slot.engine.cancel(reason);
-      if (slot.running) await slot.running;
+      await slot.running;
     }
-    if (slot.recorderClosed) releaseRequests(slot);
+    if (slots.get(slot.id) !== slot) fail('execution-superseded');
+    closeRecorder(slot);
     return save(slot);
   }
+  function closeRecorder(slot) {
+    if (slot.recorderClosed) return;
+    slot.recorder.close();
+    slot.recorderClosed = true;
+    releaseRequests(slot);
+  }
   function releaseRequests(slot) { for (const [id, owner] of requestOperations) if (owner === slot) requestOperations.delete(id); }
+  function registerRequest(requestId, slot) {
+    if (requestId !== null && slot && !slot.recorderClosed) requestOperations.set(requestId, slot);
+  }
   function reclaimFinishedSlots() {
     for (const [id, slot] of slots) {
       const view = slot.engine?.inspect() || slot.recovery?.view;
@@ -997,7 +1011,7 @@ function createNativeTaskExecution(options) {
   async function cancelRequest(requestId) {
     pendingSourceRequests.get(requestId)?.controller.abort();
     const slot = requestOperations.get(requestId);
-    if (slot) await stop(slot, 'Native MCP request cancelled');
+    if (slot && slots.get(slot.id) === slot) await stop(slot, 'Native MCP request cancelled');
   }
   const {helperPath} = capabilities;
   const codexPath = process.env.CODEX_CLI_PATH || undefined;
@@ -1212,7 +1226,7 @@ function createNativeTaskExecution(options) {
           }});
         slots.set(id, slot);
         preparation = null; // The registered slot now owns its recorder and evidence.
-        if (requestId !== null) requestOperations.set(requestId, slot);
+        registerRequest(requestId, slot);
         const plan = Object.fromEntries(['model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
         return {isError: false, value: launch(slot, () => slot.engine.prepare({...plan, cwd: args.cwd, transferId: id, scopeRef}))};
       }
@@ -1223,7 +1237,7 @@ function createNativeTaskExecution(options) {
         pendingReconciliations.set(slot.id, pendingSource.controller);
         try {
           const value = await beginReconciliation(slot, args, source, args.action === 'reconcile-target', signal);
-          if (requestId !== null) requestOperations.set(requestId, slots.get(slot.id));
+          registerRequest(requestId, slots.get(slot.id));
           return {isError: false, value};
         } finally { pendingReconciliations.delete(slot.id); }
       }
@@ -1273,7 +1287,7 @@ function createNativeTaskExecution(options) {
         if (args.decision === 'deny') slot.lastDeniedReview = decision;
         slot.review = null;
         if (slot.recovery) {
-          if (requestId !== null) requestOperations.set(requestId, slot);
+          registerRequest(requestId, slot);
           slot.running = slot.recovery.target
             ? finishTargetReconciliation(slot, args, source, decision, review, signal)
             : finishReconciliation(slot, args, source, decision, review, signal);
@@ -1287,7 +1301,7 @@ function createNativeTaskExecution(options) {
         const run = args.action === 'supplement-intake' ? () => slot.engine.supplement({input: args.intake, sourceRef: args.sourceRef})
           : () => slot.engine[args.action]({requestedByCall: source.callId});
         const value = launch(slot, run);
-        if (requestId !== null) requestOperations.set(requestId, slot);
+        registerRequest(requestId, slot);
         return {isError: false, value};
       }
       fail('invalid-task-execution-request');
@@ -1307,10 +1321,7 @@ function createNativeTaskExecution(options) {
     closing = true;
     for (const pending of pendingSourceRequests.values()) pending.controller.abort();
     for (const controller of pendingReconciliations.values()) controller.abort();
-    const results = await Promise.allSettled([...slots.values()].map(async slot => {
-      const result = await stop(slot, 'MCP transport closed');
-      slot.recorder.close(); slot.recorderClosed = true; return result;
-    }));
+    const results = await Promise.allSettled([...slots.values()].map(slot => stop(slot, 'MCP transport closed')));
     const recorderResults = await Promise.allSettled([...pendingRecorderClosures].map(async ([dir, recorder]) => {
       recorder.close(); pendingRecorderClosures.delete(dir); return {state: 'preparation-recorder-closed'};
     }));

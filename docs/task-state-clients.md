@@ -222,7 +222,11 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 修订输出谓词需 `revisionReason`；变更或移除旧输入需每个受影响输入的 `inputRevisions: [{path, observed, reason}]`，observed 精确匹配当前 inspection.inputs[].current 指纹；不存在文件为 `{present:false}`，存在文件为 `{present:true, sha256}`。初始绑定或新增保护不需此处分；额外/重复处分会失败。核对实际用户决定和受影响范围，再提交完整合同。[输入修订](../runtime/task-checkpoint.cjs)、[合同修订](../runtime/task-checkpoint.cjs)。
 
-`unresolved` 省略才继承旧未决条件；显式列表替换它们，常规最多 32 项，若检查点已因原生中断记账保留超过 32 项，允许在不超过当前已保存项数且不超共享大小预算的前提下显式维护或有据减项，移除/重述旧条件需 revisionReason 和事实或授权范围变更依据。超过 32 项时旧版运行时会按原上限拒绝以防静默丢弃未决条件；有据减项回 32 项及以下后恢复与旧版兼容。任何未决条件阻止 verified-local 与成功退役。重绑保留旧 pause；仅在实际恢复授权成立且 prior.mode=paused 时附非空 `resumeReason` 解除。reason 文字不是授权证据。恢复隔离/输入丢失不是 resumeReason 能解决的条件；本管理工具不 replay 或 recover-lock。[未决与恢复规则](../runtime/task-checkpoint.cjs)。
+<a id="retained-unresolved"></a>
+
+省略 `unresolved` 时继承旧未决条件，显式列表按受审决定替换它们。常规上限为 32 项。原生中断首次恢复保留旧未决和后来核到的中断效果。若结果超过 32 项，仍可在已完整复核并绑定的同一回执上通过 `bind` 提交原合同和有据减项。填 `revisionReason`，逐项保留未查清的效果。暂停和保护输入随合同保留。
+
+回退 3.3.19 时，超过 32 项的检查点会被旧版拒读。减到 32 项及以下后，分别核实旧版检查点读取与实际续绑。长转录仍受旧版 32 MiB 读取上限约束。任何未决均阻止 `verified-local` 和成功退役。已暂停的任务在实际获得恢复授权时才可用 `resumeReason` 解除。输入丢失或恢复隔离须沿相应的原生恢复路径核对。[未决与恢复规则](../runtime/task-checkpoint.cjs)
 
 3.3.20 开发候选接受明确的受保护输入修订后，在成功绑定回执提供
 `observation.reviewAffectedWork`。同一活跃目标的 `nextAction` 与未决项集合同时变化时，
@@ -237,7 +241,7 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 3.3.20 开发候选在原生来源可核时，会用已绑定合同的历史锚点核对同一任务的多轮输入。停用或重装期间漏收的消息可能因此出现在 `pendingInputs`。用原件对账后重新核对原合同。对账本身不解除暂停或丢弃未决效果。跨普通轮次完整核验并成功绑定后，运行时可在检查点保存下一轮用的锚点。同轮核验仍沿用当时的锚点。锚点或字节覆盖无法核验时，保留未决并沿原恢复路径处理。[重装实测](operations/PLAN-v3.3.md#r182-work) · [跨轮核验](operations/PLAN-v3.3.md#r183-work)
 
-对已有合同和有效输入回执，`bind` 可在可取消的 15 秒请求中从原始锚点流式核验最多 96 MiB，保留原目标、输入、输出、`canContinue`、暂停及既有未决项。r227 也能跨多个普通回合核验长输入。它逐次核对回合衔接、模型、权限和输入回执。若宿主重新载入工作区指引，保留两处原件以供核对其影响。缺少可核的衔接时，检查点保留原修订。[主线程九回合的读取记录](operations/PLAN-v3.3.md#r227-input-recovery)
+对已有合同和有效输入回执，`bind` 可在可取消的 15 秒请求中从原始锚点流式核验最多 96 MiB。首次恢复保留原目标、输入、输出、`canContinue`、暂停及既有未决项。回执已绑定后，可按[未决处置条件](#retained-unresolved)另行提交有据减项。运行时逐次核对回合衔接、模型、权限和输入回执。若宿主重新载入工作区指引，保留两处原件以供核其影响。缺少可核的衔接时，检查点保留原修订。[主线程九回合的读取记录](operations/PLAN-v3.3.md#r227-input-recovery)
 
 普通检查仍可能报告输入覆盖未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。媒体审阅限于返回的来源范围。
 

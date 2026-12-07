@@ -138,7 +138,7 @@ const MANAGE_TOOL = Object.freeze({
     }, required: ['path', 'observed', 'reason'], additionalProperties: false}},
     unresolved: {type: 'array',
       items: {type: 'string', minLength: 1, maxLength: 2048},
-      description: 'Omit to inherit; up to 32 items, or up to the saved count (>32) when maintaining/disposing retained interruption items within shared size limit (<=32 restores older-runtime compatibility).'},
+      description: 'Omit to inherit. Up to 32 items, or the saved count for retained interruption items within the shared size limit. On a long input, reduce items only after the same receipt is verified and bound. At most 32 meets the older item limit. Verify older input recovery separately.'},
     resumeReason: {type: 'string', minLength: 1, maxLength: 2048},
     reason: {type: 'string', minLength: 1, maxLength: 2048,
       description: 'Required for pause, unbound receipt retirement and user-cancelled retirement.'},
