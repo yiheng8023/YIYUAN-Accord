@@ -53,6 +53,12 @@ def typed_user_text(turn, item_id, text):
                         internal_chat_message_metadata_passthrough=user_text_metadata(turn))
 
 
+def completed_user_input(thread, turn, item_id, text, start, end, *attachments):
+    content = [{'type': 'text', 'text': text, 'text_elements': []}, *attachments]
+    return rollout_event('item_completed', thread_id=thread, turn_id=turn, started_at_ms=start, completed_at_ms=end,
+                         item={'type': 'UserMessage', 'id': item_id, 'content': content})
+
+
 def hook_input_provenance():
     return {'provenance': {'type': 'harness', 'hook': True}}
 
@@ -1003,6 +1009,24 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             'internal_chat_message_metadata_passthrough': {'turn_id': turn, 'create_time': 1.5,
                 'content_item_kinds': ['environments.environment_context'],
                 'content_item_metadata': [host_input_provenance()]}}
+
+    def context_message(self, turn, text, kind, origin, role):
+        payload = self.environment_context_payload(turn)
+        payload['role'] = role
+        payload['content'][0]['text'] = text
+        payload['internal_chat_message_metadata_passthrough'].update(
+            content_item_kinds=[kind], content_item_metadata=[origin])
+        return rollout_record('response_item', payload)
+
+    def native_message(self, turn, text, kind, origin):
+        role = 'user' if kind == 'user.text' else 'developer'
+        row = self.context_message(turn, text, kind, origin, role)
+        row['metadata'] = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
+        return row
+
+    def deferred_tools(self, turn):
+        origin = {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}
+        return self.native_message(turn, 'Deferred tools.', 'tools.deferred_namespaces', origin)
 
     def png_fixture(self, red=0):
         import struct
@@ -4273,9 +4297,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         stamp = clock.isoformat()
         os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
         rows = [typed_user_text(meta['turn_id'], 'user-item', text),
-            rollout_event('item_completed', thread_id=meta['session_id'],
-                turn_id=meta['turn_id'], started_at_ms=10, completed_at_ms=10,
-                item={'type': 'UserMessage', 'id': 'native-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]}),
+            completed_user_input(meta['session_id'], meta['turn_id'], 'native-completed', text, 10, 10),
             hook_message(meta['turn_id'], notice)]
         offset = path.stat().st_size
         for index, row in enumerate(rows):

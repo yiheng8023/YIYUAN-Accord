@@ -596,30 +596,33 @@ function approvedPrefixDirectoryDelta(line) {
 const COMPOSER_PERMISSION_NOTES = ['host_skills.instructions', 'permissions.approved_command_prefix_saved',
   'collaboration_mode.instructions'];
 
-function composerModelDelta(line, includesPermissionDirectory = false, currentDate = null) {
+function composerModelDelta(line, edge = {}) {
+  const {includesPermissionDirectory, currentDate, toolCatalog} = edge;
   const p = line?.payload, state = p?.state, model = state?.model;
   const allocation = state?.cloud_skills?.allocation;
   const sections = ['cloud_skills', 'collaboration_mode', 'model'];
-  if (includesPermissionDirectory) sections.push('environments', 'host_skills', 'permissions');
+  const catalog = includesPermissionDirectory || toolCatalog;
+  if (catalog) sections.push('environments', 'host_skills', toolCatalog ? 'tools' : 'permissions');
   else if (currentDate) sections.push('environments');
   if (!(line?.type === 'world_state' && producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
     producerKeys(p, ['full', 'state']) && p.full === false &&
-    producerKeys(state, sections) &&
-    producerKeys(state.cloud_skills, ['allocation']) &&
+    producerKeys(state, sections) && producerKeys(state.cloud_skills, ['allocation']) &&
     producerKeys(allocation, ['totalBudget', 'cloudLimit']) &&
     producerKeys(allocation.totalBudget, ['tokens']) &&
     integer(allocation.totalBudget.tokens) && integer(allocation.cloudLimit) &&
-    producerKeys(model, ['model', 'instructions']) && boundedText(model.model, 200) &&
-    typeof model.instructions === 'string' && /^[a-f0-9]{40}$/u.test(model.instructions) &&
+    producerKeys(model, toolCatalog ? ['model'] : ['model', 'instructions']) && boundedText(model.model, 200) &&
+    (toolCatalog || typeof model.instructions === 'string' && /^[a-f0-9]{40}$/u.test(model.instructions)) &&
     producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model)) return null;
-  const environmentKeys = [...(currentDate ? ['current_date'] : []), ...(includesPermissionDirectory ? ['subagents'] : [])];
-  if (environmentKeys.length && !producerKeys(state.environments, environmentKeys) ||
+  const keys = [...(currentDate ? ['current_date'] : []), ...(catalog ? ['subagents'] : [])];
+  if (keys.length && !producerKeys(state.environments, keys) ||
       currentDate && state.environments.current_date !== currentDate) return null;
-  if (includesPermissionDirectory) {
-    const {environments: {subagents}, host_skills, permissions} = state;
+  if (catalog) {
+    const {environments: {subagents}, host_skills, permissions, tools} = state;
     const projection = state => ({...line, payload: {full: false, state}});
-    if (typeof subagents !== 'string' || !directoryDelta(projection({environments: {subagents}, host_skills})) ||
-        !approvedPrefixDirectoryDelta(projection({permissions}))) return null;
+    const directory = {environments: {subagents}, host_skills};
+    if (toolCatalog) directory.tools = tools;
+    if (typeof subagents !== 'string' || !directoryDelta(projection(directory)) ||
+        includesPermissionDirectory && !approvedPrefixDirectoryDelta(projection({permissions}))) return null;
   }
   return model.model;
 }
@@ -725,18 +728,25 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
       ordinaryRootStart(p, binding, prior, 'composer') ? {...next, turnId: p.turn_id, instructions: 0} : null;
   }
   if (!prior.turnId) return null;
+  if (!prior.instructions && !prior.updated && hostInstructionMessage(line, prior.turnId, ['exec.command_sessions'], true)) {
+    return {...next, updated: true};
+  }
   if (prior.instructions < 2) {
     const kind = ['model.instructions', 'collaboration_mode.instructions'][prior.instructions];
-    const includesPermissionDirectory = prior.instructions === 1 &&
+    const includesPermissionDirectory = !prior.updated && prior.instructions === 1 &&
       hostInstructionMessage(line, prior.turnId, COMPOSER_PERMISSION_NOTES);
-    return includesPermissionDirectory || hostInstructionMessage(line, prior.turnId, [kind])
+    return includesPermissionDirectory || hostInstructionMessage(line, prior.turnId, [kind], prior.updated)
       ? {...next, instructions: prior.instructions + 1, includesPermissionDirectory} : null;
   }
   // At a date change the composer can emit the native environment message
   // between its instructions and the matching world-state delta.
-  const date = !prior.currentDate && composerEnvironmentDate(line, prior.turnId);
+  const date = !prior.currentDate && !prior.toolCatalog && composerEnvironmentDate(line, prior.turnId);
   if (date) return {...next, currentDate: date, dateOrdinal: line.ordinal};
-  const changed = composerModelDelta(line, prior.includesPermissionDirectory, prior.currentDate);
+  if (prior.updated && !prior.toolCatalog) {
+    return hostInstructionMessage(line, prior.turnId, ['tools.deferred_namespaces'], true)
+      ? {...next, toolCatalog: true} : null;
+  }
+  const changed = composerModelDelta(line, prior);
   return changed === prior.candidateModel ? {...next, changed} : null;
 }
 
@@ -771,13 +781,14 @@ function sameCheckpointSettings(previous, current) {
 }
 
 function checkpointRootContext(edge, line, binding, previous) {
-  const strictPermissions = edge.multipleRoots || edge.catalogOrdinal != null;
+  const strictPermissions = edge.multipleRoots || edge.catalogOrdinal != null || edge.updated;
   return composerModelContext({...edge, changed: edge.candidateModel}, line, binding) &&
     (!edge.settings || checkpointPermissionsMatch(line.payload, edge.settings, strictPermissions ? 'settings' : null)) &&
     (!edge.direct || sameCheckpointSettings(previous, line.payload)) &&
     (!strictPermissions || checkpointPermissionsMatch(previous, line.payload, 'context') &&
-      (!edge.settings || consistentComposerEffort(edge.settings) && edge.settings.reasoning_effort === line.payload.effort &&
-        edge.settings.reasoning_effort === line.payload.collaboration_mode.settings.reasoning_effort));
+      (!edge.settings || consistentComposerEffort(edge.settings) &&
+        edge.settings.collaboration_mode?.mode === edge.mode &&
+        edge.settings.collaboration_mode.settings?.model === edge.candidateModel));
 }
 
 // Each new ordinary root must start between the last covered Hook and the
@@ -2032,8 +2043,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (rebuild === false) return empty('native-input-control-unrecognized');
       if (!rebuild) composerBoundary = null;
     } else if (composerBoundary?.changed) {
-      if (!composerModelContext(composerBoundary, line, binding)) return empty('native-input-control-unrecognized');
+      const matches = composerBoundary.updated ? checkpointRootContext(composerBoundary, line, binding, previousContext) :
+        composerModelContext(composerBoundary, line, binding);
+      if (!matches) return empty('native-input-control-unrecognized');
       composerBoundary = null;
+    } else if (composerBoundary?.updated) {
+      composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
+      if (!composerBoundary) return empty('native-input-control-unrecognized');
     } else if ((sealed || ancestor) && composerBoundary && composerBoundary.candidateModel === model &&
         (composerBoundary.turnId || event === 'task_started')) {
       // Reproduce same-model date signals through the original catalog, directory and context checks.
@@ -2359,7 +2375,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   if (interrupted || update || chain || applied?.required) return empty('native-input-update-unproven');
   if (guidance) return empty('native-input-control-unrecognized');
   if (rebuild || crossExtension && !rootEdge?.complete) return empty('native-input-current-turn-conflict');
-  if (composerBoundary?.changed || composerBoundary?.currentDate) return empty('native-input-control-unrecognized');
+  if (composerBoundary?.changed || composerBoundary?.currentDate || composerBoundary?.updated) {
+    return empty('native-input-control-unrecognized');
+  }
   if (matchOrigin) return empty('native-input-origin-unavailable');
   if (pendingResume || resumeIndex !== resumes.length || scan.resumeControl &&
       (turn !== scan.resumeControl.turnId || model !== scan.resumeControl.model)) {
