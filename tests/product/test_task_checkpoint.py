@@ -29,7 +29,7 @@ if str(_MCP_FIXTURE_ROOT) not in sys.path:
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
-    hook_input_provenance, host_input_provenance, input_text, rollout_text_message, started_root, task_started,
+    hook_input_provenance, host_input_provenance, input_text, rollout_text_message, applied_settings, started_root, task_started,
 )
 
 
@@ -2026,8 +2026,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(observed['nativeInputEvidence']['state'], 'observed')
         record = observed['nativeInputEvidence']['records'][0]
         part = self.invoke({'op': 'read-native-input', 'expectedReceiptEpoch': current['epoch'],
-            'sourcePart': {'evidenceCursor': observed['nativeInputEvidence']['cursor'],
-                'recordOffset': record['recordOffset'], 'recordSha256': record['recordSha256'], 'partIndex': 0}})
+            'sourcePart': source_part(observed['nativeInputEvidence'], record, 0)})
         self.assertEqual(part['text'], 'Continue the authorized delivery.')
         context = self.command('observe-context', currentHost=self.native_host)
         self.assertEqual(context['state'], 'observed', context)
@@ -2088,9 +2087,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 if field == 'absent':
                     record = observed['nativeInputEvidence']['records'][0]
                     self.assertIn('native-input-origin-unavailable', self.invoke({'op': 'read-native-input',
-                        'expectedReceiptEpoch': observed['epoch'], 'sourcePart': {
-                            'evidenceCursor': observed['nativeInputEvidence']['cursor'], 'recordOffset': record['recordOffset'],
-                            'recordSha256': record['recordSha256'], 'partIndex': 0}}, success=False))
+                        'expectedReceiptEpoch': observed['epoch'],
+                        'sourcePart': source_part(observed['nativeInputEvidence'], record, 0)}, success=False))
                 before = checkpoint.read_bytes(), receipt.read_bytes()
                 self.assertIn('caller-native-origin-proof-not-accepted', self.command('bind',
                     nativeInputOriginProof=json.loads(original)['nativeInputOriginProof'], success=False))
@@ -4691,8 +4689,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual((pending['itemId'], pending['recordSha256']), ('host-selection', hashlib.sha256(raw).hexdigest()))
         human = [r['promptSha256'] for r in evidence['records'] if r['captured']]
         self.assertEqual(human, [row['promptSha256'] for row in original_input['nativeInputs']])
-        read = self.read_input(expectedReceiptEpoch=epoch, sourcePart={'evidenceCursor': evidence['cursor'],
-            'recordOffset': pending['recordOffset'], 'recordSha256': pending['recordSha256'], 'partIndex': 0})
+        read = self.read_input(expectedReceiptEpoch=epoch, sourcePart=source_part(evidence, pending, 0))
         self.assertFalse(read['isError'], read)
         self.assertEqual(read['value']['input']['text'], row['payload']['content'][0]['text'])
         stale = self.reconcile_input(epoch, 2, initial['nativeInputEvidence']['cursor'])
@@ -4806,9 +4803,7 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertNotIn('sourceCategory', record)
                 before = self.files()
                 for item, index in ((record, 0), (ev['enrichments'][0], 2)):
-                    read = self.read_input(expectedReceiptEpoch=cur['epoch'], sourcePart={
-                        'evidenceCursor': ev['cursor'], 'recordOffset': item['recordOffset'],
-                        'recordSha256': item['recordSha256'], 'partIndex': index})
+                    read = self.read_input(expectedReceiptEpoch=cur['epoch'], sourcePart=source_part(ev, item, index))
                     self.assertFalse(read['isError'], read)
                     self.assertEqual(read['value']['input']['text'] if index == 0 else
                         base64.b64decode(read['imageContent']['data']), env['content'][0]['text'] if index == 0 else png)
@@ -5013,7 +5008,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             start = started_root(turn, None if direct else 'composer', completed_at + 1)
             boundary = [rollout_event('task_complete', turn_id=previous, root_turn_id=previous, completed_at=completed_at)]
             if not direct:
-                boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],              thread_settings=settings))
+                boundary.append(applied_settings(self.turn_metadata['thread_id'], settings))
             return [*boundary, start]
 
         producer = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
@@ -5067,7 +5062,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 rollout_event('token_count', info=None, rate_limits=None),
                 native_message(interrupted, 'Interrupted.', 'generic.turn_aborted', host_input_provenance()),
                 rollout_event('turn_aborted', turn_id=interrupted, root_turn_id=interrupted, reason='interrupted',   started_at=2, completed_at=3, duration_ms=1000),
-                rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+                applied_settings(thread, settings),
                 start, catalog(resumed), directory, root_context(resumed),
                 rollout_item('function_call', name='read', arguments='{}', **call_id),
                 rollout_item('function_call_output', output='retained', **call_id), native_message(resumed, first, 'user.text', user)])
@@ -5172,7 +5167,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             rows = [rollout_item('function_call', name='read', **{**locator, 'call_id': 'unanswered'}),
                 rollout_item('custom_tool_call', name='exec', **locator),
                 rollout_item('custom_tool_call_output', output='Script running with cell ID g1:1', **locator),
-                rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'], thread_settings=settings),
+                applied_settings(self.turn_metadata['thread_id'], settings),
                 start, rr('world_state', {'full': False, 'state': {'environments': {'subagents': ''}, 'host_skills': {'body': 'updated'}, 'tools': {}, 'top_level_tools': {}}}),
                 root_context(updated),
                 dict(notice, metadata=producer), human]
@@ -5734,7 +5729,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         def boundary_rows(prev, cur, trigger='composer', used_settings=settings, completed_at=1):
             start = started_root(cur, trigger, completed_at + 1)
             return [rollout_event('task_complete', turn_id=prev, root_turn_id=prev, completed_at=completed_at),
-                rollout_event('thread_settings_applied', thread_id=thread, thread_settings=used_settings), start]
+                applied_settings(thread, used_settings), start]
         producer = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
         user_prov, non_hook = {'provenance': {'type': 'user'}}, host_input_provenance()
         def msg(turn, text, kind, prov, role):
@@ -5799,20 +5794,20 @@ fs.readSync = function(fd, data, pos, count, offset) {
             rollout_event('token_count', info=None, rate_limits=None),
             nmsg(t_abort, 'Interrupted.', 'generic.turn_aborted', non_hook),
             rollout_event('turn_aborted', turn_id=t_abort, root_turn_id=t_abort, reason='interrupted', started_at=2, completed_at=3, duration_ms=500),
-            rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+            applied_settings(thread, settings),
             start_cap1, cat(t_cap1), directory, ctx(t_cap1),
             rollout_item('function_call', name='read', arguments='{}', **cap_call),
             rollout_item('function_call_output', output='ok', **cap_call),
             rollout_event('task_complete', turn_id=t_cap1, root_turn_id=t_cap1, completed_at=4, **ovl),
-            rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+            applied_settings(thread, settings),
             start_cap2, ctx(t_cap2),
             rollout_event('token_count', info=None, rate_limits=None),
             rollout_event('task_complete', turn_id=t_cap2, root_turn_id=t_cap2, completed_at=6, **ovl),
-            rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+            applied_settings(thread, settings),
             start_ab2, ctx(t_abort2),
             nmsg(t_abort2, 'Interrupted again.', 'generic.turn_aborted', non_hook),
             rollout_event('turn_aborted', turn_id=t_abort2, root_turn_id=t_abort2, reason='interrupted', started_at=7, completed_at=8, duration_ms=500),
-            rollout_event('thread_settings_applied', thread_id=thread, thread_settings=sol_settings),
+            applied_settings(thread, sol_settings),
             start_sol,
             nmsg(t_sol, 'Model instructions.', 'model.instructions', non_hook),
             nmsg(t_sol, 'Mode instructions.', 'collaboration_mode.instructions', non_hook),
@@ -5827,7 +5822,15 @@ fs.readSync = function(fd, data, pos, count, offset) {
         meta['model'] = sol_model
         submit(t_text, 'Continue on sol.', [*boundary_rows(t_sol, t_text, used_settings=sol_settings, completed_at=11)[1:], ctx(t_text, sol_settings), rollout_text_message('Continue on sol.')])
         p_cur = self.wrapped_png(png, text='Check final attachment.')
-        submit(t_media, p_cur['content'][0]['text'], [*boundary_rows(t_text, t_media, used_settings=sol_settings, completed_at=13), cat(t_media), directory, ctx(t_media, sol_settings),
+        day = '2026-12-06'
+        date = self.environment_context_payload(t_media)
+        date['content'][0]['text'] = f'<environment_context><current_date>{day}</current_date></environment_context>'
+        grammar = dict(type='custom', name='edit', description='Edit', format=dict(type='grammar', syntax='lark', definition='start: "edit"'))
+        tools = rollout_item('additional_tools', role='developer', id='catalog',
+                             tools=[dict(type='namespace', name='editor', description='Editor', tools=[grammar])])
+        delta = rr('world_state', dict(full=False, state=dict(tools={}, environments=dict(current_date=day))))
+        submit(t_media, p_cur['content'][0]['text'], [*boundary_rows(t_text, t_media, used_settings=sol_settings, completed_at=13),
+            dict(tools, metadata=producer), dict(rr('response_item', date), metadata=producer), cat(t_media), delta, ctx(t_media, sol_settings),
             dict(rr('response_item', {**p_cur, 'internal_chat_message_metadata_passthrough': {'turn_id': t_media, 'create_time': 2.0,
                 'content_item_kinds': ['user.text', 'user.text', 'user.image', 'user.text'], 'content_item_metadata': [user_prov] * 4}}), metadata=producer)])
         epoch = rcpt()['epoch']
@@ -5863,6 +5866,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
             rows_tail = [json.loads(x) for x in raw_tail.splitlines()]
             # 负例：恢复链混入 user、model_rerouted、未完成调用或变更 cwd 均必须 fail-closed。
             bad_cases = [
+                (lambda r: r[-3]['payload']['state']['environments'].update(current_date='2026-12-05'), 'native-input-current-turn-conflict'),
                 (lambda r: r[23].update({**rollout_item('message', role='user', content='forged'), 'ordinal': r[23]['ordinal']}), 'native-input-update-unproven'),
                 (lambda r: r[36].update({**rollout_event('model_rerouted', from_model=sol_model, to_model='other', reason='capacity'), 'ordinal': r[36]['ordinal']}), 'native-input-update-unproven'),
                 (lambda r: r[37].update({**rollout_item('function_call', call_id='dangling', name='write', arguments='{}',

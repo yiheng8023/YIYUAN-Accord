@@ -43,6 +43,16 @@ def rollout_text_message(text, /, *, role='user', **fields):
     return rollout_item('message', **payload)
 
 
+def user_text_metadata(turn):
+    return {'turn_id': turn, 'content_item_kinds': ['user.text'],
+            'content_item_metadata': [{'provenance': {'type': 'user'}}]}
+
+
+def typed_user_text(turn, item_id, text):
+    return rollout_item('message', role='user', id=item_id, content=[input_text(text)],
+                        internal_chat_message_metadata_passthrough=user_text_metadata(turn))
+
+
 def hook_input_provenance():
     return {'provenance': {'type': 'harness', 'hook': True}}
 
@@ -62,6 +72,10 @@ def task_started(turn_id, root_turn_id, trigger, *, parent=None):
             'initiating_agent_path': None,
         },
     )
+
+
+def applied_settings(thread, settings):
+    return rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings)
 
 
 def started_root(turn, trigger, started_at):
@@ -1902,13 +1916,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
         }
         item = {'id': 'synthetic-ui-id-not-source-id', **items[kind]}
         if kind == 'user':
-            self.goal_record_source = rollout_item('message', role='user', id='synthetic-source-id',
-                content=[input_text('Continue this work.')],
-                internal_chat_message_metadata_passthrough={
-                    'turn_id': old, 'content_item_kinds': ['user.text'],
-                    'content_item_metadata': [{'provenance': {'type': 'user'}}],
-                },
-            )
+            self.goal_record_source = typed_user_text(old, 'synthetic-source-id', 'Continue this work.')
         return rollout_event('item_completed', thread_id=session, turn_id=old,
             started_at_ms=1, completed_at_ms=2, item=item,
         )
@@ -1997,13 +2005,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             mutation(payload)
         self.rows.append(record)
         prompt = 'Synthetic late human input.'
-        user = rollout_item('message', role='user', id='synthetic-late-human',
-            content=[input_text(prompt)],
-            internal_chat_message_metadata_passthrough={
-                'turn_id': turn, 'content_item_kinds': ['user.text'],
-                'content_item_metadata': [{'provenance': {'type': 'user'}}],
-            },
-        )
+        user = typed_user_text(turn, 'synthetic-late-human', prompt)
         self.rows.append(user)
         self.goal_write_source()
         self.submit_native_prompt(prompt, self.transcript, meta, session=meta['thread_id'], turn_id=turn)
@@ -2081,16 +2083,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             rollout_event('task_complete', turn_id=goal, root_turn_id=root, error=None),
             task_started(human, human, 'composer'),
             rollout_record('turn_context', {'turn_id': human, 'cwd': str(self.work), 'model': 'observed-model'}),
-            rollout_item('message',
-                    role='user',
-                    id=item_id,
-                    content=[input_text(text)],
-                    internal_chat_message_metadata_passthrough={
-                        'turn_id': human,
-                        'content_item_kinds': ['user.text'],
-                        'content_item_metadata': [{'provenance': {'type': 'user'}}],
-                    },
-                ),
+            typed_user_text(human, item_id, text),
         ]
 
     def goal_then_human_source(self, change=None):
@@ -2147,10 +2140,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
     def user_goal_source(self):
         self.goal_setup_source()
         human = next(r for r in self.rows if r['type'] == 'response_item' and r['payload'].get('role') == 'user')
-        human['payload']['internal_chat_message_metadata_passthrough'] = {
-            'turn_id': self.turn_metadata['turn_id'],
-            'content_item_kinds': ['user.text'],
-            'content_item_metadata': [{'provenance': {'type': 'user'}}]}
+        human['payload']['internal_chat_message_metadata_passthrough'] = user_text_metadata(self.turn_metadata['turn_id'])
         human['metadata'] = {'client_authored': True, 'user_input_order': 2704}
         at = self.rows.index(human)
         self.rows[at:at] = [self.user_goal_record(), self.user_goal_state()]
@@ -2181,8 +2171,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     'root_turn_id': turn, 'model': meta['model'], 'cwd': str(case.work)})
                 human = rollout_item('message', id=new, role='user',
                     content=[input_text('Synthetic native human reply')],
-                    internal_chat_message_metadata_passthrough={'turn_id': new, 'content_item_kinds': ['user.text'],
-                    'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+                    internal_chat_message_metadata_passthrough=user_text_metadata(new))
                 start = task_started(new, new, 'composer')
                 done = lambda turn, error=None: rollout_event('task_complete',
                     turn_id=turn, root_turn_id=turn, error=error)
@@ -2212,8 +2201,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             payload = {'type': 'message', 'id': turn, 'role': 'user',
                 'content': [input_text('Actual synthetic answer')]}
             if provenance:
-                payload['internal_chat_message_metadata_passthrough'] = {'turn_id': turn,
-                    'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}
+                payload['internal_chat_message_metadata_passthrough'] = user_text_metadata(turn)
             return case.append_timed_rows([
                 case.turn_context_record(turn, meta['model']),
                 rollout_record('response_item', payload)])
@@ -2268,8 +2256,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 def human(turn, identity=None):
                     return rollout_item('message', id=identity or turn,
                         role='user', content=[input_text(identity or turn)],
-                        internal_chat_message_metadata_passthrough={'turn_id': turn,
-                            'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+                        internal_chat_message_metadata_passthrough=user_text_metadata(turn))
                 done = lambda turn: rollout_event('task_complete', turn_id=turn, root_turn_id=turn, error=None)
                 rows = [context('first'), human('first'), done('first'), context('second'), human('second')]
                 if mode == 'ambient':
@@ -5209,8 +5196,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.automatic_capacity_retry('later-human-turn')
         meta = self.turn_metadata
         transcript = self.append_native_message(text='Human C', id='human-c',
-            internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
-                'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+            internal_chat_message_metadata_passthrough=user_text_metadata(meta['turn_id']))
         preview = self.native_input_preview()
         self.assert_reconciled(preview['epoch'], preview['revision'], preview['nativeInputEvidence']['cursor'])
         original = self.read_receipt()

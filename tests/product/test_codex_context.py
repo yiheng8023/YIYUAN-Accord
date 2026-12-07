@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, host_input_provenance, output_contract, rollout_event,
-    rollout_item, rollout_record, source_part, started_root, task_started,
+    rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
 )
 
 
@@ -595,11 +595,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 task_started(next_turn, next_turn, 'composer'),
                 rollout_record('turn_context', {'turn_id': next_turn, 'root_turn_id': next_turn,
                     'cwd': str(self.work), 'model': meta['model']}),
-                rollout_item('message', role='user', id='next-human',
-                    content=[{'type': 'input_text', 'text': next_prompt}],
-                    internal_chat_message_metadata_passthrough={'turn_id': next_turn,
-                        'content_item_kinds': ['user.text'],
-                        'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                typed_user_text(next_turn, 'next-human', next_prompt),
             ]
             if variant in self.foreign_edges:
                 next_rows[self.foreign_edges[variant]]['payload']['thread_id'] = 'another-session'
@@ -1126,8 +1122,8 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         photo = self.png_fixture(red=24)
         parent_rows = [
             rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1),
-            rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings('xhigh')),
-            rollout_event('thread_settings_applied', thread_id=session, thread_settings=current),
+            applied_settings(session, settings('xhigh')),
+            applied_settings(session, current),
             start, first, bundled, delta, rollout_record('turn_context', context),
             rollout_record('response_item', self.wrapped_png(photo, 'Review the picture', 'inherited-photo')),
             rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=3)]
@@ -1252,7 +1248,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                     'collaboration_mode': {'mode': 'default', 'settings': {'model': meta['model']}}}
         old_context = next(row for row in old_rows if row['type'] == 'turn_context')
         old_context['payload'].update(settings, root_turn_id=old_turn)
-        applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+        applied = applied_settings(session, settings)
         old_rows.extend([applied, permission_snapshot()])
         old_rows.extend(rollout_item('function_call', namespace='mcp__accord_state', name=name, call_id=ident,
             internal_chat_message_metadata_passthrough={'turn_id': old_turn})
@@ -1297,6 +1293,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             interrupted = root_rows(interrupted_turn, original_text)
             original_notice = self.submit_native_prompt(original_text, old, meta)['hookSpecificOutput']['additionalContext']
             interrupted.extend([message('developer', original_notice, 'hooks.additional_context', hook_source),
+                                rollout_event('token_count', info=None, rate_limits=None),
                                 rollout_event('turn_aborted', turn_id=interrupted_turn, reason='interrupted')])
             for row in rows_at(interrupted, ordinal):
                 self.append_rollout(old, row)
@@ -1315,7 +1312,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 'mode': 'default', 'settings': {'model': later_model}}}
             meta['model'] = later_model
             start, context, *originals = root_rows('later-paginated-root', later, trigger='composer')
-            settings_applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+            settings_applied = applied_settings(session, settings)
 
             def ambient(role, kind, value):
                 row = message(role, value, kind, host_input_provenance())
@@ -1686,8 +1683,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 rows = [rollout_event('task_complete', turn_id=previous,
                                       root_turn_id='foreign' if change == 'foreign-close' else previous,
                                       completed_at=1, error='failed' if change == 'failed-close' else None),
-                        rollout_event('thread_settings_applied', thread_id=meta['thread_id'],
-                                      thread_settings={'model': model, 'cwd': str(self.work)}),
+                        applied_settings(meta['thread_id'], {'model': model, 'cwd': str(self.work)}),
                         start, rollout_record('world_state', {'full': False, 'state': {
                             'unknown': {}} if change == 'unknown-directory' else {'host_skills': {'version': 1}}}),
                         rollout_record('turn_context', context)]
@@ -1764,7 +1760,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                     'last_started_turn_id': turn, 'turn_attribution': start['payload']['turn_attribution'],
                     'previous_turn_settings': {'model': model}}}),
                 rollout_record('world_state', {'full': True, 'state': world}), rollout_record('turn_context', rebuilt),
-                rollout_event('thread_settings_applied', thread_id=thread, thread_settings=settings),
+                applied_settings(thread, settings),
                 rollout_event('token_count', info={}, rate_limits={}),
                 rollout_event('item_completed', thread_id=thread, turn_id=turn, started_at_ms=millis,
                               completed_at_ms=millis, item={'type': 'ContextCompaction', 'id': 'rebuild'})]
