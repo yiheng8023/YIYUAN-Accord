@@ -11,8 +11,8 @@
 - **协作。** #14、#17、#18、#19、#20 经 #21 合入宿主集成分支，合入后的九项托管检查全部通过。联合候选和跨轮恢复增量已合成本地 r234。云端 #13 单独探索。[宿主集成回读](#r233-host-integration) · [审查与后续](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436584447)
 - **主线验收。** A06 在同一候选 `c184be61` 正式接收四案，合计覆盖五项结果、五个范围中的四个。签名桌面后端已核 r232 停用及卸载后的实际状态，个人桌面和共享 IDE 已补实机证据，供最终候选按影响范围复用。[桌面与 IDE 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7455089092) A02 已核共享后端、桌面实际授权及 Skill 采用。普通任务里的选用应接到交付结果，遇到需要的能力仍未选中时追查选路原因。A05 已通过受限窗口实测，普通用户确需交权时的自然触发稳定性正在独立实测。[本轮结果](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
-- **发版准备。** 本期协作事项闭环后，完成最终候选的功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
-- **宿主指引复核。** Antigravity、Claude Code、DeepSeek Harness 和 Pi 的指引采用各自入口。Pi 1.8.0 已核项目发现与显式调用时的原文送达。DeepSeek Harness 项目装配已核成功退出和已有文件冲突时的失败退出。[宿主实测范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [协作原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7493608890)
+- **发版准备。** 并行推进功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。本期协作闭环且最终候选达标后发布。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
+- **宿主指引复核。** Antigravity、Claude Code、DeepSeek Harness 和 Pi 的指引采用各自入口。Pi 1.8.0 已核项目发现与显式调用时的原文送达。DeepSeek Harness 在 Windows PowerShell 5.1 和 PowerShell 7.6 均生成同样的八个文件，已有目标时均拒绝覆盖并返回失败。[宿主实测范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [协作原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7493608890)
 - **持续工作。** 新输入有实质变化时更新目标、约束或暂停，保留用户纠正的原文和顺序。普通任务按需选用能力并复用已核效果。首次使用材料采用真实任务的一屏启停对照，标出成品、成本和失败。接管、相关评审和版本收尾时复查[开放研究及其触发条件](#pr4-follow-through)。[图及配套](#dynamic-graph-work) · [长期对照](../../research/evaluations/accord-toggle-v1.md)
 
 [逐轮记录与证据](#r223-work-evidence) · [验收规则](ACCEPTANCE-v3.3.md) · [接续索引](CONTINUATION.md)

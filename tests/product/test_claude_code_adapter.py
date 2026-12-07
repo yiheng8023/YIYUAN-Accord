@@ -65,7 +65,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
         self.assertNotIn("read_task_input", continuity)
         reference = self.package / "skills/coordinate-capabilities/references/native-capabilities.md"
-        self.assertIn("## Transfer responsibility", reference.read_text(encoding="utf-8"))
+        self.assertIn("before releasing responsibility", reference.read_text(encoding="utf-8"))
 
     def test_coordination_skill_reads_the_foundation_only_when_missing(self):
         name = f"skills/{builder.ENTRY}/SKILL.md"

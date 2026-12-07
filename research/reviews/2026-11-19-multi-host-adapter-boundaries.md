@@ -20,6 +20,7 @@
 $skillRoot = '.dsh/skills'
 $accordSkillAssembly = @'
 from pathlib import Path
+from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR
 import sys
 
 from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry
@@ -41,6 +42,7 @@ Check `.dsh/skills/` (rank 100) and `.agents/skills/` (rank 200).
 Set an isolated `DSH_HOME`, `DSH_AGENTS_HOME` and temporary directory for trials.
 Use `dsh --profile headless --json --permission-mode workspace-write --approval-policy never`.
 If a capability is missing, fall back to the available host tools and Skill roots.
+Check actual file changes and the `final` event before closing headless work.
 
 ## Transfer responsibility
 
@@ -61,8 +63,25 @@ contents["manage-plugin-lifecycle/SKILL.md"] = lifecycle.encode()
 
 targets = {root / name: data for name, data in contents.items()}
 parents = {parent for path in targets for parent in path.parents}
-conflicts = [path for path in targets if path.exists() or path.is_symlink()]
-conflicts.extend(path for path in parents if path.is_symlink() or (path.exists() and not path.is_dir()))
+
+
+def existing_metadata(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def blocked_directory(path):
+    info = existing_metadata(path)
+    if info is None:
+        return False
+    attributes = getattr(info, "st_file_attributes", 0)
+    return not S_ISDIR(info.st_mode) or bool(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+conflicts = [path for path in targets if existing_metadata(path) is not None]
+conflicts.extend(path for path in parents if blocked_directory(path))
 if conflicts:
     raise SystemExit(f"Existing files or conflicting directories: {sorted(map(str, conflicts))}")
 for target, data in targets.items():
@@ -70,7 +89,7 @@ for target, data in targets.items():
     with target.open("xb") as output:
         output.write(data)
 '@
-python -B -c $accordSkillAssembly $skillRoot
+$accordSkillAssembly | python -B - $skillRoot
 if ($LASTEXITCODE -ne 0) { throw 'dsh Skill assembly failed.' }
 ```
 

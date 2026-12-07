@@ -117,7 +117,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("writer termination", continuity)
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
         reference = self.package / "skills/coordinate-capabilities/references/native-capabilities.md"
-        self.assertIn("## Transfer responsibility", reference.read_text(encoding="utf-8"))
+        self.assertIn("before releasing responsibility", reference.read_text(encoding="utf-8"))
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
