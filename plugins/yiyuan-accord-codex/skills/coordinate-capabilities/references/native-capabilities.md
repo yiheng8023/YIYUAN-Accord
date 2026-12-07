@@ -19,8 +19,10 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   metadata helper.
   `workspaceObservation` distinguishes a missing working directory for this root
   turn on this connection (`not-observed`) from conflicting observations
-  (`conflicting`). On Windows,
-  supply an absolute local-drive workspace. Treat load errors as incomplete
+  (`conflicting`). On Windows, supply an absolute local-drive workspace.
+  The temporary Windows lookup blocks Git transfers while reading installed
+  sources. The host may still refresh via HTTP. Use the marketplace for updates.
+  Treat load errors as incomplete
   discovery. Inspect the selected `SKILL.md` and policy before dispatch.
   Generic tools can already be available. The model's initial list can omit
   enabled workflows whose sources require explicit invocation. Looking up

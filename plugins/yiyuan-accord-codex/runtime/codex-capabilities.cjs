@@ -288,8 +288,9 @@ async function inventory(options, requested = null) {
   const deadlineMs = milliseconds(options.deadlineMs, 10000, 60000);
   const cleanupMs = milliseconds(options.cleanupMs, 5000, 10000);
   const launch = launcher(options.codexPath);
+  const windows = process.platform === 'win32';
   const catalogKey = JSON.stringify([launch.executable, launch.prefix, process.env.CODEX_HOME,
-    process.platform === 'win32' ? cwd.toLowerCase() : cwd]);
+    windows ? cwd.toLowerCase() : cwd]);
   const prior = recentNamespaces.get(catalogKey);
   const knownNamespaces = prior?.namespaces || new Set();
   const linux = process.platform === 'linux';
@@ -297,7 +298,9 @@ async function inventory(options, requested = null) {
   const child = spawn(linux ? process.execPath : launch.executable, linux
     ? [__filename, LINUX_GROUP_OWNER, String(cleanupMs), launch.executable, ...nativeArgs] : nativeArgs, {
     cwd, stdio: linux ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'],
-    windowsHide: true, detached: process.platform !== 'win32', shell: false,
+    // Marketplace Git transfers can outlive the Windows inventory and hold its pipes.
+    env: windows ? {...process.env, GIT_ALLOW_PROTOCOL: ''} : process.env,
+    windowsHide: true, detached: !windows, shell: false,
   });
   const ownerPid = child.pid || null;
   let ownedPid = linux ? null : ownerPid, ownerExited = false, ownerVerified = false;
@@ -436,7 +439,7 @@ async function inventory(options, requested = null) {
     if (!exited && ownedPid !== null && child.pid === ownedPid && child.exitCode === null && child.signalCode === null) {
       forced = true;
       const terminationStarted = performance.now();
-      if (process.platform === 'win32') {
+      if (windows) {
         terminationAttempt = 'owned-pid-tree';
         // On the supported Windows Node runtime, keep the original process
         // handle alive across the bounded helper. An asynchronous launch could

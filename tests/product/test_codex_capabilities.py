@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,16 +18,14 @@ MODULE = ROOT / 'plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs'
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.observe_codex_lifecycle import _new_controller, _wait_job
 from tests.product.test_native_state_mcp import NativeStateMcpFixture
 
 
 @contextmanager
 def owned_process(command, **options):
     """Contain fixed test peers before dispatch; never repair the tested result."""
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from scripts.observe_codex_entry import WindowsJob, PosixProcessGroup
-    controller = WindowsJob() if os.name == 'nt' else PosixProcessGroup()
+    controller = _new_controller()
     process = None
     with tempfile.TemporaryDirectory() as directory:
         # Native launchers create their own POSIX group. Retain their actual
@@ -75,9 +74,7 @@ if(process.platform!=='win32'){
                     sample = controller.sample()
                     if os.name == 'nt' and sample['activeProcesses']:
                         controller.terminate()
-                        end = time.monotonic() + 5
-                        while controller.sample()['activeProcesses'] and time.monotonic() < end:
-                            time.sleep(0.01)
+                        _wait_job(controller, time.monotonic() + 5)
                     sample = controller.sample()
                     assert (sample['activeProcesses'] == 0 if os.name == 'nt' else
                             sample['processGroupState'] == 'absent'), sample
@@ -90,13 +87,9 @@ def owned_run(command, *, input=None, timeout=25, **options):
                        stderr=subprocess.PIPE, **options) as process:
         output, error = process.communicate(input, timeout=timeout)
         result = subprocess.CompletedProcess(command, process.returncode, output, error)
-        result.fixture_resources = process.fixture_controller.sample()
-        # An exited OS helper may still have a Job member completing shutdown.
-        # Observe for the original descendant-test bound, without signalling it.
-        end = time.monotonic() + 1
-        while os.name == 'nt' and result.fixture_resources['activeProcesses'] and time.monotonic() < end:
-            time.sleep(0.01)
-            result.fixture_resources = process.fixture_controller.sample()
+        controller = process.fixture_controller
+        result.fixture_resources = (_wait_job(controller, time.monotonic() + 1)
+                                    if os.name == 'nt' else controller.sample())
         return result
 
 
@@ -128,6 +121,9 @@ class CodexCapabilitiesTests(unittest.TestCase):
 const fs=require('node:fs');
 const rl=require('node:readline').createInterface({input:process.stdin});
 const rows=RESULT; const mode=MODE; const log=LOG;
+if (mode === 'transport') {
+  require('node:assert/strict').equal(process.env.GIT_ALLOW_PROTOCOL, process.platform === 'win32' ? '' : 'https');
+}
 const lateSkills=LATE; let reads=0, added=false;
 const began=performance.now();
 const coldPeer = mode==='cold-peer' && fs.existsSync(log);
@@ -227,7 +223,8 @@ catch (error) { console.log(error.code); }"""
                 self.assertEqual((result.returncode, result.stdout.strip()), (0, str(expected)), result.stderr)
 
     def test_inventory_is_native_cwd_scoped_projected_and_closed(self):
-        code, result = self.call('inventory')
+        with patch.dict(os.environ, GIT_ALLOW_PROTOCOL='https'):
+            code, result = self.call('inventory', fixture=self.fixture(mode='transport'))
         self.assertEqual(code, 0)
         self.assertTrue(os.path.samefile(result['cwd'], self.root))
         self.assertEqual(result['skills'], [{'name': 'sample', 'path': str(self.skill), 'enabled': True, 'scope': 'user'}])
