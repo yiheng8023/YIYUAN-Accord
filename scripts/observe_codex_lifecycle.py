@@ -1468,21 +1468,27 @@ class _App:
             self.process.stdin.close()
             if stop_owned and self.process.poll() is None:
                 force_owned("owned-listener-stop")
-            try:
-                wait_until = recovery_deadline if stop_owned else graceful_deadline
-                self.process.wait(timeout=max(0.001, wait_until - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                force_owned("root-wait-timeout")
+            # On macOS a single root wait may return after the entire EOF window.
+            # Group sampling also polls and reaps the root, under the same deadline.
+            poll_group = (sys.platform == "darwin" and not stop_owned
+                          and isinstance(self.job, PosixProcessGroup))
+            if not poll_group:
                 try:
-                    self.process.wait(timeout=max(0.001, recovery_deadline - time.monotonic()))
+                    wait_until = recovery_deadline if stop_owned else graceful_deadline
+                    self.process.wait(timeout=max(0.001, wait_until - time.monotonic()))
                 except subprocess.TimeoutExpired:
-                    pass
+                    force_owned("root-wait-timeout")
+                    try:
+                        self.process.wait(timeout=max(0.001, recovery_deadline - time.monotonic()))
+                    except subprocess.TimeoutExpired:
+                        pass
             # The root can exit before its group. Its unforced group wait must
             # share the graceful deadline, reserving recovery after termination.
             after = _wait_job(self.job, recovery_deadline if forced else graceful_deadline)
             after_grace = {"at": time.monotonic(), "sample": after}
             if not _released(after):
-                force_owned("job-not-empty", after)
+                root_pending = poll_group and self.process.returncode is None
+                force_owned("root-wait-timeout" if root_pending else "job-not-empty", after)
                 after = _wait_job(self.job, recovery_deadline)
             self.reader.join(timeout=max(0, recovery_deadline - time.monotonic()))
             # The diagnostic's separate session is outside the original PGID.

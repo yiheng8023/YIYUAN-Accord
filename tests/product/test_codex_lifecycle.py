@@ -1577,6 +1577,41 @@ class CodexLifecycleTests(unittest.TestCase):
                 self.assertTrue(record['readerStopped'])
                 self.assertTrue(lifecycle._record_released(record, manifest))
 
+    def closing_app(self, root, job):
+        app = lifecycle._App.__new__(lifecycle._App)
+        app.manifest = {"limits": {"recoverySeconds": 2}}
+        app.root, app.job = root, job
+        app.process, app.reader = Mock(), Mock()
+        app.process.returncode = 0
+        app.process.poll.return_value = app.process.wait.return_value = 0
+        app.process.stdin, app.process.stdout = io.BytesIO(), io.BytesIO()
+        app.reader.is_alive.return_value = False
+        app.stderr, app.stdout = io.BytesIO(), io.BytesIO()
+        app._closed, app._close_record, app.hot_arguments = False, None, None
+        return app
+
+    def test_darwin_eof_observes_group_before_a_late_root_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Mock(spec=lifecycle.PosixProcessGroup)
+            app = self.closing_app(Path(tmp), job)
+            controller = app.manifest["resourceController"] = "posix-session-process-group"
+            alive = {"controller": controller, "activeProcesses": None, "processGroupId": 77,
+                     "rootPid": 77, "rootExitCode": None, "processGroupState": "alive"}
+            absent = {**alive, "rootExitCode": 0, "processGroupState": "absent"}
+            clock = [0.0]
+            job.sample.side_effect = lambda: alive if clock[0] < 0.05 else absent
+
+            def advance(timeout):
+                clock[0] += timeout
+
+            app.process.wait.side_effect = lambda timeout: advance(timeout + 0.039)
+            with patch.object(lifecycle.sys, "platform", "darwin"), \
+                    patch.object(lifecycle.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(lifecycle.time, "sleep", side_effect=advance):
+                record = app.close()
+            self.assertTrue(lifecycle._observed_release(record, app.manifest))
+            self.assertFalse(record["forced"])
+
     def test_darwin_group_snapshot_cannot_suppress_force(self):
         for failure, released in ((None, True), (OSError("snapshot unavailable"), True), (None, False)):
             with self.subTest(failure=failure, released=released), tempfile.TemporaryDirectory() as tmp:
@@ -1590,15 +1625,7 @@ class CodexLifecycleTests(unittest.TestCase):
                         return {"state": "observed", "pgid": 77, "members": [{"pid": 78}]}
                     def terminate(self): calls.append("terminate")
                     def close(self): calls.append("close")
-                app = lifecycle._App.__new__(lifecycle._App)
-                app.manifest, app.root, app.job = {"limits": {"recoverySeconds": 2}}, Path(tmp), Job()
-                app.process, app.reader = Mock(), Mock()
-                app.process.returncode = 0
-                app.process.poll.return_value = app.process.wait.return_value = 0
-                app.process.stdin, app.process.stdout = io.BytesIO(), io.BytesIO()
-                app.reader.is_alive.return_value = False
-                app.stderr, app.stdout = io.BytesIO(), io.BytesIO()
-                app._closed, app._close_record, app.hot_arguments = False, None, None
+                app = self.closing_app(Path(tmp), Job())
                 with patch.object(lifecycle.sys, "platform", "darwin"), \
                         patch.object(lifecycle.time, "monotonic", return_value=10), \
                         patch.object(lifecycle, "_begin_release", return_value={}), \
@@ -1639,15 +1666,9 @@ class CodexLifecycleTests(unittest.TestCase):
                                 "pgid": 77, "members": [], "probePid": probe_pid, "probeState": probe_state}
                     def terminate(self): calls.append("terminate")
                     def close(self): calls.append("close")
-                app = lifecycle._App.__new__(lifecycle._App)
-                app.manifest = {"limits": {"recoverySeconds": 2}, "resourceController": controller}
-                app.root, app.job, app.process, app.reader = native, Job(), Mock(), Mock()
-                app.process.pid, app.process.returncode = 77, 0
-                app.process.poll.return_value = app.process.wait.return_value = 0
-                app.process.stdin, app.process.stdout = io.BytesIO(), io.BytesIO()
-                app.reader.is_alive.return_value = False
-                app.stderr, app.stdout = io.BytesIO(), io.BytesIO()
-                app._closed, app._close_record, app.hot_arguments = False, None, None
+                app = self.closing_app(native, Job())
+                app.manifest["resourceController"] = controller
+                app.process.pid = 77
                 released = probe_state == "closed" and type(probe_pid) is int and probe_pid > 0
                 with patch.object(lifecycle.sys, "platform", "darwin"), \
                         patch.object(lifecycle.time, "monotonic", return_value=10), \
@@ -1677,16 +1698,7 @@ class CodexLifecycleTests(unittest.TestCase):
             def terminate(self): calls.append('terminate')
             def close(self): calls.append('close')
         with tempfile.TemporaryDirectory() as tmp:
-            app = lifecycle._App.__new__(lifecycle._App)
-            app.manifest = {'limits': {'recoverySeconds': 2}}
-            app.root, app.job = Path(tmp), Job()
-            app.process = Mock()
-            app.process.poll.return_value = app.process.wait.return_value = 0
-            app.process.stdin, app.process.stdout = io.BytesIO(), io.BytesIO()
-            app.reader = Mock()
-            app.reader.is_alive.return_value = False
-            app.stderr, app.stdout = io.BytesIO(), io.BytesIO()
-            app._closed, app._close_record, app.hot_arguments = False, None, None
+            app = self.closing_app(Path(tmp), Job())
             with patch.object(lifecycle.sys, 'platform', 'linux'), \
                     patch.object(lifecycle, '_begin_release', return_value={}), \
                     patch.object(lifecycle, '_wait_job', return_value={'activeProcesses': 1}):
