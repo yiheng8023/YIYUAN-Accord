@@ -49,11 +49,23 @@ built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
 
 Respect `disable-model-invocation: true` boundaries on third-party Skills and keep
 personal permissions (`Default`, `Auto`, `Request Review`, or `Turbo`), trusted folders,
-and `~/.gemini/config/config.json` user-owned.
+and `~/.gemini/config/config.json` user-owned. When a needed capability is missing,
+inspect workspace `.agents/skills/`, `.agents/plugins/`, active tools/MCP servers, or
+`search_marketplace` without silently installing extensions or altering user settings;
+fall back to available host tools or report the capability gap explicitly.
 
 For delegation or subagent selection, align model and context choices with what the active
 entry (CLI, Desktop App, or IDE ACP) actually exposes, and verify concrete file/command
 consequences rather than inferring success from subagent completion alone.
+
+## Transfer responsibility
+
+Before transferring write responsibility to a successor subagent or workflow, inspect
+active conversation, subagent (`manage_subagents`), and background task (`manage_task`)
+handles to confirm the current owner and verify prior writes have stopped. Dispatch the
+bounded handoff (`invoke_subagent`, `send_message`, or `run_workflow`) with explicit
+scope and frozen inputs, verify the successor's concrete workspace/output effects before
+releasing responsibility, and check cross-exit resumption separately.
 """
 
 ANTIGRAVITY_CONTINUITY = """## Restore the current task

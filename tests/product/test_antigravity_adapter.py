@@ -658,6 +658,50 @@ class AntigravityAdapterTests(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
 
+    def test_antigravity_and_deepseek_projections_avoid_codex_tools_and_cover_fallback_handoff(self):
+        import re
+        codex_only = (
+            "search_skill_catalog",
+            "inventoryRead",
+            "reviewedSkillRead",
+            "skillRequest.useInCurrentTask",
+            "spawn_agent.items",
+            "send_input.items",
+            "coordinate_task_execution",
+            "accord_request_handoff",
+            "$name",
+        )
+        agy_out = self.root / "agy-cross-host-check"
+        pkg = builder.build_plugin_dir(agy_out)
+        for doc in pkg.rglob("*.md"):
+            content = doc.read_text(encoding="utf-8")
+            for token in codex_only:
+                self.assertNotIn(token, content, f"{token} leaked into {doc.name}")
+        agy_native = (pkg / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
+        self.assertIn("## Transfer responsibility", agy_native)
+        self.assertIn("fall back to available host tools", agy_native)
+
+        boundary_doc = (builder.ROOT / "research/reviews/2026-11-19-multi-host-adapter-boundaries.md").read_text(encoding="utf-8")
+        match = re.search(r'python -B -c "([^"]+)" \$skillRoot', boundary_doc)
+        self.assertIsNotNone(match, "DeepSeek assembly snippet not found")
+        dsh_root = self.root / "dsh-cross-host-check" / ".dsh" / "skills"
+        run = subprocess.run(
+            [sys.executable, "-B", "-c", match.group(1), str(dsh_root)],
+            cwd=builder.ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for doc in dsh_root.rglob("*.md"):
+            content = doc.read_text(encoding="utf-8")
+            for token in codex_only:
+                self.assertNotIn(token, content, f"{token} leaked into DeepSeek {doc.name}")
+        dsh_native = (dsh_root / "coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
+        self.assertIn("## Transfer responsibility", dsh_native)
+        self.assertIn("fall back to active `dsh` session tools", dsh_native)
+
 
 if __name__ == "__main__":
     unittest.main()

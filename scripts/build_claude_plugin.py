@@ -55,12 +55,24 @@ NATIVE_CAPABILITIES = """# Claude Code capabilities
 
 Use the available Skill and Agent tools, the native plugin view, and the session’s
 effective tool requirements as sources. Respect user-only Skill invocation and
-managed or disabled components.
+managed or disabled components. When a needed capability is absent, inspect active
+Skill/Agent/MCP tools and the native plugin view within those boundaries, then fall
+back to available host tools or report the capability gap explicitly without bypassing
+user configuration.
 
 For authorized delegation, check the current Agent tool and subagent definition
 for model and effort. Choose them per subtask when both the dispatch interface
 and the configured provider support them. Check context inheritance separately.
 Record unsupported choices, environment overrides and observable substitutions.
+
+## Transfer responsibility
+
+Before handing write responsibility to a successor agent or session, verify the
+current owner from active session/Agent state and workspace files and ensure prior
+writes have stopped. Confirm the successor's bounded scope and concrete workspace
+effects before releasing responsibility, and verify cross-session resumption
+separately when work must survive source exit.
+
 [Skills](https://code.claude.com/docs/en/skills) · [Subagents](https://code.claude.com/docs/en/sub-agents)
 """
 

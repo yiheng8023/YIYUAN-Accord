@@ -467,3 +467,23 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 done = self.invoke_hook(data)
                 self.assertNotEqual(0, done.returncode)
                 self.assertEqual(b"", done.stdout)
+
+    def test_claude_projection_avoids_codex_tools_and_covers_fallback_and_transfer(self):
+        codex_only = (
+            "search_skill_catalog",
+            "inventoryRead",
+            "reviewedSkillRead",
+            "skillRequest.useInCurrentTask",
+            "spawn_agent.items",
+            "send_input.items",
+            "coordinate_task_execution",
+            "accord_request_handoff",
+            "$name",
+        )
+        for doc in self.package.rglob("*.md"):
+            content = doc.read_text(encoding="utf-8")
+            for token in codex_only:
+                self.assertNotIn(token, content, f"{token} leaked into Claude {doc.name}")
+        native = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
+        self.assertIn("## Transfer responsibility", native)
+        self.assertIn("fall back to available host tools", " ".join(native.split()))

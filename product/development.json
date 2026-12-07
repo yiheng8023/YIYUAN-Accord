@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5705728,
+      "maxProductCodeAndTestBytes": 5709824,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The reviewed host integration, r233 recovery and r234 >32 unresolved maintenance/rollback-disposal fix are combined for dev.91. Affected code and tests measure 5,418,433 bytes. The ceiling rounds up by one 4 KiB increment with the same five percent reserve. The tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "The cross-host Skill entry isolation, native-capabilities fallback and responsibility-transfer updates and adapter regression tests measure 5,423,319 bytes on this independent branch. The ceiling rounds up to the smallest 4 KiB increment retaining the same five percent reserve, while the tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {
