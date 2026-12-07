@@ -537,6 +537,26 @@ function directoryDelta(line) {
         fingerprint.every(byte => natural(byte) && byte <= 255)})
   });
   return Object.entries(state).every(([section, value]) => {
+    // Desktop references and process status convey neither approval nor an effect.
+    if (section === 'additional_context') {
+      if (value === null) return true;
+      const link = (item, prefix) => item === null || Array.isArray(item) && item.length === 2 &&
+        typeof item[0] === 'string' && /^[0-9a-f]{40}$/.test(item[0]) &&
+        boundedText(item[1], 200) && item[1].startsWith(prefix);
+      return fields(value, {
+        codex_apps_client_time_context: item => link(item, 'msg_'),
+        browser_tabs: item => link(item, 'fco_'),
+      });
+    }
+    if (section === 'command_sessions') return fields(value, {
+      omitted: natural, polling_unavailable: item => typeof item === 'boolean',
+      sessions: items => object(items) && Object.entries(items).every(([key, patch]) =>
+        natural(Number(key)) && String(Number(key)) === key && (patch === null || fields(patch, {
+          session_id: id => id === Number(key),
+          status: status => status === 'Running' || status === 'Exited',
+          in_use: flag => typeof flag === 'boolean',
+        }))),
+    });
     if (section === 'tools') return value === null || object(value) &&
       Object.values(value).every(item => item === null || typeof item === 'string');
     // Removal or a native tool-definition fingerprint. Neither conveys permission.
@@ -1794,7 +1814,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           if (event === 'task_complete' && !overloaded) {
             // 恢复回合正常结束前不得残留未配对调用；通过后交还普通根核对。
             if (unanswered.size) return fail();
-            rootEdge = {turnId: turn, candidateModel: model, complete: true, context: previousContext, mode: turnMode};
+            if (freshRoot) rootEdge = {turnId: turn, candidateModel: model, complete: true, context: previousContext, mode: turnMode};
             chain = null;
           } else {
             const end = event === 'turn_aborted' ? chain.notice : {ref: location, hash: digest};
@@ -1909,8 +1929,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       // An interrupted source needs its actual task_started, which precedes its context.
       if (independentOrigin?.source.turnId === turn) independentOrigin = previousOrigin;
       const settings = applied?.settings, next = hooks[inputIndex], at = rolloutUtcTime(line.timestamp);
-      // 恢复回合未携带任何已捕获输入时，进入宿主恢复链而不是人工更新核对。
-      const hostless = trigger === RESUME_TRIGGER && interrupted && freshRoot && extension.multipleRoots &&
+      // Recheck host-only recovery in the sealed byte prefix as well as on first extension.
+      const hostless = trigger === RESUME_TRIGGER && interrupted && (sealed || freshRoot && extension.multipleRoots) &&
         !hooks.some(hook => hook.turnId === payload.turn_id);
       if (!stream || update || !applied?.unchanged || !at || at < applied.at || applied.ordinal + 1 !== line.ordinal ||
           !activeContextAt || !hookAt || activeRootOffset === null || lastOrdinalGap >= activeRootOffset ||

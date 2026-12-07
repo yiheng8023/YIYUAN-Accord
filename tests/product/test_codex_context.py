@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, host_input_provenance, output_contract, rollout_event,
-    rollout_item, rollout_record, source_part, task_started,
+    rollout_item, rollout_record, source_part, started_root, task_started,
 )
 
 
@@ -1122,8 +1122,7 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         current = settings('max')
         context = {k: v for k, v in current.items() if k != 'reasoning_effort'}
         context.update(turn_id=turn, root_turn_id=turn, effort='max')
-        start = task_started(turn, turn, 'composer')
-        start['payload'].update(started_at=2, collaboration_mode_kind='default')
+        start = started_root(turn, 'composer', 2)
         photo = self.png_fixture(red=24)
         parent_rows = [
             rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1),
@@ -1285,8 +1284,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         hook_source = hook_input_provenance()
         def root_rows(turn, text, *, permissions=False, trigger=None):
             meta['turn_id'] = turn
-            start = task_started(turn, turn, trigger)
-            start['payload'].update(started_at=11, collaboration_mode_kind='default')
+            start = started_root(turn, trigger, 11)
             return [start, *([permission_snapshot()] if permissions else []),
                 rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}),
                 message('user', text, 'user.text', user_source),
@@ -1680,8 +1678,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             with self.subTest(change=change):
                 with transcript.open('r+b') as stream:
                     stream.truncate(edge_offset)
-                start = task_started(turn, turn, 'composer')
-                start['payload'].update(started_at=2, collaboration_mode_kind='default')
+                start = started_root(turn, 'composer', 2)
                 if change == 'subagent':
                     start['payload']['turn_attribution']['parent_turn_id'] = previous
                 context = {'turn_id': turn, 'root_turn_id': turn, 'cwd': str(self.work), 'model': model,

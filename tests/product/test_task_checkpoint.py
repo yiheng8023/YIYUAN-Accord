@@ -29,7 +29,7 @@ if str(_MCP_FIXTURE_ROOT) not in sys.path:
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
-    hook_input_provenance, host_input_provenance, input_text, rollout_text_message, task_started,
+    hook_input_provenance, host_input_provenance, input_text, rollout_text_message, started_root, task_started,
 )
 
 
@@ -4915,14 +4915,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
     def test_over_budget_origin_rejects_an_unanswered_call_at_the_only_cut(self):
         self.check_reviewed_attachment_next_turn('renew-unanswered')
 
-    def check_reviewed_attachment_next_turn(self, variant='composer'):
-        eq, isT, isF, ain, anin, agt, sc = self.assertEqual, self.assertTrue, self.assertFalse, self.assertIn, self.assertNotIn, self.assertGreater, self._sc
-        snap, ckpt, rcpt, rr, add_row, sub_np = self.state_snapshot, self.read_checkpoint, self.read_receipt, rollout_record, self.append_rollout, self.submit_native_prompt
-        renewal = variant.startswith('renew-')
-        single_update = variant == 'single-update'
-        unbound_review = variant.startswith('reviewed-unbound-')
-        interrupt_variant = variant in ('ordinary-interrupt', 'reviewed-unbound-interrupt')
-        multiple = variant in ('multiple', 'ordinary-interrupt') or single_update or unbound_review
+    def reviewed_origin(self):
         self.native_context(v2=True)
         transcript = self.rollout_path()
         old_turn, model = self.turn_metadata['turn_id'], self.turn_metadata['model']
@@ -4935,6 +4928,17 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         rows = self.read_rollout(transcript)
         rows[2]['payload'].update(root_turn_id=old_turn, **settings)
         self.write_rollout(transcript, rows)
+        return transcript, old_turn, model, settings
+
+    def check_reviewed_attachment_next_turn(self, variant='composer'):
+        eq, isT, isF, ain, anin, agt, sc = self.assertEqual, self.assertTrue, self.assertFalse, self.assertIn, self.assertNotIn, self.assertGreater, self._sc
+        snap, ckpt, rcpt, rr, add_row, sub_np = self.state_snapshot, self.read_checkpoint, self.read_receipt, rollout_record, self.append_rollout, self.submit_native_prompt
+        renewal = variant.startswith('renew-')
+        single_update = variant == 'single-update'
+        unbound_review = variant.startswith('reviewed-unbound-')
+        interrupt_variant = variant in ('ordinary-interrupt', 'reviewed-unbound-interrupt')
+        multiple = variant in ('multiple', 'ordinary-interrupt') or single_update or unbound_review
+        transcript, old_turn, model, settings = self.reviewed_origin()
         initial = self.native_input_preview()
         contract = output_contract(
             'Keep the existing result', 'Continue after checking the current input',
@@ -5006,8 +5010,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
         direct = variant.startswith('app-server')
 
         def root_boundary(previous, turn, completed_at=1):
-            start = task_started(turn, turn, None if direct else 'composer')
-            start['payload'].update(started_at=completed_at + 1, collaboration_mode_kind='default')
+            start = started_root(turn, None if direct else 'composer', completed_at + 1)
             boundary = [rollout_event('task_complete', turn_id=previous, root_turn_id=previous, completed_at=completed_at)]
             if not direct:
                 boundary.append(rollout_event('thread_settings_applied', thread_id=self.turn_metadata['thread_id'],              thread_settings=settings))
@@ -5057,8 +5060,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             complete = rollout_event('item_completed', thread_id=thread, turn_id=interrupted,
                 started_at_ms=1, completed_at_ms=2, item={'type': 'UserMessage', 'id': 'ui-user',
                 'content': [{'type': 'text', 'text': prompt, 'text_elements': []}]})
-            start = task_started(resumed, resumed, 'resume_interrupted_task')
-            start['payload'].update(started_at=4, collaboration_mode_kind='default')
+            start = started_root(resumed, 'resume_interrupted_task', 4)
             call_id = {'call_id': 'before-new-input', 'internal_chat_message_metadata_passthrough': {'turn_id': resumed}}
             submit_turn(resumed, first, [complete,
                 native_message(interrupted, notice, 'hooks.additional_context', hook_input_provenance()),
@@ -5165,8 +5167,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
                 "Continue the user's unfinished task from where it stopped.</app_update_resume>")
             notice = message(updated, update_text, 'additional_content.app_update_resume', host_input_provenance(), 'developer')
             human = message(updated, prompt, 'user.text', user, 'user')
-            start = task_started(updated, updated, 'app_update_resume')
-            start['payload'].update(started_at=3, collaboration_mode_kind='default')
+            start = started_root(updated, 'app_update_resume', 3)
             locator = {'call_id': 'issued', 'internal_chat_message_metadata_passthrough': {'turn_id': old_turn}}
             rows = [rollout_item('function_call', name='read', **{**locator, 'call_id': 'unanswered'}),
                 rollout_item('custom_tool_call', name='exec', **locator),
@@ -5695,14 +5696,9 @@ fs.readSync = function(fd, data, pos, count, offset) {
     def check_reviewed_recovery_chain(self, *, renew=False):
         eq, isT, isF, ain, agt, sc = self.assertEqual, self.assertTrue, self.assertFalse, self.assertIn, self.assertGreater, self._sc
         ckpt, rcpt, rr, add_row, sub_np = self.read_checkpoint, self.read_receipt, rollout_record, self.append_rollout, self.submit_native_prompt
-        self.native_context(v2=True)
-        transcript, meta = self.rollout_path(), self.turn_metadata
-        turn0, model, thread = meta['turn_id'], meta['model'], meta['thread_id']
-        settings = {'model': model, 'cwd': str(self.work), 'collaboration_mode': {'mode': 'default', 'settings': {'model': model}},
-            'approval_policy': 'never', 'approvals_reviewer': 'user', 'permission_profile': {'type': 'managed'}, 'sandbox_policy': {'type': 'read-only'}}
-        rows = self.read_rollout(transcript)
-        rows[2]['payload'].update(root_turn_id=turn0, **settings)
-        self.write_rollout(transcript, rows)
+        transcript, turn0, model, settings = self.reviewed_origin()
+        meta = self.turn_metadata
+        thread = meta['thread_id']
         contract = output_contract('Keep reviewed result', 'Continue after recovery checks', output='out.txt',
             unresolved=['Preceding unknown effect'] + ([] if renew else [f'Prior unknown {n}' for n in range(31)]))
         (self.work / 'out.txt').write_text('kept\n', encoding='utf-8')
@@ -5736,8 +5732,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
             return sc(reconciled)['observation']['epoch']
         png = self.png_fixture()
         def boundary_rows(prev, cur, trigger='composer', used_settings=settings, completed_at=1):
-            start = task_started(cur, cur, trigger)
-            start['payload'].update(started_at=completed_at + 1, collaboration_mode_kind='default')
+            start = started_root(cur, trigger, completed_at + 1)
             return [rollout_event('task_complete', turn_id=prev, root_turn_id=prev, completed_at=completed_at),
                 rollout_event('thread_settings_applied', thread_id=thread, thread_settings=used_settings), start]
         producer = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
@@ -5791,10 +5786,10 @@ fs.readSync = function(fd, data, pos, count, offset) {
         ovl = {'error': {'codex_error_info': 'server_overloaded'}}
         cap_call = {'call_id': 'cap-read', 'internal_chat_message_metadata_passthrough': {'turn_id': t_cap1}}
         sol_call = {'call_id': 'sol-read', 'internal_chat_message_metadata_passthrough': {'turn_id': t_sol}}
-        start_cap1 = task_started(t_cap1, t_cap1, 'resume_interrupted_task'); start_cap1['payload'].update(started_at=3, collaboration_mode_kind='default')
-        start_cap2 = task_started(t_cap2, t_cap2, 'capacity_retry_manual'); start_cap2['payload'].update(started_at=5, collaboration_mode_kind='default')
-        start_ab2 = task_started(t_abort2, t_abort2, 'resume_interrupted_task'); start_ab2['payload'].update(started_at=7, collaboration_mode_kind='default')
-        start_sol = task_started(t_sol, t_sol, 'resume_interrupted_task'); start_sol['payload'].update(started_at=9, collaboration_mode_kind='default')
+        start_cap1 = started_root(t_cap1, 'resume_interrupted_task', 3)
+        start_cap2 = started_root(t_cap2, 'capacity_retry_manual', 5)
+        start_ab2 = started_root(t_abort2, 'resume_interrupted_task', 7)
+        start_sol = started_root(t_sol, 'resume_interrupted_task', 9)
         # 构造从 turn_aborted -> 两次 capacity fail -> 二次中断 -> 切模型恢复 -> 普通根 -> 图文根的最小形状链。
         chain_rows = [
             rollout_event('item_completed', thread_id=thread, turn_id=t_abort, started_at_ms=1, completed_at_ms=2,
@@ -5900,8 +5895,16 @@ fs.readSync = function(fd, data, pos, count, offset) {
         eq((final['mode'], final['reason']), ('paused', 'Wait for the owner'))
         eq(final['unresolved'][:-1], contract['unresolved'])
         ain('Codex capacity failure stopped', final['unresolved'][-1])
-        reread = sc(call('inspect_task_state'))['checkpoint']['snapshot']['checkpoint']
-        eq(reread['unresolved'], final['unresolved'])
+        snapshot = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        eq(snapshot['nativeInputEvidence']['state'], 'observed', snapshot['nativeInputEvidence'].get('reason'))
+        eq(snapshot['checkpoint']['unresolved'], final['unresolved'])
+        follow = 'after-media'
+        submit(follow, 'Next', [*boundary_rows(t_media, follow, used_settings=sol_settings, completed_at=15),
+                                ctx(follow, sol_settings), rollout_text_message('Next')])
+        again = bind(rcpt()['epoch'], rev + 1, unresolved=final['unresolved'])
+        isF(again['isError'], sc(again).get('reason'))
+        eq(ckpt()['mode'], 'paused')
+        eq(ckpt()['unresolved'], final['unresolved'])
 
     def test_reviewed_media_interrupted_host_recovery_chain_and_model_switch(self):
         self.check_reviewed_recovery_chain(renew=False)

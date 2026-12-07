@@ -64,6 +64,12 @@ def task_started(turn_id, root_turn_id, trigger, *, parent=None):
     )
 
 
+def started_root(turn, trigger, started_at):
+    start = task_started(turn, turn, trigger)
+    start['payload'].update(started_at=started_at, collaboration_mode_kind='default')
+    return start
+
+
 def source_part(evidence, record, part_index):
     return {
         'evidenceCursor': evidence['cursor'],
@@ -7511,6 +7517,31 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.assertEqual(self.stored_status(self.turn_metadata['thread_id'])['mode'], 'paused')
                 self.assert_mcp_error(result, 'native-input-evidence-changed')
 
+    def check_directory_delta(self, placement, state, allowed, *, kind=None, section=None):
+        self.setUp()
+        self.native_context()
+        transcript, rows = self.read_current_rollout()
+        row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
+               'payload': {'full': False, 'state': state}}
+        if kind == 'extra':
+            row['payload']['permission'] = 'allow'
+        if kind == 'wrong-full':
+            row['payload']['full'] = 'false'
+        if kind == 'missing-state':
+            row['payload'].pop('state')
+        if kind == 'old-time':
+            row['timestamp'] = '2000-01-01T00:00:00Z'
+        rows.insert(2 if placement == 'early' else len(rows), row)
+        self.write_rollout(transcript, rows)
+        evidence = self.input_evidence()
+        self.assertEqual(evidence['state'], 'observed' if allowed else 'unknown', evidence)
+        if allowed:
+            control = evidence['controls'][0]
+            if section:
+                self.assertEqual(control['section'], section)
+            self.assertEqual(control['recordSha256'], hashlib.sha256(json.dumps(row).encode()).hexdigest())
+            self.assertEqual(control['recordOffset'], int(control['sourceRef'].split('#byte=')[1]))
+
     def test_skill_directory_delta_shape_origin_and_cursor(self):
         ident = json.dumps(['authority', 'package', 'skill'])
         valid = [
@@ -7534,8 +7565,21 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 'roots': {}, 'usage': {'tokens': 1, 'characters': 2}, 'instructionsSent': True,
                 'omitDescriptions': False, 'allocation': {'totalBudget': {'tokens': 20},
                 'cloudLimit': 10, 'cloudCatalogFingerprint': [0] * 32}}},
+            {'additional_context': None},
+            {'additional_context': {'codex_apps_client_time_context': ['a' * 40, 'msg_clock'],
+                                    'browser_tabs': ['b' * 40, 'fco_selection']}},
+            {'additional_context': {'browser_tabs': None}},
+            {'command_sessions': {'sessions': {'7': {'session_id': 7, 'status': 'Running', 'in_use': True}},
+                                  'omitted': 0, 'polling_unavailable': False}},
+            {'command_sessions': {'sessions': {'7': {'status': 'Exited'}, '8': None}}},
         ]
         invalid = [
+            {'additional_context': {'browser_tabs': ['a' * 40, 'msg_clock']}},
+            {'additional_context': {'codex_apps_client_time_context': ['?', 'msg_clock']}},
+            {'additional_context': {'permissions': None}},
+            {'command_sessions': {'sessions': {'7': {'session_id': 8}}}},
+            {'command_sessions': {'sessions': {'7': {'status': 'Running', 'approval': True}}}},
+            {'command_sessions': {'sessions': {'7': None}}, 'permissions': {}},
             {'environments': {}, 'host_skills': {'entries': {}}, 'permissions': {}},
             {'environments': [], 'host_skills': {'entries': {}}},
             {'host_skills': {'version': 2}},
@@ -7565,32 +7609,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         for placement in ('early', 'late'):
             for state, allowed in [(v, True) for v in valid] + [(v, False) for v in invalid]:
                 with self.subTest(placement=placement, state=state):
-                    self.setUp(); self.native_context()
-                    transcript, rows = self.read_current_rollout()
-                    row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
-                           'payload': {'full': False, 'state': state}}
-                    rows.insert(2 if placement == 'early' else len(rows), row)
-                    self.write_rollout(transcript, rows)
-                    evidence = self.input_evidence()
-                    self.assertEqual(evidence['state'], 'observed' if allowed else 'unknown', evidence)
-                    if allowed:
-                        control = evidence['controls'][0]
-                        self.assertEqual(control['recordSha256'], hashlib.sha256(json.dumps(row).encode()).hexdigest())
-                        self.assertEqual(control['recordOffset'], int(control['sourceRef'].split('#byte=')[1]))
-
+                    self.check_directory_delta(placement, state, allowed)
         for kind in ('old-time', 'wrong-full', 'extra'):
             with self.subTest(kind=kind):
-                self.setUp(); self.native_context()
-                transcript, rows = self.read_current_rollout()
-                row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
-                       'payload': {'full': False, 'state': valid[0]}}
-                if kind == 'old-time': row['timestamp'] = '2000-01-01T00:00:00Z'
-                if kind == 'wrong-full': row['payload']['full'] = 'false'
-                if kind == 'extra': row['payload']['permission'] = 'allow'
-                rows.append(row)
-                self.write_rollout(transcript, rows)
-                self.assertEqual(self.input_evidence()['state'], 'unknown')
-
+                self.check_directory_delta('late', valid[0], False, kind=kind)
         self.setUp()
         self.check_paused_world_state_change(valid[0])
 
@@ -7620,8 +7642,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 if change != 'reused-earlier-turn':
                     self.assertFalse(self.bind_output(prior['epoch'], result='Keep the task',
                         next_action='Verify the next legitimate input')['isError'])
-                start = task_started(new_turn, new_turn, 'composer')
-                start['payload'].update(started_at=2, collaboration_mode_kind='default')
+                start = started_root(new_turn, 'composer', 2)
 
                 def instruction(kind):
                     metadata = {'turn_id': new_turn, 'create_time': 1.0, 'content_item_kinds': [kind],
@@ -7761,30 +7782,14 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         for placement in ('early', 'late'):
             for kind in ('map', 'null', 'mixed', 'value', 'array', 'extra', 'permission', 'wrong-full', 'missing-state', 'old-time'):
                 with self.subTest(placement=placement, kind=kind):
-                    self.setUp(); self.native_context()
-                    transcript, rows = self.read_current_rollout()
                     state = {'tools': {'arbitrary.namespace': 'x' * 251, 'removed': None}}
                     if kind == 'null': state['tools'] = None
                     if kind == 'mixed': state['permissions'] = {}
                     if kind == 'value': state['tools']['bad'] = 1
                     if kind == 'array': state['tools'] = []
                     if kind == 'permission': state = {'permissions': {}}
-                    row = {'timestamp': rows[1]['timestamp'], 'type': 'world_state',
-                           'payload': {'full': False, 'state': state}}
-                    if kind == 'extra': row['payload']['permission'] = 'allow'
-                    if kind == 'wrong-full': row['payload']['full'] = 'false'
-                    if kind == 'missing-state': row['payload'].pop('state')
-                    if kind == 'old-time': row['timestamp'] = '2000-01-01T00:00:00Z'
-                    rows.insert(2 if placement == 'early' else len(rows), row)
-                    self.write_rollout(transcript, rows)
-                    evidence = self.input_evidence()
-                    if kind in ('map', 'null'):
-                        self.assertEqual(evidence['state'], 'observed', evidence)
-                        control = evidence['controls'][0]
-                        self.assertEqual((control['section'], control['recordSha256']),
-                            ('tools', hashlib.sha256(json.dumps(row).encode()).hexdigest()))
-                        self.assertEqual(control['recordOffset'], int(control['sourceRef'].split('#byte=')[1]))
-                    else: self.assertEqual(evidence['state'], 'unknown', evidence)
+                    self.check_directory_delta(placement, state, kind in ('map', 'null'),
+                                               kind=kind, section='tools')
         self.setUp()
         self.check_paused_world_state_change({'tools': None})
 
