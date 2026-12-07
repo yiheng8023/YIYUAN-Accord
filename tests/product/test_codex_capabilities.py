@@ -430,7 +430,7 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 self.assertEqual(result['catalogCoverage']['reads'], 3)
 
     def test_prepare_rechecks_the_exact_source_and_retains_same_name_ambiguity(self):
-        target = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill)}
+        target = self.installed_skill()
         alternate = {**target, 'path': str(self.root/'another'/'SKILL.md')}
         request = self.request()
         request['selection']['name'] = target['name']
@@ -443,7 +443,7 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         self.assertFalse(result['catalogCoverage']['requestedSourceUnconfirmed'])
 
     def test_only_hash_bound_selected_sources_use_the_late_preparation_window(self):
-        selected = {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill)}
+        selected = self.installed_skill()
         request = self.request()
         request['selection']['name'] = selected['name']
         fixture = self.fixture(mode='timed-late', load_error=False, late_skills=[selected], late_ms=1400)
@@ -471,7 +471,7 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         self.assertTrue(result['process']['closeObserved'])
 
     def test_plugin_catalog_preserves_disabled_load_error_and_unconfirmed_distinctions(self):
-        disabled = {'name': 'catalog:installed', 'scope': 'user', 'enabled': False, 'path': str(self.skill)}
+        disabled = {**self.installed_skill(), 'enabled': False}
         for rows, load_error, missing in [([disabled], False, []), ([], True, ['catalog:installed']),
                                           ([], False, ['catalog:installed'])]:
             with self.subTest(disabled=bool(rows), load_error=load_error):
@@ -493,15 +493,22 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         self.assertEqual((code, result['error']['code']), (1, 'bounded-capability-result-exceeded'))
         self.assertTrue(result['process']['closeObserved'])
 
+    def check_invocation(self, failure=None):
+        code, result = self.call('prepare', self.request())
+        if failure:
+            self.assertEqual((code, result['error']['code']), (1, failure))
+            self.assertNotIn('nativeInput', result)
+        else:
+            self.assertEqual(code, 0, result)
+        return result
+
     def test_coordinator_checks_a_deliberate_invocation_before_preparing_it(self):
         for value in ('true', 'true # explicit entry', 'ambiguous'):
             with self.subTest(value=value):
                 self.skill.write_text(f'---\nname: sample\ndisable-model-invocation: {value}\n---\n',
                                       encoding='utf-8')
-                code, result = self.call('prepare', self.request())
-                expected = 'SKILL_INVOCATION_RESTRICTED' if value == 'ambiguous' else 'SKILL_INVOCATION_REVIEW_REQUIRED'
-                self.assertEqual((code, result.get('error', {}).get('code')), (1, expected))
-                self.assertNotIn('nativeInput', result)
+                self.check_invocation('SKILL_INVOCATION_RESTRICTED' if value == 'ambiguous'
+                                      else 'SKILL_INVOCATION_REVIEW_REQUIRED')
 
     def test_delegated_native_input_keeps_the_original_unnamed_request_and_review(self):
         self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\nReview the current change.\n',
@@ -556,31 +563,22 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 ('policy:\n  allow_implicit_invocation: false\n  allow_implicit_invocation: true\n', 'unknown')):
             with self.subTest(yaml=yaml):
                 self.policy.write_text(yaml, encoding='utf-8')
-                code, result = self.call('prepare', self.request())
                 failure = {False: 'SKILL_INVOCATION_REVIEW_REQUIRED', 'unknown': 'SKILL_INVOCATION_RESTRICTED'}.get(expected)
-                if failure:
-                    self.assertEqual((code, result.get('error', {}).get('code')), (1, failure))
-                else:
-                    self.assertEqual(code, 0, result)
+                result = self.check_invocation(failure)
+                if not failure:
                     self.assertEqual(result['source']['policy']['allowImplicitInvocation'], expected)
 
     def test_source_policy_handles_root_indentation_and_ambiguous_mappings(self):
-        for frontmatter, allowed in (
-                ('  name: sample\n  "disable-model-invocation": true\n---\n', False),
-                ('{name: sample, disable-model-invocation: true}\n---\n', False),
-                ('name: sample\n<<: *defaults\n---\n', False),
-                ('name: sample\ndisable-model-invocation: true\n', False),
-                ('  name: sample\n  description: |\n    disable-model-invocation: true\n---\n', True)):
+        restricted = 'SKILL_INVOCATION_RESTRICTED'
+        for frontmatter, failure in (
+                ('  name: sample\n  "disable-model-invocation": true\n---\n', 'SKILL_INVOCATION_REVIEW_REQUIRED'),
+                ('{name: sample, disable-model-invocation: true}\n---\n', restricted),
+                ('name: sample\n<<: *defaults\n---\n', restricted),
+                ('name: sample\ndisable-model-invocation: true\n', restricted),
+                ('  name: sample\n  description: |\n    disable-model-invocation: true\n---\n', None)):
             with self.subTest(frontmatter=frontmatter):
                 self.skill.write_text('---\n' + frontmatter, encoding='utf-8')
-                code, result = self.call('prepare', self.request())
-                if allowed:
-                    self.assertEqual(code, 0, result)
-                else:
-                    expected = ('SKILL_INVOCATION_REVIEW_REQUIRED' if frontmatter.startswith('  name: sample\n  "disable-model-invocation"')
-                                else 'SKILL_INVOCATION_RESTRICTED')
-                    self.assertEqual((code, result.get('error', {}).get('code')), (1, expected))
-                    self.assertNotIn('nativeInput', result)
+                self.check_invocation(failure)
 
     def test_native_delimiters_and_unrelated_sequence_metadata_preserve_author_choice(self):
         for policy, allowed in (('disable-model-invocation: true', False),
@@ -589,15 +587,10 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 self.skill.write_text('  ---\t\nname: sample\ndescription: Review changes\n'
                                       'tags:\n- review\n' + policy + '\n\t---  \nReview current work.\n',
                                       encoding='utf-8')
-                code, result = self.call('prepare', self.request())
-                self.assertEqual(code, 0 if allowed else 1, result)
-                if not allowed:
-                    self.assertEqual(result['error']['code'], 'SKILL_INVOCATION_REVIEW_REQUIRED')
-                    self.assertNotIn('nativeInput', result)
+                self.check_invocation(None if allowed else 'SKILL_INVOCATION_REVIEW_REQUIRED')
         self.skill.write_text('---\nname: sample\ndescription: Review changes\ntags:\n- review\n---\n',
                               encoding='utf-8')
-        code, result = self.call('prepare', self.request())
-        self.assertEqual(code, 0, result)
+        self.check_invocation()
 
     def test_native_cwd_alias_uses_the_requested_canonical_inventory(self):
         alias = self.root / 'cwd-alias'
@@ -1034,6 +1027,40 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(unavailable['structuredContent']['reason'], 'SKILL_INVOCATION_RESTRICTED')
         self.assertNotIn('reviewedSource', unavailable['structuredContent'])
 
+    def test_conflicting_workspaces_offer_current_task_review_only_in_the_executor(self):
+        fixture, request = self.execution_skill()
+        request['useInCurrentTask'] = True
+        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        self.catalog_workspace(send, responses)
+        self.catalog_workspace(send, responses, cwd=self.root)
+        args = {'cwd': str(self.root/'unverified'), 'skillRequest': request}
+        search = partial(self.search_catalog, send, responses)
+        result = search(args)['structuredContent']
+        self.assertEqual(result['workspaceObservation'], 'conflicting')
+        self.assertNotIn('reviewedSource', result)
+        recipe = result['reviewedSkillRead']
+        lookup = search({'cwd': str(self.work), 'skillQuery': 'sample'})
+        self.assertEqual(lookup['structuredContent']['reviewedSkillRead'], recipe)
+        self.assertEqual(recipe['args'], ['prepare', '--cwd', '.'])
+        command = [self.node, recipe['helperPath'], *recipe['args'], '--codex', str(fixture)]
+
+        def read():
+            run = owned_run(command, cwd=self.work, input=json.dumps(request).encode())
+            data = json.loads(run.stdout)
+            self.assertEqual(run.returncode, int('error' in data))
+            return data
+
+        item = read()
+        self.assertEqual(item['reviewedSource']['text'], Path(request['selection']['path']).read_bytes().decode())
+        self.assertNotIn('originalRequest', item)
+        request['selection']['invocationReview']['disposition'] = 'personal-action-required'
+        self.assertEqual(read()['error']['code'], 'SKILL_INVOCATION_RESTRICTED')
+        request['selection']['expectedSha256'] = '0' * 64
+        self.assertEqual(read()['error']['code'], 'SOURCE_CHANGED')
+        del request['selection']['expectedPolicySha256']
+        self.assertEqual(read()['error']['code'], 'INVALID_INPUT')
+        self.assertFalse(self.state.exists())
+
     def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
         fixture, _ = self.execution_skill()
         _, responses, send, legacy = self.start_execution_wire(capability_cli=fixture)
@@ -1091,6 +1118,7 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         fallback = search(args)
         self.assertTrue(fallback['isError'], fallback)
         self.assertEqual(fallback['structuredContent']['reason'], 'shared-session-scope-requires-reconciliation')
+        self.assertNotIn('reviewedSkillRead', fallback['structuredContent'])
         self.assertEqual(fallback['structuredContent']['inventoryRead']['args'],
                          ['inventory', '--cwd', str(self.work), '--skill-query', '接续', '--skill-query', 'unused description'])
         del source['turn_id']

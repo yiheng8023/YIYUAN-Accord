@@ -16,11 +16,12 @@ native tools, integrations or reliable sources.
 
 Discover enabled default-explicit Skills with `search_skill_catalog` and the
 actual workspace `cwd`. Search by task and author metadata, then compare
-descriptions by meaning. If discovery returns `inventoryRead`, use its
-permitted helper or the host catalog. Review the original and invocation policy.
+descriptions by meaning. If offered, run `inventoryRead` in the authorized
+task directory or use the host catalog. Review the original and its policy.
 
-Within delegated authority, load the verified original using
-`skillRequest.useInCurrentTask` and apply it to the task. Attach a native
+Within scope, set `skillRequest.useInCurrentTask` and pin both hashes.
+If offered, pipe that request to `reviewedSkillRead` in the same directory.
+Apply the verified original and check the result. Attach a native
 Skill item through `spawn_agent.items` or `send_input.items` when offered,
 or use a verified unique `$name` in an entry that accepts it. Verify who
 selected the Skill, which original loaded and how it affected the work.

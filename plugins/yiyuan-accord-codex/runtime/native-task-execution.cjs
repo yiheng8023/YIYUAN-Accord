@@ -138,7 +138,7 @@ const string = {type: 'string', minLength: 1, maxLength: 4096};
 const semanticOffset = {type: 'integer', minimum: 0, maximum: 4095};
 const skillQuery = {anyOf: [{...string, maxLength: 160},
   {type: 'array', minItems: 1, maxItems: 3, items: {...string, maxLength: 160}}],
-  description: 'Use one phrase or up to three alternatives from the task and likely catalog terms or languages. Matches name and display text. Returns up to eight enabled matches; use enabledSkillCount and loadErrorCount to interpret zero matches.'};
+  description: 'Search names and display text with 1–3 task phrases across languages. For zero matches check enabledSkillCount and loadErrorCount.'};
 function skillRequestSchema(...requiredHashes) {
   const pattern = '^[a-fA-F0-9]{64}$';
   return {type: 'object', additionalProperties: false, properties: {
@@ -146,15 +146,15 @@ function skillRequestSchema(...requiredHashes) {
     delegation: {type: 'object', additionalProperties: false, properties: {sourceRef: string, scope: {...string, maxLength: 8192}}, required: ['sourceRef', 'scope']},
     selection: {type: 'object', additionalProperties: false, properties: {name: string, path: string,
       firstSelection: {type: 'object', additionalProperties: false, properties: {
-        origin: {enum: capabilities.selectionOrigins}, sourceRef: {...string, maxLength: 4096}},
+        origin: {enum: capabilities.selectionOrigins}, sourceRef: string},
         required: ['origin', 'sourceRef']},
       expectedSha256: {type: 'string', pattern},
       expectedPolicySha256: {type: ['string', 'null'], pattern,
         description: 'Use null only after verifying that the selected Skill has no agents/openai.yaml.'},
       invocationReview: {type: 'object', additionalProperties: false,
-        description: 'Coordinator review of a deliberate native invocation under the existing user delegation. Verify the selected source permits this effect and personal actions remain with their owner. Pin both reviewed hashes.',
+        description: 'Review the delegated effect against the source. Pin both hashes and reserve personal actions for the user.',
         properties: {disposition: {enum: ['delegated-explicit', 'personal-action-required']},
-          sourceRef: {...string, maxLength: 4096}, basis: {...string, maxLength: 2048}},
+          sourceRef: string, basis: {...string, maxLength: 2048}},
         required: ['disposition', 'sourceRef', 'basis']}}, required: ['name', 'path', ...requiredHashes]},
   }, required: ['originalRequest', 'delegation', 'selection']};
 }
@@ -200,7 +200,7 @@ const catalogSkillRequest = skillRequestSchema('expectedSha256', 'expectedPolicy
 catalogSkillRequest.properties.useInCurrentTask = {type: 'boolean',
   description: 'Return the verified source in this response for application in the current task. Requires the same enabled source, pinned policy and invocation review as the native Skill item.'};
 const CATALOG_TOOL = Object.freeze({name: 'search_skill_catalog',
-  description: 'Supply cwd and exactly one of skillQuery or skillRequest. Discover enabled Skills by task. Compare candidate descriptions by meaning after a word-search miss or with semanticOffset to browse. Use a reviewed skillRequest to apply the source in this task or prepare a native item for an authorized turn.',
+  description: 'Supply cwd and either skillQuery to browse by task and meaning (page with semanticOffset) or skillRequest to load a reviewed Skill here or prepare it for delegation.',
   annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
   inputSchema: {type: 'object', additionalProperties: false, required: ['cwd'], minProperties: 2, maxProperties: 3,
     properties: {cwd: string, skillQuery, semanticOffset, skillRequest: catalogSkillRequest}},
@@ -999,26 +999,28 @@ function createNativeTaskExecution(options) {
     const slot = requestOperations.get(requestId);
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
+  const helperPath = require.resolve('./codex-capabilities.cjs');
+  const reviewedSkillRead = {helperPath, args: ['prepare', '--cwd', '.']};
   function inventoryFallback(args, source, phrases, missingWorkspace = false) {
     if (!source) return null;
     const root = source.threadId === source.sessionTreeId;
     if (root && !missingWorkspace) return null;
     return {isError: true, value: {schema: root ? 'yiyuan-accord-capability-inventory/v1' : 'yiyuan-accord-task-execution/v1', state: 'unavailable',
       reason: root ? 'native-workspace-unavailable' : 'shared-session-scope-requires-reconciliation',
-      inventoryRead: {helperPath: require.resolve('./codex-capabilities.cjs'),
+      inventoryRead: {helperPath,
         args: ['inventory', '--cwd', root ? '.' : args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase]),
           ...(Object.hasOwn(args, 'semanticOffset') ? ['--semantic-offset', String(args.semanticOffset)] : [])]},
-      claimLimit: 'Use Node in the current task executor and its authorized workspace. If unavailable, keep inventory unknown.'}};
+      ...(root ? {reviewedSkillRead} : {}),
+      claimLimit: 'Use Node in the authorized task workspace. Review the source and policy before use.'}};
   }
-  async function queryCapabilities(args, prepareSkill = false, useInCurrentTask = false) {
+  async function queryCapabilities(args, method = 'inventory', useInCurrentTask = false) {
     if (capabilitiesPending.size >= 2) fail('capability-query-busy');
-    // Keep the helper's measured default query/cleanup windows. A host's
-    // tool timeout is configured separately; never shorten healthy cleanup.
-    const query = {cwd: args.cwd, ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})};
+    const query = {cwd: args.cwd};
+    if (process.env.CODEX_CLI_PATH) query.codexPath = process.env.CODEX_CLI_PATH;
     if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
     if (Object.hasOwn(args, 'semanticOffset')) query.semanticOffset = args.semanticOffset;
     if (useInCurrentTask) query.useInCurrentTask = true;
-    const pending = prepareSkill ? capability.prepare(args.skillRequest, query) : capability.inventory(query);
+    const pending = method === 'inventory' ? capability.inventory(query) : capability[method](args.skillRequest, query);
     capabilitiesPending.add(pending);
     try { return await pending; } finally { capabilitiesPending.delete(pending); }
   }
@@ -1051,22 +1053,14 @@ function createNativeTaskExecution(options) {
       }
       const useInCurrentTask = Object.hasOwn(args.skillRequest, 'useInCurrentTask') ? args.skillRequest.useInCurrentTask : false;
       if (typeof useInCurrentTask !== 'boolean') fail('invalid-task-execution-request');
-      const prepared = await queryCapabilities(args, true, useInCurrentTask);
-      const {origin, source: reviewed, nativeInput, status, process: processState} = prepared;
-      if (useInCurrentTask && typeof prepared.reviewedSource?.text !== 'string') fail('reviewed-skill-source-unavailable');
-      return {isError: false, value: capabilities.boundResult({
-        schema: 'yiyuan-accord-reviewed-skill-item/v1', status, skillItem: nativeInput[1],
-        firstSelection: origin.firstSelection, originalMentionsSkill: origin.originalMentionsSkill,
-        sha256: reviewed.sha256, policySha256: reviewed.policySha256, process: processState,
-        ...(useInCurrentTask ? {reviewedSource: prepared.reviewedSource} : {}),
-        nextStep: useInCurrentTask ?
-          'Apply the reviewed original to the current authorized task and verify its practical result.' :
-          'Check that the destination enables this exact Skill. At the start of its next supported turn, attach the Skill item alongside the original business request. Verify source delivery and its use in the result.',
-      })};
+      const prepared = await queryCapabilities(args, 'prepare', useInCurrentTask);
+      return {isError: false, value: capabilities.reviewedSkillItem(prepared, useInCurrentTask)};
     } catch (error) {
+      const reason = safeCode(error);
+      const canRead = reason === 'native-workspace-unavailable' && params?.arguments?.skillRequest?.useInCurrentTask === true;
       return {isError: true, value: {schema: 'yiyuan-accord-capability-inventory/v1', state: 'unavailable',
-        reason: safeCode(error), ...(error.processState ? {process: error.processState} : {}),
-        claimLimit: 'The requested lookup or preparation is unverified. Use the available evidence and permitted host routes.'}};
+        reason, ...(error.processState ? {process: error.processState} : {}), ...(canRead ? {reviewedSkillRead} : {}),
+        claimLimit: canRead ? 'Pipe the reviewed skillRequest as JSON to Node in the authorized task directory.' : 'Lookup or preparation unverified.'}};
     }
   }
   async function call(params, requestId = null) {
@@ -1098,10 +1092,10 @@ function createNativeTaskExecution(options) {
       safeDirectory(args.cwd);
       observe(params);
       if (args.action === 'inventory' || args.action === 'prepare-skill') {
-        const value = await queryCapabilities(args, args.action === 'prepare-skill');
+        const value = await queryCapabilities(args, args.action === 'prepare-skill' ? 'prepare' : 'inventory');
         if (args.action === 'inventory' && value?.skillUse) value.skillUse.nativePreparation = {
           action: 'prepare-skill', requestField: 'skillRequest',
-          when: 'For an authorized native dispatch, pass the original request, delegation and exact reviewed selection. Root prepare also accepts skillRequest with an active checkpoint and complete reconciled input.',
+          when: 'For dispatch, supply the request, delegation and reviewed selection. Root prepare accepts it with an active reconciled checkpoint.',
         };
         const result = args.action === 'inventory' ? {handoff: HANDOFF_GUIDANCE, ...value} : value;
         return {isError: false, value: capabilities.boundResult(result)};
@@ -1174,13 +1168,8 @@ function createNativeTaskExecution(options) {
           authoritySourceRef: args.authoritySourceRef, requestedScope: args.scopeRef,
           async prepareSkill(request) {
             await current('skill-source-prepare');
-            if (capabilitiesPending.size >= 2) fail('capability-query-busy');
             const batch = Array.isArray(request);
-            const pending = capability[batch ? 'prepareBatch' : 'prepare'](request, {cwd: args.cwd,
-              ...(process.env.CODEX_CLI_PATH ? {codexPath: process.env.CODEX_CLI_PATH} : {})});
-            capabilitiesPending.add(pending);
-            let result;
-            try { result = await pending; } finally { capabilitiesPending.delete(pending); }
+            const result = await queryCapabilities({cwd: args.cwd, skillRequest: request}, batch ? 'prepareBatch' : 'prepare');
             const sources = (batch ? result : [result]).map(item => item.source);
             if (slot.skillSources && hash(JSON.stringify(sources)) !== hash(JSON.stringify(slot.skillSources))) fail('skill-source-changed');
             slot.skillSources = clone(sources);

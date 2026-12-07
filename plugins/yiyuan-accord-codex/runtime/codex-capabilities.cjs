@@ -490,30 +490,30 @@ async function inventory(options, requested = null) {
   const projection = snapshot.projection;
   const result = {schema: 'yiyuan-accord-capability-inventory/v1', cwd, observedAt: new Date().toISOString(),
     ...projection, catalogCoverage, process: processState,
-    claimLimit: 'Native snapshot for this cwd. Complete startup, installation, task control, model execution and authority are unverified.'};
+    claimLimit: 'Native catalog snapshot for this cwd. Verify actual availability and authority before use.'};
   if (!phrases) return result;
   if (projection.skills.length) {
     result.skillUse = {
-      currentTask: 'These are candidate descriptions. Review the selected source, policy and effects with your permitted tools. For an already reviewed workflow, search_skill_catalog can prepare its native Skill item with skillRequest and both pinned hashes. Keep personal actions with the user.',
-      authorizedDelegation: 'For an authorized delegation, include a native skill item (reviewed name and path) with the task in spawn_agent.items when offered, or send_input.items for a new turn after the recipient finishes. Verify source delivery; an accepted message to a running agent can lose the Skill item.',
-      unavailable: 'Use a permitted alternative or deliver independently verifiable work. Report the remaining gap.',
+      currentTask: 'Review source, policy and effects with your permitted tools. Pin both hashes in skillRequest. Set useInCurrentTask to load it. Leave personal actions to the user.',
+      authorizedDelegation: 'Attach the reviewed Skill item via spawn_agent.items or send_input.items at a new turn. Verify delivery, especially if the recipient was busy.',
+      unavailable: 'Use an authorized alternative or deliver independently verifiable work. Report gaps.',
     };
   }
   if (projection.semanticCandidates?.items.length) {
-    result.semanticGuidance = 'Compare these enabled descriptions with the task by meaning, including across languages. Look up a suitable exact name and review its source and invocation policy before use. For more descriptions, repeat the query with semanticOffset set to nextOffset.';
+    result.semanticGuidance = 'Match descriptions across languages. Check the exact name, source and policy. For more, pass nextOffset as semanticOffset.';
   }
   let coverage;
   if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
-  else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. A native recheck failed, so this is the previous observed snapshot.';
-  else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or previously observed plugin entries remain unconfirmed after the bounded native check.';
-  else if (catalogCoverage.firstGeneralLookup && catalogCoverage.reads === 1) coverage = 'Coverage is incomplete. The available query time did not permit a check for later plugin discovery.';
+  else if (catalogCoverage.recheckFailed) coverage = 'Coverage is incomplete. Recheck failed. Using prior snapshot.';
+  else if (catalogCoverage.requestedExactUnconfirmed.length || catalogCoverage.priorNamespacesMissing) coverage = 'Coverage is incomplete. Requested or prior plugins unconfirmed.';
+  else if (catalogCoverage.firstGeneralLookup && catalogCoverage.reads === 1) coverage = 'Coverage is incomplete. Late discovery unchecked.';
   else if (!projection.skills.length) coverage = projection.enabledSkillCount ?
-    'If it could change the work, try one lookup with related catalog terms or another language.' : 'No enabled Skills in this native list.';
+    'If useful, try one lookup with synonyms or another language.' : 'No enabled Skills in this snapshot.';
   if (closedPostQueryTail) {
-    const background = 'Background discovery completion is unconfirmed. The local snapshot was observed before the owned background processes were stopped.';
+    const background = 'Background discovery completion is unconfirmed. Snapshot predates cleanup.';
     coverage = coverage ? coverage + ' ' + background : background;
   }
-  const nextStep = 'Choose and apply a fitting enabled workflow by the meaning of the task. Verify the original and its effect. Use host tools when the local catalog has no fitting workflow. For a remaining gap or credible improvement, use an available host marketplace search or permitted public search with public terms only. Check fit before seeking any new installation or trust.';
+  const nextStep = 'Choose by task fit and verify effects. Use host tools if needed. For a remaining gap or likely gain, try host marketplace search or permitted web search with public terms only. Check fit and authority before installation or trust.';
   result.nextStep = coverage ? coverage + ' ' + nextStep : nextStep;
   return boundResult(result);
 }
@@ -720,6 +720,19 @@ async function prepare(raw, options) {
   const [prepared] = await prepareSelections([requestInput(raw)], options);
   return prepared;
 }
+function reviewedSkillItem(prepared, useInCurrentTask) {
+  const {origin, source: reviewed, nativeInput, status, process: processState} = prepared;
+  if (useInCurrentTask && typeof prepared.reviewedSource?.text !== 'string') fail('reviewed-skill-source-unavailable', 'reviewed Skill text is unavailable');
+  return boundResult({
+    schema: 'yiyuan-accord-reviewed-skill-item/v1', status, skillItem: nativeInput[1],
+    firstSelection: origin.firstSelection, originalMentionsSkill: origin.originalMentionsSkill,
+    sha256: reviewed.sha256, policySha256: reviewed.policySha256, process: processState,
+    ...(useInCurrentTask ? {reviewedSource: prepared.reviewedSource} : {}),
+    nextStep: useInCurrentTask ?
+      'Apply within scope and verify the outcome.' :
+      'Check destination enablement. Attach this Skill and the original request at turn start. Verify delivery and use.',
+  });
+}
 async function prepareBatch(raw, options) {
   if (!Array.isArray(raw) || !raw.length || raw.length > MAX_REVIEWED_SKILLS) {
     fail('INVALID_INPUT', 'provide an ordered, bounded set of reviewed Skill requests');
@@ -748,11 +761,12 @@ async function readStdin(deadlineMs) {
 async function main(args) {
   if (args.length === 1 && args[0] === '--help') return {commands: ['inventory --cwd ABSOLUTE|. [--skill-query "task words" (up to 3)] [--semantic-offset N] [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000]', 'prepare --cwd ABSOLUTE [--codex EXE_OR_JS] [--deadline-ms 10000] [--cleanup-ms 5000] < request.json'],
     prepareRequest: {originalRequest: 'bounded original user requirement', delegation: {sourceRef: 'actual input or delegation locator', scope: 'bounded subtask'},
+      useInCurrentTask: 'true loads the reviewed source with both hashes and permits --cwd .',
       selection: {name: 'enabled-skill', path: 'native inventory absolute SKILL.md', expectedSha256: 'optional reviewed SHA-256', expectedPolicySha256: 'optional reviewed SHA-256 or null',
         firstSelection: {origin: selectionOrigins.join(' | '), sourceRef: 'observed first decision or reminder'},
         invocationReview: {disposition: 'delegated-explicit or personal-action-required', sourceRef: 'reviewed source and delegation', basis: 'effect covered by delegation or reserved for the person'}}},
-    effects: 'One shell-free metadata process; no model turns, configuration changes, credential copying or existing-thread control.',
-    timing: 'Prepare allows one input deadline before the query deadline, plus at most three cleanup windows. The caller must retain process ownership through this bound; forcible termination of this helper itself is outside its recovery guarantee.'};
+    effects: 'One metadata process. No model turn, configuration change, credential copy or thread control.',
+    timing: 'Keep the helper alive through the prepare input deadline, query and up to three cleanup windows.'};
   const op = args.shift(), options = {}, keys = {'--cwd': 'cwd', '--codex': 'codexPath', '--deadline-ms': 'deadlineMs', '--cleanup-ms': 'cleanupMs'};
   if (!['inventory', 'prepare'].includes(op)) fail('INVALID_INPUT', 'expected inventory or prepare');
   if (op === 'inventory') Object.assign(keys, {'--skill-query': 'skillQuery', '--semantic-offset': 'semanticOffset'});
@@ -763,8 +777,16 @@ async function main(args) {
     else if (key === 'semanticOffset') options[key] = semanticOffset(/^\d+$/u.test(value) ? Number(value) : NaN);
     else options[key] = value;
   }
-  if (op === 'inventory' && options.cwd === '.') options.cwd = process.cwd();
-  return op === 'inventory' ? inventory(options) : prepare(await readStdin(milliseconds(options.deadlineMs, 10000, 60000)), options);
+  if (op === 'inventory') {
+    if (options.cwd === '.') options.cwd = process.cwd();
+    return inventory(options);
+  }
+  const request = await readStdin(milliseconds(options.deadlineMs, 10000, 60000));
+  if (request?.useInCurrentTask === undefined || request.useInCurrentTask === false) return prepare(request, options);
+  if (request.useInCurrentTask !== true) fail('INVALID_INPUT', 'useInCurrentTask must be a boolean');
+  if (options.cwd === '.') options.cwd = process.cwd();
+  const prepared = await prepare(request, {...options, useInCurrentTask: true});
+  return reviewedSkillItem(prepared, true);
 }
 if (require.main === module && process.platform === 'linux' && process.send && process.argv[2] === LINUX_GROUP_OWNER) {
   linuxCatalogOwner(milliseconds(process.argv[3], 5000, 10000), process.argv[4], process.argv.slice(5));
@@ -773,5 +795,5 @@ if (require.main === module && process.platform === 'linux' && process.send && p
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, prepareBatch, boundResult, launcher, invocationPolicy, requiresExplicitInvocation,
+module.exports = {inventory, prepare, prepareBatch, reviewedSkillItem, boundResult, launcher, invocationPolicy, requiresExplicitInvocation,
   selectionOrigins, requestMentionsSkill, queryPhrases, semanticOffset, MAX_REVIEWED_SKILLS};

@@ -107,10 +107,12 @@ The installed [helper](../../../runtime/codex-capabilities.cjs) provides the sam
 bounded lookup and preparation when the MCP route is unavailable. Run its
 `--help`, then `inventory --cwd ABSOLUTE` or pipe the structured request to
 `prepare --cwd ABSOLUTE`.
-An `inventoryRead` response supplies the installed helper path and arguments.
-Run it once with Node in the current task's authorized workspace. For a root
-task without a verified workspace, `inventory --cwd .` uses the executor's
-working directory. Shared-session subtasks use their own permitted executor.
+If the working directory is missing or conflicting, run the returned helper
+with Node in the current task's authorized directory. `inventoryRead` queries
+that directory. For `reviewedSkillRead`, pipe the same `skillRequest` as JSON
+to `prepare --cwd .` with `useInCurrentTask` set to true and both hashes pinned.
+Check the returned original and apply it within the delegation. Shared-session
+subtasks use their own permitted executor.
 If the host disallows the lookup,
 retain the discovery gap and continue with the available evidence. Parent
 receipt reads, execution preparation and task control stay with their owner.
