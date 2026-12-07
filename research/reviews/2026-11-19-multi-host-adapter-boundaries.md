@@ -14,11 +14,64 @@
 
 在本仓库工作区，`dsh 0.2.2-rc.5` 的原生文件系统 Skill 提供方同时承认两个项目级发现根：`.dsh/skills/`（`project-dsh`，rank `100`）与 `.agents/skills/`（`project-agents`，rank `200`）。在本机对 `dsh 0.2.2-rc.5` 的零模型调用探测中，空工作区返回 `0` 项；仅放入 `.agents/skills/` 时返回 `project-agents`（rank `200`）；同时放入 `.dsh/skills/` 与 `.agents/skills/` 时两者均被发现，且同名 Skill 由 rank `100` 遮蔽 rank `200`。仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`；做项目级试点时，优先装配到 `.dsh/skills/`（若按其它宿主约定单独放入 `.agents/skills/` 也能被发现，只需留意同名会被 `.dsh/skills/` 遮蔽）。
 
-从 `product/skill-sources/` 装配五项共享 Skill（`deliver-demand-driven-outcome` 及四项兄弟 Skill：`coordinate-capabilities`、`maintain-task-continuity`、`manage-plugin-lifecycle`、`verify-and-close-outcome`）时，需同步完成三项宿主适配处理，使示例产物可直接发现并完整使用：(1) `deliver-demand-driven-outcome` 经 [共用入口组合器](../../scripts/accord_skill_sources.py) 的 `compose_entry` 剥除源码分段标记并附带中英文元指导参考文件；(2) `coordinate-capabilities` 附带对应的 `references/native-capabilities.md`（说明 `dsh 0.2.2-rc.5` 的双根发现、无头参数、环境变量隔离、`--session-id` 续接与实盘核验）；(3) `manage-plugin-lifecycle` 将正文模板中的 `{{setup_mechanism}}` 替换为本宿主真实操作路径（`.dsh/skills/` / `.agents/skills/` 项目装配与隔离 `DSH_HOME`）。请在**新建隔离副本**或**未使用目标路径**中执行装配；下方命令在首次写入前会统一预检全部 8 个目标文件及父目录路径，若检测到任何已有文件或路径冲突即非零退出、零写入并完整保留原件，同时提示改用新建隔离副本或独立 `$skillRoot` 目标路径（零模型调用；如需验证 rank `200` 可将 `$skillRoot` 改为未使用的 `.agents/skills` 副本）：
+在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、两份元指导和一份宿主能力指引。入口采用 `dsh` 的原生指引。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
 
 ```powershell
 $skillRoot = '.dsh/skills'
-python -B -c "import pathlib, shutil, sys; from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry; root = pathlib.Path(sys.argv[1]); names = ('coordinate-capabilities', 'maintain-task-continuity', 'verify-and-close-outcome'); ed = root / ENTRY; cc_ref = root / 'coordinate-capabilities' / 'references'; ml = root / 'manage-plugin-lifecycle'; targets = [*(root / n / 'SKILL.md' for n in names), cc_ref / 'native-capabilities.md', ed / 'SKILL.md', *(ed / 'references' / r for r in ('meta-guidance.md', 'meta-guidance.zh-CN.md')), ml / 'SKILL.md']; dirs = [root.parent, root, *(root / n for n in names), ed, ed / 'references', cc_ref, ml]; conflicts = [str(p) for p in targets if p.exists() or p.is_symlink()] + [str(d) for d in dirs if (d.exists() or d.is_symlink()) and not d.is_dir()]; conflicts and sys.exit(f'ABORT (no files modified; existing targets preserved): {conflicts}. Re-run in a clean isolated copy or change skillRoot to an unused target path (e.g. .dsh/skills-accord-trial).'); [((root / n).mkdir(parents=True, exist_ok=True), shutil.copyfile(f'product/skill-sources/{n}.md', root / n / 'SKILL.md')) for n in names]; (ed / 'references').mkdir(parents=True, exist_ok=True); (ed / 'SKILL.md').write_bytes(compose_entry(pathlib.Path(ENTRY_SOURCE).read_bytes())[0]); [shutil.copyfile(f'product/skill-sources/{r}', ed / 'references' / r) for r in ('meta-guidance.md', 'meta-guidance.zh-CN.md')]; cc_ref.mkdir(parents=True, exist_ok=True); (cc_ref / 'native-capabilities.md').write_text('# dsh Native Capabilities (0.2.2-rc.5)\n\nUse project Skill roots `.dsh/skills/` (rank 100) or `.agents/skills/` (rank 200), isolate `DSH_HOME` / `DSH_AGENTS_HOME` / `TEMP` / `TMP` / `TMPDIR`, launch headless tasks with `dsh --profile headless --json --permission-mode workspace-write --approval-policy never`, resume with `--session-id <id>`, and verify actual file/diff state plus `final` events before closing.\n', encoding='utf-8'); ml.mkdir(parents=True, exist_ok=True); (ml / 'SKILL.md').write_text(pathlib.Path('product/skill-sources/manage-plugin-lifecycle.md').read_text(encoding='utf-8').replace('{{setup_mechanism}}', 'manual project Skill assembly under `.dsh/skills/` (or `.agents/skills/`) and isolated `DSH_HOME` setup'), encoding='utf-8')" $skillRoot
+$accordSkillAssembly = @'
+from pathlib import Path
+import sys
+
+from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry
+
+root = Path(sys.argv[1])
+sources = Path("product/skill-sources")
+shared = ("coordinate-capabilities", "maintain-task-continuity", "verify-and-close-outcome")
+foundation = ("meta-guidance.md", "meta-guidance.zh-CN.md")
+
+intro = """# dsh Entry (0.2.2-rc.5)
+
+Use active dsh tools and the `.dsh/skills/` or `.agents/skills/` project root.
+Use `--session-id <id>` to resume an existing session. For a missing capability,
+check the supported alternatives in the active session and report any gap.
+"""
+native = """# dsh Native Capabilities (0.2.2-rc.5)
+
+Check `.dsh/skills/` (rank 100) and `.agents/skills/` (rank 200).
+Set an isolated `DSH_HOME`, `DSH_AGENTS_HOME` and temporary directory for trials.
+Use `dsh --profile headless --json --permission-mode workspace-write --approval-policy never`.
+If a capability is missing, fall back to the available host tools and Skill roots.
+
+## Transfer responsibility
+
+Use `--session-id <id>` to resume the existing session. For an independent successor,
+confirm the receiving identity and scope, preserve pauses and unsettled effects, and
+verify the current writer and actual changes before releasing responsibility.
+"""
+lifecycle = (sources / "manage-plugin-lifecycle.md").read_text(encoding="utf-8")
+lifecycle = lifecycle.replace(
+    "{{setup_mechanism}}",
+    "manual project Skill assembly under `.dsh/skills/` or `.agents/skills/` and isolated `DSH_HOME` setup",
+)
+contents = {f"{name}/SKILL.md": (sources / f"{name}.md").read_bytes() for name in shared}
+contents.update({f"{ENTRY}/references/{name}": (sources / name).read_bytes() for name in foundation})
+contents[f"{ENTRY}/SKILL.md"] = compose_entry(Path(ENTRY_SOURCE).read_bytes(), host_intro=intro)[0]
+contents["coordinate-capabilities/references/native-capabilities.md"] = native.encode()
+contents["manage-plugin-lifecycle/SKILL.md"] = lifecycle.encode()
+
+targets = {root / name: data for name, data in contents.items()}
+parents = {parent for path in targets for parent in path.parents}
+conflicts = [path for path in targets if path.exists() or path.is_symlink()]
+conflicts.extend(path for path in parents if path.is_symlink() or (path.exists() and not path.is_dir()))
+if conflicts:
+    raise SystemExit(f"Existing files or conflicting directories: {sorted(map(str, conflicts))}")
+for target, data in targets.items():
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as output:
+        output.write(data)
+'@
+python -B -c $accordSkillAssembly $skillRoot
+if ($LASTEXITCODE -ne 0) { throw 'dsh Skill assembly failed.' }
 ```
 
 发现顺序与结构参见 [DeepSeek Harness 架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) 与上游仓库中的 skills 说明文档。
@@ -76,6 +129,10 @@ dsh --profile headless --json --permission-mode workspace-write --approval-polic
 
 架构归属说明：DeepSeek Harness 是随附上述无头运行时与外部插件的桌面壳应用，本节配对实测直接调用其随附运行时 0.2.2-rc.5 执行。
 - **Claude Code 离线静态包与多宿主回归**：离线运行 [Claude 构建器](../../scripts/build_claude_plugin.py) 生成 16 文件独立候选包并对 `accord-hook.cjs` 执行 `node --check`（退出码 `0`）；离线执行 [Claude 构建测试](../../tests/product/test_claude_code_adapter.py)、[Pi 扩展测试](../../tests/product/test_pi_extension.py)、[能力探针测试](../../tests/product/test_host_capability_probe.py)、[基准种子测试](../../tests/product/test_accord_bench_seed.py) 与 [生态盒测试](../../tests/product/test_ecosystem_cartridge_audit.py) 合计 **`50` 项 `6.055s` 全过（`0` 跳过）**。本轮未发起任何在线或认证 CLI 调用，桌面端实装继续待对应正式发布与人工授权后核对。
+
+<a id="pi-native-skill-entry"></a>
+
+**12 月 8 日 Pi 技能入口增量。** 同一 Pi 1.8.0 在三个独立离线 RPC 进程中核实，无项目授权时两份项目夹具均未列出，单次授权后 `.pi/skills/` 与 `.agents/skills/` 均显示项目来源。`--no-skills --skill <path>` 可单次装入指定原件。两个本机模拟报文确认，启用原生读取工具后，普通 Skill 进入模型目录，默认显式的 Skill 留在该目录之外。输入 `/skill:name` 时，Pi 将其正文放进请求，两次请求中的新增 Accord 指引均只出现一次。该观察覆盖原生发现和正文送达，实际模型选用另核。[Pi 项目信任](https://docs.pi.dev/latest/security) · [Pi Skills](https://docs.pi.dev/latest/skills)
 
 <a id="r224-antigravity-acp-and-acl"></a>
 

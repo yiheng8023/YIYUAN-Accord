@@ -13,13 +13,28 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = "plugins/yiyuan-accord-pi/extension.mjs"
 
+NATIVE_CAPABILITIES = """## Coordinate in the active Pi session
+
+Use the active tools and enabled Skills, including project `.pi/skills/` and
+`.agents/skills/` in trusted projects. RPC clients can use `get_commands`. For an
+explicit-only Skill, respect its policy and use the supported `/skill:name`
+entry when authorized. If a needed capability is unavailable, check the
+enabled alternatives and report any remaining gap.
+
+Use `/resume` or `--session <path|id>` to resume saved work. For an independent
+successor, preserve the task scope, pauses, and unsettled effects. Verify the
+current writer and the successor's first useful result before releasing
+responsibility.
+"""
+
 
 def build(output):
     _, sections = compose_entry((ROOT / ENTRY_SOURCE).read_bytes(), host_intro="")
     foundation = (ROOT / FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
     if not foundation:
         raise ValueError("The bundled meta-guidance is empty")
-    parts = [foundation, *(sections[name] for name in ("scope", "action", "verification"))]
+    parts = [foundation, *(sections[name] for name in ("scope", "action", "verification")),
+             NATIVE_CAPABILITIES.strip()]
     template = (ROOT / TEMPLATE).read_text(encoding="utf-8")
     slot = "/* compiled guidance */ null"
     if template.count(slot) != 1:

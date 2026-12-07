@@ -116,6 +116,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("may still be active", continuity)
         self.assertIn("writer termination", continuity)
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
+        reference = self.package / "skills/coordinate-capabilities/references/native-capabilities.md"
+        self.assertIn("## Transfer responsibility", reference.read_text(encoding="utf-8"))
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
@@ -134,17 +136,11 @@ class AntigravityAdapterTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(0, done.returncode, done.stderr)
-        expected = {
-            p.relative_to(self.package).as_posix(): p.read_bytes()
-            for p in self.package.rglob("*")
-            if p.is_file()
-        }
-        actual = {
-            p.relative_to(standalone).as_posix(): p.read_bytes()
-            for p in standalone.rglob("*")
-            if p.is_file()
-        }
-        self.assertEqual(expected, actual)
+        def package_contents(directory):
+            return {p.relative_to(directory).as_posix(): p.read_bytes()
+                    for p in directory.rglob("*") if p.is_file()}
+
+        self.assertEqual(package_contents(self.package), package_contents(standalone))
         with self.assertRaises(FileExistsError):
             builder.build_plugin_dir(standalone)
         with self.assertRaises(FileExistsError):

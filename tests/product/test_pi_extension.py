@@ -17,7 +17,8 @@ class PiExtensionTests(unittest.TestCase):
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes()
         _, duties = builder.compose_entry(source)
         foundation = (builder.ROOT / builder.FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
-        wanted = "\n\n".join([foundation, *(duties[k] for k in ("scope", "action", "verification"))])
+        wanted = "\n\n".join([foundation, *(duties[k] for k in ("scope", "action", "verification")),
+                              builder.NATIVE_CAPABILITIES.strip()])
         with tempfile.TemporaryDirectory(prefix="accord-pi-test-") as tmp:
             output = Path(tmp) / "entry.mjs"
             entry = Path(tmp) / "coordination.md"
