@@ -474,10 +474,13 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             "inventoryRead",
             "reviewedSkillRead",
             "skillRequest.useInCurrentTask",
-            "spawn_agent.items",
-            "send_input.items",
+            "spawn_agent",
+            "send_input",
             "coordinate_task_execution",
             "accord_request_handoff",
+            "inspect_task_state",
+            "manage_task_state",
+            "read_task_input",
             "$name",
         )
         for doc in self.package.rglob("*.md"):

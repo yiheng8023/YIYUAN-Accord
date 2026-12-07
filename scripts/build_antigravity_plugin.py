@@ -62,10 +62,11 @@ consequences rather than inferring success from subagent completion alone.
 
 Before transferring write responsibility to a successor subagent or workflow, inspect
 active conversation, subagent (`manage_subagents`), and background task (`manage_task`)
-handles to confirm the current owner and verify prior writes have stopped. Dispatch the
-bounded handoff (`invoke_subagent`, `send_message`, or `run_workflow`) with explicit
-scope and frozen inputs, verify the successor's concrete workspace/output effects before
-releasing responsibility, and check cross-exit resumption separately.
+handles when exposed by the active entry to confirm the current owner and verify prior
+writes have stopped. Dispatch the bounded handoff (`invoke_subagent`, `send_message`, or
+`run_workflow`) with explicit scope and frozen inputs, verify the successor's concrete
+workspace/output effects before releasing responsibility, and check cross-exit resumption
+separately.
 """
 
 ANTIGRAVITY_CONTINUITY = """## Restore the current task

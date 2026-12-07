@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5709824,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The cross-host Skill entry isolation, native-capabilities fallback and responsibility-transfer updates and adapter regression tests measure 5,423,319 bytes on this independent branch. The ceiling rounds up to the smallest 4 KiB increment retaining the same five percent reserve, while the tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "The cross-host Skill entry isolation, native-capabilities fallback and responsibility-transfer updates and adapter regression tests measure 5,423,778 bytes on this independent branch. The ceiling rounds up to the smallest 4 KiB increment retaining the same five percent reserve, while the tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {

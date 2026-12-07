@@ -665,10 +665,13 @@ class AntigravityAdapterTests(unittest.TestCase):
             "inventoryRead",
             "reviewedSkillRead",
             "skillRequest.useInCurrentTask",
-            "spawn_agent.items",
-            "send_input.items",
+            "spawn_agent",
+            "send_input",
             "coordinate_task_execution",
             "accord_request_handoff",
+            "inspect_task_state",
+            "manage_task_state",
+            "read_task_input",
             "$name",
         )
         agy_out = self.root / "agy-cross-host-check"
@@ -679,7 +682,8 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertNotIn(token, content, f"{token} leaked into {doc.name}")
         agy_native = (pkg / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
         self.assertIn("## Transfer responsibility", agy_native)
-        self.assertIn("fall back to available host tools", agy_native)
+        self.assertIn("when exposed by the active entry", " ".join(agy_native.split()))
+        self.assertIn("fall back to available host tools", " ".join(agy_native.split()))
 
         boundary_doc = (builder.ROOT / "research/reviews/2026-11-19-multi-host-adapter-boundaries.md").read_text(encoding="utf-8")
         match = re.search(r'python -B -c "([^"]+)" \$skillRoot', boundary_doc)
@@ -698,9 +702,11 @@ class AntigravityAdapterTests(unittest.TestCase):
             content = doc.read_text(encoding="utf-8")
             for token in codex_only:
                 self.assertNotIn(token, content, f"{token} leaked into DeepSeek {doc.name}")
+        dsh_entry = (dsh_root / "deliver-demand-driven-outcome/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("# dsh Entry (0.2.2-rc.5)", dsh_entry)
         dsh_native = (dsh_root / "coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
         self.assertIn("## Transfer responsibility", dsh_native)
-        self.assertIn("fall back to active `dsh` session tools", dsh_native)
+        self.assertIn("fall back to active `dsh` session tools", " ".join(dsh_native.split()))
 
 
 if __name__ == "__main__":
