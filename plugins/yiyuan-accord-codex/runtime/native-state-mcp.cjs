@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
 const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
-const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution} = require('./native-task-execution.cjs');
+const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
@@ -200,6 +200,27 @@ function nativeCallSource(params) {
     hostVersion: text(native.codex_version, 100) ? native.codex_version : null};
 }
 
+function matchingOwnershipOutputs(cwd, ownership, outputs) {
+  if (ownership?.state !== 'observed' || !Array.isArray(outputs) || !outputs.length) return [];
+  const blockedPaths = new Set();
+  for (const scope of ownership.scopes || []) {
+    if (scope.writerThreadId === ownership.sourceThreadId && (scope.activeTransferId === null || scope.cleanSourceHold === true)) continue;
+    for (const relPath of scope.writeOutputs || []) {
+      if (typeof relPath !== 'string' || !relPath.trim()) continue;
+      const resolved = path.resolve(cwd, relPath);
+      blockedPaths.add(process.platform === 'win32' ? resolved.toLowerCase() : resolved);
+    }
+  }
+  if (!blockedPaths.size) return [];
+  return outputs
+    .map(item => item?.path)
+    .filter(relPath => {
+      if (typeof relPath !== 'string' || !relPath.trim()) return false;
+      const resolved = path.resolve(cwd, relPath);
+      return blockedPaths.has(process.platform === 'win32' ? resolved.toLowerCase() : resolved);
+    });
+}
+
 function taskRelationGraph(value, refreshError, focus) {
   const graph = {schema: 'yiyuan-accord-relation-graph/v1', domain: 'application',
     state: 'unavailable', subject: null, sources: {}, nodes: [], edges: []};
@@ -225,14 +246,21 @@ function taskRelationGraph(value, refreshError, focus) {
     return {...graph, reason: evidence?.state === 'unknown' ? evidence.reason : 'native-input-not-current'};
   }
   const inspected = snapshot.inspection?.status;
+  const ownership = value.executionOwnership || null;
+  const writerOwnership = ownership?.state === 'unavailable' ? 'unknown'
+    : ownership?.state === 'observed' && ((ownership.conflictingCheckpointOutputs?.length ?? 0) > 0
+        || (saved.outputs.length === 0 && ownership.sourceWriterRelinquished === true))
+      ? 'delegated' : null;
   const nextApplicable = snapshot.mode === 'active' && saved.canContinue === true
-    && inspected !== 'stale-inputs' && inspected !== 'inspection-unavailable';
+    && inspected !== 'stale-inputs' && inspected !== 'inspection-unavailable'
+    && writerOwnership === null;
   const state = snapshot.mode === 'paused' ? 'paused' : nextApplicable ? 'active' : 'held';
   const task = 'task:' + source.threadId;
   const checkpointRef = pointer => ({source: 'checkpoint', pointer});
   const nativeRef = pointer => ({source: 'native', pointer: '/checkpoint/snapshot/inspection' + pointer});
   const nodes = [{id: task, kind: 'task', labels: {kind: ['task'], state: [state]},
-    properties: {state, mode: snapshot.mode, inspection: inspected}, sourceRefs: [
+    properties: {state, mode: snapshot.mode, inspection: inspected,
+      ...(writerOwnership ? {writerOwnership} : {})}, sourceRefs: [
       checkpointRef('/mode'), checkpointRef('/canContinue'), nativeRef('/status'),
     ]}];
   const edges = [];
@@ -334,7 +362,7 @@ function taskFileState(side, observation) {
   return observation.matched ? 'matched' : 'mismatch';
 }
 
-function inspectNativeState(params, serverVersion = null, recover = null) {
+function inspectNativeState(params, serverVersion = null, recover = null, storageRoot = null) {
   if (!record(params) || params.name !== TOOL.name || !record(params.arguments)
       || Object.keys(params.arguments).some(key => !own(TOOL.inputSchema.properties, key))
       || !own(params.arguments, 'cwd')
@@ -380,6 +408,15 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
   }
   const value = {schema: 'yiyuan-accord-native-state/v1', state: 'observed-call-context',
     source, workspace, checkpoint, claimLimit: CLAIM_LIMIT};
+  if (source.threadId === source.sessionTreeId) {
+    const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot);
+    if (ownership !== null) {
+      const conflictingCheckpointOutputs = ownership.state === 'observed' && checkpoint.state === 'observed'
+        ? matchingOwnershipOutputs(workspace.cwd, ownership, checkpoint.snapshot?.checkpoint?.outputs)
+        : [];
+      value.executionOwnership = {...ownership, conflictingCheckpointOutputs};
+    }
+  }
   value.runtime = {schema: 'yiyuan-accord-loaded-runtime/v1', serverVersion,
     processId: process.pid, modulePathAtLoad: __filename,
     fingerprintFormat: 'sha256-of-function-prototype-toString',
@@ -901,7 +938,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         result(id, {isError: inspected.isError, structuredContent: inspected.value,
           content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
       const recover = (request, publishing) => ownRecovery(id, request, publishing);
-      const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version, recover)
+      const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version, recover, executionOptions.storageRoot ?? null)
         : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params, recover) : manageTaskState(request.params, recover);
       const respond = inspected => {
         execution.observe(request.params);

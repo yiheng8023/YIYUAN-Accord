@@ -7423,6 +7423,100 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     self.assertEqual(value['diagnostic']['stage'], 'source-check')
                     self.assertFalse(value['diagnostic']['observations'][-1]['gates']['noPendingInputs'])
 
+    def test_post_transfer_source_reentry_reports_delegated_writer_and_blocks_overlapping_scope(self):
+        # Baseline: no native-executions directory yields no executionOwnership and creates nothing on disk.
+        self.native_context()
+        self.assert_bound(
+            self.native_input_preview()['epoch'], 0,
+            result='Inspect clean task', inputs=[], outputs=[{'path': 'review.json'}],
+            nextAction='Start fresh review', canContinue=True,
+        )
+        fresh_caller = self.direct_state_caller()
+        clean_state = fresh_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertNotIn('executionOwnership', clean_state)
+        self.assertEqual(clean_state['applicationGraph']['nodes'][0]['properties']['state'], 'active')
+        self.assertFalse((self.state / 'native-executions').exists())
+
+        # Full settled workspace-write delegation: target becomes settled writer for review.json.
+        self.setUp()
+        contract = self.execution_write_contract()
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        operation_id = self.execution_intake(call, contract)
+        call('commit', operationId=operation_id)
+        self.execution_accept(call, operation_id, 'write-prepare')
+        self.wait_for_execution_review(call, operation_id, stage='commit')
+        self.execution_accept(call, operation_id, 'commit')
+        self.execution_at_phase(call, operation_id, 'awaiting-release-review')
+        call('release', operationId=operation_id)
+        for stage in ('release', 'result', 'closed'):
+            self.execution_accept(call, operation_id, stage)
+        completed = self.execution_at_phase(call, operation_id, 'completed')
+        target_thread_id = completed['target']['threadId']
+
+        # Re-entering source inspects state and sees delegated ownership + held graph node (no token leak).
+        reentry_caller = self.direct_state_caller()
+        inspected = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        ownership = inspected.get('executionOwnership')
+        self.assertIsNotNone(ownership)
+        self.assertEqual(ownership['state'], 'observed')
+        self.assertIs(ownership['sourceWriterRelinquished'], True)
+        self.assertEqual(ownership['activeTransferCount'], 0)
+        self.assertEqual(ownership['conflictingCheckpointOutputs'], ['review.json'])
+        self.assertEqual(len(ownership['delegatedScopes']), 1)
+        self.assertEqual(ownership['delegatedScopes'][0]['writerThreadId'], target_thread_id)
+        self.assertEqual(ownership['delegatedScopes'][0]['writeOutputs'], ['review.json'])
+        self.assertNotIn('token', ownership['scopes'][0])
+        self.assertNotIn('token', ownership['delegatedScopes'][0])
+        graph = inspected['applicationGraph']
+        self.assertEqual(graph['state'], 'observed')
+        task_node = graph['nodes'][0]
+        self.assertEqual(task_node['properties']['state'], 'held')
+        self.assertEqual(task_node['properties']['writerOwnership'], 'delegated')
+        self.assertFalse(any(edge['type'] == 'has-next-action' for edge in graph['edges']))
+
+        # Re-entering source cannot bypass WRITER_CONFLICT by changing scopeRef while targeting review.json.
+        review_sha = hashlib.sha256((self.work / 'review.json').read_bytes()).hexdigest()
+        reprepare = call(
+            'prepare',
+            **{
+                **contract,
+                'scopeRef': 'fresh-scope-same-output',
+                'deadlineMs': int(time.time() * 1000) + 20000,
+                'writeScope': {
+                    'authoritySourceRef': 'drain.json',
+                    'outputs': [{'path': 'review.json', 'expectedSha256': review_sha, 'expectedEffect': 'Second write attempt'}],
+                },
+            },
+        )
+        self.assertTrue(reprepare['isError'], reprepare)
+        self.assertEqual(reprepare['structuredContent']['reason'], 'WRITER_CONFLICT')
+
+        # Corrupting carrier.sqlite switches executionOwnership to unavailable and holds applicationGraph safely.
+        sqlite_path = next((self.state / 'native-executions').rglob('carrier.sqlite'))
+        sqlite_path.write_bytes(b'corrupt carrier bytes')
+        corrupt_inspected = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertEqual(corrupt_inspected['executionOwnership']['state'], 'unavailable')
+        self.assertEqual(corrupt_inspected['executionOwnership']['conflictingCheckpointOutputs'], [])
+        corrupt_node = corrupt_inspected['applicationGraph']['nodes'][0]
+        self.assertEqual(corrupt_node['properties']['state'], 'held')
+        self.assertEqual(corrupt_node['properties']['writerOwnership'], 'unknown')
+        self.assertFalse(any(edge['type'] == 'has-next-action' for edge in corrupt_inspected['applicationGraph']['edges']))
+
+    def test_active_transfer_blocks_overlapping_output_across_distinct_scope_ref(self):
+        contract = self.execution_write_contract()
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        self.execution_intake(call, contract)
+        overlapping = call(
+            'prepare',
+            **{
+                **contract,
+                'scopeRef': 'second-scope-overlapping-output',
+                'deadlineMs': int(time.time() * 1000) + 20000,
+            },
+        )
+        self.assertTrue(overlapping['isError'], overlapping)
+        self.assertEqual(overlapping['structuredContent']['reason'], 'SCOPE_BUSY')
+
 
 
     def test_full_snapshot_retained_cursor_upgrade(self):

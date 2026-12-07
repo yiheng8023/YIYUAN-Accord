@@ -900,6 +900,91 @@ console.log(JSON.stringify({mode,result,error,before:exact,beforeSettlement,afte
                             self.assertEqual(result['error']['code'], 'EXTERNAL_TARGET_NOT_SETTLEABLE')
                         self.assertEqual(result['after']['revision'], result['beforeSettlement']['revision'])
 
+    def test_list_scopes_exposes_write_outputs_across_read_only_and_rejects_after_close(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const crypto = require('node:crypto');
+const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const source = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 'turn-1', callId: 'call-1'};
+const plan = {
+  scopeRef: 'scope-list-test',
+  cwd: process.cwd(),
+  deadlineMs: 1000,
+  sandbox: 'workspace-write',
+  intake: 'Inspect bounded outputs.',
+  writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'out-a.json', expectedSha256: null, expectedEffect: 'Write output'}]},
+};
+const basis = {epoch: 'epoch-1'};
+const initial = {
+  kind: 'external-source-handoff/v1',
+  transferId: 'transfer-list-1',
+  scopeRef: 'scope-list-test',
+  plan,
+  source,
+  basis,
+  planDigest: hash({plan, source, basis}),
+  writer: 'source',
+  writerThreadId: 'source',
+  phase: 'prepared',
+};
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+rw.bindScope('scope-list-test', 'source');
+const begun = rw.begin('transfer-list-1', initial.planDigest, initial);
+const activeRw = rw.listScopes();
+const ro = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const activeRo = ro.listScopes();
+ro.close();
+const settledState = {
+  ...initial,
+  phase: 'external-completed',
+  writer: 'target',
+  writerThreadId: 'target-thread',
+  target: {threadId: 'target-thread'},
+  connection: {connectionId: 'conn-1', hostVersion: 'fixture'},
+  turnStarts: 3,
+  sourceRecovery: 'controller-owned',
+  pendingEffect: null,
+  release: {kind: 'cooperative-duty-release', sourceThreadId: 'source', callId: 'call-1', epoch: 'epoch-1'},
+  firstContinuation: {threadId: 'target-thread', turnId: 'turn-cont', terminal: 'completed'},
+  postReleaseTurn: {threadId: 'target-thread', turnId: 'turn-post', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
+  verification: {prepare: 'e1', targetCreated: 'e2', commit: 'e3', release: 'e4', result: 'e5', closed: 'e6'},
+  nativeClosed: {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, recoveryRequired: false, terminationAttempt: null},
+};
+const cas = rw.compareAndSet('transfer-list-1', begun.revision, settledState, begun.lease);
+rw.settleExternal('transfer-list-1', cas.revision, cas.lease);
+rw.close();
+let closedErr = null;
+try { rw.listScopes(); } catch (err) { closedErr = err.code || err.message; }
+const roAfter = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const settledRo = roAfter.listScopes();
+roAfter.close();
+let roClosedErr = null;
+try { roAfter.listScopes(); } catch (err) { roClosedErr = err.code || err.message; }
+console.log(JSON.stringify({activeRw, activeRo, settledRo, closedErr, roClosedErr}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-list-scopes-') as directory:
+            run = subprocess.run(
+                ['node', '-e', script, str(PLUGIN_RECORDER), str(Path(directory) / 'carrier.sqlite')],
+                cwd=ROOT,
+                text=True,
+                encoding='utf-8',
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            data = json.loads(run.stdout)
+            self.assertEqual(data['activeRw'], data['activeRo'])
+            self.assertEqual(data['activeRw'][0]['activeTransferId'], 'transfer-list-1')
+            self.assertEqual(data['activeRw'][0]['writeOutputs'], ['out-a.json'])
+            self.assertIs(data['activeRw'][0]['settled'], False)
+            self.assertEqual(data['settledRo'][0]['writerThreadId'], 'target-thread')
+            self.assertIsNone(data['settledRo'][0]['activeTransferId'])
+            self.assertIs(data['settledRo'][0]['settled'], True)
+            self.assertEqual(data['settledRo'][0]['phase'], 'external-completed')
+            self.assertEqual(data['settledRo'][0]['writeOutputs'], ['out-a.json'])
+            self.assertEqual(data['closedErr'], 'RECORDER_CLOSED')
+            self.assertEqual(data['roClosedErr'], 'RECORDER_CLOSED')
+
 
 if __name__ == "__main__":
     unittest.main()

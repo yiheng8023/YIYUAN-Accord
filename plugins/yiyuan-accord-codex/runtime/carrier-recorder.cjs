@@ -623,6 +623,71 @@ function openCarrierRecorder(options) {
     return scopeView(row);
   }
 
+  function listScopes() {
+    ensureOpen();
+    return transaction(database, 'DEFERRED', () => {
+      const scopes = database.prepare(
+        'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes ORDER BY scope_ref',
+      ).all();
+      const transfers = database.prepare(
+        'SELECT transfer_id, scope_ref, revision, state_json, settled FROM transfers ORDER BY scope_ref, revision DESC, transfer_id DESC',
+      ).all();
+      const byScope = new Map();
+      for (const row of transfers) {
+        let bucket = byScope.get(row.scope_ref);
+        if (!bucket) {
+          bucket = [];
+          byScope.set(row.scope_ref, bucket);
+        }
+        bucket.push({row, state: parseState(row.state_json)});
+      }
+      const extractOutputs = (state) => Array.isArray(state?.plan?.writeScope?.outputs)
+        ? state.plan.writeScope.outputs.filter((item) => typeof item?.path === 'string' && item.path.trim()).map((item) => item.path)
+        : [];
+      return immutable(scopes.map((row) => {
+        const candidates = byScope.get(row.scope_ref) || [];
+        let chosen = null;
+        const writeOutputs = [];
+        if (row.active_transfer_id !== null) {
+          chosen = candidates.find((entry) => entry.row.transfer_id === row.active_transfer_id) || null;
+          writeOutputs.push(...extractOutputs(chosen?.state));
+        } else {
+          const matching = candidates.filter((entry) => entry.state.writerThreadId === row.writer_thread_id);
+          chosen = matching[0] || candidates[0] || null;
+          const seen = new Set();
+          for (const entry of matching) {
+            for (const rel of extractOutputs(entry.state)) {
+              if (!seen.has(rel)) {
+                seen.add(rel);
+                writeOutputs.push(rel);
+              }
+            }
+          }
+        }
+        const chosenState = chosen?.state || null;
+        const cleanSourceHold = Boolean(
+          ['held', 'cancelled-held'].includes(chosenState?.phase) &&
+          row.writer_thread_id === chosenState?.source?.threadId &&
+          chosenState?.pendingEffect === null &&
+          chosenState?.nativeClosed?.closed === true,
+        );
+        return {
+          scopeRef: row.scope_ref,
+          writerThreadId: row.writer_thread_id,
+          activeTransferId: row.active_transfer_id,
+          token: row.fence_token,
+          transferId: chosen ? chosen.row.transfer_id : null,
+          revision: chosen ? chosen.row.revision : null,
+          settled: chosen ? chosen.row.settled === 1 : null,
+          phase: typeof chosenState?.phase === 'string' ? chosenState.phase : null,
+          sandbox: typeof chosenState?.plan?.sandbox === 'string' ? chosenState.plan.sandbox : null,
+          cleanSourceHold,
+          writeOutputs,
+        };
+      }));
+    });
+  }
+
   function claimScope(scopeRef, expectedScope) {
     // The caller separately verifies that the previous controller is quiescent.
     // This rotates a cooperating-controller fence; it grants no writer authority.
@@ -998,8 +1063,8 @@ function openCarrierRecorder(options) {
     });
   }
 
-  if (readOnly) return Object.freeze({readScope, read, close});
-  return Object.freeze({bindScope, readScope, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
+  if (readOnly) return Object.freeze({readScope, listScopes, read, close});
+  return Object.freeze({bindScope, readScope, listScopes, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 
