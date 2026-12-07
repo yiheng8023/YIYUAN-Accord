@@ -14,7 +14,8 @@
 
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 
-- 交接应用图重开账本时使用只读连接，可以读取尚未合并的 WAL。Pi 扩展独立于它用不到的 Codex 入口文字构建。[多宿主与图复验](docs/operations/PLAN-v3.3.md#current-work)
+- 交接应用图重开账本时使用只读连接，可以读取尚未合并的 WAL。[图复验](docs/operations/PLAN-v3.3.md#current-work)
+- Pi 源码预览可独立构建，补充项目 Skill 发现、显式调用和会话续接的原生指引。DeepSeek 首用示例支持两版 Windows PowerShell，已有目标时拒绝覆盖并返回失败。[Pi 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [DeepSeek 首用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use)
 
 - 获准写入的接收方在首次续作时会收到账本已确认的写权分配、提交修订和审批依据，可据实完成作用域内的交付。[写权回执与核验](docs/operations/PLAN-v3.3.md#r204-writer-assignment)
 

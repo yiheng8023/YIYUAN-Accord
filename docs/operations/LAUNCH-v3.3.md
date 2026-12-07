@@ -371,4 +371,4 @@ Retain configuration, input/intervention timelines, outputs, independent checks,
 ### 跨宿主证据边界与剩余缺口清单
 
 - **已封闭可复用（沿用原实证与本轮增补）**：PR `#14` 路径对象身份/大小写交替/`<4KB` 对账（Windows & WSL POSIX 非 root 各 `17/17`）；PR `#17` 交错持久化/定向 `PostToolUse` 失败提醒结算（`46/46`）；PR `#18` `dsh` 首用装配与写前预检不覆盖；PR `#19` 公开证据索引与本地死链清理；PR `#20` `2026-12-04` 四宿主版本漂移探测、`Pi 1.8.0` 报文实证、`dsh 0.2.2-rc.5` 实模配对与 `agy 1.5.24` 代理归因修正；以及本节非 Codex 发行说明草案与冷接收/唯一写权实演。
-- **仍待外部动作或主线收口**：(1) 用户脱离本地 HTTPS 代理证书阻断后在本机原生终端补测 `agy 1.5.24` 远端登录与真实模型 `session/fork`；(2) Codex 桌面/IDE 残留入口核验、跨轮 `checkpointExtension` 恢复修复核收、主线复核已合入宿主集成分支的五案、整版 Astra 独立审核及 `v3.3.20` 正式发版决策（仍归主线与用户共同把关）；(3) `Claude Code` 在线入口与 `exp/cloud-portable-bundle`（PR `#13`）延续独立探索边界，不阻塞 3.3.20。
+- **现行进度。** 已核桌面停启后的实际调用和共享 IDE 的加载、交付及退出，最终候选只复核受变更影响的入口。主线继续核 A05 写权、多页续绑与整版发行条件。Antigravity 的远端登录及 `session/fork` 待适用的原生环境实测。Claude Code 在线入口与 PR #13 继续按云端探索处理。[桌面和 IDE 实证](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7455089092) · [发版条件和分工](PLAN-v3.3.md#current-work)
