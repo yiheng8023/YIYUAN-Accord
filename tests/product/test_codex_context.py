@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, append_assistant_padding, hook_input_provenance, host_input_provenance, output_contract, rollout_event,
+    NativeStateMcpFixture, append_assistant_padding, attributed_message, hook_message,
+    hook_input_provenance, host_input_provenance, output_contract, rollout_event,
     rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
 )
 
@@ -1272,18 +1273,13 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         base = deepcopy(old_rows[0])
         base['payload']['history_base'] = {'thread_id': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
                                            'end_ordinal_exclusive': ordinal, 'end_byte_offset': cut}
-        def message(role, value, kind, source):
-            return rollout_item('message', id=role + '-item', role=role,
-                content=[{'type': 'input_text', 'text': value}], internal_chat_message_metadata_passthrough={
-                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [source]})
-        user_source = {'provenance': {'type': 'user'}}
-        hook_source = hook_input_provenance()
+
         def root_rows(turn, text, *, permissions=False, trigger=None):
             meta['turn_id'] = turn
             start = started_root(turn, trigger, 11)
             return [start, *([permission_snapshot()] if permissions else []),
                 rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}),
-                message('user', text, 'user.text', user_source),
+                typed_user_text(turn, 'user-item', text),
                 rollout_event('item_completed', thread_id=session, turn_id=turn, started_at_ms=12, completed_at_ms=13,
                     item={'type': 'UserMessage', 'id': 'user-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]})]
         turn, text = 'new-paginated-root', 'Read the pending deliverable.'
@@ -1292,7 +1288,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             original_text = 'Read the deliverable.' if edited else text
             interrupted = root_rows(interrupted_turn, original_text)
             original_notice = self.submit_native_prompt(original_text, old, meta)['hookSpecificOutput']['additionalContext']
-            interrupted.extend([message('developer', original_notice, 'hooks.additional_context', hook_source),
+            interrupted.extend([hook_message(interrupted_turn, original_notice),
                                 rollout_event('token_count', info=None, rate_limits=None),
                                 rollout_event('turn_aborted', turn_id=interrupted_turn, reason='interrupted')])
             for row in rows_at(interrupted, ordinal):
@@ -1303,7 +1299,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                                                trigger='edit_user_message' if edited else None)]
         self.write_rollout(child, rows_at(successor, ordinal))
         notice = self.submit_native_prompt(text, child, meta)['hookSpecificOutput']['additionalContext']
-        successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+        successor.append(hook_message(turn, notice))
         if adopted:
             successor.append(rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=14))
             later = 'Check the same result before continuing.'
@@ -1315,7 +1311,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             settings_applied = applied_settings(session, settings)
 
             def ambient(role, kind, value):
-                row = message(role, value, kind, host_input_provenance())
+                row = attributed_message(meta['turn_id'], role, value, kind, host_input_provenance())
                 row['payload']['internal_chat_message_metadata_passthrough']['create_time'] = 1.0
                 row['metadata'] = {'client_authored': False, 'history_sequence': 2,
                                    'sampled_through_sequence': 1, 'model_search_state': 'unused'}
@@ -1333,11 +1329,11 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                               ambient('developer', 'collaboration_mode.instructions', 'Host settings.'),
                               environment, delta, context, *originals])
             notice = self.submit_native_prompt(later, child, meta)['hookSpecificOutput']['additionalContext']
-            successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+            successor.append(hook_message(meta['turn_id'], notice))
             steering = 'Keep the pending result open while checking.'
             successor.extend(root_rows(meta['turn_id'], steering)[2:])
             notice = self.submit_native_prompt(steering, child, meta)['hookSpecificOutput']['additionalContext']
-            successor.append(message('developer', notice, 'hooks.additional_context', hook_source))
+            successor.append(hook_message(meta['turn_id'], notice))
         self.write_rollout(child, rows_at(successor, ordinal))
         before = self.state_snapshot()
         call = self.direct_state_caller(timeout=20) if adopted else None
@@ -1368,7 +1364,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             delta['payload']['state']['environments']['current_date'] = date
             self.write_rollout(child, rows_at(successor, ordinal))
 
-            pending = message('user', 'Uncaptured turn input', 'user.text', user_source)
+            pending = typed_user_text(meta['turn_id'], 'user-item', 'Uncaptured turn input')
             self.append_rollout(child, rows_at([pending], ordinal + len(successor))[0])
             self.assertTrue(review(digest)['isError'])
             self.assertEqual(self.state_snapshot(), before)
@@ -1429,7 +1425,7 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                 if fault == 'cut-tails': changed[0]['payload']['history_base']['end_byte_offset'] -= 1
                 if fault == 'permission-change': changed[3]['payload']['state']['permissions']['instructions'] = 'different'
                 if fault == 'settings-change': changed[1]['payload']['thread_settings']['approvals_reviewer'] = 'different'
-                if fault == 'earlier-input': changed.insert(2, message('user', 'Unreviewed', 'user.text', user_source))
+                if fault == 'earlier-input': changed.insert(2, typed_user_text(meta['turn_id'], 'user-item', 'Unreviewed'))
                 self.write_rollout(child, rows_at(changed, ordinal))
                 denied = bind()
                 self.assert_mcp_error(denied, 'native-input-evidence-unavailable')

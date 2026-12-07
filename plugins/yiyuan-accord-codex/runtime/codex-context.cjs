@@ -2901,10 +2901,26 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
 // Empty, long or unordered rows can prevent a match but cannot certify one.
 function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
   if (scan.recentOnly) {
-    // A large record can hide the receipt from sparse timestamp probes.
-    const start = Math.max(0, size - MAX_TAIL_BYTES);
-    const rows = completeLines(readSlice(fd, start, size - start, TAIL_BYTES), start, start > 0);
-    return recentCapturedInput(rows, binding, scan, marker, sourceRef);
+    // Keep a split row and its two successors, even across several blocks.
+    const floor = Math.max(0, size - MAX_LONG_BYTES);
+    let next;
+    for (let end = size; end > floor;) {
+      const start = Math.max(floor, end - MAX_TAIL_BYTES);
+      const block = readSlice(fd, start, end - start, TAIL_BYTES);
+      const bytes = next ? Buffer.concat([block, next]) : block;
+      if (bytes.includes(scan.recentReceipt.epoch)) {
+        const found = recentCapturedInput(completeLines(bytes, start, start > 0), binding, scan, marker, sourceRef);
+        if (found) return found;
+      }
+      let newline = -1;
+      for (let i = 0; i < 3; i++) {
+        newline = bytes.indexOf(10, newline + 1);
+        if (newline < 0) break;
+      }
+      next = newline < 0 ? bytes : bytes.subarray(0, newline + 1);
+      end = start;
+    }
+    return null;
   }
   const start = scan.retainedCursor?.endOffset ?? 0;
   let pages = 32;

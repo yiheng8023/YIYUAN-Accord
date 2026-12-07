@@ -57,6 +57,16 @@ def hook_input_provenance():
     return {'provenance': {'type': 'harness', 'hook': True}}
 
 
+def attributed_message(turn, role, content, kind, attribution):
+    return rollout_text_message(content, role=role, id=role + '-item',
+        internal_chat_message_metadata_passthrough={
+            'turn_id': turn, 'content_item_kinds': [kind], 'content_item_metadata': [attribution]})
+
+
+def hook_message(turn, notice):
+    return attributed_message(turn, 'developer', notice, 'hooks.additional_context', hook_input_provenance())
+
+
 def host_input_provenance():
     return {'provenance': {'type': 'harness', 'hook': False}}
 
@@ -4262,16 +4272,11 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         notice = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
         stamp = clock.isoformat()
         os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
-        def message(role, content, kind, attribution):
-            return rollout_item('message', id=role + '-item', role=role,
-                content=[input_text(content)], internal_chat_message_metadata_passthrough={
-                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [attribution]})
-        hook_metadata = hook_input_provenance()
-        rows = [message('user', text, 'user.text', {'provenance': {'type': 'user'}}),
+        rows = [typed_user_text(meta['turn_id'], 'user-item', text),
             rollout_event('item_completed', thread_id=meta['session_id'],
                 turn_id=meta['turn_id'], started_at_ms=10, completed_at_ms=10,
                 item={'type': 'UserMessage', 'id': 'native-completed', 'content': [{'type': 'text', 'text': text, 'text_elements': []}]}),
-            message('developer', notice, 'hooks.additional_context', hook_metadata)]
+            hook_message(meta['turn_id'], notice)]
         offset = path.stat().st_size
         for index, row in enumerate(rows):
             self.append_rollout(path, {'timestamp': stamp, 'ordinal': 100 + index, **row})
@@ -4301,17 +4306,15 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, initial['nativeInputEvidence']['cursor'])['isError'])
         # The original input is now beyond a 16 MiB suffix. Equal later text with
         # a different receipt epoch cannot substitute for the exact older triplet.
-        if not switch_rollout:
-            timed_rows(1, 2250)
+        timed_rows(1, 2250)
         duplicate = json.loads(json.dumps(rows))
         duplicate[2]['payload']['content'][0]['text'] = notice.replace(snapshot['epoch'], initial['epoch'])
         for index, row in enumerate(duplicate):
             self.append_rollout(path, {'timestamp': (clock + timedelta(seconds=2251)).isoformat(), 'ordinal': 2400 + index, **row})
-        if not switch_rollout:
-            self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
+        self.assertGreater(path.stat().st_size - offset, 16 * 1024 * 1024)
         # Even a later unseen input cannot be acknowledged by this one positive witness.
         if switch_rollout:
-            self.append_rollout(path, message('user', 'Halt the pending write.', 'user.text', {'provenance': {'type': 'user'}}))
+            self.append_rollout(path, typed_user_text(meta['turn_id'], 'user-item', 'Halt the pending write.'))
         else:
             self.append_native_message(text='Halt the pending write.', id='newer-uncaptured')
         held = self.native_input_preview()
