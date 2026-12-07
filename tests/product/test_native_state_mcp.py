@@ -7423,8 +7423,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     self.assertEqual(value['diagnostic']['stage'], 'source-check')
                     self.assertFalse(value['diagnostic']['observations'][-1]['gates']['noPendingInputs'])
 
-    def test_post_transfer_source_reentry_reports_delegated_writer_and_blocks_overlapping_scope(self):
-        # Baseline: no native-executions directory yields no executionOwnership and creates nothing on disk.
+    def test_clean_task_without_execution_storage_omits_ownership(self):
         self.native_context()
         self.assert_bound(
             self.native_input_preview()['epoch'], 0,
@@ -7437,8 +7436,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(clean_state['applicationGraph']['nodes'][0]['properties']['state'], 'active')
         self.assertFalse((self.state / 'native-executions').exists())
 
-        # Full settled workspace-write delegation: target becomes settled writer for review.json.
-        self.setUp()
+    def test_post_transfer_source_reentry_reports_delegated_writer_and_blocks_overlapping_scope(self):
         contract = self.execution_write_contract()
         _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
         operation_id = self.execution_intake(call, contract)
@@ -7453,7 +7451,6 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         completed = self.execution_at_phase(call, operation_id, 'completed')
         target_thread_id = completed['target']['threadId']
 
-        # Re-entering source inspects state and sees delegated ownership + held graph node (no token leak).
         reentry_caller = self.direct_state_caller()
         inspected = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
         ownership = inspected.get('executionOwnership')
@@ -7474,7 +7471,6 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(task_node['properties']['writerOwnership'], 'delegated')
         self.assertFalse(any(edge['type'] == 'has-next-action' for edge in graph['edges']))
 
-        # Re-entering source cannot bypass WRITER_CONFLICT by changing scopeRef while targeting review.json.
         review_sha = hashlib.sha256((self.work / 'review.json').read_bytes()).hexdigest()
         reprepare = call(
             'prepare',
@@ -7491,7 +7487,6 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertTrue(reprepare['isError'], reprepare)
         self.assertEqual(reprepare['structuredContent']['reason'], 'WRITER_CONFLICT')
 
-        # Corrupting carrier.sqlite switches executionOwnership to unavailable and holds applicationGraph safely.
         sqlite_path = next((self.state / 'native-executions').rglob('carrier.sqlite'))
         sqlite_path.write_bytes(b'corrupt carrier bytes')
         corrupt_inspected = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
@@ -7501,6 +7496,17 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(corrupt_node['properties']['state'], 'held')
         self.assertEqual(corrupt_node['properties']['writerOwnership'], 'unknown')
         self.assertFalse(any(edge['type'] == 'has-next-action' for edge in corrupt_inspected['applicationGraph']['edges']))
+
+        sqlite_path.unlink()
+        try:
+            os.symlink(self.root / 'missing-carrier.sqlite', sqlite_path)
+            symlink_available = True
+        except OSError:
+            symlink_available = False
+        if symlink_available:
+            dangling_inspected = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual(dangling_inspected['executionOwnership']['state'], 'unavailable')
+            self.assertEqual(dangling_inspected['applicationGraph']['nodes'][0]['properties']['writerOwnership'], 'unknown')
 
     def test_active_transfer_blocks_overlapping_output_across_distinct_scope_ref(self):
         contract = self.execution_write_contract()

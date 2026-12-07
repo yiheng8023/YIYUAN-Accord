@@ -41,6 +41,13 @@ function safeDirectory(directory, create = false) {
   if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink() || !samePath(fs.realpathSync(directory), directory)) fail('unsafe-execution-directory');
   return directory;
 }
+function lstatKind(targetPath) {
+  try { return fs.lstatSync(targetPath); }
+  catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 /** 只读检查当前任务在独立执行作用域中的写权属记录，不创建目录或 SQLite 文件。 */
 function inspectExecutionOwnership(source, cwd, storageRoot = null) {
   const base = path.resolve(
@@ -51,13 +58,17 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null) {
       return null;
     }
     const nativeExecRoot = path.join(base, 'native-executions');
-    if (!fs.existsSync(nativeExecRoot)) return null;
+    if (lstatKind(nativeExecRoot) === null) return null;
     safeDirectory(nativeExecRoot, false);
     const dir = path.join(nativeExecRoot, hash(JSON.stringify({threadId: source.threadId, cwd: fs.realpathSync(cwd)})));
-    if (!fs.existsSync(dir)) return null;
+    if (lstatKind(dir) === null) return null;
     safeDirectory(dir, false);
     const dbPath = path.join(dir, 'carrier.sqlite');
-    if (!fs.existsSync(dbPath)) return null;
+    const dbStat = lstatKind(dbPath);
+    if (dbStat === null) return null;
+    if (!dbStat.isFile() || dbStat.isSymbolicLink() || dbStat.nlink !== 1 || !samePath(fs.realpathSync(dbPath), dbPath)) {
+      fail('DATABASE_PATH_UNSAFE');
+    }
     const recorder = openCarrierRecorder({path: dbPath, readOnly: true});
     let rawScopes;
     try {

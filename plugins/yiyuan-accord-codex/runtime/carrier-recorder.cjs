@@ -630,7 +630,7 @@ function openCarrierRecorder(options) {
         'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes ORDER BY scope_ref',
       ).all();
       const transfers = database.prepare(
-        'SELECT transfer_id, scope_ref, revision, state_json, settled FROM transfers ORDER BY scope_ref, revision DESC, transfer_id DESC',
+        'SELECT transfer_id, scope_ref, revision, state_json, settled FROM transfers ORDER BY scope_ref',
       ).all();
       const byScope = new Map();
       for (const row of transfers) {
@@ -644,8 +644,13 @@ function openCarrierRecorder(options) {
       const extractOutputs = (state) => Array.isArray(state?.plan?.writeScope?.outputs)
         ? state.plan.writeScope.outputs.filter((item) => typeof item?.path === 'string' && item.path.trim()).map((item) => item.path)
         : [];
+      const orderDesc = (a, b) => (
+        (Number(b.state?.plan?.deadlineMs ?? 0) - Number(a.state?.plan?.deadlineMs ?? 0)) ||
+        (b.row.revision - a.row.revision) ||
+        b.row.transfer_id.localeCompare(a.row.transfer_id)
+      );
       return immutable(scopes.map((row) => {
-        const candidates = byScope.get(row.scope_ref) || [];
+        const candidates = (byScope.get(row.scope_ref) || []).slice().sort(orderDesc);
         let chosen = null;
         const writeOutputs = [];
         if (row.active_transfer_id !== null) {
@@ -656,6 +661,10 @@ function openCarrierRecorder(options) {
           chosen = matching[0] || candidates[0] || null;
           const seen = new Set();
           for (const entry of matching) {
+            if (entry.state.phase === 'failed-source-reconciled' &&
+                entry.state.writerThreadId === entry.state.source?.threadId) {
+              continue;
+            }
             for (const rel of extractOutputs(entry.state)) {
               if (!seen.has(rel)) {
                 seen.add(rel);

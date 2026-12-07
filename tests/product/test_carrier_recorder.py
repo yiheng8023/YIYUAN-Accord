@@ -985,6 +985,64 @@ console.log(JSON.stringify({activeRw, activeRo, settledRo, closedErr, roClosedEr
             self.assertEqual(data['closedErr'], 'RECORDER_CLOSED')
             self.assertEqual(data['roClosedErr'], 'RECORDER_CLOSED')
 
+            # Newer lower-revision transfer (higher plan.deadlineMs) must supersede older higher-revision transfer on the same scope.
+            multi = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const crypto = require('node:crypto');
+const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const source = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 'turn-1', callId: 'call-1'};
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+rw.bindScope('scope-multi', 'source');
+const p1 = {scopeRef: 'scope-multi', cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: 'First attempt.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'old.json', expectedSha256: null, expectedEffect: 'Old'}]}};
+const s1 = {kind: 'external-source-handoff/v1', transferId: 'z-old-transfer', scopeRef: 'scope-multi', plan: p1, source, basis: {epoch: 'e1'}, planDigest: hash({plan: p1, source, basis: {epoch: 'e1'}}), writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const b1 = rw.begin('z-old-transfer', s1.planDigest, s1);
+const c1a = rw.compareAndSet('z-old-transfer', b1.revision, {...s1, phase: 'held'}, b1.lease);
+const c1 = rw.compareAndSet('z-old-transfer', c1a.revision, {...s1, phase: 'held', sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null, failure: {writerTransferred: false, targetThreadId: null}}, c1a.lease);
+const settledOld = rw.settleFailedTransfer('z-old-transfer', c1.revision, c1.lease, {
+  kind: 'failed-transfer',
+  originalPhase: 'held',
+  originalPendingEffect: null,
+  originalFailure: {writerTransferred: false, targetThreadId: null},
+  connection: {connectionId: 'conn-1', hostVersion: 'fixture'},
+  sourceReadDigest: 'a'.repeat(64),
+  targetReadDigest: null,
+  verificationSourceRef: 'check-1',
+  evidenceRefs: {priorAttempt: 'e0', effects: 'e1', sourceRecovery: 'e2', target: 'e3'},
+});
+const claimed = rw.claimScope('scope-multi', settledOld.scope);
+const p2 = {scopeRef: 'scope-multi', cwd: process.cwd(), deadlineMs: 2000, sandbox: 'workspace-write', intake: 'Second attempt.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'new.json', expectedSha256: null, expectedEffect: 'New'}]}};
+const s2 = {kind: 'external-source-handoff/v1', transferId: 'a-new-transfer', scopeRef: 'scope-multi', plan: p2, source, basis: {epoch: 'e2'}, planDigest: hash({plan: p2, source, basis: {epoch: 'e2'}}), writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const b2 = rw.beginFromScope('a-new-transfer', s2.planDigest, s2, claimed.scope);
+const c2 = rw.compareAndSet('a-new-transfer', b2.revision, {...s2, phase: 'held', sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null, failure: {writerTransferred: false, targetThreadId: null}}, b2.lease);
+rw.settleFailedTransfer('a-new-transfer', c2.revision, c2.lease, {
+  kind: 'failed-transfer',
+  originalPhase: 'held',
+  originalPendingEffect: null,
+  originalFailure: {writerTransferred: false, targetThreadId: null},
+  connection: {connectionId: 'conn-1', hostVersion: 'fixture'},
+  sourceReadDigest: 'b'.repeat(64),
+  targetReadDigest: null,
+  verificationSourceRef: 'check-2',
+  evidenceRefs: {priorAttempt: 'e4', effects: 'e5', sourceRecovery: 'e6', target: 'e7'},
+});
+const scopes = rw.listScopes();
+rw.close();
+console.log(JSON.stringify(scopes));
+'''
+            run2 = subprocess.run(
+                ['node', '-e', multi, str(PLUGIN_RECORDER), str(Path(directory) / 'carrier-multi.sqlite')],
+                cwd=ROOT,
+                text=True,
+                encoding='utf-8',
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(run2.returncode, 0, run2.stderr)
+            scopes = json.loads(run2.stdout)
+            self.assertEqual(scopes[0]['transferId'], 'a-new-transfer')
+            self.assertEqual(scopes[0]['revision'], 2)
+            self.assertEqual(scopes[0]['writeOutputs'], [])
+
 
 if __name__ == "__main__":
     unittest.main()
