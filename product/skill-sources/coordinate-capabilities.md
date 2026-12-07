@@ -101,12 +101,11 @@ metadata exists. Keep requested and observed settings distinct; parent metadata,
 request arguments and self-reported names do not establish that observation.
 Retain unknowns and correct the affected allocation when evidence warrants it.
 
-When a successor must take responsibility, check the host's handoff interface.
-In Codex, inspect task state. A controller-owned source proposes transfer with
-the registered `accord_request_handoff`. An ordinary root with
-`coordinate_task_execution` can use `prepare` after binding the authorized
-scope and quiescence evidence. Verify takeover before releasing that scope.
-Verify host resumption separately if work must survive source exit.
+When a successor must take responsibility, check the host's
+[native interface](references/native-capabilities.md) for the current owner.
+Bind the authorized scope and verify that writes have stopped. Confirm takeover
+before releasing that scope. Check resumption separately if work must survive
+source exit.
 
 Delegate material independent review when host rules permit and parallel work
 can advance. Bind the goal, frozen sources, read-only scope, expected findings

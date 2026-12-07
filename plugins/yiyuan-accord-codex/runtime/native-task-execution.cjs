@@ -1000,7 +1000,9 @@ function createNativeTaskExecution(options) {
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
   const helperPath = require.resolve('./codex-capabilities.cjs');
-  const reviewedSkillRead = {helperPath, args: ['prepare', '--cwd', '.']};
+  const codexPath = process.env.CODEX_CLI_PATH || undefined;
+  const rootLauncher = codexPath ? ['--codex', codexPath] : [];
+  const reviewedSkillRead = {helperPath, args: ['prepare', '--cwd', '.', ...rootLauncher]};
   function inventoryFallback(args, source, phrases, missingWorkspace = false) {
     if (!source) return null;
     const root = source.threadId === source.sessionTreeId;
@@ -1009,14 +1011,14 @@ function createNativeTaskExecution(options) {
       reason: root ? 'native-workspace-unavailable' : 'shared-session-scope-requires-reconciliation',
       inventoryRead: {helperPath,
         args: ['inventory', '--cwd', root ? '.' : args.cwd, ...phrases.flatMap(phrase => ['--skill-query', phrase]),
-          ...(Object.hasOwn(args, 'semanticOffset') ? ['--semantic-offset', String(args.semanticOffset)] : [])]},
+          ...(Object.hasOwn(args, 'semanticOffset') ? ['--semantic-offset', String(args.semanticOffset)] : []),
+          ...(root ? rootLauncher : [])]},
       ...(root ? {reviewedSkillRead} : {}),
       claimLimit: 'Use Node in the authorized task workspace. Review the source and policy before use.'}};
   }
   async function queryCapabilities(args, method = 'inventory', useInCurrentTask = false) {
     if (capabilitiesPending.size >= 2) fail('capability-query-busy');
-    const query = {cwd: args.cwd};
-    if (process.env.CODEX_CLI_PATH) query.codexPath = process.env.CODEX_CLI_PATH;
+    const query = {cwd: args.cwd, codexPath};
     if (Object.hasOwn(args, 'skillQuery')) query.skillQuery = args.skillQuery;
     if (Object.hasOwn(args, 'semanticOffset')) query.semanticOffset = args.semanticOffset;
     if (useInCurrentTask) query.useInCurrentTask = true;

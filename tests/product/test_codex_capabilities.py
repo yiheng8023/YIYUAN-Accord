@@ -1030,7 +1030,8 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
     def test_conflicting_workspaces_offer_current_task_review_only_in_the_executor(self):
         fixture, request = self.execution_skill()
         request['useInCurrentTask'] = True
-        _, responses, send, _ = self.start_execution_wire(capability_cli=fixture)
+        self.env['CODEX_CLI_PATH'] = str(fixture)
+        _, responses, send, _ = self.start_execution_wire(direct=True)
         self.catalog_workspace(send, responses)
         self.catalog_workspace(send, responses, cwd=self.root)
         args = {'cwd': str(self.root/'unverified'), 'skillRequest': request}
@@ -1041,8 +1042,8 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         recipe = result['reviewedSkillRead']
         lookup = search({'cwd': str(self.work), 'skillQuery': 'sample'})
         self.assertEqual(lookup['structuredContent']['reviewedSkillRead'], recipe)
-        self.assertEqual(recipe['args'], ['prepare', '--cwd', '.'])
-        command = [self.node, recipe['helperPath'], *recipe['args'], '--codex', str(fixture)]
+        self.assertEqual(recipe['args'], ['prepare', '--cwd', '.', '--codex', str(fixture)])
+        command = [self.node, recipe['helperPath'], *recipe['args']]
 
         def read():
             run = owned_run(command, cwd=self.work, input=json.dumps(request).encode())
@@ -1063,7 +1064,8 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
 
     def test_readonly_skill_catalog_uses_the_native_inventory_and_validates_its_scope(self):
         fixture, _ = self.execution_skill()
-        _, responses, send, legacy = self.start_execution_wire(capability_cli=fixture)
+        self.env['CODEX_CLI_PATH'] = str(fixture)
+        _, responses, send, legacy = self.start_execution_wire(direct=True)
         search = partial(self.search_catalog, send, responses)
         args = {'cwd': str(self.work), 'skillQuery': ['接续', 'unused description']}
         self.catalog_workspace(send, responses, turn_id='previous-turn')
@@ -1072,7 +1074,8 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(missing['workspaceObservation'], 'not-observed')
         recipe = missing['inventoryRead']
         self.assertEqual(recipe['args'][:3], ['inventory', '--cwd', '.'])
-        run = owned_run([self.node, recipe['helperPath'], *recipe['args'], '--codex', str(fixture)], cwd=self.work)
+        self.assertEqual(recipe['args'][-2:], ['--codex', str(fixture)])
+        run = owned_run([self.node, recipe['helperPath'], *recipe['args']], cwd=self.work)
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertTrue(os.path.samefile(json.loads(run.stdout)['cwd'], self.work))
         self.catalog_workspace(send, responses)

@@ -111,8 +111,9 @@ If the working directory is missing or conflicting, run the returned helper
 with Node in the current task's authorized directory. `inventoryRead` queries
 that directory. For `reviewedSkillRead`, pipe the same `skillRequest` as JSON
 to `prepare --cwd .` with `useInCurrentTask` set to true and both hashes pinned.
-Check the returned original and apply it within the delegation. Shared-session
-subtasks use their own permitted executor.
+Keep the returned arguments, including any root `--codex` launcher. Check the
+returned original and apply it within the delegation. Shared-session subtasks
+use their own permitted executor and launcher.
 If the host disallows the lookup,
 retain the discovery gap and continue with the available evidence. Parent
 receipt reads, execution preparation and task control stay with their owner.
@@ -192,6 +193,13 @@ claimed action. Retrieve needed missing output before dependent conclusions.
 Host-reported settings establish their stated scope; requested settings and
 self-reports do not substitute for observations. Missing metadata stays unknown.
 Source retrieval, understanding, adoption and causal value need distinct evidence.
+
+## Transfer responsibility
+
+Inspect task state first. A controller-owned source proposes transfer with the
+registered `accord_request_handoff`. An ordinary root with
+`coordinate_task_execution` can use `prepare` after binding the authorized
+scope and quiescence evidence.
 
 For execution with retained operation/evidence IDs and deadline/recovery controls,
 use the existing [native execution interface](../../deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface).
