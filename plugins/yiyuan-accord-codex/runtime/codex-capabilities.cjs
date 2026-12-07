@@ -795,5 +795,5 @@ if (require.main === module && process.platform === 'linux' && process.send && p
     message: ['INVALID_INPUT', 'LAUNCHER_UNAVAILABLE', 'NATIVE_QUERY_FAILED', 'bounded-capability-result-exceeded', 'CLEANUP_UNVERIFIED', 'SKILL_NOT_FOUND', 'SKILL_CATALOG_UNCONFIRMED', 'SKILL_DISABLED', 'SKILL_INVOCATION_RESTRICTED', 'SKILL_INVOCATION_REVIEW_REQUIRED', 'INVALID_SOURCE', 'SOURCE_CHANGED'].includes(error.code) ? error.message : 'capability preparation failed; inspect the selected source and host availability'},
     ...(error.processState ? {process: error.processState} : {})}) + '\n'); process.exitCode = 1;
 });
-module.exports = {inventory, prepare, prepareBatch, reviewedSkillItem, boundResult, launcher, invocationPolicy, requiresExplicitInvocation,
+module.exports = {helperPath: __filename, inventory, prepare, prepareBatch, reviewedSkillItem, boundResult, launcher, invocationPolicy, requiresExplicitInvocation,
   selectionOrigins, requestMentionsSkill, queryPhrases, semanticOffset, MAX_REVIEWED_SKILLS};

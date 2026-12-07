@@ -999,7 +999,7 @@ function createNativeTaskExecution(options) {
     const slot = requestOperations.get(requestId);
     if (slot) await stop(slot, 'Native MCP request cancelled');
   }
-  const helperPath = require.resolve('./codex-capabilities.cjs');
+  const {helperPath} = capabilities;
   const codexPath = process.env.CODEX_CLI_PATH || undefined;
   const rootLauncher = codexPath ? ['--codex', codexPath] : [];
   const reviewedSkillRead = {helperPath, args: ['prepare', '--cwd', '.', ...rootLauncher]};
