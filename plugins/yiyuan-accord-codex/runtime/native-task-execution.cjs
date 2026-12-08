@@ -65,16 +65,12 @@ function flipWindowsDriveCase(target) {
   const flipped = ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase();
   return flipped + target.slice(1);
 }
-function hashMatchesWorkspaceDir(threadId, candidateCwd, dirName) {
+function hashMatchesWorkspaceDir(threadId, candidateCwd, dirName, realCwd = null) {
   if (!text(candidateCwd) || !path.isAbsolute(candidateCwd)) return null;
-  const keys = process.platform === 'win32' ? [candidateCwd, candidateCwd.toLowerCase()] : [candidateCwd];
-  const matches = key => hash(JSON.stringify({threadId, cwd: key})) === dirName;
-  const recordedKey = keys.find(matches);
-  if (recordedKey) return recordedKey;
-  try {
-    const real = safeRealpath(candidateCwd);
-    return (process.platform === 'win32' ? [real, real.toLowerCase()] : [real]).find(matches) ?? null;
-  } catch (_) { return null; }
+  const keys = [candidateCwd];
+  if (process.platform === 'win32') keys.push(candidateCwd.toLowerCase());
+  if (realCwd && samePath(candidateCwd, realCwd)) keys.push(realCwd);
+  return keys.find(key => hash(JSON.stringify({threadId, cwd: key})) === dirName) ?? null;
 }
 function dirHasPersistedExecution(dirPath) {
   const dbPath = path.join(dirPath, 'carrier.sqlite');
@@ -276,14 +272,15 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
           unresolvedStatus = true;
           continue;
         }
-        let workspaceKey = hashMatchesWorkspaceDir(ownerThread, recordedCwd, dirName);
+        let workspaceKey = hashMatchesWorkspaceDir(ownerThread, recordedCwd, dirName,
+          ownerThread === threadId ? realCwd : null);
         if (!workspaceKey && ownerThread === threadId) {
           unresolvedStatus = true;
           const evidenceId = summary?.stateEvidence?.evidenceId;
           if (typeof evidenceId === 'string' && /^[a-f0-9]{64}$/.test(evidenceId)) {
             const evidence = readFile(path.join(dirPath, name, evidenceId + '.json'));
             if (hash(evidence) === evidenceId) {
-              workspaceKey = hashMatchesWorkspaceDir(ownerThread, JSON.parse(evidence)?.plan?.cwd, dirName);
+              workspaceKey = hashMatchesWorkspaceDir(ownerThread, JSON.parse(evidence)?.plan?.cwd, dirName, realCwd);
             }
           }
         }
@@ -314,14 +311,18 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
     let recorder;
     try {
       recorder = openCarrierRecorder({path: dbPath, readOnly: true});
-      const bindings = recorder.inspectSourceBindings();
-      for (const {threadId: recThread, cwd: recCwd} of bindings) {
-        if (typeof recCwd === 'string' && recThread === threadId && samePath(recCwd, realCwd)) {
+      let otherOwner = false;
+      for (const {threadId: recThread, cwd: recCwd} of recorder.inspectSourceBindings()) {
+        const sameThread = recThread === threadId;
+        const workspaceKey = hashMatchesWorkspaceDir(recThread, recCwd, dirName, sameThread ? realCwd : null);
+        if (sameThread && typeof recCwd === 'string' && samePath(recCwd, realCwd)) {
+          if (workspaceKey) return {status: 'match', workspaceKey};
           sawSameWorkspace = true;
-          const matchedKey = hashMatchesWorkspaceDir(threadId, recCwd, dirName);
-          if (matchedKey) return {status: 'match', workspaceKey: matchedKey};
+        } else if (workspaceKey) {
+          otherOwner = true;
         }
       }
+      if (otherOwner && !sawSameWorkspace) return {status: 'none'};
     } catch (_) {
       return {status: 'ambiguous'};
     } finally {

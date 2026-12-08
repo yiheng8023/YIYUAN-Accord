@@ -980,10 +980,14 @@ rw.close();
                 ownership = inspector('inspect_task_state')['structuredContent']['executionOwnership']
                 self.assertEqual((ownership['writerOwnership'], ownership['reason']),
                                  ('unknown', 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
-                write_fixture_json(exec_root / f'{other_hash}.binding.json', {
-                    'schema': 'yiyuan-accord-execution-binding/v1', 'threadId': other_thread,
-                    'canonicalKey': foreign_cwd, 'dirName': other_hash, 'workspaceKey': foreign_cwd,
-                })
+                if name != 'carrier.sqlite':
+                    subprocess.run(['node', '-e', seed_js, str(RECORDER), str(damaged.parent.parent / 'carrier.sqlite'),
+                                    other_thread, foreign_cwd], check=True, cwd=ROOT, timeout=15)
+                else:
+                    write_fixture_json(exec_root / f'{other_hash}.binding.json', {
+                        'schema': 'yiyuan-accord-execution-binding/v1', 'threadId': other_thread,
+                        'canonicalKey': foreign_cwd, 'dirName': other_hash, 'workspaceKey': foreign_cwd,
+                    })
             res_many = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((res_many['executionOwnership']['state'], res_many['executionOwnership']['writerOwnership'],
                               res_many['executionOwnership']['delegatedCheckpointOutputs']),
