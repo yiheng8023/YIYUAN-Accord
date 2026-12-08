@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "39d5039cfbd8fd0bd77b3be0b8de7ad53abe82450b531666f21927132aa4c43a",
+        "packageSha256": "d529eb3854936a2aaf7c79308571512123e2ae89e46848d6e075991f94929247",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5939200,
+      "maxProductCodeAndTestBytes": 5959680,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Atomic on-write Schema v1-to-v2 upgrade preserving per-output provenance, settlement continuity and rollback boundaries, source-current/read-only intake retention, retained legacy Windows workspace scope identity with live discovery, receipt hints for cold lookup and bounded SQLite probes, companion-connection migration and regression tests measure 5,642,142 code and test bytes on this branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Atomic on-write Schema v1-to-v2 upgrade preserving per-output provenance, v1/v2 exact-output-set parity, settlement continuity and fail-closed early-v2 compatibility boundaries, source-current/read-only intake retention, retained legacy Windows workspace scope identity with live discovery, receipt hints for cold lookup, indexed historical-scope queries and companion-connection migration tests measure 5,659,084 code and test bytes on this branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {
