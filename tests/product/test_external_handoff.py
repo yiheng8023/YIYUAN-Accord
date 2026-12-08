@@ -955,18 +955,35 @@ rw.close();
         self.assertEqual(len([p for p in exec_root.iterdir() if p.is_dir()]), 1)
 
         if os.name == 'nt':
+            foreign_cwd = resolved_work.lower()
             for i in range(258):
-                other_dir = exec_root / hashlib.sha256(f'other-{i}'.encode()).hexdigest()
+                other_thread = f'other-thread-{i}'
+                other_dir = exec_root / hashlib.sha256(json.dumps(
+                    {'threadId': other_thread, 'cwd': foreign_cwd}, separators=(',', ':')
+                ).encode()).hexdigest()
                 other_op = other_dir / '11111111-1111-4111-8111-111111111111'
                 other_op.mkdir(parents=True, exist_ok=True)
-                (other_op / 'status.json').write_text(json.dumps({'source': {'threadId': f'other-thread-{i}'}}), encoding='utf-8')
-            bad_db_dir = exec_root / hashlib.sha256(b'corrupt-third-party-db').hexdigest()
-            bad_db_dir.mkdir(parents=True, exist_ok=True)
-            (bad_db_dir / 'carrier.sqlite').write_bytes(b'not-a-sqlite-file')
-            bad_json_dir = exec_root / hashlib.sha256(b'corrupt-third-party-json').hexdigest()
-            bad_json_op = bad_json_dir / '22222222-2222-4222-8222-222222222222'
-            bad_json_op.mkdir(parents=True, exist_ok=True)
-            (bad_json_op / 'status.json').write_text('{broken', encoding='utf-8')
+                write_fixture_json(other_op / 'status.json', {
+                    'source': {'threadId': other_thread}, 'workspace': {'cwd': foreign_cwd},
+                })
+            for name, contents in (
+                ('carrier.sqlite', b'not-a-sqlite-file'),
+                ('22222222-2222-4222-8222-222222222222/status.json', b'{broken'),
+            ):
+                other_thread = f'damaged-{name}'
+                other_hash = hashlib.sha256(json.dumps(
+                    {'threadId': other_thread, 'cwd': foreign_cwd}, separators=(',', ':')
+                ).encode()).hexdigest()
+                damaged = exec_root / other_hash / name
+                damaged.parent.mkdir(parents=True, exist_ok=True)
+                damaged.write_bytes(contents)
+                ownership = inspector('inspect_task_state')['structuredContent']['executionOwnership']
+                self.assertEqual((ownership['writerOwnership'], ownership['reason']),
+                                 ('unknown', 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
+                write_fixture_json(exec_root / f'{other_hash}.binding.json', {
+                    'schema': 'yiyuan-accord-execution-binding/v1', 'threadId': other_thread,
+                    'canonicalKey': foreign_cwd, 'dirName': other_hash, 'workspaceKey': foreign_cwd,
+                })
             res_many = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((res_many['executionOwnership']['state'], res_many['executionOwnership']['writerOwnership'],
                               res_many['executionOwnership']['delegatedCheckpointOutputs']),
@@ -1229,6 +1246,11 @@ for(let i=0;i<65;i++){
             second_dir.mkdir(parents=True, exist_ok=True)
             subprocess.run(['node', '-e', seed_js, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
                             str(second_dir / 'carrier.sqlite'), tid, other_mixed, ''], check=True, cwd=ROOT, timeout=15)
+            stale_status = second_dir / '33333333-3333-4333-8333-333333333333' / 'status.json'
+            stale_status.parent.mkdir()
+            write_fixture_json(stale_status, {
+                'source': {'threadId': 'unrelated-thread'}, 'workspace': {'cwd': other_mixed},
+            })
             amb_after_binding = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((amb_after_binding['executionOwnership']['state'], amb_after_binding['executionOwnership']['reason'],
                               amb_after_binding['executionOwnership']['writerOwnership'],

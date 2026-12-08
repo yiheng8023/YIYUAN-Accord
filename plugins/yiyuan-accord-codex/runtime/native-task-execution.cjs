@@ -66,17 +66,15 @@ function flipWindowsDriveCase(target) {
   return flipped + target.slice(1);
 }
 function hashMatchesWorkspaceDir(threadId, candidateCwd, dirName) {
-  if (typeof candidateCwd !== 'string' || !candidateCwd.trim()) return null;
-  const keys = [candidateCwd];
-  if (process.platform === 'win32') keys.push(candidateCwd.toLowerCase());
+  if (!text(candidateCwd) || !path.isAbsolute(candidateCwd)) return null;
+  const keys = process.platform === 'win32' ? [candidateCwd, candidateCwd.toLowerCase()] : [candidateCwd];
+  const matches = key => hash(JSON.stringify({threadId, cwd: key})) === dirName;
+  const recordedKey = keys.find(matches);
+  if (recordedKey) return recordedKey;
   try {
-    keys.push(safeRealpath(candidateCwd));
-    keys.push(canonicalWorkspaceKey(candidateCwd));
-  } catch (_) {}
-  for (const k of [...new Set(keys)]) {
-    if (hash(JSON.stringify({threadId, cwd: k})) === dirName) return k;
-  }
-  return null;
+    const real = safeRealpath(candidateCwd);
+    return (process.platform === 'win32' ? [real, real.toLowerCase()] : [real]).find(matches) ?? null;
+  } catch (_) { return null; }
 }
 function dirHasPersistedExecution(dirPath) {
   const dbPath = path.join(dirPath, 'carrier.sqlite');
@@ -262,10 +260,7 @@ function writeExecutionBinding(nativeExecRoot, canonicalHash, threadId, canonica
   }
 }
 function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null) {
-  let sawStatusForOtherThread = false;
-  let sawSameThreadOtherWorkspace = false;
-  let sawSameWorkspace = false;
-  let unreadableStatus = false;
+  let unresolvedStatus = false;
   if (typeof fs.readdirSync === 'function') {
     let entries;
     try { entries = fs.readdirSync(dirPath); }
@@ -274,45 +269,35 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
       if (!/^[a-f0-9-]{36}$/.test(name)) continue;
       const statusPath = path.join(dirPath, name, 'status.json');
       try {
-        if (!isRegularFileStat(lstatKind(statusPath))) continue;
         const summary = JSON.parse(readFile(statusPath));
-        const sumThread = summary?.source?.threadId;
-        if (typeof sumThread === 'string' && sumThread.trim()) {
-          if (sumThread !== threadId) {
-            sawStatusForOtherThread = true;
-            break;
-          }
-          if (typeof summary.workspace?.cwd === 'string' && summary.workspace.cwd.trim()) {
-            if (!samePath(summary.workspace.cwd, realCwd)) {
-              sawSameThreadOtherWorkspace = true;
-            } else {
-              sawSameWorkspace = true;
-              const matchedKey = hashMatchesWorkspaceDir(threadId, summary.workspace.cwd, dirName);
-              if (matchedKey) return {status: 'match', workspaceKey: matchedKey};
-            }
-          }
-          const evId = summary?.stateEvidence?.evidenceId;
-          if (typeof evId === 'string' && /^[a-f0-9]{64}$/.test(evId)) {
-            const evPath = path.join(dirPath, name, `${evId}.json`);
-            if (isRegularFileStat(lstatKind(evPath))) {
-              const ev = JSON.parse(readFile(evPath));
-              const evCwd = ev?.plan?.cwd;
-              if (typeof evCwd === 'string' && samePath(evCwd, realCwd)) {
-                sawSameWorkspace = true;
-                const matchedKey = hashMatchesWorkspaceDir(threadId, evCwd, dirName);
-                if (matchedKey) return {status: 'match', workspaceKey: matchedKey};
-              }
+        const ownerThread = summary?.source?.threadId;
+        const recordedCwd = summary?.workspace?.cwd;
+        if (!text(ownerThread)) {
+          unresolvedStatus = true;
+          continue;
+        }
+        let workspaceKey = hashMatchesWorkspaceDir(ownerThread, recordedCwd, dirName);
+        if (!workspaceKey && ownerThread === threadId) {
+          unresolvedStatus = true;
+          const evidenceId = summary?.stateEvidence?.evidenceId;
+          if (typeof evidenceId === 'string' && /^[a-f0-9]{64}$/.test(evidenceId)) {
+            const evidence = readFile(path.join(dirPath, name, evidenceId + '.json'));
+            if (hash(evidence) === evidenceId) {
+              workspaceKey = hashMatchesWorkspaceDir(ownerThread, JSON.parse(evidence)?.plan?.cwd, dirName);
             }
           }
         }
+        if (workspaceKey) {
+          return ownerThread === threadId && samePath(workspaceKey, realCwd)
+            ? {status: 'match', workspaceKey}
+            : {status: 'none'};
+        }
       } catch (error) {
-        if (error?.code !== 'ENOENT') unreadableStatus = true;
+        if (error?.code !== 'ENOENT') unresolvedStatus = true;
       }
     }
   }
-  if (sawStatusForOtherThread || (sawSameThreadOtherWorkspace && !sawSameWorkspace)) {
-    return {status: 'none'};
-  }
+  let sawSameWorkspace = false;
   const dbPath = path.join(dirPath, 'carrier.sqlite');
   let dbStat = null;
   let dbPathSafe = false;
@@ -345,7 +330,7 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
       }
     }
   }
-  return {status: sawSameWorkspace || unreadableStatus ? 'ambiguous' : 'none'};
+  return {status: sawSameWorkspace || unresolvedStatus ? 'ambiguous' : 'none'};
 }
 /**
  * 统一解析当前线程与等效大小写工作区对应的执行存储目录，并拦截同归属分叉或未决预算耗尽。
