@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "4dec1a368361732bf4a01d6359f5bc516fc4855e6f4d6bd0c1729af2c30ac945",
+        "packageSha256": "770006204f92e671ba30f190cc7781d77913a5687e03c8701f9ca4251cda52fa",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5861376,
+      "maxProductCodeAndTestBytes": 5898240,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Separating settled_outputs from reserved_outputs in Schema v2, explicit legacy v1 ordering proof boundaries, proportional read-only v2 validation, non-contagious unified Windows workspace directory identity, post-recovery ownership inspection, client documentation updates and regression tests measure 5,566,158 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Atomic on-write Schema v1-to-v2 upgrade preserving settlement continuity and rollback boundaries, source-current/per-output ownership retention, retained legacy Windows workspace scope identity with authoritative binding lookup and scan-budget fail-closed guards, post-recovery ownership inspection, client documentation updates and regression tests measure 5,601,325 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {

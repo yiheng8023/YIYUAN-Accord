@@ -1087,6 +1087,81 @@ const mkParams=(args)=>({name:'inspect_task_state',arguments:{cwd,...args},_meta
                          ('unavailable', 'DATABASE_PATH_UNSAFE', 'unknown', 'unknown', 'held'))
         self.assertFalse(any(e['type'] == 'has-next-action' for e in dangling['applicationGraph']['edges']))
 
+    def test_windows_legacy_mixed_case_scope_single_writer_and_budget_exhaustion(self):
+        self.native_context()
+        write_fixture_json(self.work / 'drain.json', {'fixture': True, 'meaning': 'no concurrent writer'})
+        epoch = self.native_input_preview()['epoch']
+        self.assert_bound(epoch, 0, result='Read-only handoff', inputs=['drain.json'],
+                          outputs=[{'path': 'review.json'}], nextAction='Review', canContinue=True)
+        tid = self.turn_metadata['thread_id']
+        resolved_work = str(self.work.resolve())
+        mixed_work = ''.join(ch.upper() if i % 2 else ch.lower() for i, ch in enumerate(resolved_work)) if os.name == 'nt' else resolved_work
+        canon_key = resolved_work.lower() if os.name == 'nt' else resolved_work
+        canon_hash = hashlib.sha256(json.dumps({'threadId': tid, 'cwd': canon_key}, separators=(',', ':')).encode()).hexdigest()
+        exec_root = self.state / 'native-executions'
+        legacy_dir = exec_root / hashlib.sha256(
+            json.dumps({'threadId': tid, 'cwd': mixed_work}, separators=(',', ':')).encode()
+        ).hexdigest()
+        legacy_dir.mkdir(parents=True, exist_ok=True)
+        seed_js = r'''
+const {openCarrierRecorder}=require(process.argv[1]),crypto=require('node:crypto'),hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const [dbPath,srcId,cwd,canonKey]=process.argv.slice(2),rw=openCarrierRecorder({path:dbPath,create:true});
+const src={kind:'codex-mcp-request-metadata',threadId:srcId,sessionTreeId:srcId,turnId:'t0',callId:'c0'};
+const closed={closed:true,primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,forced:false,signal:null,pid:4444,recoveryRequired:false,terminationAttempt:null};
+const roRef=hash({threadId:srcId,cwd,scope:'ro-scope'});
+const plan={scopeRef:roRef,cwd,deadlineMs:1000,sandbox:'read-only',intake:'ro'},pd=hash({plan,source:src,basis:{epoch:'e'}});
+const init={kind:'external-source-handoff/v1',transferId:'t-ro-legacy',scopeRef:roRef,plan,source:src,basis:{epoch:'e'},planDigest:pd,writer:'source',writerThreadId:srcId,phase:'prepared'};
+const b=rw.beginWithScope('t-ro-legacy',pd,init);
+const c=rw.compareAndSet('t-ro-legacy',b.revision,{...init,phase:'external-completed',writer:'target',writerThreadId:'target-legacy',target:{threadId:'target-legacy'},connection:{connectionId:'c',hostVersion:'f'},turnStarts:3,sourceRecovery:'controller-owned',pendingEffect:null,release:{kind:'cooperative-duty-release',sourceThreadId:srcId,callId:'c0',epoch:'e'},firstContinuation:{threadId:'target-legacy',turnId:'tc',terminal:'completed'},postReleaseTurn:{threadId:'target-legacy',turnId:'tp',terminal:'completed',observedAfterRelease:true,events:[{method:'item/completed'}]},verification:{prepare:'p',targetCreated:'tc',commit:'cm',release:'rl',result:'rs',closed:'cl'},nativeClosed:closed},b.lease);
+rw.settleExternal('t-ro-legacy',c.revision,c.lease);
+if (canonKey && canonKey !== cwd) {
+  for (const [idx, scopeCwd] of [[1, cwd], [2, canonKey]]) {
+    const ambRef=hash({threadId:srcId,cwd:scopeCwd,scope:'amb-ro-scope'});
+    const aPlan={scopeRef:ambRef,cwd:scopeCwd,deadlineMs:1000,sandbox:'read-only',intake:'ro'},aPd=hash({plan:aPlan,source:src,basis:{epoch:'e'}});
+    rw.beginWithScope(`t-amb-${idx}`,aPd,{kind:'external-source-handoff/v1',transferId:`t-amb-${idx}`,scopeRef:ambRef,plan:aPlan,source:src,basis:{epoch:'e'},planDigest:aPd,writer:'source',writerThreadId:srcId,phase:'prepared'});
+  }
+}
+rw.close();
+'''
+        subprocess.run(['node', '-e', seed_js, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                        str(legacy_dir / 'carrier.sqlite'), tid, mixed_work, canon_key], check=True, cwd=ROOT, timeout=15)
+        ro_plan = {'epoch': epoch, 'expectedRevision': 1, 'deadlineMs': int(time.time() * 1000) + 20000,
+                   'model': 'fixture-target', 'intake': 'i', 'continuation': 'c', 'postRelease': 'p',
+                   'authoritySourceRef': 'drain.json', 'quiescenceSourceRef': 'drain.json', 'sandbox': 'read-only'}
+        _, _, _, call = self.start_execution_wire()
+        blocked = call('prepare', scopeRef='ro-scope', **ro_plan)
+        self.assertEqual((blocked['isError'], blocked['structuredContent']['reason']), (True, 'WRITER_CONFLICT'))
+        if os.name == 'nt':
+            amb_scope = call('prepare', scopeRef='amb-ro-scope', **ro_plan)
+            self.assertEqual((amb_scope['isError'], amb_scope['structuredContent']['reason']),
+                             (True, 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
+
+        prep = call('prepare', scopeRef='fresh-ro-scope', **ro_plan)
+        self.assertFalse(prep['isError'], prep)
+        binding_file = exec_root / f'{canon_hash}.binding.json'
+        if os.name == 'nt':
+            self.assertTrue(binding_file.is_file())
+            raw_seed = r'''
+const {openCarrierRecorder}=require(process.argv[1]),path=require('node:path'),fs=require('node:fs');
+const root=process.argv[2],hashes=JSON.parse(process.argv[3]);
+for(const h of hashes){const d=path.join(root,h);fs.mkdirSync(d,{recursive:true});openCarrierRecorder({path:path.join(d,'carrier.sqlite'),create:true}).close();}
+'''
+            raw_hashes = [hashlib.sha256(f'raw-sqlite-{i}'.encode()).hexdigest() for i in range(65)]
+            subprocess.run(['node', '-e', raw_seed, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                            str(exec_root), json.dumps(raw_hashes)], check=True, cwd=ROOT, timeout=30)
+            inspector = self.direct_state_caller()
+            fast_ok = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((fast_ok['executionOwnership']['state'], fast_ok['executionOwnership']['writerOwnership'],
+                              fast_ok['executionOwnership']['sourceWriterRelinquished'],
+                              fast_ok['executionOwnership']['counts']['delegated']),
+                             ('observed', 'source', True, 1))
+            binding_file.unlink()
+            exhausted = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((exhausted['executionOwnership']['state'], exhausted['executionOwnership']['reason'],
+                              exhausted['executionOwnership']['writerOwnership'],
+                              exhausted['applicationGraph']['nodes'][0]['properties']['state']),
+                             ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP', 'unknown', 'held'))
+
 
 # These two cases specifically inspect Windows process handles/tree termination.
 if os.name != 'nt':

@@ -435,7 +435,11 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
     if (source.threadId === source.sessionTreeId) {
       const finalSnapshot = value.checkpoint.state === 'observed' ? value.checkpoint.snapshot : null;
       const checkpointOutputs = finalSnapshot?.checkpoint?.outputs || [];
-      const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs);
+      const cwdHints = [
+        finalSnapshot?.nativeInputOriginProof?.source?.cwd,
+        finalSnapshot?.inputReceipt?.cwd,
+      ].filter(item => typeof item === 'string' && item.trim());
+      const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs, cwdHints);
       if (ownership !== null) value.executionOwnership = ownership;
       else delete value.executionOwnership;
     }

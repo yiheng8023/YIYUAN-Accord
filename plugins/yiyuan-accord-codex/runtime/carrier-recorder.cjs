@@ -188,7 +188,6 @@ function isCleanSourceHold(state, lease) {
 function retainsSettledOutputReservation(state) {
   if (!state) return false;
   if (SOURCE_OWNED_SETTLED_PHASES.has(state.phase)) return false;
-  if (state.phase === 'external-target-reconciled' && state.writer === 'source') return false;
   return true;
 }
 
@@ -832,7 +831,22 @@ function openCarrierRecorder(options) {
   }
   const databasePath = validatePath(options.path, create);
   const DatabaseSync = loadDatabaseSync();
-  let database, getScope, getTransfer, schemaVersion;
+  let database, getScope, getTransfer, schemaVersion, isV2;
+  const prepareStatements = (version) => {
+    const v2 = version === '2';
+    getScope = database.prepare(
+      v2
+        ? 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token, last_transfer_id, last_record_seq FROM scopes WHERE scope_ref = ?'
+        : 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes WHERE scope_ref = ?',
+    );
+    getTransfer = database.prepare(
+      v2
+        ? 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled, record_seq FROM transfers WHERE transfer_id = ?'
+        : 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled FROM transfers WHERE transfer_id = ?',
+    );
+    schemaVersion = version;
+    isV2 = v2;
+  };
   try {
     if (create) {
       const descriptor = fs.openSync(databasePath, 'wx', 0o600);
@@ -871,17 +885,7 @@ function openCarrierRecorder(options) {
         database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
       }
     }
-    const isV2 = schemaVersion === '2';
-    getScope = database.prepare(
-      isV2
-        ? 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token, last_transfer_id, last_record_seq FROM scopes WHERE scope_ref = ?'
-        : 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes WHERE scope_ref = ?',
-    );
-    getTransfer = database.prepare(
-      isV2
-        ? 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled, record_seq FROM transfers WHERE transfer_id = ?'
-        : 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled FROM transfers WHERE transfer_id = ?',
-    );
+    prepareStatements(schemaVersion);
   } catch (cause) {
     if (database) {
       try { database.close(); } catch (closeError) { noteUnverifiedClose(cause, closeError); }
@@ -889,17 +893,135 @@ function openCarrierRecorder(options) {
     throw cause;
   }
 
-  const isV2 = schemaVersion === '2';
   let closed = false;
   const ensureOpen = () => {
     if (closed) reject('RECORDER_CLOSED', 'carrier recorder is closed');
   };
 
+  /**
+   * 仅对无歧义的遗留 v1 数据库在写事务内原子升级到 Schema v2，并确保任意失败均同步回滚状态。
+   */
+  function upgradeV1ToV2InTransaction() {
+    if (isV2) return;
+    const {entries, settledByOutput} = readV1State();
+    for (const entry of settledByOutput.values()) {
+      if (entry.ambiguous) return;
+    }
+
+    database.exec(`
+      CREATE TABLE reserved_outputs (
+        output_key TEXT PRIMARY KEY NOT NULL,
+        scope_ref TEXT NOT NULL,
+        transfer_id TEXT NOT NULL,
+        output_path TEXT NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE settled_outputs (
+        output_key TEXT PRIMARY KEY NOT NULL,
+        scope_ref TEXT NOT NULL,
+        transfer_id TEXT NOT NULL,
+        writer_thread_id TEXT NOT NULL,
+        output_path TEXT NOT NULL,
+        record_seq INTEGER NOT NULL CHECK(record_seq > 0)
+      ) WITHOUT ROWID;
+      ALTER TABLE scopes ADD COLUMN last_transfer_id TEXT;
+      ALTER TABLE scopes ADD COLUMN last_record_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_record_seq >= 0);
+      ALTER TABLE transfers ADD COLUMN record_seq INTEGER NOT NULL DEFAULT 1 CHECK(record_seq > 0);
+    `);
+
+    const allTransfers = database.prepare(
+      'SELECT transfer_id, scope_ref, settled FROM transfers ORDER BY settled DESC, scope_ref ASC, transfer_id ASC',
+    ).all();
+    const transferSeqById = new Map();
+    const updateSeq = database.prepare('UPDATE transfers SET record_seq = ? WHERE transfer_id = ?');
+    allTransfers.forEach((row, idx) => {
+      const seq = idx + 1;
+      transferSeqById.set(row.transfer_id, seq);
+      updateSeq.run(seq, row.transfer_id);
+    });
+
+    const updateScope = database.prepare(
+      'UPDATE scopes SET last_transfer_id = ?, last_record_seq = ? WHERE scope_ref = ?',
+    );
+    const activeReservationsFirst = [];
+    const activeReservationsPriority = [];
+    for (const entry of entries) {
+      const {scopeRow, activeEntry, settledTransfers, cleanSourceHold, activeOutputs} = entry;
+      if (activeEntry) {
+        const seq = transferSeqById.get(activeEntry.row.transfer_id);
+        updateScope.run(activeEntry.row.transfer_id, seq, scopeRow.scope_ref);
+        const bucket = cleanSourceHold ? activeReservationsFirst : activeReservationsPriority;
+        for (const out of activeOutputs) {
+          bucket.push([out.key, scopeRow.scope_ref, activeEntry.row.transfer_id, out.path]);
+        }
+      } else if (settledTransfers.length > 0) {
+        const sorted = settledTransfers.slice().sort((a, b) => (
+          (transferSeqById.get(b.row.transfer_id) || 0) - (transferSeqById.get(a.row.transfer_id) || 0)
+        ));
+        const matchWriterRetained = sorted.find((s) => (
+          s.state.writerThreadId === scopeRow.writer_thread_id && retainsSettledOutputReservation(s.state)
+        ));
+        const matchWriterAny = sorted.find((s) => s.state.writerThreadId === scopeRow.writer_thread_id);
+        const picked = matchWriterRetained || matchWriterAny || sorted[0];
+        updateScope.run(picked.row.transfer_id, transferSeqById.get(picked.row.transfer_id), scopeRow.scope_ref);
+      } else {
+        updateScope.run(null, 0, scopeRow.scope_ref);
+      }
+    }
+
+    const upsertRes = database.prepare(
+      'INSERT INTO reserved_outputs(output_key, scope_ref, transfer_id, output_path) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT(output_key) DO UPDATE SET scope_ref = excluded.scope_ref, transfer_id = excluded.transfer_id, output_path = excluded.output_path',
+    );
+    for (const row of activeReservationsFirst) upsertRes.run(...row);
+    for (const row of activeReservationsPriority) upsertRes.run(...row);
+
+    const insertSettled = database.prepare(
+      'INSERT INTO settled_outputs(output_key, scope_ref, transfer_id, writer_thread_id, output_path, record_seq) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    for (const entry of settledByOutput.values()) {
+      if (entry.writers.size !== 1 || !entry.records.length) continue;
+      let latest = entry.records[0];
+      let latestSeq = transferSeqById.get(latest.transferId) || 0;
+      for (const rec of entry.records.slice(1)) {
+        const seq = transferSeqById.get(rec.transferId) || 0;
+        if (seq >= latestSeq) {
+          latest = rec;
+          latestSeq = seq;
+        }
+      }
+      insertSettled.run(entry.key, latest.scopeRef, latest.transferId, latest.writerThreadId, latest.outputPath, latestSeq);
+    }
+
+    database.exec(`
+      CREATE INDEX idx_scopes_writer ON scopes(writer_thread_id);
+      CREATE INDEX idx_scopes_active ON scopes(active_transfer_id) WHERE active_transfer_id IS NOT NULL;
+      CREATE INDEX idx_scopes_seq ON scopes(last_record_seq DESC, scope_ref ASC);
+      CREATE INDEX idx_reserved_outputs_scope ON reserved_outputs(scope_ref);
+      CREATE INDEX idx_settled_outputs_scope ON settled_outputs(scope_ref);
+      CREATE INDEX idx_settled_outputs_writer ON settled_outputs(writer_thread_id);
+    `);
+    database.prepare("UPDATE metadata SET value = '2' WHERE key = 'schema_version'").run();
+    prepareStatements('2');
+  }
+
+  function runWriteTransaction(work) {
+    const prevVersion = schemaVersion;
+    try {
+      return transaction(database, 'IMMEDIATE', () => {
+        if (!isV2) upgradeV1ToV2InTransaction();
+        return work();
+      });
+    } catch (error) {
+      if (schemaVersion !== prevVersion) prepareStatements(prevVersion);
+      throw error;
+    }
+  }
+
   function bindScope(scopeRef, writerThreadId) {
     ensureOpen();
     text(scopeRef, 'scopeRef');
     text(writerThreadId, 'writerThreadId');
-    return transaction(database, 'DEFERRED', () => {
+    return runWriteTransaction(() => {
       const prior = getScope.get(scopeRef);
       if (prior) {
         if (prior.active_transfer_id !== null) reject('SCOPE_BUSY', 'scope has an active transfer');
@@ -947,8 +1069,7 @@ function openCarrierRecorder(options) {
           path: out.path,
           writers: new Set(),
           scopeRefs: new Set(),
-          sourceReclaims: new Set(),
-          reclaimedSourceWriters: new Set(),
+          records: [],
           ambiguous: false,
         };
         settledByOutput.set(out.key, entry);
@@ -956,9 +1077,12 @@ function openCarrierRecorder(options) {
       if (retainsSettledOutputReservation(state)) {
         entry.writers.add(state.writerThreadId);
         entry.scopeRefs.add(transferRow.scope_ref);
-      } else if (state.phase === 'external-target-reconciled' && state.writer === 'source') {
-        entry.sourceReclaims.add(transferRow.scope_ref);
-        entry.reclaimedSourceWriters.add(state.writerThreadId);
+        entry.records.push({
+          scopeRef: transferRow.scope_ref,
+          transferId: transferRow.transfer_id,
+          writerThreadId: state.writerThreadId,
+          outputPath: out.path,
+        });
       }
     };
 
@@ -980,11 +1104,7 @@ function openCarrierRecorder(options) {
     }
 
     for (const entry of settledByOutput.values()) {
-      entry.ambiguous = entry.writers.size > 1 || (
-        entry.writers.size >= 1 &&
-        entry.sourceReclaims.size > 0 &&
-        [...entry.writers].some((w) => !entry.reclaimedSourceWriters.has(w))
-      );
+      entry.ambiguous = entry.writers.size > 1;
     }
 
     const entries = scopes.map((scopeRow) => {
@@ -1214,6 +1334,7 @@ function openCarrierRecorder(options) {
 
         const overlappingDelegatedScopeRefs = new Set();
         const overlappingPreparingScopeRefs = new Set();
+        const overlapWriterByScope = new Map();
         if (checkpointKeyToRel.size > 0) {
           const getSettled = database.prepare(
             'SELECT output_key, scope_ref, transfer_id, writer_thread_id FROM settled_outputs WHERE output_key = ?',
@@ -1227,12 +1348,18 @@ function openCarrierRecorder(options) {
             if (settled && settled.writer_thread_id !== sourceThreadId) {
               recordOverlap(key, relPath, true);
               overlappingDelegatedScopeRefs.add(settled.scope_ref);
+              if (!overlapWriterByScope.has(settled.scope_ref)) {
+                overlapWriterByScope.set(settled.scope_ref, settled.writer_thread_id);
+              }
             }
             const match = getReservation.get(key);
             if (!match) continue;
             if (match.writer_thread_id !== sourceThreadId) {
               recordOverlap(key, relPath, true);
               overlappingDelegatedScopeRefs.add(match.scope_ref);
+              if (!overlapWriterByScope.has(match.scope_ref)) {
+                overlapWriterByScope.set(match.scope_ref, match.writer_thread_id);
+              }
             } else if (match.active_transfer_id !== null && !cleanHoldScopes.has(match.scope_ref)) {
               recordOverlap(key, relPath, false);
               overlappingPreparingScopeRefs.add(match.scope_ref);
@@ -1255,7 +1382,8 @@ function openCarrierRecorder(options) {
           'SELECT output_key, output_path FROM reserved_outputs WHERE scope_ref = ? ORDER BY output_key ASC',
         );
 
-        const outputsForScope = (scopeRef, state) => {
+        const outputsForScope = (row, state, nonSourceOnly = false) => {
+          const scopeRef = row.scope_ref;
           const merged = new Map();
           const settled = getScopeSettled.all(scopeRef);
           // 优先排入非源 writer 已结算持有的输出，确保截断时优先展示已交权输出。
@@ -1264,23 +1392,29 @@ function openCarrierRecorder(options) {
               merged.set(item.output_key, {key: item.output_key, path: item.output_path});
             }
           }
-          for (const item of settled) {
-            if (!merged.has(item.output_key)) {
-              merged.set(item.output_key, {key: item.output_key, path: item.output_path});
+          if (!nonSourceOnly) {
+            for (const item of settled) {
+              if (!merged.has(item.output_key)) {
+                merged.set(item.output_key, {key: item.output_key, path: item.output_path});
+              }
+            }
+            for (const item of getScopeReserved.all(scopeRef)) {
+              if (!merged.has(item.output_key)) {
+                merged.set(item.output_key, {key: item.output_key, path: item.output_path});
+              }
             }
           }
-          for (const item of getScopeReserved.all(scopeRef)) {
-            if (!merged.has(item.output_key)) {
-              merged.set(item.output_key, {key: item.output_key, path: item.output_path});
+          if (!nonSourceOnly && row.active_transfer_id !== null) {
+            for (const item of extractNormalizedOutputs(state, cwd)) {
+              if (!merged.has(item.key)) merged.set(item.key, item);
             }
-          }
-          for (const item of extractNormalizedOutputs(state, cwd)) {
-            if (!merged.has(item.key)) merged.set(item.key, item);
           }
           return [...merged.values()];
         };
 
         const delegatedWriterForScope = (row) => {
+          const overlapWriter = overlapWriterByScope.get(row.scope_ref);
+          if (overlapWriter) return overlapWriter;
           if (row.writer_thread_id !== sourceThreadId) return row.writer_thread_id;
           const rowSettled = getScopeSettled.all(row.scope_ref).find((s) => s.writer_thread_id !== sourceThreadId);
           return rowSettled ? rowSettled.writer_thread_id : row.writer_thread_id;
@@ -1306,7 +1440,7 @@ function openCarrierRecorder(options) {
             tryPush(
               item.row,
               item.state,
-              outputsForScope(item.row.scope_ref, item.state),
+              outputsForScope(item.row, item.state, item.row.writer_thread_id === sourceThreadId),
               'delegated',
               false,
               delegatedWriterForScope(item.row),
@@ -1319,7 +1453,7 @@ function openCarrierRecorder(options) {
               tryPush(
                 item.row,
                 item.state,
-                outputsForScope(item.row.scope_ref, item.state),
+                outputsForScope(item.row, item.state, true),
                 'delegated',
                 false,
                 delegatedWriterForScope(item.row),
@@ -1343,7 +1477,14 @@ function openCarrierRecorder(options) {
         for (const row of delegatedRows) {
           if (relevantScopes.length >= maxScopes) break;
           const state = row.state_json ? parseState(row.state_json) : null;
-          tryPush(row, state, outputsForScope(row.scope_ref, state), 'delegated', false, delegatedWriterForScope(row));
+          tryPush(
+            row,
+            state,
+            outputsForScope(row, state, row.writer_thread_id === sourceThreadId),
+            'delegated',
+            false,
+            delegatedWriterForScope(row),
+          );
         }
         for (const item of preparingRows) {
           if (item.hasNonSourceSettled) continue;
@@ -1732,7 +1873,7 @@ function openCarrierRecorder(options) {
     ensureOpen();
     text(scopeRef, 'scopeRef');
     const expected = inactiveScopeSnapshot(expectedScope, scopeRef);
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const current = getScope.get(scopeRef);
       if (!current) reject('CLAIM_CONFLICT', 'scope changed since the expected snapshot');
       if (current.active_transfer_id !== null) reject('SCOPE_BUSY', 'scope has an active transfer');
@@ -1766,7 +1907,7 @@ function openCarrierRecorder(options) {
     if (!plainObject(normalized.source) || normalized.source.threadId !== writerThreadId) {
       throw new TypeError('initial state source writer differs');
     }
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const prior = getTransfer.get(transferId);
       if (prior) return immutable({created: false, revision: prior.revision});
       const scope = getScope.get(scopeRef);
@@ -1820,7 +1961,7 @@ function openCarrierRecorder(options) {
     if (!plainObject(normalized.source) || normalized.source.threadId !== writerThreadId) {
       throw new TypeError('initial state source writer differs');
     }
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const prior = getTransfer.get(transferId);
       if (prior) return immutable({created: false, revision: prior.revision});
       const existingScope = getScope.get(scopeRef);
@@ -1880,7 +2021,7 @@ function openCarrierRecorder(options) {
       throw new TypeError('next state transfer or scope differs');
     }
     const writerThreadId = text(normalized.writerThreadId, 'nextState.writerThreadId');
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const transfer = getTransfer.get(transferId);
       const scope = getScope.get(lease.scopeRef);
       if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
@@ -1952,7 +2093,7 @@ function openCarrierRecorder(options) {
     safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const state = readSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
       const complete = state.phase === 'source-subscription-released' && state.pendingEffect === null &&
         state.writer === 'target' && state.writerThreadId === lease.writerThreadId &&
@@ -2011,7 +2152,7 @@ function openCarrierRecorder(options) {
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     const receipt = immutable(reconciliation);
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const state = readSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
       const targetId = state.target?.threadId ?? null;
       if (!['held', 'reconciliation-required'].includes(state.phase) || state.pendingEffect !== null ||
@@ -2057,7 +2198,7 @@ function openCarrierRecorder(options) {
     text(transferId, 'transferId'); safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const state = readSettlementState(transferId, revision, lease, 'external transfer lease or revision changed');
       const targetId = state.target?.threadId;
       const complete = state.kind === 'external-source-handoff/v1' && state.phase === 'external-completed' &&
@@ -2097,7 +2238,7 @@ function openCarrierRecorder(options) {
     ensureOpen(); text(transferId, 'transferId'); safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease), receipt = immutable(reconciliation);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const state = readSettlementState(transferId, revision, lease, 'external stopped lease changed');
       if (!externalStopped(state, lease) || receipt.kind !== 'external-known-stopped' ||
           receipt.recordRevision !== revision || receipt.recordSha256 !== stateDigest(state) ||
@@ -2142,7 +2283,7 @@ function openCarrierRecorder(options) {
   function settleExternalStoppedTarget(transferId, revision, expectedLease, reconciliation) {
     ensureOpen(); text(transferId, 'transferId'); safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease), receipt = immutable(reconciliation);
-    return transaction(database, 'IMMEDIATE', () => {
+    return runWriteTransaction(() => {
       const state = readSettlementState(transferId, revision, lease, 'target recovery lease changed');
       const current = receipt.currentSource;
       if (!externalStoppedTarget(state, lease) || receipt.kind !== 'external-known-stopped-target' ||
@@ -2180,9 +2321,7 @@ function openCarrierRecorder(options) {
         .run(nextRevision, next.encoded, transferId);
       database.prepare('UPDATE scopes SET writer_thread_id = ?, active_transfer_id = NULL, fence_token = ? WHERE scope_ref = ?')
         .run(writerThreadId, nextToken, lease.scopeRef);
-      if (receipt.writerDisposition === 'target-retained') {
-        commitSettledOutputs(lease.scopeRef, transferId, writerThreadId, state);
-      }
+      commitSettledOutputs(lease.scopeRef, transferId, writerThreadId, state);
       releaseReservedOutputs(lease.scopeRef, transferId);
       return immutable({revision: nextRevision, scope: {scopeRef: lease.scopeRef, writerThreadId, activeTransferId: null, token: nextToken}});
     });
