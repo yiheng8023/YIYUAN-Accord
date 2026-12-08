@@ -59,7 +59,9 @@ try {
       if (!fs.existsSync(request.gate)) throw new Error('gate timeout');
     }
     const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
-    const value = recorder.begin(request.transferId, request.planDigest, request.state);
+    const value = request.withScope
+      ? recorder.beginWithScope(request.transferId, request.planDigest, request.state)
+      : recorder.begin(request.transferId, request.planDigest, request.state);
     recorder.close(); reply(value);
   } else if (request.action === 'read') {
     const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
@@ -899,6 +901,970 @@ console.log(JSON.stringify({mode,result,error,before:exact,beforeSettlement,afte
                         if mode.startswith('source-intake'):
                             self.assertEqual(result['error']['code'], 'EXTERNAL_TARGET_NOT_SETTLEABLE')
                         self.assertEqual(result['after']['revision'], result['beforeSettlement']['revision'])
+
+    def test_list_scopes_exposes_write_outputs_across_read_only_and_rejects_after_close(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const crypto = require('node:crypto');
+const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const source = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 'turn-1', callId: 'call-1'};
+const plan = {
+  scopeRef: 'scope-list-test',
+  cwd: process.cwd(),
+  deadlineMs: 1000,
+  sandbox: 'workspace-write',
+  intake: 'Inspect bounded outputs.',
+  writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'out-a.json', expectedSha256: null, expectedEffect: 'Write output'}]},
+};
+const basis = {epoch: 'epoch-1'};
+const initial = {
+  kind: 'external-source-handoff/v1',
+  transferId: 'transfer-list-1',
+  scopeRef: 'scope-list-test',
+  plan,
+  source,
+  basis,
+  planDigest: hash({plan, source, basis}),
+  writer: 'source',
+  writerThreadId: 'source',
+  phase: 'prepared',
+};
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+rw.bindScope('scope-list-test', 'source');
+const begun = rw.begin('transfer-list-1', initial.planDigest, initial);
+const activeRw = rw.listScopes();
+const ro = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const activeRo = ro.listScopes();
+ro.close();
+const settledState = {
+  ...initial,
+  phase: 'external-completed',
+  writer: 'target',
+  writerThreadId: 'target-thread',
+  target: {threadId: 'target-thread'},
+  connection: {connectionId: 'conn-1', hostVersion: 'fixture'},
+  turnStarts: 3,
+  sourceRecovery: 'controller-owned',
+  pendingEffect: null,
+  release: {kind: 'cooperative-duty-release', sourceThreadId: 'source', callId: 'call-1', epoch: 'epoch-1'},
+  firstContinuation: {threadId: 'target-thread', turnId: 'turn-cont', terminal: 'completed'},
+  postReleaseTurn: {threadId: 'target-thread', turnId: 'turn-post', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
+  verification: {prepare: 'e1', targetCreated: 'e2', commit: 'e3', release: 'e4', result: 'e5', closed: 'e6'},
+  nativeClosed: {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, recoveryRequired: false, terminationAttempt: null},
+};
+const cas = rw.compareAndSet('transfer-list-1', begun.revision, settledState, begun.lease);
+rw.settleExternal('transfer-list-1', cas.revision, cas.lease);
+rw.close();
+let closedErr = null;
+try { rw.listScopes(); } catch (err) { closedErr = err.code || err.message; }
+const roAfter = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const settledRo = roAfter.listScopes();
+roAfter.close();
+let roClosedErr = null;
+try { roAfter.listScopes(); } catch (err) { roClosedErr = err.code || err.message; }
+console.log(JSON.stringify({activeRw, activeRo, settledRo, closedErr, roClosedErr}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-list-scopes-') as directory:
+            run = subprocess.run(
+                ['node', '-e', script, str(PLUGIN_RECORDER), str(Path(directory) / 'carrier.sqlite')],
+                cwd=ROOT,
+                text=True,
+                encoding='utf-8',
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            data = json.loads(run.stdout)
+            self.assertEqual(data['activeRw'], data['activeRo'])
+            self.assertEqual(data['activeRw'][0]['activeTransferId'], 'transfer-list-1')
+            self.assertEqual(data['activeRw'][0]['writeOutputs'], ['out-a.json'])
+            self.assertIs(data['activeRw'][0]['settled'], False)
+            self.assertEqual(data['settledRo'][0]['writerThreadId'], 'target-thread')
+            self.assertIsNone(data['settledRo'][0]['activeTransferId'])
+            self.assertIs(data['settledRo'][0]['settled'], True)
+            self.assertEqual(data['settledRo'][0]['phase'], 'external-completed')
+            self.assertEqual(data['settledRo'][0]['writeOutputs'], ['out-a.json'])
+            self.assertEqual(data['closedErr'], 'RECORDER_CLOSED')
+            self.assertEqual(data['roClosedErr'], 'RECORDER_CLOSED')
+
+            # Explicit recording order (recordSeq) must supersede earlier attempt even with smaller deadlineMs and lower revision.
+            multi = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const crypto = require('node:crypto');
+const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const source = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 'turn-1', callId: 'call-1'};
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+rw.bindScope('scope-multi', 'source');
+const p1 = {scopeRef: 'scope-multi', cwd: process.cwd(), deadlineMs: 9000, sandbox: 'workspace-write', intake: 'First attempt.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'old.json', expectedSha256: null, expectedEffect: 'Old'}]}};
+const s1 = {kind: 'external-source-handoff/v1', transferId: 'z-old-transfer', scopeRef: 'scope-multi', plan: p1, source, basis: {epoch: 'e1'}, planDigest: hash({plan: p1, source, basis: {epoch: 'e1'}}), writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const b1 = rw.begin('z-old-transfer', s1.planDigest, s1);
+const c1a = rw.compareAndSet('z-old-transfer', b1.revision, {...s1, phase: 'held'}, b1.lease);
+const c1 = rw.compareAndSet('z-old-transfer', c1a.revision, {...s1, phase: 'held', sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null, failure: {writerTransferred: false, targetThreadId: null}}, c1a.lease);
+const settledOld = rw.settleFailedTransfer('z-old-transfer', c1.revision, c1.lease, {
+  kind: 'failed-transfer',
+  originalPhase: 'held',
+  originalPendingEffect: null,
+  originalFailure: {writerTransferred: false, targetThreadId: null},
+  connection: {connectionId: 'conn-1', hostVersion: 'fixture'},
+  sourceReadDigest: 'a'.repeat(64),
+  targetReadDigest: null,
+  verificationSourceRef: 'check-1',
+  evidenceRefs: {priorAttempt: 'e0', effects: 'e1', sourceRecovery: 'e2', target: 'e3'},
+});
+const claimed = rw.claimScope('scope-multi', settledOld.scope);
+const p2 = {scopeRef: 'scope-multi', cwd: process.cwd(), deadlineMs: 100, sandbox: 'workspace-write', intake: 'Second attempt.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'new.json', expectedSha256: null, expectedEffect: 'New'}]}};
+const s2 = {kind: 'external-source-handoff/v1', transferId: 'a-new-transfer', scopeRef: 'scope-multi', plan: p2, source, basis: {epoch: 'e2'}, planDigest: hash({plan: p2, source, basis: {epoch: 'e2'}}), writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const b2 = rw.beginFromScope('a-new-transfer', s2.planDigest, s2, claimed.scope);
+const c2 = rw.compareAndSet('a-new-transfer', b2.revision, {...s2, phase: 'held', sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null, failure: {writerTransferred: false, targetThreadId: null}}, b2.lease);
+rw.settleFailedTransfer('a-new-transfer', c2.revision, c2.lease, {
+  kind: 'failed-transfer',
+  originalPhase: 'held',
+  originalPendingEffect: null,
+  originalFailure: {writerTransferred: false, targetThreadId: null},
+  connection: {connectionId: 'conn-1', hostVersion: 'fixture'},
+  sourceReadDigest: 'b'.repeat(64),
+  targetReadDigest: null,
+  verificationSourceRef: 'check-2',
+  evidenceRefs: {priorAttempt: 'e4', effects: 'e5', sourceRecovery: 'e6', target: 'e7'},
+});
+const scopes = rw.listScopes();
+const ownership = rw.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['old.json', 'new.json']});
+rw.close();
+console.log(JSON.stringify({scopes, ownership}));
+'''
+            run2 = subprocess.run(
+                ['node', '-e', multi, str(PLUGIN_RECORDER), str(Path(directory) / 'carrier-multi.sqlite')],
+                cwd=ROOT,
+                text=True,
+                encoding='utf-8',
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(run2.returncode, 0, run2.stderr)
+            multi_data = json.loads(run2.stdout)
+            scopes = multi_data['scopes']
+            self.assertEqual(scopes[0]['transferId'], 'a-new-transfer')
+            self.assertEqual(scopes[0]['revision'], 2)
+            self.assertEqual(scopes[0]['recordSeq'], 2)
+            self.assertEqual(scopes[0]['writeOutputs'], [])
+            self.assertEqual(multi_data['ownership']['relevantScopes'][0]['transferId'], 'a-new-transfer')
+            self.assertEqual(multi_data['ownership']['relevantScopes'][0]['recordSeq'], 2)
+
+    def test_two_processes_compete_for_overlapping_normalized_output_across_scopes(self):
+        with tempfile.TemporaryDirectory(prefix='accord-output-race-') as directory:
+            root = Path(directory)
+            db_path = root / 'carrier.sqlite'
+            init = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const r = openCarrierRecorder({path: process.argv[2], create: true});
+r.close();
+'''
+            subprocess.run(['node', '-e', init, str(PLUGIN_RECORDER), str(db_path)], check=True, capture_output=True, timeout=10)
+            gate = root / 'race.gate'
+            base_state = lambda transfer, scope, out_path: {
+                'kind': 'external-source-handoff/v1',
+                'transferId': transfer,
+                'scopeRef': scope,
+                'plan': {
+                    'scopeRef': scope,
+                    'cwd': str(root),
+                    'deadlineMs': 1000,
+                    'sandbox': 'workspace-write',
+                    'intake': 'Inspect output.',
+                    'writeScope': {
+                        'authoritySourceRef': 'drain.json',
+                        'outputs': [{'path': out_path, 'expectedSha256': None, 'expectedEffect': 'Write'}],
+                    },
+                },
+                'source': {'kind': 'codex-mcp-request-metadata', 'threadId': 'source', 'sessionTreeId': 'source', 'turnId': 't1', 'callId': 'c1'},
+                'basis': {'epoch': 'e1'},
+                'writer': 'source',
+                'writerThreadId': 'source',
+                'phase': 'prepared',
+            }
+            out_a = 'sub/./out.json'
+            out_b = 'SUB\\out.json' if os.name == 'nt' else 'sub/out.json'
+            specs = [('t-race-a', 'scope-race-a', out_a), ('t-race-b', 'scope-race-b', out_b)]
+            (root / 'runner.cjs').write_text(textwrap.dedent(RUNNER), encoding='utf-8')
+            procs = []
+            for tid, scope, out_path in specs:
+                state = base_state(tid, scope, out_path)
+                digest_js = json.dumps({'plan': state['plan'], 'source': state['source'], 'basis': state['basis']}, separators=(',', ':'))
+                plan_digest = hashlib.sha256(digest_js.encode()).hexdigest()
+                state['planDigest'] = plan_digest
+                encoded = base64.b64encode(json.dumps({
+                    'action': 'waitBegin',
+                    'module': str(PLUGIN_RECORDER),
+                    'path': str(db_path),
+                    'gate': str(gate),
+                    'withScope': True,
+                    'transferId': tid,
+                    'planDigest': plan_digest,
+                    'state': state,
+                }).encode()).decode()
+                procs.append(subprocess.Popen(['node', str(root / 'runner.cjs'), encoded], cwd=ROOT, text=True,
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+            gate.write_text('go', encoding='ascii')
+            results = []
+            for p in procs:
+                out, err = p.communicate(timeout=15)
+                self.assertEqual(p.returncode, 0, err)
+                results.append(json.loads(out))
+            winners = [r['value'] for r in results if r['ok']]
+            losers = [r for r in results if not r['ok']]
+            self.assertEqual(len(winners), 1, results)
+            self.assertEqual(len(losers), 1, results)
+            self.assertEqual(losers[0]['code'], 'SCOPE_BUSY')
+
+            # Assert zero orphan scope/transfer/reservation rows from the losing attempt, and independent output still succeeds.
+            verify = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const crypto = require('node:crypto');
+const {DatabaseSync} = require('node:sqlite');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const r = openCarrierRecorder({path: process.argv[2]});
+const scopesBefore = r.listScopes();
+const planInd = {
+  scopeRef: 'scope-indep',
+  cwd: process.argv[3],
+  deadlineMs: 2000,
+  sandbox: 'workspace-write',
+  intake: 'Independent output.',
+  writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'sub/other.json', expectedSha256: null, expectedEffect: 'Other'}]},
+};
+const src = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 't1', callId: 'c1'};
+const sInd = {kind: 'external-source-handoff/v1', transferId: 't-indep', scopeRef: 'scope-indep', plan: planInd, source: src, basis: {epoch: 'e1'}, planDigest: hash({plan: planInd, source: src, basis: {epoch: 'e1'}}), writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const indepBegun = r.beginWithScope('t-indep', sInd.planDigest, sInd);
+r.close();
+const db = new DatabaseSync(process.argv[2], {readOnly: true});
+const counts = {
+  scopes: db.prepare('SELECT COUNT(*) AS c FROM scopes').get().c,
+  transfers: db.prepare('SELECT COUNT(*) AS c FROM transfers').get().c,
+  reserved: db.prepare('SELECT COUNT(*) AS c FROM reserved_outputs').get().c,
+};
+db.close();
+console.log(JSON.stringify({scopesBefore, indepCreated: indepBegun.created, counts}));
+'''
+            check = subprocess.run(['node', '-e', verify, str(PLUGIN_RECORDER), str(db_path), str(root)],
+                                   cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=10)
+            self.assertEqual(check.returncode, 0, check.stderr)
+            checked = json.loads(check.stdout)
+            self.assertEqual(len(checked['scopesBefore']), 1)
+            self.assertTrue(checked['indepCreated'])
+            self.assertEqual(checked['counts'], {'scopes': 2, 'transfers': 2, 'reserved': 2})
+
+    def test_clean_source_hold_vs_unclean_hold_and_v1_readonly_compatibility(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+
+// 1. Clean source hold allows overlapping takeover and settling the old hold does not clear the winner's reservation.
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+const src = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 't1', callId: 'c1'};
+const basis = {epoch: 'e1'};
+const p1 = {scopeRef: 'scope-hold', cwd: process.cwd(), deadlineMs: 5000, sandbox: 'workspace-write', intake: 'Read.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'shared.json', expectedSha256: null, expectedEffect: 'Write'}]}};
+const pd1 = hash({plan: p1, source: src, basis});
+const s1 = {kind: 'external-source-handoff/v1', transferId: 't-hold', scopeRef: 'scope-hold', plan: p1, source: src, basis, planDigest: pd1, writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const b1 = rw.beginWithScope('t-hold', pd1, s1);
+const cleanClosed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 1001, recoveryRequired: false, terminationAttempt: null};
+const cleanHeld = {
+  ...s1,
+  phase: 'held',
+  pendingEffect: null,
+  turnStarts: 0,
+  sourceRecovery: 'retained',
+  target: null,
+  lastNativeReceipt: null,
+  nativeClosed: cleanClosed,
+  failure: {code: 'VERIFICATION_DENIED', priorPhase: 'prepared'},
+};
+const c1 = rw.compareAndSet('t-hold', b1.revision, cleanHeld, b1.lease);
+
+// Non-clean hold on scope-unclean (forced closure) must still block with SCOPE_BUSY.
+const pUnclean = {scopeRef: 'scope-unclean', cwd: process.cwd(), deadlineMs: 5000, sandbox: 'workspace-write', intake: 'Read.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'unclean.json', expectedSha256: null, expectedEffect: 'Write'}]}};
+const pdUnclean = hash({plan: pUnclean, source: src, basis});
+const sUnclean = {kind: 'external-source-handoff/v1', transferId: 't-unclean', scopeRef: 'scope-unclean', plan: pUnclean, source: src, basis, planDigest: pdUnclean, writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const bUnclean = rw.beginWithScope('t-unclean', pdUnclean, sUnclean);
+rw.compareAndSet('t-unclean', bUnclean.revision, {...cleanHeld, transferId: 't-unclean', scopeRef: 'scope-unclean', plan: pUnclean, planDigest: pdUnclean, nativeClosed: {...cleanClosed, closed: false, forced: true}}, bUnclean.lease);
+
+let uncleanBlocked = null;
+try {
+  const pRetry = {scopeRef: 'scope-unclean-2', cwd: process.cwd(), deadlineMs: 6000, sandbox: 'workspace-write', intake: 'Retry.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'unclean.json', expectedSha256: null, expectedEffect: 'Write'}]}};
+  const pdRetry = hash({plan: pRetry, source: src, basis});
+  rw.beginWithScope('t-unclean-2', pdRetry, {kind: 'external-source-handoff/v1', transferId: 't-unclean-2', scopeRef: 'scope-unclean-2', plan: pRetry, source: src, basis, planDigest: pdRetry, writer: 'source', writerThreadId: 'source', phase: 'prepared'});
+} catch (err) { uncleanBlocked = err.code; }
+
+const p2 = {scopeRef: 'scope-takeover', cwd: process.cwd(), deadlineMs: 4000, sandbox: 'workspace-write', intake: 'Takeover.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'shared.json', expectedSha256: null, expectedEffect: 'Takeover'}]}};
+const pd2 = hash({plan: p2, source: src, basis});
+const s2 = {kind: 'external-source-handoff/v1', transferId: 't-takeover', scopeRef: 'scope-takeover', plan: p2, source: src, basis, planDigest: pd2, writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+const b2 = rw.beginWithScope('t-takeover', pd2, s2);
+const beforeSettleState = rw.read('t-hold', 'scope-hold');
+rw.settleExternalStopped('t-hold', beforeSettleState.revision, beforeSettleState.lease, {
+  kind: 'external-known-stopped',
+  recordRevision: beforeSettleState.revision,
+  recordSha256: hash(beforeSettleState.state),
+  leaseSha256: hash(beforeSettleState.lease),
+  originalPhase: beforeSettleState.state.phase,
+  originalFailure: beforeSettleState.state.failure,
+  originalDeadlineMs: beforeSettleState.state.plan.deadlineMs,
+  currentSource: {...src, turnId: 't2', callId: 'c2'},
+  currentBasis: {epoch: 'e2', revision: 1, authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64)},
+  decision: 'allow',
+  sourceRef: 'review',
+  observationSha256: 'c'.repeat(64),
+  decisionEvidence: 'd'.repeat(64),
+});
+const summaryAfterSettle = rw.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['shared.json', 'unclean.json']});
+rw.close();
+
+// 2. Construct legacy schema v1 DB directly and verify readOnly summary works cleanly without writes.
+const v1Db = new DatabaseSync(process.argv[3]);
+v1Db.exec(`
+  PRAGMA journal_mode=WAL;
+  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+`);
+v1Db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+v1Db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+const pV1 = {scopeRef: 'v1-scope', cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: 'v1', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'legacy.json', expectedSha256: null, expectedEffect: 'Legacy'}]}};
+const pdV1 = hash({plan: pV1, source: src, basis});
+const sV1 = {kind: 'external-source-handoff/v1', transferId: 't-v1', scopeRef: 'v1-scope', plan: pV1, source: src, basis, planDigest: pdV1, writer: 'target', writerThreadId: 'target-v1', phase: 'external-completed'};
+v1Db.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('v1-scope', 'target-v1', 'tok-v1');
+v1Db.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-v1', 'v1-scope', pdV1, 5, JSON.stringify(sV1));
+v1Db.close();
+
+const roV1 = openCarrierRecorder({path: process.argv[3], readOnly: true});
+const v1Scopes = roV1.listScopes();
+const v1Summary = roV1.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['legacy.json']});
+roV1.close();
+
+console.log(JSON.stringify({
+  uncleanBlocked,
+  takeoverCreated: b2.created,
+  summaryAfterSettle,
+  v1Scopes,
+  v1Summary,
+}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-clean-hold-v1-') as directory:
+            v2_path = Path(directory) / 'v2.sqlite'
+            v1_path = Path(directory) / 'v1.sqlite'
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), str(v2_path), str(v1_path)],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual(out['uncleanBlocked'], 'SCOPE_BUSY')
+            self.assertTrue(out['takeoverCreated'])
+            self.assertEqual(out['summaryAfterSettle']['reservedCheckpointOutputs'], ['shared.json', 'unclean.json'])
+            self.assertEqual(out['summaryAfterSettle']['writerOwnership'], 'source-preparing')
+            self.assertEqual(out['v1Scopes'][0]['writerThreadId'], 'target-v1')
+            self.assertEqual(out['v1Summary']['writerOwnership'], 'delegated')
+            self.assertEqual(out['v1Summary']['delegatedCheckpointOutputs'], ['legacy.json'])
+            self.assertTrue(out['v1Summary']['sourceWriterRelinquished'])
+
+    def test_v2_settled_ownership_survives_followup_failures_and_independent_transfers(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 1001, recoveryRequired: false, terminationAttempt: null};
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't0', callId: 'c0'});
+const makePlan = (sid, outPath) => ({
+  scopeRef: sid, cwd: process.cwd(), deadlineMs: 1000, sandbox: 'workspace-write', intake: sid,
+  writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]},
+});
+const makeInit = (tid, sid, srcObj, outPath, epoch) => {
+  const plan = makePlan(sid, outPath), basis = {epoch}, pd = hash({plan, source: srcObj, basis});
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source: srcObj, basis, planDigest: pd, writer: 'source', writerThreadId: srcObj.threadId, phase: 'prepared'};
+};
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+
+// 1. Transfer T1 on scope-s1 delegates a.json from source -> target1.
+const s1 = makeInit('t1', 'scope-s1', src('source'), 'a.json', 'e1');
+const b1 = rw.beginWithScope('t1', s1.planDigest, s1);
+const c1 = rw.compareAndSet('t1', b1.revision, {...s1, phase: 'external-completed', writer: 'target', writerThreadId: 'target1', target: {threadId: 'target1'}, connection: {connectionId: 'conn-1', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'source', callId: 'c0', epoch: 'e1'}, firstContinuation: {threadId: 'target1', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'target1', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, b1.lease);
+rw.settleExternal('t1', c1.revision, c1.lease);
+
+// 2. Target1 starts follow-up T2 on scope-s1 for a.json and fails via settleFailedTransfer -> must NOT erase settled a.json!
+const s2 = makeInit('t2', 'scope-s1', src('target1'), 'a.json', 'e2');
+const b2 = rw.beginWithScope('t2', s2.planDigest, s2);
+const c2 = rw.compareAndSet('t2', b2.revision, {...s2, phase: 'held', sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null, failure: {writerTransferred: false, targetThreadId: null}}, b2.lease);
+rw.settleFailedTransfer('t2', c2.revision, c2.lease, {kind: 'failed-transfer', originalPhase: 'held', originalPendingEffect: null, originalFailure: {writerTransferred: false, targetThreadId: null}, connection: {connectionId: 'conn-2', hostVersion: 'f'}, sourceReadDigest: 'a'.repeat(64), targetReadDigest: null, verificationSourceRef: 'chk', evidenceRefs: {priorAttempt: 'p', effects: 'e', sourceRecovery: 's', target: 't'}});
+const afterFail = rw.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+
+// 3. Target1 starts T3 on scope-s1 transferring a DIFFERENT output b.json -> target2 via settleExternal.
+const s3 = makeInit('t3', 'scope-s1', src('target1'), 'b.json', 'e3');
+const b3 = rw.beginWithScope('t3', s3.planDigest, s3);
+const c3 = rw.compareAndSet('t3', b3.revision, {...s3, phase: 'external-completed', writer: 'target', writerThreadId: 'target2', target: {threadId: 'target2'}, connection: {connectionId: 'conn-3', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'target1', callId: 'c0', epoch: 'e3'}, firstContinuation: {threadId: 'target2', turnId: 'tc3', terminal: 'completed'}, postReleaseTurn: {threadId: 'target2', turnId: 'tp3', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, b3.lease);
+rw.settleExternal('t3', c3.revision, c3.lease);
+const afterDiff = rw.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json', 'b.json']});
+
+// 4. Target2 tries to begin a new scope reserving a.json (still owned by target1) -> must reject WRITER_CONFLICT.
+let target2Blocked = null;
+const s4 = makeInit('t4', 'scope-s2', src('target2'), 'a.json', 'e4');
+try { rw.beginWithScope('t4', s4.planDigest, s4); } catch (e) { target2Blocked = e.code; }
+
+// 5. Reclaiming a separate failed source-current scope-s3 must NEVER touch settled_outputs for a.json/b.json.
+const s5 = makeInit('t5', 'scope-s3', src('source'), 'c.json', 'e5');
+const b5 = rw.beginWithScope('t5', s5.planDigest, s5);
+const c5 = rw.compareAndSet('t5', b5.revision, {...s5, phase: 'held', turnStarts: 0, sourceRecovery: 'retained', pendingEffect: null, failure: {priorPhase: 'prepared'}, target: null, lastNativeReceipt: null, connection: {connectionId: 'c5', hostVersion: 'f'}, nativeClosed: closed}, b5.lease);
+rw.settleExternalStopped('t5', c5.revision, c5.lease, {kind: 'external-known-stopped', recordRevision: c5.revision, recordSha256: hash(parseStateObj()), leaseSha256: hash(c5.lease), originalPhase: 'held', originalFailure: {priorPhase: 'prepared'}, originalDeadlineMs: 1000, currentSource: src('source'), currentBasis: {epoch: 'e5', revision: 1, authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64)}, decision: 'allow', sourceRef: 'rev', observationSha256: 'c'.repeat(64), decisionEvidence: 'd'.repeat(64)});
+function parseStateObj() { return rw.read('t5', 'scope-s3').state; }
+rw.close();
+
+// 6. Mixed scope: non-source settled_outputs (m-settled.json) + active source preparing (m-prep.json) must stay delegated.
+const dbMix = new DatabaseSync(process.argv[2]);
+const sMix = makeInit('t-mix-prep', 'scope-mix', src('source'), 'm-prep.json', 'emix');
+dbMix.prepare('INSERT INTO scopes VALUES (?, ?, ?, ?, ?, ?)').run('scope-mix', 'source', 't-mix-prep', 'tok-mix', 't-mix-prep', 99);
+dbMix.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, ?, ?)').run('t-mix-settled', 'scope-mix', hash({mix: 1}), 1, JSON.stringify({...makeInit('t-mix-settled', 'scope-mix', src('source'), 'm-settled.json', 'em1'), writer: 'target', writerThreadId: 'target-mix', phase: 'external-completed'}), 1, 98);
+dbMix.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, ?, ?)').run('t-mix-prep', 'scope-mix', sMix.planDigest, 0, JSON.stringify(sMix), 0, 99);
+dbMix.prepare('INSERT INTO settled_outputs VALUES (?, ?, ?, ?, ?, ?, ?)').run((process.platform === 'win32' ? require('node:path').resolve(process.cwd(), 'm-settled.json').toLowerCase() : require('node:path').resolve(process.cwd(), 'm-settled.json')), 'scope-mix', 't-mix-settled', 'target-mix', 'm-settled.json', 98, 'ordered');
+dbMix.prepare('INSERT INTO reserved_outputs VALUES (?, ?, ?, ?)').run((process.platform === 'win32' ? require('node:path').resolve(process.cwd(), 'm-prep.json').toLowerCase() : require('node:path').resolve(process.cwd(), 'm-prep.json')), 'scope-mix', 't-mix-prep', 'm-prep.json');
+dbMix.close();
+
+const ro = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const finalSummary = ro.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json', 'b.json', 'c.json']});
+const mixSummary = ro.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['m-prep.json']});
+ro.close();
+const db = new DatabaseSync(process.argv[2], {readOnly: true});
+const settledRows = db.prepare('SELECT output_path, writer_thread_id FROM settled_outputs ORDER BY output_key ASC').all();
+db.close();
+console.log(JSON.stringify({afterFail, afterDiff, target2Blocked, finalSummary, mixSummary, settledRows}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-v2-settled-') as directory:
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), str(Path(directory) / 'v2.sqlite')],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual((out['afterFail']['writerOwnership'], out['afterFail']['delegatedCheckpointOutputs'],
+                              out['afterFail']['orderingProven']), ('delegated', ['a.json'], True))
+            self.assertEqual((out['afterDiff']['writerOwnership'], sorted(out['afterDiff']['delegatedCheckpointOutputs'])),
+                             ('delegated', ['a.json', 'b.json']))
+            self.assertEqual(out['target2Blocked'], 'WRITER_CONFLICT')
+            self.assertEqual(sorted(out['finalSummary']['delegatedCheckpointOutputs']), ['a.json', 'b.json'])
+            mix_scope = next(s for s in out['mixSummary']['relevantScopes'] if s['scopeRef'] == 'scope-mix')
+            self.assertEqual((mix_scope['ownership'], mix_scope['writerThreadId']), ('delegated', 'target-mix'))
+            self.assertIn('m-settled.json', mix_scope['writeOutputs'])
+            self.assertNotIn('m-prep.json', mix_scope['writeOutputs'])
+            self.assertEqual({r['output_path']: r['writer_thread_id'] for r in out['settledRows']},
+                             {'a.json': 'target1', 'b.json': 'target2', 'm-settled.json': 'target-mix'})
+
+    def test_legacy_v1_preserves_settled_outputs_and_reports_ambiguous_ordering(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
+const makePlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
+const mkState = (tid, sid, srcId, writer, outPath, phase) => {
+  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch: 'e'};
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: writer === srcId ? 'source' : 'target', writerThreadId: writer, phase};
+};
+const createV1 = (filePath) => {
+  const db = new DatabaseSync(filePath);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+  `);
+  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+  return db;
+};
+
+// 1. Disjoint settled T1(a.json->target1) + active follow-up T2(b.json->target1) must NOT hide a.json.
+const db1 = createV1(process.argv[2]);
+const s1a = mkState('t1', 's1', 'source', 'target1', 'a.json', 'external-completed');
+const s1b = mkState('t2', 's1', 'target1', 'target1', 'b.json', 'prepared');
+db1.prepare('INSERT INTO scopes VALUES (?, ?, ?, ?)').run('s1', 'target1', 't2', 'tok-1');
+db1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t1', 's1', s1a.planDigest, 4, JSON.stringify(s1a));
+db1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 0)').run('t2', 's1', s1b.planDigest, 0, JSON.stringify(s1b));
+db1.close();
+const ro1 = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const sumActiveFollowup = ro1.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json', 'b.json']});
+ro1.close();
+
+// 2. Two settled transfers on distinct outputs (a.json, b.json): both preserved, orderingProven=false, transferId=null.
+const db2 = createV1(process.argv[3]);
+const s2a = mkState('t-a', 's2', 'source', 'target1', 'a.json', 'external-completed');
+const s2b = mkState('t-b', 's2', 'target1', 'target2', 'b.json', 'external-completed');
+db2.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s2', 'target2', 'tok-2');
+db2.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-a', 's2', s2a.planDigest, 9, JSON.stringify(s2a));
+db2.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-b', 's2', s2b.planDigest, 2, JSON.stringify(s2b));
+db2.close();
+const ro2 = openCarrierRecorder({path: process.argv[3], readOnly: true});
+const sumMultiSettled = ro2.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json', 'b.json']});
+const listMultiSettled = ro2.listScopes();
+ro2.close();
+
+// 3. Conflicting settled writers for same a.json -> fail closed unknown + LEGACY_V1_ORDERING_AMBIGUOUS + begin blocks.
+const db3 = createV1(process.argv[4]);
+const s3a = mkState('t-x', 's3', 'source', 'target1', 'a.json', 'external-completed');
+const s3b = mkState('t-y', 's3', 'source', 'source', 'a.json', 'external-target-reconciled');
+db3.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s3', 'source', 'tok-3');
+db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-x', 's3', s3a.planDigest, 5, JSON.stringify(s3a));
+db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-y', 's3', s3b.planDigest, 6, JSON.stringify(s3b));
+db3.close();
+const rw3 = openCarrierRecorder({path: process.argv[4]});
+const sumAmbiguous = rw3.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const sNew = mkState('t-new', 's-new', 'source', 'source', 'a.json', 'prepared');
+let beginErr = null;
+try { rw3.beginWithScope('t-new', sNew.planDigest, sNew); } catch (e) { beginErr = e.code; }
+rw3.close();
+console.log(JSON.stringify({sumActiveFollowup, sumMultiSettled, listMultiSettled, sumAmbiguous, beginErr}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-v1-settled-') as directory:
+            p1, p2, p3 = Path(directory) / 'v1a.sqlite', Path(directory) / 'v1b.sqlite', Path(directory) / 'v1c.sqlite'
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), str(p1), str(p2), str(p3)],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual(sorted(out['sumActiveFollowup']['delegatedCheckpointOutputs']), ['a.json', 'b.json'])
+            self.assertEqual(out['sumActiveFollowup']['writerOwnership'], 'delegated')
+            self.assertEqual(sorted(out['sumMultiSettled']['delegatedCheckpointOutputs']), ['a.json', 'b.json'])
+            self.assertIs(out['sumMultiSettled']['orderingProven'], False)
+            self.assertIsNone(out['listMultiSettled'][0]['transferId'])
+            self.assertIs(out['listMultiSettled'][0]['orderingProven'], False)
+            self.assertEqual((out['sumAmbiguous']['writerOwnership'], out['sumAmbiguous']['reason'],
+                              out['sumAmbiguous']['orderingProven'], out['beginErr']),
+                             ('unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', False, 'WRITER_CONFLICT'))
+
+    def test_v2_readonly_validation_skips_full_historical_json_parsing(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 1001, recoveryRequired: false, terminationAttempt: null};
+const src = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 't0', callId: 'c0'};
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+for (let i = 0; i < 60; i++) {
+  const sid = `s-${i}`, tid = `t-${i}`;
+  const plan = {scopeRef: sid, cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: `f-${i}.json`, expectedSha256: null, expectedEffect: 'W'}]}};
+  const pd = hash({plan, source: src, basis: {epoch: sid}});
+  const init = {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source: src, basis: {epoch: sid}, planDigest: pd, writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+  const b = rw.beginWithScope(tid, pd, init);
+  const c = rw.compareAndSet(tid, b.revision, {...init, phase: 'external-completed', writer: 'target', writerThreadId: `target-${i}`, target: {threadId: `target-${i}`}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'source', callId: 'c0', epoch: sid}, firstContinuation: {threadId: `target-${i}`, turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: `target-${i}`, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, b.lease);
+  rw.settleExternal(tid, c.revision, c.lease);
+}
+rw.close();
+const rawDb = new DatabaseSync(process.argv[2]);
+rawDb.prepare("UPDATE transfers SET state_json = '{broken' WHERE transfer_id = 't-0'").run();
+rawDb.close();
+const ro = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const roSummary = ro.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['f-59.json']});
+ro.close();
+let rwErr = null;
+try { openCarrierRecorder({path: process.argv[2]}); } catch (e) { rwErr = e.code; }
+const rawNullDb = new DatabaseSync(process.argv[2]);
+rawNullDb.prepare("UPDATE transfers SET state_json = (SELECT state_json FROM transfers WHERE transfer_id = 't-1') WHERE transfer_id = 't-0'").run();
+rawNullDb.prepare("UPDATE scopes SET active_transfer_id = 't-act', last_transfer_id = NULL WHERE scope_ref = 's-0'").run();
+rawNullDb.prepare("INSERT INTO transfers VALUES ('t-act', 's-0', ?, 0, ?, 0, 999)").run(
+  JSON.parse(rawNullDb.prepare("SELECT state_json FROM transfers WHERE transfer_id = 't-1'").get().state_json).planDigest,
+  JSON.stringify({...JSON.parse(rawNullDb.prepare("SELECT state_json FROM transfers WHERE transfer_id = 't-1'").get().state_json), transferId: 't-act', scopeRef: 's-0'}),
+);
+rawNullDb.close();
+let roNullErr = null, rwNullErr = null;
+try { openCarrierRecorder({path: process.argv[2], readOnly: true}); } catch (e) { roNullErr = e.code; }
+try { openCarrierRecorder({path: process.argv[2]}); } catch (e) { rwNullErr = e.code; }
+console.log(JSON.stringify({roSummary, rwErr, roNullErr, rwNullErr}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-v2-prop-') as directory:
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), str(Path(directory) / 'prop.sqlite')],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual((out['roSummary']['writerOwnership'], out['roSummary']['delegatedCheckpointOutputs'],
+                              out['rwErr'], out['roNullErr'], out['rwNullErr']),
+                             ('delegated', ['f-59.json'], 'CORRUPT_RECORD', 'CORRUPT_RECORD', 'CORRUPT_RECORD'))
+
+    def test_legacy_v1_unambiguous_on_write_upgrade_preserves_chain_and_per_output_owners(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 1001, recoveryRequired: false, terminationAttempt: null};
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't0', callId: 'c0'});
+const mkPlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: 1000, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
+const mkInit = (tid, sid, srcId, outPath, epoch) => {
+  const plan = mkPlan(sid, outPath), source = src(srcId), basis = {epoch};
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
+};
+const createV1 = (filePath) => {
+  const db = new DatabaseSync(filePath);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+  `);
+  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+  return db;
+};
+const settledVer = (p) => { const d = new DatabaseSync(p, {readOnly: true}); const v = d.prepare("SELECT value FROM metadata WHERE key = 'schema_version'").get().value; d.close(); return v; };
+
+// 1. V1 A->B settled; B->C via normal API upgrades to v2 cleanly and confirms C; C can begin t3.
+const s1 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-chain'});
+const db1 = createV1(process.argv[2]);
+const t1Init = mkInit('t1', s1, 'A', 'a.json', 'e1');
+const t1Done = {...t1Init, phase: 'external-completed', writer: 'target', writerThreadId: 'B', target: {threadId: 'B'}};
+db1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'B', 'tok-b');
+db1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t1', s1, t1Init.planDigest, 5, JSON.stringify(t1Done));
+db1.close();
+
+const roBefore = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const beforeSum = roBefore.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const verAfterRo = settledVer(process.argv[2]);
+
+const openedBeforeUpgrade = openCarrierRecorder({path: process.argv[2]});
+const rwChain = openCarrierRecorder({path: process.argv[2]});
+const t2Init = mkInit('t2', s1, 'B', 'a.json', 'e2');
+const b2 = rwChain.beginWithScope('t2', t2Init.planDigest, t2Init);
+rwChain.bindScope('independent-owner', 'C');
+let staleWriteConflict = null;
+try { openedBeforeUpgrade.bindScope('independent-owner', 'B'); } catch (error) { staleWriteConflict = error.code; }
+const secondWriterCreated = openedBeforeUpgrade.bindScope('independent-scope', 'A').created;
+openedBeforeUpgrade.close();
+const c2 = rwChain.compareAndSet('t2', b2.revision, {...t2Init, phase: 'external-completed', writer: 'target', writerThreadId: 'C', target: {threadId: 'C'}, connection: {connectionId: 'conn-c', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'B', callId: 'c0', epoch: 'e2'}, firstContinuation: {threadId: 'C', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'C', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, b2.lease);
+rwChain.settleExternal('t2', c2.revision, c2.lease);
+const verAfterUpgrade = settledVer(process.argv[2]);
+const afterCSumFromA = rwChain.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const afterCSumFromB = rwChain.summarizeOwnership({sourceThreadId: 'B', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const t3Init = mkInit('t3', s1, 'C', 'a.json', 'e3');
+const b3 = rwChain.beginWithScope('t3', t3Init.planDigest, t3Init);
+rwChain.close();
+const secondReader = roBefore.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+roBefore.close();
+
+// 2. Failed write on unambiguous v1 rolls back DDL cleanly to schema_version='1'.
+const db2 = createV1(process.argv[3]);
+db2.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'B', 'tok-b');
+db2.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t1', s1, t1Init.planDigest, 5, JSON.stringify(t1Done));
+db2.close();
+const rwRollback = openCarrierRecorder({path: process.argv[3]});
+let rollbackErr = null;
+const badC = mkInit('t-bad', s1, 'C', 'a.json', 'eb');
+try { rwRollback.beginWithScope('t-bad', badC.planDigest, badC); } catch (e) { rollbackErr = e.code; }
+const verAfterRollback = settledVer(process.argv[3]);
+const roAfterRollback = openCarrierRecorder({path: process.argv[3], readOnly: true});
+const rollbackList = roAfterRollback.listScopes();
+roAfterRollback.close();
+rwRollback.close();
+
+// 3. Ambiguous v1 DB rolls back failed conflicting write to '1'; independent write upgrades to '2' while keeping a.json ambiguous and ind.json ordered!
+const db3 = createV1(process.argv[4]);
+db3.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'A', 'tok-amb');
+db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tx', s1, t1Init.planDigest, 4, JSON.stringify({...t1Done, transferId: 'tx'}));
+db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('ty', s1, t1Init.planDigest, 5, JSON.stringify({...t1Init, transferId: 'ty', writer: 'source', writerThreadId: 'A', phase: 'external-target-reconciled'}));
+db3.close();
+const rwAmb = openCarrierRecorder({path: process.argv[4]});
+let ambBeginErr = null;
+try { rwAmb.beginWithScope('t-z', mkInit('t-z', s1, 'A', 'a.json', 'ez').planDigest, mkInit('t-z', s1, 'A', 'a.json', 'ez')); } catch (e) { ambBeginErr = e.code; }
+const ambSum = rwAmb.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const verAfterFailedAmb = settledVer(process.argv[4]);
+const sInd = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-ind'});
+const iInit = mkInit('ti1', sInd, 'A', 'ind.json', 'ei1');
+const bi = rwAmb.beginWithScope('ti1', iInit.planDigest, iInit);
+const ci = rwAmb.compareAndSet('ti1', bi.revision, {...iInit, phase: 'external-completed', writer: 'target', writerThreadId: 'D', target: {threadId: 'D'}, connection: {connectionId: 'conn-d', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'A', callId: 'c0', epoch: 'ei1'}, firstContinuation: {threadId: 'D', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'D', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, bi.lease);
+rwAmb.settleExternal('ti1', ci.revision, ci.lease);
+const verAfterIndUpgrade = settledVer(process.argv[4]);
+let postUpgradeAmbErr = null;
+try { rwAmb.beginWithScope('t-z2', mkInit('t-z2', s1, 'A', 'a.json', 'ez2').planDigest, mkInit('t-z2', s1, 'A', 'a.json', 'ez2')); } catch (e) { postUpgradeAmbErr = e.code; }
+const ambAfterUpgradeSum = rwAmb.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const indAfterUpgradeSum = rwAmb.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['ind.json']});
+rwAmb.close();
+const verAfterAmb = verAfterFailedAmb;
+
+// 4. V2 source-current settlement + differing scope/output owners + moved output between scopes.
+const rw4 = openCarrierRecorder({path: process.argv[5], create: true});
+const mkRec = (stateObj, leaseObj, srcId, reqScope) => ({
+  kind: 'external-known-stopped-target', recordRevision: 1, recordSha256: hash(stateObj), leaseSha256: hash(leaseObj),
+  originalStateEvidence: hash(stateObj), recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: stateObj.plan.deadlineMs,
+  originalFailure: stateObj.failure, currentSource: src(srcId), decision: 'allow', writerDisposition: 'source-current',
+  currentBasis: {inputComplete: true, paused: false, recoveryRequired: false, epoch: 'er', authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1},
+  scopeBinding: {scopeRef: stateObj.scopeRef, sourceThreadId: srcId, cwd: process.cwd(), requestedScope: reqScope},
+  readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64), decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
+});
+const sSrc = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-src'});
+const a0 = mkInit('ta', sSrc, 'A', 'ret.json', 'ea');
+const ba = rw4.beginWithScope('ta', a0.planDigest, a0);
+const aStopped = {...a0, phase: 'held', writer: 'target', writerThreadId: 'B', target: {threadId: 'B'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'INTERRUPTED'}, nativeClosed: closed};
+const ca = rw4.compareAndSet('ta', ba.revision, aStopped, ba.lease);
+rw4.settleExternalStoppedTarget('ta', ca.revision, ca.lease, mkRec(aStopped, ca.lease, 'A', 'sc-src'));
+let blockBOnRet = null;
+const tryB = mkInit('tb-ret', hash({threadId: 'B', cwd: process.cwd(), scope: 'sc-other'}), 'B', 'ret.json', 'ebr');
+try { rw4.beginWithScope('tb-ret', tryB.planDigest, tryB); } catch (e) { blockBOnRet = e.code; }
+
+const sB = hash({threadId: 'B', cwd: process.cwd(), scope: 'sc-b'});
+const b0 = mkInit('tb', sB, 'B', 'b-ret.json', 'eb');
+const bb = rw4.beginWithScope('tb', b0.planDigest, b0);
+const bStopped = {...b0, phase: 'held', writer: 'target', writerThreadId: 'C', target: {threadId: 'C'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'INTERRUPTED'}, nativeClosed: closed};
+const cb = rw4.compareAndSet('tb', bb.revision, bStopped, bb.lease);
+rw4.settleExternalStoppedTarget('tb', cb.revision, cb.lease, mkRec(bStopped, cb.lease, 'B', 'sc-b'));
+const rootSeesBRet = rw4.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['b-ret.json']});
+
+// Scope/output divergence + output moving between scopes:
+const sDiv = 'scope-div', d1 = mkInit('td1', sDiv, 'A', 'out1.json', 'ed1');
+const bd1 = rw4.beginWithScope('td1', d1.planDigest, d1);
+const cd1 = rw4.compareAndSet('td1', bd1.revision, {...d1, phase: 'external-completed', writer: 'target', writerThreadId: 'B', target: {threadId: 'B'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'A', callId: 'c0', epoch: 'ed1'}, firstContinuation: {threadId: 'B', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'B', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, bd1.lease);
+rw4.settleExternal('td1', cd1.revision, cd1.lease);
+const d2 = mkInit('td2', sDiv, 'B', 'out2.json', 'ed2');
+const bd2 = rw4.beginWithScope('td2', d2.planDigest, d2);
+const cd2 = rw4.compareAndSet('td2', bd2.revision, {...d2, phase: 'external-completed', writer: 'target', writerThreadId: 'C', target: {threadId: 'C'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'B', callId: 'c0', epoch: 'ed2'}, firstContinuation: {threadId: 'C', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'C', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, bd2.lease);
+rw4.settleExternal('td2', cd2.revision, cd2.lease);
+const divSum = rw4.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['out1.json']});
+
+// Move out1.json from sDiv -> sMove (B -> D); sDiv must no longer claim out1.json!
+const sMove = 'scope-move', dm = mkInit('tdm', sMove, 'B', 'out1.json', 'edm');
+const bdm = rw4.beginWithScope('tdm', dm.planDigest, dm);
+const cdm = rw4.compareAndSet('tdm', bdm.revision, {...dm, phase: 'external-completed', writer: 'target', writerThreadId: 'D', target: {threadId: 'D'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'B', callId: 'c0', epoch: 'edm'}, firstContinuation: {threadId: 'D', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'D', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, bdm.lease);
+rw4.settleExternal('tdm', cdm.revision, cdm.lease);
+const moveSum = rw4.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['out1.json', 'out2.json']});
+rw4.close();
+
+console.log(JSON.stringify({
+  verAfterRo, beforeSum, verAfterUpgrade, afterCSumFromA, afterCSumFromB, t3Created: b3.created,
+  staleWriteConflict, secondWriterCreated, secondReader,
+  rollbackErr, verAfterRollback, rollbackList,
+  ambBeginErr, ambSum, verAfterAmb, verAfterIndUpgrade, postUpgradeAmbErr, ambAfterUpgradeSum, indAfterUpgradeSum,
+  blockBOnRet, rootSeesBRet, divSum, moveSum,
+}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-v1-upgrade-') as directory:
+            paths = [str(Path(directory) / f'u{i}.sqlite') for i in range(1, 5)]
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), *paths],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=20)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual((out['verAfterRo'], out['beforeSum']['writerOwnership'], out['verAfterUpgrade']),
+                             ('1', 'delegated', '2'))
+            self.assertEqual((out['afterCSumFromA']['writerOwnership'], out['afterCSumFromA']['orderingProven'],
+                              out['afterCSumFromA']['relevantScopes'][0]['writerThreadId'],
+                              out['afterCSumFromB']['writerOwnership'], out['afterCSumFromB']['delegatedCheckpointOutputs'],
+                              out['t3Created']),
+                             ('delegated', True, 'C', 'delegated', ['a.json'], True))
+            self.assertEqual((out['staleWriteConflict'], out['secondWriterCreated']), ('WRITER_CONFLICT', True))
+            self.assertEqual((out['secondReader']['orderingProven'], out['secondReader']['delegatedCheckpointOutputs']),
+                             (True, ['a.json']))
+            self.assertEqual((out['rollbackErr'], out['verAfterRollback'], out['rollbackList'][0]['writerThreadId']),
+                             ('WRITER_CONFLICT', '1', 'B'))
+            self.assertEqual((out['ambBeginErr'], out['ambSum']['writerOwnership'], out['ambSum']['reason'], out['verAfterAmb']),
+                             ('WRITER_CONFLICT', 'unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', '1'))
+            self.assertEqual((out['verAfterIndUpgrade'], out['postUpgradeAmbErr'],
+                              out['ambAfterUpgradeSum']['writerOwnership'], out['ambAfterUpgradeSum']['reason'],
+                              out['indAfterUpgradeSum']['writerOwnership'], out['indAfterUpgradeSum']['orderingProven'],
+                              out['indAfterUpgradeSum']['delegatedCheckpointOutputs'],
+                              out['indAfterUpgradeSum']['relevantScopes'][0]['writerThreadId']),
+                             ('2', 'WRITER_CONFLICT', 'unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS',
+                              'delegated', True, ['ind.json'], 'D'))
+            self.assertEqual(out['blockBOnRet'], 'WRITER_CONFLICT')
+            self.assertEqual((out['rootSeesBRet']['writerOwnership'], out['rootSeesBRet']['delegatedCheckpointOutputs']),
+                             ('delegated', ['b-ret.json']))
+            self.assertEqual(out['divSum']['relevantScopes'][0]['writerThreadId'], 'B')
+            s_div = next(s for s in out['moveSum']['relevantScopes'] if s['scopeRef'] == 'scope-div')
+            s_move = next(s for s in out['moveSum']['relevantScopes'] if s['scopeRef'] == 'scope-move')
+            self.assertEqual((s_div['writerThreadId'], s_div['writeOutputs']), ('C', ['out2.json']))
+            self.assertEqual((s_move['writerThreadId'], s_move['writeOutputs']), ('D', ['out1.json']))
+
+    def test_stopped_readonly_intake_and_same_owner_v1_provenance(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
+const makePlan = (sid, outPath, sandbox = 'workspace-write') => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: Date.now() + 60000, sandbox, intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
+const mkInit = (tid, sid, srcId, outPath, epoch) => {
+  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch};
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
+};
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 5555, recoveryRequired: false, terminationAttempt: null};
+const mkRec = (stateObj, leaseObj, srcId, reqScope, disp = 'source-current') => ({
+  kind: 'external-known-stopped-target', recordRevision: stateObj._rev ?? 2, recordSha256: hash(stateObj.s), leaseSha256: hash(leaseObj),
+  originalStateEvidence: hash(stateObj.s), recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: stateObj.s.plan.deadlineMs,
+  originalFailure: stateObj.s.failure, currentSource: src(srcId), decision: 'allow', writerDisposition: disp,
+  currentBasis: {inputComplete: true, paused: false, recoveryRequired: false, epoch: 'er', authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1},
+  scopeBinding: {scopeRef: stateObj.s.scopeRef, sourceThreadId: srcId, cwd: process.cwd(), requestedScope: reqScope},
+  readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64), decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
+});
+const intakeConn = {connectionId: 'conn-i', hostVersion: 'f'};
+const mkIntakeStopped = (initObj) => {
+  const rec = {requestRef: {method: 'turn/start', connectionId: intakeConn.connectionId, hostVersion: intakeConn.hostVersion, requestId: 'req-i'}};
+  return {
+    ...initObj, phase: 'cancelled-held', writer: 'source', writerThreadId: initObj.source.threadId,
+    target: {threadId: 'T-intake'}, connection: intakeConn, turnStarts: 1, sourceRecovery: 'retained', pendingEffect: null,
+    failure: {priorPhase: 'intake-complete', code: 'CANCELLED'}, nativeClosed: closed,
+    intake: {threadId: 'T-intake', turnId: 'ti', terminal: 'completed', coldBinding: {kind: 'external-target-cold-intake/v1', scopeRef: initObj.scopeRef, receipt: rec}},
+    lastNativeReceipt: {method: 'turn/start', request: {method: 'turn/start', params: {threadId: 'T-intake', sandboxPolicy: {type: 'readOnly'}}, requestRef: rec.requestRef}, response: {turn: {id: 'ti'}}},
+  };
+};
+const mkExtDone = (initObj, targetId) => ({
+  ...initObj, phase: 'external-completed', writer: 'target', writerThreadId: targetId, target: {threadId: targetId},
+  connection: {connectionId: 'conn-e', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null,
+  release: {kind: 'cooperative-duty-release', sourceThreadId: initObj.source.threadId, callId: initObj.source.callId, epoch: initObj.basis.epoch},
+  firstContinuation: {threadId: targetId, turnId: 'tc', terminal: 'completed'},
+  postReleaseTurn: {threadId: targetId, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
+  verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed,
+});
+
+// Part A: Blocker 1 - Stopped read-only intake closed after a newer settled transfer must NOT clobber newer owner.
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+const s1 = hash({threadId: 'S', cwd: process.cwd(), scope: 'sc-1'});
+const s2 = hash({threadId: 'S', cwd: process.cwd(), scope: 'sc-2'});
+const t1 = mkInit('t1', s1, 'S', 'a.json', 'e1');
+const b1 = rw.beginWithScope('t1', t1.planDigest, t1);
+const st1 = mkIntakeStopped(t1);
+const c1 = rw.compareAndSet('t1', b1.revision, st1, b1.lease);
+
+const t2 = mkInit('t2', s2, 'S', 'a.json', 'e2');
+const b2 = rw.beginWithScope('t2', t2.planDigest, t2);
+const st2 = mkExtDone(t2, 'T2');
+const c2 = rw.compareAndSet('t2', b2.revision, st2, b2.lease);
+rw.settleExternal('t2', c2.revision, c2.lease);
+
+rw.settleExternalStoppedTarget('t1', c1.revision, c1.lease, mkRec({s: st1, _rev: c1.revision}, c1.lease, 'S', 'sc-1'));
+const afterIntakeCloseRec = rw.read('t1', s1);
+const sumAfterIntakeClose = rw.summarizeOwnership({sourceThreadId: 'S', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+
+// Confirmed return after a real transfer (writer='target' -> source-current) MUST persist source & block former target.
+const s3 = hash({threadId: 'S', cwd: process.cwd(), scope: 'sc-3'});
+const t3 = mkInit('t3', s3, 'S', 'ret2.json', 'e3');
+const b3 = rw.beginWithScope('t3', t3.planDigest, t3);
+const st3 = {...t3, phase: 'held', writer: 'target', writerThreadId: 'T3', target: {threadId: 'T3'}, connection: {connectionId: 'c3', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'STOPPED'}, nativeClosed: closed};
+const c3 = rw.compareAndSet('t3', b3.revision, st3, b3.lease);
+rw.settleExternalStoppedTarget('t3', c3.revision, c3.lease, mkRec({s: st3, _rev: c3.revision}, c3.lease, 'S', 'sc-3'));
+const afterConfirmedReturn = rw.read('t3', s3);
+let formerTargetBlocked = null;
+const tTry = mkInit('t3-try', hash({threadId: 'T3', cwd: process.cwd(), scope: 'sc-other'}), 'T3', 'ret2.json', 'e3t');
+try { rw.beginWithScope('t3-try', tTry.planDigest, tTry); } catch (e) { formerTargetBlocked = e.code; }
+rw.close();
+
+const dbA = new DatabaseSync(process.argv[2], {readOnly: true});
+const rowsA = dbA.prepare('SELECT output_path, writer_thread_id, record_seq, provenance FROM settled_outputs ORDER BY output_path').all();
+dbA.close();
+
+// Part B: Blocker 2 - Legacy V1 same-owner multi-settlement provenance & upgrading legacy intake reconciliation.
+const dbV1 = new DatabaseSync(process.argv[3]);
+dbV1.exec(`
+  PRAGMA journal_mode=WAL;
+  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+`);
+dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+
+const svSame = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-same'});
+const stA = mkInit('t-aaa', svSame, 'A', 'same.json', 'es1');
+const stZ = mkInit('t-zzz', svSame, 'A', 'same.json', 'es2');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svSame, 'B', 'tok-same');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-aaa', svSame, stA.planDigest, 4, JSON.stringify(mkExtDone(stA, 'B')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-zzz', svSame, stZ.planDigest, 5, JSON.stringify(mkExtDone(stZ, 'B')));
+
+// Cross-scope multi-settlement with same owner B on same2.json:
+const svC1 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-c1'});
+const svC2 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-c2'});
+const stC1 = mkInit('tc1', svC1, 'A', 'same2.json', 'ec1');
+const stC2 = mkInit('tc2', svC2, 'A', 'same2.json', 'ec2');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svC1, 'B', 'tok-c1');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svC2, 'B', 'tok-c2');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc1', svC1, stC1.planDigest, 4, JSON.stringify(mkExtDone(stC1, 'B')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc2', svC2, stC2.planDigest, 4, JSON.stringify(mkExtDone(stC2, 'B')));
+
+// Also seed a legacy V1 reconciled stopped read-only intake + newer settled transfer on intake-ok.json:
+const svInt = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-int-v1'});
+const svExt = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-ext-v1'});
+const stInt = mkInit('t-int-v1', svInt, 'A', 'intake-ok.json', 'eint');
+const intDone = {...mkIntakeStopped(stInt), phase: 'external-target-reconciled', writer: 'source', writerThreadId: 'A', sourceRecovery: 'current-source', reconciliation: {originalSourceRecovery: 'retained'}};
+const stExt = mkInit('t-ext-v1', svExt, 'A', 'intake-ok.json', 'eext');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svInt, 'A', 'tok-int');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svExt, 'T-int', 'tok-ext');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-int-v1', svInt, stInt.planDigest, 3, JSON.stringify(intDone));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-ext-v1', svExt, stExt.planDigest, 5, JSON.stringify(mkExtDone(stExt, 'T-int')));
+dbV1.close();
+
+const rwV1 = openCarrierRecorder({path: process.argv[3]});
+// Trigger v1->v2 upgrade via independent scope bind:
+rwV1.bindScope('trigger-upgrade', 'X');
+const dbV2Check = new DatabaseSync(process.argv[3], {readOnly: true});
+const sameRowBefore = dbV2Check.prepare("SELECT scope_ref, transfer_id, writer_thread_id, record_seq, provenance FROM settled_outputs WHERE output_path = 'same.json'").get();
+const same2RowBefore = dbV2Check.prepare("SELECT scope_ref, transfer_id, writer_thread_id, record_seq, provenance FROM settled_outputs WHERE output_path = 'same2.json'").get();
+const intRow = dbV2Check.prepare("SELECT writer_thread_id, provenance FROM settled_outputs WHERE output_path = 'intake-ok.json'").get();
+dbV2Check.close();
+
+const scopesBefore = rwV1.listScopes();
+const sumSameBefore = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['same.json']});
+const sumSame2Before = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['same2.json']});
+const sumInt = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['intake-ok.json']});
+let blockAOnSame = null;
+const tryASame = mkInit('ta-same', svSame, 'A', 'same.json', 'e-try');
+try { rwV1.beginWithScope('ta-same', tryASame.planDigest, tryASame); } catch (e) { blockAOnSame = e.code; }
+
+// Confirmed writer B starts and settles a new transfer B -> C on same.json:
+const stBC = mkInit('t-bc', svSame, 'B', 'same.json', 'ebc');
+const bBC = rwV1.beginWithScope('t-bc', stBC.planDigest, stBC);
+const cBC = rwV1.compareAndSet('t-bc', bBC.revision, mkExtDone(stBC, 'C'), bBC.lease);
+rwV1.settleExternal('t-bc', cBC.revision, cBC.lease);
+const scopesAfter = rwV1.listScopes();
+const sumSameAfter = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['same.json']});
+rwV1.close();
+
+console.log(JSON.stringify({
+  afterIntakeCloseOrigWriter: afterIntakeCloseRec.state.reconciliation.originalWriter,
+  sumAfterIntakeClose,
+  afterConfirmedReturnOrigWriter: afterConfirmedReturn.state.reconciliation.originalWriter,
+  formerTargetBlocked,
+  rowsA,
+  sameRowBefore, same2RowBefore, intRow,
+  scopesBefore, sumSameBefore, sumSame2Before, sumInt, blockAOnSame,
+  scopesAfter, sumSameAfter,
+}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-b1-b2-') as directory:
+            p1, p2 = str(Path(directory) / 'b1.sqlite'), str(Path(directory) / 'b2.sqlite')
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), p1, p2],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=20)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual((out['afterIntakeCloseOrigWriter'], out['sumAfterIntakeClose']['writerOwnership'],
+                              out['sumAfterIntakeClose']['delegatedCheckpointOutputs'],
+                              out['sumAfterIntakeClose']['relevantScopes'][0]['writerThreadId']),
+                             ('source', 'delegated', ['a.json'], 'T2'))
+            self.assertEqual((out['afterConfirmedReturnOrigWriter'], out['formerTargetBlocked']), ('target', 'WRITER_CONFLICT'))
+            self.assertEqual({r['output_path']: (r['writer_thread_id'], r['provenance']) for r in out['rowsA']},
+                             {'a.json': ('T2', 'ordered'), 'ret2.json': ('S', 'ordered')})
+            self.assertEqual((out['sameRowBefore']['transfer_id'], out['sameRowBefore']['writer_thread_id'],
+                              out['sameRowBefore']['record_seq'], out['sameRowBefore']['provenance']),
+                             (None, 'B', 0, 'legacy-v1-same-owner-unordered'))
+            self.assertEqual((out['same2RowBefore']['scope_ref'], out['same2RowBefore']['transfer_id'],
+                              out['same2RowBefore']['writer_thread_id'], out['same2RowBefore']['provenance']),
+                             (None, None, 'B', 'legacy-v1-same-owner-unordered'))
+            self.assertEqual((out['intRow']['writer_thread_id'], out['intRow']['provenance']),
+                             ('T-int', 'legacy-v1-single'))
+            self.assertEqual(out['sumInt']['writerOwnership'], 'delegated')
+            s_same_before = next(s for s in out['scopesBefore'] if s['transferId'] is None and 'same.json' in s['writeOutputs'])
+            self.assertFalse(s_same_before['orderingProven'])
+            self.assertEqual((out['sumSameBefore']['writerOwnership'], out['sumSameBefore']['orderingProven'],
+                              out['sumSameBefore']['delegatedCheckpointOutputs']),
+                             ('delegated', False, ['same.json']))
+            self.assertEqual((out['sumSame2Before']['writerOwnership'], out['sumSame2Before']['orderingProven'],
+                              out['sumSame2Before']['delegatedCheckpointOutputs']),
+                             ('delegated', False, ['same2.json']))
+            self.assertEqual(out['blockAOnSame'], 'WRITER_CONFLICT')
+            s_same_after = next(s for s in out['scopesAfter'] if s['scopeRef'] == s_same_before['scopeRef'])
+            self.assertEqual((s_same_after['transferId'], s_same_after['writerThreadId'], s_same_after['orderingProven']),
+                             ('t-bc', 'C', True))
+            self.assertEqual((out['sumSameAfter']['writerOwnership'], out['sumSameAfter']['orderingProven'],
+                              out['sumSameAfter']['relevantScopes'][0]['writerThreadId']),
+                             ('delegated', True, 'C'))
 
 
 if __name__ == "__main__":

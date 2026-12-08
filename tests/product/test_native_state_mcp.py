@@ -7453,7 +7453,88 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     self.assertEqual(value['diagnostic']['stage'], 'source-check')
                     self.assertFalse(value['diagnostic']['observations'][-1]['gates']['noPendingInputs'])
 
+    def test_clean_task_without_execution_storage_omits_ownership(self):
+        self.native_context()
+        self.assert_bound(
+            self.native_input_preview()['epoch'], 0,
+            result='Inspect clean task', inputs=[], outputs=[{'path': 'review.json'}],
+            nextAction='Start fresh review', canContinue=True,
+        )
+        fresh_caller = self.direct_state_caller()
+        clean_state = fresh_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertNotIn('executionOwnership', clean_state)
+        self.assertEqual(clean_state['applicationGraph']['nodes'][0]['properties']['state'], 'active')
+        self.assertFalse((self.state / 'native-executions').exists())
 
+    def test_post_transfer_source_reentry_reports_delegated_writer_and_blocks_overlapping_scope(self):
+        contract = self.execution_write_contract()
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        operation_id = self.execution_intake(call, contract)
+        reentry_caller = self.direct_state_caller()
+        preparing_plain = reentry_caller('inspect_task_state')['structuredContent']
+        self.assertEqual(preparing_plain['checkpoint']['snapshot']['mode'], 'active')
+        self.assertTrue(preparing_plain['checkpoint']['snapshot']['checkpoint']['canContinue'])
+        prep_own = preparing_plain['executionOwnership']
+        self.assertEqual((prep_own['state'], prep_own['writerOwnership'], prep_own['sourceWriterRelinquished'],
+                          prep_own['reservedCheckpointOutputs'], prep_own['delegatedCheckpointOutputs'],
+                          prep_own['counts']['preparing'], prep_own['counts']['delegated']),
+                         ('observed', 'source-preparing', False, ['review.json'], [], 1, 0))
+        self.assertEqual(prep_own['relevantScopes'][0]['ownership'], 'source-preparing')
+        self.assertNotIn('token', prep_own['relevantScopes'][0])
+        preparing_graph = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        prep_node = preparing_graph['applicationGraph']['nodes'][0]
+        self.assertEqual((prep_node['properties']['state'], prep_node['properties']['writerOwnership']), ('active', 'source-preparing'))
+        self.assertTrue(any(e['type'] == 'has-next-action' for e in preparing_graph['applicationGraph']['edges']))
+        self.assertIn({'source': 'native', 'pointer': '/executionOwnership/writerOwnership'}, prep_node['sourceRefs'])
+
+        call('commit', operationId=operation_id)
+        for stage in ('write-prepare', 'commit', 'release', 'result', 'closed'):
+            if stage == 'release':
+                self.execution_at_phase(call, operation_id, 'awaiting-release-review')
+                call('release', operationId=operation_id)
+            elif stage == 'commit':
+                self.wait_for_execution_review(call, operation_id, stage='commit')
+            self.execution_accept(call, operation_id, stage)
+        target_thread_id = self.execution_at_phase(call, operation_id, 'completed')['target']['threadId']
+
+        inspected = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertTrue(inspected['checkpoint']['snapshot']['checkpoint']['canContinue'])
+        ownership = inspected['executionOwnership']
+        self.assertEqual((ownership['state'], ownership['writerOwnership'], ownership['sourceWriterRelinquished'],
+                          ownership['counts']['activeTransfers'], ownership['counts']['delegated'],
+                          ownership['delegatedCheckpointOutputs'], ownership['reservedCheckpointOutputs']),
+                         ('observed', 'delegated', True, 0, 1, ['review.json'], []))
+        self.assertEqual((len(ownership['relevantScopes']), ownership['relevantScopes'][0]['writerThreadId'],
+                          ownership['relevantScopes'][0]['writeOutputs']), (1, target_thread_id, ['review.json']))
+        self.assertNotIn('token', ownership['relevantScopes'][0])
+        graph = inspected['applicationGraph']
+        self.assertEqual((graph['state'], graph['nodes'][0]['properties']['state'],
+                          graph['nodes'][0]['properties']['writerOwnership']), ('observed', 'held', 'delegated'))
+        self.assertFalse(any(e['type'] == 'has-next-action' for e in graph['edges']))
+
+        review_sha = hashlib.sha256((self.work / 'review.json').read_bytes()).hexdigest()
+        reprepare = call('prepare', **{**contract, 'scopeRef': 'fresh-scope-same-output',
+            'deadlineMs': int(time.time() * 1000) + 20000,
+            'writeScope': {'authoritySourceRef': 'drain.json', 'outputs': [{'path': 'review.json', 'expectedSha256': review_sha, 'expectedEffect': 'Retry'}]}})
+        self.assertEqual((reprepare['isError'], reprepare['structuredContent']['reason']), (True, 'WRITER_CONFLICT'))
+
+        sqlite_path = next((self.state / 'native-executions').rglob('carrier.sqlite'))
+        sqlite_path.write_bytes(b'corrupt carrier bytes')
+        corrupt = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertEqual((corrupt['executionOwnership']['state'], corrupt['executionOwnership']['writerOwnership'],
+                          corrupt['executionOwnership']['sourceWriterRelinquished'],
+                          corrupt['applicationGraph']['nodes'][0]['properties']['state'],
+                          corrupt['applicationGraph']['nodes'][0]['properties']['writerOwnership']),
+                         ('unavailable', 'unknown', None, 'held', 'unknown'))
+        self.assertFalse(any(e['type'] == 'has-next-action' for e in corrupt['applicationGraph']['edges']))
+        sqlite_path.unlink()
+        try:
+            os.symlink(self.root / 'missing-carrier.sqlite', sqlite_path)
+            dangling = reentry_caller('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((dangling['executionOwnership']['state'], dangling['applicationGraph']['nodes'][0]['properties']['writerOwnership']),
+                             ('unavailable', 'unknown'))
+        except OSError:
+            pass
 
     def test_full_snapshot_retained_cursor_upgrade(self):
         self.native_context()

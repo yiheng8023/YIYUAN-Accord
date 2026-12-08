@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
 const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
-const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution} = require('./native-task-execution.cjs');
+const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
@@ -149,7 +149,7 @@ const MANAGE_TOOL = Object.freeze({
   // still write checkpoint state, so this is intentionally not read-only.
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
 });
-const CLAIM_LIMIT = 'Native-call metadata is received context, not authentication or permission. The workspace is caller-selected. Saved state and canContinue do not prove current intent, freshness, completion, takeover or control of this thread. The state read writes no checkpoint or business files and dispatches no new task. ' + OBSERVATION_EFFECT;
+const CLAIM_LIMIT = 'Native-call metadata is received context, not authentication or permission. The workspace is caller-selected. Saved state and canContinue do not prove current intent, freshness, completion, takeover or control of this thread. The state read writes no checkpoint, recorder main database or protocol state and dispatches no new task; SQLite read-only opens may still create or read WAL/SHM sidecar files. ' + OBSERVATION_EFFECT;
 const INPUT_CLAIM_LIMIT = 'Saved text pages and bound native source parts are recorded data, not human origin, permission, complete history or work progress. PNG byte identity, image-content return and Agent understanding are separate. A read does not clear quarantine, resume a pause or authorize effects; reconcile current input and actual authority separately. ' + CLAIM_LIMIT;
 const MANAGE_CLAIM_LIMIT = 'Only root checkpoint state can change under revision and input guards. Verify actual authority and effects independently of metadata, reasons and inspection. Bind reads declared files. Business writes, dispatch, input replay, lock recovery and host modes stay outside this operation. ' + OBSERVATION_EFFECT;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -225,15 +225,23 @@ function taskRelationGraph(value, refreshError, focus) {
     return {...graph, reason: evidence?.state === 'unknown' ? evidence.reason : 'native-input-not-current'};
   }
   const inspected = snapshot.inspection?.status;
+  const ownership = value.executionOwnership || null;
+  const writerOwnership = !ownership ? null
+    : ownership.state === 'unavailable' ? 'unknown'
+    : ownership.writerOwnership;
+  const blocksNext = writerOwnership === 'delegated' || writerOwnership === 'unknown';
   const nextApplicable = snapshot.mode === 'active' && saved.canContinue === true
-    && inspected !== 'stale-inputs' && inspected !== 'inspection-unavailable';
+    && inspected !== 'stale-inputs' && inspected !== 'inspection-unavailable'
+    && !blocksNext;
   const state = snapshot.mode === 'paused' ? 'paused' : nextApplicable ? 'active' : 'held';
   const task = 'task:' + source.threadId;
   const checkpointRef = pointer => ({source: 'checkpoint', pointer});
   const nativeRef = pointer => ({source: 'native', pointer: '/checkpoint/snapshot/inspection' + pointer});
   const nodes = [{id: task, kind: 'task', labels: {kind: ['task'], state: [state]},
-    properties: {state, mode: snapshot.mode, inspection: inspected}, sourceRefs: [
+    properties: {state, mode: snapshot.mode, inspection: inspected,
+      ...(writerOwnership ? {writerOwnership} : {})}, sourceRefs: [
       checkpointRef('/mode'), checkpointRef('/canContinue'), nativeRef('/status'),
+      ...(writerOwnership ? [{source: 'native', pointer: '/executionOwnership/writerOwnership'}] : []),
     ]}];
   const edges = [];
   const connect = (kind, key, type, text, pointer, label) => {
@@ -334,7 +342,7 @@ function taskFileState(side, observation) {
   return observation.matched ? 'matched' : 'mismatch';
 }
 
-function inspectNativeState(params, serverVersion = null, recover = null) {
+function inspectNativeState(params, serverVersion = null, recover = null, storageRoot = null) {
   if (!record(params) || params.name !== TOOL.name || !record(params.arguments)
       || Object.keys(params.arguments).some(key => !own(TOOL.inputSchema.properties, key))
       || !own(params.arguments, 'cwd')
@@ -424,6 +432,14 @@ function inspectNativeState(params, serverVersion = null, recover = null) {
   }
   const snapshot = checkpoint.snapshot;
   const project = (recovered = false, refreshError = null) => {
+    if (source.threadId === source.sessionTreeId) {
+      const finalSnapshot = value.checkpoint.state === 'observed' ? value.checkpoint.snapshot : null;
+      const checkpointOutputs = finalSnapshot?.checkpoint?.outputs || [];
+      const cwdHints = collectWorkspaceCwdHints(finalSnapshot?.checkpointSource, source, workspace.cwd, storageRoot);
+      const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs, cwdHints);
+      if (ownership !== null) value.executionOwnership = ownership;
+      else delete value.executionOwnership;
+    }
     if (wantsGraph) {
       value.applicationGraph = taskRelationGraph(value, refreshError, params.arguments.applicationGraphFocus);
       const state = value.checkpoint.snapshot;
@@ -519,6 +535,15 @@ function projectNativeInspection(value, currentHost, recovered = false) {
             + 'This status request is read-only; inspect its complete evidence and source parts before reconciliation. '
             + 'Compare storage, epoch, revision and native source/host; changed or unavailable evidence remains unresolved. '
             + 'Omitted lists are not empty; this reply supplies no reconciliation cursor or new authority.'}};
+      if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
+    }
+    if (value.executionOwnership?.relevantScopes?.length) {
+      value.executionOwnership = {
+        ...value.executionOwnership,
+        relevantScopes: [],
+        omittedScopes: value.executionOwnership.counts?.scopes ?? 0,
+        details: 'omitted-bounded-result',
+      };
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
     }
     if (value.applicationGraph?.state === 'observed') {
@@ -907,7 +932,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         result(id, {isError: inspected.isError, structuredContent: inspected.value,
           content: [{type: 'text', text: JSON.stringify(inspected.value)}]})));
       const recover = (request, publishing) => ownRecovery(id, request, publishing);
-      const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version, recover)
+      const inspected = request.params.name === TOOL.name ? inspectNativeState(request.params, version, recover, executionOptions.storageRoot ?? null)
         : request.params.name === INPUT_TOOL.name ? readTaskInput(request.params, recover) : manageTaskState(request.params, recover);
       const respond = inspected => {
         execution.observe(request.params);
