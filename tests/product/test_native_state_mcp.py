@@ -1193,12 +1193,12 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             return response['result']
         return process, responses, send, call
 
-    def catalog_workspace(self, send, responses, cwd=None, turn_id=None):
+    def catalog_workspace(self, send, responses, cwd=None, turn_id=None, call_id=None):
         native = self.turn_metadata
         session = native['session_id']
         request_id = send('tools/call', {'name': 'inspect_tool_failure',
             '_meta': {'threadId': session}, 'arguments': {'session_id': session,
-                'turn_id': turn_id or native['turn_id'], 'cwd': str(cwd or self.work)}})
+                'turn_id': turn_id or native['turn_id'], 'tool_use_id': call_id, 'cwd': str(cwd or self.work)}})
         self.assertEqual(responses.get(timeout=5)['id'], request_id)
 
     def direct_state_caller(self, *, timeout=15, max_bytes=None):

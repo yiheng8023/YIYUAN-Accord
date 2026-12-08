@@ -763,7 +763,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
   const catalogWorkspaces = new Map();
   const notifiedToolFailures = new Map();
   const checkpointBindRecovery = new Map();
-  const workspaceKey = (sessionId, turnId) => JSON.stringify([sessionId, turnId]);
+  const workspaceKey = (...identity) => JSON.stringify(identity);
   const activeIds = new Set();
   const ownRecovery = async (id, request, publishing) => {
     if (recovery) throw new Error('native-input-recovery-busy');
@@ -863,8 +863,11 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
         const hookEventName = event?.hook_event_name ?? 'PreToolUse';
         const post = hookEventName === 'PostToolUse';
         if (bound && hookEventName === 'PreToolUse' && text(event.turn_id, 200) &&
-            text(event.cwd, 4096) && path.isAbsolute(event.cwd)) {
-          const key = workspaceKey(event.session_id, event.turn_id);
+            text(event.cwd, 4096) && path.isAbsolute(event.cwd) &&
+            (event.tool_use_id == null || text(event.tool_use_id, 1024))) {
+          const identity = [event.session_id, event.turn_id];
+          if (event.tool_use_id != null) identity.push(event.tool_use_id);
+          const key = workspaceKey(...identity);
           const cwd = path.resolve(event.cwd);
           const normalized = process.platform === 'win32' ? cwd.toLowerCase() : cwd;
           const prior = catalogWorkspaces.get(key);
@@ -881,7 +884,10 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
       if (request.params?.name === CATALOG_TOOL.name) {
         // Execution observation can cancel and persist an owned operation.
         const source = nativeCallSource(request.params);
-        const workspace = source && catalogWorkspaces.get(workspaceKey(source.sessionTreeId, source.turnId));
+        let workspace = source && catalogWorkspaces.get(workspaceKey(source.sessionTreeId, source.turnId, source.callId));
+        if (source && workspace === undefined) {
+          workspace = catalogWorkspaces.get(workspaceKey(source.sessionTreeId, source.turnId));
+        }
         return track(id, execution.searchCatalog(request.params, workspace).then(({isError, value}) => {
           if (value.reason === 'native-workspace-unavailable') {
             value.workspaceObservation = workspace === null ? 'conflicting' : 'not-observed';

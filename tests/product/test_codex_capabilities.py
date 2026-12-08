@@ -1110,6 +1110,16 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         conflict = search(args)['structuredContent']
         self.assertEqual(conflict['reason'], 'native-workspace-unavailable')
         self.assertEqual(conflict['workspaceObservation'], 'conflicting')
+        self.assertEqual(self.files(), before)
+        call_id = self.params['_meta']['callId']
+        self.catalog_workspace(send, responses, call_id=call_id)
+        self.catalog_workspace(send, responses, cwd=self.root, call_id='separate-tool')
+        self.assertEqual(search(args)['structuredContent'].get('totalMatches'), 2)
+        before = self.files()
+        self.assertEqual(search({**args, 'cwd': str(self.root)})['structuredContent']['reason'],
+                         'native-workspace-mismatch')
+        self.catalog_workspace(send, responses, cwd=self.root, call_id=call_id)
+        self.assertEqual(search(args)['structuredContent']['workspaceObservation'], 'conflicting')
         source['turn_id'] = 'missing-workspace-turn'
         missing = self.root/'missing'
         self.catalog_workspace(send, responses, cwd=missing)

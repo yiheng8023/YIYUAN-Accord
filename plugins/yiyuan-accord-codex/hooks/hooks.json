@@ -101,6 +101,7 @@
             "input": {
               "session_id": "${session_id}",
               "turn_id": "${turn_id}",
+              "tool_use_id": "${tool_use_id}",
               "cwd": "${cwd}",
               "transcript_path": "${transcript_path}"
             },
