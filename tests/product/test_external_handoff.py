@@ -1180,20 +1180,23 @@ console.log(JSON.stringify({s, t}));
             denied_list = r'''
 const fs = require('node:fs'), path = require('node:path');
 const {inspectExecutionOwnership} = require(process.argv[1]);
-const [state, threadId, cwd] = process.argv.slice(2);
-const root = path.join(state, 'native-executions'), list = fs.readdirSync;
+const [state, threadId, cwd, blocked] = process.argv.slice(2), list = fs.readdirSync;
 fs.readdirSync = function (target, ...args) {
-  if (target === root) throw Object.assign(new Error('fixture directory read denied'), {code: 'EACCES'});
+  if (target === blocked) throw Object.assign(new Error('fixture directory read denied'), {code: 'EACCES'});
   return list.call(this, target, ...args);
 };
 const observation = inspectExecutionOwnership({threadId}, cwd, state);
 console.log(observation.reason);
 '''
-            denied = subprocess.run(['node', '-e', denied_list,
-                                     str(ROOT / 'plugins/yiyuan-accord-codex/runtime/native-task-execution.cjs'),
-                                     str(self.state), tid, resolved_work], check=True, cwd=ROOT,
-                                    text=True, capture_output=True, timeout=10)
-            self.assertEqual(denied.stdout.strip(), 'AMBIGUOUS_EXECUTION_OWNERSHIP')
+            opaque_dir = exec_root / hashlib.sha256(b'fixture unreadable store').hexdigest()
+            opaque_dir.mkdir()
+            for blocked_path in (exec_root, opaque_dir):
+                denied = subprocess.run(['node', '-e', denied_list,
+                                         str(ROOT / 'plugins/yiyuan-accord-codex/runtime/native-task-execution.cjs'),
+                                         str(self.state), tid, resolved_work, str(blocked_path)], check=True,
+                                        cwd=ROOT, text=True, capture_output=True, timeout=10)
+                self.assertEqual(denied.stdout.strip(), 'AMBIGUOUS_EXECUTION_OWNERSHIP')
+            opaque_dir.rmdir()
 
             # Other-thread bindings establish identity without opening their SQLite databases.
             other_seed = r'''
@@ -1258,13 +1261,15 @@ for(const h of hashes){const d=path.join(root,h);fs.mkdirSync(d,{recursive:true}
                               exhausted['applicationGraph']['nodes'][0]['properties']['state']),
                              ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP', 'unknown', 'held'))
 
-            # With 64 opaque raw dirs before a SQLite-only legacy dir (status subdir removed):
-            # - Without workspace hint, legacy_dir is the 65th probe and fails closed;
-            # - With verified .state.json/.input.json workspace hint carrying mixed_work, direct lookup succeeds!
+            # The saved status has the current workspace spelling. The older
+            # directory requires its original spelling or a SQLite probe.
             shutil.rmtree(exec_root / raw_hashes[-1])
-            saved_status = legacy_dir / prep_op / 'status.json'
-            status_bytes = saved_status.read_bytes()
-            saved_status.unlink()
+            saved = json.loads((legacy_dir / prep_op / 'status.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved['workspace']['cwd'], str(self.work))
+            _, _, _, cold = self.start_execution_wire(direct=True)
+            before_hint = cold('inspect', operationId=prep_op)
+            self.assertEqual((before_hint['isError'], before_hint['structuredContent']['reason']),
+                             (True, 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
             no_hint_exhausted = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((no_hint_exhausted['executionOwnership']['state'],
                               no_hint_exhausted['executionOwnership']['reason']),
@@ -1280,8 +1285,6 @@ for(const h of hashes){const d=path.join(root,h);fs.mkdirSync(d,{recursive:true}
                               hint_ok['executionOwnership']['sourceWriterRelinquished'],
                               hint_ok['executionOwnership']['counts']['delegated']),
                              ('observed', 'source', True, 1))
-            saved_status.write_bytes(status_bytes)
-            _, _, _, cold = self.start_execution_wire(direct=True)
             retained = cold('inspect', operationId=prep_op)
             self.assertFalse(retained['isError'], retained)
             self.assertEqual((retained['structuredContent']['operationId'],

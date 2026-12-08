@@ -265,9 +265,11 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
   let sawStatusForOtherThread = false;
   let sawSameThreadOtherWorkspace = false;
   let sawSameWorkspace = false;
+  let unreadableStatus = false;
   if (typeof fs.readdirSync === 'function') {
     let entries;
-    try { entries = fs.readdirSync(dirPath); } catch (_) { entries = []; }
+    try { entries = fs.readdirSync(dirPath); }
+    catch (error) { return {status: error?.code === 'ENOENT' ? 'none' : 'ambiguous'}; }
     for (const name of entries) {
       if (!/^[a-f0-9-]{36}$/.test(name)) continue;
       const statusPath = path.join(dirPath, name, 'status.json');
@@ -303,8 +305,8 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
             }
           }
         }
-      } catch (_) {
-        if (sawSameWorkspace) return {status: 'ambiguous'};
+      } catch (error) {
+        if (error?.code !== 'ENOENT') unreadableStatus = true;
       }
     }
   }
@@ -319,17 +321,11 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
     if (isRegularFileStat(dbStat)) {
       dbPathSafe = !dbStat.isSymbolicLink() && dbStat.nlink === 1 && samePath(safeRealpath(dbPath), dbPath);
     }
-  } catch (_) {
-    return sawSameWorkspace ? {status: 'ambiguous'} : {status: 'none'};
-  }
-  if (isRegularFileStat(dbStat)) {
-    if (!dbPathSafe) {
-      return sawSameWorkspace ? {status: 'ambiguous'} : {status: 'none'};
-    }
-    if (!sawSameWorkspace) {
-      if (budget && budget.sqliteProbes >= budget.maxSqliteProbes) return {status: 'ambiguous'};
-      if (budget) budget.sqliteProbes += 1;
-    }
+  } catch (_) { return {status: 'ambiguous'}; }
+  if (dbStat) {
+    if (!dbPathSafe) return {status: 'ambiguous'};
+    if (budget && budget.sqliteProbes >= budget.maxSqliteProbes) return {status: 'ambiguous'};
+    if (budget) budget.sqliteProbes += 1;
     let recorder;
     try {
       recorder = openCarrierRecorder({path: dbPath, readOnly: true});
@@ -342,14 +338,14 @@ function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null)
         }
       }
     } catch (_) {
-      return sawSameWorkspace ? {status: 'ambiguous'} : {status: 'none'};
+      return {status: 'ambiguous'};
     } finally {
       if (recorder) {
         try { recorder.close(); } catch (_) {}
       }
     }
   }
-  return sawSameWorkspace ? {status: 'ambiguous'} : {status: 'none'};
+  return {status: sawSameWorkspace || unreadableStatus ? 'ambiguous' : 'none'};
 }
 /**
  * 统一解析当前线程与等效大小写工作区对应的执行存储目录，并拦截同归属分叉或未决预算耗尽。
