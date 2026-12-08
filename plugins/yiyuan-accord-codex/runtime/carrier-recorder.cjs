@@ -1213,6 +1213,9 @@ function openCarrierRecorder(options) {
     return {entries, settledByOutput};
   }
 
+  const legacyUnorderedScopesSql =
+    'SELECT scope_ref FROM transfers WHERE settled = 1 AND record_seq IS NULL GROUP BY scope_ref HAVING COUNT(*) > 1';
+
   function listScopes() {
     ensureOpen();
     return runReadTransaction(() => {
@@ -1223,11 +1226,7 @@ function openCarrierRecorder(options) {
           'FROM scopes s LEFT JOIN transfers t ON t.transfer_id = COALESCE(s.active_transfer_id, s.last_transfer_id) ' +
           'ORDER BY s.last_record_seq DESC, s.scope_ref ASC',
         ).all();
-        const multiSettledScopes = new Set(database.prepare(
-          'SELECT t.scope_ref FROM transfers t JOIN scopes s ON s.scope_ref = t.scope_ref ' +
-          'WHERE t.settled = 1 AND s.active_transfer_id IS NULL AND s.last_transfer_id IS NULL ' +
-          'GROUP BY t.scope_ref HAVING COUNT(*) > 1',
-        ).all().map((r) => r.scope_ref));
+        const unorderedScopes = new Set(database.prepare(legacyUnorderedScopesSql).all().map((row) => row.scope_ref));
         const outputsByScope = new Map();
         const appendOutput = (scopeRef, key, outputPath) => {
           if (!scopeRef) return;
@@ -1249,8 +1248,8 @@ function openCarrierRecorder(options) {
           appendOutput(res.scope_ref, res.output_key, res.output_path);
         }
         return immutable(rows.map((row) => {
-          const multipleSettledOnly = row.active_transfer_id === null && !row.last_transfer_id &&
-            multiSettledScopes.has(row.scope_ref);
+          const hasUnorderedHistory = unorderedScopes.has(row.scope_ref);
+          const multipleSettledOnly = row.active_transfer_id === null && !row.last_transfer_id && hasUnorderedHistory;
           const chosenState = !multipleSettledOnly && row.state_json ? parseState(row.state_json) : null;
           const cleanSourceHold = chosenState
             ? isCleanSourceHold(chosenState, leaseView(row))
@@ -1265,7 +1264,7 @@ function openCarrierRecorder(options) {
             revision: multipleSettledOnly ? null : (row.revision ?? null),
             settled: multipleSettledOnly ? true : (row.settled === undefined || row.settled === null ? null : row.settled === 1),
             recordSeq: multipleSettledOnly ? null : (row.record_seq ?? null),
-            orderingProven: !multipleSettledOnly,
+            orderingProven: !hasUnorderedHistory,
             phase: !multipleSettledOnly && typeof chosenState?.phase === 'string' ? chosenState.phase : null,
             sandbox: !multipleSettledOnly && typeof chosenState?.plan?.sandbox === 'string' ? chosenState.plan.sandbox : null,
             cleanSourceHold,
@@ -1356,17 +1355,12 @@ function openCarrierRecorder(options) {
 
       if (isV2) {
         const totalScopes = database.prepare('SELECT COUNT(*) AS cnt FROM scopes').get().cnt;
-        const delegatedCount = database.prepare(
-          'SELECT COUNT(*) AS cnt FROM (' +
-          'SELECT scope_ref FROM scopes INDEXED BY idx_scopes_writer WHERE writer_thread_id < ? ' +
-          'UNION ' +
-          'SELECT scope_ref FROM scopes INDEXED BY idx_scopes_writer WHERE writer_thread_id > ? ' +
-          'UNION ' +
-          'SELECT scope_ref FROM settled_outputs INDEXED BY idx_settled_outputs_writer WHERE writer_thread_id < ? AND scope_ref IS NOT NULL ' +
-          'UNION ' +
-          'SELECT scope_ref FROM settled_outputs INDEXED BY idx_settled_outputs_writer WHERE writer_thread_id > ? AND scope_ref IS NOT NULL' +
-          ')',
-        ).get(sourceThreadId, sourceThreadId, sourceThreadId, sourceThreadId).cnt;
+        const delegatedScope =
+          's.writer_thread_id != ? OR EXISTS (' +
+          'SELECT 1 FROM settled_outputs so INDEXED BY idx_settled_outputs_scope ' +
+          'WHERE so.scope_ref = s.scope_ref AND so.writer_thread_id != ?)';
+        const delegatedCount = database.prepare('SELECT COUNT(*) AS cnt FROM scopes s WHERE ' + delegatedScope)
+          .get(sourceThreadId, sourceThreadId).cnt;
         const hasUnscopedNonSourceSettled = Boolean(database.prepare(
           'SELECT 1 FROM settled_outputs WHERE scope_ref IS NULL AND writer_thread_id IS NOT NULL AND writer_thread_id != ? LIMIT 1',
         ).get(sourceThreadId));
@@ -1423,11 +1417,8 @@ function openCarrierRecorder(options) {
                 outputConflictAmbiguous = true;
               } else if (settled.provenance === 'legacy-v1-same-owner-unordered') {
                 outputOrderingUnproven = true;
-              } else if (!outputOrderingUnproven && settled.scope_ref) {
-                const scopeRow = getScope.get(settled.scope_ref);
-                if (scopeRow && scopeRow.active_transfer_id === null && scopeRow.last_transfer_id === null) {
-                  candidateMultiSettledScopes.add(settled.scope_ref);
-                }
+              } else if (settled.provenance === 'legacy-v1-single' && settled.scope_ref) {
+                candidateMultiSettledScopes.add(settled.scope_ref);
               }
               if (settled.writer_thread_id !== null && settled.writer_thread_id !== sourceThreadId) {
                 recordOverlap(key, relPath, true);
@@ -1453,13 +1444,8 @@ function openCarrierRecorder(options) {
             }
           }
           if (!outputOrderingUnproven && candidateMultiSettledScopes.size > 0) {
-            const refs = [...candidateMultiSettledScopes];
-            for (let offset = 0; offset < refs.length; offset += 200) {
-              const chunk = refs.slice(offset, offset + 200);
-              const hit = database.prepare(
-                `SELECT 1 FROM transfers WHERE settled = 1 AND scope_ref IN (${chunk.map(() => '?').join(',')}) GROUP BY scope_ref HAVING COUNT(*) > 1 LIMIT 1`,
-              ).get(...chunk);
-              if (hit) {
+            for (const {scope_ref} of database.prepare(legacyUnorderedScopesSql).iterate()) {
+              if (candidateMultiSettledScopes.has(scope_ref)) {
                 outputOrderingUnproven = true;
                 break;
               }
@@ -1471,11 +1457,7 @@ function openCarrierRecorder(options) {
           ).get());
           outputOrderingUnproven = Boolean(database.prepare(
             "SELECT 1 FROM settled_outputs WHERE provenance = 'legacy-v1-same-owner-unordered' LIMIT 1",
-          ).get()) || Boolean(database.prepare(
-            'SELECT 1 FROM transfers t JOIN scopes s ON s.scope_ref = t.scope_ref ' +
-            'WHERE t.settled = 1 AND s.active_transfer_id IS NULL AND s.last_transfer_id IS NULL ' +
-            'GROUP BY t.scope_ref HAVING COUNT(*) > 1 LIMIT 1',
-          ).get());
+          ).get()) || Boolean(database.prepare(legacyUnorderedScopesSql + ' LIMIT 1').get());
         }
 
         const relevantScopes = [];
@@ -1588,19 +1570,10 @@ function openCarrierRecorder(options) {
           ? database.prepare(
             'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, s.last_record_seq, ' +
             't.transfer_id, t.revision, t.state_json, t.settled, t.record_seq ' +
-            'FROM (' +
-            'SELECT scope_ref FROM scopes INDEXED BY idx_scopes_writer WHERE writer_thread_id < ? ' +
-            'UNION ' +
-            'SELECT scope_ref FROM scopes INDEXED BY idx_scopes_writer WHERE writer_thread_id > ? ' +
-            'UNION ' +
-            'SELECT scope_ref FROM settled_outputs INDEXED BY idx_settled_outputs_writer WHERE writer_thread_id < ? AND scope_ref IS NOT NULL ' +
-            'UNION ' +
-            'SELECT scope_ref FROM settled_outputs INDEXED BY idx_settled_outputs_writer WHERE writer_thread_id > ? AND scope_ref IS NOT NULL' +
-            ') d ' +
-            'JOIN scopes s ON s.scope_ref = d.scope_ref ' +
+            'FROM scopes s INDEXED BY idx_scopes_seq ' +
             'LEFT JOIN transfers t ON t.transfer_id = COALESCE(s.active_transfer_id, s.last_transfer_id) ' +
-            'ORDER BY s.last_record_seq DESC, s.scope_ref ASC LIMIT ?',
-          ).all(sourceThreadId, sourceThreadId, sourceThreadId, sourceThreadId, maxScopes)
+            'WHERE ' + delegatedScope + ' ORDER BY s.last_record_seq DESC, s.scope_ref ASC LIMIT ?',
+          ).all(sourceThreadId, sourceThreadId, maxScopes)
           : [];
         for (const row of delegatedRows) {
           if (relevantScopes.length >= maxScopes) break;
@@ -1706,13 +1679,7 @@ function openCarrierRecorder(options) {
           }
         }
         if (!outputOrderingUnproven) {
-          for (const sRef of touchedScopes) {
-            const scopeEntry = entryByScopeRef.get(sRef);
-            if (scopeEntry && scopeEntry.scopeRow.active_transfer_id === null && scopeEntry.settledTransfers.length > 1) {
-              outputOrderingUnproven = true;
-              break;
-            }
-          }
+          outputOrderingUnproven = [...touchedScopes].some((ref) => entryByScopeRef.get(ref)?.orderingProven === false);
         }
       } else {
         for (const outEntry of settledByOutput.values()) {
@@ -1723,12 +1690,7 @@ function openCarrierRecorder(options) {
           }
         }
         if (!outputOrderingUnproven) {
-          for (const entry of entries) {
-            if (entry.scopeRow.active_transfer_id === null && entry.settledTransfers.length > 1) {
-              outputOrderingUnproven = true;
-              break;
-            }
-          }
+          outputOrderingUnproven = entries.some((entry) => !entry.orderingProven);
         }
       }
 
