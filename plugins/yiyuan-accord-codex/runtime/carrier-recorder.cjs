@@ -13,31 +13,65 @@ const pathModule = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 
 const MODULE_ID = 'yiyuan-accord/carrier-recorder';
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 const MAX_BUSY_TIMEOUT_MS = 30000;
 const MAX_REF = 4096;
 const MAX_STATE_BYTES = 16 * 1024 * 1024;
+const SOURCE_OWNED_SETTLED_PHASES = new Set([
+  'failed-source-reconciled',
+  'external-source-retained',
+]);
 
-const EXPECTED_COLUMNS = Object.freeze({
-  metadata: [
-    ['key', 'TEXT', 1, 1],
-    ['value', 'TEXT', 1, 0],
-  ],
-  scopes: [
-    ['scope_ref', 'TEXT', 1, 1],
-    ['writer_thread_id', 'TEXT', 1, 0],
-    ['active_transfer_id', 'TEXT', 0, 0],
-    ['fence_token', 'TEXT', 1, 0],
-  ],
-  transfers: [
-    ['transfer_id', 'TEXT', 1, 1],
-    ['scope_ref', 'TEXT', 1, 0],
-    ['plan_digest', 'TEXT', 1, 0],
-    ['revision', 'INTEGER', 1, 0],
-    ['state_json', 'TEXT', 1, 0],
-    ['settled', 'INTEGER', 1, 0],
-  ],
+const EXPECTED_COLUMNS_BY_VERSION = Object.freeze({
+  '1': Object.freeze({
+    metadata: [
+      ['key', 'TEXT', 1, 1],
+      ['value', 'TEXT', 1, 0],
+    ],
+    scopes: [
+      ['scope_ref', 'TEXT', 1, 1],
+      ['writer_thread_id', 'TEXT', 1, 0],
+      ['active_transfer_id', 'TEXT', 0, 0],
+      ['fence_token', 'TEXT', 1, 0],
+    ],
+    transfers: [
+      ['transfer_id', 'TEXT', 1, 1],
+      ['scope_ref', 'TEXT', 1, 0],
+      ['plan_digest', 'TEXT', 1, 0],
+      ['revision', 'INTEGER', 1, 0],
+      ['state_json', 'TEXT', 1, 0],
+      ['settled', 'INTEGER', 1, 0],
+    ],
+  }),
+  '2': Object.freeze({
+    metadata: [
+      ['key', 'TEXT', 1, 1],
+      ['value', 'TEXT', 1, 0],
+    ],
+    reserved_outputs: [
+      ['output_key', 'TEXT', 1, 1],
+      ['scope_ref', 'TEXT', 1, 0],
+      ['transfer_id', 'TEXT', 1, 0],
+      ['output_path', 'TEXT', 1, 0],
+    ],
+    scopes: [
+      ['scope_ref', 'TEXT', 1, 1],
+      ['writer_thread_id', 'TEXT', 1, 0],
+      ['active_transfer_id', 'TEXT', 0, 0],
+      ['fence_token', 'TEXT', 1, 0],
+      ['last_transfer_id', 'TEXT', 0, 0],
+    ],
+    transfers: [
+      ['transfer_id', 'TEXT', 1, 1],
+      ['scope_ref', 'TEXT', 1, 0],
+      ['plan_digest', 'TEXT', 1, 0],
+      ['revision', 'INTEGER', 1, 0],
+      ['state_json', 'TEXT', 1, 0],
+      ['settled', 'INTEGER', 1, 0],
+      ['record_seq', 'INTEGER', 1, 0],
+    ],
+  }),
 });
 
 class CarrierRecorderError extends Error {
@@ -70,6 +104,69 @@ function safeInteger(value, name) {
     throw new TypeError(`${name} must be a nonnegative safe integer`);
   }
   return value;
+}
+
+function safePositiveInteger(value, name) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new TypeError(`${name} must be a positive safe integer`);
+  }
+  return value;
+}
+
+/**
+ * 规范化输出文件键，确保不同路径分隔符或相对写法映射到同一键。
+ */
+function normalizeOutputKey(cwd, relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim()) return null;
+  if (typeof cwd === 'string' && pathModule.isAbsolute(cwd)) {
+    const resolved = pathModule.resolve(cwd, relPath);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  }
+  const normalized = pathModule.posix.normalize(relPath.replace(/\\/g, '/'));
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * 从状态对象提取去重且规范化后的计划输出列表。
+ */
+function extractNormalizedOutputs(state, fallbackCwd = null) {
+  const outputs = state?.plan?.writeScope?.outputs;
+  if (!Array.isArray(outputs) || !outputs.length) return [];
+  const cwd = typeof state?.plan?.cwd === 'string' && pathModule.isAbsolute(state.plan.cwd)
+    ? state.plan.cwd : fallbackCwd;
+  const seen = new Set();
+  const result = [];
+  for (const item of outputs) {
+    if (typeof item?.path !== 'string' || !item.path.trim()) continue;
+    const key = normalizeOutputKey(cwd, item.path);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push({key, path: item.path});
+  }
+  return result;
+}
+
+/**
+ * 判断交接状态是否处于源端持写且关联子进程已明确干净退出的可安全接替停机态。
+ */
+function isCleanSourceHold(state, lease) {
+  if (!state || !lease) return false;
+  return externalStopped(state, lease) || (
+    state.kind === 'external-source-handoff/v1' &&
+    ['held', 'cancelled-held'].includes(state.phase) &&
+    externalNaturalClose(state.nativeClosed) &&
+    externalStoppedIntake(state, lease)
+  );
+}
+
+/**
+ * 判断已结算记录当前是否仍实际占用输出写权。
+ */
+function retainsSettledOutputReservation(state) {
+  if (!state) return false;
+  if (SOURCE_OWNED_SETTLED_PHASES.has(state.phase)) return false;
+  if (state.phase === 'external-target-reconciled' && state.writer === 'source') return false;
+  return true;
 }
 
 function cloneData(value, seen = new Set()) {
@@ -223,9 +320,9 @@ function validatePath(databasePath, create) {
   return databasePath;
 }
 
-function columnsMatch(database, table) {
+function columnsMatch(database, table, expectedColumns) {
   const rows = database.prepare(`PRAGMA table_info(${table})`).all();
-  const expected = EXPECTED_COLUMNS[table];
+  const expected = expectedColumns[table];
   return rows.length === expected.length && rows.every((row, index) =>
     row.name === expected[index][0] && String(row.type).toUpperCase() === expected[index][1] &&
     row.notnull === expected[index][2] && row.pk === expected[index][3]);
@@ -240,28 +337,46 @@ function assertIdentityAndSchema(database) {
   } catch (cause) {
     reject('DATABASE_INVALID', 'recorder database is not a readable SQLite database', {cause});
   }
-  if (objects.length !== 3 || objects.some((row) => row.type !== 'table') ||
-      objects.map((row) => row.name).sort().join(',') !== 'metadata,scopes,transfers') {
+  if (objects.some((row) => row.type !== 'table')) {
     reject('SCHEMA_UNKNOWN', 'recorder database has an unknown schema');
   }
-  for (const table of Object.keys(EXPECTED_COLUMNS)) {
-    if (!columnsMatch(database, table)) reject('SCHEMA_UNKNOWN', 'recorder schema shape differs');
+  const tableSet = objects.map((row) => row.name).sort().join(',');
+  let matchedVersion = null;
+  for (const version of ['1', '2']) {
+    if (tableSet === Object.keys(EXPECTED_COLUMNS_BY_VERSION[version]).sort().join(',')) {
+      matchedVersion = version;
+      break;
+    }
+  }
+  if (!matchedVersion) {
+    reject('SCHEMA_UNKNOWN', 'recorder database has an unknown schema');
+  }
+  const expectedColumns = EXPECTED_COLUMNS_BY_VERSION[matchedVersion];
+  for (const table of Object.keys(expectedColumns)) {
+    if (!columnsMatch(database, table, expectedColumns)) reject('SCHEMA_UNKNOWN', 'recorder schema shape differs');
   }
   const metadata = database.prepare('SELECT key, value FROM metadata ORDER BY key').all();
   if (metadata.length !== 2 || metadata[0]?.key !== 'module_id' || metadata[0]?.value !== MODULE_ID ||
-      metadata[1]?.key !== 'schema_version' || metadata[1]?.value !== SCHEMA_VERSION) {
+      metadata[1]?.key !== 'schema_version' || metadata[1]?.value !== matchedVersion) {
     reject('SCHEMA_UNKNOWN', 'recorder database identity or version differs');
   }
+  const schemaVersion = matchedVersion;
   const check = database.prepare('PRAGMA quick_check(1)').get();
   if (!check || check.quick_check !== 'ok') reject('DATABASE_INVALID', 'recorder database failed quick_check');
+  return schemaVersion;
 }
 
-function assertStoredRows(database) {
+function assertStoredRows(database, schemaVersion) {
+  const isV2 = schemaVersion === '2';
   const scopes = database.prepare(
-    'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes',
+    isV2
+      ? 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token, last_transfer_id FROM scopes'
+      : 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes',
   ).all();
   const transfers = database.prepare(
-    'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled FROM transfers',
+    isV2
+      ? 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled, record_seq FROM transfers'
+      : 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled FROM transfers',
   ).all();
   const byTransfer = new Map(transfers.map((row) => [row.transfer_id, row]));
   const byScope = new Map(scopes.map((row) => [row.scope_ref, row]));
@@ -280,12 +395,28 @@ function assertStoredRows(database) {
         reject('CORRUPT_RECORD', 'scope writer differs from its active record');
       }
     }
+    if (isV2 && scope.last_transfer_id !== null) {
+      text(scope.last_transfer_id, 'stored last transfer');
+      const last = byTransfer.get(scope.last_transfer_id);
+      if (!last || last.scope_ref !== scope.scope_ref) {
+        reject('CORRUPT_RECORD', 'scope last transfer is inconsistent');
+      }
+      if (scope.active_transfer_id !== null && scope.last_transfer_id !== scope.active_transfer_id) {
+        reject('CORRUPT_RECORD', 'scope last transfer differs from active transfer');
+      }
+    }
   }
+  const seenSeq = new Set();
   for (const transfer of transfers) {
     text(transfer.transfer_id, 'stored transfer');
     text(transfer.scope_ref, 'stored transfer scope');
     text(transfer.plan_digest, 'stored plan digest');
     safeInteger(transfer.revision, 'stored revision');
+    if (isV2) {
+      safePositiveInteger(transfer.record_seq, 'stored record_seq');
+      if (seenSeq.has(transfer.record_seq)) reject('CORRUPT_RECORD', 'duplicate transfer record_seq');
+      seenSeq.add(transfer.record_seq);
+    }
     if (transfer.settled !== 0 && transfer.settled !== 1) {
       reject('CORRUPT_RECORD', 'stored settlement flag is invalid');
     }
@@ -297,6 +428,22 @@ function assertStoredRows(database) {
     }
     if (transfer.settled === 0 && scope.active_transfer_id !== transfer.transfer_id) {
       reject('CORRUPT_RECORD', 'unsettled transfer is not active');
+    }
+  }
+  if (isV2) {
+    const reservations = database.prepare(
+      'SELECT output_key, scope_ref, transfer_id, output_path FROM reserved_outputs',
+    ).all();
+    for (const row of reservations) {
+      text(row.output_key, 'stored reserved output_key');
+      text(row.scope_ref, 'stored reserved scope_ref');
+      text(row.transfer_id, 'stored reserved transfer_id');
+      text(row.output_path, 'stored reserved output_path');
+      const scope = byScope.get(row.scope_ref);
+      const transfer = byTransfer.get(row.transfer_id);
+      if (!scope || !transfer || transfer.scope_ref !== row.scope_ref) {
+        reject('CORRUPT_RECORD', 'reserved output reference is inconsistent');
+      }
     }
   }
 }
@@ -312,11 +459,18 @@ function createSchema(database) {
         key TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
       ) WITHOUT ROWID;
+      CREATE TABLE reserved_outputs (
+        output_key TEXT PRIMARY KEY NOT NULL,
+        scope_ref TEXT NOT NULL,
+        transfer_id TEXT NOT NULL,
+        output_path TEXT NOT NULL
+      ) WITHOUT ROWID;
       CREATE TABLE scopes (
         scope_ref TEXT PRIMARY KEY NOT NULL,
         writer_thread_id TEXT NOT NULL,
         active_transfer_id TEXT,
-        fence_token TEXT NOT NULL
+        fence_token TEXT NOT NULL,
+        last_transfer_id TEXT
       ) WITHOUT ROWID;
       CREATE TABLE transfers (
         transfer_id TEXT PRIMARY KEY NOT NULL,
@@ -324,7 +478,8 @@ function createSchema(database) {
         plan_digest TEXT NOT NULL,
         revision INTEGER NOT NULL CHECK(revision >= 0),
         state_json TEXT NOT NULL,
-        settled INTEGER NOT NULL CHECK(settled IN (0, 1))
+        settled INTEGER NOT NULL CHECK(settled IN (0, 1)),
+        record_seq INTEGER NOT NULL CHECK(record_seq > 0)
       ) WITHOUT ROWID;
     `);
     const insert = database.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)');
@@ -352,8 +507,9 @@ function transaction(database, mode, callback) {
 function validateDatabase(database) {
   return transaction(database, 'DEFERRED', () => {
     try {
-      assertIdentityAndSchema(database);
-      assertStoredRows(database);
+      const schemaVersion = assertIdentityAndSchema(database);
+      assertStoredRows(database, schemaVersion);
+      return schemaVersion;
     } catch (cause) {
       if (cause instanceof CarrierRecorderError) throw cause;
       reject('CORRUPT_RECORD', 'recorder database contains invalid stored data', {cause});
@@ -537,7 +693,7 @@ function openCarrierRecorder(options) {
   }
   const databasePath = validatePath(options.path, create);
   const DatabaseSync = loadDatabaseSync();
-  let database, getScope, getTransfer;
+  let database, getScope, getTransfer, schemaVersion;
   try {
     if (create) {
       const descriptor = fs.openSync(databasePath, 'wx', 0o600);
@@ -545,14 +701,14 @@ function openCarrierRecorder(options) {
       statOrdinary(databasePath, false);
       database = new DatabaseSync(databasePath, {allowExtension: false, timeout: busyTimeoutMs});
       createSchema(database);
-      validateDatabase(database);
+      schemaVersion = validateDatabase(database);
     } else {
       let inspection, inspectionFailure;
       try {
         inspection = new DatabaseSync(databasePath, {
           readOnly: true, allowExtension: false, timeout: busyTimeoutMs,
         });
-        validateDatabase(inspection);
+        schemaVersion = validateDatabase(inspection);
         if (readOnly) {
           database = inspection;
           inspection = null;
@@ -569,16 +725,21 @@ function openCarrierRecorder(options) {
       if (!readOnly) {
         statOrdinary(databasePath, false);
         database = new DatabaseSync(databasePath, {allowExtension: false, timeout: busyTimeoutMs});
-        validateDatabase(database);
+        schemaVersion = validateDatabase(database);
         database.exec('PRAGMA synchronous=FULL');
         database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
       }
     }
+    const isV2 = schemaVersion === '2';
     getScope = database.prepare(
-      'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes WHERE scope_ref = ?',
+      isV2
+        ? 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token, last_transfer_id FROM scopes WHERE scope_ref = ?'
+        : 'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes WHERE scope_ref = ?',
     );
     getTransfer = database.prepare(
-      'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled FROM transfers WHERE transfer_id = ?',
+      isV2
+        ? 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled, record_seq FROM transfers WHERE transfer_id = ?'
+        : 'SELECT transfer_id, scope_ref, plan_digest, revision, state_json, settled FROM transfers WHERE transfer_id = ?',
     );
   } catch (cause) {
     if (database) {
@@ -587,6 +748,7 @@ function openCarrierRecorder(options) {
     throw cause;
   }
 
+  const isV2 = schemaVersion === '2';
   let closed = false;
   const ensureOpen = () => {
     if (closed) reject('RECORDER_CLOSED', 'carrier recorder is closed');
@@ -607,7 +769,9 @@ function openCarrierRecorder(options) {
       }
       const fenceToken = token();
       database.prepare(
-        'INSERT INTO scopes(scope_ref, writer_thread_id, active_transfer_id, fence_token) VALUES (?, ?, NULL, ?)',
+        isV2
+          ? 'INSERT INTO scopes(scope_ref, writer_thread_id, active_transfer_id, fence_token, last_transfer_id) VALUES (?, ?, NULL, ?, NULL)'
+          : 'INSERT INTO scopes(scope_ref, writer_thread_id, active_transfer_id, fence_token) VALUES (?, ?, NULL, ?)',
       ).run(scopeRef, writerThreadId, fenceToken);
       return immutable({created: true, scope: {
         scopeRef, writerThreadId, activeTransferId: null, token: fenceToken,
@@ -623,78 +787,478 @@ function openCarrierRecorder(options) {
     return scopeView(row);
   }
 
+  function readV1ScopeEntries() {
+    const scopes = database.prepare(
+      'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes ORDER BY scope_ref',
+    ).all();
+    const transfers = database.prepare(
+      'SELECT transfer_id, scope_ref, revision, state_json, settled FROM transfers ORDER BY scope_ref',
+    ).all();
+    const byScope = new Map();
+    for (const row of transfers) {
+      let bucket = byScope.get(row.scope_ref);
+      if (!bucket) {
+        bucket = [];
+        byScope.set(row.scope_ref, bucket);
+      }
+      bucket.push({row, state: parseState(row.state_json)});
+    }
+    const orderDesc = (a, b) => (
+      (b.row.revision - a.row.revision) ||
+      b.row.transfer_id.localeCompare(a.row.transfer_id)
+    );
+    return scopes.map((row) => {
+      const candidates = (byScope.get(row.scope_ref) || []).slice().sort(orderDesc);
+      let chosen = null;
+      if (row.active_transfer_id !== null) {
+        chosen = candidates.find((entry) => entry.row.transfer_id === row.active_transfer_id) || null;
+      } else {
+        const matching = candidates.filter((entry) => entry.state.writerThreadId === row.writer_thread_id);
+        chosen = matching[0] || candidates[0] || null;
+      }
+      const chosenState = chosen?.state || null;
+      const cleanSourceHold = chosenState
+        ? isCleanSourceHold(chosenState, leaseView(row))
+        : false;
+      let normalizedOutputs = [];
+      if (row.active_transfer_id !== null) {
+        normalizedOutputs = extractNormalizedOutputs(chosenState);
+      } else if (chosenState && chosenState.writerThreadId === row.writer_thread_id &&
+                 retainsSettledOutputReservation(chosenState)) {
+        normalizedOutputs = extractNormalizedOutputs(chosenState);
+      }
+      return {
+        scopeRow: row,
+        chosen,
+        chosenState,
+        cleanSourceHold,
+        normalizedOutputs,
+      };
+    });
+  }
+
   function listScopes() {
     ensureOpen();
     return transaction(database, 'DEFERRED', () => {
-      const scopes = database.prepare(
-        'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes ORDER BY scope_ref',
-      ).all();
-      const transfers = database.prepare(
-        'SELECT transfer_id, scope_ref, revision, state_json, settled FROM transfers ORDER BY scope_ref',
-      ).all();
-      const byScope = new Map();
-      for (const row of transfers) {
-        let bucket = byScope.get(row.scope_ref);
-        if (!bucket) {
-          bucket = [];
-          byScope.set(row.scope_ref, bucket);
+      if (isV2) {
+        const rows = database.prepare(
+          'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, ' +
+          't.transfer_id, t.revision, t.state_json, t.settled, t.record_seq ' +
+          'FROM scopes s LEFT JOIN transfers t ON t.transfer_id = COALESCE(s.active_transfer_id, s.last_transfer_id) ' +
+          'ORDER BY COALESCE(t.record_seq, 0) DESC, s.scope_ref ASC',
+        ).all();
+        const reservedByScope = new Map();
+        for (const res of database.prepare(
+          'SELECT scope_ref, output_path FROM reserved_outputs ORDER BY output_key ASC',
+        ).all()) {
+          let list = reservedByScope.get(res.scope_ref);
+          if (!list) {
+            list = [];
+            reservedByScope.set(res.scope_ref, list);
+          }
+          list.push(res.output_path);
         }
-        bucket.push({row, state: parseState(row.state_json)});
+        return immutable(rows.map((row) => {
+          const chosenState = row.state_json ? parseState(row.state_json) : null;
+          const cleanSourceHold = chosenState
+            ? isCleanSourceHold(chosenState, leaseView(row))
+            : false;
+          const writeOutputs = row.active_transfer_id !== null
+            ? extractNormalizedOutputs(chosenState).map((item) => item.path)
+            : (reservedByScope.get(row.scope_ref) || []);
+          return {
+            scopeRef: row.scope_ref,
+            writerThreadId: row.writer_thread_id,
+            activeTransferId: row.active_transfer_id,
+            token: row.fence_token,
+            transferId: row.transfer_id ?? null,
+            revision: row.revision ?? null,
+            settled: row.settled === undefined || row.settled === null ? null : row.settled === 1,
+            recordSeq: row.record_seq ?? null,
+            phase: typeof chosenState?.phase === 'string' ? chosenState.phase : null,
+            sandbox: typeof chosenState?.plan?.sandbox === 'string' ? chosenState.plan.sandbox : null,
+            cleanSourceHold,
+            writeOutputs,
+          };
+        }));
       }
-      const extractOutputs = (state) => Array.isArray(state?.plan?.writeScope?.outputs)
-        ? state.plan.writeScope.outputs.filter((item) => typeof item?.path === 'string' && item.path.trim()).map((item) => item.path)
-        : [];
-      const orderDesc = (a, b) => (
-        (Number(b.state?.plan?.deadlineMs ?? 0) - Number(a.state?.plan?.deadlineMs ?? 0)) ||
-        (b.row.revision - a.row.revision) ||
-        b.row.transfer_id.localeCompare(a.row.transfer_id)
-      );
-      return immutable(scopes.map((row) => {
-        const candidates = (byScope.get(row.scope_ref) || []).slice().sort(orderDesc);
-        let chosen = null;
-        const writeOutputs = [];
-        if (row.active_transfer_id !== null) {
-          chosen = candidates.find((entry) => entry.row.transfer_id === row.active_transfer_id) || null;
-          writeOutputs.push(...extractOutputs(chosen?.state));
+      return immutable(readV1ScopeEntries().map(({scopeRow, chosen, chosenState, cleanSourceHold, normalizedOutputs}) => ({
+        scopeRef: scopeRow.scope_ref,
+        writerThreadId: scopeRow.writer_thread_id,
+        activeTransferId: scopeRow.active_transfer_id,
+        token: scopeRow.fence_token,
+        transferId: chosen ? chosen.row.transfer_id : null,
+        revision: chosen ? chosen.row.revision : null,
+        settled: chosen ? chosen.row.settled === 1 : null,
+        recordSeq: null,
+        phase: typeof chosenState?.phase === 'string' ? chosenState.phase : null,
+        sandbox: typeof chosenState?.plan?.sandbox === 'string' ? chosenState.plan.sandbox : null,
+        cleanSourceHold,
+        writeOutputs: normalizedOutputs.map((item) => item.path),
+      })));
+    });
+  }
+
+  /**
+   * 按显式记录顺序返回有界的写权属摘要，避免在大历史库中重复展开全量记录与输出列表。
+   */
+  function summarizeOwnership(options = {}) {
+    ensureOpen();
+    if (!plainObject(options)) throw new TypeError('options must be an object');
+    const sourceThreadId = text(options.sourceThreadId, 'sourceThreadId');
+    const cwd = options.cwd === undefined || options.cwd === null ? null : text(options.cwd, 'cwd');
+    const checkpointOutputs = Array.isArray(options.checkpointOutputs) ? options.checkpointOutputs : [];
+    const maxScopes = options.maxScopes === undefined ? 8 : safePositiveInteger(options.maxScopes, 'maxScopes');
+    const maxOutputsPerScope = options.maxOutputsPerScope === undefined
+      ? 8 : safePositiveInteger(options.maxOutputsPerScope, 'maxOutputsPerScope');
+    const maxCheckpointOutputs = options.maxCheckpointOutputs === undefined
+      ? 16 : safePositiveInteger(options.maxCheckpointOutputs, 'maxCheckpointOutputs');
+
+    return transaction(database, 'DEFERRED', () => {
+      const checkpointKeyToRel = new Map();
+      for (const item of checkpointOutputs) {
+        const rel = typeof item === 'string' ? item : item?.path;
+        const key = normalizeOutputKey(cwd, rel);
+        if (key && !checkpointKeyToRel.has(key)) checkpointKeyToRel.set(key, rel);
+      }
+
+      const projectScope = (row, state, outputs, ownershipKind, cleanSourceHold) => {
+        const allPaths = outputs.map((item) => item.path);
+        return {
+          scopeRef: row.scope_ref,
+          ownership: ownershipKind,
+          writerThreadId: row.writer_thread_id,
+          activeTransferId: row.active_transfer_id,
+          transferId: row.transfer_id ?? null,
+          recordSeq: row.record_seq ?? null,
+          phase: typeof state?.phase === 'string' ? state.phase : null,
+          sandbox: typeof state?.plan?.sandbox === 'string' ? state.plan.sandbox : null,
+          cleanSourceHold,
+          writeOutputCount: allPaths.length,
+          writeOutputs: allPaths.slice(0, maxOutputsPerScope),
+          writeOutputsTruncated: allPaths.length > maxOutputsPerScope,
+        };
+      };
+
+      const delegatedOverlap = [];
+      const reservedOverlap = [];
+      const seenDelegatedOut = new Set();
+      const seenReservedOut = new Set();
+      let checkpointOutputsTruncated = false;
+
+      const recordOverlap = (key, relPath, delegated) => {
+        const target = delegated ? delegatedOverlap : reservedOverlap;
+        const seen = delegated ? seenDelegatedOut : seenReservedOut;
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (target.length < maxCheckpointOutputs) {
+          target.push(relPath);
         } else {
-          const matching = candidates.filter((entry) => entry.state.writerThreadId === row.writer_thread_id);
-          chosen = matching[0] || candidates[0] || null;
-          const seen = new Set();
-          for (const entry of matching) {
-            if (entry.state.phase === 'failed-source-reconciled' &&
-                entry.state.writerThreadId === entry.state.source?.threadId) {
-              continue;
-            }
-            for (const rel of extractOutputs(entry.state)) {
-              if (!seen.has(rel)) {
-                seen.add(rel);
-                writeOutputs.push(rel);
-              }
+          checkpointOutputsTruncated = true;
+        }
+      };
+
+      if (isV2) {
+        const totalScopes = database.prepare('SELECT COUNT(*) AS cnt FROM scopes').get().cnt;
+        const delegatedCount = database.prepare('SELECT COUNT(*) AS cnt FROM scopes WHERE writer_thread_id != ?').get(sourceThreadId).cnt;
+        const activeTransferCount = database.prepare('SELECT COUNT(*) AS cnt FROM scopes WHERE active_transfer_id IS NOT NULL').get().cnt;
+
+        const activeSourceRows = database.prepare(
+          'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, ' +
+          't.transfer_id, t.revision, t.state_json, t.settled, t.record_seq ' +
+          'FROM scopes s JOIN transfers t ON t.transfer_id = s.active_transfer_id ' +
+          'WHERE s.active_transfer_id IS NOT NULL AND s.writer_thread_id = ? ' +
+          'ORDER BY t.record_seq DESC, s.scope_ref ASC',
+        ).all(sourceThreadId);
+
+        let cleanSourceHoldCount = 0;
+        let preparingCount = 0;
+        const cleanHoldScopes = new Set();
+        const preparingRows = [];
+        for (const row of activeSourceRows) {
+          const state = parseState(row.state_json);
+          const cleanHold = isCleanSourceHold(state, leaseView(row));
+          if (cleanHold) {
+            cleanSourceHoldCount += 1;
+            cleanHoldScopes.add(row.scope_ref);
+          } else {
+            preparingCount += 1;
+            preparingRows.push({row, state});
+          }
+        }
+
+        const overlappingDelegatedScopeRefs = new Set();
+        const overlappingPreparingScopeRefs = new Set();
+        if (checkpointKeyToRel.size > 0) {
+          const getReservation = database.prepare(
+            'SELECT r.output_key, r.scope_ref, r.transfer_id, s.writer_thread_id, s.active_transfer_id ' +
+            'FROM reserved_outputs r JOIN scopes s ON s.scope_ref = r.scope_ref WHERE r.output_key = ?',
+          );
+          for (const [key, relPath] of checkpointKeyToRel.entries()) {
+            const match = getReservation.get(key);
+            if (!match) continue;
+            if (match.writer_thread_id !== sourceThreadId) {
+              recordOverlap(key, relPath, true);
+              overlappingDelegatedScopeRefs.add(match.scope_ref);
+            } else if (match.active_transfer_id !== null && !cleanHoldScopes.has(match.scope_ref)) {
+              recordOverlap(key, relPath, false);
+              overlappingPreparingScopeRefs.add(match.scope_ref);
             }
           }
         }
-        const chosenState = chosen?.state || null;
-        const cleanSourceHold = Boolean(
-          ['held', 'cancelled-held'].includes(chosenState?.phase) &&
-          row.writer_thread_id === chosenState?.source?.threadId &&
-          chosenState?.pendingEffect === null &&
-          chosenState?.nativeClosed?.closed === true,
-        );
-        return {
-          scopeRef: row.scope_ref,
-          writerThreadId: row.writer_thread_id,
-          activeTransferId: row.active_transfer_id,
-          token: row.fence_token,
-          transferId: chosen ? chosen.row.transfer_id : null,
-          revision: chosen ? chosen.row.revision : null,
-          settled: chosen ? chosen.row.settled === 1 : null,
-          phase: typeof chosenState?.phase === 'string' ? chosenState.phase : null,
-          sandbox: typeof chosenState?.plan?.sandbox === 'string' ? chosenState.plan.sandbox : null,
-          cleanSourceHold,
-          writeOutputs,
+
+        const relevantScopes = [];
+        const pickedRefs = new Set();
+        const tryPush = (row, state, outputs, ownershipKind, cleanHold) => {
+          if (relevantScopes.length >= maxScopes || pickedRefs.has(row.scope_ref)) return;
+          pickedRefs.add(row.scope_ref);
+          relevantScopes.push(projectScope(row, state, outputs, ownershipKind, cleanHold));
         };
-      }));
+
+        const outputsForScope = (scopeRef, state) => {
+          const fromState = extractNormalizedOutputs(state, cwd);
+          if (fromState.length > 0) return fromState;
+          return database.prepare('SELECT output_key, output_path FROM reserved_outputs WHERE scope_ref = ? ORDER BY output_key ASC')
+            .all(scopeRef).map((item) => ({key: item.output_key, path: item.output_path}));
+        };
+
+        if (overlappingDelegatedScopeRefs.size > 0) {
+          const getDelegatedByRef = database.prepare(
+            'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, ' +
+            't.transfer_id, t.revision, t.state_json, t.settled, t.record_seq ' +
+            'FROM scopes s LEFT JOIN transfers t ON t.transfer_id = COALESCE(s.active_transfer_id, s.last_transfer_id) ' +
+            'WHERE s.scope_ref = ?',
+          );
+          const overlapDelegatedRows = [];
+          for (const ref of overlappingDelegatedScopeRefs) {
+            const row = getDelegatedByRef.get(ref);
+            if (row) overlapDelegatedRows.push({row, state: row.state_json ? parseState(row.state_json) : null});
+          }
+          overlapDelegatedRows.sort((a, b) => (
+            (Number(b.row.record_seq ?? 0) - Number(a.row.record_seq ?? 0)) ||
+            a.row.scope_ref.localeCompare(b.row.scope_ref)
+          ));
+          for (const item of overlapDelegatedRows) {
+            tryPush(item.row, item.state, outputsForScope(item.row.scope_ref, item.state), 'delegated', false);
+          }
+        }
+        for (const item of preparingRows) {
+          if (overlappingPreparingScopeRefs.has(item.row.scope_ref)) {
+            tryPush(item.row, item.state, extractNormalizedOutputs(item.state, cwd), 'source-preparing', false);
+          }
+        }
+        const remainingSlots = maxScopes - relevantScopes.length;
+        const delegatedRows = remainingSlots > 0 && delegatedCount > 0
+          ? database.prepare(
+            'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, ' +
+            't.transfer_id, t.revision, t.state_json, t.settled, t.record_seq ' +
+            'FROM scopes s LEFT JOIN transfers t ON t.transfer_id = COALESCE(s.active_transfer_id, s.last_transfer_id) ' +
+            'WHERE s.writer_thread_id != ? ' +
+            'ORDER BY COALESCE(t.record_seq, 0) DESC, s.scope_ref ASC LIMIT ?',
+          ).all(sourceThreadId, maxScopes)
+          : [];
+        for (const row of delegatedRows) {
+          if (relevantScopes.length >= maxScopes) break;
+          const state = row.state_json ? parseState(row.state_json) : null;
+          tryPush(row, state, outputsForScope(row.scope_ref, state), 'delegated', false);
+        }
+        for (const item of preparingRows) {
+          tryPush(item.row, item.state, extractNormalizedOutputs(item.state, cwd), 'source-preparing', false);
+        }
+        if (delegatedCount === 0 && preparingCount === 0 && totalScopes > 0 && relevantScopes.length < maxScopes) {
+          const latest = database.prepare(
+            'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, ' +
+            't.transfer_id, t.revision, t.state_json, t.settled, t.record_seq ' +
+            'FROM scopes s LEFT JOIN transfers t ON t.transfer_id = COALESCE(s.active_transfer_id, s.last_transfer_id) ' +
+            'ORDER BY COALESCE(t.record_seq, 0) DESC, s.scope_ref ASC LIMIT 1',
+          ).get();
+          if (latest) {
+            const state = latest.state_json ? parseState(latest.state_json) : null;
+            const cleanHold = cleanHoldScopes.has(latest.scope_ref);
+            tryPush(latest, state, cleanHold ? extractNormalizedOutputs(state, cwd) : [], 'source', cleanHold);
+          }
+        }
+
+        const writerOwnership = (delegatedOverlap.length > 0 || (checkpointKeyToRel.size === 0 && delegatedCount > 0))
+          ? 'delegated'
+          : (reservedOverlap.length > 0 || (checkpointKeyToRel.size === 0 && preparingCount > 0))
+            ? 'source-preparing' : 'source';
+
+        return immutable({
+          sourceThreadId,
+          writerOwnership,
+          sourceWriterRelinquished: delegatedCount > 0,
+          counts: {
+            scopes: totalScopes,
+            delegated: delegatedCount,
+            preparing: preparingCount,
+            cleanSourceHold: cleanSourceHoldCount,
+            activeTransfers: activeTransferCount,
+          },
+          delegatedCheckpointOutputs: delegatedOverlap,
+          reservedCheckpointOutputs: reservedOverlap,
+          checkpointOutputsTruncated,
+          relevantScopes,
+          omittedScopes: Math.max(0, totalScopes - relevantScopes.length),
+        });
+      }
+
+      const entries = readV1ScopeEntries();
+      let delegatedCount = 0;
+      let preparingCount = 0;
+      let cleanSourceHoldCount = 0;
+      let activeTransferCount = 0;
+      const delegatedItems = [];
+      const preparingItems = [];
+      const sourceItems = [];
+
+      for (const entry of entries) {
+        const {scopeRow, chosen, chosenState, cleanSourceHold} = entry;
+        const outputs = extractNormalizedOutputs(chosenState, cwd);
+        const reNorm = entry.normalizedOutputs.length ? outputs : [];
+        if (scopeRow.active_transfer_id !== null) activeTransferCount += 1;
+        if (scopeRow.writer_thread_id !== sourceThreadId) {
+          delegatedCount += 1;
+          let overlaps = false;
+          for (const out of reNorm) {
+            if (checkpointKeyToRel.has(out.key)) {
+              recordOverlap(out.key, checkpointKeyToRel.get(out.key), true);
+              overlaps = true;
+            }
+          }
+          delegatedItems.push({entry, outputs: reNorm, overlaps});
+        } else if (scopeRow.active_transfer_id !== null && !cleanSourceHold) {
+          preparingCount += 1;
+          let overlaps = false;
+          for (const out of reNorm) {
+            if (checkpointKeyToRel.has(out.key)) {
+              recordOverlap(out.key, checkpointKeyToRel.get(out.key), false);
+              overlaps = true;
+            }
+          }
+          preparingItems.push({entry, outputs: reNorm, overlaps});
+        } else {
+          if (cleanSourceHold) cleanSourceHoldCount += 1;
+          sourceItems.push({entry, outputs: cleanSourceHold ? outputs : []});
+        }
+      }
+
+      const relevantScopes = [];
+      const picked = new Set();
+      const pushV1 = (item, kind) => {
+        const row = item.entry.scopeRow;
+        if (relevantScopes.length >= maxScopes || picked.has(row.scope_ref)) return;
+        picked.add(row.scope_ref);
+        const flat = {
+          scope_ref: row.scope_ref,
+          writer_thread_id: row.writer_thread_id,
+          active_transfer_id: row.active_transfer_id,
+          transfer_id: item.entry.chosen ? item.entry.chosen.row.transfer_id : null,
+          record_seq: null,
+        };
+        relevantScopes.push(projectScope(flat, item.entry.chosenState, item.outputs, kind, item.entry.cleanSourceHold));
+      };
+      for (const item of delegatedItems) if (item.overlaps) pushV1(item, 'delegated');
+      for (const item of preparingItems) if (item.overlaps) pushV1(item, 'source-preparing');
+      for (const item of delegatedItems) pushV1(item, 'delegated');
+      for (const item of preparingItems) pushV1(item, 'source-preparing');
+      if (delegatedCount === 0 && preparingCount === 0 && sourceItems.length > 0) {
+        pushV1(sourceItems[0], 'source');
+      }
+
+      const writerOwnership = (delegatedOverlap.length > 0 || (checkpointKeyToRel.size === 0 && delegatedCount > 0))
+        ? 'delegated'
+        : (reservedOverlap.length > 0 || (checkpointKeyToRel.size === 0 && preparingCount > 0))
+          ? 'source-preparing' : 'source';
+
+      return immutable({
+        sourceThreadId,
+        writerOwnership,
+        sourceWriterRelinquished: delegatedCount > 0,
+        counts: {
+          scopes: entries.length,
+          delegated: delegatedCount,
+          preparing: preparingCount,
+          cleanSourceHold: cleanSourceHoldCount,
+          activeTransfers: activeTransferCount,
+        },
+        delegatedCheckpointOutputs: delegatedOverlap,
+        reservedCheckpointOutputs: reservedOverlap,
+        checkpointOutputsTruncated,
+        relevantScopes,
+        omittedScopes: Math.max(0, entries.length - relevantScopes.length),
+      });
     });
+  }
+
+  /**
+   * 在写事务内强一致核对跨作用域重叠输出的当前写权与在途预留，再决定是否允许预留并登记。
+   */
+  function assertAndPrepareOutputReservations(scopeRef, writerThreadId, initialState) {
+    const requested = extractNormalizedOutputs(initialState);
+    if (!requested.length) return requested;
+    if (isV2) {
+      const findRes = database.prepare('SELECT output_key, scope_ref, transfer_id FROM reserved_outputs WHERE output_key = ?');
+      for (const item of requested) {
+        const res = findRes.get(item.key);
+        if (!res || res.scope_ref === scopeRef) continue;
+        const otherScope = getScope.get(res.scope_ref);
+        if (!otherScope) continue;
+        if (otherScope.writer_thread_id !== writerThreadId) {
+          reject('WRITER_CONFLICT', 'overlapping output is delegated to another writer');
+        }
+        if (otherScope.active_transfer_id !== null) {
+          const activeRow = getTransfer.get(otherScope.active_transfer_id);
+          const activeState = activeRow ? parseState(activeRow.state_json) : null;
+          if (!isCleanSourceHold(activeState, leaseView(otherScope))) {
+            reject('SCOPE_BUSY', 'overlapping output is reserved by an active transfer');
+          }
+        }
+      }
+      return requested;
+    }
+
+    const entries = readV1ScopeEntries();
+    const requestedSet = new Set(requested.map((item) => item.key));
+    for (const entry of entries) {
+      const {scopeRow, chosenState, cleanSourceHold, normalizedOutputs} = entry;
+      if (scopeRow.scope_ref === scopeRef) continue;
+      if (scopeRow.writer_thread_id === writerThreadId &&
+          (scopeRow.active_transfer_id === null || cleanSourceHold)) {
+        continue;
+      }
+      if (normalizedOutputs.some((out) => requestedSet.has(out.key))) {
+        if (scopeRow.writer_thread_id !== writerThreadId) {
+          reject('WRITER_CONFLICT', 'overlapping output is delegated to another writer');
+        }
+        if (scopeRow.active_transfer_id !== null) {
+          reject('SCOPE_BUSY', 'overlapping output is reserved by an active transfer');
+        }
+      }
+    }
+    return requested;
+  }
+
+  function nextRecordSeq() {
+    const row = database.prepare('SELECT COALESCE(MAX(record_seq), 0) AS max_seq FROM transfers').get();
+    return safePositiveInteger(Number(row.max_seq) + 1, 'record_seq');
+  }
+
+  function reserveOutputsForTransfer(scopeRef, transferId, requestedOutputs) {
+    if (!isV2 || !requestedOutputs.length) return;
+    const upsert = database.prepare(
+      'INSERT INTO reserved_outputs(output_key, scope_ref, transfer_id, output_path) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT(output_key) DO UPDATE SET scope_ref = excluded.scope_ref, transfer_id = excluded.transfer_id, output_path = excluded.output_path',
+    );
+    for (const item of requestedOutputs) {
+      upsert.run(item.key, scopeRef, transferId, item.path);
+    }
+  }
+
+  function releaseReservedOutputs(scopeRef, transferId) {
+    if (!isV2) return;
+    database.prepare('DELETE FROM reserved_outputs WHERE scope_ref = ? AND transfer_id = ?')
+      .run(scopeRef, transferId);
   }
 
   function claimScope(scopeRef, expectedScope) {
@@ -745,13 +1309,25 @@ function openCarrierRecorder(options) {
           expected && (expected.writerThreadId !== writerThreadId || expected.token !== scope.fence_token)) {
         return immutable({created: false, revision: 0});
       }
+      const requestedOutputs = assertAndPrepareOutputReservations(scopeRef, writerThreadId, normalized);
       const fenceToken = token();
-      database.prepare(
-        'INSERT INTO transfers(transfer_id, scope_ref, plan_digest, revision, state_json, settled) VALUES (?, ?, ?, 0, ?, 0)',
-      ).run(transferId, scopeRef, planDigest, encoded);
-      database.prepare(
-        'UPDATE scopes SET active_transfer_id = ?, fence_token = ? WHERE scope_ref = ?',
-      ).run(transferId, fenceToken, scopeRef);
+      if (isV2) {
+        const recordSeq = nextRecordSeq();
+        database.prepare(
+          'INSERT INTO transfers(transfer_id, scope_ref, plan_digest, revision, state_json, settled, record_seq) VALUES (?, ?, ?, 0, ?, 0, ?)',
+        ).run(transferId, scopeRef, planDigest, encoded, recordSeq);
+        database.prepare(
+          'UPDATE scopes SET active_transfer_id = ?, last_transfer_id = ?, fence_token = ? WHERE scope_ref = ?',
+        ).run(transferId, transferId, fenceToken, scopeRef);
+        reserveOutputsForTransfer(scopeRef, transferId, requestedOutputs);
+      } else {
+        database.prepare(
+          'INSERT INTO transfers(transfer_id, scope_ref, plan_digest, revision, state_json, settled) VALUES (?, ?, ?, 0, ?, 0)',
+        ).run(transferId, scopeRef, planDigest, encoded);
+        database.prepare(
+          'UPDATE scopes SET active_transfer_id = ?, fence_token = ? WHERE scope_ref = ?',
+        ).run(transferId, fenceToken, scopeRef);
+      }
       return immutable({created: true, revision: 0, lease: {
         scopeRef, transferId, token: fenceToken, writerThreadId,
       }});
@@ -761,6 +1337,71 @@ function openCarrierRecorder(options) {
   function beginFromScope(transferId, planDigest, initialState, expectedScope) {
     if (expectedScope === undefined) throw new TypeError('expectedScope is required');
     return begin(transferId, planDigest, initialState, expectedScope);
+  }
+
+  /**
+   * 单写事务原子绑定作用域、核对跨作用域重叠输出预留并开启交接记录，避免无谓的预留残留与竞态窗口。
+   */
+  function beginWithScope(transferId, planDigest, initialState) {
+    ensureOpen();
+    text(transferId, 'transferId');
+    text(planDigest, 'planDigest');
+    const {normalized, encoded} = stateText(initialState);
+    if (normalized.transferId !== transferId || normalized.planDigest !== planDigest) {
+      throw new TypeError('initial state transfer or plan digest differs');
+    }
+    const scopeRef = text(normalized.scopeRef, 'initialState.scopeRef');
+    const writerThreadId = text(normalized.writerThreadId, 'initialState.writerThreadId');
+    if (!plainObject(normalized.source) || normalized.source.threadId !== writerThreadId) {
+      throw new TypeError('initial state source writer differs');
+    }
+    return transaction(database, 'IMMEDIATE', () => {
+      const prior = getTransfer.get(transferId);
+      if (prior) return immutable({created: false, revision: prior.revision});
+      const existingScope = getScope.get(scopeRef);
+      if (existingScope) {
+        if (existingScope.active_transfer_id !== null) reject('SCOPE_BUSY', 'scope has an active transfer');
+        if (existingScope.writer_thread_id !== writerThreadId) {
+          reject('WRITER_CONFLICT', 'scope is already bound to another writer');
+        }
+      }
+      const requestedOutputs = assertAndPrepareOutputReservations(scopeRef, writerThreadId, normalized);
+      const fenceToken = token();
+      if (isV2) {
+        const recordSeq = nextRecordSeq();
+        if (!existingScope) {
+          database.prepare(
+            'INSERT INTO scopes(scope_ref, writer_thread_id, active_transfer_id, fence_token, last_transfer_id) VALUES (?, ?, ?, ?, ?)',
+          ).run(scopeRef, writerThreadId, transferId, fenceToken, transferId);
+        }
+        database.prepare(
+          'INSERT INTO transfers(transfer_id, scope_ref, plan_digest, revision, state_json, settled, record_seq) VALUES (?, ?, ?, 0, ?, 0, ?)',
+        ).run(transferId, scopeRef, planDigest, encoded, recordSeq);
+        if (existingScope) {
+          database.prepare(
+            'UPDATE scopes SET active_transfer_id = ?, last_transfer_id = ?, fence_token = ? WHERE scope_ref = ?',
+          ).run(transferId, transferId, fenceToken, scopeRef);
+        }
+        reserveOutputsForTransfer(scopeRef, transferId, requestedOutputs);
+      } else {
+        if (!existingScope) {
+          database.prepare(
+            'INSERT INTO scopes(scope_ref, writer_thread_id, active_transfer_id, fence_token) VALUES (?, ?, ?, ?)',
+          ).run(scopeRef, writerThreadId, transferId, fenceToken);
+        }
+        database.prepare(
+          'INSERT INTO transfers(transfer_id, scope_ref, plan_digest, revision, state_json, settled) VALUES (?, ?, ?, 0, ?, 0)',
+        ).run(transferId, scopeRef, planDigest, encoded);
+        if (existingScope) {
+          database.prepare(
+            'UPDATE scopes SET active_transfer_id = ?, fence_token = ? WHERE scope_ref = ?',
+          ).run(transferId, fenceToken, scopeRef);
+        }
+      }
+      return immutable({created: true, revision: 0, lease: {
+        scopeRef, transferId, token: fenceToken, writerThreadId,
+      }});
+    });
   }
 
   function compareAndSet(transferId, revision, nextState, expectedLease) {
@@ -934,6 +1575,7 @@ function openCarrierRecorder(options) {
         .run(nextRevision, next.encoded, transferId);
       database.prepare('UPDATE scopes SET active_transfer_id = NULL, fence_token = ? WHERE scope_ref = ?')
         .run(nextToken, lease.scopeRef);
+      releaseReservedOutputs(lease.scopeRef, transferId);
       return immutable({revision: nextRevision, scope: {scopeRef: lease.scopeRef,
         writerThreadId: lease.writerThreadId, activeTransferId: null, token: nextToken}});
     });
@@ -1011,6 +1653,7 @@ function openCarrierRecorder(options) {
       database.prepare('UPDATE transfers SET revision = ?, state_json = ?, settled = 1 WHERE transfer_id = ?')
         .run(nextRevision, next.encoded, transferId);
       database.prepare('UPDATE scopes SET active_transfer_id = NULL, fence_token = ? WHERE scope_ref = ?').run(nextToken, lease.scopeRef);
+      releaseReservedOutputs(lease.scopeRef, transferId);
       return immutable({revision: nextRevision, scope: {scopeRef: lease.scopeRef,
         writerThreadId: lease.writerThreadId, activeTransferId: null, token: nextToken}});
     });
@@ -1068,12 +1711,15 @@ function openCarrierRecorder(options) {
         .run(nextRevision, next.encoded, transferId);
       database.prepare('UPDATE scopes SET writer_thread_id = ?, active_transfer_id = NULL, fence_token = ? WHERE scope_ref = ?')
         .run(writerThreadId, nextToken, lease.scopeRef);
+      if (receipt.writerDisposition === 'source-current') {
+        releaseReservedOutputs(lease.scopeRef, transferId);
+      }
       return immutable({revision: nextRevision, scope: {scopeRef: lease.scopeRef, writerThreadId, activeTransferId: null, token: nextToken}});
     });
   }
 
-  if (readOnly) return Object.freeze({readScope, listScopes, read, close});
-  return Object.freeze({bindScope, readScope, listScopes, claimScope, begin, beginFromScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
+  if (readOnly) return Object.freeze({readScope, listScopes, summarizeOwnership, read, close});
+  return Object.freeze({bindScope, readScope, listScopes, summarizeOwnership, claimScope, begin, beginFromScope, beginWithScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 

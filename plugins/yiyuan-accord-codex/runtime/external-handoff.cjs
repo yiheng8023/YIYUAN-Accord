@@ -362,12 +362,17 @@ function createExternalHandoff(options) {
       const observed = await guard('prepare');
       await prepareSkill();
       const prepareEvidence = await review('prepare', {plan, basis});
-      const binding = recorder.bindScope(plan.scopeRef, source.threadId);
-      if (binding.scope.writerThreadId !== source.threadId || binding.scope.activeTransferId !== null) reject('SCOPE_CHANGED');
       state = {...state, transferId: plan.transferId, scopeRef: plan.scopeRef,
         planDigest: digest({plan, source, basis}), basis, phase: 'prepared',
         plan: copy(plan), target: null, verification: {prepare: prepareEvidence}};
-      const begun = recorder.begin(plan.transferId, state.planDigest, state);
+      let begun;
+      if (typeof recorder.beginWithScope === 'function') {
+        begun = recorder.beginWithScope(plan.transferId, state.planDigest, state);
+      } else {
+        const binding = recorder.bindScope(plan.scopeRef, source.threadId);
+        if (binding.scope.writerThreadId !== source.threadId || binding.scope.activeTransferId !== null) reject('SCOPE_CHANGED');
+        begun = recorder.begin(plan.transferId, state.planDigest, state);
+      }
       if (begun.created !== true) reject('TRANSFER_ALREADY_EXISTS');
       revision = begun.revision; lease = begun.lease;
       await startNative();

@@ -20,9 +20,9 @@ except ImportError:  # unittest discovery loads this directory as top-level modu
     from test_codex_capabilities import owned_process, owned_run
 
 try:
-    from .test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record
+    from .test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record, write_fixture_json
 except ImportError:
-    from test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record
+    from test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record, write_fixture_json
 
 
 SCENARIO = r'''
@@ -788,6 +788,110 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertFalse((self.root/'native-wire.jsonl').exists())
         for name, raw in original.items():
             self.assertEqual((self.state/name).read_bytes(), raw)
+
+    def test_clean_source_return_restores_writer_ownership_to_source(self):
+        contract = self.execution_write_contract()
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        operation_id = call('prepare', **contract)['structuredContent']['operationId']
+        self.execution_accept(call, operation_id, 'prepare')
+        self.wait_for_execution_review(call, operation_id, stage='target-created')
+        basis = call('cancel', operationId=operation_id, reason='Clean stop before intake')['structuredContent']['reconciliationBasis']
+        call('reconcile', operationId=operation_id, epoch=contract['epoch'], expectedRevision=contract['expectedRevision'],
+             recordRevision=basis['recordRevision'], recordSha256=basis['recordSha256'],
+             leaseSha256=basis['leaseSha256'], deadlineMs=int(time.time() * 1000) + 15000)
+        self.execution_accept(call, operation_id, 'external-known-stopped')
+        self.execution_at_phase(call, operation_id, 'external-source-retained')
+        state = self.direct_state_caller()('inspect_task_state', applicationGraph=True)['structuredContent']
+        own = state['executionOwnership']
+        self.assertEqual((own['state'], own['writerOwnership'], own['sourceWriterRelinquished'],
+                          own['delegatedCheckpointOutputs'], own['reservedCheckpointOutputs'],
+                          state['applicationGraph']['nodes'][0]['properties']['state'],
+                          state['applicationGraph']['nodes'][0]['properties']['writerOwnership']),
+                         ('observed', 'source', False, [], [], 'active', 'source'))
+        self.assertTrue(any(e['type'] == 'has-next-action' for e in state['applicationGraph']['edges']))
+
+    def test_concurrent_prepare_race_reserves_overlapping_output_atomically_and_allows_independent(self):
+        base = int(time.time() * 1000)
+        self.native_context()
+        write_fixture_json(self.work / 'drain.json', {'fixture': True, 'meaning': 'no concurrent writer'})
+        self.assert_bound(self.native_input_preview()['epoch'], 0, result='Two outputs', inputs=['drain.json'],
+                          outputs=[{'path': 'review.json'}, {'path': 'other.json'}], nextAction='Handoff', canContinue=True)
+        status = self.native_input_preview()
+        contract = dict(epoch=status['epoch'], expectedRevision=status['revision'], scopeRef='fixed-review', model='fixture',
+                        intake='Inspect.', continuation='Cont.', postRelease='Post.', deadlineMs=base + 20000,
+                        authoritySourceRef='native-user-input:fixture', quiescenceSourceRef='drain.json', sandbox='workspace-write',
+                        writeScope={'authoritySourceRef': 'drain.json', 'outputs': [{'path': 'review.json', 'expectedSha256': None, 'expectedEffect': 'Write'}]})
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        op_a = call('prepare', **{**contract, 'scopeRef': 'race-scope-a', 'deadlineMs': base + 40000})['structuredContent']['operationId']
+        op_b = call('prepare', **{**contract, 'scopeRef': 'race-scope-b', 'deadlineMs': base + 30000})['structuredContent']['operationId']
+        for op_id, ref in ((op_a, 'race-a'), (op_b, 'race-b')):
+            self.execution_review(call, op_id, self.wait_for_execution_review(call, op_id, stage='prepare')['reviewRequest'], 'allow', ref)
+        def settle(op_id):
+            row = self.execution_until(call, op_id, lambda r: r['phase'] in ('awaiting-intake-review', 'held') or (r.get('reviewRequest') or {}).get('stage') == 'target-created')
+            if (row.get('reviewRequest') or {}).get('stage') == 'target-created':
+                self.execution_accept(call, op_id, 'target-created')
+                row = self.execution_until(call, op_id, lambda r: r['phase'] in ('awaiting-intake-review', 'held'))
+            return row
+        end_a, end_b = settle(op_a), settle(op_b)
+        winner, loser = (end_a, end_b) if end_a['phase'] == 'awaiting-intake-review' else (end_b, end_a)
+        self.assertEqual((winner['phase'], loser['phase'], loser['failure'], len([r for r in self.execution_wire() if r['method'] == 'thread/start'])),
+                         ('awaiting-intake-review', 'held', 'SCOPE_BUSY', 1))
+        op_c = self.execution_intake(call, {**contract, 'scopeRef': 'indep-c', 'deadlineMs': base + 35000,
+            'writeScope': {'authoritySourceRef': 'drain.json', 'outputs': [{'path': 'other.json', 'expectedSha256': None, 'expectedEffect': 'Other'}]}})
+        self.assertEqual(call('inspect', operationId=op_c)['structuredContent']['phase'], 'awaiting-intake-review')
+
+    def test_execution_ownership_remains_bounded_under_large_history(self):
+        contract = self.execution_write_contract()
+        exec_dir = self.state / 'native-executions' / hashlib.sha256(
+            json.dumps({'threadId': self.turn_metadata['thread_id'], 'cwd': str(self.work.resolve())}, separators=(',', ':')).encode()
+        ).hexdigest()
+        exec_dir.mkdir(parents=True, exist_ok=True)
+        seed_script = r'''
+const {openCarrierRecorder}=require(process.argv[1]),crypto=require('node:crypto'),hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const [dbPath,srcId,cwd]=process.argv.slice(2),rw=openCarrierRecorder({path:dbPath,create:true});
+const src={kind:'codex-mcp-request-metadata',threadId:srcId,sessionTreeId:srcId,turnId:'t0',callId:'c0'};
+const closed={closed:true,primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,forced:false,signal:null,pid:2222,recoveryRequired:false,terminationAttempt:null};
+const outs=p=>Array.from({length:12},(_,i)=>({path:`${p}-${i}.json`,expectedSha256:null,expectedEffect:'W'}));
+const delegate=(sid,tid,target,dl,extra=[])=>{
+  const plan={scopeRef:sid,cwd,deadlineMs:dl,sandbox:'workspace-write',intake:sid,writeScope:{authoritySourceRef:'drain.json',outputs:[...extra,...outs(sid)]}};
+  const pd=hash({plan,source:src,basis:{epoch:sid}}),init={kind:'external-source-handoff/v1',transferId:tid,scopeRef:sid,plan,source:src,basis:{epoch:sid},planDigest:pd,writer:'source',writerThreadId:srcId,phase:'prepared'};
+  const b=rw.beginWithScope(tid,pd,init);
+  const c=rw.compareAndSet(tid,b.revision,{...init,phase:'external-completed',writer:'target',writerThreadId:target,target:{threadId:target},connection:{connectionId:'c-'+sid,hostVersion:'f'},turnStarts:3,sourceRecovery:'controller-owned',pendingEffect:null,release:{kind:'cooperative-duty-release',sourceThreadId:srcId,callId:'c0',epoch:sid},firstContinuation:{threadId:target,turnId:'tc',terminal:'completed'},postReleaseTurn:{threadId:target,turnId:'tp',terminal:'completed',observedAfterRelease:true,events:[{method:'item/completed'}]},verification:{prepare:'e1',targetCreated:'e2',commit:'e3',release:'e4',result:'e5',closed:'e6'},nativeClosed:closed},b.lease);
+  rw.settleExternal(tid,c.revision,c.lease);
+};
+delegate('old-delegated-review','t-del-old','target-old',9000000,[{path:'review.json',expectedSha256:null,expectedEffect:'D'}]);
+for(let i=0;i<250;i++){
+  const sid=`hist-scope-${i}`,tid=`hist-transfer-${i}`;
+  if(i>=205){delegate(sid,tid,`target-${i}`,500000-i);continue;}
+  const plan={scopeRef:sid,cwd,deadlineMs:500000-i,sandbox:'workspace-write',intake:sid,writeScope:{authoritySourceRef:'drain.json',outputs:outs(sid)}};
+  const pd=hash({plan,source:src,basis:{epoch:sid}}),init={kind:'external-source-handoff/v1',transferId:tid,scopeRef:sid,plan,source:src,basis:{epoch:sid},planDigest:pd,writer:'source',writerThreadId:srcId,phase:'prepared'};
+  const b=rw.beginWithScope(tid,pd,init),c=rw.compareAndSet(tid,b.revision,{...init,phase:'held',sourceRecovery:'retained',pendingEffect:null,continuationTurn:null,failure:{writerTransferred:false,targetThreadId:null}},b.lease);
+  rw.settleFailedTransfer(tid,c.revision,c.lease,{kind:'failed-transfer',originalPhase:'held',originalPendingEffect:null,originalFailure:{writerTransferred:false,targetThreadId:null},connection:{connectionId:'c-'+i,hostVersion:'f'},sourceReadDigest:'a'.repeat(64),targetReadDigest:null,verificationSourceRef:'chk',evidenceRefs:{priorAttempt:'p',effects:'e',sourceRecovery:'s',target:'t'}});
+}
+rw.close();
+'''
+        seeded = subprocess.run(['node', '-e', seed_script, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                                 str(exec_dir / 'carrier.sqlite'), self.turn_metadata['thread_id'], str(self.work)],
+                                cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=30)
+        self.assertEqual(seeded.returncode, 0, seeded.stderr)
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        blocked = call('prepare', **contract)
+        self.assertEqual((blocked['isError'], blocked['structuredContent']['reason']), (True, 'WRITER_CONFLICT'))
+        inspector = self.direct_state_caller()
+        plain = inspector('inspect_task_state')
+        self.assertFalse(plain['isError'], plain)
+        self.assertLess(len(json.dumps(plain['structuredContent']).encode('utf-8')), 32 * 1024)
+        own = plain['structuredContent']['executionOwnership']
+        self.assertEqual((own['state'], own['writerOwnership'], own['delegatedCheckpointOutputs'], own['counts']['scopes'], own['counts']['delegated'], own['counts']['preparing']),
+                         ('observed', 'delegated', ['review.json'], 251, 46, 0))
+        self.assertLessEqual(len(own['relevantScopes']), 8)
+        self.assertEqual(own['omittedScopes'], 251 - len(own['relevantScopes']))
+        self.assertIn('old-delegated-review', [r['scopeRef'] for r in own['relevantScopes']])
+        self.assertTrue(all(len(r['writeOutputs']) <= 8 for r in own['relevantScopes']))
+        graphed = inspector('inspect_task_state', applicationGraph=True)
+        self.assertEqual((graphed['isError'], graphed['structuredContent']['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
+                          graphed['structuredContent']['applicationGraph']['nodes'][0]['properties']['state']),
+                         (False, 'delegated', 'held'))
 
 
 # These two cases specifically inspect Windows process handles/tree termination.

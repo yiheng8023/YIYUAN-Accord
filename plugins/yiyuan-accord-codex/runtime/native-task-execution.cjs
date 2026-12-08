@@ -23,15 +23,6 @@ const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 function fail(code) { throw Object.assign(new Error(code), {code}); }
 function samePath(a, b) { const normalize = x => process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x); return normalize(a) === normalize(b); }
-function normalizedOutputSet(cwd, outputs) {
-  const result = new Set();
-  for (const relPath of outputs || []) {
-    if (typeof relPath !== 'string' || !relPath.trim()) continue;
-    const resolved = path.resolve(cwd, relPath);
-    result.add(process.platform === 'win32' ? resolved.toLowerCase() : resolved);
-  }
-  return result;
-}
 function safeDirectory(directory, create = false) {
   if (!path.isAbsolute(directory)) fail('unsafe-execution-directory');
   if (!fs.existsSync(directory)) {
@@ -48,8 +39,8 @@ function lstatKind(targetPath) {
     throw error;
   }
 }
-/** 只读检查当前任务在独立执行作用域中的写权属记录，不创建目录或 SQLite 文件。 */
-function inspectExecutionOwnership(source, cwd, storageRoot = null) {
+/** 只读检查当前任务在独立执行作用域中的有界写权属记录，不创建目录或 SQLite 文件。 */
+function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOutputs = []) {
   const base = path.resolve(
     storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'),
   );
@@ -70,32 +61,20 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null) {
       fail('DATABASE_PATH_UNSAFE');
     }
     const recorder = openCarrierRecorder({path: dbPath, readOnly: true});
-    let rawScopes;
+    let summary;
     try {
-      rawScopes = recorder.listScopes();
+      summary = recorder.summarizeOwnership({
+        sourceThreadId: source.threadId,
+        cwd,
+        checkpointOutputs,
+      });
     } finally {
       recorder.close();
     }
-    const scopes = rawScopes.map((scope) => ({
-      scopeRef: scope.scopeRef,
-      writerThreadId: scope.writerThreadId,
-      activeTransferId: scope.activeTransferId,
-      transferId: scope.transferId,
-      phase: scope.phase,
-      sandbox: scope.sandbox,
-      cleanSourceHold: scope.cleanSourceHold === true,
-      writeOutputs: scope.writeOutputs,
-    }));
-    const delegatedScopes = scopes.filter((scope) => scope.writerThreadId !== source.threadId);
-    const activeTransferCount = scopes.filter((scope) => scope.activeTransferId !== null).length;
     return {
       schema: 'yiyuan-accord-execution-ownership/v1',
       state: 'observed',
-      sourceThreadId: source.threadId,
-      sourceWriterRelinquished: delegatedScopes.length > 0,
-      activeTransferCount,
-      delegatedScopes,
-      scopes,
+      ...summary,
       claimLimit: OWNERSHIP_CLAIM_LIMIT,
     };
   } catch (error) {
@@ -104,10 +83,14 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null) {
       state: 'unavailable',
       reason: safeCode(error),
       sourceThreadId: source?.threadId || null,
+      writerOwnership: 'unknown',
       sourceWriterRelinquished: null,
-      activeTransferCount: null,
-      delegatedScopes: [],
-      scopes: [],
+      counts: null,
+      delegatedCheckpointOutputs: [],
+      reservedCheckpointOutputs: [],
+      checkpointOutputsTruncated: false,
+      relevantScopes: [],
+      omittedScopes: 0,
       claimLimit: OWNERSHIP_CLAIM_LIMIT,
     };
   }
@@ -1215,16 +1198,13 @@ function createNativeTaskExecution(options) {
           if (error.code !== 'SCOPE_NOT_FOUND') throw error;
         }
         if (baseline) {
-          const requestedOutputs = normalizedOutputSet(args.cwd, baseline.map(file => file.path));
-          for (const existing of recorder.listScopes()) {
-            if (existing.scopeRef === scopeRef) continue;
-            if (existing.writerThreadId === source.threadId && (existing.activeTransferId === null || existing.cleanSourceHold === true)) continue;
-            const existingOutputs = normalizedOutputSet(args.cwd, existing.writeOutputs);
-            if ([...requestedOutputs].some(item => existingOutputs.has(item))) {
-              if (existing.activeTransferId !== null) fail('SCOPE_BUSY');
-              if (existing.writerThreadId !== source.threadId) fail('WRITER_CONFLICT');
-            }
-          }
+          const summary = recorder.summarizeOwnership({
+            sourceThreadId: source.threadId,
+            cwd: args.cwd,
+            checkpointOutputs: baseline.map(file => file.path),
+          });
+          if (summary.delegatedCheckpointOutputs.length > 0) fail('WRITER_CONFLICT');
+          if (summary.reservedCheckpointOutputs.length > 0) fail('SCOPE_BUSY');
         }
         const slot = {id, dir, cwd: args.cwd, source, caller: source, bytes: 0, recorder,
           expected: {epoch: args.epoch, expectedRevision: args.expectedRevision, deadlineMs: args.deadlineMs},

@@ -200,27 +200,6 @@ function nativeCallSource(params) {
     hostVersion: text(native.codex_version, 100) ? native.codex_version : null};
 }
 
-function matchingOwnershipOutputs(cwd, ownership, outputs) {
-  if (ownership?.state !== 'observed' || !Array.isArray(outputs) || !outputs.length) return [];
-  const blockedPaths = new Set();
-  for (const scope of ownership.scopes || []) {
-    if (scope.writerThreadId === ownership.sourceThreadId && (scope.activeTransferId === null || scope.cleanSourceHold === true)) continue;
-    for (const relPath of scope.writeOutputs || []) {
-      if (typeof relPath !== 'string' || !relPath.trim()) continue;
-      const resolved = path.resolve(cwd, relPath);
-      blockedPaths.add(process.platform === 'win32' ? resolved.toLowerCase() : resolved);
-    }
-  }
-  if (!blockedPaths.size) return [];
-  return outputs
-    .map(item => item?.path)
-    .filter(relPath => {
-      if (typeof relPath !== 'string' || !relPath.trim()) return false;
-      const resolved = path.resolve(cwd, relPath);
-      return blockedPaths.has(process.platform === 'win32' ? resolved.toLowerCase() : resolved);
-    });
-}
-
 function taskRelationGraph(value, refreshError, focus) {
   const graph = {schema: 'yiyuan-accord-relation-graph/v1', domain: 'application',
     state: 'unavailable', subject: null, sources: {}, nodes: [], edges: []};
@@ -247,13 +226,13 @@ function taskRelationGraph(value, refreshError, focus) {
   }
   const inspected = snapshot.inspection?.status;
   const ownership = value.executionOwnership || null;
-  const writerOwnership = ownership?.state === 'unavailable' ? 'unknown'
-    : ownership?.state === 'observed' && ((ownership.conflictingCheckpointOutputs?.length ?? 0) > 0
-        || (saved.outputs.length === 0 && ownership.sourceWriterRelinquished === true))
-      ? 'delegated' : null;
+  const writerOwnership = !ownership ? null
+    : ownership.state === 'unavailable' ? 'unknown'
+    : ownership.writerOwnership;
+  const blocksNext = writerOwnership === 'delegated' || writerOwnership === 'unknown';
   const nextApplicable = snapshot.mode === 'active' && saved.canContinue === true
     && inspected !== 'stale-inputs' && inspected !== 'inspection-unavailable'
-    && writerOwnership === null;
+    && !blocksNext;
   const state = snapshot.mode === 'paused' ? 'paused' : nextApplicable ? 'active' : 'held';
   const task = 'task:' + source.threadId;
   const checkpointRef = pointer => ({source: 'checkpoint', pointer});
@@ -262,6 +241,7 @@ function taskRelationGraph(value, refreshError, focus) {
     properties: {state, mode: snapshot.mode, inspection: inspected,
       ...(writerOwnership ? {writerOwnership} : {})}, sourceRefs: [
       checkpointRef('/mode'), checkpointRef('/canContinue'), nativeRef('/status'),
+      ...(writerOwnership ? [{source: 'native', pointer: '/executionOwnership/writerOwnership'}] : []),
     ]}];
   const edges = [];
   const connect = (kind, key, type, text, pointer, label) => {
@@ -409,12 +389,11 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
   const value = {schema: 'yiyuan-accord-native-state/v1', state: 'observed-call-context',
     source, workspace, checkpoint, claimLimit: CLAIM_LIMIT};
   if (source.threadId === source.sessionTreeId) {
-    const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot);
+    const checkpointOutputs = checkpoint.state === 'observed'
+      ? (checkpoint.snapshot?.checkpoint?.outputs || []) : [];
+    const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs);
     if (ownership !== null) {
-      const conflictingCheckpointOutputs = ownership.state === 'observed' && checkpoint.state === 'observed'
-        ? matchingOwnershipOutputs(workspace.cwd, ownership, checkpoint.snapshot?.checkpoint?.outputs)
-        : [];
-      value.executionOwnership = {...ownership, conflictingCheckpointOutputs};
+      value.executionOwnership = ownership;
     }
   }
   value.runtime = {schema: 'yiyuan-accord-loaded-runtime/v1', serverVersion,
@@ -556,6 +535,15 @@ function projectNativeInspection(value, currentHost, recovered = false) {
             + 'This status request is read-only; inspect its complete evidence and source parts before reconciliation. '
             + 'Compare storage, epoch, revision and native source/host; changed or unavailable evidence remains unresolved. '
             + 'Omitted lists are not empty; this reply supplies no reconciliation cursor or new authority.'}};
+      if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
+    }
+    if (value.executionOwnership?.relevantScopes?.length) {
+      value.executionOwnership = {
+        ...value.executionOwnership,
+        relevantScopes: [],
+        omittedScopes: value.executionOwnership.counts?.scopes ?? 0,
+        details: 'omitted-bounded-result',
+      };
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
     }
     if (value.applicationGraph?.state === 'observed') {
