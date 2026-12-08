@@ -1264,7 +1264,7 @@ function openCarrierRecorder(options) {
             revision: multipleSettledOnly ? null : (row.revision ?? null),
             settled: multipleSettledOnly ? true : (row.settled === undefined || row.settled === null ? null : row.settled === 1),
             recordSeq: multipleSettledOnly ? null : (row.record_seq ?? null),
-            orderingProven: !hasUnorderedHistory,
+            orderingProven: !hasUnorderedHistory || row.record_seq > 0,
             phase: !multipleSettledOnly && typeof chosenState?.phase === 'string' ? chosenState.phase : null,
             sandbox: !multipleSettledOnly && typeof chosenState?.plan?.sandbox === 'string' ? chosenState.plan.sandbox : null,
             cleanSourceHold,

@@ -2091,7 +2091,7 @@ console.log(JSON.stringify({
                              ('delegated', True, ['ind.json']))
             self.assertEqual((clean['writerOwnership'], clean['orderingProven']), ('source', True))
             self.assertEqual((multi['writerOwnership'], multi['orderingProven']), ('delegated', False))
-            self.assertEqual((out['v1ListOrder'], out['v2ListOrder'], out['afterListOrder']), (False, False, False))
+            self.assertEqual((out['v1ListOrder'], out['v2ListOrder'], out['afterListOrder']), (False, False, True))
             self.assertEqual((out['earlierOutput']['writerOwnership'], out['earlierOutput']['orderingProven']),
                              ('delegated', False))
             self.assertEqual((amb['writerOwnership'], amb['reason'], amb['orderingProven'], amb['delegatedCheckpointOutputs']),
