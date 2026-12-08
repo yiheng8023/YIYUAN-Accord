@@ -123,7 +123,8 @@ function collectWorkspaceCwdHints(checkpointSource, source, cwd, storageRoot = n
   try {
     if (typeof cwd !== 'string' || !cwd.trim() || !path.isAbsolute(cwd)) return hints;
     let statePath = null;
-    if (typeof checkpointSource?.path === 'string' && checkpointSource.path.trim() && path.isAbsolute(checkpointSource.path)) {
+    if (typeof checkpointSource?.path === 'string' && path.isAbsolute(checkpointSource.path) &&
+        /^[a-f0-9]{64}$/.test(checkpointSource.sha256 || '')) {
       statePath = checkpointSource.path;
       const saved = safeReadExecutionJson(statePath, checkpointSource.sha256);
       if (saved) {
@@ -146,11 +147,8 @@ function collectWorkspaceCwdHints(checkpointSource, source, cwd, storageRoot = n
       inputPath = path.join(base, `${receiptId}.input.json`);
     }
     if (inputPath) {
-      const inputDoc = safeReadExecutionJson(inputPath);
-      if (inputDoc) {
-        addHint(inputDoc.cwd);
-        addHint(inputDoc.nativeContextSource?.cwd);
-      }
+      const nativeSource = safeReadExecutionJson(inputPath)?.nativeContextSource;
+      if (nativeSource?.sessionId === source?.sessionTreeId) addHint(nativeSource?.cwd);
     }
   } catch (_) {}
   return hints;
@@ -170,21 +168,19 @@ function readExecutionBinding(nativeExecRoot, canonicalHash, threadId, canonical
     const binding = JSON.parse(readFile(bindingPath));
     const dirName = binding?.dirName;
     const workspaceKey = binding?.workspaceKey;
-    const hasRootSignature = Object.hasOwn(binding || {}, 'rootSignature');
     if (binding?.schema !== 'yiyuan-accord-execution-binding/v1' ||
         binding.threadId !== threadId ||
         binding.canonicalKey !== canonicalKey ||
         typeof dirName !== 'string' || !/^[a-f0-9]{64}$/.test(dirName) ||
         typeof workspaceKey !== 'string' || !workspaceKey.trim() || !samePath(workspaceKey, realCwd) ||
-        hash(JSON.stringify({threadId, cwd: workspaceKey})) !== dirName ||
-        (hasRootSignature && (typeof binding.rootSignature !== 'string' || !/^[a-f0-9]{64}$/.test(binding.rootSignature)))) {
+        hash(JSON.stringify({threadId, cwd: workspaceKey})) !== dirName) {
       return {status: 'ambiguous'};
     }
     const targetDir = path.join(nativeExecRoot, dirName);
     if (lstatKind(targetDir) === null) return {status: 'ambiguous'};
     safeDirectory(targetDir, false);
     if (!dirHasPersistedExecution(targetDir)) return {status: 'ambiguous'};
-    return {status: 'hit', dir: targetDir, dirName, workspaceKey, rootSignature: hasRootSignature ? binding.rootSignature : null};
+    return {status: 'hit', dir: targetDir, dirName, workspaceKey};
   } catch (_) {
     return {status: 'ambiguous'};
   }
@@ -213,7 +209,7 @@ function bindingProvesOtherOwner(nativeExecRoot, dirName, threadId, realCwd) {
     return false;
   }
 }
-function writeExecutionBinding(nativeExecRoot, canonicalHash, threadId, canonicalKey, dirName, workspaceKey, rootSignature = null) {
+function writeExecutionBinding(nativeExecRoot, canonicalHash, threadId, canonicalKey, dirName, workspaceKey) {
   if (typeof fs.writeFileSync !== 'function') return;
   const bindingName = `${canonicalHash}.binding.json`;
   const bindingPath = path.join(nativeExecRoot, bindingName);
@@ -246,7 +242,6 @@ function writeExecutionBinding(nativeExecRoot, canonicalHash, threadId, canonica
     canonicalKey,
     dirName,
     workspaceKey,
-    ...(typeof rootSignature === 'string' && /^[a-f0-9]{64}$/.test(rootSignature) ? {rootSignature} : {}),
   });
   if (typeof fs.renameSync === 'function') {
     const tmpPath = path.join(nativeExecRoot, `${canonicalHash}.${process.pid}.${crypto.randomUUID()}.binding.tmp`);
@@ -434,34 +429,26 @@ function resolveExecutionDirectories(base, threadId, cwd, cwdHints = []) {
   }
   if (matched.length > 1) {
     const matchedDirs = matched.map(item => item.dir);
-    return {canonicalDir, canonicalHash, directHashes, nativeExecRoot, matched, matchedDirs, ambiguous: true, realCwd, canonicalKey, dirNames: []};
+    return {canonicalDir, canonicalHash, directHashes, nativeExecRoot, matched, matchedDirs, ambiguous: true, realCwd, canonicalKey};
   }
-  const canScanRoot = process.platform === 'win32' && typeof fs.readdirSync === 'function';
-  let hexDirs = [];
-  let currentRootSignature = null;
-  if (canScanRoot) {
+  if (process.platform === 'win32' && typeof fs.readdirSync === 'function') {
+    // A known store can coexist with a legacy alias on Windows. Check the live
+    // contents even when the root directory names have remained the same.
     let entries;
-    try { entries = fs.readdirSync(nativeExecRoot); } catch (_) { entries = []; }
-    hexDirs = entries.filter(name => /^[a-f0-9]{64}$/.test(name)).sort();
-    currentRootSignature = hash(JSON.stringify(hexDirs));
-  }
-  const canTrustBindingFastPath = binding.status === 'hit' && matched.length === 1 && (
-    process.platform !== 'win32' ||
-    (typeof binding.rootSignature === 'string' && currentRootSignature !== null && binding.rootSignature === currentRootSignature)
-  );
-  if (canTrustBindingFastPath) {
-    const matchedDirs = matched.map(item => item.dir);
-    return {canonicalDir, canonicalHash, directHashes, nativeExecRoot, matched, matchedDirs, ambiguous: false, realCwd, canonicalKey, dirNames: hexDirs};
-  }
-  if (canScanRoot) {
+    try { entries = fs.readdirSync(nativeExecRoot); }
+    catch (_) { fail('AMBIGUOUS_EXECUTION_OWNERSHIP'); }
+    const hexDirs = entries.filter(name => /^[a-f0-9]{64}$/.test(name)).sort();
     const budget = {sqliteProbes: 0, maxSqliteProbes: 64};
     for (const name of hexDirs) {
       if (seen.has(name)) continue;
       const dir = path.join(nativeExecRoot, name);
       try {
-        const stat = fs.lstatSync(dir);
-        if (!stat.isDirectory() || stat.isSymbolicLink() || !samePath(safeRealpath(dir), dir)) continue;
-      } catch (_) { continue; }
+        const stat = lstatKind(dir);
+        if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || !samePath(safeRealpath(dir), dir)) continue;
+      } catch (error) {
+        if (error?.code === 'ENOENT') continue;
+        fail('AMBIGUOUS_EXECUTION_OWNERSHIP');
+      }
       if (bindingProvesOtherOwner(nativeExecRoot, name, threadId, realCwd)) continue;
       const verdict = dirMatchesWorkspace(dir, name, threadId, realCwd, budget);
       if (verdict.status === 'match') {
@@ -479,7 +466,7 @@ function resolveExecutionDirectories(base, threadId, cwd, cwdHints = []) {
   }
   if (matched.length > 1) ambiguous = true;
   const matchedDirs = matched.map(item => item.dir);
-  return {canonicalDir, canonicalHash, directHashes, nativeExecRoot, matched, matchedDirs, ambiguous, realCwd, canonicalKey, dirNames: hexDirs};
+  return {canonicalDir, canonicalHash, directHashes, nativeExecRoot, matched, matchedDirs, ambiguous, realCwd, canonicalKey};
 }
 /** 只读检查当前任务在独立执行作用域中的有界写权属记录，不创建目录或主库/协议状态文件。 */
 function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOutputs = [], cwdHints = []) {
@@ -876,33 +863,14 @@ function createNativeTaskExecution(options) {
     const base = path.resolve(options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'));
     const resolved = resolveExecutionDirectories(base, source.threadId, cwd, cwdHints);
     if (resolved.ambiguous) fail('AMBIGUOUS_EXECUTION_OWNERSHIP');
-    if (resolved.matched.length === 1) {
-      const hit = resolved.matched[0];
-      const rootSignature = process.platform === 'win32' && typeof fs.readdirSync === 'function'
-        ? hash(JSON.stringify([...new Set([...(resolved.dirNames || []), hit.dirName])].sort()))
-        : null;
-      return {
-        dir: safeDirectory(hit.dir, false),
-        dirName: hit.dirName,
-        workspaceKey: hit.workspaceKey,
-        canonicalHash: resolved.canonicalHash,
-        canonicalKey: resolved.canonicalKey,
-        nativeExecRoot: resolved.nativeExecRoot,
-        rootSignature,
-      };
-    }
-    const dir = safeDirectory(resolved.canonicalDir, create);
-    const rootSignature = process.platform === 'win32' && typeof fs.readdirSync === 'function'
-      ? hash(JSON.stringify([...new Set([...(resolved.dirNames || []), resolved.canonicalHash])].sort()))
-      : null;
+    const match = resolved.matched[0];
     return {
-      dir,
-      dirName: resolved.canonicalHash,
-      workspaceKey: resolved.canonicalKey,
+      dir: safeDirectory(match?.dir ?? resolved.canonicalDir, !match && create),
+      dirName: match?.dirName ?? resolved.canonicalHash,
+      workspaceKey: match?.workspaceKey ?? resolved.canonicalKey,
       canonicalHash: resolved.canonicalHash,
       canonicalKey: resolved.canonicalKey,
       nativeExecRoot: resolved.nativeExecRoot,
-      rootSignature,
     };
   }
   function directory(source, cwd, create = false) {
@@ -1303,7 +1271,8 @@ function createNativeTaskExecution(options) {
       return slot;
     }
     const base = path.resolve(options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'));
-    const resolved = resolveExecutionDirectories(base, source.threadId, cwd);
+    const cwdHints = process.platform === 'win32' ? collectWorkspaceCwdHints(null, source, cwd, base) : [];
+    const resolved = resolveExecutionDirectories(base, source.threadId, cwd, cwdHints);
     let execDir = null;
     if (resolved.ambiguous) fail('AMBIGUOUS_EXECUTION_OWNERSHIP');
     if (resolved.matchedDirs.length === 1) {
@@ -1810,7 +1779,7 @@ function createNativeTaskExecution(options) {
         const plan = Object.fromEntries(['model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
         const launched = launch(slot, () => slot.engine.prepare({...plan, cwd: args.cwd, transferId: id, scopeRef}));
         try {
-          writeExecutionBinding(store.nativeExecRoot, store.canonicalHash, source.threadId, store.canonicalKey, store.dirName, store.workspaceKey, store.rootSignature);
+          writeExecutionBinding(store.nativeExecRoot, store.canonicalHash, source.threadId, store.canonicalKey, store.dirName, store.workspaceKey);
         } catch (_) {}
         return {isError: false, value: launched};
       }

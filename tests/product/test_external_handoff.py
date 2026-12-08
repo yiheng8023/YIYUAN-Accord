@@ -1169,7 +1169,7 @@ console.log(JSON.stringify({s, t}));
 
             self.assertTrue(binding_file.is_file())
             binding_doc = json.loads(binding_file.read_text(encoding='utf-8'))
-            self.assertRegex(binding_doc.get('rootSignature', ''), r'^[a-f0-9]{64}$')
+            self.assertEqual((binding_doc['dirName'], binding_doc['workspaceKey']), (legacy_dir.name, mixed_work))
             inspector = self.direct_state_caller()
             fast_ok = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((fast_ok['executionOwnership']['state'], fast_ok['executionOwnership']['writerOwnership'],
@@ -1177,7 +1177,25 @@ console.log(JSON.stringify({s, t}));
                               fast_ok['executionOwnership']['counts']['delegated']),
                              ('observed', 'source', True, 1))
 
-            # Adding 65 other-thread canonical stores with their own bindings stays O(1)-probe free.
+            denied_list = r'''
+const fs = require('node:fs'), path = require('node:path');
+const {inspectExecutionOwnership} = require(process.argv[1]);
+const [state, threadId, cwd] = process.argv.slice(2);
+const root = path.join(state, 'native-executions'), list = fs.readdirSync;
+fs.readdirSync = function (target, ...args) {
+  if (target === root) throw Object.assign(new Error('fixture directory read denied'), {code: 'EACCES'});
+  return list.call(this, target, ...args);
+};
+const observation = inspectExecutionOwnership({threadId}, cwd, state);
+console.log(observation.reason);
+'''
+            denied = subprocess.run(['node', '-e', denied_list,
+                                     str(ROOT / 'plugins/yiyuan-accord-codex/runtime/native-task-execution.cjs'),
+                                     str(self.state), tid, resolved_work], check=True, cwd=ROOT,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(denied.stdout.strip(), 'AMBIGUOUS_EXECUTION_OWNERSHIP')
+
+            # Other-thread bindings establish identity without opening their SQLite databases.
             other_seed = r'''
 const {openCarrierRecorder}=require(process.argv[1]),path=require('node:path'),fs=require('node:fs'),crypto=require('node:crypto');
 const hash=(v)=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -1244,22 +1262,31 @@ for(const h of hashes){const d=path.join(root,h);fs.mkdirSync(d,{recursive:true}
             # - Without workspace hint, legacy_dir is the 65th probe and fails closed;
             # - With verified .state.json/.input.json workspace hint carrying mixed_work, direct lookup succeeds!
             shutil.rmtree(exec_root / raw_hashes[-1])
-            shutil.rmtree(legacy_dir / prep_op)
+            saved_status = legacy_dir / prep_op / 'status.json'
+            status_bytes = saved_status.read_bytes()
+            saved_status.unlink()
             no_hint_exhausted = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((no_hint_exhausted['executionOwnership']['state'],
                               no_hint_exhausted['executionOwnership']['reason']),
                              ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
             hint_key = hashlib.sha256(json.dumps({'cwd': canon_key, 'session': tid}, separators=(',', ':')).encode()).hexdigest()
-            for ext in ('.input.json', '.state.json'):
-                fp = self.state / f'{hint_key}{ext}'
-                doc = json.loads(fp.read_text(encoding='utf-8'))
-                doc['cwd'] = mixed_work
-                fp.write_text(json.dumps(doc), encoding='utf-8')
+            fp = self.state / f'{hint_key}.input.json'
+            receipt = json.loads(fp.read_text(encoding='utf-8'))
+            self.assertEqual(receipt['nativeContextSource']['sessionId'], tid)
+            receipt['nativeContextSource']['cwd'] = mixed_work
+            fp.write_text(json.dumps(receipt), encoding='utf-8')
             hint_ok = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((hint_ok['executionOwnership']['state'], hint_ok['executionOwnership']['writerOwnership'],
                               hint_ok['executionOwnership']['sourceWriterRelinquished'],
                               hint_ok['executionOwnership']['counts']['delegated']),
                              ('observed', 'source', True, 1))
+            saved_status.write_bytes(status_bytes)
+            _, _, _, cold = self.start_execution_wire(direct=True)
+            retained = cold('inspect', operationId=prep_op)
+            self.assertFalse(retained['isError'], retained)
+            self.assertEqual((retained['structuredContent']['operationId'],
+                              retained['structuredContent']['controllerState']),
+                             (prep_op, 'not-owned-current-process'))
 
 
 # These two cases specifically inspect Windows process handles/tree termination.
