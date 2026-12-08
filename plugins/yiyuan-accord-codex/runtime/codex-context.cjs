@@ -679,6 +679,11 @@ function composerSettingsIdentity({reasoning_effort, collaboration_mode, ...sett
   return {...settings, collaboration_mode: {...collaboration_mode, settings: modeSettings}};
 }
 
+function composerCollaborationMatches(collaboration, mode, model) {
+  return text(model) && producerKeys(collaboration, ['mode', 'settings']) && collaboration.mode === mode &&
+    collaboration.settings?.model === model;
+}
+
 function consistentComposerEffort(settings) {
   const effort = settings.reasoning_effort, nested = settings.collaboration_mode?.settings?.reasoning_effort;
   return effort === undefined && nested === undefined || boundedText(effort, 100) && effort === nested;
@@ -718,7 +723,9 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
     const settings = p.thread_settings;
     return producerKeys(p, ['type', 'thread_id', 'thread_settings']) && p.thread_id === binding.sessionId &&
       boundedText(settings?.model, 200) && text(settings.cwd) && samePath(settings.cwd, binding.cwd) &&
-      (!prior.settings || consistentComposerEffort(prior.settings) && consistentComposerEffort(settings) &&
+      (!Object.hasOwn(settings, 'collaboration_mode') ||
+        composerCollaborationMatches(settings.collaboration_mode, prior.mode, settings.model)) &&
+      consistentComposerEffort(settings) && (!prior.settings ||
         canonical(composerSettingsIdentity(settings)) === canonical(composerSettingsIdentity(prior.settings)))
       ? {...next, candidateModel: settings.model, settings, repeatedSettings: Boolean(prior.settings)} : null;
   }
@@ -751,7 +758,7 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
 }
 
 function composerModelContext(boundary, line, binding) {
-  const p = line?.payload, at = rolloutUtcTime(line.timestamp);
+  const p = line?.payload, at = rolloutUtcTime(line.timestamp), settings = boundary.settings;
   return line.type === 'turn_context' && producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) &&
     line.ordinal === boundary.ordinal + 1 && at && at >= boundary.at &&
     producerKeys(p, ['turn_id', 'root_turn_id', 'cwd', 'model', 'collaboration_mode'],
@@ -759,13 +766,13 @@ function composerModelContext(boundary, line, binding) {
         'multi_agent_version', 'realtime_active', 'effort', 'summary', 'sandbox_policy', 'thread_id', 'session_id']) &&
     executionIdsMatch(p, binding.sessionId, boundary.turnId, boundary.turnId) &&
     text(p.cwd) && samePath(p.cwd, binding.cwd) && p.model === boundary.changed &&
-    p.collaboration_mode?.mode === boundary.mode && p.collaboration_mode.settings?.model === boundary.changed &&
+    composerCollaborationMatches(p.collaboration_mode, boundary.mode, boundary.changed) &&
+    p.effort === p.collaboration_mode.settings.reasoning_effort &&
+    (p.effort === undefined || boundedText(p.effort, 100)) &&
+    (!settings || consistentComposerEffort(settings) && p.effort === settings.reasoning_effort) &&
     (!boundary.repeatedSettings && !boundary.includesPermissionDirectory ||
-      consistentComposerEffort(boundary.settings) &&
-      ['approval_policy', 'approvals_reviewer', 'permission_profile'].every(key => Object.hasOwn(boundary.settings, key) &&
-        canonical(p[key]) === canonical(boundary.settings[key])) &&
-      p.effort === boundary.settings.reasoning_effort &&
-      p.collaboration_mode.settings.reasoning_effort === boundary.settings.reasoning_effort);
+      ['approval_policy', 'approvals_reviewer', 'permission_profile'].every(key =>
+        Object.hasOwn(settings, key) && canonical(p[key]) === canonical(settings[key])));
 }
 
 function checkpointPermissionsMatch(context, settings, required) {
@@ -786,9 +793,7 @@ function checkpointRootContext(edge, line, binding, previous) {
     (!edge.settings || checkpointPermissionsMatch(line.payload, edge.settings, strictPermissions ? 'settings' : null)) &&
     (!edge.direct || sameCheckpointSettings(previous, line.payload)) &&
     (!strictPermissions || checkpointPermissionsMatch(previous, line.payload, 'context') &&
-      (!edge.settings || consistentComposerEffort(edge.settings) &&
-        edge.settings.collaboration_mode?.mode === edge.mode &&
-        edge.settings.collaboration_mode.settings?.model === edge.candidateModel));
+      (!edge.settings || composerCollaborationMatches(edge.settings.collaboration_mode, edge.mode, edge.candidateModel)));
 }
 
 // Each new ordinary root must start between the last covered Hook and the
@@ -823,8 +828,7 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     if (!expected || turn !== previousTurn || !multipleRoots && model !== suffix.model || !prefixMatched ||
         !edge && lastClosure === turn || !text(suffix.turnId) || seenTurns.has(suffix.turnId) ||
         settings && (!checkpointPermissionsMatch(previousContext, applied, multipleRoots ? 'settings' : null) ||
-          multipleRoots && (applied?.collaboration_mode?.mode !== mode ||
-            applied.collaboration_mode.settings?.model !== applied.model))) return false;
+          multipleRoots && !composerCollaborationMatches(applied?.collaboration_mode, mode, applied?.model))) return false;
     const next = composerModelBoundary(edge, line, event, binding, turn, model, mode,
       !multipleRoots || edge?.candidateModel === model);
     if (!next || next.turnId && next.turnId !== suffix.turnId) return false;
@@ -834,8 +838,8 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   if (date) return {...edge, ordinal: line.ordinal, at, currentDate: date, dateOrdinal: line.ordinal};
   if (catalog) {
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
-    return line.ordinal - first < 16 && settings?.collaboration_mode?.mode === edge.mode &&
-      settings.collaboration_mode.settings?.model === settings.model && checkpointPermissionsMatch(previousContext, settings, 'settings') &&
+    return line.ordinal - first < 16 && composerCollaborationMatches(settings?.collaboration_mode, edge.mode, settings?.model) &&
+      checkpointPermissionsMatch(previousContext, settings, 'settings') &&
       {...edge, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), catalog], ordinal: line.ordinal, at};
   }
   if (!edge.direct && !edge.directory && directoryDelta(line) &&

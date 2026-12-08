@@ -1310,10 +1310,11 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             later = 'Check the same result before continuing.'
             later_model = 'new-day-model'
             settings = {**settings, 'model': later_model, 'collaboration_mode': {
-                'mode': 'default', 'settings': {'model': later_model}}}
+                'mode': 'default', 'settings': {'model': later_model, 'reasoning_effort': 'high'}}}
             meta['model'] = later_model
             start, context, *originals = root_rows('later-paginated-root', later, trigger='composer')
-            settings_applied = applied_settings(session, settings)
+            context['payload']['effort'] = 'high'
+            settings_applied = applied_settings(session, {**deepcopy(settings), 'reasoning_effort': 'high'})
 
             def ambient(role, kind, value):
                 row = attributed_message(meta['turn_id'], role, value, kind, host_input_provenance())
@@ -1357,6 +1358,25 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         if adopted:
             self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
             digest = evidence['adoptedReview']['sha256']
+            settings_index = successor.index(settings_applied)
+            context_index = successor.index(context)
+            for fault in ('applied-model', 'applied-effort', 'context-effort', 'nested-effort', 'extra-model'):
+                changed = deepcopy(successor)
+                applied = changed[settings_index]['payload']['thread_settings']
+                recorded = changed[context_index]['payload']
+                if fault == 'applied-model':
+                    applied['collaboration_mode']['settings']['model'] = 'other'
+                if fault == 'applied-effort':
+                    applied['reasoning_effort'] = 'low'
+                if fault in ('context-effort', 'nested-effort'):
+                    recorded['collaboration_mode']['settings']['reasoning_effort'] = 'low'
+                if fault == 'context-effort':
+                    recorded['effort'] = 'low'
+                if fault == 'extra-model':
+                    recorded['collaboration_mode']['model'] = 'other'
+                write_successor(changed)
+                self.assertFalse('adoptedReview' in preview()['nativeInputEvidence'], fault)
+            write_successor()
             self.assertEqual(evidence['adoptedReview']['successorInputCount'], 3)
             self.assertFalse(evidence['sourceReleaseAllowed'])
 

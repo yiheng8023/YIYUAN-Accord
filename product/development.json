@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "31b9dfafd634193e6425790b3b44a3fa20e295ccc4b7826bf99c08cce1da6688",
+        "packageSha256": "70c2d96d17d02250a363af16d4e742f1e75af8a28fca5345df72f07bb39f44f0",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5709824,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The cancellation and long-checkpoint repairs compose with the tested Codex model and tool-catalog boundary. Runtime and regression checks measure 5,422,803 code and test bytes. The current ceiling retains the five percent reserve. The tracked-file and instruction limits are 255 and 36,000."
+      "rationale": "Cancellation and long-checkpoint recovery share the Codex model and tool-catalog validation. The applied settings and the recorded turn must agree before recovery can advance. The ceiling preserves the five percent reserve. The tracked-file and instruction limits are 255 and 36,000."
     }
   },
   "source": {
