@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "770006204f92e671ba30f190cc7781d77913a5687e03c8701f9ca4251cda52fa",
+        "packageSha256": "d719d05acb2bac41a96bd16ee79d6bdb92d143c6c6dea111899dcd75a1188c8b",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5898240,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Atomic on-write Schema v1-to-v2 upgrade preserving settlement continuity and rollback boundaries, source-current/per-output ownership retention, retained legacy Windows workspace scope identity with authoritative binding lookup and scan-budget fail-closed guards, post-recovery ownership inspection, client documentation updates and regression tests measure 5,601,325 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Atomic on-write Schema v1-to-v2 upgrade preserving settlement continuity and rollback boundaries, source-current/per-output ownership retention, retained legacy Windows workspace scope identity with authoritative binding lookup and scan-budget fail-closed guards, post-recovery ownership inspection, client documentation updates and companion-connection migration regression tests measure 5,602,728 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {

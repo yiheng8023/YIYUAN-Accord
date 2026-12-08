@@ -1004,15 +1004,33 @@ function openCarrierRecorder(options) {
     prepareStatements('2');
   }
 
+  function refreshLegacySchema() {
+    if (isV2) return;
+    const stored = database.prepare("SELECT value FROM metadata WHERE key = 'schema_version'").get();
+    if (stored?.value === schemaVersion) return;
+    const observedVersion = assertIdentityAndSchema(database);
+    assertStoredRows(database, observedVersion, false);
+    prepareStatements(observedVersion);
+  }
+
+  function runReadTransaction(work) {
+    return transaction(database, 'DEFERRED', () => {
+      refreshLegacySchema();
+      return work();
+    });
+  }
+
   function runWriteTransaction(work) {
-    const prevVersion = schemaVersion;
+    let rollbackVersion;
     try {
       return transaction(database, 'IMMEDIATE', () => {
+        refreshLegacySchema();
+        rollbackVersion = schemaVersion;
         if (!isV2) upgradeV1ToV2InTransaction();
         return work();
       });
     } catch (error) {
-      if (schemaVersion !== prevVersion) prepareStatements(prevVersion);
+      if (rollbackVersion && schemaVersion !== rollbackVersion) prepareStatements(rollbackVersion);
       throw error;
     }
   }
@@ -1163,7 +1181,7 @@ function openCarrierRecorder(options) {
 
   function listScopes() {
     ensureOpen();
-    return transaction(database, 'DEFERRED', () => {
+    return runReadTransaction(() => {
       if (isV2) {
         const rows = database.prepare(
           'SELECT s.scope_ref, s.writer_thread_id, s.active_transfer_id, s.fence_token, s.last_transfer_id, s.last_record_seq, ' +
@@ -1250,7 +1268,7 @@ function openCarrierRecorder(options) {
     const maxCheckpointOutputs = options.maxCheckpointOutputs === undefined
       ? 16 : safePositiveInteger(options.maxCheckpointOutputs, 'maxCheckpointOutputs');
 
-    return transaction(database, 'DEFERRED', () => {
+    return runReadTransaction(() => {
       const checkpointKeyToRel = new Map();
       for (const item of checkpointOutputs) {
         const rel = typeof item === 'string' ? item : item?.path;
@@ -1721,7 +1739,7 @@ function openCarrierRecorder(options) {
    */
   function inspectSourceBindings() {
     ensureOpen();
-    return transaction(database, 'DEFERRED', () => {
+    return runReadTransaction(() => {
       const rows = isV2
         ? [
           ...database.prepare(
@@ -2049,7 +2067,7 @@ function openCarrierRecorder(options) {
     ensureOpen();
     text(transferId, 'transferId');
     text(scopeRef, 'scopeRef');
-    return transaction(database, 'DEFERRED', () => {
+    return runReadTransaction(() => {
       const transfer = getTransfer.get(transferId);
       const scope = getScope.get(scopeRef);
       if (!transfer || transfer.scope_ref !== scopeRef || !scope) {

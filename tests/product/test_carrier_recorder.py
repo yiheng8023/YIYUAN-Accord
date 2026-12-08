@@ -1522,12 +1522,17 @@ db1.close();
 
 const roBefore = openCarrierRecorder({path: process.argv[2], readOnly: true});
 const beforeSum = roBefore.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
-roBefore.close();
 const verAfterRo = settledVer(process.argv[2]);
 
+const openedBeforeUpgrade = openCarrierRecorder({path: process.argv[2]});
 const rwChain = openCarrierRecorder({path: process.argv[2]});
 const t2Init = mkInit('t2', s1, 'B', 'a.json', 'e2');
 const b2 = rwChain.beginWithScope('t2', t2Init.planDigest, t2Init);
+rwChain.bindScope('independent-owner', 'C');
+let staleWriteConflict = null;
+try { openedBeforeUpgrade.bindScope('independent-owner', 'B'); } catch (error) { staleWriteConflict = error.code; }
+const secondWriterCreated = openedBeforeUpgrade.bindScope('independent-scope', 'A').created;
+openedBeforeUpgrade.close();
 const c2 = rwChain.compareAndSet('t2', b2.revision, {...t2Init, phase: 'external-completed', writer: 'target', writerThreadId: 'C', target: {threadId: 'C'}, connection: {connectionId: 'conn-c', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'B', callId: 'c0', epoch: 'e2'}, firstContinuation: {threadId: 'C', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'C', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, b2.lease);
 rwChain.settleExternal('t2', c2.revision, c2.lease);
 const verAfterUpgrade = settledVer(process.argv[2]);
@@ -1536,6 +1541,8 @@ const afterCSumFromB = rwChain.summarizeOwnership({sourceThreadId: 'B', cwd: pro
 const t3Init = mkInit('t3', s1, 'C', 'a.json', 'e3');
 const b3 = rwChain.beginWithScope('t3', t3Init.planDigest, t3Init);
 rwChain.close();
+const secondReader = roBefore.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+roBefore.close();
 
 // 2. Failed write on unambiguous v1 rolls back DDL cleanly to schema_version='1'.
 const db2 = createV1(process.argv[3]);
@@ -1614,6 +1621,7 @@ rw4.close();
 
 console.log(JSON.stringify({
   verAfterRo, beforeSum, verAfterUpgrade, afterCSumFromA, afterCSumFromB, t3Created: b3.created,
+  staleWriteConflict, secondWriterCreated, secondReader,
   rollbackErr, verAfterRollback, rollbackList,
   ambBeginErr, ambSum, verAfterAmb,
   blockBOnRet, rootSeesBRet, divSum, moveSum,
@@ -1632,6 +1640,9 @@ console.log(JSON.stringify({
                               out['afterCSumFromB']['writerOwnership'], out['afterCSumFromB']['delegatedCheckpointOutputs'],
                               out['t3Created']),
                              ('delegated', True, 'C', 'delegated', ['a.json'], True))
+            self.assertEqual((out['staleWriteConflict'], out['secondWriterCreated']), ('WRITER_CONFLICT', True))
+            self.assertEqual((out['secondReader']['orderingProven'], out['secondReader']['delegatedCheckpointOutputs']),
+                             (True, ['a.json']))
             self.assertEqual((out['rollbackErr'], out['verAfterRollback'], out['rollbackList'][0]['writerThreadId']),
                              ('WRITER_CONFLICT', '1', 'B'))
             self.assertEqual((out['ambBeginErr'], out['ambSum']['writerOwnership'], out['ambSum']['reason'], out['verAfterAmb']),
