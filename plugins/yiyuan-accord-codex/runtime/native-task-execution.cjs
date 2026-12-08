@@ -14,7 +14,7 @@ const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
 const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
-const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder only; reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
+const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder main database and protocol state only (SQLite read-only opens may still create or read WAL/SHM sidecar files); reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
 const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
 const TARGET_WRITE_PHASES = new Set(['writer-transferred', 'first-continuation-running',
   'external-source-duty-released', 'post-release-running']);
@@ -39,7 +39,202 @@ function lstatKind(targetPath) {
     throw error;
   }
 }
-/** 只读检查当前任务在独立执行作用域中的有界写权属记录，不创建目录或 SQLite 文件。 */
+function isRegularFileStat(stat) {
+  return Boolean(stat && typeof stat.isFile === 'function' && stat.isFile());
+}
+function hasUnsafeOrRegularFileStat(stat, targetPath) {
+  if (!stat) return false;
+  if (isRegularFileStat(stat)) return true;
+  if (typeof stat.isSymbolicLink === 'function' && stat.isSymbolicLink()) return true;
+  if (typeof stat.isDirectory === 'function' && !stat.isDirectory()) return true;
+  return typeof stat.isFile === 'function' && typeof fs.existsSync === 'function' && fs.existsSync(targetPath);
+}
+function safeRealpath(target) {
+  return fs.realpathSync(target);
+}
+function safeNativeRealpath(target) {
+  return typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(target) : fs.realpathSync(target);
+}
+function canonicalWorkspaceKey(cwd) {
+  const real = safeRealpath(cwd);
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+function flipWindowsDriveCase(target) {
+  if (typeof target !== 'string' || !/^[A-Za-z]:[\\/]/.test(target)) return null;
+  const ch = target[0];
+  const flipped = ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase();
+  return flipped + target.slice(1);
+}
+function hashMatchesWorkspaceDir(threadId, candidateCwd, dirName) {
+  if (typeof candidateCwd !== 'string' || !candidateCwd.trim()) return false;
+  const keys = [candidateCwd];
+  if (process.platform === 'win32') keys.push(candidateCwd.toLowerCase());
+  try {
+    keys.push(safeRealpath(candidateCwd));
+    keys.push(canonicalWorkspaceKey(candidateCwd));
+  } catch (_) {}
+  return [...new Set(keys)].some(k => hash(JSON.stringify({threadId, cwd: k})) === dirName);
+}
+function dirHasPersistedExecution(dirPath) {
+  const dbPath = path.join(dirPath, 'carrier.sqlite');
+  if (hasUnsafeOrRegularFileStat(lstatKind(dbPath), dbPath)) return true;
+  if (typeof fs.readdirSync !== 'function') return false;
+  let entries;
+  try { entries = fs.readdirSync(dirPath); } catch (_) { return false; }
+  for (const name of entries) {
+    if (/^[a-f0-9-]{36}$/.test(name) && isRegularFileStat(lstatKind(path.join(dirPath, name, 'status.json')))) return true;
+  }
+  return false;
+}
+function dirMatchesWorkspace(dirPath, dirName, threadId, realCwd, budget = null) {
+  let sawStatusForOtherThread = false;
+  let sawSameThreadOtherWorkspace = false;
+  let sawSameWorkspace = false;
+  if (typeof fs.readdirSync === 'function') {
+    let entries;
+    try { entries = fs.readdirSync(dirPath); } catch (_) { entries = []; }
+    for (const name of entries) {
+      if (!/^[a-f0-9-]{36}$/.test(name)) continue;
+      const statusPath = path.join(dirPath, name, 'status.json');
+      if (!isRegularFileStat(lstatKind(statusPath))) continue;
+      try {
+        const summary = JSON.parse(readFile(statusPath));
+        const sumThread = summary?.source?.threadId;
+        if (typeof sumThread === 'string' && sumThread.trim()) {
+          if (sumThread !== threadId) {
+            sawStatusForOtherThread = true;
+            break;
+          }
+          if (typeof summary.workspace?.cwd === 'string' && summary.workspace.cwd.trim()) {
+            if (!samePath(summary.workspace.cwd, realCwd)) {
+              sawSameThreadOtherWorkspace = true;
+            } else {
+              sawSameWorkspace = true;
+              if (hashMatchesWorkspaceDir(threadId, summary.workspace.cwd, dirName)) return 'match';
+            }
+          }
+          if (/^[a-f0-9]{64}$/.test(summary?.stateEvidence?.evidenceId || '')) {
+            const evPath = path.join(dirPath, name, `${summary.stateEvidence.evidenceId}.json`);
+            if (isRegularFileStat(lstatKind(evPath))) {
+              const ev = JSON.parse(readFile(evPath));
+              const evCwd = ev?.plan?.cwd;
+              if (typeof evCwd === 'string' && samePath(evCwd, realCwd)) {
+                sawSameWorkspace = true;
+                if (hashMatchesWorkspaceDir(threadId, evCwd, dirName)) return 'match';
+              }
+            }
+          }
+        }
+      } catch (_) {
+        if (sawSameWorkspace) return 'ambiguous';
+      }
+    }
+  }
+  if (sawStatusForOtherThread || (sawSameThreadOtherWorkspace && !sawSameWorkspace)) {
+    return 'none';
+  }
+  const dbPath = path.join(dirPath, 'carrier.sqlite');
+  const dbStat = lstatKind(dbPath);
+  if (isRegularFileStat(dbStat)) {
+    if (dbStat.isSymbolicLink() || dbStat.nlink !== 1 || !samePath(safeRealpath(dbPath), dbPath)) {
+      return sawSameWorkspace ? 'ambiguous' : 'none';
+    }
+    if (!sawSameWorkspace) {
+      if (budget && budget.sqliteProbes >= budget.maxSqliteProbes) return 'none';
+      if (budget) budget.sqliteProbes += 1;
+    }
+    let recorder;
+    try {
+      recorder = openCarrierRecorder({path: dbPath, readOnly: true});
+      const bindings = recorder.inspectSourceBindings();
+      for (const {threadId: recThread, cwd: recCwd} of bindings) {
+        if (typeof recCwd === 'string' && recThread === threadId && samePath(recCwd, realCwd)) {
+          sawSameWorkspace = true;
+          if (hashMatchesWorkspaceDir(threadId, recCwd, dirName)) return 'match';
+        }
+      }
+    } catch (_) {
+      return sawSameWorkspace ? 'ambiguous' : 'none';
+    } finally {
+      if (recorder) {
+        try { recorder.close(); } catch (_) {}
+      }
+    }
+  }
+  return sawSameWorkspace ? 'ambiguous' : 'none';
+}
+/**
+ * 统一解析当前线程与等效大小写工作区对应的执行存储目录，并拦截同归属分叉遗留目录。
+ */
+function resolveExecutionDirectories(base, threadId, cwd) {
+  const realCwd = safeRealpath(cwd);
+  const nativeRealCwd = safeNativeRealpath(cwd);
+  const canonicalKey = process.platform === 'win32' ? realCwd.toLowerCase() : realCwd;
+  const nativeExecRoot = path.join(base, 'native-executions');
+  const rawCandidates = process.platform === 'win32'
+    ? [
+      canonicalKey,
+      realCwd,
+      nativeRealCwd,
+      flipWindowsDriveCase(nativeRealCwd),
+      flipWindowsDriveCase(realCwd),
+      realCwd.toUpperCase(),
+      samePath(cwd, realCwd) ? cwd : null,
+    ]
+    : [canonicalKey];
+  const candidateKeys = [...new Set(rawCandidates.filter(k => typeof k === 'string' && k.trim()))];
+  const directHashes = [...new Set(candidateKeys.map(key => hash(JSON.stringify({threadId, cwd: key}))))];
+  const canonicalDir = path.join(nativeExecRoot, directHashes[0]);
+  const rootStat = lstatKind(nativeExecRoot);
+  if (rootStat === null) {
+    return {canonicalDir, directHashes, nativeExecRoot, matchedDirs: [], ambiguous: false, realCwd, canonicalKey};
+  }
+  safeDirectory(nativeExecRoot, false);
+  const matchedDirs = [];
+  const seen = new Set();
+  let ambiguous = false;
+  for (const hex of directHashes) {
+    const dir = path.join(nativeExecRoot, hex);
+    const stat = lstatKind(dir);
+    if (stat === null) continue;
+    safeDirectory(dir, false);
+    if (dirHasPersistedExecution(dir)) {
+      seen.add(hex);
+      matchedDirs.push(dir);
+    }
+  }
+  if (matchedDirs.length > 1) {
+    return {canonicalDir, directHashes, nativeExecRoot, matchedDirs, ambiguous: true, realCwd, canonicalKey};
+  }
+  if (process.platform === 'win32' && typeof fs.readdirSync === 'function') {
+    let entries;
+    try { entries = fs.readdirSync(nativeExecRoot); } catch (_) { entries = []; }
+    const budget = {sqliteProbes: 0, maxSqliteProbes: 64};
+    for (const name of entries) {
+      if (seen.has(name) || !/^[a-f0-9]{64}$/.test(name)) continue;
+      const dir = path.join(nativeExecRoot, name);
+      try {
+        const stat = fs.lstatSync(dir);
+        if (!stat.isDirectory() || stat.isSymbolicLink() || !samePath(safeRealpath(dir), dir)) continue;
+      } catch (_) { continue; }
+      const verdict = dirMatchesWorkspace(dir, name, threadId, realCwd, budget);
+      if (verdict === 'match') {
+        seen.add(name);
+        matchedDirs.push(dir);
+        if (matchedDirs.length > 1) {
+          ambiguous = true;
+          break;
+        }
+      } else if (verdict === 'ambiguous') {
+        ambiguous = true;
+        break;
+      }
+    }
+  }
+  if (matchedDirs.length > 1) ambiguous = true;
+  return {canonicalDir, directHashes, nativeExecRoot, matchedDirs, ambiguous, realCwd, canonicalKey};
+}
+/** 只读检查当前任务在独立执行作用域中的有界写权属记录，不创建目录或主库/协议状态文件。 */
 function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOutputs = []) {
   const base = path.resolve(
     storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'),
@@ -48,17 +243,15 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOu
     if (!source || typeof source.threadId !== 'string' || !source.threadId.trim() || !path.isAbsolute(cwd || '')) {
       return null;
     }
-    const nativeExecRoot = path.join(base, 'native-executions');
-    if (lstatKind(nativeExecRoot) === null) return null;
-    safeDirectory(nativeExecRoot, false);
-    const realCwd = fs.realpathSync(cwd);
-    const dir = path.join(nativeExecRoot, hash(JSON.stringify({threadId: source.threadId, cwd: realCwd})));
-    if (lstatKind(dir) === null) return null;
+    const resolved = resolveExecutionDirectories(base, source.threadId, cwd);
+    if (resolved.ambiguous) fail('AMBIGUOUS_EXECUTION_OWNERSHIP');
+    if (resolved.matchedDirs.length === 0) return null;
+    const dir = resolved.matchedDirs[0];
     safeDirectory(dir, false);
     const dbPath = path.join(dir, 'carrier.sqlite');
     const dbStat = lstatKind(dbPath);
     if (dbStat === null) return null;
-    if (!dbStat.isFile() || dbStat.isSymbolicLink() || dbStat.nlink !== 1 || !samePath(fs.realpathSync(dbPath), dbPath)) {
+    if (!isRegularFileStat(dbStat) || dbStat.isSymbolicLink() || dbStat.nlink !== 1 || !samePath(fs.realpathSync(dbPath), dbPath)) {
       fail('DATABASE_PATH_UNSAFE');
     }
     const recorder = openCarrierRecorder({path: dbPath, readOnly: true});
@@ -66,7 +259,7 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOu
     try {
       summary = recorder.summarizeOwnership({
         sourceThreadId: source.threadId,
-        cwd: realCwd,
+        cwd: resolved.realCwd,
         checkpointOutputs,
       });
     } finally {
@@ -433,9 +626,11 @@ function createNativeTaskExecution(options) {
     return verify(snapshot);
   }
   function directory(source, cwd, create = false) {
-    const base = options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state');
-    const id = hash(JSON.stringify({threadId: source.threadId, cwd: fs.realpathSync(cwd)}));
-    return safeDirectory(path.join(path.resolve(base), 'native-executions', id), create);
+    const base = path.resolve(options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'));
+    const resolved = resolveExecutionDirectories(base, source.threadId, cwd);
+    if (resolved.ambiguous) fail('AMBIGUOUS_EXECUTION_OWNERSHIP');
+    if (resolved.matchedDirs.length === 1) return safeDirectory(resolved.matchedDirs[0], false);
+    return safeDirectory(resolved.canonicalDir, create);
   }
   function putEvidence(slot, value) {
     const bytes = Buffer.from(JSON.stringify(value)), evidenceId = hash(bytes);
@@ -642,8 +837,14 @@ function createNativeTaskExecution(options) {
     const packet = evidenceObject(slot, decision.observationSha256);
     if (decision.stage !== 'prepare' || decision.decision !== 'allow' || packet.stage !== 'prepare' ||
         hash(JSON.stringify({plan: packet.supplied.plan, source: state.source, basis: packet.supplied.basis})) !== state.planDigest) fail('original-plan-evidence-mismatch');
-    const scopeBinding = {requestedScope: packet.requestedScope, cwd: fs.realpathSync(slot.cwd), sourceThreadId: state.source.threadId, scopeRef: state.scopeRef};
-    if (!text(scopeBinding.requestedScope) || hash(JSON.stringify({threadId: state.source.threadId, cwd: scopeBinding.cwd, scope: scopeBinding.requestedScope})) !== state.scopeRef) fail('original-scope-binding-mismatch');
+    const cwdCandidates = [canonicalWorkspaceKey(slot.cwd), safeRealpath(slot.cwd), safeNativeRealpath(slot.cwd)];
+    if (typeof state.plan?.cwd === 'string' && samePath(state.plan.cwd, slot.cwd) && !cwdCandidates.includes(state.plan.cwd)) {
+      cwdCandidates.push(state.plan.cwd);
+    }
+    const matchingCwd = cwdCandidates
+      .find(candidate => hash(JSON.stringify({threadId: state.source.threadId, cwd: candidate, scope: packet.requestedScope})) === state.scopeRef);
+    if (!text(packet.requestedScope) || !matchingCwd) fail('original-scope-binding-mismatch');
+    const scopeBinding = {requestedScope: packet.requestedScope, cwd: matchingCwd, sourceThreadId: state.source.threadId, scopeRef: state.scopeRef};
     for (const input of packet.checkpoint.inputs) {
       const now = observed.snapshot.inspection.inputs.find(row => row.path === input.path);
       if (!now || hash(JSON.stringify(now.current)) !== hash(JSON.stringify(input.observed))) fail('original-input-invariants-changed');
@@ -815,7 +1016,18 @@ function createNativeTaskExecution(options) {
       slot.caller = source;
       return slot;
     }
-    const dir = safeDirectory(path.join(directory(source, cwd), id));
+    const base = path.resolve(options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'));
+    const resolved = resolveExecutionDirectories(base, source.threadId, cwd);
+    let execDir = null;
+    if (resolved.ambiguous) fail('AMBIGUOUS_EXECUTION_OWNERSHIP');
+    if (resolved.matchedDirs.length === 1) {
+      execDir = safeDirectory(resolved.matchedDirs[0], false);
+    } else {
+      const idMatch = resolved.directHashes.find(hex => isRegularFileStat(lstatKind(path.join(resolved.nativeExecRoot, hex, id, 'status.json'))));
+      execDir = safeDirectory(idMatch ? path.join(resolved.nativeExecRoot, idMatch)
+        : path.join(resolved.nativeExecRoot, resolved.directHashes[1] || resolved.directHashes[0]), false);
+    }
+    const dir = safeDirectory(path.join(execDir, id));
     const summary = JSON.parse(readFile(path.join(dir, 'status.json')));
     if (summary.operationId !== id || summary.source.threadId !== source.threadId) fail('operation-owner-mismatch');
     return {id, dir, cwd, source, lastDeniedReview: summary.lastDeniedReview, saved: {...summary, busy: null, controllerState: 'not-owned-current-process',
@@ -1190,20 +1402,31 @@ function createNativeTaskExecution(options) {
         safeDirectory(dir);
         const dbPath = path.join(base, 'carrier.sqlite');
         const recorder = preparation.recorder = openCarrierRecorder({path: dbPath, create: !fs.existsSync(dbPath)});
-        const scopeRef = hash(JSON.stringify({threadId: source.threadId, cwd: fs.realpathSync(args.cwd), scope: args.scopeRef}));
-        try {
-          const prior = recorder.readScope(scopeRef);
-          if (prior.activeTransferId !== null) fail('SCOPE_BUSY');
-          if (prior.writerThreadId !== source.threadId) fail('WRITER_CONFLICT');
-        } catch (error) {
-          if (error.code !== 'SCOPE_NOT_FOUND') throw error;
+        const scopeRef = hash(JSON.stringify({threadId: source.threadId, cwd: canonicalWorkspaceKey(args.cwd), scope: args.scopeRef}));
+        const scopeRefsToCheck = new Set([scopeRef]);
+        if (process.platform === 'win32') {
+          for (const candidate of [safeRealpath(args.cwd), safeNativeRealpath(args.cwd), args.cwd]) {
+            if (typeof candidate === 'string' && candidate.trim()) {
+              scopeRefsToCheck.add(hash(JSON.stringify({threadId: source.threadId, cwd: candidate, scope: args.scopeRef})));
+            }
+          }
+        }
+        for (const checkRef of scopeRefsToCheck) {
+          try {
+            const prior = recorder.readScope(checkRef);
+            if (prior.activeTransferId !== null) fail('SCOPE_BUSY');
+            if (prior.writerThreadId !== source.threadId) fail('WRITER_CONFLICT');
+          } catch (error) {
+            if (error.code !== 'SCOPE_NOT_FOUND') throw error;
+          }
         }
         if (baseline) {
           const summary = recorder.summarizeOwnership({
             sourceThreadId: source.threadId,
-            cwd: args.cwd,
+            cwd: safeRealpath(args.cwd),
             checkpointOutputs: baseline.map(file => file.path),
           });
+          if (summary.writerOwnership === 'unknown') fail('WRITER_CONFLICT');
           if (summary.delegatedCheckpointOutputs.length > 0) fail('WRITER_CONFLICT');
           if (summary.reservedCheckpointOutputs.length > 0) fail('SCOPE_BUSY');
         }

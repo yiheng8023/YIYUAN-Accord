@@ -149,7 +149,7 @@ const MANAGE_TOOL = Object.freeze({
   // still write checkpoint state, so this is intentionally not read-only.
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
 });
-const CLAIM_LIMIT = 'Native-call metadata is received context, not authentication or permission. The workspace is caller-selected. Saved state and canContinue do not prove current intent, freshness, completion, takeover or control of this thread. The state read writes no checkpoint or business files and dispatches no new task. ' + OBSERVATION_EFFECT;
+const CLAIM_LIMIT = 'Native-call metadata is received context, not authentication or permission. The workspace is caller-selected. Saved state and canContinue do not prove current intent, freshness, completion, takeover or control of this thread. The state read writes no checkpoint, recorder main database or protocol state and dispatches no new task; SQLite read-only opens may still create or read WAL/SHM sidecar files. ' + OBSERVATION_EFFECT;
 const INPUT_CLAIM_LIMIT = 'Saved text pages and bound native source parts are recorded data, not human origin, permission, complete history or work progress. PNG byte identity, image-content return and Agent understanding are separate. A read does not clear quarantine, resume a pause or authorize effects; reconcile current input and actual authority separately. ' + CLAIM_LIMIT;
 const MANAGE_CLAIM_LIMIT = 'Only root checkpoint state can change under revision and input guards. Verify actual authority and effects independently of metadata, reasons and inspection. Bind reads declared files. Business writes, dispatch, input replay, lock recovery and host modes stay outside this operation. ' + OBSERVATION_EFFECT;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -388,14 +388,6 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
   }
   const value = {schema: 'yiyuan-accord-native-state/v1', state: 'observed-call-context',
     source, workspace, checkpoint, claimLimit: CLAIM_LIMIT};
-  if (source.threadId === source.sessionTreeId) {
-    const checkpointOutputs = checkpoint.state === 'observed'
-      ? (checkpoint.snapshot?.checkpoint?.outputs || []) : [];
-    const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs);
-    if (ownership !== null) {
-      value.executionOwnership = ownership;
-    }
-  }
   value.runtime = {schema: 'yiyuan-accord-loaded-runtime/v1', serverVersion,
     processId: process.pid, modulePathAtLoad: __filename,
     fingerprintFormat: 'sha256-of-function-prototype-toString',
@@ -440,6 +432,13 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
   }
   const snapshot = checkpoint.snapshot;
   const project = (recovered = false, refreshError = null) => {
+    if (source.threadId === source.sessionTreeId) {
+      const finalSnapshot = value.checkpoint.state === 'observed' ? value.checkpoint.snapshot : null;
+      const checkpointOutputs = finalSnapshot?.checkpoint?.outputs || [];
+      const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs);
+      if (ownership !== null) value.executionOwnership = ownership;
+      else delete value.executionOwnership;
+    }
     if (wantsGraph) {
       value.applicationGraph = taskRelationGraph(value, refreshError, params.arguments.applicationGraphFocus);
       const state = value.checkpoint.snapshot;

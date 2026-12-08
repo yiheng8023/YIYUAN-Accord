@@ -917,6 +917,176 @@ rw.close();
             elif link_work.is_symlink():
                 link_work.unlink()
 
+    def test_windows_equivalent_case_identity_and_ambiguous_split_fail_closed(self):
+        contract = self.execution_write_contract()
+        tid = self.turn_metadata['thread_id']
+        exec_root = self.state / 'native-executions'
+        exec_root.mkdir(parents=True, exist_ok=True)
+        resolved_work = str(self.work.resolve())
+        alt_work = resolved_work.upper() if os.name == 'nt' else resolved_work
+        legacy_dir = exec_root / hashlib.sha256(
+            json.dumps({'threadId': tid, 'cwd': alt_work}, separators=(',', ':')).encode()
+        ).hexdigest()
+        legacy_dir.mkdir(parents=True, exist_ok=True)
+        seed_js = r'''
+const {openCarrierRecorder}=require(process.argv[1]),crypto=require('node:crypto'),hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const [dbPath,srcId,cwd]=process.argv.slice(2),rw=openCarrierRecorder({path:dbPath,create:true});
+const src={kind:'codex-mcp-request-metadata',threadId:srcId,sessionTreeId:srcId,turnId:'t0',callId:'c0'};
+const closed={closed:true,primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,forced:false,signal:null,pid:2222,recoveryRequired:false,terminationAttempt:null};
+const plan={scopeRef:'legacy-case',cwd,deadlineMs:1000,sandbox:'workspace-write',intake:'s',writeScope:{authoritySourceRef:'drain.json',outputs:[{path:'review.json',expectedSha256:null,expectedEffect:'W'}]}};
+const pd=hash({plan,source:src,basis:{epoch:'e'}}),init={kind:'external-source-handoff/v1',transferId:'t-legacy',scopeRef:'legacy-case',plan,source:src,basis:{epoch:'e'},planDigest:pd,writer:'source',writerThreadId:srcId,phase:'prepared'};
+const b=rw.beginWithScope('t-legacy',pd,init);
+const c=rw.compareAndSet('t-legacy',b.revision,{...init,phase:'external-completed',writer:'target',writerThreadId:'target-legacy',target:{threadId:'target-legacy'},connection:{connectionId:'c',hostVersion:'f'},turnStarts:3,sourceRecovery:'controller-owned',pendingEffect:null,release:{kind:'cooperative-duty-release',sourceThreadId:srcId,callId:'c0',epoch:'e'},firstContinuation:{threadId:'target-legacy',turnId:'tc',terminal:'completed'},postReleaseTurn:{threadId:'target-legacy',turnId:'tp',terminal:'completed',observedAfterRelease:true,events:[{method:'item/completed'}]},verification:{prepare:'e1',targetCreated:'e2',commit:'e3',release:'e4',result:'e5',closed:'e6'},nativeClosed:closed},b.lease);
+rw.settleExternal('t-legacy',c.revision,c.lease);
+rw.close();
+'''
+        subprocess.run(['node', '-e', seed_js, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                        str(legacy_dir / 'carrier.sqlite'), tid, alt_work], check=True, cwd=ROOT, timeout=15)
+        inspector = self.direct_state_caller()
+        res = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertEqual((res['executionOwnership']['state'], res['executionOwnership']['writerOwnership'],
+                          res['executionOwnership']['delegatedCheckpointOutputs'],
+                          res['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
+                          res['applicationGraph']['nodes'][0]['properties']['state']),
+                         ('observed', 'delegated', ['review.json'], 'delegated', 'held'))
+        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        blocked = call('prepare', **contract)
+        self.assertEqual((blocked['isError'], blocked['structuredContent']['reason']), (True, 'WRITER_CONFLICT'))
+        self.assertEqual(len([p for p in exec_root.iterdir() if p.is_dir()]), 1)
+
+        if os.name == 'nt':
+            for i in range(258):
+                other_dir = exec_root / hashlib.sha256(f'other-{i}'.encode()).hexdigest()
+                other_op = other_dir / '11111111-1111-4111-8111-111111111111'
+                other_op.mkdir(parents=True, exist_ok=True)
+                (other_op / 'status.json').write_text(json.dumps({'source': {'threadId': f'other-thread-{i}'}}), encoding='utf-8')
+            bad_db_dir = exec_root / hashlib.sha256(b'corrupt-third-party-db').hexdigest()
+            bad_db_dir.mkdir(parents=True, exist_ok=True)
+            (bad_db_dir / 'carrier.sqlite').write_bytes(b'not-a-sqlite-file')
+            bad_json_dir = exec_root / hashlib.sha256(b'corrupt-third-party-json').hexdigest()
+            bad_json_op = bad_json_dir / '22222222-2222-4222-8222-222222222222'
+            bad_json_op.mkdir(parents=True, exist_ok=True)
+            (bad_json_op / 'status.json').write_text('{broken', encoding='utf-8')
+            res_many = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((res_many['executionOwnership']['state'], res_many['executionOwnership']['writerOwnership'],
+                              res_many['executionOwnership']['delegatedCheckpointOutputs']),
+                             ('observed', 'delegated', ['review.json']))
+
+            canon_dir = exec_root / hashlib.sha256(
+                json.dumps({'threadId': tid, 'cwd': resolved_work.lower()}, separators=(',', ':')).encode()
+            ).hexdigest()
+            canon_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(['node', '-e', seed_js, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                            str(canon_dir / 'carrier.sqlite'), tid, resolved_work.lower()], check=True, cwd=ROOT, timeout=15)
+            amb = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((amb['executionOwnership']['state'], amb['executionOwnership']['reason'],
+                              amb['executionOwnership']['writerOwnership'],
+                              amb['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
+                              amb['applicationGraph']['nodes'][0]['properties']['state']),
+                             ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP', 'unknown', 'unknown', 'held'))
+            self.assertFalse(any(e['type'] == 'has-next-action' for e in amb['applicationGraph']['edges']))
+            amb_prep = call('prepare', **contract)
+            self.assertEqual((amb_prep['isError'], amb_prep['structuredContent']['reason']), (True, 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
+
+    def test_async_recovery_rereads_writer_ownership_against_final_checkpoint(self):
+        self.native_context()
+        write_fixture_json(self.work / 'drain.json', {'fixture': True, 'meaning': 'no concurrent writer'})
+        self.assert_bound(self.native_input_preview()['epoch'], 0, result='Async test', inputs=['drain.json'],
+                          outputs=[{'path': 'review.json'}], nextAction='Handoff', canContinue=True)
+        transcript = self.rollout_path()
+        append_assistant_padding(transcript, 62, 512 * 1024)
+        self.append_unproved_composer('next-human-turn', finish_previous=True)
+        self.submit_native_text('Continue async recovery test.')
+        self.assert_bound(self.read_receipt()['epoch'], 1, result='Async test', inputs=['drain.json'],
+                          outputs=[{'path': 'review.json'}], nextAction='Handoff', canContinue=True)
+        append_assistant_padding(transcript, 5, 512 * 1024)
+        driver = r'''
+const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs');
+const [mcpPath,chkPath,recPath,cwd,threadId,turnId,sessionId,model,hostVersion]=process.argv.slice(1);
+const {inspectNativeState}=require(mcpPath),{recoverLongInput}=require(chkPath),{openCarrierRecorder}=require(recPath);
+const hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const dbDir=()=>{const dk=process.platform==='win32'?fs.realpathSync(cwd).toLowerCase():fs.realpathSync(cwd);return path.join(process.env.YIYUAN_ACCORD_TASK_STATE_DIR,'native-executions',hash({threadId,cwd:dk}));};
+const seedDelegated=()=>{
+  const dir=dbDir();
+  fs.mkdirSync(dir,{recursive:true});
+  const rw=openCarrierRecorder({path:path.join(dir,'carrier.sqlite'),create:true});
+  const src={kind:'codex-mcp-request-metadata',threadId,sessionTreeId:sessionId,turnId,callId:'c0'},closed={closed:true,primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,forced:false,signal:null,pid:3333,recoveryRequired:false,terminationAttempt:null};
+  const plan={scopeRef:'async-scope',cwd,deadlineMs:1000,sandbox:'workspace-write',intake:'s',writeScope:{authoritySourceRef:'drain.json',outputs:[{path:'review.json',expectedSha256:null,expectedEffect:'W'}]}};
+  const pd=hash({plan,source:src,basis:{epoch:'e'}}),init={kind:'external-source-handoff/v1',transferId:'t-async',scopeRef:'async-scope',plan,source:src,basis:{epoch:'e'},planDigest:pd,writer:'source',writerThreadId:threadId,phase:'prepared'};
+  const b=rw.beginWithScope('t-async',pd,init);
+  const c=rw.compareAndSet('t-async',b.revision,{...init,phase:'external-completed',writer:'target',writerThreadId:'target-async',target:{threadId:'target-async'},connection:{connectionId:'c',hostVersion:'f'},turnStarts:3,sourceRecovery:'controller-owned',pendingEffect:null,release:{kind:'cooperative-duty-release',sourceThreadId:threadId,callId:'c0',epoch:'e'},firstContinuation:{threadId:'target-async',turnId:'tc',terminal:'completed'},postReleaseTurn:{threadId:'target-async',turnId:'tp',terminal:'completed',observedAfterRelease:true,events:[{method:'item/completed'}]},verification:{prepare:'e1',targetCreated:'e2',commit:'e3',release:'e4',result:'e5',closed:'e6'},nativeClosed:closed},b.lease);
+  rw.settleExternal('t-async',c.revision,c.lease);
+  rw.close();
+};
+let seeded=false,ordinaryRecovered=false,graphRecovered=false,phase='ordinary';
+const recover=async req=>{
+  if(phase==='ordinary') ordinaryRecovered=true; else graphRecovered=true;
+  if(!seeded){seeded=true;seedDelegated();}
+  return recoverLongInput(req,()=>{});
+};
+const mkParams=(args)=>({name:'inspect_task_state',arguments:{cwd,...args},_meta:{callId:'c1','x-codex-turn-metadata':{thread_id:threadId,session_id:sessionId,turn_id:turnId,model,codex_version:hostVersion}}});
+(async()=>{
+  const ordinary=await inspectNativeState(mkParams({includeNativeInputs:true}),'fixture',recover);
+  fs.rmSync(dbDir(),{recursive:true,force:true});
+  seeded=false;
+  phase='graph';
+  const graph=await inspectNativeState(mkParams({applicationGraph:true}),'fixture',recover);
+  console.log(JSON.stringify({ordinaryRecovered,graphRecovered,ordinary:ordinary.value,graph:graph.value}));
+})();
+'''
+        run = subprocess.run(['node', '-e', driver,
+                              str(ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'),
+                              str(ROOT / 'plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs'),
+                              str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                              str(self.work), self.turn_metadata['thread_id'], self.turn_metadata['turn_id'],
+                              self.turn_metadata['session_id'], self.turn_metadata['model'],
+                              self.turn_metadata['codex_version']],
+                             cwd=ROOT, env=self.env, text=True, encoding='utf-8', capture_output=True, timeout=20)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        data = json.loads(run.stdout)
+        self.assertTrue(data['ordinaryRecovered'], data)
+        self.assertTrue(data['graphRecovered'], data)
+        for view in (data['ordinary'], data['graph']):
+            self.assertEqual((view['executionOwnership']['state'], view['executionOwnership']['writerOwnership'],
+                              view['executionOwnership']['delegatedCheckpointOutputs']),
+                             ('observed', 'delegated', ['review.json']))
+        g = data['graph']['applicationGraph']
+        self.assertEqual((g['state'], g['nodes'][0]['properties']['writerOwnership'], g['nodes'][0]['properties']['state']),
+                         ('observed', 'delegated', 'held'))
+        self.assertFalse(any(e['type'] == 'has-next-action' for e in g['edges']))
+
+    def test_unsafe_carrier_sqlite_without_status_json_fails_closed(self):
+        self.execution_write_contract()
+        tid = self.turn_metadata['thread_id']
+        resolved_work = str(self.work.resolve())
+        canon_key = resolved_work.lower() if os.name == 'nt' else resolved_work
+        canon_dir = self.state / 'native-executions' / hashlib.sha256(
+            json.dumps({'threadId': tid, 'cwd': canon_key}, separators=(',', ':')).encode()
+        ).hexdigest()
+        canon_dir.mkdir(parents=True, exist_ok=True)
+        db_path = canon_dir / 'carrier.sqlite'
+        db_path.mkdir()
+        inspector = self.direct_state_caller()
+        bad_dir = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertEqual((bad_dir['executionOwnership']['state'], bad_dir['executionOwnership']['reason'],
+                          bad_dir['executionOwnership']['writerOwnership'],
+                          bad_dir['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
+                          bad_dir['applicationGraph']['nodes'][0]['properties']['state']),
+                         ('unavailable', 'DATABASE_PATH_UNSAFE', 'unknown', 'unknown', 'held'))
+        self.assertFalse(any(e['type'] == 'has-next-action' for e in bad_dir['applicationGraph']['edges']))
+        db_path.rmdir()
+        try:
+            os.symlink(self.root / 'missing-carrier.sqlite', db_path)
+        except OSError:
+            return
+        dangling = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+        self.assertEqual((dangling['executionOwnership']['state'], dangling['executionOwnership']['reason'],
+                          dangling['executionOwnership']['writerOwnership'],
+                          dangling['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
+                          dangling['applicationGraph']['nodes'][0]['properties']['state']),
+                         ('unavailable', 'DATABASE_PATH_UNSAFE', 'unknown', 'unknown', 'held'))
+        self.assertFalse(any(e['type'] == 'has-next-action' for e in dangling['applicationGraph']['edges']))
+
 
 # These two cases specifically inspect Windows process handles/tree termination.
 if os.name != 'nt':

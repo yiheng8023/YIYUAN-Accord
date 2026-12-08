@@ -8,7 +8,7 @@
 
 Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`／`terminationSignal`／`terminationError`及耗时；失败且原主进程尚未退出时，只对仍持有的ChildProcess句柄作一次回退，另记`primaryFallback`。`attempted`／`signalSent`不等于已退出，仍须分别核真实`exitObserved`／`closeObserved`；同步回退耗时计入原恢复窗口。`descendantVerification=not-independently-observed`及`recoveryRequired=true`保持，不能把主进程停止或最终容器清空当作函数返回时全部后代／业务效果已停止，也不能据诊断自动重放。
 
-状态及输入读取本身不写检查点或业务文件、不派发新任务；共享 MCP 处理器仍会核对本进程已有所属执行，来源失效时可保护性停止它并保留操作证据。因此两个 MCP 读取工具需要宿主允许这些潜在效果。
+状态及输入读取本身不写检查点、记录器主数据库或协议状态，不写业务文件也不派发新任务（只读打开 SQLite WAL 数据库时仍可能读取或创建 WAL/SHM 边车文件）；共享 MCP 处理器仍会核对本进程已有所属执行，来源失效时可保护性停止它并保留操作证据。因此两个 MCP 读取工具需要宿主允许这些潜在效果。
 
 宿主禁止审批且当前只需核回保存状态或原始输入时，可以选择宿主已经允许的纯读取路径。按当前 Hook 给出的会话、工作区和 helper 路径，调用 `status` 或 `read-native-input`；续页时沿用返回游标中的输入代际。读权限也不可用时，让缺失的状态继续待核，并推进有独立来源支持的工作。需要核实当前 MCP 响应身份、保护性停止或更新状态时，使用获得相应权限的宿主入口。
 
@@ -49,6 +49,14 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 源端保持写权。图按原生入站项列出有效补交，观察数也随 `inspect` 更新。
 查看图中每项的来源指针，缺证项保持未知。如需核原始接收正文和独立审阅，按同一
 操作的 `read-evidence` 取得对应原件。[接管与核验](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
+
+### 写权属摘要与图投影边界
+
+- **权属状态与图行为**：存在独立执行存储时，`inspect_task_state` 返回有界 `executionOwnership`，并在启用 `applicationGraph` 时把 `writerOwnership` 投射到任务根节点的 `properties.writerOwnership`（`source`、`source-preparing`、`delegated` 或 `unknown`）。仅有 `delegated` 或 `unknown`（包含记录器不可用或历史冲突）会抑制 `has-next-action` 边并将任务节点 `state` 设为 `held`；`source-preparing` 与 `source` 保持 `active`，且检查点历史字段 `canContinue` 原样保留。触发异步长恢复时，运行时在最终核得的检查点之上重新读取 `executionOwnership`，确保已结算的交权抑制过期 `has-next-action`。
+- **明细上限与回退**：`executionOwnership` 至多列出 8 个关联作用域（`relevantScopes`，`omittedScopes` 报告省略数量）、每个作用域至多 8 项 `writeOutputs`（`writeOutputsTruncated` 标明截断）、重叠检查点输出列表 `delegatedCheckpointOutputs` / `reservedCheckpointOutputs` 各至多 16 项（`checkpointOutputsTruncated` 标明截断）。当整个响应超过 128 KiB 上限时，运行时先回退精简作用域明细并置 `details: "omitted-bounded-result"`，仍须结合 `checkpointSource` 与直接只读核查确认完整边界。
+- **Windows 工作区归属标识**：新存储与作用域散列统一按规范化路径键计算；在 Windows 上，读取、准备与恢复对大小写等效的既有工作区路径复核既有目录而不裂分多库，若同一线程与工作区下发现多个分叉目录且无法唯一消歧，一律 fail-closed 返回 `unknown`（`AMBIGUOUS_EXECUTION_OWNERSHIP`）。
+- **Schema v1 排序与冲突边界**：Schema v2 使用单调递增的 `record_seq` 与独立 `settled_outputs` 表区分先序已结算写者与在途预留（`orderingProven: true`）；旧 Schema v1 库缺少全局单调序号，单次传输 `revision` 与 UUID 不能证明多个已结算尝试的先后次序。若 v1 同输出出现多个互异写者或同时存在已交权持有与重归源端结算且不可定序，巡检将 fail-closed 报告 `writerOwnership: "unknown"`、`orderingProven: false`（`LEGACY_V1_ORDERING_AMBIGUOUS`）。
+- **只读与边车说明**：只读状态与写权巡检不会改动检查点、记录器主库或协议状态，但以只读方式打开 SQLite 数据库仍可能创建或访问同目录的 `-wal` / `-shm` 边车文件；该只读边界仅保证主数据库与任务协议状态不被写入。
 
 ## 输入隔离不等于本轮正文缺失
 

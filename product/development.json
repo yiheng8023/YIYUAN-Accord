@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "f4ff702a50e06b5513913bb3069a82673d6092e2f93c5c62219b9ff2fdfa20ce",
+        "packageSha256": "4dec1a368361732bf4a01d6359f5bc516fc4855e6f4d6bd0c1729af2c30ac945",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5787648,
+      "maxProductCodeAndTestBytes": 5861376,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Atomic transactional output reservation (Schema v2 reserved_outputs with Schema v1 read/write compatibility), explicit recording-order ownership selection, bounded ownership reporting, post-transfer source re-entry checks and concurrent regression tests measure 5,497,785 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Separating settled_outputs from reserved_outputs in Schema v2, explicit legacy v1 ordering proof boundaries, proportional read-only v2 validation, non-contagious unified Windows workspace directory identity, post-recovery ownership inspection, client documentation updates and regression tests measure 5,566,158 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {
