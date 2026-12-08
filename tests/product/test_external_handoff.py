@@ -892,6 +892,29 @@ rw.close();
         self.assertEqual((graphed['isError'], graphed['structuredContent']['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
                           graphed['structuredContent']['applicationGraph']['nodes'][0]['properties']['state']),
                          (False, 'delegated', 'held'))
+        link_work = self.root / 'work-link'
+        if os.name == 'nt':
+            subprocess.run(['cmd', '/c', 'mklink', '/J', str(link_work), str(self.work)],
+                           check=True, capture_output=True)
+        else:
+            os.symlink(self.work, link_work, target_is_directory=True)
+        try:
+            saved_work = self.work
+            self.work = link_work
+            try:
+                linked = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            finally:
+                self.work = saved_work
+            linked_own = linked['executionOwnership']
+            self.assertEqual((linked_own['state'], linked_own['writerOwnership'], linked_own['delegatedCheckpointOutputs']),
+                             ('observed', 'delegated', ['review.json']))
+            if linked['applicationGraph']['state'] == 'observed':
+                self.assertEqual((linked['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
+                                  linked['applicationGraph']['nodes'][0]['properties']['state']),
+                                 ('delegated', 'held'))
+        finally:
+            if link_work.exists():
+                os.rmdir(link_work)
 
 
 # These two cases specifically inspect Windows process handles/tree termination.

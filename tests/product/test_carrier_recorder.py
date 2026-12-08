@@ -1054,7 +1054,7 @@ console.log(JSON.stringify({scopes, ownership}));
         with tempfile.TemporaryDirectory(prefix='accord-output-race-') as directory:
             root = Path(directory)
             db_path = root / 'carrier.sqlite'
-            init = open_script = r'''
+            init = r'''
 const {openCarrierRecorder} = require(process.argv[1]);
 const r = openCarrierRecorder({path: process.argv[2], create: true});
 r.close();
@@ -1085,6 +1085,7 @@ r.close();
             out_a = 'sub/./out.json'
             out_b = 'SUB\\out.json' if os.name == 'nt' else 'sub/out.json'
             specs = [('t-race-a', 'scope-race-a', out_a), ('t-race-b', 'scope-race-b', out_b)]
+            (root / 'runner.cjs').write_text(textwrap.dedent(RUNNER), encoding='utf-8')
             procs = []
             for tid, scope, out_path in specs:
                 state = base_state(tid, scope, out_path)
@@ -1103,7 +1104,6 @@ r.close();
                 }).encode()).decode()
                 procs.append(subprocess.Popen(['node', str(root / 'runner.cjs'), encoded], cwd=ROOT, text=True,
                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE))
-            (root / 'runner.cjs').write_text(textwrap.dedent(RUNNER), encoding='utf-8')
             gate.write_text('go', encoding='ascii')
             results = []
             for p in procs:

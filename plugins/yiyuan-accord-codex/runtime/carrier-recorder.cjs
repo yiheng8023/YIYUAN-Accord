@@ -1199,6 +1199,7 @@ function openCarrierRecorder(options) {
     if (!requested.length) return requested;
     if (isV2) {
       const findRes = database.prepare('SELECT output_key, scope_ref, transfer_id FROM reserved_outputs WHERE output_key = ?');
+      let busyConflict = false;
       for (const item of requested) {
         const res = findRes.get(item.key);
         if (!res || res.scope_ref === scopeRef) continue;
@@ -1211,15 +1212,19 @@ function openCarrierRecorder(options) {
           const activeRow = getTransfer.get(otherScope.active_transfer_id);
           const activeState = activeRow ? parseState(activeRow.state_json) : null;
           if (!isCleanSourceHold(activeState, leaseView(otherScope))) {
-            reject('SCOPE_BUSY', 'overlapping output is reserved by an active transfer');
+            busyConflict = true;
           }
         }
+      }
+      if (busyConflict) {
+        reject('SCOPE_BUSY', 'overlapping output is reserved by an active transfer');
       }
       return requested;
     }
 
     const entries = readV1ScopeEntries();
     const requestedSet = new Set(requested.map((item) => item.key));
+    let busyConflict = false;
     for (const entry of entries) {
       const {scopeRow, chosenState, cleanSourceHold, normalizedOutputs} = entry;
       if (scopeRow.scope_ref === scopeRef) continue;
@@ -1232,9 +1237,12 @@ function openCarrierRecorder(options) {
           reject('WRITER_CONFLICT', 'overlapping output is delegated to another writer');
         }
         if (scopeRow.active_transfer_id !== null) {
-          reject('SCOPE_BUSY', 'overlapping output is reserved by an active transfer');
+          busyConflict = true;
         }
       }
+    }
+    if (busyConflict) {
+      reject('SCOPE_BUSY', 'overlapping output is reserved by an active transfer');
     }
     return requested;
   }

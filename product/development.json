@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "f76337b54fab8d4b6f9bd64528ab9a8d5c8d9115605db61ac2ed9190c73f62b7",
+        "packageSha256": "f4ff702a50e06b5513913bb3069a82673d6092e2f93c5c62219b9ff2fdfa20ce",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5787648,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Atomic transactional output reservation (Schema v2 reserved_outputs with Schema v1 read/write compatibility), explicit recording-order ownership selection, bounded ownership reporting, post-transfer source re-entry checks and concurrent regression tests measure 5,496,370 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Atomic transactional output reservation (Schema v2 reserved_outputs with Schema v1 read/write compatibility), explicit recording-order ownership selection, bounded ownership reporting, post-transfer source re-entry checks and concurrent regression tests measure 5,497,810 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {

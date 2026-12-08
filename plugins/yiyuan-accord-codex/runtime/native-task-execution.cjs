@@ -51,7 +51,8 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOu
     const nativeExecRoot = path.join(base, 'native-executions');
     if (lstatKind(nativeExecRoot) === null) return null;
     safeDirectory(nativeExecRoot, false);
-    const dir = path.join(nativeExecRoot, hash(JSON.stringify({threadId: source.threadId, cwd: fs.realpathSync(cwd)})));
+    const realCwd = fs.realpathSync(cwd);
+    const dir = path.join(nativeExecRoot, hash(JSON.stringify({threadId: source.threadId, cwd: realCwd})));
     if (lstatKind(dir) === null) return null;
     safeDirectory(dir, false);
     const dbPath = path.join(dir, 'carrier.sqlite');
@@ -65,7 +66,7 @@ function inspectExecutionOwnership(source, cwd, storageRoot = null, checkpointOu
     try {
       summary = recorder.summarizeOwnership({
         sourceThreadId: source.threadId,
-        cwd,
+        cwd: realCwd,
         checkpointOutputs,
       });
     } finally {
