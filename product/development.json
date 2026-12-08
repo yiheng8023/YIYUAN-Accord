@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5787648,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Atomic transactional output reservation (Schema v2 reserved_outputs with Schema v1 read/write compatibility), explicit recording-order ownership selection, bounded ownership reporting, post-transfer source re-entry checks and concurrent regression tests measure 5,497,810 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Atomic transactional output reservation (Schema v2 reserved_outputs with Schema v1 read/write compatibility), explicit recording-order ownership selection, bounded ownership reporting, post-transfer source re-entry checks and concurrent regression tests measure 5,497,785 code and test bytes on this independent branch. The ceiling rounds up in 4 KiB steps retaining the five percent reserve, while tracked-file and instruction limits remain 255 and 36,000."
     }
   },
   "source": {

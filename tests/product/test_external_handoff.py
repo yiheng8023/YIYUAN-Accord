@@ -908,13 +908,14 @@ rw.close();
             linked_own = linked['executionOwnership']
             self.assertEqual((linked_own['state'], linked_own['writerOwnership'], linked_own['delegatedCheckpointOutputs']),
                              ('observed', 'delegated', ['review.json']))
-            if linked['applicationGraph']['state'] == 'observed':
-                self.assertEqual((linked['applicationGraph']['nodes'][0]['properties']['writerOwnership'],
-                                  linked['applicationGraph']['nodes'][0]['properties']['state']),
-                                 ('delegated', 'held'))
+            self.assertEqual((linked['applicationGraph']['state'], linked['applicationGraph']['reason']),
+                             ('unavailable', 'native-input-basis-unavailable'))
         finally:
-            if link_work.exists():
-                os.rmdir(link_work)
+            if os.name == 'nt':
+                if link_work.exists():
+                    os.rmdir(link_work)
+            elif link_work.is_symlink():
+                link_work.unlink()
 
 
 # These two cases specifically inspect Windows process handles/tree termination.
