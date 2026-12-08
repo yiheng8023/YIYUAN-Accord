@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
 const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
-const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership} = require('./native-task-execution.cjs');
+const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
@@ -435,10 +435,7 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
     if (source.threadId === source.sessionTreeId) {
       const finalSnapshot = value.checkpoint.state === 'observed' ? value.checkpoint.snapshot : null;
       const checkpointOutputs = finalSnapshot?.checkpoint?.outputs || [];
-      const cwdHints = [
-        finalSnapshot?.nativeInputOriginProof?.source?.cwd,
-        finalSnapshot?.inputReceipt?.cwd,
-      ].filter(item => typeof item === 'string' && item.trim());
+      const cwdHints = collectWorkspaceCwdHints(finalSnapshot?.checkpointSource, source, workspace.cwd, storageRoot);
       const ownership = inspectExecutionOwnership(source, workspace.cwd, storageRoot, checkpointOutputs, cwdHints);
       if (ownership !== null) value.executionOwnership = ownership;
       else delete value.executionOwnership;

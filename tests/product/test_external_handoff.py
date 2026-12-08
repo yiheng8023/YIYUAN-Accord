@@ -1138,29 +1138,128 @@ rw.close();
 
         prep = call('prepare', scopeRef='fresh-ro-scope', **ro_plan)
         self.assertFalse(prep['isError'], prep)
+        prep_op = prep['structuredContent']['operationId']
         binding_file = exec_root / f'{canon_hash}.binding.json'
         if os.name == 'nt':
-            self.assertTrue(binding_file.is_file())
-            raw_seed = r'''
-const {openCarrierRecorder}=require(process.argv[1]),path=require('node:path'),fs=require('node:fs');
-const root=process.argv[2],hashes=JSON.parse(process.argv[3]);
-for(const h of hashes){const d=path.join(root,h);fs.mkdirSync(d,{recursive:true});openCarrierRecorder({path:path.join(d,'carrier.sqlite'),create:true}).close();}
+            self.execution_accept(call, prep_op, 'prepare')
+            self.execution_accept(call, prep_op, 'target-created')
+            self.execution_at_phase(call, prep_op, 'awaiting-intake-review')
+            inspected_live = call('inspect', operationId=prep_op, applicationGraph=True)
+            self.assertFalse(inspected_live['isError'], inspected_live)
+            expected_legacy_fresh_ref = hashlib.sha256(json.dumps(
+                {'threadId': tid, 'cwd': mixed_work, 'scope': 'fresh-ro-scope'}, separators=(',', ':')
+            ).encode()).hexdigest()
+            rec_obs = inspected_live['structuredContent']['applicationGraph']['sources']['recorder']['observation']
+            self.assertEqual(rec_obs['scopeRef'], expected_legacy_fresh_ref)
+            check_db_js = r'''
+const {DatabaseSync} = require('node:sqlite');
+const db = new DatabaseSync(process.argv[1], {readOnly: true});
+const s = db.prepare('SELECT scope_ref, writer_thread_id, active_transfer_id FROM scopes WHERE scope_ref = ?').get(process.argv[2]);
+const t = db.prepare('SELECT transfer_id, scope_ref, settled FROM transfers WHERE scope_ref = ?').get(process.argv[2]);
+db.close();
+console.log(JSON.stringify({s, t}));
 '''
-            raw_hashes = [hashlib.sha256(f'raw-sqlite-{i}'.encode()).hexdigest() for i in range(65)]
-            subprocess.run(['node', '-e', raw_seed, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
-                            str(exec_root), json.dumps(raw_hashes)], check=True, cwd=ROOT, timeout=30)
+            db_check = subprocess.run(['node', '-e', check_db_js, str(legacy_dir / 'carrier.sqlite'),
+                                       expected_legacy_fresh_ref], check=True, cwd=ROOT, text=True, capture_output=True, timeout=10)
+            db_rows = json.loads(db_check.stdout)
+            self.assertEqual((db_rows['s']['scope_ref'], db_rows['t']['transfer_id']),
+                             (expected_legacy_fresh_ref, prep_op))
+            busy_fresh = call('prepare', scopeRef='fresh-ro-scope', **ro_plan)
+            self.assertEqual((busy_fresh['isError'], busy_fresh['structuredContent']['reason']), (True, 'SCOPE_BUSY'))
+
+            self.assertTrue(binding_file.is_file())
+            binding_doc = json.loads(binding_file.read_text(encoding='utf-8'))
+            self.assertRegex(binding_doc.get('rootSignature', ''), r'^[a-f0-9]{64}$')
             inspector = self.direct_state_caller()
             fast_ok = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((fast_ok['executionOwnership']['state'], fast_ok['executionOwnership']['writerOwnership'],
                               fast_ok['executionOwnership']['sourceWriterRelinquished'],
                               fast_ok['executionOwnership']['counts']['delegated']),
                              ('observed', 'source', True, 1))
+
+            # Adding 65 other-thread canonical stores with their own bindings stays O(1)-probe free.
+            other_seed = r'''
+const {openCarrierRecorder}=require(process.argv[1]),path=require('node:path'),fs=require('node:fs'),crypto=require('node:crypto');
+const hash=(v)=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const [root,canonKey]=process.argv.slice(2);
+for(let i=0;i<65;i++){
+  const ot=`other-thread-${i}`;
+  const h=hash({threadId:ot,cwd:canonKey});
+  const d=path.join(root,h);fs.mkdirSync(d,{recursive:true});
+  openCarrierRecorder({path:path.join(d,'carrier.sqlite'),create:true}).close();
+  fs.writeFileSync(path.join(root,`${h}.binding.json`),JSON.stringify({
+    schema:'yiyuan-accord-execution-binding/v1',threadId:ot,canonicalKey:canonKey,dirName:h,workspaceKey:canonKey,
+  }));
+}
+'''
+            subprocess.run(['node', '-e', other_seed, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                            str(exec_root), canon_key], check=True, cwd=ROOT, timeout=30)
+            other_threads_ok = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((other_threads_ok['executionOwnership']['state'],
+                              other_threads_ok['executionOwnership']['counts']['delegated']),
+                             ('observed', 1))
+
+            # An older client creating a second store with an unlisted case spelling after binding exists fails closed.
+            other_mixed = resolved_work[:-1] + (resolved_work[-1].lower() if resolved_work[-1].isupper() else resolved_work[-1].upper())
+            if other_mixed == mixed_work or other_mixed == canon_key:
+                other_mixed = resolved_work[:-2] + (resolved_work[-2].lower() if resolved_work[-2].isupper() else resolved_work[-2].upper()) + resolved_work[-1]
+            second_hash = hashlib.sha256(json.dumps({'threadId': tid, 'cwd': other_mixed}, separators=(',', ':')).encode()).hexdigest()
+            second_dir = exec_root / second_hash
+            second_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(['node', '-e', seed_js, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                            str(second_dir / 'carrier.sqlite'), tid, other_mixed, ''], check=True, cwd=ROOT, timeout=15)
+            amb_after_binding = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((amb_after_binding['executionOwnership']['state'], amb_after_binding['executionOwnership']['reason'],
+                              amb_after_binding['executionOwnership']['writerOwnership'],
+                              amb_after_binding['applicationGraph']['nodes'][0]['properties']['state']),
+                             ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP', 'unknown', 'held'))
+            prep_amb = call('prepare', scopeRef='another-ro', **ro_plan)
+            self.assertEqual((prep_amb['isError'], prep_amb['structuredContent']['reason']),
+                             (True, 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
+            shutil.rmtree(second_dir)
+
+            # Without binding and with 65 opaque raw sqlite dirs, scan hits budget exhaustion -> fail closed.
+            raw_seed = r'''
+const {openCarrierRecorder}=require(process.argv[1]),path=require('node:path'),fs=require('node:fs');
+const root=process.argv[2],hashes=JSON.parse(process.argv[3]);
+for(const h of hashes){const d=path.join(root,h);fs.mkdirSync(d,{recursive:true});openCarrierRecorder({path:path.join(d,'carrier.sqlite'),create:true}).close();}
+'''
+            raw_hashes = []
+            idx = 0
+            while len(raw_hashes) < 65:
+                cand = hashlib.sha256(f'raw-sqlite-{idx}'.encode()).hexdigest()
+                idx += 1
+                if cand < legacy_dir.name:
+                    raw_hashes.append(cand)
+            subprocess.run(['node', '-e', raw_seed, str(ROOT / 'plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs'),
+                            str(exec_root), json.dumps(raw_hashes)], check=True, cwd=ROOT, timeout=30)
             binding_file.unlink()
             exhausted = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
             self.assertEqual((exhausted['executionOwnership']['state'], exhausted['executionOwnership']['reason'],
                               exhausted['executionOwnership']['writerOwnership'],
                               exhausted['applicationGraph']['nodes'][0]['properties']['state']),
                              ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP', 'unknown', 'held'))
+
+            # With 64 opaque raw dirs before a SQLite-only legacy dir (status subdir removed):
+            # - Without workspace hint, legacy_dir is the 65th probe and fails closed;
+            # - With verified .state.json/.input.json workspace hint carrying mixed_work, direct lookup succeeds!
+            shutil.rmtree(exec_root / raw_hashes[-1])
+            shutil.rmtree(legacy_dir / prep_op)
+            no_hint_exhausted = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((no_hint_exhausted['executionOwnership']['state'],
+                              no_hint_exhausted['executionOwnership']['reason']),
+                             ('unavailable', 'AMBIGUOUS_EXECUTION_OWNERSHIP'))
+            hint_key = hashlib.sha256(json.dumps({'cwd': canon_key, 'session': tid}, separators=(',', ':')).encode()).hexdigest()
+            for ext in ('.input.json', '.state.json'):
+                fp = self.state / f'{hint_key}{ext}'
+                doc = json.loads(fp.read_text(encoding='utf-8'))
+                doc['cwd'] = mixed_work
+                fp.write_text(json.dumps(doc), encoding='utf-8')
+            hint_ok = inspector('inspect_task_state', applicationGraph=True)['structuredContent']
+            self.assertEqual((hint_ok['executionOwnership']['state'], hint_ok['executionOwnership']['writerOwnership'],
+                              hint_ok['executionOwnership']['sourceWriterRelinquished'],
+                              hint_ok['executionOwnership']['counts']['delegated']),
+                             ('observed', 'source', True, 1))
 
 
 # These two cases specifically inspect Windows process handles/tree termination.

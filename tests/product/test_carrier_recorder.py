@@ -1322,7 +1322,7 @@ const sMix = makeInit('t-mix-prep', 'scope-mix', src('source'), 'm-prep.json', '
 dbMix.prepare('INSERT INTO scopes VALUES (?, ?, ?, ?, ?, ?)').run('scope-mix', 'source', 't-mix-prep', 'tok-mix', 't-mix-prep', 99);
 dbMix.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, ?, ?)').run('t-mix-settled', 'scope-mix', hash({mix: 1}), 1, JSON.stringify({...makeInit('t-mix-settled', 'scope-mix', src('source'), 'm-settled.json', 'em1'), writer: 'target', writerThreadId: 'target-mix', phase: 'external-completed'}), 1, 98);
 dbMix.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, ?, ?)').run('t-mix-prep', 'scope-mix', sMix.planDigest, 0, JSON.stringify(sMix), 0, 99);
-dbMix.prepare('INSERT INTO settled_outputs VALUES (?, ?, ?, ?, ?, ?)').run((process.platform === 'win32' ? require('node:path').resolve(process.cwd(), 'm-settled.json').toLowerCase() : require('node:path').resolve(process.cwd(), 'm-settled.json')), 'scope-mix', 't-mix-settled', 'target-mix', 'm-settled.json', 98);
+dbMix.prepare('INSERT INTO settled_outputs VALUES (?, ?, ?, ?, ?, ?, ?)').run((process.platform === 'win32' ? require('node:path').resolve(process.cwd(), 'm-settled.json').toLowerCase() : require('node:path').resolve(process.cwd(), 'm-settled.json')), 'scope-mix', 't-mix-settled', 'target-mix', 'm-settled.json', 98, 'ordered');
 dbMix.prepare('INSERT INTO reserved_outputs VALUES (?, ?, ?, ?)').run((process.platform === 'win32' ? require('node:path').resolve(process.cwd(), 'm-prep.json').toLowerCase() : require('node:path').resolve(process.cwd(), 'm-prep.json')), 'scope-mix', 't-mix-prep', 'm-prep.json');
 dbMix.close();
 
@@ -1559,7 +1559,7 @@ const rollbackList = roAfterRollback.listScopes();
 roAfterRollback.close();
 rwRollback.close();
 
-// 3. Pre-existing ambiguous v1 DB stays schema_version='1' and LEGACY_V1_ORDERING_AMBIGUOUS even under RW open.
+// 3. Ambiguous v1 DB rolls back failed conflicting write to '1'; independent write upgrades to '2' while keeping a.json ambiguous and ind.json ordered!
 const db3 = createV1(process.argv[4]);
 db3.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'A', 'tok-amb');
 db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tx', s1, t1Init.planDigest, 4, JSON.stringify({...t1Done, transferId: 'tx'}));
@@ -1569,8 +1569,19 @@ const rwAmb = openCarrierRecorder({path: process.argv[4]});
 let ambBeginErr = null;
 try { rwAmb.beginWithScope('t-z', mkInit('t-z', s1, 'A', 'a.json', 'ez').planDigest, mkInit('t-z', s1, 'A', 'a.json', 'ez')); } catch (e) { ambBeginErr = e.code; }
 const ambSum = rwAmb.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const verAfterFailedAmb = settledVer(process.argv[4]);
+const sInd = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-ind'});
+const iInit = mkInit('ti1', sInd, 'A', 'ind.json', 'ei1');
+const bi = rwAmb.beginWithScope('ti1', iInit.planDigest, iInit);
+const ci = rwAmb.compareAndSet('ti1', bi.revision, {...iInit, phase: 'external-completed', writer: 'target', writerThreadId: 'D', target: {threadId: 'D'}, connection: {connectionId: 'conn-d', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null, release: {kind: 'cooperative-duty-release', sourceThreadId: 'A', callId: 'c0', epoch: 'ei1'}, firstContinuation: {threadId: 'D', turnId: 'tc', terminal: 'completed'}, postReleaseTurn: {threadId: 'D', turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]}, verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed}, bi.lease);
+rwAmb.settleExternal('ti1', ci.revision, ci.lease);
+const verAfterIndUpgrade = settledVer(process.argv[4]);
+let postUpgradeAmbErr = null;
+try { rwAmb.beginWithScope('t-z2', mkInit('t-z2', s1, 'A', 'a.json', 'ez2').planDigest, mkInit('t-z2', s1, 'A', 'a.json', 'ez2')); } catch (e) { postUpgradeAmbErr = e.code; }
+const ambAfterUpgradeSum = rwAmb.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+const indAfterUpgradeSum = rwAmb.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['ind.json']});
 rwAmb.close();
-const verAfterAmb = settledVer(process.argv[4]);
+const verAfterAmb = verAfterFailedAmb;
 
 // 4. V2 source-current settlement + differing scope/output owners + moved output between scopes.
 const rw4 = openCarrierRecorder({path: process.argv[5], create: true});
@@ -1623,7 +1634,7 @@ console.log(JSON.stringify({
   verAfterRo, beforeSum, verAfterUpgrade, afterCSumFromA, afterCSumFromB, t3Created: b3.created,
   staleWriteConflict, secondWriterCreated, secondReader,
   rollbackErr, verAfterRollback, rollbackList,
-  ambBeginErr, ambSum, verAfterAmb,
+  ambBeginErr, ambSum, verAfterAmb, verAfterIndUpgrade, postUpgradeAmbErr, ambAfterUpgradeSum, indAfterUpgradeSum,
   blockBOnRet, rootSeesBRet, divSum, moveSum,
 }));
 '''
@@ -1647,6 +1658,13 @@ console.log(JSON.stringify({
                              ('WRITER_CONFLICT', '1', 'B'))
             self.assertEqual((out['ambBeginErr'], out['ambSum']['writerOwnership'], out['ambSum']['reason'], out['verAfterAmb']),
                              ('WRITER_CONFLICT', 'unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', '1'))
+            self.assertEqual((out['verAfterIndUpgrade'], out['postUpgradeAmbErr'],
+                              out['ambAfterUpgradeSum']['writerOwnership'], out['ambAfterUpgradeSum']['reason'],
+                              out['indAfterUpgradeSum']['writerOwnership'], out['indAfterUpgradeSum']['orderingProven'],
+                              out['indAfterUpgradeSum']['delegatedCheckpointOutputs'],
+                              out['indAfterUpgradeSum']['relevantScopes'][0]['writerThreadId']),
+                             ('2', 'WRITER_CONFLICT', 'unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS',
+                              'delegated', True, ['ind.json'], 'D'))
             self.assertEqual(out['blockBOnRet'], 'WRITER_CONFLICT')
             self.assertEqual((out['rootSeesBRet']['writerOwnership'], out['rootSeesBRet']['delegatedCheckpointOutputs']),
                              ('delegated', ['b-ret.json']))
@@ -1655,6 +1673,198 @@ console.log(JSON.stringify({
             s_move = next(s for s in out['moveSum']['relevantScopes'] if s['scopeRef'] == 'scope-move')
             self.assertEqual((s_div['writerThreadId'], s_div['writeOutputs']), ('C', ['out2.json']))
             self.assertEqual((s_move['writerThreadId'], s_move['writeOutputs']), ('D', ['out1.json']))
+
+    def test_stopped_readonly_intake_and_same_owner_v1_provenance(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
+const makePlan = (sid, outPath, sandbox = 'workspace-write') => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: Date.now() + 60000, sandbox, intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
+const mkInit = (tid, sid, srcId, outPath, epoch) => {
+  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch};
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
+};
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 5555, recoveryRequired: false, terminationAttempt: null};
+const mkRec = (stateObj, leaseObj, srcId, reqScope, disp = 'source-current') => ({
+  kind: 'external-known-stopped-target', recordRevision: stateObj._rev ?? 2, recordSha256: hash(stateObj.s), leaseSha256: hash(leaseObj),
+  originalStateEvidence: hash(stateObj.s), recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: stateObj.s.plan.deadlineMs,
+  originalFailure: stateObj.s.failure, currentSource: src(srcId), decision: 'allow', writerDisposition: disp,
+  currentBasis: {inputComplete: true, paused: false, recoveryRequired: false, epoch: 'er', authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1},
+  scopeBinding: {scopeRef: stateObj.s.scopeRef, sourceThreadId: srcId, cwd: process.cwd(), requestedScope: reqScope},
+  readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64), decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
+});
+const intakeConn = {connectionId: 'conn-i', hostVersion: 'f'};
+const mkIntakeStopped = (initObj) => {
+  const rec = {requestRef: {method: 'turn/start', connectionId: intakeConn.connectionId, hostVersion: intakeConn.hostVersion, requestId: 'req-i'}};
+  return {
+    ...initObj, phase: 'cancelled-held', writer: 'source', writerThreadId: initObj.source.threadId,
+    target: {threadId: 'T-intake'}, connection: intakeConn, turnStarts: 1, sourceRecovery: 'retained', pendingEffect: null,
+    failure: {priorPhase: 'intake-complete', code: 'CANCELLED'}, nativeClosed: closed,
+    intake: {threadId: 'T-intake', turnId: 'ti', terminal: 'completed', coldBinding: {kind: 'external-target-cold-intake/v1', scopeRef: initObj.scopeRef, receipt: rec}},
+    lastNativeReceipt: {method: 'turn/start', request: {method: 'turn/start', params: {threadId: 'T-intake', sandboxPolicy: {type: 'readOnly'}}, requestRef: rec.requestRef}, response: {turn: {id: 'ti'}}},
+  };
+};
+const mkExtDone = (initObj, targetId) => ({
+  ...initObj, phase: 'external-completed', writer: 'target', writerThreadId: targetId, target: {threadId: targetId},
+  connection: {connectionId: 'conn-e', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null,
+  release: {kind: 'cooperative-duty-release', sourceThreadId: initObj.source.threadId, callId: initObj.source.callId, epoch: initObj.basis.epoch},
+  firstContinuation: {threadId: targetId, turnId: 'tc', terminal: 'completed'},
+  postReleaseTurn: {threadId: targetId, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
+  verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed,
+});
+
+// Part A: Blocker 1 - Stopped read-only intake closed after a newer settled transfer must NOT clobber newer owner.
+const rw = openCarrierRecorder({path: process.argv[2], create: true});
+const s1 = hash({threadId: 'S', cwd: process.cwd(), scope: 'sc-1'});
+const s2 = hash({threadId: 'S', cwd: process.cwd(), scope: 'sc-2'});
+const t1 = mkInit('t1', s1, 'S', 'a.json', 'e1');
+const b1 = rw.beginWithScope('t1', t1.planDigest, t1);
+const st1 = mkIntakeStopped(t1);
+const c1 = rw.compareAndSet('t1', b1.revision, st1, b1.lease);
+
+const t2 = mkInit('t2', s2, 'S', 'a.json', 'e2');
+const b2 = rw.beginWithScope('t2', t2.planDigest, t2);
+const st2 = mkExtDone(t2, 'T2');
+const c2 = rw.compareAndSet('t2', b2.revision, st2, b2.lease);
+rw.settleExternal('t2', c2.revision, c2.lease);
+
+rw.settleExternalStoppedTarget('t1', c1.revision, c1.lease, mkRec({s: st1, _rev: c1.revision}, c1.lease, 'S', 'sc-1'));
+const afterIntakeCloseRec = rw.read('t1', s1);
+const sumAfterIntakeClose = rw.summarizeOwnership({sourceThreadId: 'S', cwd: process.cwd(), checkpointOutputs: ['a.json']});
+
+// Confirmed return after a real transfer (writer='target' -> source-current) MUST persist source & block former target.
+const s3 = hash({threadId: 'S', cwd: process.cwd(), scope: 'sc-3'});
+const t3 = mkInit('t3', s3, 'S', 'ret2.json', 'e3');
+const b3 = rw.beginWithScope('t3', t3.planDigest, t3);
+const st3 = {...t3, phase: 'held', writer: 'target', writerThreadId: 'T3', target: {threadId: 'T3'}, connection: {connectionId: 'c3', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'STOPPED'}, nativeClosed: closed};
+const c3 = rw.compareAndSet('t3', b3.revision, st3, b3.lease);
+rw.settleExternalStoppedTarget('t3', c3.revision, c3.lease, mkRec({s: st3, _rev: c3.revision}, c3.lease, 'S', 'sc-3'));
+const afterConfirmedReturn = rw.read('t3', s3);
+let formerTargetBlocked = null;
+const tTry = mkInit('t3-try', hash({threadId: 'T3', cwd: process.cwd(), scope: 'sc-other'}), 'T3', 'ret2.json', 'e3t');
+try { rw.beginWithScope('t3-try', tTry.planDigest, tTry); } catch (e) { formerTargetBlocked = e.code; }
+rw.close();
+
+const dbA = new DatabaseSync(process.argv[2], {readOnly: true});
+const rowsA = dbA.prepare('SELECT output_path, writer_thread_id, record_seq, provenance FROM settled_outputs ORDER BY output_path').all();
+dbA.close();
+
+// Part B: Blocker 2 - Legacy V1 same-owner multi-settlement provenance & upgrading legacy intake reconciliation.
+const dbV1 = new DatabaseSync(process.argv[3]);
+dbV1.exec(`
+  PRAGMA journal_mode=WAL;
+  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+`);
+dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+
+const svSame = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-same'});
+const stA = mkInit('t-aaa', svSame, 'A', 'same.json', 'es1');
+const stZ = mkInit('t-zzz', svSame, 'A', 'same.json', 'es2');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svSame, 'B', 'tok-same');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-aaa', svSame, stA.planDigest, 4, JSON.stringify(mkExtDone(stA, 'B')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-zzz', svSame, stZ.planDigest, 5, JSON.stringify(mkExtDone(stZ, 'B')));
+
+// Cross-scope multi-settlement with same owner B on same2.json:
+const svC1 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-c1'});
+const svC2 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-c2'});
+const stC1 = mkInit('tc1', svC1, 'A', 'same2.json', 'ec1');
+const stC2 = mkInit('tc2', svC2, 'A', 'same2.json', 'ec2');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svC1, 'B', 'tok-c1');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svC2, 'B', 'tok-c2');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc1', svC1, stC1.planDigest, 4, JSON.stringify(mkExtDone(stC1, 'B')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc2', svC2, stC2.planDigest, 4, JSON.stringify(mkExtDone(stC2, 'B')));
+
+// Also seed a legacy V1 reconciled stopped read-only intake + newer settled transfer on intake-ok.json:
+const svInt = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-int-v1'});
+const svExt = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-ext-v1'});
+const stInt = mkInit('t-int-v1', svInt, 'A', 'intake-ok.json', 'eint');
+const intDone = {...mkIntakeStopped(stInt), phase: 'external-target-reconciled', writer: 'source', writerThreadId: 'A', sourceRecovery: 'current-source', reconciliation: {originalSourceRecovery: 'retained'}};
+const stExt = mkInit('t-ext-v1', svExt, 'A', 'intake-ok.json', 'eext');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svInt, 'A', 'tok-int');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svExt, 'T-int', 'tok-ext');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-int-v1', svInt, stInt.planDigest, 3, JSON.stringify(intDone));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-ext-v1', svExt, stExt.planDigest, 5, JSON.stringify(mkExtDone(stExt, 'T-int')));
+dbV1.close();
+
+const rwV1 = openCarrierRecorder({path: process.argv[3]});
+// Trigger v1->v2 upgrade via independent scope bind:
+rwV1.bindScope('trigger-upgrade', 'X');
+const dbV2Check = new DatabaseSync(process.argv[3], {readOnly: true});
+const sameRowBefore = dbV2Check.prepare("SELECT scope_ref, transfer_id, writer_thread_id, record_seq, provenance FROM settled_outputs WHERE output_path = 'same.json'").get();
+const same2RowBefore = dbV2Check.prepare("SELECT scope_ref, transfer_id, writer_thread_id, record_seq, provenance FROM settled_outputs WHERE output_path = 'same2.json'").get();
+const intRow = dbV2Check.prepare("SELECT writer_thread_id, provenance FROM settled_outputs WHERE output_path = 'intake-ok.json'").get();
+dbV2Check.close();
+
+const scopesBefore = rwV1.listScopes();
+const sumSameBefore = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['same.json']});
+const sumSame2Before = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['same2.json']});
+const sumInt = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['intake-ok.json']});
+let blockAOnSame = null;
+const tryASame = mkInit('ta-same', svSame, 'A', 'same.json', 'e-try');
+try { rwV1.beginWithScope('ta-same', tryASame.planDigest, tryASame); } catch (e) { blockAOnSame = e.code; }
+
+// Confirmed writer B starts and settles a new transfer B -> C on same.json:
+const stBC = mkInit('t-bc', svSame, 'B', 'same.json', 'ebc');
+const bBC = rwV1.beginWithScope('t-bc', stBC.planDigest, stBC);
+const cBC = rwV1.compareAndSet('t-bc', bBC.revision, mkExtDone(stBC, 'C'), bBC.lease);
+rwV1.settleExternal('t-bc', cBC.revision, cBC.lease);
+const scopesAfter = rwV1.listScopes();
+const sumSameAfter = rwV1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['same.json']});
+rwV1.close();
+
+console.log(JSON.stringify({
+  afterIntakeCloseOrigWriter: afterIntakeCloseRec.state.reconciliation.originalWriter,
+  sumAfterIntakeClose,
+  afterConfirmedReturnOrigWriter: afterConfirmedReturn.state.reconciliation.originalWriter,
+  formerTargetBlocked,
+  rowsA,
+  sameRowBefore, same2RowBefore, intRow,
+  scopesBefore, sumSameBefore, sumSame2Before, sumInt, blockAOnSame,
+  scopesAfter, sumSameAfter,
+}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-b1-b2-') as directory:
+            p1, p2 = str(Path(directory) / 'b1.sqlite'), str(Path(directory) / 'b2.sqlite')
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), p1, p2],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=20)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual((out['afterIntakeCloseOrigWriter'], out['sumAfterIntakeClose']['writerOwnership'],
+                              out['sumAfterIntakeClose']['delegatedCheckpointOutputs'],
+                              out['sumAfterIntakeClose']['relevantScopes'][0]['writerThreadId']),
+                             ('source', 'delegated', ['a.json'], 'T2'))
+            self.assertEqual((out['afterConfirmedReturnOrigWriter'], out['formerTargetBlocked']), ('target', 'WRITER_CONFLICT'))
+            self.assertEqual({r['output_path']: (r['writer_thread_id'], r['provenance']) for r in out['rowsA']},
+                             {'a.json': ('T2', 'ordered'), 'ret2.json': ('S', 'ordered')})
+            self.assertEqual((out['sameRowBefore']['transfer_id'], out['sameRowBefore']['writer_thread_id'],
+                              out['sameRowBefore']['record_seq'], out['sameRowBefore']['provenance']),
+                             (None, 'B', 0, 'legacy-v1-same-owner-unordered'))
+            self.assertEqual((out['same2RowBefore']['scope_ref'], out['same2RowBefore']['transfer_id'],
+                              out['same2RowBefore']['writer_thread_id'], out['same2RowBefore']['provenance']),
+                             (None, None, 'B', 'legacy-v1-same-owner-unordered'))
+            self.assertEqual((out['intRow']['writer_thread_id'], out['intRow']['provenance']),
+                             ('T-int', 'legacy-v1-single'))
+            self.assertEqual(out['sumInt']['writerOwnership'], 'delegated')
+            s_same_before = next(s for s in out['scopesBefore'] if s['transferId'] is None and 'same.json' in s['writeOutputs'])
+            self.assertFalse(s_same_before['orderingProven'])
+            self.assertEqual((out['sumSameBefore']['writerOwnership'], out['sumSameBefore']['orderingProven'],
+                              out['sumSameBefore']['delegatedCheckpointOutputs']),
+                             ('delegated', False, ['same.json']))
+            self.assertEqual((out['sumSame2Before']['writerOwnership'], out['sumSame2Before']['orderingProven'],
+                              out['sumSame2Before']['delegatedCheckpointOutputs']),
+                             ('delegated', False, ['same2.json']))
+            self.assertEqual(out['blockAOnSame'], 'WRITER_CONFLICT')
+            s_same_after = next(s for s in out['scopesAfter'] if s['scopeRef'] == s_same_before['scopeRef'])
+            self.assertEqual((s_same_after['transferId'], s_same_after['writerThreadId'], s_same_after['orderingProven']),
+                             ('t-bc', 'C', True))
+            self.assertEqual((out['sumSameAfter']['writerOwnership'], out['sumSameAfter']['orderingProven'],
+                              out['sumSameAfter']['relevantScopes'][0]['writerThreadId']),
+                             ('delegated', True, 'C'))
 
 
 if __name__ == "__main__":
