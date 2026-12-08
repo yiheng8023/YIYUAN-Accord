@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "ac2b616276238e375fec9ff5ca160d6bad20ef81186c7984629c56516db44f3e",
+        "packageSha256": "430041ba39f1adf45c34d50ed9c123a46359cb7b61f53dc96cf68d0c775a92f4",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 5959680,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "The recorder preserves known and unknown legacy ordering across active and later attempts. Scoped and unfiltered observations use grouped history reads, and delegate lookup keeps exact output matches with bounded detail. Code and tests measure 5,658,822 bytes. The declared ceiling retains the five percent reserve and the file and instruction ceilings stay at 255 and 36,000."
+      "rationale": "The recorder preserves known and unknown legacy ordering across active and later attempts. Scoped and unfiltered observations use grouped history reads, and delegate lookup keeps exact output matches with bounded detail. Code and tests measure 5,660,197 bytes. The declared ceiling retains the five percent reserve and the file and instruction ceilings stay at 255 and 36,000."
     }
   },
   "source": {

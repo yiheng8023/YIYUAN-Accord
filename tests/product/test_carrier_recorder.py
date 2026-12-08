@@ -1929,6 +1929,13 @@ dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tay', 's-am
 const tind = mkInit('tind', 's-ind', 'A', 'ind.json', 'eind');
 dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-ind', 'D', 'tok-d');
 dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tind', 's-ind', tind.planDigest, 5, JSON.stringify(mkExtDone(tind, 'D')));
+const failed = {...mkInit('tind-fail', 's-ind', 'D', 'next.json', 'efail'), phase: 'held',
+  sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null,
+  failure: {writerTransferred: false, targetThreadId: null}};
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 0)').run(
+  failed.transferId, 's-ind', failed.planDigest, 1, JSON.stringify(failed));
+dbV1.prepare('UPDATE scopes SET active_transfer_id = ? WHERE scope_ref = ?').run(failed.transferId, 's-ind');
+
 dbV1.close();
 
 const pick = (s) => ({
@@ -1965,6 +1972,16 @@ const earlierOutput = pick(rwUp.summarizeOwnership({
   sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['m1.json'],
 }));
 
+const stoppedLegacy = rwUp.read(failed.transferId, 's-ind');
+rwUp.settleFailedTransfer(failed.transferId, stoppedLegacy.revision, stoppedLegacy.lease, {
+  kind: 'failed-transfer', originalPhase: 'held', originalPendingEffect: null, originalFailure: failed.failure,
+  connection: {connectionId: 'conn', hostVersion: 'fixture'}, sourceReadDigest: 'a'.repeat(64),
+  targetReadDigest: null, verificationSourceRef: 'review',
+  evidenceRefs: {priorAttempt: 'p', effects: 'e', sourceRecovery: 's', target: 't'},
+});
+const afterFailure = pick(rwUp.summarizeOwnership({
+  sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['ind.json'],
+}));
 rwUp.close();
 
 // 2. Early pre-provenance 6-column candidate v2 DB must reject fail-closed with SCHEMA_UNKNOWN:
@@ -2052,7 +2069,7 @@ const historyPlans = plansFor((sql) => sql.includes('FROM transfers') && sql.inc
 planConnection.close();
 
 console.log(JSON.stringify({
-  v1Summaries, v2Summaries, v1ListOrder, v2ListOrder, afterListOrder, earlierOutput,
+  v1Summaries, v2Summaries, v1ListOrder, v2ListOrder, afterListOrder, earlierOutput, afterFailure,
   earlyRoErr, earlyRwErr,
   delegatePlans, historyPlans,
   sparse: {counts: sparse.counts, relevant: sparse.relevantScopes.length, outputs: sparse.delegatedCheckpointOutputs},
@@ -2079,6 +2096,8 @@ console.log(JSON.stringify({
                              ('delegated', False))
             self.assertEqual((amb['writerOwnership'], amb['reason'], amb['orderingProven'], amb['delegatedCheckpointOutputs']),
                              ('unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', False, []))
+            self.assertEqual((out['afterFailure']['writerOwnership'], out['afterFailure']['orderingProven']),
+                             ('delegated', True))
             self.assertEqual((unfilt['writerOwnership'], unfilt['reason'], unfilt['orderingProven']),
                              ('unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', False))
             self.assertEqual((out['earlyRoErr'], out['earlyRwErr']), ('SCHEMA_UNKNOWN', 'SCHEMA_UNKNOWN'))

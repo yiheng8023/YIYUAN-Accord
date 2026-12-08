@@ -1993,15 +1993,7 @@ function openCarrierRecorder(options) {
   function commitSettledOutputs(scopeRef, transferId, writerThreadId, state) {
     if (!isV2) return;
     const seqRow = database.prepare('SELECT record_seq FROM transfers WHERE transfer_id = ?').get(transferId);
-    let recordSeq = seqRow?.record_seq;
-    if (recordSeq === null || recordSeq === undefined) {
-      recordSeq = nextRecordSeq();
-      database.prepare('UPDATE transfers SET record_seq = ? WHERE transfer_id = ?').run(recordSeq, transferId);
-      database.prepare('UPDATE scopes SET last_record_seq = ? WHERE scope_ref = ? AND last_transfer_id = ?')
-        .run(recordSeq, scopeRef, transferId);
-    } else {
-      recordSeq = safePositiveInteger(recordSeq, 'transfer.record_seq');
-    }
+    const recordSeq = safePositiveInteger(seqRow?.record_seq, 'transfer.record_seq');
     let outputs = extractNormalizedOutputs(state);
     if (!outputs.length) {
       outputs = database.prepare(
@@ -2230,7 +2222,7 @@ function openCarrierRecorder(options) {
     return settleTransfer(transferId, revision, expectedLease, {review: immutable(review), assertCurrent});
   }
 
-  function readSettlementState(transferId, revision, lease, conflictMessage) {
+  function prepareSettlementState(transferId, revision, lease, conflictMessage) {
     const transfer = getTransfer.get(transferId);
     const scope = getScope.get(lease.scopeRef);
     if (!transfer || transfer.settled !== 0 || transfer.revision !== revision ||
@@ -2238,6 +2230,13 @@ function openCarrierRecorder(options) {
         !scope || scope.active_transfer_id !== transferId ||
         scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) {
       reject('CAS_CONFLICT', conflictMessage);
+    }
+    if (isV2 && transfer.record_seq === null) {
+      // The settlement is observed now. Earlier v1 settlements keep their unknown sequence.
+      const recordSeq = nextRecordSeq();
+      database.prepare('UPDATE transfers SET record_seq = ? WHERE transfer_id = ?').run(recordSeq, transferId);
+      database.prepare('UPDATE scopes SET last_record_seq = ? WHERE scope_ref = ? AND last_transfer_id = ?')
+        .run(recordSeq, lease.scopeRef, transferId);
     }
     return parseState(transfer.state_json);
   }
@@ -2249,7 +2248,7 @@ function openCarrierRecorder(options) {
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return runWriteTransaction(() => {
-      const state = readSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
+      const state = prepareSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
       const complete = state.phase === 'source-subscription-released' && state.pendingEffect === null &&
         state.writer === 'target' && state.writerThreadId === lease.writerThreadId &&
         state.sourceRecovery === 'retained' && plainObject(state.source) &&
@@ -2308,7 +2307,7 @@ function openCarrierRecorder(options) {
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     const receipt = immutable(reconciliation);
     return runWriteTransaction(() => {
-      const state = readSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
+      const state = prepareSettlementState(transferId, revision, lease, 'scope lease or transfer revision changed');
       const targetId = state.target?.threadId ?? null;
       if (!['held', 'reconciliation-required'].includes(state.phase) || state.pendingEffect !== null ||
           state.writer !== 'source' || state.writerThreadId !== lease.writerThreadId ||
@@ -2354,7 +2353,7 @@ function openCarrierRecorder(options) {
     const lease = exactLease(expectedLease);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return runWriteTransaction(() => {
-      const state = readSettlementState(transferId, revision, lease, 'external transfer lease or revision changed');
+      const state = prepareSettlementState(transferId, revision, lease, 'external transfer lease or revision changed');
       const targetId = state.target?.threadId;
       const complete = state.kind === 'external-source-handoff/v1' && state.phase === 'external-completed' &&
         state.pendingEffect === null && state.writer === 'target' && state.writerThreadId === targetId &&
@@ -2394,7 +2393,7 @@ function openCarrierRecorder(options) {
     const lease = exactLease(expectedLease), receipt = immutable(reconciliation);
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return runWriteTransaction(() => {
-      const state = readSettlementState(transferId, revision, lease, 'external stopped lease changed');
+      const state = prepareSettlementState(transferId, revision, lease, 'external stopped lease changed');
       if (!externalStopped(state, lease) || receipt.kind !== 'external-known-stopped' ||
           receipt.recordRevision !== revision || receipt.recordSha256 !== stateDigest(state) ||
           receipt.leaseSha256 !== stateDigest(lease) || receipt.originalPhase !== state.phase ||
@@ -2439,7 +2438,7 @@ function openCarrierRecorder(options) {
     ensureOpen(); text(transferId, 'transferId'); safeInteger(revision, 'revision');
     const lease = exactLease(expectedLease), receipt = immutable(reconciliation);
     return runWriteTransaction(() => {
-      const state = readSettlementState(transferId, revision, lease, 'target recovery lease changed');
+      const state = prepareSettlementState(transferId, revision, lease, 'target recovery lease changed');
       const current = receipt.currentSource;
       if (!externalStoppedTarget(state, lease) || receipt.kind !== 'external-known-stopped-target' ||
           state.writer === 'source' && receipt.writerDisposition !== 'source-current' ||
