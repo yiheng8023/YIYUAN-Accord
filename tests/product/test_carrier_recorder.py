@@ -1866,6 +1866,255 @@ console.log(JSON.stringify({
                               out['sumSameAfter']['relevantScopes'][0]['writerThreadId']),
                              ('delegated', True, 'C'))
 
+    def test_readonly_v1_and_v2_provenance_parity_and_historical_query_budget(self):
+        script = r'''
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
+const makePlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: Date.now() + 60000, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
+const mkInit = (tid, sid, srcId, outPath, epoch) => {
+  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch};
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
+};
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 6666, recoveryRequired: false, terminationAttempt: null};
+const mkExtDone = (initObj, targetId) => ({
+  ...initObj, phase: 'external-completed', writer: 'target', writerThreadId: targetId, target: {threadId: targetId},
+  connection: {connectionId: 'conn-e', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null,
+  release: {kind: 'cooperative-duty-release', sourceThreadId: initObj.source.threadId, callId: initObj.source.callId, epoch: initObj.basis.epoch},
+  firstContinuation: {threadId: targetId, turnId: 'tc', terminal: 'completed'},
+  postReleaseTurn: {threadId: targetId, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
+  verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed,
+});
+
+// 1. V1 vs V2 exact-output-set provenance parity across 6 queries:
+const dbV1 = new DatabaseSync(process.argv[2]);
+dbV1.exec(`
+  PRAGMA journal_mode=WAL;
+  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+`);
+dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+
+// 1a. s-multi: two settled transfers on distinct outputs (m1.json -> T1, m2.json -> T2)
+const tm1 = mkInit('tm1', 's-multi', 'A', 'm1.json', 'em1');
+const tm2 = mkInit('tm2', 's-multi', 'T1', 'm2.json', 'em2');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-multi', 'T2', 'tok-m');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tm1', 's-multi', tm1.planDigest, 5, JSON.stringify(mkExtDone(tm1, 'T1')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tm2', 's-multi', tm2.planDigest, 5, JSON.stringify(mkExtDone(tm2, 'T2')));
+const tm3 = mkInit('tm3', 's-multi', 'T2', 'm3.json', 'em3');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 0)').run('tm3', 's-multi', tm3.planDigest, 0, JSON.stringify(tm3));
+dbV1.prepare('UPDATE scopes SET active_transfer_id = ? WHERE scope_ref = ?').run('tm3', 's-multi');
+
+
+// 1b. Cross-scope same-owner (same-cross.json -> B across s-c1 & s-c2)
+const tc1 = mkInit('tc1', 's-c1', 'A', 'same-cross.json', 'ec1');
+const tc2 = mkInit('tc2', 's-c2', 'A', 'same-cross.json', 'ec2');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-c1', 'B', 'tok-c1');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-c2', 'B', 'tok-c2');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc1', 's-c1', tc1.planDigest, 5, JSON.stringify(mkExtDone(tc1, 'B')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc2', 's-c2', tc2.planDigest, 5, JSON.stringify(mkExtDone(tc2, 'B')));
+
+// 1c. Ambiguous output (amb.json: B and confirmed A return on s-amb held by A)
+const tax = mkInit('tax', 's-amb', 'A', 'amb.json', 'eax');
+const tay = mkInit('tay', 's-amb', 'A', 'amb.json', 'eay');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-amb', 'A', 'tok-a');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tax', 's-amb', tax.planDigest, 5, JSON.stringify(mkExtDone(tax, 'B')));
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tay', 's-amb', tay.planDigest, 5, JSON.stringify({...tay, writer: 'source', writerThreadId: 'A', phase: 'external-target-reconciled'}));
+
+// 1d. Unrelated single-settled output (ind.json -> D on s-ind)
+const tind = mkInit('tind', 's-ind', 'A', 'ind.json', 'eind');
+dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-ind', 'D', 'tok-d');
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tind', 's-ind', tind.planDigest, 5, JSON.stringify(mkExtDone(tind, 'D')));
+const failed = {...mkInit('tind-fail', 's-ind', 'D', 'next.json', 'efail'), phase: 'held',
+  sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null,
+  failure: {writerTransferred: false, targetThreadId: null}};
+dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 0)').run(
+  failed.transferId, 's-ind', failed.planDigest, 1, JSON.stringify(failed));
+dbV1.prepare('UPDATE scopes SET active_transfer_id = ? WHERE scope_ref = ?').run(failed.transferId, 's-ind');
+
+dbV1.close();
+
+const pick = (s) => ({
+  writerOwnership: s.writerOwnership,
+  reason: s.reason ?? null,
+  orderingProven: s.orderingProven,
+  delegatedCheckpointOutputs: s.delegatedCheckpointOutputs,
+  sourceWriterRelinquished: s.sourceWriterRelinquished,
+  delegatedCount: s.counts.delegated,
+});
+const querySets = [
+  ['same-cross.json'],
+  ['ind.json'],
+  ['clean.json'],
+  ['m1.json'],
+  ['amb.json'],
+  [],
+];
+const ro1 = openCarrierRecorder({path: process.argv[2], readOnly: true});
+const v1Summaries = querySets.map((outs) => pick(ro1.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: outs})));
+const v1ListOrder = ro1.listScopes().find((row) => row.scopeRef === 's-multi').orderingProven;
+ro1.close();
+
+// Trigger atomic upgrade on unrelated bind:
+const rwUp = openCarrierRecorder({path: process.argv[2]});
+rwUp.bindScope('trigger-parity', 'A');
+const v2Summaries = querySets.map((outs) => pick(rwUp.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: outs})));
+const v2ListOrder = rwUp.listScopes().find((row) => row.scopeRef === 's-multi').orderingProven;
+const activeLegacy = rwUp.read('tm3', 's-multi');
+const complete = rwUp.compareAndSet('tm3', activeLegacy.revision, mkExtDone(tm3, 'T3'), activeLegacy.lease);
+rwUp.settleExternal('tm3', complete.revision, complete.lease);
+const afterListOrder = rwUp.listScopes().find((row) => row.scopeRef === 's-multi').orderingProven;
+const earlierOutput = pick(rwUp.summarizeOwnership({
+  sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['m1.json'],
+}));
+
+const stoppedLegacy = rwUp.read(failed.transferId, 's-ind');
+rwUp.settleFailedTransfer(failed.transferId, stoppedLegacy.revision, stoppedLegacy.lease, {
+  kind: 'failed-transfer', originalPhase: 'held', originalPendingEffect: null, originalFailure: failed.failure,
+  connection: {connectionId: 'conn', hostVersion: 'fixture'}, sourceReadDigest: 'a'.repeat(64),
+  targetReadDigest: null, verificationSourceRef: 'review',
+  evidenceRefs: {priorAttempt: 'p', effects: 'e', sourceRecovery: 's', target: 't'},
+});
+const afterFailure = pick(rwUp.summarizeOwnership({
+  sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['ind.json'],
+}));
+rwUp.close();
+
+// 2. Early pre-provenance 6-column candidate v2 DB must reject fail-closed with SCHEMA_UNKNOWN:
+const earlyDb = new DatabaseSync(process.argv[3]);
+earlyDb.exec(`
+  PRAGMA journal_mode=WAL;
+  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE reserved_outputs (output_key TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, transfer_id TEXT NOT NULL, output_path TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE settled_outputs (output_key TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, transfer_id TEXT NOT NULL, writer_thread_id TEXT NOT NULL, output_path TEXT NOT NULL, record_seq INTEGER NOT NULL CHECK(record_seq > 0)) WITHOUT ROWID;
+  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL, last_transfer_id TEXT, last_record_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_record_seq >= 0)) WITHOUT ROWID;
+  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1)), record_seq INTEGER NOT NULL CHECK(record_seq > 0)) WITHOUT ROWID;
+  CREATE INDEX idx_scopes_writer ON scopes(writer_thread_id);
+  CREATE INDEX idx_scopes_active ON scopes(active_transfer_id) WHERE active_transfer_id IS NOT NULL;
+  CREATE INDEX idx_scopes_seq ON scopes(last_record_seq DESC, scope_ref ASC);
+  CREATE INDEX idx_reserved_outputs_scope ON reserved_outputs(scope_ref);
+  CREATE INDEX idx_settled_outputs_scope ON settled_outputs(scope_ref);
+  CREATE INDEX idx_settled_outputs_writer ON settled_outputs(writer_thread_id);
+`);
+earlyDb.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+earlyDb.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '2');
+earlyDb.close();
+let earlyRoErr = null, earlyRwErr = null;
+try { openCarrierRecorder({path: process.argv[3], readOnly: true}); } catch (e) { earlyRoErr = e.code; }
+try { openCarrierRecorder({path: process.argv[3]}); } catch (e) { earlyRwErr = e.code; }
+
+// 3. Historical-scope observation budget & query plans on 600 scopes:
+const rwBig = openCarrierRecorder({path: process.argv[4], create: true});
+rwBig.close();
+const rawBig = new DatabaseSync(process.argv[4]);
+rawBig.exec('BEGIN IMMEDIATE');
+const insScope = rawBig.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?, ?, ?)');
+const insTransfer = rawBig.prepare('INSERT INTO transfers VALUES (?, ?, ?, 5, ?, 1, ?)');
+const insSettled = rawBig.prepare("INSERT INTO settled_outputs VALUES (?, ?, ?, ?, ?, ?, 'ordered')");
+let seq = 0;
+for (let i = 0; i < 600; i++) {
+  const sid = `h-${String(i).padStart(4, '0')}`;
+  if (i < 300) {
+    insScope.run(sid, 'A', `tok-${i}`, null, 0);
+  } else if (i < 595) {
+    seq += 1;
+    const tid = `th-${i}`;
+    const st = mkInit(tid, sid, 'A', `src-${i}.json`, `eh-${i}`);
+    insScope.run(sid, 'A', `tok-${i}`, tid, seq);
+    insTransfer.run(tid, sid, st.planDigest, JSON.stringify({...st, phase: 'failed-source-reconciled'}), seq);
+  } else {
+    seq += 1;
+    const tid = `td-${i}`;
+    const st = mkInit(tid, sid, 'A', `del-${i}.json`, `ed-${i}`);
+    insScope.run(sid, 'T-del', `tok-${i}`, tid, seq);
+    insTransfer.run(tid, sid, st.planDigest, JSON.stringify(mkExtDone(st, 'T-del')), seq);
+    const outputPath = st.plan.writeScope.outputs[0].path;
+    const absoluteOutput = require('node:path').resolve(outputPath);
+    const outputKey = process.platform === 'win32' ? absoluteOutput.toLowerCase() : absoluteOutput;
+    insSettled.run(outputKey, sid, tid, 'T-del', outputPath, seq);
+  }
+}
+rawBig.exec('COMMIT');
+rawBig.close();
+
+const prepared = new Set();
+const nativePrepare = DatabaseSync.prototype.prepare;
+const roBig = openCarrierRecorder({path: process.argv[4], readOnly: true});
+DatabaseSync.prototype.prepare = function (sql) {
+  prepared.add(sql);
+  return nativePrepare.call(this, sql);
+};
+const query = {sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['del-599.json']};
+let sparse, dense, bigScopes;
+try {
+  sparse = roBig.summarizeOwnership(query);
+  dense = roBig.summarizeOwnership({...query, sourceThreadId: 'fresh-source'});
+  roBig.summarizeOwnership({...query, checkpointOutputs: []});
+  bigScopes = roBig.listScopes();
+} finally {
+  DatabaseSync.prototype.prepare = nativePrepare;
+  roBig.close();
+}
+const planConnection = new DatabaseSync(process.argv[4], {readOnly: true});
+const plansFor = (matches) => [...prepared].filter(matches).map((sql) =>
+  planConnection.prepare('EXPLAIN QUERY PLAN ' + sql).all(
+    ...Array((sql.match(/\?/g) ?? []).length).fill(null),
+  ).map((row) => row.detail));
+const delegatePlans = plansFor((sql) => sql.includes('scopes') && sql.includes('settled_outputs'));
+const historyPlans = plansFor((sql) => sql.includes('FROM transfers') && sql.includes('HAVING COUNT(*) > 1'));
+planConnection.close();
+
+console.log(JSON.stringify({
+  v1Summaries, v2Summaries, v1ListOrder, v2ListOrder, afterListOrder, earlierOutput, afterFailure,
+  earlyRoErr, earlyRwErr,
+  delegatePlans, historyPlans,
+  sparse: {counts: sparse.counts, relevant: sparse.relevantScopes.length, outputs: sparse.delegatedCheckpointOutputs},
+  dense: {counts: dense.counts, relevant: dense.relevantScopes.length, outputs: dense.delegatedCheckpointOutputs},
+  scopes: bigScopes.length,
+}));
+'''
+        with tempfile.TemporaryDirectory(prefix='accord-parity-budget-') as directory:
+            paths = [str(Path(directory) / f'p{i}.sqlite') for i in range(1, 4)]
+            run = subprocess.run(['node', '-e', script, str(PLUGIN_RECORDER), *paths],
+                                 cwd=ROOT, text=True, encoding='utf-8', capture_output=True, timeout=20)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out = json.loads(run.stdout)
+            self.assertEqual(out['v1Summaries'], out['v2Summaries'])
+            same_cross, ind, clean, multi, amb, unfilt = out['v1Summaries']
+            self.assertEqual((same_cross['writerOwnership'], same_cross['orderingProven'], same_cross['delegatedCheckpointOutputs']),
+                             ('delegated', False, ['same-cross.json']))
+            self.assertEqual((ind['writerOwnership'], ind['orderingProven'], ind['delegatedCheckpointOutputs']),
+                             ('delegated', True, ['ind.json']))
+            self.assertEqual((clean['writerOwnership'], clean['orderingProven']), ('source', True))
+            self.assertEqual((multi['writerOwnership'], multi['orderingProven']), ('delegated', False))
+            self.assertEqual((out['v1ListOrder'], out['v2ListOrder'], out['afterListOrder']), (False, False, True))
+            self.assertEqual((out['earlierOutput']['writerOwnership'], out['earlierOutput']['orderingProven']),
+                             ('delegated', False))
+            self.assertEqual((amb['writerOwnership'], amb['reason'], amb['orderingProven'], amb['delegatedCheckpointOutputs']),
+                             ('unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', False, []))
+            self.assertEqual((out['afterFailure']['writerOwnership'], out['afterFailure']['orderingProven']),
+                             ('delegated', True))
+            self.assertEqual((unfilt['writerOwnership'], unfilt['reason'], unfilt['orderingProven']),
+                             ('unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', False))
+            self.assertEqual((out['earlyRoErr'], out['earlyRwErr']), ('SCHEMA_UNKNOWN', 'SCHEMA_UNKNOWN'))
+            self.assertEqual(len(out['delegatePlans']), 2)
+            for plan in out['delegatePlans']:
+                self.assertIn('idx_settled_outputs_scope', '\n'.join(plan))
+                self.assertNotIn('UNION USING TEMP B-TREE', '\n'.join(plan))
+            self.assertTrue(out['historyPlans'])
+            for plan in out['historyPlans']:
+                self.assertNotIn('CORRELATED SCALAR SUBQUERY', '\n'.join(plan))
+            for mode, expected_delegated, expected_relevant in (('sparse', 5, 5), ('dense', 600, 8)):
+                summary = out[mode]
+                self.assertEqual((summary['counts']['scopes'], summary['counts']['delegated'],
+                                  summary['relevant'], summary['outputs']),
+                                 (600, expected_delegated, expected_relevant, ['del-599.json']))
+            self.assertEqual(out['scopes'], 600)
+
 
 if __name__ == "__main__":
     unittest.main()
