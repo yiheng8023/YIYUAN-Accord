@@ -2686,8 +2686,8 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
 // 相符，权限四项必须齐备且与此前确立的上下文相同（设置记录省略的权限项不得借此放宽）。
 function settingsInEffect(context, boundary) {
   const settings = boundary.settings;
-  return context?.model === settings.model && text(context.cwd) && samePath(context.cwd, settings.cwd) &&
-    composerCollaborationMatches(context.collaboration_mode, boundary.mode, settings.model) &&
+  return context?.model === settings.model && text(context.cwd) && path.isAbsolute(context.cwd) &&
+    samePath(context.cwd, settings.cwd) && composerCollaborationMatches(context.collaboration_mode, boundary.mode, settings.model) &&
     consistentComposerEffort(settings) && context.effort === settings.reasoning_effort &&
     context.effort === context.collaboration_mode.settings.reasoning_effort &&
     checkpointPermissionsMatch(boundary.context, context, 'context');
@@ -2701,11 +2701,12 @@ function appliedContext(context, applied) {
   }
   if (Object.hasOwn(applied, 'collaboration_mode')) {
     next.collaboration_mode = applied.collaboration_mode;
-  } else if (next.collaboration_mode?.settings) {
-    // 设置记录省略协作模式时，保留模式本身，其内的模型与推理强度跟随本次设置，不留旧值。
-    const {reasoning_effort: _previous, ...rest} = next.collaboration_mode.settings;
-    next.collaboration_mode = {...next.collaboration_mode,
-      settings: {...rest, model: applied.model, ...(effort !== undefined ? {reasoning_effort: effort} : {})}};
+  } else {
+    // 设置记录省略协作模式时（此时推理强度也必须省略，consistentComposerEffort 与既有作曲器规则一致），
+    // 保留模式本身，其 settings 的模型跟随本次设置并清除旧强度，不留旧值；缺失或异常的 settings 按空对象重建。
+    const old = next.collaboration_mode, settings = old?.settings;
+    const {reasoning_effort: _previous, ...rest} = settings !== null && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
+    if (old !== null && typeof old === 'object') next.collaboration_mode = {...old, settings: {...rest, model: applied.model}};
   }
   // 设置记录取消推理强度时，上下文也不再携带旧强度。
   if (effort !== undefined) next.effort = effort; else delete next.effort;
