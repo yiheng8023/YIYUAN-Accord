@@ -257,6 +257,8 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 如果分页后已经发生多个普通回合，`inspect_task_state` 可以返回 `nativeInputEvidence.adoptedReview`。核对父段回读、被回退的原文（如有）、新段从 `firstInput.inputIndex` 到 `latestInput.inputIndex` 的收据和受影响的目标。用同一收据与修订调用 `bind`，传入 `reviewedAdoptedHistorySha256` 与原合同。起点移到当前原生回合，检查点保留暂停、输出谓词和原未决项。保护文件已经变化时，用现有 `inputRevisions` 明确核对变更。输入缺失、最新回合再添输入、原件变化或被回退的回合可能已有动作时，续绑须重新核实。该操作更新检查点输入依据。交权与源端释放仍通过各自的写者核验。
 
+多次分页后，已保存的检查点页与当前页之间可以隔着若干中间页。只要中间页按线程链连续，`adoptedReview` 就会逐页核对，并在 `pages` 中返回只读的公开摘要：角色（`intermediate` 或 `current`）、`sourceId`、`headSha256`、`inputCount`；中间页另有 `endOffset`、`endOrdinal`、`prefixSha256` 和 `precedingDiscardedSha256`。摘要不含本机路径，`pageCount` 给出页数，`reviewedAdoptedHistorySha256` 覆盖整条链。逐页核对 `history_base` 的线程、序号和字节切点，文件身份互不重复，同一页内用户输入、宿主完成记录与 Hook 收据一一对应。每一页只读至自己的切点，单页仍受既有长读取上限约束，不会把整条链当作一次读取。链长上限为 16 页、累计 256 MiB、日期跨度 14 天。每个中间切点之后的被回退尾部另行核对，非空时占用一条已放弃回合的收据；尾部中未能对账的工具调用保持未知，不进入核验。缺页、重名页、顺序错乱、切点落在记录内部或链超限时，状态给出 `native-adopted-page-missing`、`native-adopted-page-ambiguous`、`native-adopted-chain-invalid` 或 `native-adopted-chain-limit-exceeded`，不提供 `adoptedReview`，检查点保持原样。非采纳的分页回退（`rotationReview`）仍只接受直接前驱。
+
 旧工具的终止回执只说明运行状态。已知无副作用的调用可从待查范围移出。对有可查询目标的动作，优先按原操作 ID、Git ref 或已知内容摘要回读。仅当查询覆盖原操作且旧请求已经无法落地时，才可判定效果缺席。在检查点保留仍无法确认的目标与依据，继续可独立完成的工作。通过现有合同修订记录核销证据。交接中的不确定写入通过所属操作的 `reconcile-target` 核对。[目标回读与交接](architecture.md)
 
 从开发候选 r191 起，如果当前普通输入已经保存到检查点，读取起点仍在较早轮次，根聊天可以显式查询 `includeNativeInputs: true`。核对会话、工作区以及当前轮次和模型后，助手能沿原起点流式复核输入，并用 `read_task_input` 的 `sourcePart` 重读已审附件。记录与收据保持匹配时，`bind` 可继续保存原合同。MCP 摘要超过 128 KiB 时，原样使用返回的 `detailRead.request`。该只读请求绑定运行时版本、检查点摘要和原件游标，完整详情的返回上限为 8 MiB。超时、超出读取范围或原件已变时，保留相应未决项。[跨轮核验记录](operations/PLAN-v3.3.md#r191-work)

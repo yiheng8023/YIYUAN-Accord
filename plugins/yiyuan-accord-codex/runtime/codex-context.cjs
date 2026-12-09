@@ -13,6 +13,11 @@ const MAX_TAIL_BYTES = 16 * TAIL_BYTES;
 const MAX_LONG_BYTES = 96 * TAIL_BYTES;
 const MAX_RETAINED_BYTES = 32 * TAIL_BYTES;
 const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt byte budget.
+// 多页续绑上限：保留页之后最多 16 个物理页，累计校验字节不超过 256 MiB；
+// 单页仍受 MAX_LONG_BYTES 约束，页边界逐页校验，不做一次性全跨度读取。
+const MAX_ROLLOUT_PAGES = 16;
+const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
+const MAX_ROLLOUT_DATE_SPAN = 14;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ROLLOUT_NAME = new RegExp(
   `^rollout-(\\d{4})-(\\d{2})-(\\d{2})T\\d{2}-\\d{2}-\\d{2}-(${UUID})(?:_(${UUID}))?\\.jsonl$`,
@@ -2571,7 +2576,7 @@ function inspectNativeInputs(binding, scan) {
 
 // Partition the retained receipts at the verified cut. A discarded root
 // with effects or an unrecognized control stays outside this binding path.
-function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, receipts, host) {
+function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, receipts, host, pages = []) {
   const {records, adoptedBoundary: boundary} = ancestor;
   if (!boundary?.at || !boundary.mode || !boundary.context || ancestor.pendingInputs.length ||
       records.some(row => !row.captured || !row.supported) || !discarded || receipts.length <= records.length) {
@@ -2590,35 +2595,95 @@ function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, 
       records.filter(row => !sourcedRows.has(row.recordSha256)).some((row, i) => !ordinary[i] || !matched(ordinary[i], row))) {
     throw new Error('native-adopted-parent-inputs-incomplete');
   }
-  const base = parseRow(completeLines(snapshot.head, 0, false)[0]).payload.history_base;
-  const abandoned = discarded.length ? receipts[records.length] : null;
-  const discardedInput = discardedRolloutTail(discarded, base.end_byte_offset, base.end_ordinal_exclusive,
-    previous, abandoned, boundary, boundary.context, ancestor.sourceRef);
-  const entries = receipts.slice(records.length + Number(Boolean(abandoned)));
-  const turns = entries.map(entry => entry.turnId).filter((turn, i) => i === 0 || turn !== entries[i - 1].turnId);
-  if (discardedInput === false || !entries.length || entries.some(entry => entry.source !== 'native-input-event') ||
-      new Set(turns).size !== turns.length || turns.at(-1) !== current.turnId) {
-    throw new Error('native-adopted-successor-inputs-incomplete');
+  // \u6bcf\u8df3\u90fd\u7528\u540c\u4e00\u5957\u9010\u9875\u6821\u9a8c\uff1a\u4e0a\u4e00\u9875\u7684\u88ab\u4e22\u5f03\u5c3e\u90e8\u3001\u672c\u9875\u8f6e\u6b21\u4e0e\u56de\u6267\u3001\u5173\u95ed\u8fb9\u754c\u3002
+  // \u5355\u8df3\uff08pages \u4e3a\u7a7a\uff09\u884c\u4e3a\u4e0e\u539f\u5b9e\u73b0\u4fdd\u6301\u4e00\u81f4\u3002
+  const hops = [...pages, {snapshot, final: true}];
+  const seenTurns = new Set(records.map(row => row.turnId));
+  let edge = boundary, tail = discarded, tailRef = ancestor.sourceRef, rest = receipts.slice(records.length);
+  let firstDiscarded = null, result = null, inputCount = 0, firstInput = null;
+  const reviewed = [], verifiers = [];
+  for (const [hop, page] of hops.entries()) {
+    const base = parseRow(completeLines(page.snapshot.head, 0, false)[0]).payload.history_base;
+    const abandoned = tail.length ? rest[0] : null;
+    const discardedInput = discardedRolloutTail(tail, base.end_byte_offset, base.end_ordinal_exclusive,
+      previous, abandoned, edge, edge.context, tailRef);
+    if (abandoned) seenTurns.add(abandoned.turnId);
+    rest = rest.slice(Number(Boolean(abandoned)));
+    if (discardedInput === false || !rest.length) throw new Error('native-adopted-successor-inputs-incomplete');
+    if (!hop) firstDiscarded = discardedInput;
+    const preceding = {precedingDiscardedSha256: sha256(tail), ...(discardedInput ? {precedingDiscardedInput: discardedInput} : {})};
+    if (page.final) {
+      const turns = rest.map(entry => entry.turnId).filter((turn, i) => i === 0 || turn !== rest[i - 1].turnId);
+      if (rest.some(entry => entry.source !== 'native-input-event') ||
+          new Set(turns).size !== turns.length || turns.some(turn => seenTurns.has(turn)) || turns.at(-1) !== current.turnId) {
+        throw new Error('native-adopted-successor-inputs-incomplete');
+      }
+      result = readAdoptedSuccessor(current, page.snapshot, base, edge, rest, turns, host, discardedInput);
+      inputCount += result.successorInputCount;
+      firstInput ??= result.firstInput;
+      reviewed.push({role: 'current', sourceId: result.prefix.sourceId, headSha256: result.prefix.headSha256,
+        inputCount: result.successorInputCount, ...preceding});
+      verifiers.push(result.verify);
+      break;
+    }
+    const read = readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, discardedInput, page.cut);
+    if (!read.discarded || read.turns.some(turn => seenTurns.has(turn))) {
+      throw new Error(read.discarded ? 'native-adopted-successor-inputs-incomplete' : 'native-adopted-parent-inputs-incomplete');
+    }
+    for (const turn of read.turns) seenTurns.add(turn);
+    inputCount += read.page.inputCount;
+    firstInput ??= read.page.firstInput;
+    reviewed.push({role: 'intermediate', ...read.page, ...preceding});
+    verifiers.push(read.verify);
+    edge = read.boundary;
+    tail = read.discarded;
+    tailRef = page.snapshot.sourceRef;
+    rest = read.rest;
   }
-  return readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput);
+  if (!pages.length) return result;
+  return {...result, discardedInput: firstDiscarded, firstInput, successorInputCount: inputCount, pages: reviewed,
+    verify: () => { for (const verify of verifiers) verify(); }};
 }
 
-function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput) {
+function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput, span = null) {
   const fail = () => { throw new Error('native-adopted-successor-inputs-incomplete'); };
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
-  let bytes, identity;
+  let bytes, identity, discarded = null;
   try {
     identity = statIdentity(fs.fstatSync(fd, {bigint: true}));
-    const size = Number(identity.size);
-    if (!integer(size) || size < snapshot.size || size > MAX_LONG_BYTES ||
+    const size = Number(identity.size), limit = span ? span.end : size;
+    if (!integer(size) || size < snapshot.size || !integer(limit) || limit > size || limit > MAX_LONG_BYTES ||
         ['dev', 'ino', 'mode'].some(key => identity[key] !== snapshot.identity[key]) ||
         !snapshot.sourceUnchanged(identity)) fail();
-    bytes = readSlice(fd, 0, size, TAIL_BYTES);
+    bytes = readSlice(fd, 0, limit, TAIL_BYTES);
+    // 中间页切点之后的尾部是被丢弃回合；超过既有上限时不读取，由调用方拒绝。
+    if (span && size - limit <= TAIL_BYTES) discarded = readSlice(fd, limit, size - limit, TAIL_BYTES);
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
   } finally { fs.closeSync(fd); }
   const rows = completeLines(bytes, 0, false);
   const head = completeLines(snapshot.head, 0, false)[0];
   if (!rows[0]?.bytes.equals(head.bytes) || rows.length > 250000) fail();
+  let remaining = [];
+  if (span) {
+    // 已关闭的中间页：行数必须等于下一页 history_base 声明的序号跨度，回合由本页行确定。
+    if (rows.length !== span.endOrdinal - base.end_ordinal_exclusive) fail();
+    turns = [];
+    for (let index = 1; index < rows.length; index++) {
+      if (!rows[index].bytes.includes('"task_started"')) continue;
+      const line = parseRow(rows[index]);
+      if (line?.type === 'event_msg' && line.payload?.type === 'task_started') turns.push(line.payload.turn_id);
+    }
+    let at = 0;
+    for (const turn of turns) {
+      const from = at;
+      while (at < entries.length && entries[at].turnId === turn) at++;
+      if (at === from) fail();
+    }
+    if (!turns.length || new Set(turns).size !== turns.length) fail();
+    remaining = entries.slice(at);
+    entries = entries.slice(0, at);
+    if (entries.some(entry => entry.source !== 'native-input-event')) fail();
+  }
   let started = 0, completed = 0, firstContext = null;
   for (let index = 1; index < rows.length; index++) {
     const line = parseRow(rows[index]), payload = line?.payload;
@@ -2640,12 +2705,14 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
       line.type === 'world_state' && (payload?.full === true || environmentDelta(line) || directoryDelta(line)) ||
       line.type === 'event_msg' && payload?.type === 'thread_settings_applied')) fail();
   }
-  if (!firstContext || started !== turns.length || completed !== turns.length - 1) fail();
+  if (!firstContext || started !== turns.length || completed !== (span ? turns.length : turns.length - 1)) fail();
   const first = {...current, turnId: entries[0].turnId, model: firstContext.model};
   const headSha256 = sha256(head.bytes);
   const sourceRef = snapshot.sourceRef;
+  // \u5f53\u524d\u5bbf\u4e3b\u53ea\u7ea6\u675f\u5f53\u524d\u9875\u7684\u6700\u540e\u4e00\u4e2a\u56de\u5408\uff1b\u5df2\u5173\u95ed\u7684\u4e2d\u95f4\u9875\u7531\u5176\u81ea\u8eab\u56de\u5408\u4e0e\u56de\u6267\u786e\u5b9a\uff0c\u4e0d\u5e94\u6bd4\u5bf9\u5f53\u524d\u5bbf\u4e3b\u3002
   const evidence = scanNativeInputs(rows, bytes, 0, first,
-    {anchorHash: entries[0].promptSha256, captured: entries, host, collectSignals: true}, identity, headSha256, sourceRef);
+    {anchorHash: entries[0].promptSha256, captured: entries, collectSignals: true,
+      ...(span ? {adoptedReceipts: entries} : {host})}, identity, headSha256, sourceRef);
   if (!evidence.latestNativeInputsComplete || evidence.records.length !== entries.length) {
     throw new Error(evidence.reason || 'native-adopted-successor-inputs-incomplete');
   }
@@ -2658,6 +2725,18 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
     return witness;
   });
   const latest = witnesses.at(-1), hookIndex = indices.get(evidence.records.at(-1).recordOffset) + 2;
+  if (span) {
+    // 中间页整段保留内容都纳入摘要：页边界、序号跨度、回合与 Hook 对应都由本页逐行确定。
+    const closing = evidence.adoptedBoundary;
+    if (!closing?.at || !closing.mode || !closing.context || hookIndex >= rows.length) fail();
+    const verifyPage = () => {
+      if (!snapshot.sourceUnchanged(identity)) throw new Error('native-input-evidence-changed');
+    };
+    verifyPage();
+    return {page: {sourceId: evidence.cursor.sourceId, headSha256, endOffset: span.end, endOrdinal: span.endOrdinal,
+        prefixSha256: sha256(bytes), inputCount: witnesses.length, firstInput: witnesses[0], latestInput: latest},
+      boundary: closing, discarded, rest: remaining, turns, verify: verifyPage};
+  }
   const endOffset = rows[hookIndex + 1]?.offset ?? bytes.length;
   // Ordinary tool output after the Hook does not change the review digest.
   // The complete scan above and the file identity at commit still fence writes.
@@ -2677,6 +2756,85 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
     successorInputCount: witnesses.length, cursor: root.cursor, verify};
 }
 
+// 把“保留页→当前页”之间的中间物理页按父指针逆向定位并逐链校验：
+// 父线程、分页模式、序号、字节切点、文件身份和跳数/字节上限。缺页、歧义页与错序均不猜测，直接拒绝。
+function rolloutPageDay(file) {
+  const name = ROLLOUT_NAME.exec(path.basename(file));
+  return name ? Date.UTC(Number(name[1]), Number(name[2]) - 1, Number(name[3])) : null;
+}
+
+function locateRolloutPage(previous, current, threadId) {
+  const root = ROLLOUT_NAME.exec(path.basename(current.transcriptPath))?.[4]?.toLowerCase();
+  const from = rolloutPageDay(previous.transcriptPath), to = rolloutPageDay(current.transcriptPath);
+  if (!root || from === null || to === null || to < from) throw new Error('native-adopted-chain-invalid');
+  if ((to - from) / 86400000 >= MAX_ROLLOUT_DATE_SPAN) throw new Error('native-adopted-chain-limit-exceeded');
+  const sessionsRoot = realPath(defaultSessionsRoot());
+  const matches = [];
+  let scanned = 0;
+  for (let day = from; day <= to; day += 86400000) {
+    const date = new Date(day);
+    const parts = [String(date.getUTCFullYear()).padStart(4, '0'), String(date.getUTCMonth() + 1).padStart(2, '0'),
+      String(date.getUTCDate()).padStart(2, '0')];
+    const directory = path.join(sessionsRoot, ...parts);
+    let names;
+    try { names = fs.readdirSync(directory); } catch (_) { continue; }
+    scanned += names.length;
+    if (scanned > 50000) throw new Error('native-adopted-chain-limit-exceeded');
+    for (const name of names) {
+      const match = ROLLOUT_NAME.exec(name);
+      if (match && match[1] === parts[0] && match[2] === parts[1] && match[3] === parts[2] &&
+          match[4].toLowerCase() === root && (match[5] || match[4]).toLowerCase() === threadId) {
+        matches.push(path.join(directory, name));
+      }
+    }
+  }
+  if (!matches.length) throw new Error('native-adopted-page-missing');
+  if (matches.length > 1) throw new Error('native-adopted-page-ambiguous');
+  return matches[0];
+}
+
+function rolloutPageChain(previous, current, next, head, parent, scan) {
+  const linked = (header, base) => header?.type === 'session_meta' && header.payload?.history_mode === 'paginated' &&
+    base && typeof base === 'object' && text(base.thread_id) && integer(base.end_ordinal_exclusive) &&
+    header.ordinal === base.end_ordinal_exclusive && integer(base.end_byte_offset);
+  const previousThread = parent[5] || parent[4];
+  const seen = new Set([`${next.identity.dev}:${next.identity.ino}`]);
+  const pages = [];
+  let child = {header: head, base: head.payload?.history_base};
+  for (;;) {
+    if (!linked(child.header, child.base)) throw new Error('native-input-evidence-changed');
+    if (child.base.thread_id === previousThread) {
+      if (child.base.end_byte_offset < scan.retainedCursor.endOffset) throw new Error('native-input-evidence-changed');
+      break;
+    }
+    if (pages.length + 1 >= MAX_ROLLOUT_PAGES) throw new Error('native-adopted-chain-limit-exceeded');
+    const file = locateRolloutPage(previous, current, child.base.thread_id.toLowerCase());
+    const snapshot = {};
+    const read = readNativeTranscript({...current, transcriptPath: file},
+      {now: Date.now(), maxAgeMs: 1, pageSnapshot: true}, snapshot);
+    if (!read?.pageSnapshot) throw new Error(typeof read?.reason === 'string' ? read.reason : 'native-input-evidence-changed');
+    const key = `${snapshot.identity.dev}:${snapshot.identity.ino}`;
+    if (seen.has(key)) throw new Error('native-adopted-chain-invalid');
+    seen.add(key);
+    const first = completeLines(snapshot.head, 0, false)[0];
+    const header = first && parseRow(first), base = header?.payload?.history_base;
+    if (!first || !linked(header, base) || child.base.end_ordinal_exclusive <= header.ordinal ||
+        child.base.end_byte_offset <= first.bytes.length || child.base.end_byte_offset > snapshot.size ||
+        child.base.end_byte_offset > MAX_LONG_BYTES) {
+      throw new Error('native-adopted-chain-invalid');
+    }
+    pages.unshift({snapshot, header, base, cut: {end: child.base.end_byte_offset, endOrdinal: child.base.end_ordinal_exclusive}});
+    child = {header, base};
+  }
+  if (pages.length) {
+    const retained = pages[0].base.end_byte_offset - scan.retainedCursor.anchorOffset;
+    const total = retained + next.size + pages.reduce((sum, page) =>
+      sum + page.cut.end + Math.min(page.snapshot.size - page.cut.end, TAIL_BYTES), 0);
+    if (total > MAX_ROLLOUT_CHAIN_BYTES) throw new Error('native-adopted-chain-limit-exceeded');
+  }
+  return pages;
+}
+
 // Locate old input components and optional review material. Reading either
 // segment establishes neither an effect disposition nor release authority.
 function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
@@ -2685,20 +2843,19 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
   const next = {}, nextWitness = read(current, {...nextScan, recentOnly: true}, next).recentCapturedInput;
   if (!nextWitness) throw new Error('native-input-evidence-changed');
   const first = completeLines(next.head, 0, false)[0];
-  const head = parseRow(first), base = head.payload.history_base;
+  const head = parseRow(first);
   const parent = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
-  if (!parent || head.payload.history_mode !== 'paginated' || base?.thread_id !== (parent[5] || parent[4]) ||
-      !integer(base.end_ordinal_exclusive) || head.ordinal !== base.end_ordinal_exclusive ||
-      !integer(base.end_byte_offset) || base.end_byte_offset < scan.retainedCursor.endOffset) {
-    throw new Error('native-input-evidence-changed');
-  }
+  if (!parent) throw new Error('native-input-evidence-changed');
+  const pages = rolloutPageChain(previous, current, next, head, parent, scan);
+  const base = pages.length ? pages[0].base : head.payload.history_base;
   const old = {};
   const proof = read(previous, {...scan, rolloutEnd: base.end_byte_offset,
     adoptedAncestor: {endOrdinalExclusive: base.end_ordinal_exclusive}}, old);
   if (!proof.verify) throw new Error(proof.reason);
   const oldHead = parseRow(completeLines(old.head, 0, false)[0]);
   if (oldHead?.payload?.history_mode !== 'paginated' ||
-      old.identity.dev === next.identity.dev && old.identity.ino === next.identity.ino) throw new Error('native-input-evidence-changed');
+      [next, ...pages.map(page => page.snapshot)].some(snap =>
+        old.identity.dev === snap.identity.dev && old.identity.ino === snap.identity.ino)) throw new Error('native-input-evidence-changed');
   const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`,
     headSha256: sha256(first.bytes)};
   next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
@@ -2706,7 +2863,7 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
     let review, reviewUnavailable;
     if (scan.adoptedReceipts) {
       try {
-        review = {...reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host),
+        review = {...reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host, pages),
           discardedSha256: sha256(old.discarded)};
       } catch (error) {
         reviewUnavailable = /^native-(?:adopted|input)-[a-z-]+$/.test(error.message)
@@ -3325,6 +3482,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       }
       tail = readSlice(fd, tailOffset, size - tailOffset, TAIL_BYTES);
       retainedOrigin = true;
+    } else if (options.pageSnapshot) {
+      // 只读页快照：仅取得头部、文件身份与路径围栏，正文由调用方按页边界分块读取。
+      tailOffset = size;
+      tail = Buffer.alloc(0);
     } else if (options.compactHook) {
       tailOffset = Math.max(0, size - HEAD_BYTES);
       tail = readSlice(fd, tailOffset, size - tailOffset);
@@ -3361,6 +3522,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     } catch (_) { return false; }
   };
   if (snapshot) Object.assign(snapshot, {identity, size: Number(before.size), head, tail, tailOffset, transcriptPath, sourceUnchanged});
+  if (snapshot && options.pageSnapshot) snapshot.sourceRef = rolloutRef;
   if (!sourceUnchanged()) return empty('transcript-path-changed-after-read');
   let beforeOrigin = [];
   if (retainedOrigin && !inputScan && !proofOnly) {
@@ -3388,6 +3550,15 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (!samePath(meta.cwd, binding.cwd)) return empty('session-cwd-mismatch');
   if (options.toolFailure) return finish({recentToolFailure: true, failures: toolFailureState.failures, notices: toolFailureState.notices});
+  if (options.pageSnapshot) {
+    if (!['cli', 'vscode', 'exec', 'appServer'].includes(meta.source)) return empty('capacity-retry-root-source-unproven');
+    if (match[5] && meta.multi_agent_version !== 'v2') return empty('capacity-retry-subagent-rollout');
+    if (meta.multi_agent_version === 'v2' && (meta.session_id !== binding.sessionId ||
+        meta.thread_source === 'subagent' || meta.parent_thread_id != null || meta.agent_path != null)) {
+      return empty('capacity-retry-root-source-unproven');
+    }
+    return finish({pageSnapshot: true});
+  }
   // v2 root rollouts can have a UUID suffix; children can be unsuffixed.
   // The shared session/tree ID must equal the bound thread, independently of
   // the filename suffix. Keep the native caller's thread/tree isolation and

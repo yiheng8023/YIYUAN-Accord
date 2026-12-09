@@ -47,6 +47,8 @@ const nativeInputReaderReasons = new Set((
   'native-rollout-discarded-input-review-required ' +
   'native-adopted-history-review-required native-adopted-parent-inputs-incomplete ' +
   'native-adopted-successor-inputs-incomplete native-adopted-review-unavailable ' +
+  'native-adopted-page-missing native-adopted-page-ambiguous native-adopted-chain-invalid ' +
+  'native-adopted-chain-limit-exceeded ' +
   'noncanonical-rollout-path observation-time-invalid rollout-thread-identity-mismatch session-cwd-mismatch ' +
   'session-meta-mismatch session-meta-unavailable token-count-expired token-count-from-future transcript-changed-before-read ' +
   'transcript-changed-during-read transcript-empty-or-too-large transcript-not-regular-file transcript-outside-sessions-root ' +
@@ -1408,9 +1410,15 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
       inputIndex: entries.length - 1}}, async (evidence, verify, recentCapturedInput, successorSource, review, reviewUnavailable) => {
     const adoptedReview = review && {
       sha256: sha(canonical({stateHash, inputHash, parent: evidence.cursor, successor: review.prefix,
-        discardedSha256: review.discardedSha256})),
+        discardedSha256: review.discardedSha256, ...(review.pages ? {pages: review.pages} : {})})),
       successorInputCount: review.successorInputCount, firstInput: review.firstInput, latestInput: review.latestInput,
       ...(review.discardedInput ? {discardedInput: review.discardedInput} : {}),
+      // 公开只读核验摘要：逐页边界与摘要，不含路径，不授予任何权限。
+      ...(review.pages ? {pageCount: review.pages.length, pages: review.pages.map(page => ({role: page.role,
+        sourceId: page.sourceId, headSha256: page.headSha256, inputCount: page.inputCount,
+        ...(page.role === 'intermediate' ? {endOffset: page.endOffset, endOrdinal: page.endOrdinal,
+          prefixSha256: page.prefixSha256} : {}),
+        precedingDiscardedSha256: page.precedingDiscardedSha256}))} : {}),
     };
     if (request.op === 'bind') {
       if (!review || adoptedReview.sha256 !== request.reviewedAdoptedHistorySha256 ||

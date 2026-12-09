@@ -1230,6 +1230,223 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
     def test_reviewed_adopted_rollout_binds_the_latest_of_multiple_roots(self):
         self.check_native_rollout_rotation(abandoned=True, edited=True, adopted=True)
 
+    OLD_PAGE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    MID_PAGE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef'
+    LAST_PAGE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0'
+
+    def build_rollout_chain(self, *, mid_tail=None):
+        """合成三页分页转录：保留页 -> 中间页 -> 当前页，逐页登记真实 Hook 回执。"""
+        self.native_context(v2=True)
+        meta, old = self.turn_metadata, self.rollout_path()
+        session, old_turn = meta['session_id'], meta['turn_id']
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+
+        def rows_at(rows, ordinal=0):
+            return [{'timestamp': stamp, 'ordinal': ordinal + offset,
+                     **{k: row[k] for k in ('type', 'payload', 'metadata') if k in row}} for offset, row in enumerate(rows)]
+
+        def permission_snapshot():
+            return rollout_record('world_state', {'full': True, 'state': {'permissions': {
+                'instructions': 'fixture permissions', 'approved_command_prefixes': []}}})
+
+        old_rows = self.read_rollout(old)
+        settings = {'model': meta['model'], 'cwd': str(self.work), 'approval_policy': 'on-request',
+                    'approvals_reviewer': 'user', 'permission_profile': {'id': 'custom'},
+                    'sandbox_policy': {'type': 'workspace-write'},
+                    'collaboration_mode': {'mode': 'default', 'settings': {'model': meta['model']}}}
+        next(row for row in old_rows if row['type'] == 'turn_context')['payload'].update(settings, root_turn_id=old_turn)
+        applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+        old_rows.extend([applied, permission_snapshot()])
+        old_rows.extend(rollout_item('function_call', namespace='mcp__accord_state', name=name, call_id=ident,
+            internal_chat_message_metadata_passthrough={'turn_id': old_turn})
+            for name, ident in (('manage_task_state', 'call-bind'), ('inspect_task_state', 'call-read')))
+        self.write_rollout(old, rows_at(old_rows))
+        contract = output_contract('Continue the approved work', 'Keep the output contract',
+                                   unresolved=['Verify the earlier effect'])
+        initial = self.native_input_preview()
+        self.assert_bound_and_paused(initial['epoch'], contract, reason='Preserve the original pause')
+        close = rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=10)
+        complete_bind = rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=10,
+            completed_at_ms=10, item={'type': 'McpToolCall', 'id': 'call-bind', 'server': 'accord-state',
+                'tool': 'manage_task_state', 'status': 'completed'})
+        for row in rows_at([complete_bind, close], len(old_rows)):
+            self.append_rollout(old, row)
+        cut1, ordinal1 = old.stat().st_size, len(old_rows) + 2
+
+        def page_path(stamp_tail, page):
+            return old.with_name(old.name.replace('00-00-00', stamp_tail).replace(self.OLD_PAGE, page))
+
+        mid, last = page_path('00-00-01', self.MID_PAGE), page_path('00-00-02', self.LAST_PAGE)
+
+        def base_row(parent, ordinal, cut):
+            base = deepcopy(old_rows[0])
+            base['payload']['history_base'] = {'thread_id': parent, 'end_ordinal_exclusive': ordinal, 'end_byte_offset': cut}
+            return base
+
+        def message(role, value, kind, source):
+            return rollout_item('message', id=role + '-item', role=role,
+                content=[{'type': 'input_text', 'text': value}], internal_chat_message_metadata_passthrough={
+                    'turn_id': meta['turn_id'], 'content_item_kinds': [kind], 'content_item_metadata': [source]})
+
+        def root_rows(turn, value, permissions=True):
+            meta['turn_id'] = turn
+            start = task_started(turn, turn, None)
+            start['payload'].update(started_at=11, collaboration_mode_kind='default')
+            return [start, *([permission_snapshot()] if permissions else []),
+                rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}),
+                message('user', value, 'user.text', {'provenance': {'type': 'user'}}),
+                rollout_event('item_completed', thread_id=session, turn_id=turn, started_at_ms=12, completed_at_ms=13,
+                    item={'type': 'UserMessage', 'id': 'user-completed', 'content': [{'type': 'text', 'text': value, 'text_elements': []}]})]
+
+        def notice_row(value, path):
+            text = self.submit_native_prompt(value, path, meta)['hookSpecificOutput']['additionalContext']
+            return message('developer', text, 'hooks.additional_context', hook_input_provenance())
+
+        turn_a, text_a = 'mid-root-a', 'Read the pending deliverable.'
+        mid_rows = [base_row(self.OLD_PAGE, ordinal1, cut1), applied, *root_rows(turn_a, text_a)]
+        self.write_rollout(mid, rows_at(mid_rows, ordinal1))
+        mid_rows.append(notice_row(text_a, mid))
+        mid_rows.append(rollout_event('task_complete', turn_id=turn_a, root_turn_id=turn_a, completed_at=14))
+        self.write_rollout(mid, rows_at(mid_rows, ordinal1))
+        cut2, ordinal2 = mid.stat().st_size, ordinal1 + len(mid_rows)
+        tail_rows = []
+        if mid_tail is not None:
+            tail_turn, tail_text = 'mid-interrupted', 'Pause before the next deliverable.'
+            tail_rows = root_rows(tail_turn, tail_text, permissions=False)
+            tail_rows.append(notice_row(tail_text, mid))
+            if mid_tail == 'unreconciled-call':
+                tail_rows.append(rollout_item('function_call', call_id='unreconciled'))
+            tail_rows.append(rollout_event('turn_aborted', turn_id=tail_turn, reason='interrupted'))
+            for row in rows_at(tail_rows, ordinal2):
+                self.append_rollout(mid, row)
+
+        turn_f, text_f = 'last-root', 'Check the same result before continuing.'
+        last_rows = [base_row(self.MID_PAGE, ordinal2, cut2), applied, *root_rows(turn_f, text_f)]
+        self.write_rollout(last, rows_at(last_rows, ordinal2))
+        last_rows.append(notice_row(text_f, last))
+        self.write_rollout(last, rows_at(last_rows, ordinal2))
+        call = self.direct_state_caller(timeout=20)
+        ctx = dict(old=old, mid=mid, last=last, mid_rows=mid_rows, last_rows=last_rows, base_row=base_row,
+                   rows_at=rows_at, ordinal1=ordinal1, ordinal2=ordinal2, cut1=cut1, cut2=cut2, contract=contract,
+                   call=call, old_bytes=old.read_bytes(), mid_bytes=mid.read_bytes(), settings=settings,
+                   text_a=text_a, mid_tail=mid_tail)
+        ctx['preview'] = lambda: call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        return ctx
+
+    def review_chain(self, ctx, current, candidate, **options):
+        return ctx['call']('manage_task_state', action='bind', epoch=current['epoch'], expectedRevision=2,
+                           reviewedAdoptedHistorySha256=candidate, **{**ctx['contract'], **options})
+
+    def test_adopted_multi_page_chain_binds_the_current_page(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+        review = evidence['adoptedReview']
+        self.assertEqual((review['successorInputCount'], review['pageCount']), (2, 2))
+        intermediate, newest = review['pages']
+        self.assertEqual((intermediate['role'], intermediate['endOffset'], intermediate['endOrdinal'], intermediate['inputCount']),
+                         ('intermediate', ctx['cut2'], ctx['ordinal2'], 1))
+        self.assertEqual((newest['role'], newest['inputCount']), ('current', 1))
+        self.assertEqual(intermediate['prefixSha256'], hashlib.sha256(ctx['mid_bytes'][:ctx['cut2']]).hexdigest())
+        self.assertNotIn(str(ctx['mid']), json.dumps(review))
+        self.assertTrue(self.review_chain(ctx, current, 'f' * 64)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        state = self.read_checkpoint()
+        self.assertEqual((state['revision'], state['mode'], state['reason']), (3, 'paused', 'Preserve the original pause'))
+        self.assertEqual(state['unresolved'], ctx['contract']['unresolved'])
+        self.assertEqual(state['nativeInputOriginProof']['inputBasis']['source']['transcriptPath'], str(ctx['last']))
+        self.assertEqual(ctx['old'].read_bytes(), ctx['old_bytes'])
+        self.assertEqual(ctx['mid'].read_bytes(), ctx['mid_bytes'])
+
+    def test_adopted_multi_page_chain_rejects_missing_misordered_and_altered_pages(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        mid, last, rows_at = ctx['mid'], ctx['last'], ctx['rows_at']
+        mid_bytes = mid.read_bytes()
+        last_rows = ctx['last_rows']
+
+        def denied(label, expected=None):
+            with self.subTest(fault=label):
+                evidence = ctx['preview']()['nativeInputEvidence']
+                self.assertNotIn('adoptedReview', evidence, evidence)
+                reason = evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason')
+                if expected:
+                    self.assertEqual(reason, expected)
+                self.assertTrue(self.review_chain(ctx, current, review['sha256'])['isError'])
+                self.assertEqual(self.state_snapshot(), before)
+
+        def rewrite_last(rows, ordinal=None):
+            self.write_rollout(last, rows_at(rows, ctx['ordinal2'] if ordinal is None else ordinal))
+
+        mid.rename(mid.with_name(mid.name + '.moved'))
+        denied('missing-page', 'native-adopted-page-missing')
+        mid.with_name(mid.name + '.moved').rename(mid)
+
+        skipped = deepcopy(last_rows)
+        skipped[0] = ctx['base_row'](self.OLD_PAGE, ctx['ordinal2'], ctx['cut2'])
+        rewrite_last(skipped)
+        denied('skipped-page')
+        rewrite_last(last_rows)
+
+        gap = deepcopy(last_rows)
+        gap[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal2'] + 1, ctx['cut2'])
+        rewrite_last(gap, ctx['ordinal2'] + 1)
+        denied('ordinal-gap')
+        rewrite_last(last_rows)
+
+        inside = deepcopy(last_rows)
+        inside[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal2'], ctx['cut2'] - 1)
+        rewrite_last(inside)
+        denied('cut-inside-record')
+        rewrite_last(last_rows)
+
+        lines = mid_bytes[:ctx['cut2']].splitlines(keepends=True)
+        early = deepcopy(last_rows)
+        early[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal2'] - 1, ctx['cut2'] - len(lines[-1]))
+        rewrite_last(early, ctx['ordinal2'] - 1)
+        denied('cut-before-completion')
+        rewrite_last(last_rows)
+
+        altered = mid_bytes.replace(b'Read the pending', b'Rend the pending')
+        self.assertEqual(len(altered), len(mid_bytes))
+        mid.write_bytes(altered)
+        denied('altered-retained-input')
+        mid.write_bytes(mid_bytes)
+
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+        self.assertFalse(self.review_chain(ctx, current, review['sha256'])['isError'])
+
+    def test_adopted_multi_page_chain_reviews_a_discarded_middle_tail(self):
+        ctx = self.build_rollout_chain(mid_tail='interrupted')
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+        review = evidence['adoptedReview']
+        self.assertEqual((review['successorInputCount'], review['pageCount']), (2, 2))
+        tail = ctx['mid'].read_bytes()[ctx['cut2']:]
+        self.assertGreater(len(tail), 0)
+        self.assertEqual(review['pages'][1]['precedingDiscardedSha256'], hashlib.sha256(tail).hexdigest())
+        before = self.state_snapshot()
+        self.assertFalse(self.review_chain(ctx, current, review['sha256'])['isError'])
+        self.assertNotEqual(self.state_snapshot(), before)
+
+    def test_adopted_multi_page_chain_keeps_unreconciled_tail_effects_outside_review(self):
+        ctx = self.build_rollout_chain(mid_tail='unreconciled-call')
+        before = self.state_snapshot()
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertNotIn('adoptedReview', evidence, evidence)
+        self.assertEqual(evidence.get('adoptedReviewUnavailableReason'),
+                         'native-adopted-successor-inputs-incomplete', evidence)
+        self.assertTrue(self.review_chain(ctx, current, 'f' * 64)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+
     def test_adopted_rollout_with_model_and_tool_catalog_change(self):
         self.check_native_rollout_rotation(abandoned=True, edited=True, adopted=True, catalog=True)
 
