@@ -6,6 +6,7 @@ from copy import deepcopy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -1234,7 +1235,38 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
     MID_PAGE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef'
     LAST_PAGE = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0'
 
-    def build_rollout_chain(self, *, mid_tail=None):
+    IO_PRELOAD = '''
+const fs = require('node:fs'), path = require('node:path');
+const open = fs.openSync, read = fs.readSync, close = fs.closeSync, write = fs.writeFileSync;
+const tracked = new Map(), stats = {}, sleeper = new Int32Array(new SharedArrayBuffer(4));
+const out = process.env.ACCORD_IO_METRICS, slow = process.env.ACCORD_IO_SLOW_MATCH, delay = Number(process.env.ACCORD_IO_SLOW_MS || 0);
+const flush = () => write(out, JSON.stringify(stats));
+fs.openSync = (file, ...args) => {
+  const fd = open(file, ...args), name = typeof file === 'string' ? path.basename(file) : '';
+  if (/^rollout-.*\\.jsonl$/.test(name)) { tracked.set(fd, name); stats[name] ??= {bytes: 0, reads: 0, maxRead: 0}; }
+  return fd;
+};
+fs.readSync = (fd, buffer, offset, length, position) => {
+  const n = read(fd, buffer, offset, length, position), name = tracked.get(fd);
+  if (name) {
+    const item = stats[name];
+    item.bytes += n; item.reads++; item.maxRead = Math.max(item.maxRead, length);
+    if (slow && delay && length > 65536 && name.includes(slow)) { flush(); Atomics.wait(sleeper, 0, 0, delay); }
+  }
+  return n;
+};
+fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (was) flush(); return result; };
+'''
+
+    def enable_io_meter(self, name='io-metrics.json', **extra):
+        """让之后启动的 MCP 子进程记录每个转录文件的真实读取量（按块数、字节数与单次最大读取）。"""
+        preload, metrics = self.root / 'io-preload.cjs', self.root / name
+        preload.write_text(self.IO_PRELOAD, encoding='utf-8')
+        self.env.update(NODE_OPTIONS='--require="' + preload.as_posix() + '"', ACCORD_IO_METRICS=str(metrics), **extra)
+        return metrics
+
+    def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, meter=False,
+                            old_effort=None, zero_tail=False):
         """合成三页分页转录：保留页 -> 中间页 -> 当前页，逐页登记真实 Hook 回执。"""
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
@@ -1254,7 +1286,13 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
                     'approvals_reviewer': 'user', 'permission_profile': {'id': 'custom'},
                     'sandbox_policy': {'type': 'workspace-write'},
                     'collaboration_mode': {'mode': 'default', 'settings': {'model': meta['model']}}}
-        next(row for row in old_rows if row['type'] == 'turn_context')['payload'].update(settings, root_turn_id=old_turn)
+        old_context = next(row for row in old_rows if row['type'] == 'turn_context')['payload']
+        old_context.update(settings, root_turn_id=old_turn)
+        if old_effort:
+            # 保留页的上下文带推理强度；之后的设置记录与回合上下文取消它。
+            old_context['effort'] = old_effort
+            old_context['collaboration_mode'] = deepcopy(old_context['collaboration_mode'])
+            old_context['collaboration_mode']['settings']['reasoning_effort'] = old_effort
         applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
         old_rows.extend([applied, permission_snapshot()])
         old_rows.extend(rollout_item('function_call', namespace='mcp__accord_state', name=name, call_id=ident,
@@ -1302,13 +1340,32 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
             text = self.submit_native_prompt(value, path, meta)['hookSpecificOutput']['additionalContext']
             return message('developer', text, 'hooks.additional_context', hook_input_provenance())
 
+        # 保留页之后可先接若干只有页头与两条设置记录的中间页（不含用户回合）。
+        parent, ordinal0, cut0, zeros = self.OLD_PAGE, ordinal1, cut1, []
+        for index in range(zero_pages):
+            thread = f'cccccccc-0000-4000-8000-{index:012x}'
+            page = page_path('00-00-01', thread)
+            rows = [base_row(parent, ordinal0, cut0), *(deepcopy(applied) for _ in range(zero_settings))]
+            self.write_rollout(page, rows_at(rows, ordinal0))
+            parent, ordinal0, cut0 = thread, ordinal0 + len(rows), page.stat().st_size
+            zeros.append(page)
+        if zero_tail and zeros:
+            # 最后一个零回合页切点之后的被回退尾部（先于后续输入登记其回执）。
+            tail_turn, tail_text = 'zero-interrupted', 'Pause before the page closes.'
+            zero_tail_rows = root_rows(tail_turn, tail_text, permissions=False)
+            zero_tail_rows.append(notice_row(tail_text, zeros[-1]))
+            zero_tail_rows.append(rollout_event('turn_aborted', turn_id=tail_turn, reason='interrupted'))
+            for row in rows_at(zero_tail_rows, ordinal0):
+                self.append_rollout(zeros[-1], row)
         turn_a, text_a = 'mid-root-a', 'Read the pending deliverable.'
-        mid_rows = [base_row(self.OLD_PAGE, ordinal1, cut1), applied, *root_rows(turn_a, text_a)]
-        self.write_rollout(mid, rows_at(mid_rows, ordinal1))
+        mid_rows = [base_row(parent, ordinal0, cut0), applied, *root_rows(turn_a, text_a)]
+        self.write_rollout(mid, rows_at(mid_rows, ordinal0))
         mid_rows.append(notice_row(text_a, mid))
+        for _ in range(bulk // 65536):
+            mid_rows.append(rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'x' * 65000}]))
         mid_rows.append(rollout_event('task_complete', turn_id=turn_a, root_turn_id=turn_a, completed_at=14))
-        self.write_rollout(mid, rows_at(mid_rows, ordinal1))
-        cut2, ordinal2 = mid.stat().st_size, ordinal1 + len(mid_rows)
+        self.write_rollout(mid, rows_at(mid_rows, ordinal0))
+        cut2, ordinal2 = mid.stat().st_size, ordinal0 + len(mid_rows)
         tail_rows = []
         if mid_tail is not None:
             tail_turn, tail_text = 'mid-interrupted', 'Pause before the next deliverable.'
@@ -1325,11 +1382,13 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         self.write_rollout(last, rows_at(last_rows, ordinal2))
         last_rows.append(notice_row(text_f, last))
         self.write_rollout(last, rows_at(last_rows, ordinal2))
+        metrics = self.enable_io_meter() if meter else None
         call = self.direct_state_caller(timeout=20)
-        ctx = dict(old=old, mid=mid, last=last, mid_rows=mid_rows, last_rows=last_rows, base_row=base_row,
+        ctx = dict(metrics=metrics, old=old, mid=mid, last=last, mid_rows=mid_rows, last_rows=last_rows, base_row=base_row,
                    rows_at=rows_at, ordinal1=ordinal1, ordinal2=ordinal2, cut1=cut1, cut2=cut2, contract=contract,
                    call=call, old_bytes=old.read_bytes(), mid_bytes=mid.read_bytes(), settings=settings,
-                   text_a=text_a, mid_tail=mid_tail)
+                   text_a=text_a, mid_tail=mid_tail, zeros=zeros, ordinal0=ordinal0, cut0=cut0, page_path=page_path,
+                   zero_settings=zero_settings)
         ctx['preview'] = lambda: call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
         return ctx
 
@@ -1469,6 +1528,214 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         evidence = ctx['preview']()['nativeInputEvidence']
         self.assertNotIn('adoptedReview', evidence, evidence)
         return evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason')
+
+    def test_adopted_multi_page_chain_binds_through_zero_turn_pages(self):
+        ctx = self.build_rollout_chain(zero_pages=3)
+        before = self.state_snapshot()
+        zero_bytes = [path.read_bytes() for path in ctx['zeros']]
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+        review = evidence['adoptedReview']
+        self.assertEqual((review['successorInputCount'], review['pageCount']), (2, 5))
+        self.assertEqual([(page['role'], page['inputCount']) for page in review['pages']],
+                         [('intermediate', 0)] * 3 + [('intermediate', 1), ('current', 1)])
+        for page, path, data in zip(review['pages'], ctx['zeros'], zero_bytes):
+            self.assertEqual((page['endOffset'], page['prefixSha256']), (len(data), hashlib.sha256(data).hexdigest()))
+            self.assertNotIn(str(path), json.dumps(review))
+        self.assertTrue(self.review_chain(ctx, current, 'f' * 64)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        state = self.read_checkpoint()
+        self.assertEqual((state['revision'], state['mode'], state['reason']), (3, 'paused', 'Preserve the original pause'))
+        self.assertEqual(state['unresolved'], ctx['contract']['unresolved'])
+        self.assertEqual([path.read_bytes() for path in ctx['zeros']], zero_bytes)
+
+    def test_adopted_multi_page_chain_keeps_checking_settings_across_zero_turn_pages(self):
+        ctx = self.build_rollout_chain(zero_pages=2)
+        before = self.state_snapshot()
+        zero = ctx['zeros'][0]
+        original = zero.read_bytes()
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+        current = ctx['preview']()
+
+        def flip(value):
+            return value[:-1] + ('x' if value[-1] != 'x' else 'y')
+
+        def denied(label, mutate, page=None):
+            # 等长改写，保持各页切点有效，被拒原因只能来自设置与记录校验。
+            page = page or zero
+            saved = page.read_bytes()
+            rows = self.read_rollout(page)
+            mutate(rows)
+            self.write_rollout(page, rows)
+            self.assertEqual(page.stat().st_size, len(saved), label)
+            with self.subTest(fault=label):
+                evidence = ctx['preview']()['nativeInputEvidence']
+                self.assertNotIn('adoptedReview', evidence, evidence)
+                self.assertEqual(evidence.get('adoptedReviewUnavailableReason'),
+                                 'native-adopted-successor-inputs-incomplete', evidence)
+                self.assertTrue(self.review_chain(ctx, current, 'f' * 64)['isError'])
+                self.assertEqual(self.state_snapshot(), before)
+            page.write_bytes(saved)
+
+        def applied(rows, index=1):
+            return rows[index]['payload']['thread_settings']
+        denied('other-cwd', lambda rows: applied(rows).update(cwd=flip(applied(rows)['cwd'])))
+        denied('other-permissions', lambda rows: applied(rows).update(approval_policy=flip(applied(rows)['approval_policy'])))
+        denied('other-mode', lambda rows: applied(rows)['collaboration_mode'].update(mode=flip(applied(rows)['collaboration_mode']['mode'])))
+        denied('other-session', lambda rows: rows[1]['payload'].update(thread_id=flip(rows[1]['payload']['thread_id'])))
+        denied('foreign-event', lambda rows: rows[2]['payload'].update(type=flip(rows[2]['payload']['type'])))
+        denied('renamed-key', lambda rows: rows[1]['payload'].update(thread_ic=rows[1]['payload'].pop('thread_id')))
+
+        def other_model(rows):
+            for index in (1, 2):
+                changed = flip(applied(rows, index)['model'])
+                applied(rows, index).update(model=changed)
+                applied(rows, index)['collaboration_mode']['settings'].update(model=changed)
+        # 最后一个零回合页的设置自洽，但与下一页首个回合上下文不一致：零回合页不豁免设置连续性。
+        denied('other-model', other_model, ctx['zeros'][-1])
+        zero.write_bytes(original)
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+    def test_adopted_multi_page_chain_reads_in_bounded_chunks(self):
+        ctx = self.build_rollout_chain(zero_pages=2, bulk=8 * 1024 * 1024, meter=True)
+        mid = ctx['mid']
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        self.assertGreater(mid.stat().st_size, 7 * 1024 * 1024)
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        stats = json.loads(ctx['metrics'].read_text(encoding='utf-8'))
+        sizes = {path.name: path.stat().st_size for path in (ctx['old'], *ctx['zeros'], mid, ctx['last'])}
+        self.assertEqual(set(stats), set(sizes))
+        mib = 1024 * 1024
+        for name, item in stats.items():
+            self.assertLessEqual(item['maxRead'], mib, (name, item))
+        # 大页按 1 MiB 分块读取，且不会被反复整页重读。
+        big = stats[mid.name]
+        self.assertGreaterEqual(big['reads'], sizes[mid.name] // mib)
+        self.assertLessEqual(big['bytes'], 4 * sizes[mid.name], big)
+        self.assertLessEqual(sum(item['bytes'] for item in stats.values()), 4 * sum(sizes.values()))
+
+    def test_adopted_multi_page_chain_stops_reading_when_cancelled(self):
+        ctx = self.build_rollout_chain(zero_pages=1, bulk=40 * 1024 * 1024, meter=True)
+        mid, before = ctx['mid'], self.state_snapshot()
+        current = ctx['preview']()
+        digest = current['nativeInputEvidence']['adoptedReview']['sha256']
+        # 之后启动的 MCP 进程在读取中间页时逐块放慢，使取消通知能在读取途中到达。
+        slow = self.enable_io_meter('io-slow.json', ACCORD_IO_SLOW_MATCH=self.MID_PAGE, ACCORD_IO_SLOW_MS='50')
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+        ident = send('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': dict(
+            cwd=str(self.work), action='bind', epoch=current['epoch'], expectedRevision=2,
+            reviewedAdoptedHistorySha256=digest, **ctx['contract'])})
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                if json.loads(slow.read_text(encoding='utf-8')).get(mid.name, {}).get('bytes', 0) >= 1024 * 1024:
+                    break
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.01)
+        else:
+            self.fail('the middle page was never read')
+        send('notifications/cancelled', {'requestId': ident}, notification=True)
+        frame = responses.get(timeout=60)
+        self.assertEqual(frame['id'], ident)
+        self.assertTrue(frame['result']['isError'], frame)
+        self.assertIn('native-input-recovery-cancelled', json.dumps(frame['result']))
+        read = json.loads(slow.read_text(encoding='utf-8'))[mid.name]['bytes']
+        self.assertGreaterEqual(read, 1024 * 1024)
+        self.assertLess(read, mid.stat().st_size // 2, read)
+        self.assertEqual(self.state_snapshot(), before)
+
+    def relink_zero_chain(self, ctx, zero_edit, mid_edit):
+        """改写零回合页与其后中间页的内容，并按新的页字节数重写各页页头切点（要求中间页字节数不变）。"""
+        zeros, mid, base_row, rows_at = ctx['zeros'], ctx['mid'], ctx['base_row'], ctx['rows_at']
+        mid_size = mid.stat().st_size
+        parent, ordinal, cut = self.OLD_PAGE, ctx['ordinal1'], ctx['cut1']
+        for index, page in enumerate(zeros):
+            rows = self.read_rollout(page)
+            rows[0] = base_row(parent, ordinal, cut)
+            zero_edit(rows)
+            self.write_rollout(page, rows_at(rows, ordinal))
+            parent, ordinal, cut = f'cccccccc-0000-4000-8000-{index:012x}', ordinal + len(rows), page.stat().st_size
+        rows = self.read_rollout(mid)
+        rows[0] = base_row(parent, ordinal, cut)
+        mid_edit(rows)
+        self.write_rollout(mid, rows_at(rows, ordinal))
+        self.assertEqual(mid.stat().st_size, mid_size)
+
+    def test_adopted_multi_page_chain_reviews_a_tail_after_a_zero_turn_page_that_clears_effort(self):
+        ctx = self.build_rollout_chain(zero_pages=1, zero_tail=True, old_effort='high')
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+        review = evidence['adoptedReview']
+        tail = ctx['zeros'][0].read_bytes()[ctx['cut0']:]
+        self.assertGreater(len(tail), 0)
+        self.assertEqual(review['pages'][1]['precedingDiscardedSha256'], hashlib.sha256(tail).hexdigest())
+        self.assertFalse(self.review_chain(ctx, current, review['sha256'])['isError'])
+
+    def test_adopted_multi_page_chain_rejects_unproven_zero_turn_pages(self):
+        ctx = self.build_rollout_chain(zero_pages=1, zero_settings=0)
+        before = self.state_snapshot()
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_multi_page_chain_does_not_relax_permissions_or_mode_after_zero_turn_pages(self):
+        ctx = self.build_rollout_chain(zero_pages=2)
+        before = self.state_snapshot()
+        original = {path: path.read_bytes() for path in (*ctx['zeros'], ctx['mid'])}
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+        def flip(value):
+            return value[:-1] + ('x' if value[-1] != 'x' else 'y')
+
+        def context_of(rows):
+            return next(row for row in rows if row['type'] == 'turn_context')['payload']
+
+        def drop(key):
+            def edit(rows):
+                for row in rows[1:]:
+                    row['payload']['thread_settings'].pop(key, None)
+            return edit
+
+        def denied(label, zero_edit, mid_edit):
+            with self.subTest(fault=label):
+                self.relink_zero_chain(ctx, zero_edit, mid_edit)
+                evidence = ctx['preview']()['nativeInputEvidence']
+                self.assertNotIn('adoptedReview', evidence, evidence)
+                self.assertEqual(evidence.get('adoptedReviewUnavailableReason'),
+                                 'native-adopted-successor-inputs-incomplete', evidence)
+                self.assertTrue(self.review_chain(ctx, ctx['preview'](), 'f' * 64)['isError'])
+                self.assertEqual(self.state_snapshot(), before)
+            for path, data in original.items():
+                path.write_bytes(data)
+
+        # 设置记录省略 sandbox_policy，下一回合上下文试图换成另一个沙箱：不得借省略放宽。
+        denied('omitted-sandbox', drop('sandbox_policy'),
+               lambda rows: context_of(rows)['sandbox_policy'].update(
+                   type=flip(context_of(rows)['sandbox_policy']['type'])))
+        # 设置记录省略协作模式，下一回合上下文换成另一个模式。
+        denied('omitted-mode', drop('collaboration_mode'),
+               lambda rows: context_of(rows)['collaboration_mode'].update(
+                   mode=flip(context_of(rows)['collaboration_mode']['mode'])))
+        # 页头时间早于前一边界（等长改写首行时间戳）。
+        with self.subTest(fault='backdated-header'):
+            zero = ctx['zeros'][0]
+            data = original[zero]
+            self.assertGreater(data.count(b'"timestamp": "20'), 0)
+            zero.write_bytes(data.replace(b'"timestamp": "20', b'"timestamp": "19', 1))
+            self.assertEqual(zero.stat().st_size, len(data))
+            evidence = ctx['preview']()['nativeInputEvidence']
+            self.assertNotIn('adoptedReview', evidence, evidence)
+            self.assertEqual(evidence.get('adoptedReviewUnavailableReason'),
+                             'native-adopted-successor-inputs-incomplete', evidence)
+            self.assertEqual(self.state_snapshot(), before)
+            zero.write_bytes(data)
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
 
     def test_adopted_multi_page_chain_enforces_the_page_limit(self):
         ctx = self.build_rollout_chain()

@@ -1,5 +1,6 @@
 'use strict';
 
+const {AsyncLocalStorage} = require('node:async_hooks');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,6 +21,10 @@ const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
 const MAX_ROLLOUT_DATE_SPAN = 14;
 // 整条链遍历日期目录时共享的目录条目预算。
 const MAX_ROLLOUT_DIRECTORY_ENTRIES = 50000;
+// 多页续绑期间按实际读取字节计量（页头、当前页收据扫描、保留页重核、被替换尾部与逐页读取），
+// 超出链上限即拒绝；单跳路径不设上限，行为保持不变。
+const ioMeter = new AsyncLocalStorage();
+const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ROLLOUT_NAME = new RegExp(
   `^rollout-(\\d{4})-(\\d{2})-(\\d{2})T\\d{2}-\\d{2}-\\d{2}-(${UUID})(?:_(${UUID}))?\\.jsonl$`,
@@ -104,11 +109,37 @@ function statIdentity(stat) {
   };
 }
 
+function chargeRead(length) {
+  const meter = ioMeter.getStore();
+  if (meter && (meter.used += length) > meter.limit) throw new Error('native-adopted-chain-limit-exceeded');
+}
+
 function readSlice(fd, position, length, chunkBytes = length) {
+  chargeRead(length);
   const buffer = Buffer.alloc(length);
   for (let offset = 0; offset < length; offset += chunkBytes) {
     const bytes = Math.min(chunkBytes, length - offset);
     if (fs.readSync(fd, buffer, offset, bytes, position + offset) !== bytes) throw new Error('transcript-short-read');
+  }
+  return buffer;
+}
+
+// 分块读取并在块间让出事件循环、检查取消与期限；按换行数流式限制行数，超限不再继续读。
+async function readSliceYielding(fd, position, length, recover, rowLimit = null) {
+  chargeRead(length);
+  const buffer = Buffer.alloc(length);
+  let rows = 0;
+  for (let offset = 0; offset < length; offset += TAIL_BYTES) {
+    const bytes = Math.min(TAIL_BYTES, length - offset);
+    if (fs.readSync(fd, buffer, offset, bytes, position + offset) !== bytes) throw new Error('transcript-short-read');
+    if (rowLimit !== null) {
+      for (let at = buffer.indexOf(0x0a, offset); at !== -1 && at < offset + bytes; at = buffer.indexOf(0x0a, at + 1)) {
+        if (++rows > rowLimit) throw new Error('native-adopted-successor-inputs-incomplete');
+      }
+    }
+    recover?.();
+    await nextFrame();
+    recover?.();
   }
   return buffer;
 }
@@ -2578,7 +2609,7 @@ function inspectNativeInputs(binding, scan) {
 
 // Partition the retained receipts at the verified cut. A discarded root
 // with effects or an unrecognized control stays outside this binding path.
-function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, receipts, host, pages = [], budget = null) {
+async function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, receipts, host, pages = [], recover = null) {
   const {records, adoptedBoundary: boundary} = ancestor;
   if (!boundary?.at || !boundary.mode || !boundary.context || ancestor.pendingInputs.length ||
       records.some(row => !row.captured || !row.supported) || !discarded || receipts.length <= records.length) {
@@ -2623,7 +2654,7 @@ function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, 
           new Set(turns).size !== turns.length || turns.some(turn => seenTurns.has(turn)) || turns.at(-1) !== current.turnId) {
         throw new Error('native-adopted-successor-inputs-incomplete');
       }
-      result = readAdoptedSuccessor(current, page.snapshot, base, edge, rest, turns, host, discardedInput, null, budget);
+      result = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, turns, host, discardedInput, null, recover);
       inputCount += result.successorInputCount;
       firstInput ??= result.firstInput;
       reviewed.push({role: 'current', sourceId: result.prefix.sourceId, headSha256: result.prefix.headSha256,
@@ -2631,7 +2662,8 @@ function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, 
       verifiers.push(result.verify);
       break;
     }
-    const read = readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, discardedInput, page.cut, budget);
+    recover?.();
+    const read = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, discardedInput, page.cut, recover);
     if (!read.discarded || read.turns.some(turn => seenTurns.has(turn))) {
       throw new Error(read.discarded ? 'native-adopted-successor-inputs-incomplete' : 'native-adopted-parent-inputs-incomplete');
     }
@@ -2650,7 +2682,69 @@ function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, 
     verify: () => { for (const verify of verifiers) verify(); }};
 }
 
-function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput, span = null, budget = null) {
+// 后一回合的上下文必须体现此前已应用的设置，规则与既有的作曲器模型切换一致：模型、工作目录、协作模式与推理强度
+// 相符，权限四项必须齐备且与此前确立的上下文相同（设置记录省略的权限项不得借此放宽）。
+function settingsInEffect(context, boundary) {
+  const settings = boundary.settings;
+  return context?.model === settings.model && text(context.cwd) && samePath(context.cwd, settings.cwd) &&
+    composerCollaborationMatches(context.collaboration_mode, boundary.mode, settings.model) &&
+    consistentComposerEffort(settings) && context.effort === settings.reasoning_effort &&
+    context.effort === context.collaboration_mode.settings.reasoning_effort &&
+    checkpointPermissionsMatch(boundary.context, context, 'context');
+}
+
+// 把设置记录投影为回合上下文的对应字段，不把设置专有键（如 reasoning_effort）带进上下文。
+function appliedContext(context, applied) {
+  const next = {...context, model: applied.model, cwd: applied.cwd}, effort = applied.reasoning_effort;
+  for (const key of ['approval_policy', 'approvals_reviewer', 'permission_profile', 'sandbox_policy']) {
+    if (Object.hasOwn(applied, key)) next[key] = applied[key];
+  }
+  if (Object.hasOwn(applied, 'collaboration_mode')) {
+    next.collaboration_mode = applied.collaboration_mode;
+  } else if (next.collaboration_mode?.settings) {
+    // 设置记录省略协作模式时，保留模式本身，其内的模型与推理强度跟随本次设置，不留旧值。
+    const {reasoning_effort: _previous, ...rest} = next.collaboration_mode.settings;
+    next.collaboration_mode = {...next.collaboration_mode,
+      settings: {...rest, model: applied.model, ...(effort !== undefined ? {reasoning_effort: effort} : {})}};
+  }
+  // 设置记录取消推理强度时，上下文也不再携带旧强度。
+  if (effort !== undefined) next.effort = effort; else delete next.effort;
+  return next;
+}
+
+// 只有页头与设置记录的已关闭中间页：不含任何用户回合，因此不消费回执，也不豁免设置连续性。
+// 至少要有一条设置记录；页头与每条记录的时间不得早于前一边界，序号连续，顶层键受限，
+// 每条设置记录都要满足执行标识、绝对且一致的工作目录、协作模式与权限不放宽，推理强度自洽；模型可以切换，
+// 最终生效的设置沿用到后续页，并由下一回合上下文逐项印证。
+function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail) {
+  if (rows.length < 2 || rows.length > 65) fail();
+  const headerAt = rolloutUtcTime(parseRow(rows[0])?.timestamp);
+  if (!headerAt || headerAt < boundary.at) fail();
+  let context = boundary.context, settings = boundary.settings ?? null, at = headerAt;
+  for (let index = 1; index < rows.length; index++) {
+    const line = parseRow(rows[index]), payload = line?.payload, applied = payload?.thread_settings;
+    const when = rolloutUtcTime(line?.timestamp);
+    if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], ['metadata']) ||
+        line.ordinal !== base.end_ordinal_exclusive + index || line.type !== 'event_msg' ||
+        payload?.type !== 'thread_settings_applied' || !producerKeys(payload, ['type', 'thread_id', 'thread_settings']) ||
+        payload.thread_id !== current.sessionId || !when || when < at || !boundedText(applied?.model, 200) ||
+        !text(applied.cwd) || !path.isAbsolute(applied.cwd) || !samePath(applied.cwd, current.cwd) ||
+        !consistentComposerEffort(applied) || Object.hasOwn(applied, 'collaboration_mode') &&
+          !composerCollaborationMatches(applied.collaboration_mode, boundary.mode, applied.model) ||
+        !checkpointPermissionsMatch(context, applied, 'settings')) fail();
+    at = when; settings = applied; context = appliedContext(context, applied);
+  }
+  const verifyPage = () => {
+    if (!snapshot.sourceUnchanged(identity)) throw new Error('native-input-evidence-changed');
+  };
+  verifyPage();
+  return {page: {sourceId: `${snapshot.identity.dev}:${snapshot.identity.ino}`, headSha256: sha256(head.bytes),
+      endOffset: span.end, endOrdinal: span.endOrdinal, prefixSha256: sha256(bytes), inputCount: 0,
+      firstInput: null, latestInput: null},
+    boundary: {...boundary, context, at, settings}, discarded, rest: entries, turns: [], verify: verifyPage};
+}
+
+async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput, span = null, recover = null) {
   const fail = () => { throw new Error('native-adopted-successor-inputs-incomplete'); };
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   let bytes, identity, discarded = null;
@@ -2660,13 +2754,10 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
     if (!integer(size) || size < snapshot.size || !integer(limit) || limit > size || limit > MAX_LONG_BYTES ||
         ['dev', 'ino', 'mode'].some(key => identity[key] !== snapshot.identity[key]) ||
         !snapshot.sourceUnchanged(identity)) fail();
-    // 链上累计读取预算按实际文件大小在每次读取前扣减，页面在检查后增长也不会越限。
-    if (budget && (budget.left -= limit + (span ? Math.min(size - limit, TAIL_BYTES) : 0)) < 0) {
-      throw new Error('native-adopted-chain-limit-exceeded');
-    }
-    bytes = readSlice(fd, 0, limit, TAIL_BYTES);
+    // 实际读取量由 AsyncLocalStorage 计量器在每个块读取前扣减；页面在检查后增长也不会越限。
+    bytes = await readSliceYielding(fd, 0, limit, recover, 250000);
     // 中间页切点之后的尾部是被丢弃回合；超过既有上限时不读取，由调用方拒绝。
-    if (span && size - limit <= TAIL_BYTES) discarded = readSlice(fd, limit, size - limit, TAIL_BYTES);
+    if (span && size - limit <= TAIL_BYTES) discarded = await readSliceYielding(fd, limit, size - limit, recover);
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
   } finally { fs.closeSync(fd); }
   const rows = completeLines(bytes, 0, false);
@@ -2688,7 +2779,8 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
       while (at < entries.length && entries[at].turnId === turn) at++;
       if (at === from) fail();
     }
-    if (!turns.length || new Set(turns).size !== turns.length) fail();
+    if (!turns.length) return zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail);
+    if (new Set(turns).size !== turns.length) fail();
     remaining = entries.slice(at);
     entries = entries.slice(0, at);
     if (entries.some(entry => entry.source !== 'native-input-event')) fail();
@@ -2709,6 +2801,7 @@ function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns,
       completed++;
     } else if (line.type === 'turn_context' && !firstContext) {
       if (started !== 1 || payload?.turn_id !== entries[0].turnId) fail();
+      if (boundary.settings && !settingsInEffect(payload, boundary)) fail();
       firstContext = payload;
     } else if (!firstContext && !(line.type === 'response_item' && payload?.type === 'message' && payload.role === 'developer' ||
       line.type === 'world_state' && (payload?.full === true || environmentDelta(line) || directoryDelta(line)) ||
@@ -2799,7 +2892,8 @@ function rolloutPageIndex(previous, current) {
         if (!match || match[1] !== parts[0] || match[2] !== parts[1] || match[3] !== parts[2] ||
             match[4].toLowerCase() !== root) continue;
         const key = (match[5] || match[4]).toLowerCase();
-        index.set(key, [...(index.get(key) || []), path.join(directory, entry.name)]);
+        // 同线程出现第二个文件即标记为歧义（null），不保留也不复制其余候选。
+        index.set(key, index.has(key) ? null : path.join(directory, entry.name));
       }
     } finally { handle.closeSync(); }
   }
@@ -2807,10 +2901,10 @@ function rolloutPageIndex(previous, current) {
 }
 
 function locateRolloutPage(index, threadId) {
-  const matches = index.get(threadId) || [];
-  if (!matches.length) throw new Error('native-adopted-page-missing');
-  if (matches.length > 1) throw new Error('native-adopted-page-ambiguous');
-  return matches[0];
+  const found = index.get(threadId);
+  if (found === undefined) throw new Error('native-adopted-page-missing');
+  if (found === null) throw new Error('native-adopted-page-ambiguous');
+  return found;
 }
 
 function rolloutPageChain(previous, current, next, head, parent, scan) {
@@ -2859,7 +2953,11 @@ function rolloutPageChain(previous, current, next, head, parent, scan) {
 
 // Locate old input components and optional review material. Reading either
 // segment establishes neither an effect disposition nor release authority.
-function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
+function readNativeRolloutAncestor(...args) {
+  return ioMeter.run({used: 0, limit: Infinity}, () => readNativeRolloutAncestorMetered(...args));
+}
+
+function readNativeRolloutAncestorMetered(previous, current, scan, nextScan, publish) {
   const read = (binding, inputScan, snapshot) =>
     readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
   const next = {}, nextWitness = read(current, {...nextScan, recentOnly: true}, next).recentCapturedInput;
@@ -2869,8 +2967,8 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
   const parent = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
   if (!parent) throw new Error('native-input-evidence-changed');
   const pages = rolloutPageChain(previous, current, next, head, parent, scan);
-  // 多页链的累计读取预算：扣除保留页自身的字节后，由每次真实读取前扣减。
-  const budget = pages.length ? {left: MAX_ROLLOUT_CHAIN_BYTES - (pages[0].base.end_byte_offset - scan.retainedCursor.anchorOffset)} : null;
+  // 多页链自此按实际读取量计量，累计不得超过链上限；此前已读取的页头与当前页收据扫描一并计入。
+  if (pages.length) ioMeter.getStore().limit = MAX_ROLLOUT_CHAIN_BYTES;
   const base = pages.length ? pages[0].base : head.payload.history_base;
   const old = {};
   const proof = read(previous, {...scan, rolloutEnd: base.end_byte_offset,
@@ -2883,18 +2981,21 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
   const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`,
     headSha256: sha256(first.bytes)};
   next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
-  return proof.verify((evidence, verifyPrefix) => {
+  return proof.verify(async (evidence, verifyPrefix) => {
     let review, reviewUnavailable;
     if (scan.adoptedReceipts) {
       try {
-        review = {...reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host, pages, budget),
+        review = {...await reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host, pages, scan.recover),
           discardedSha256: sha256(old.discarded)};
       } catch (error) {
+        // 取消与期限属于请求本身的终止，不能降级为“核验不可用”。
+        if (/^native-input-recovery-(?:cancelled|expired)$/.test(error.message)) throw error;
         reviewUnavailable = /^native-(?:adopted|input)-[a-z-]+$/.test(error.message)
           ? error.message : 'native-adopted-review-unavailable';
       }
     }
-    return publish(evidence, () => {
+    // 发布阶段（含调用方的 currentRoot 额外扫描与提交复核）不计入链读取预算，保证 inspect 与 bind 口径一致。
+    return ioMeter.exit(() => publish(evidence, () => {
       verifyPrefix();
       if (review) review.verify();
       else if (!next.sourceUnchanged()) {
@@ -2902,7 +3003,7 @@ function readNativeRolloutAncestor(previous, current, scan, nextScan, publish) {
         if (!witness || canonical(witness) !== canonical(nextWitness) || !after.head.equals(next.head) ||
             ['dev', 'ino', 'mode'].some(key => next.identity[key] !== after.identity[key])) throw new Error('native-input-evidence-changed');
       }
-    }, nextWitness, successorSource, review, reviewUnavailable);
+    }, nextWitness, successorSource, review, reviewUnavailable));
   });
 }
 
@@ -3529,7 +3630,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       tail = found.bytes; tailOffset = found.offset;
     }
     after = fs.fstatSync(fd, {bigint: true});
-  } catch (_) {
+  } catch (error) {
+    // 链读取预算超限必须保持原因，不能降级成一般读取失败。
+    if (error?.message === 'native-adopted-chain-limit-exceeded') throw error;
     return empty('transcript-read-failed');
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
