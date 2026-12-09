@@ -10,7 +10,7 @@
 
 - 受控 App Server 的交权工具和连续性 Skill 现向模型说明独占写权的转移入口，以及平行子任务的权限边界。 [实测记录](docs/operations/PLAN-v3.3.md#current-work)
 
-本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核同一任务的本地编排、执行与 Accord 实际作用。本期也适配 Claude Code、Antigravity、Pi 和 DeepSeek Harness，各自可用的入口和实测结果见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
+本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核同一任务的本地编排、执行与 Accord 实际作用。本期还验证了 Claude Code、Antigravity、Pi 和 DeepSeek Harness 的开发适配或宿主入口，具体范围见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
 
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 
@@ -47,7 +47,7 @@
 - 中英文快速安装说明将登记市场来源、安装并启用插件分成两步，并链接各入口的运行条件。[中文版](README.zh-CN.md#开始使用) · [英文版](README.md#get-started)
 - 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。主验证工作流在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。双语安装示例的检查现会核对公开标签实际指向的提交。[贡献指南](CONTRIBUTING.md)
 - Pi 开发扩展可按会话加载普通任务指导。一组启用、一组未启用的隔离会话都交付了可用的 Hook 文案改动。[实际对照](research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
-- Claude 开发包从共用源码构建，可移开整个 Codex 目录再生成。已有 dev.4 的插件成员和市场清单保持逐字节一致。[构建与入口](docs/architecture.md#local-claude-code-candidate)
+- Claude 开发包从共用源码构建，可移开整个 Codex 目录再生成。迁移时核对了 Claude dev.4，插件成员和市场清单逐字节一致。[构建与入口](docs/architecture.md#local-claude-code-candidate)
 
 ## 3.3.19（2026-11-21）
 
