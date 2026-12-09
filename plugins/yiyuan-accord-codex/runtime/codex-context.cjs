@@ -21,8 +21,7 @@ const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
 const MAX_ROLLOUT_DATE_SPAN = 14;
 // 整条链遍历日期目录时共享的目录条目预算。
 const MAX_ROLLOUT_DIRECTORY_ENTRIES = 50000;
-// 多页续绑期间按实际读取字节计量（页头、当前页收据扫描、保留页重核、被替换尾部与逐页读取），
-// 超出链上限即拒绝；单跳路径不设上限，行为保持不变。
+// 多页累计实际读取量，含提交重验。单跳不设累计上限。
 const ioMeter = new AsyncLocalStorage();
 const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -180,7 +179,8 @@ async function readSliceYielding(fd, position, length, recover, rowLimit = null)
     chargeRead(bytes);
     if (fs.readSync(fd, buffer, offset, bytes, position + offset) !== bytes) throw new Error('transcript-short-read');
     if (rowLimit !== null) {
-      for (let at = buffer.indexOf(0x0a, offset); at !== -1 && at < offset + bytes; at = buffer.indexOf(0x0a, at + 1)) {
+      const chunk = buffer.subarray(offset, offset + bytes);
+      for (let at = chunk.indexOf(0x0a); at !== -1; at = chunk.indexOf(0x0a, at + 1)) {
         if (++rows > rowLimit) throw new Error('native-adopted-successor-inputs-incomplete');
       }
     }
@@ -2045,7 +2045,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const checkUnsealed = Boolean(ancestor && scan.adoptedReceipts);
   let unsealedTriplet = null, optionalTriplet = null, unsealedUnpaired = false;
   if (!ancestor && scan.adoptedReceipts && scan.expectedPermissionsHash) permissionsHash = scan.expectedPermissionsHash;
-  const adoptedCalls = new Map(), adoptedSeenCalls = new Set(), adoptedUnanswered = new Map();
+  const effectCallLimit = 64;
+  const adoptedCalls = [], adoptedSeenCalls = new Set(), adoptedUnanswered = new Map();
+  const rememberAdoptedCall = (entry) => {
+    adoptedSeenCalls.add(entry.id);
+    // Retain one extra entry so truncated effect evidence cannot be published.
+    if (adoptedCalls.length <= effectCallLimit) adoptedCalls.push(entry);
+  };
   let adoptedHadWork = false, adoptedAmbiguousCalls = false, adoptedTurnStartOffset = null;
   let pendingAdoptedAbortNotice = null;
   const adoptedTerminations = [];
@@ -2053,6 +2059,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const pushAdoptedInterruption = (entry) => {
     const hasWork = Boolean(entry.hadWork || entry.calls.length > 0);
     if (!(hasWork || entry.terminalError || entry.reason === 'budget_limited' || entry.reason === 'server_overloaded')) return;
+    if (entry.calls.length > effectCallLimit) throw new Error('native-adopted-effect-review-over-limit');
     adoptedTerminations.push({
       turnId: entry.turnId, sourceRef, startOffset: entry.startOffset, endOffset: entry.endOffset,
       endRef: entry.endRef, endSha256: entry.endSha256, endReason: entry.endReason,
@@ -2063,7 +2070,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   };
   const resetAdoptedTurnTracking = (startOff = null) => {
     adoptedTurnStartOffset = startOff;
-    adoptedCalls.clear(); adoptedSeenCalls.clear(); adoptedUnanswered.clear();
+    adoptedCalls.length = 0; adoptedSeenCalls.clear(); adoptedUnanswered.clear();
     adoptedHadWork = false; adoptedAmbiguousCalls = false;
   };
   const recordAdoptedTermination = (term, endLine, endRow, notice) => {
@@ -2072,8 +2079,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       turnId: turn, startOffset: startOff, endOffset: endRow.offset + endRow.bytes.length + 1,
       endRef: `${sourceRef}#byte=${notice ? notice.offset : endRow.offset}`,
       endSha256: sha256((notice ? notice : endRow).bytes),
-      endReason: terminationEndReason(term, false), terminalError: term.terminalError, reason: term.reason,
-      calls: [...adoptedCalls.values()], unansweredCalls: [...adoptedUnanswered.values()], hadWork: adoptedHadWork,
+      endReason: term.type === 'task_complete' && !term.terminalError
+        ? 'completed-with-unanswered-calls' : terminationEndReason(term, false),
+      terminalError: term.terminalError, reason: term.reason,
+      calls: [...adoptedCalls], unansweredCalls: [...adoptedUnanswered.values()], hadWork: adoptedHadWork,
     });
     composerBoundary = {ordinal: endLine.ordinal, at: term.at, closedTurn: turn, fromModel: model, mode: turnMode};
     adoptedBoundary = {...composerBoundary, context: previousContext, permissionsHash};
@@ -2182,6 +2191,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else if (activity && !interrupted && !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef)) activity = null;
     const digest = sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
+    if (checkUnsealed && !sealed && (event === 'task_complete' || event === 'turn_aborted') && payload.turn_id === turn) {
+      for (const call of unanswered.values()) {
+        if (call.requestOffset >= scan.retainedCursor.endOffset) continue;
+        const open = {...call, name: null, replyOffset: null, replySha256: null};
+        rememberAdoptedCall(open);
+        adoptedUnanswered.set(open.id, open);
+      }
+    }
     if (scan.adoptedReceipts && !sealed && pendingAdoptedAbortNotice) {
       const pendingNotice = pendingAdoptedAbortNotice;
       pendingAdoptedAbortNotice = null;
@@ -2203,33 +2220,37 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const noActiveTurn = scan.adoptedReceipts && !sealed && !chain && !update &&
       (afterClosure || Boolean(interrupted) || taskStart && taskStart.payload.turn_id !== turn);
     if (scan.adoptedReceipts && !sealed && line.type === 'response_item' && payload) {
-      const id = payload.call_id;
+      const id = payload.call_id, callTurn = payload.internal_chat_message_metadata_passthrough?.turn_id;
+      const wrongTurn = callTurn != null && callTurn !== turn;
       if (['function_call', 'custom_tool_call', 'function_call_output', 'custom_tool_call_output', 'local_shell_call'].includes(payload.type) &&
           noActiveTurn) {
         return empty('native-input-control-needs-reconciliation');
       }
       if (['function_call', 'custom_tool_call'].includes(payload.type)) {
-        if (!boundedText(id, 200) || adoptedSeenCalls.has(id) || adoptedCalls.size >= 64 ||
-            payload.internal_chat_message_metadata_passthrough?.turn_id != null &&
-              payload.internal_chat_message_metadata_passthrough.turn_id !== turn) {
+        if (!boundedText(id, 200) || adoptedSeenCalls.has(id) || unanswered.has(id) ||
+            adoptedUnanswered.size >= effectCallLimit || wrongTurn) {
           adoptedAmbiguousCalls = true;
         } else {
           const entry = {id, kind: payload.type, name: boundedText(payload.name, 200) ? payload.name : null,
             requestOffset: row.offset, requestSha256: digest, replyOffset: null, replySha256: null};
-          adoptedCalls.set(id, entry);
-          adoptedSeenCalls.add(id);
+          rememberAdoptedCall(entry);
           adoptedUnanswered.set(id, entry);
           adoptedHadWork = true;
         }
       } else if (['function_call_output', 'custom_tool_call_output'].includes(payload.type)) {
-        const request = boundedText(id, 200) ? adoptedUnanswered.get(id) : null;
-        if (!request || payload.type !== request.kind + '_output' ||
-            payload.internal_chat_message_metadata_passthrough?.turn_id != null &&
-              payload.internal_chat_message_metadata_passthrough.turn_id !== turn) {
+        // A reply may cross the seal only with the exact open request and turn.
+        const prefix = stream && !ambiguousCalls && callTurn === turn && !adoptedSeenCalls.has(id) ? unanswered.get(id) : null;
+        const sealedCall = prefix && prefix.requestOffset < scan.retainedCursor.endOffset ? prefix : null;
+        const request = boundedText(id, 200) ? adoptedUnanswered.get(id) ?? sealedCall : null;
+        if (!request || payload.type !== request.kind + '_output' || wrongTurn) {
           adoptedAmbiguousCalls = true;
         } else {
-          request.replyOffset = row.offset; request.replySha256 = digest;
-          adoptedUnanswered.delete(id);
+          if (request === sealedCall) {
+            rememberAdoptedCall({...request, name: null, replyOffset: row.offset, replySha256: digest});
+          } else {
+            request.replyOffset = row.offset; request.replySha256 = digest;
+            adoptedUnanswered.delete(id);
+          }
           adoptedHadWork = true;
         }
       } else if (payload.type === 'local_shell_call') {
@@ -2238,7 +2259,21 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     if (scan.adoptedReceipts && !sealed && event === 'item_completed' &&
         ['CommandExecution', 'McpToolCall', 'FileChange', 'SubAgentActivity', 'CollabAgentToolCall', 'Extension'].includes(payload?.item?.type)) {
-      if (noActiveTurn) return empty('native-input-control-needs-reconciliation');
+      if (noActiveTurn) {
+        const at = rolloutUtcTime(line.timestamp);
+        const closure = adoptedBoundary?.at;
+        if (!afterClosure || !closure || !at || at < closure || payload.thread_id !== binding.sessionId ||
+            payload.turn_id !== turn || !executionIdsMatch(payload, binding.sessionId, turn, turn) ||
+            !boundedText(payload.item.id, 200) ||
+            !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], ['metadata'])) {
+          return empty('native-input-control-needs-reconciliation');
+        }
+        // A late completion proves activity; the target effect remains open.
+        pushAdoptedInterruption({turnId: turn, startOffset: row.offset, endOffset: row.offset + row.bytes.length + 1,
+          endRef: location, endSha256: digest, endReason: 'late-native-tool-completion', calls: [], unansweredCalls: [], hadWork: true});
+        signals.push([row.offset, digest]);
+        continue;
+      }
       adoptedHadWork = true;
     }
     if (scan.adoptedReceipts && !sealed && (!stream || !activity || !taskStart || activeRootOffset === null) &&
@@ -2257,6 +2292,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         if (!boundedText(id, 200) || unanswered.has(id) || unanswered.size >= 64 ||
             payload.internal_chat_message_metadata_passthrough?.turn_id !== turn) {
           ambiguousCalls = true;
+          if (checkUnsealed && sealed && unanswered.size >= effectCallLimit) {
+            return empty('native-adopted-effect-review-over-limit');
+          }
         } else {
           lastCall = {id, kind: payload.type, requestOffset: row.offset, requestSha256: digest};
           unanswered.set(id, lastCall);
@@ -2325,9 +2363,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
               adoptedUnsealed: !sealed,
               adoptedStartOffset: adoptedTurnStartOffset ?? chain.startOffset ?? row.offset,
               adoptedEndOffset: row.offset + row.bytes.length + 1,
-              adoptedCallsSnapshot: [...adoptedCalls.values()],
+              adoptedCallsSnapshot: [...adoptedCalls],
               adoptedUnansweredSnapshot: [...adoptedUnanswered.values()],
-              adoptedHadWork: adoptedHadWork || Boolean(chain.work) || Boolean(adoptedCalls.size),
+              adoptedHadWork: adoptedHadWork || Boolean(chain.work) || Boolean(adoptedCalls.length),
               adoptedTermination: chainTerm});
             continue;
           }
@@ -2520,9 +2558,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             endReason: interrupted.termination ? terminationEndReason(interrupted.termination, false) : 'interrupted',
             terminalError: interrupted.termination?.terminalError ?? null,
             reason: interrupted.termination?.reason ?? 'interrupted',
-            calls: interrupted.adoptedCallsSnapshot ?? [...adoptedCalls.values()],
+            calls: interrupted.adoptedCallsSnapshot ?? [...adoptedCalls],
             unansweredCalls: interrupted.adoptedUnansweredSnapshot ?? [...adoptedUnanswered.values()],
-            hadWork: Boolean(interrupted.adoptedHadWork || interrupted.businessEffects === 'unverified' || adoptedCalls.size),
+            hadWork: Boolean(interrupted.adoptedHadWork || interrupted.businessEffects === 'unverified' || adoptedCalls.length),
           });
           resetAdoptedTurnTracking(row.offset);
         }
@@ -2538,7 +2576,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         adoptedUnsealed: Boolean(interrupted ? interrupted.unsealed : !sealed),
         adoptedStartOffset: interrupted?.adoptedStartOffset ?? adoptedTurnStartOffset ?? activeRootOffset ?? row.offset,
         adoptedEndOffset: interrupted?.abortEndOffset ?? (row.offset + row.bytes.length + 1),
-        adoptedCallsSnapshot: interrupted?.adoptedCallsSnapshot ?? [...adoptedCalls.values()],
+        adoptedCallsSnapshot: interrupted?.adoptedCallsSnapshot ?? [...adoptedCalls],
         adoptedUnansweredSnapshot: interrupted?.adoptedUnansweredSnapshot ?? [...adoptedUnanswered.values()],
         adoptedHadWork: Boolean(interrupted?.adoptedHadWork || adoptedHadWork || interrupted?.businessEffects === 'unverified' || lastCall || unanswered.size),
         adoptedTermination: interrupted?.termination ?? null,
@@ -2645,7 +2683,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
               adoptedAmbiguousCalls || !previousContext || !turnMode || !boundedText(model, 200)) {
             return empty('native-input-control-needs-reconciliation');
           }
-          if (payload.error != null) {
+          if (payload.error != null || adoptedUnanswered.size) {
             recordAdoptedTermination(term, line, row, null);
           } else {
             composerBoundary ??= {ordinal: line.ordinal, at: term.at, closedTurn: turn, fromModel: model, mode: turnMode};
@@ -2715,9 +2753,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       if (payload.turn_id !== turn) {
         if (scan.adoptedReceipts && !sealed) {
-          adoptedTurnStartOffset = taskStart?.payload?.turn_id === payload.turn_id ? startOffset : row.offset;
-          adoptedCalls.clear(); adoptedSeenCalls.clear(); adoptedUnanswered.clear();
-          adoptedHadWork = false; adoptedAmbiguousCalls = false;
+          resetAdoptedTurnTracking(taskStart?.payload?.turn_id === payload.turn_id ? startOffset : row.offset);
         }
         const nextHook = hooks[inputIndex];
         if (scan.renewOrigin && (unanswered.size || ambiguousCalls)) unresolvedBoundary = true;
@@ -2997,9 +3033,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           abortEndOffset: row.offset + row.bytes.length + 1,
           termination: adoptedTerm,
           adoptedStartOffset: adoptedTurnStartOffset ?? activeRootOffset ?? row.offset,
-          adoptedCallsSnapshot: [...adoptedCalls.values()],
+          adoptedCallsSnapshot: [...adoptedCalls],
           adoptedUnansweredSnapshot: [...adoptedUnanswered.values()],
-          adoptedHadWork: adoptedHadWork || adoptedCalls.size > 0 || Boolean(activity.work)});
+          adoptedHadWork: adoptedHadWork || adoptedCalls.length > 0 || Boolean(activity.work)});
         continue;
       }
       if (event === 'turn_aborted' && scan.adoptedReceipts && !sealed && !resumes[resumeIndex] && !interrupted &&
@@ -3487,9 +3523,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     if (!integer(size) || size < snapshot.size || !integer(limit) || limit > size || limit > MAX_LONG_BYTES ||
         ['dev', 'ino', 'mode'].some(key => identity[key] !== snapshot.identity[key]) ||
         !snapshot.sourceUnchanged(identity)) fail();
-    // 实际读取量由 AsyncLocalStorage 计量器在每个块读取前扣减；页面在检查后增长也不会越限。
     bytes = await readSliceYielding(fd, 0, limit, recover, 250000);
-    // 中间页切点之后的尾部是被丢弃回合；超过既有上限时不读取，由调用方拒绝。
+    // 仅回读符合长度限制的中间页废弃尾部。
     if (span && size - limit <= TAIL_BYTES) discarded = await readSliceYielding(fd, limit, size - limit, recover);
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
   } finally { fs.closeSync(fd); }
@@ -3499,7 +3534,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   if (!rows[0]?.bytes.equals(head.bytes) || !headerAt || headerAt < boundary.at || rows.length > 250000) fail();
   let remaining = [];
   if (span) {
-    // 已关闭的中间页：行数必须等于下一页 history_base 声明的序号跨度，回合由本页行确定。
+    // 下一页 history_base 给出本页行数。
     if (rows.length !== span.endOrdinal - base.end_ordinal_exclusive) fail();
     turns = [];
     for (let index = 1; index < rows.length; index++) {
@@ -3623,9 +3658,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         const expectedSettings = turnPreSettings ?? activeSettings;
         if (expectedSettings) {
           if (!settingsInEffect(payload, {...boundary, settings: expectedSettings})) fail();
-          // 页首在 task_started 之前且前页非零回合页（activeSettings 为空）的换页设置沿用零回合页同款连续性约束，
-          // 由 validateSettingsApplied、settingsInEffect、checkpointPermissionsMatch 与 validateWorldState（当前页另受 host.model 锁定）共同约束；
-          // 同页第 2 回合起发生模型切换时，必须绑定对应目标模型的 composerModelDelta 帧。
+          // 跨页继承已核设置。页内换模型时需要相应的宿主变更帧。
           if (started > 1 && payload.model !== prevTurnContext.model && turnModelDelta !== payload.model) fail();
         } else if (payload.model !== prevTurnContext.model || !samePath(payload.cwd, prevTurnContext.cwd) ||
             payload.effort !== prevTurnContext.effort) {
@@ -3667,7 +3700,9 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           const deltaModel = started === completed + 1 ? composerModelDelta(line, turnEdge) : null;
           if (deltaModel !== null && deltaModel === expectedModel) {
             turnModelDelta = deltaModel;
-          } else if (!environmentDelta(line) && !directoryDelta(line)) {
+          } else if (environmentDelta(line) || directoryDelta(line)) {
+            validateWorldState(payload.state, turnPreContext);
+          } else {
             fail();
           }
         } else {
@@ -3705,7 +3740,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const first = {...current, turnId: entries[0].turnId, model: firstContext.model};
   const headSha256 = sha256(head.bytes);
   const sourceRef = snapshot.sourceRef;
-  // 当前宿主只约束当前页的最后一个回合；已关闭的中间页由其自身回合与回执确定，不应比对当前宿主。
+  // 宿主调用身份只用于当前页。
   const evidence = await scanNativeInputsYielding(recover, rows, bytes, 0, first,
     {anchorHash: entries[0].promptSha256, captured: entries, collectSignals: true,
       adoptedReceipts: entries, yieldEvery: 512,
@@ -3947,7 +3982,7 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
   const parent = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
   if (!parent) throw new Error('native-input-evidence-changed');
   const pages = await rolloutPageChain(previous, current, next, head, parent, scan);
-  // 多页链自此按实际读取量计量，累计不得超过链上限；此前已读取的页头与当前页收据扫描一并计入。
+  // 计入定位收据和读取页头时已发生的 I/O。
   if (pages.length) {
     const meter = ioMeter.getStore();
     meter.limit = MAX_ROLLOUT_CHAIN_BYTES;
@@ -3979,7 +4014,7 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
       }
     }
     const meter = ioMeter.getStore();
-    // 发布阶段的辅助只读扫描（如 currentRoot）脱离链预算，但保留页与多页提交复核仍计入原计量器，保证 inspect 与 bind 口径一致。
+    // 只对链证明和提交重验沿用计量器。
     return ioMeter.exit(() => publish(evidence, () => ioMeter.run(meter, () => {
       verifyPrefix();
       if (review) review.verify();

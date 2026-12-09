@@ -1302,6 +1302,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         self.env.update(NODE_OPTIONS='--require="' + preload.as_posix() + '"', ACCORD_IO_METRICS=str(metrics), **extra)
         return metrics
 
+    @staticmethod
+    def function_replies(turn, *call_ids):
+        metadata = {'turn_id': turn}
+        return [rollout_item('function_call_output', call_id=call_id, output='ok',
+            internal_chat_message_metadata_passthrough=metadata) for call_id in call_ids]
+
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, meter=False,
                             old_effort=None, zero_tail=False, old_unsealed=None):
         """合成三页分页转录：保留页 -> 中间页 -> 当前页，逐页登记真实 Hook 回执。"""
@@ -1335,6 +1341,9 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         old_rows.extend(rollout_item('function_call', namespace='mcp__accord_state', name=name, call_id=ident,
             internal_chat_message_metadata_passthrough={'turn_id': old_turn})
             for name, ident in (('manage_task_state', 'call-bind'), ('inspect_task_state', 'call-read')))
+        if old_unsealed in ('paired-across-cut', 'unanswered-completion'):
+            old_rows.append(rollout_item('custom_tool_call', name='read_file', input='{}', call_id='crossing-call',
+                internal_chat_message_metadata_passthrough={'turn_id': old_turn}))
         self.write_rollout(old, rows_at(old_rows))
         contract = output_contract('Continue the approved work', 'Keep the output contract',
                                    unresolved=['Verify the earlier effect'])
@@ -1344,9 +1353,10 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         complete_bind = rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=10,
             completed_at_ms=10, item={'type': 'McpToolCall', 'id': 'call-bind', 'server': 'accord-state',
                 'tool': 'manage_task_state', 'status': 'completed'})
-        for row in rows_at([complete_bind], len(old_rows)):
+        results = [complete_bind, *self.function_replies(old_turn, 'call-bind', 'call-read')]
+        for row in rows_at(results, len(old_rows)):
             self.append_rollout(old, row)
-        next_old_ordinal = len(old_rows) + 1
+        next_old_ordinal = len(old_rows) + len(results)
         if old_unsealed == 'extra-turn':
             # 在旧检查点页提交后再走完一个完整的未封存普通回合，带用户项、完成项与真实 Hook 回执。
             old_t2, old_v2 = 'old-unsealed-root', 'Verify the retained baseline before paging.'
@@ -1377,9 +1387,28 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
                 self.append_rollout(old, row)
             next_old_ordinal += len(unsealed_head) + len(unsealed_tail)
         else:
-            for row in rows_at([close], next_old_ordinal):
+            suffix = []
+            if old_unsealed == 'paired-across-cut':
+                metadata = {'turn_id': old_turn}
+                suffix.append(rollout_item('custom_tool_call_output', call_id='crossing-call', output='read',
+                    internal_chat_message_metadata_passthrough=metadata))
+                for index in range(65):
+                    call_id = f'paired-{index}'
+                    suffix.extend([
+                        rollout_item('function_call', name='read_file', arguments='{}', call_id=call_id,
+                            internal_chat_message_metadata_passthrough=metadata),
+                        *self.function_replies(old_turn, call_id),
+                    ])
+            elif old_unsealed == 'unanswered-completion':
+                suffix.append(rollout_item('function_call', name='inspect_task_state', arguments='{}', call_id='pending',
+                    internal_chat_message_metadata_passthrough={'turn_id': old_turn}))
+            suffix.append(close)
+            if old_unsealed == 'paired-across-cut':
+                suffix.append(rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=9,
+                    completed_at_ms=11, item={'type': 'CommandExecution', 'id': 'late-completion', 'status': 'completed'}))
+            for row in rows_at(suffix, next_old_ordinal):
                 self.append_rollout(old, row)
-            next_old_ordinal += 1
+            next_old_ordinal += len(suffix)
         cut1, ordinal1 = old.stat().st_size, next_old_ordinal
 
         def page_path(stamp_tail, page):
@@ -1495,6 +1524,60 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         self.assertEqual(state['nativeInputOriginProof']['inputBasis']['source']['transcriptPath'], str(ctx['last']))
         self.assertEqual(ctx['old'].read_bytes(), ctx['old_bytes'])
         self.assertEqual(ctx['mid'].read_bytes(), ctx['mid_bytes'])
+
+    def write_ancestor(self, ctx, rows):
+        old, middle, last = ctx['old'], ctx['mid'], ctx['last']
+        self.write_rollout(old, ctx['rows_at'](rows, 0))
+        ordinal = len(rows)
+        for prior, target, parent, key in ((old, middle, self.OLD_PAGE, 'mid_rows'),
+                                           (middle, last, self.MID_PAGE, 'last_rows')):
+            page = deepcopy(ctx[key])
+            page[0] = ctx['base_row'](parent, ordinal, prior.stat().st_size)
+            self.write_rollout(target, ctx['rows_at'](page, ordinal))
+            ordinal += len(page)
+
+    def test_adopted_multi_page_chain_pairs_across_cut_and_retains_late_completion(self):
+        ctx = self.build_rollout_chain(old_unsealed='paired-across-cut')
+        rows = self.read_rollout(ctx['old'])
+        before = self.state_snapshot()
+        duplicate = deepcopy(rows)
+        pair = [row for row in duplicate if row['payload'].get('call_id') == 'crossing-call']
+        duplicate.insert(duplicate.index(pair[1]), deepcopy(pair[0]))
+        foreign = deepcopy(rows)
+        foreign[-1]['payload']['root_turn_id'] = 'foreign-root'
+        for damaged in (duplicate, foreign):
+            self.write_ancestor(ctx, damaged)
+            self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
+            self.assertEqual(self.state_snapshot(), before)
+        self.write_ancestor(ctx, rows)
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        effect, = review['terminatedTurns']
+        self.assertEqual((effect['endReason'], effect['callCount'], effect['businessEffects']),
+                         ('late-native-tool-completion', 0, 'unverified'))
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        self.assertIn('late-native-tool-completion', self.read_checkpoint()['unresolved'][-1])
+
+    def test_adopted_multi_page_chain_retains_unanswered_completed_turn(self):
+        ctx = self.build_rollout_chain(old_unsealed='unanswered-completion')
+        rows = self.read_rollout(ctx['old'])
+        turn = rows[-1]['payload']['turn_id']
+        notice = attributed_message(turn, 'developer', 'Interrupted before completion.',
+            'generic.turn_aborted', host_input_provenance())
+        abort = rollout_event('turn_aborted', turn_id=turn, root_turn_id=turn, reason='interrupted', completed_at=10)
+        self.write_ancestor(ctx, [*rows[:-1], notice, abort])
+        aborted, = ctx['preview']()['nativeInputEvidence']['adoptedReview']['terminatedTurns']
+        self.assertEqual((aborted['endReason'], aborted['unansweredCount']), ('interrupted', 2))
+        self.write_ancestor(ctx, rows)
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        effect, = review['terminatedTurns']
+        self.assertEqual((effect['endReason'], effect['unansweredCount'], effect['businessEffects']),
+                         ('completed-with-unanswered-calls', 2, 'unverified'))
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        self.assertIn('completed-with-unanswered-calls', self.read_checkpoint()['unresolved'][-1])
 
     def test_adopted_multi_page_chain_rejects_missing_misordered_and_altered_pages(self):
         ctx = self.build_rollout_chain()
@@ -2224,6 +2307,10 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         # 6) pre-context world_state(full: true) 声明了不同的本地工作目录
         deny_mid('pre-world-foreign-cwd', lambda r: r[3]['payload']['state'].update(
             environments={'environments': {'local': {'cwd': str(self.work.parent)}}}))
+        env = {'environments': {'local': {'cwd': str(self.work.parent)}}}
+        for catalog in ({}, {'tools': {}}):
+            deny_mid('pre-delta-foreign-cwd', lambda r: r.insert(3, rollout_record('world_state', {
+                'full': False, 'state': {'environments': env, **catalog}})))
         # 7) pre-context developer 消息属于其他 turn_id
         deny_mid('pre-dev-foreign-turn', lambda r: r.insert(4, {
             'timestamp': r[3]['timestamp'], 'ordinal': 0,
@@ -2333,13 +2420,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
                         notice['metadata'] = {'client_authored': False, 'history_sequence': 2, 'sampled_through_sequence': 1}
                         extra.append(notice)
                     old_rows[last_complete:last_complete] = extra
-                    self.write_rollout(old, ctx['rows_at'](old_rows, 0))
-                    mid_rows = deepcopy(ctx['mid_rows'])
-                    mid_rows[0] = ctx['base_row'](self.OLD_PAGE, len(old_rows), old.stat().st_size)
-                    self.write_rollout(ctx['mid'], ctx['rows_at'](mid_rows, len(old_rows)))
-                    last_rows = deepcopy(ctx['last_rows'])
-                    last_rows[0] = ctx['base_row'](self.MID_PAGE, len(old_rows) + len(mid_rows), ctx['mid'].stat().st_size)
-                    self.write_rollout(ctx['last'], ctx['rows_at'](last_rows, len(old_rows) + len(mid_rows)))
+                    self.write_ancestor(ctx, old_rows)
 
                     saved_old = old.read_bytes()
                     saved_mid = ctx['mid'].read_bytes()
@@ -2350,13 +2431,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
                         ctx_idx = next(i for i, r in enumerate(mut)
                                        if r['type'] == 'turn_context' and r['payload'].get('turn_id') == 'old-unsealed-root')
                         mut[ctx_idx]['payload']['sandbox_policy'] = {'type': 'danger-full-access'}
-                        self.write_rollout(old, ctx['rows_at'](mut, 0))
-                        mid_r = deepcopy(ctx['mid_rows'])
-                        mid_r[0] = ctx['base_row'](self.OLD_PAGE, len(mut), old.stat().st_size)
-                        self.write_rollout(ctx['mid'], ctx['rows_at'](mid_r, len(mut)))
-                        last_r = deepcopy(ctx['last_rows'])
-                        last_r[0] = ctx['base_row'](self.MID_PAGE, len(mut) + len(mid_r), ctx['mid'].stat().st_size)
-                        self.write_rollout(ctx['last'], ctx['rows_at'](last_r, len(mut) + len(mid_r)))
+                        self.write_ancestor(ctx, mut)
                         self.assertEqual(self.chain_reason(ctx), 'native-adopted-parent-inputs-incomplete')
                         self.assertEqual(self.state_snapshot(), before_esc)
                         old.write_bytes(saved_old)
@@ -2399,13 +2474,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         old = ctx['old']
         old_rows = self.read_rollout(old)
         old_rows[-1]['payload']['client_turn_id'] = 'client-unsealed-1'
-        self.write_rollout(old, ctx['rows_at'](old_rows, 0))
-        mid_r = deepcopy(ctx['mid_rows'])
-        mid_r[0] = ctx['base_row'](self.OLD_PAGE, len(old_rows), old.stat().st_size)
-        self.write_rollout(ctx['mid'], ctx['rows_at'](mid_r, len(old_rows)))
-        last_r = deepcopy(ctx['last_rows'])
-        last_r[0] = ctx['base_row'](self.MID_PAGE, len(old_rows) + len(mid_r), ctx['mid'].stat().st_size)
-        self.write_rollout(ctx['last'], ctx['rows_at'](last_r, len(old_rows) + len(mid_r)))
+        self.write_ancestor(ctx, old_rows)
         self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
 
         saved_old = old.read_bytes()
@@ -2417,13 +2486,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
             with self.subTest(fault=label):
                 cur = self.read_rollout(old)
                 mutator(cur)
-                self.write_rollout(old, ctx['rows_at'](cur, 0))
-                mr = deepcopy(ctx['mid_rows'])
-                mr[0] = ctx['base_row'](self.OLD_PAGE, len(cur), old.stat().st_size)
-                self.write_rollout(ctx['mid'], ctx['rows_at'](mr, len(cur)))
-                lr = deepcopy(ctx['last_rows'])
-                lr[0] = ctx['base_row'](self.MID_PAGE, len(cur) + len(mr), ctx['mid'].stat().st_size)
-                self.write_rollout(ctx['last'], ctx['rows_at'](lr, len(cur) + len(mr)))
+                self.write_ancestor(ctx, cur)
                 self.assertIn(self.chain_reason(ctx), ('native-adopted-parent-inputs-incomplete', 'native-input-control-needs-reconciliation'))
                 self.assertEqual(self.state_snapshot(), before)
             old.write_bytes(saved_old)
@@ -2465,7 +2528,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         unsealed_t, unsealed_v = 'old-unsealed-upd-src', 'Perform work before restart.'
         start_u = task_started(unsealed_t, unsealed_t, 'composer')
         start_u['payload'].update(started_at=11, collaboration_mode_kind='default')
-        pre_u = [complete_b, close_b, deepcopy(applied), start_u, deepcopy(perm),
+        pre_u = [complete_b, *self.function_replies(old_turn, 'c-b'), close_b, deepcopy(applied), start_u, deepcopy(perm),
                  rollout_record('turn_context', {**settings, 'turn_id': unsealed_t, 'root_turn_id': unsealed_t}),
                  rollout_item('message', id='u-src', role='user', content=[{'type': 'input_text', 'text': unsealed_v}],
                      internal_chat_message_metadata_passthrough={'turn_id': unsealed_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
@@ -2627,7 +2690,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         intr3_t, intr3_v = 'old-unsealed-p1a-abort', 'Start work before user interruption.'
         start3_u = task_started(intr3_t, intr3_t, 'composer')
         start3_u['payload'].update(started_at=11, collaboration_mode_kind='default')
-        pre3_u = [complete3_b, close3_b, deepcopy(applied3), start3_u, deepcopy(perm3),
+        pre3_u = [complete3_b, *self.function_replies(old3_turn, 'c-p1a-base'), close3_b,
+                  deepcopy(applied3), start3_u, deepcopy(perm3),
                   rollout_record('turn_context', {**settings3, 'turn_id': intr3_t, 'root_turn_id': intr3_t}),
                   rollout_item('message', id='u-p1a-src', role='user', content=[{'type': 'input_text', 'text': intr3_v}],
                       internal_chat_message_metadata_passthrough={'turn_id': intr3_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
@@ -2869,9 +2933,10 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         complete_bind = rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=10,
             completed_at_ms=10, item={'type': 'McpToolCall', 'id': 'call-bind', 'server': 'accord-state',
                 'tool': 'manage_task_state', 'status': 'completed'})
-        for row in rows_at([complete_bind, close], len(old_rows)):
+        results = [complete_bind, *self.function_replies(old_turn, 'call-bind', 'call-read'), close]
+        for row in rows_at(results, len(old_rows)):
             self.append_rollout(old, row)
-        cut, ordinal = old.stat().st_size, len(old_rows) + 2
+        cut, ordinal = old.stat().st_size, len(old_rows) + len(results)
 
         child = old.with_name(old.name.replace('00-00-00', '00-00-01').replace(
             'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef'))
