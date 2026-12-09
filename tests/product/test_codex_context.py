@@ -1266,7 +1266,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         return metrics
 
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, meter=False,
-                            old_effort=None, zero_tail=False):
+                            old_effort=None, zero_tail=False, old_unsealed=None):
         """合成三页分页转录：保留页 -> 中间页 -> 当前页，逐页登记真实 Hook 回执。"""
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
@@ -1307,9 +1307,43 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         complete_bind = rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=10,
             completed_at_ms=10, item={'type': 'McpToolCall', 'id': 'call-bind', 'server': 'accord-state',
                 'tool': 'manage_task_state', 'status': 'completed'})
-        for row in rows_at([complete_bind, close], len(old_rows)):
+        for row in rows_at([complete_bind], len(old_rows)):
             self.append_rollout(old, row)
-        cut1, ordinal1 = old.stat().st_size, len(old_rows) + 2
+        next_old_ordinal = len(old_rows) + 1
+        if old_unsealed == 'extra-turn':
+            # 在旧检查点页提交后再走完一个完整的未封存普通回合，带用户项、完成项与真实 Hook 回执。
+            old_t2, old_v2 = 'old-unsealed-root', 'Verify the retained baseline before paging.'
+            unsealed_start = task_started(old_t2, old_t2, 'composer')
+            unsealed_start['payload'].update(started_at=11, collaboration_mode_kind='default')
+            unsealed_head = [close, deepcopy(applied), unsealed_start,
+                rollout_record('turn_context', {**settings, 'turn_id': old_t2, 'root_turn_id': old_t2}),
+                rollout_item('message', id='user-old-2', role='user',
+                    content=[{'type': 'input_text', 'text': old_v2}],
+                    internal_chat_message_metadata_passthrough={'turn_id': old_t2,
+                        'content_item_kinds': ['user.text'],
+                        'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                rollout_event('item_completed', thread_id=session, turn_id=old_t2, started_at_ms=12, completed_at_ms=13,
+                    item={'type': 'UserMessage', 'id': 'user-old-2-done',
+                        'content': [{'type': 'text', 'text': old_v2, 'text_elements': []}]})]
+            for row in rows_at(unsealed_head, next_old_ordinal):
+                self.append_rollout(old, row)
+            meta['turn_id'] = old_t2
+            old_text2 = self.submit_native_prompt(old_v2, old, meta)['hookSpecificOutput']['additionalContext']
+            unsealed_tail = [
+                rollout_item('message', id='dev-old-2', role='developer',
+                    content=[{'type': 'input_text', 'text': old_text2}],
+                    internal_chat_message_metadata_passthrough={'turn_id': old_t2,
+                        'content_item_kinds': ['hooks.additional_context'],
+                        'content_item_metadata': [hook_input_provenance()]}),
+                rollout_event('task_complete', turn_id=old_t2, root_turn_id=old_t2, completed_at=14)]
+            for row in rows_at(unsealed_tail, next_old_ordinal + len(unsealed_head)):
+                self.append_rollout(old, row)
+            next_old_ordinal += len(unsealed_head) + len(unsealed_tail)
+        else:
+            for row in rows_at([close], next_old_ordinal):
+                self.append_rollout(old, row)
+            next_old_ordinal += 1
+        cut1, ordinal1 = old.stat().st_size, next_old_ordinal
 
         def page_path(stamp_tail, page):
             return old.with_name(old.name.replace('00-00-00', stamp_tail).replace(self.OLD_PAGE, page))
@@ -1371,8 +1405,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
             tail_turn, tail_text = 'mid-interrupted', 'Pause before the next deliverable.'
             tail_rows = root_rows(tail_turn, tail_text, permissions=False)
             tail_rows.append(notice_row(tail_text, mid))
-            if mid_tail == 'unreconciled-call':
-                tail_rows.append(rollout_item('function_call', call_id='unreconciled'))
+            if mid_tail in ('unreconciled-call', 'paired-call-output'):
+                tail_rows.append(rollout_item('function_call', name='write_file', arguments='{}', call_id='unreconciled',
+                    internal_chat_message_metadata_passthrough={'turn_id': tail_turn}))
+            if mid_tail == 'paired-call-output':
+                tail_rows.append(rollout_item('function_call_output', call_id='unreconciled', output='written',
+                    internal_chat_message_metadata_passthrough={'turn_id': tail_turn}))
             tail_rows.append(rollout_event('turn_aborted', turn_id=tail_turn, reason='interrupted'))
             for row in rows_at(tail_rows, ordinal2):
                 self.append_rollout(mid, row)
@@ -1495,16 +1533,220 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         self.assertFalse(self.review_chain(ctx, current, review['sha256'])['isError'])
         self.assertNotEqual(self.state_snapshot(), before)
 
-    def test_adopted_multi_page_chain_keeps_unreconciled_tail_effects_outside_review(self):
+    def test_adopted_multi_page_chain_retains_unverified_tail_effects_and_allows_independent_bind(self):
         ctx = self.build_rollout_chain(mid_tail='unreconciled-call')
         before = self.state_snapshot()
         current = ctx['preview']()
         evidence = current['nativeInputEvidence']
-        self.assertNotIn('adoptedReview', evidence, evidence)
-        self.assertEqual(evidence.get('adoptedReviewUnavailableReason'),
-                         'native-adopted-successor-inputs-incomplete', evidence)
-        self.assertTrue(self.review_chain(ctx, current, 'f' * 64)['isError'])
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+        review = evidence['adoptedReview']
+        effect, = review['discardedTailEffects']
+        self.assertEqual((effect['turnId'], effect['callCount'], effect['unansweredCount'], effect['businessEffects']),
+                         ('mid-interrupted', 1, 1, 'unverified'))
+        self.assertIn('precedingDiscardedEffects', review['pages'][1])
+        self.assertNotIn(str(ctx['mid']), json.dumps(review))
+
+        # 尾部若出现未配对工具输出等未识别记录，仍必须拒绝。
+        mid, original_mid = ctx['mid'], ctx['mid'].read_bytes()
+        rows = self.read_rollout(mid)
+        rows.insert(-1, {**rollout_item('function_call_output', call_id='stray-reply', output='ok',
+            internal_chat_message_metadata_passthrough={'turn_id': 'mid-interrupted'}),
+            'ordinal': rows[-1]['ordinal'], 'timestamp': rows[-1]['timestamp']})
+        rows[-1]['ordinal'] += 1
+        self.write_rollout(mid, rows)
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
         self.assertEqual(self.state_snapshot(), before)
+        mid.write_bytes(original_mid)
+
+        # 未决预算被原有条目填满时，新增尾部未决效果会因容量超限拒绝且保持原状态。
+        raw_state = json.loads(self.checkpoint_path().read_text(encoding='utf-8'))
+        raw_state['unresolved'] = [f'item-{i}-' + ('u' * 2030) for i in range(32)]
+        self.checkpoint_path().write_text(json.dumps(raw_state), encoding='utf-8')
+        capped = ctx['preview']()
+        cap_review = capped['nativeInputEvidence']['adoptedReview']
+        over = self.review_chain(ctx, capped, cap_review['sha256'], unresolved=raw_state['unresolved'])
+        self.assertTrue(over['isError'])
+        self.assertEqual(over['structuredContent']['reason'], 'interrupted-effect-review-capacity-exceeded')
+        self.checkpoint_path().write_bytes(before[self.checkpoint_path().name])
+
+        # 调用方试图用原 unresolved 清单覆盖时，仍强制追加并保留被替换尾部效果，同时允许独立可证后续推进。
+        result = self.review_chain(ctx, current, review['sha256'], unresolved=ctx['contract']['unresolved'])
+        self.assertFalse(result['isError'], result)
+        payload = result['structuredContent']
+        self.assertIn('do not replay already verified writes', payload['observation']['reviewAffectedWork'])
+        state = self.read_checkpoint()
+        self.assertEqual((state['revision'], state['mode'], state['reason']), (3, 'paused', 'Preserve the original pause'))
+        self.assertEqual(state['unresolved'][:1], ctx['contract']['unresolved'])
+        self.assertEqual(len(state['unresolved']), 2)
+        self.assertIn('Replaced rollout tail turn mid-interrupted', state['unresolved'][1])
+        self.assertIn('Tool output presence does not establish external effects', state['unresolved'][1])
+        self.assertIn('do not replay already verified writes', state['unresolved'][1])
+        retire = ctx['call']('manage_task_state', action='retire', epoch=state['epoch'], expectedRevision=3,
+                             result='Attempt early retire')
+        self.assertTrue(retire['isError'])
+        advance = ctx['call']('manage_task_state', action='bind', epoch=state['epoch'], expectedRevision=3,
+                              **{**ctx['contract'], 'unresolved': state['unresolved'],
+                                 'nextAction': 'Continue independent verified step'})
+        self.assertFalse(advance['isError'], advance)
+
+    def test_adopted_multi_page_chain_keeps_paired_tail_tool_output_unverified(self):
+        ctx = self.build_rollout_chain(mid_tail='paired-call-output')
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        effect, = review['discardedTailEffects']
+        self.assertEqual((effect['callCount'], effect['unansweredCount'], effect['businessEffects']), (1, 0, 'unverified'))
+        self.assertIsNotNone(effect['calls'][0]['replyOffset'])
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        state = self.read_checkpoint()
+        self.assertEqual(len(state['unresolved']), 2)
+        self.assertIn('with transport reply at bytes', state['unresolved'][1])
+        self.assertIn('Tool output presence does not establish external effects', state['unresolved'][1])
+
+    def test_adopted_multi_page_chain_pairs_unsealed_parent_inputs(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        before = self.state_snapshot()
+        old, mid = ctx['old'], ctx['mid']
+        original_old = old.read_bytes()
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
+        review = evidence['adoptedReview']
+        self.assertEqual((review['successorInputCount'], review['pageCount']), (2, 2))
+        self.assertEqual(evidence['adoptedAncestor']['recordCount'], 2)
+
+        old_rows = self.read_rollout(old)
+        user_idx = next(i for i, row in enumerate(old_rows)
+                        if row['type'] == 'response_item' and row['payload'].get('role') == 'user'
+                        and row['payload']['content'][0]['text'].startswith('Verify the retained baseline'))
+        comp_idx, hook_idx = user_idx + 1, user_idx + 2
+        self.assertEqual(old_rows[comp_idx]['payload']['item']['type'], 'UserMessage')
+        self.assertIn('hooks.additional_context', old_rows[hook_idx]['payload']['internal_chat_message_metadata_passthrough']['content_item_kinds'])
+
+        def relink_and_deny(label, mutator):
+            with self.subTest(fault=label):
+                rows = deepcopy(old_rows)
+                mutator(rows)
+                for idx, row in enumerate(rows):
+                    row['ordinal'] = idx
+                self.write_rollout(old, rows)
+                new_cut, new_ord = old.stat().st_size, len(rows)
+                mid_rows = self.read_rollout(mid)
+                mid_rows[0] = ctx['base_row'](self.OLD_PAGE, new_ord, new_cut)
+                self.write_rollout(mid, ctx['rows_at'](mid_rows, new_ord))
+                mid_cut, mid_ord = mid.stat().st_size, new_ord + len(mid_rows)
+                last_rows = self.read_rollout(ctx['last'])
+                last_rows[0] = ctx['base_row'](self.MID_PAGE, mid_ord, mid_cut)
+                self.write_rollout(ctx['last'], ctx['rows_at'](last_rows, mid_ord))
+                ev = ctx['preview']()['nativeInputEvidence']
+                self.assertIn('adoptedAncestor', ev)
+                self.assertNotIn('adoptedReview', ev, ev)
+                self.assertEqual(ev.get('adoptedReviewUnavailableReason'), 'native-adopted-parent-inputs-incomplete', ev)
+                self.assertEqual(self.state_snapshot(), before)
+            old.write_bytes(original_old)
+            mid.write_bytes(ctx['mid_bytes'])
+            self.write_rollout(ctx['last'], ctx['rows_at'](ctx['last_rows'], ctx['ordinal2']))
+
+        relink_and_deny('missing-completion', lambda r: r.pop(comp_idx))
+        relink_and_deny('missing-hook', lambda r: r.pop(hook_idx))
+        relink_and_deny('wrong-hook-epoch', lambda r: r[hook_idx]['payload']['content'][0].update(
+            text=r[hook_idx]['payload']['content'][0]['text'].replace('epoch=', 'epoch=wrong-')))
+        orphan_comp = deepcopy(old_rows[comp_idx])
+        relink_and_deny('orphan-completion', lambda r: r.insert(hook_idx + 1, orphan_comp))
+        orphan_hook = deepcopy(old_rows[hook_idx])
+        relink_and_deny('orphan-hook', lambda r: r.insert(hook_idx + 1, orphan_hook))
+
+        self.assertFalse(self.review_chain(ctx, current, review['sha256'])['isError'])
+
+    def test_adopted_multi_page_chain_rejects_unpaired_completions_and_hooks(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        mid, last = ctx['mid'], ctx['last']
+        original_mid = mid.read_bytes()
+        mid_rows = self.read_rollout(mid)
+        hook_pos = next(i for i, row in enumerate(mid_rows)
+                        if row['type'] == 'response_item' and row['payload'].get('role') == 'developer'
+                        and 'hooks.additional_context' in row['payload']['internal_chat_message_metadata_passthrough']['content_item_kinds'])
+        comp_pos = hook_pos - 1
+
+        def inject_and_check(label, extra, allowed):
+            with self.subTest(case=label):
+                rows = deepcopy(mid_rows)
+                rows.insert(hook_pos + 1, extra)
+                self.write_rollout(mid, ctx['rows_at'](rows, ctx['ordinal1']))
+                last_rows = deepcopy(ctx['last_rows'])
+                last_rows[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal1'] + len(rows), mid.stat().st_size)
+                self.write_rollout(last, ctx['rows_at'](last_rows, ctx['ordinal1'] + len(rows)))
+                ev = ctx['preview']()['nativeInputEvidence']
+                if allowed:
+                    self.assertIn('adoptedReview', ev, ev.get('adoptedReviewUnavailableReason'))
+                else:
+                    self.assertNotIn('adoptedReview', ev, ev)
+                    self.assertEqual(ev.get('adoptedReviewUnavailableReason'),
+                                     'native-adopted-successor-inputs-incomplete', ev)
+                    self.assertEqual(self.state_snapshot(), before)
+            mid.write_bytes(original_mid)
+            self.write_rollout(last, ctx['rows_at'](ctx['last_rows'], ctx['ordinal2']))
+
+        inject_and_check('orphan-completion', deepcopy(mid_rows[comp_pos]), allowed=False)
+        inject_and_check('orphan-session-hook', deepcopy(mid_rows[hook_pos]), allowed=False)
+        tool_notice = rollout_item('message', id='dev-tool-rec', role='developer',
+            content=[{'type': 'input_text', 'text': 'Accord tool recovery: a recent tool failed. Check its result and any possible effect. Retry a safe transient failure when another attempt can help. Honor denials and reconcile unknown effects before repeating a write. If this route adds no evidence, use an authorized alternative or produce the requested work from verified material now. Identify only the missing input that limits the rest.'}],
+            internal_chat_message_metadata_passthrough={'turn_id': 'mid-root-a', 'create_time': 1.0,
+                'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [{'provenance': {'type': 'tool'}}]})
+        tool_notice['metadata'] = {'client_authored': False, 'history_sequence': 2, 'sampled_through_sequence': 1}
+        inject_and_check('tool-recovery-notice', tool_notice, allowed=True)
+        entry_hook = rollout_item('message', id='dev-entry-hook', role='developer',
+            content=[{'type': 'input_text', 'text': 'Accord task entry: current coordination Skill body supplied by the native Hook.'}],
+            internal_chat_message_metadata_passthrough={'turn_id': 'mid-root-a', 'create_time': 1.0,
+                'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]})
+        inject_and_check('entry-hook-notice', entry_hook, allowed=True)
+        resume_hook = rollout_item('message', id='dev-resume-hook', role='developer',
+            content=[{'type': 'input_text', 'text': 'Accord: stored task evidence needs recovery reconciliation. Read checkpoint status and inspect current user/host authority, prior effects and writer ownership. A new native user input enters normally; snapshot'}],
+            internal_chat_message_metadata_passthrough={'turn_id': 'mid-root-a', 'create_time': 1.0,
+                'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]})
+        inject_and_check('session-start-resume-hook', resume_hook, allowed=True)
+        spoofed_provenance = rollout_item('message', id='dev-spoof-hook', role='developer',
+            content=[{'type': 'input_text', 'text': 'Unpaired non-recovery hook text'}],
+            internal_chat_message_metadata_passthrough={'turn_id': 'mid-root-a', 'create_time': 1.0,
+                'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [{'provenance': {'type': 'tool'}}]})
+        inject_and_check('spoofed-provenance-hook', spoofed_provenance, allowed=False)
+        truncated_prefix = rollout_item('message', id='dev-trunc-hook', role='developer',
+            content=[{'type': 'input_text', 'text': 'Accord task entry: spoofed custom instruction'}],
+            internal_chat_message_metadata_passthrough={'turn_id': 'mid-root-a', 'create_time': 1.0,
+                'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]})
+        inject_and_check('truncated-prefix-hook', truncated_prefix, allowed=False)
+
+    def test_adopted_multi_page_chain_switches_model_across_zero_turn_pages(self):
+        ctx = self.build_rollout_chain(zero_pages=2)
+        new_model = 'switched-model-zero-page'
+        z1, z2, mid, last = ctx['zeros'][0], ctx['zeros'][1], ctx['mid'], ctx['last']
+
+        def set_model(ts, model):
+            ts['model'] = model
+            ts['collaboration_mode']['settings']['model'] = model
+
+        z2_rows = self.read_rollout(z2)
+        set_model(z2_rows[2]['payload']['thread_settings'], new_model)
+        self.write_rollout(z2, z2_rows)
+
+        mid_rows = self.read_rollout(mid)
+        mid_rows[0] = ctx['base_row'](f'cccccccc-0000-4000-8000-{1:012x}', ctx['ordinal1'] + 6, z2.stat().st_size)
+        set_model(mid_rows[1]['payload']['thread_settings'], new_model)
+        mid_ctx = next(r for r in mid_rows if r['type'] == 'turn_context')['payload']
+        mid_ctx['model'] = new_model
+        mid_ctx['collaboration_mode']['settings']['model'] = new_model
+        mid_start = ctx['ordinal1'] + 6
+        self.write_rollout(mid, ctx['rows_at'](mid_rows, mid_start))
+
+        last_rows = self.read_rollout(last)
+        last_rows[0] = ctx['base_row'](self.MID_PAGE, mid_start + len(mid_rows), mid.stat().st_size)
+        self.write_rollout(last, ctx['rows_at'](last_rows, mid_start + len(mid_rows)))
+
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason'))
+        self.assertFalse(self.review_chain(ctx, current, evidence['adoptedReview']['sha256'])['isError'])
 
     def link_fake_pages(self, ctx, count, pad=0):
         """在保留页与当前页之间接入只有页头的占位中间页，用于核对链长与字节上限（上限在读取内容之前检查）。"""
@@ -1743,7 +1985,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         self.link_fake_pages(ctx, 16)
         self.assertEqual(self.chain_reason(ctx), 'native-adopted-chain-limit-exceeded')
         self.link_fake_pages(ctx, 15)
-        self.assertNotEqual(self.chain_reason(ctx), 'native-adopted-chain-limit-exceeded')
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
         self.assertEqual(self.state_snapshot(), before)
 
     def test_adopted_multi_page_chain_enforces_the_cumulative_byte_limit(self):

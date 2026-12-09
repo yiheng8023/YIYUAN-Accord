@@ -111,7 +111,9 @@ function statIdentity(stat) {
 
 function chargeRead(length) {
   const meter = ioMeter.getStore();
-  if (meter && (meter.used += length) > meter.limit) throw new Error('native-adopted-chain-limit-exceeded');
+  if (!meter) return;
+  if (meter.used + length > meter.limit) throw new Error('native-adopted-chain-limit-exceeded');
+  meter.used += length;
 }
 
 function readSlice(fd, position, length, chunkBytes = length) {
@@ -124,13 +126,13 @@ function readSlice(fd, position, length, chunkBytes = length) {
   return buffer;
 }
 
-// 分块读取并在块间让出事件循环、检查取消与期限；按换行数流式限制行数，超限不再继续读。
+// 分块读取并在块间让出事件循环、检查取消与期限；每块读前按真实读取量计费，并按换行数流式限制行数，超限即停读。
 async function readSliceYielding(fd, position, length, recover, rowLimit = null) {
-  chargeRead(length);
   const buffer = Buffer.alloc(length);
   let rows = 0;
   for (let offset = 0; offset < length; offset += TAIL_BYTES) {
     const bytes = Math.min(TAIL_BYTES, length - offset);
+    chargeRead(bytes);
     if (fs.readSync(fd, buffer, offset, bytes, position + offset) !== bytes) throw new Error('transcript-short-read');
     if (rowLimit !== null) {
       for (let at = buffer.indexOf(0x0a, offset); at !== -1 && at < offset + bytes; at = buffer.indexOf(0x0a, at + 1)) {
@@ -1574,6 +1576,45 @@ function goalChain(rows, binding, host, sourceRef, scan, accepted = null) {
       : 'native-execution-attribution-only; Goal context meaning and authority require review'};
 }
 
+// 识别原生 UserMessage 完成事件与本会话的用户输入 Hook 注入消息，防止孤立完成项或孤立 Hook 漏检。
+function isUserMessageCompletion(line) {
+  return line?.type === 'event_msg' && line.payload?.type === 'item_completed' && line.payload.item?.type === 'UserMessage';
+}
+
+const SESSION_START_RESUME_PREFIX =
+  'Accord: stored task evidence needs recovery reconciliation. ' +
+  'Read checkpoint status and inspect current user/host authority, prior effects and writer ownership. ' +
+  'A new native user input enters normally;';
+const SESSION_START_COMPACT_PREFIX =
+  'Accord context recovery: saved evidence. Accord task entry: verify the current goal, authority, pauses, ' +
+  'input loss, interruptions and pending effects before dependent work. ';
+const SUBAGENT_HOOK_NOTICE =
+  'Accord root checkpoint is unchanged. This event belongs to a subagent; reconcile its input, authority and ' +
+  'continuation through its own native task state. Parent checkpoint files are not this task\'s state.';
+const ENTRY_GUIDANCE_PREFIX = 'Accord task entry: current coordination Skill body supplied by the native Hook.';
+
+function isSessionInputHook(line, sessionId) {
+  const p = line?.payload, meta = p?.internal_chat_message_metadata_passthrough;
+  if (line?.type !== 'response_item' || p?.type !== 'message' || p.role !== 'developer' || !Array.isArray(p.content)) return false;
+  const allText = p.content.length > 0 && p.content.every(item => item?.type === 'input_text' && typeof item.text === 'string');
+  const texts = p.content.filter(item => item?.type === 'input_text' && typeof item.text === 'string').map(item => item.text);
+  if (texts.some(value => value.includes(`Native input receipt: session=${sessionId};`) ||
+      value.includes('Native input receipt: session=') ||
+      value.startsWith('Accord input/state notice.') ||
+      value.startsWith('Accord retained this native input as quarantined text.'))) return true;
+  if (!Array.isArray(meta?.content_item_kinds) || !meta.content_item_kinds.includes('hooks.additional_context')) return false;
+  // hooks.additional_context 消息只能包含单一纯文本系统提示，其他形态（混入部件、篡改 provenance 或截断伪造前缀）一律视作未核销。
+  if (!allText || p.content.length !== 1) return true;
+  const body = texts[0];
+  if (body === TOOL_RECOVERY_NOTICE && (isHookHostAttribution(meta.content_item_metadata) ||
+      canonical(meta.content_item_metadata) === canonical([{provenance: {type: 'tool'}}]))) return false;
+  if (!isHookHostAttribution(meta.content_item_metadata)) return true;
+  return !(body === SUBAGENT_HOOK_NOTICE ||
+    body.startsWith(ENTRY_GUIDANCE_PREFIX) ||
+    body.startsWith(SESSION_START_COMPACT_PREFIX) ||
+    body.startsWith(SESSION_START_RESUME_PREFIX));
+}
+
 function typedHumanInput(payload, turnId) {
   const meta = payload?.internal_chat_message_metadata_passthrough;
   return boundedText(turnId, 200) && payload?.type === 'message' && payload.role === 'user' && boundedText(payload.id, 200) &&
@@ -1779,6 +1820,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     messageSha256: prev.endHash, sourceRef: ref, recordOffset: offset, recordSha256: hash, endReason: prev.reason,
     ...(prev.abortRef ? {abortSourceRef: prev.abortRef, abortSha256: prev.abortHash} : {}),
     lastCall: prev.lastCall, unansweredCalls: prev.unanswered, businessEffects: prev.effects});
+  const checkUnsealed = Boolean(ancestor && scan.adoptedReceipts);
+  let unsealedTriplet = null, optionalTriplet = null, unsealedUnpaired = false;
   const seenTurnContexts = new Set([turn]);
   let index = stream ? start - 1 : -1;
   for (const row of stream ? stream.rows() : rows) {
@@ -1807,6 +1850,42 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     previousOrdinal = line.ordinal ?? null;
     const user = line.type === 'response_item' && payload?.role === 'user';
     const sealed = row.offset < scan.retainedCursor?.endOffset;
+    if (checkUnsealed && !sealed) {
+      let consumedByTriplet = false;
+      if (unsealedTriplet) {
+        unsealedTriplet.rows.push(row);
+        consumedByTriplet = true;
+        if (unsealedTriplet.rows.length === 3) {
+          if (!recentCapturedInput(unsealedTriplet.rows, unsealedTriplet.binding,
+              {recentReceipt: unsealedTriplet.receipt, media: true},
+              recentReceiptMarker(unsealedTriplet.binding, unsealedTriplet.receipt), sourceRef)) {
+            unsealedUnpaired = true;
+          }
+          unsealedTriplet = null;
+        }
+      } else if (optionalTriplet) {
+        if (optionalTriplet.rows.length === 1) {
+          if (isUserMessageCompletion(line)) {
+            optionalTriplet.rows.push(row);
+            consumedByTriplet = true;
+          } else {
+            optionalTriplet = null;
+          }
+        } else if (optionalTriplet.rows.length === 2) {
+          optionalTriplet.rows.push(row);
+          consumedByTriplet = true;
+          if (!recentCapturedInput(optionalTriplet.rows, optionalTriplet.binding,
+              {recentReceipt: optionalTriplet.receipt, media: true},
+              recentReceiptMarker(optionalTriplet.binding, optionalTriplet.receipt), sourceRef)) {
+            unsealedUnpaired = true;
+          }
+          optionalTriplet = null;
+        }
+      }
+      if (!consumedByTriplet && (isUserMessageCompletion(line) || isSessionInputHook(line, binding.sessionId))) {
+        unsealedUnpaired = true;
+      }
+    }
     const origin = matchOrigin?.(row, line);
     // A later turn can include a previously reconciled human record.
     if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
@@ -2301,6 +2380,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       } else if (expected && !hostContext && (!expected.turnId || expected.turnId === turn)) {
         return empty('native-captured-input-prefix-mismatch');
       }
+      if (checkUnsealed && !sealed && !hostContext) {
+        if (unsealedTriplet) unsealedUnpaired = true;
+        if (hookMatch) {
+          if (!boundedText(expected.epoch, 200)) unsealedUnpaired = true;
+          else unsealedTriplet = {rows: [row], receipt: expected, binding: {...binding, turnId: turn, model}};
+          optionalTriplet = null;
+        } else if (sourceMatch && boundedText(sourced[sourceIndex]?.epoch, 200)) {
+          optionalTriplet = {rows: [row], receipt: sourced[sourceIndex], binding: {...binding, turnId: turn, model}};
+        }
+      }
       const rawJson = stateGoal ? row.bytes.toString('utf8') : null;
       const content = stateGoal ? {supported: true, prompt: rawJson, parts: [{partIndex: 0, type: 'text',
         format: 'control-json', textChars: [...rawJson].length, sha256: digest}]} :
@@ -2469,7 +2558,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   // The future reader starts at this context and cannot use older attribution.
   const nextOffset = nextIndex > start && retryOrigin(rows.slice(nextIndex), next.source, next.promptSha256) === 0
     ? rows[nextIndex].offset : null;
+  if (checkUnsealed && (unsealedTriplet !== null || optionalTriplet?.rows.length === 2)) unsealedUnpaired = true;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
+    ...(checkUnsealed ? {unsealedInputsVerified: !unsealedUnpaired} : {}),
     ...(scan.adoptedReceipts ? {adoptedBoundary: adoptedBoundary?.closedTurn === turn ? adoptedBoundary : null} : {}),
     ...(scan.renewOrigin ? {independentOrigin: {...independentOrigin,
       signalsSha256: sha(signals.filter(([offset]) => offset >= independentOrigin.offset))}, sealedInputs: inputIndex} : {}),
@@ -2611,8 +2702,9 @@ function inspectNativeInputs(binding, scan) {
 // with effects or an unrecognized control stays outside this binding path.
 async function reviewAdoptedRollout(previous, current, snapshot, ancestor, discarded, receipts, host, pages = [], recover = null) {
   const {records, adoptedBoundary: boundary} = ancestor;
-  if (!boundary?.at || !boundary.mode || !boundary.context || ancestor.pendingInputs.length ||
-      records.some(row => !row.captured || !row.supported) || !discarded || receipts.length <= records.length) {
+  if (ancestor.unsealedInputsVerified === false || !boundary?.at || !boundary.mode || !boundary.context ||
+      ancestor.pendingInputs.length || records.some(row => !row.captured || !row.supported) || !discarded ||
+      receipts.length <= records.length) {
     throw new Error('native-adopted-parent-inputs-incomplete');
   }
   // A source-attested record can be added to the receipt after its native
@@ -2634,27 +2726,40 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
   const seenTurns = new Set(records.map(row => row.turnId));
   let edge = boundary, tail = discarded, tailRef = ancestor.sourceRef, rest = receipts.slice(records.length);
   let firstDiscarded = null, result = null, inputCount = 0, firstInput = null;
-  const reviewed = [], verifiers = [];
+  const reviewed = [], verifiers = [], discardedEffects = [];
   for (const [hop, page] of hops.entries()) {
     const base = parseRow(completeLines(page.snapshot.head, 0, false)[0]).payload.history_base;
     const abandoned = tail.length ? rest[0] : null;
     const discardedInput = discardedRolloutTail(tail, base.end_byte_offset, base.end_ordinal_exclusive,
-      previous, abandoned, edge, edge.context, tailRef);
+      previous, abandoned, edge, edge.context, tailRef, true);
     if (abandoned) {
       if (seenTurns.has(abandoned.turnId)) throw new Error('native-adopted-successor-inputs-incomplete');
       seenTurns.add(abandoned.turnId);
     }
     rest = rest.slice(Number(Boolean(abandoned)));
     if (discardedInput === false || !rest.length) throw new Error('native-adopted-successor-inputs-incomplete');
-    if (!hop) firstDiscarded = discardedInput;
-    const preceding = {precedingDiscardedSha256: sha256(tail), ...(discardedInput ? {precedingDiscardedInput: discardedInput} : {})};
+    let cleanDiscarded = discardedInput;
+    let precedingEffect = null;
+    if (discardedInput?.tailEffects) {
+      const effect = discardedInput.tailEffects;
+      const {tailEffects: _effect, ...inputOnly} = discardedInput;
+      cleanDiscarded = inputOnly;
+      discardedEffects.push(effect);
+      precedingEffect = {turnId: effect.turnId, endRef: effect.endRef, endSha256: effect.endSha256,
+        endReason: effect.endReason, callCount: effect.callCount,
+        unansweredCount: effect.unansweredCalls.length, businessEffects: 'unverified'};
+    }
+    if (!hop) firstDiscarded = cleanDiscarded;
+    const preceding = {precedingDiscardedSha256: sha256(tail),
+      ...(cleanDiscarded ? {precedingDiscardedInput: cleanDiscarded} : {}),
+      ...(precedingEffect ? {precedingDiscardedEffects: precedingEffect} : {})};
     if (page.final) {
       const turns = rest.map(entry => entry.turnId).filter((turn, i) => i === 0 || turn !== rest[i - 1].turnId);
       if (rest.some(entry => entry.source !== 'native-input-event') ||
           new Set(turns).size !== turns.length || turns.some(turn => seenTurns.has(turn)) || turns.at(-1) !== current.turnId) {
         throw new Error('native-adopted-successor-inputs-incomplete');
       }
-      result = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, turns, host, discardedInput, null, recover);
+      result = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, turns, host, cleanDiscarded, null, recover);
       inputCount += result.successorInputCount;
       firstInput ??= result.firstInput;
       reviewed.push({role: 'current', sourceId: result.prefix.sourceId, headSha256: result.prefix.headSha256,
@@ -2663,7 +2768,7 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
       break;
     }
     recover?.();
-    const read = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, discardedInput, page.cut, recover);
+    const read = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, cleanDiscarded, page.cut, recover);
     if (!read.discarded || read.turns.some(turn => seenTurns.has(turn))) {
       throw new Error(read.discarded ? 'native-adopted-successor-inputs-incomplete' : 'native-adopted-parent-inputs-incomplete');
     }
@@ -2677,8 +2782,9 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
     tailRef = page.snapshot.sourceRef;
     rest = read.rest;
   }
-  if (!pages.length) return result;
+  if (!pages.length) return discardedEffects.length ? {...result, discardedEffects} : result;
   return {...result, discardedInput: firstDiscarded, firstInput, successorInputCount: inputCount, pages: reviewed,
+    ...(discardedEffects.length ? {discardedEffects} : {}),
     verify: () => { for (const verify of verifiers) verify(); }};
 }
 
@@ -2787,8 +2893,11 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     if (entries.some(entry => entry.source !== 'native-input-event')) fail();
   }
   let started = 0, completed = 0, firstContext = null;
+  const userCompletions = [], sessionHooks = [];
   for (let index = 1; index < rows.length; index++) {
     const line = parseRow(rows[index]), payload = line?.payload;
+    if (isUserMessageCompletion(line)) userCompletions.push(index);
+    if (isSessionInputHook(line, current.sessionId)) sessionHooks.push(index);
     if (line?.ordinal !== base.end_ordinal_exclusive + index) fail();
     if (line.type === 'event_msg' && payload?.type === 'task_started') {
       const trigger = payload.turn_attribution?.turn_trigger;
@@ -2820,13 +2929,20 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     throw new Error(evidence.reason || 'native-adopted-successor-inputs-incomplete');
   }
   const indices = new Map(rows.map((row, index) => [row.offset, index]));
+  const pairedCompletions = new Set(), pairedHooks = new Set();
   const witnesses = evidence.records.map((row, index) => {
     const receipt = entries[index], at = indices.get(row.recordOffset), binding = {...current, turnId: receipt.turnId};
     const witness = recentCapturedInput(rows.slice(at, at + 3), binding, {recentReceipt: receipt},
       recentReceiptMarker(binding, receipt), sourceRef);
     if (!witness) fail();
+    pairedCompletions.add(at + 1);
+    pairedHooks.add(at + 2);
     return witness;
   });
+  if (userCompletions.length !== pairedCompletions.size ||
+      userCompletions.some(index => !pairedCompletions.has(index)) ||
+      sessionHooks.length !== pairedHooks.size ||
+      sessionHooks.some(index => !pairedHooks.has(index))) fail();
   const latest = witnesses.at(-1), hookIndex = indices.get(evidence.records.at(-1).recordOffset) + 2;
   if (span) {
     // 中间页整段保留内容都纳入摘要：页边界、序号跨度、回合与 Hook 对应都由本页逐行确定。
@@ -2969,7 +3085,11 @@ function readNativeRolloutAncestorMetered(previous, current, scan, nextScan, pub
   if (!parent) throw new Error('native-input-evidence-changed');
   const pages = rolloutPageChain(previous, current, next, head, parent, scan);
   // 多页链自此按实际读取量计量，累计不得超过链上限；此前已读取的页头与当前页收据扫描一并计入。
-  if (pages.length) ioMeter.getStore().limit = MAX_ROLLOUT_CHAIN_BYTES;
+  if (pages.length) {
+    const meter = ioMeter.getStore();
+    meter.limit = MAX_ROLLOUT_CHAIN_BYTES;
+    if (meter.used > meter.limit) throw new Error('native-adopted-chain-limit-exceeded');
+  }
   const base = pages.length ? pages[0].base : head.payload.history_base;
   const old = {};
   const proof = read(previous, {...scan, rolloutEnd: base.end_byte_offset,
@@ -2989,14 +3109,15 @@ function readNativeRolloutAncestorMetered(previous, current, scan, nextScan, pub
         review = {...await reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host, pages, scan.recover),
           discardedSha256: sha256(old.discarded)};
       } catch (error) {
-        // 取消与期限属于请求本身的终止，不能降级为“核验不可用”。
-        if (/^native-input-recovery-(?:cancelled|expired)$/.test(error.message)) throw error;
+        // 取消、期限与链读取预算超限属于本次核验的硬终止，不继续执行后续扫描，也不降级为核验不可用。
+        if (/^(?:native-input-recovery-(?:cancelled|expired)|native-adopted-chain-limit-exceeded)$/.test(error.message)) throw error;
         reviewUnavailable = /^native-(?:adopted|input)-[a-z-]+$/.test(error.message)
           ? error.message : 'native-adopted-review-unavailable';
       }
     }
-    // 发布阶段（含调用方的 currentRoot 额外扫描与提交复核）不计入链读取预算，保证 inspect 与 bind 口径一致。
-    return ioMeter.exit(() => publish(evidence, () => {
+    const meter = ioMeter.getStore();
+    // 发布阶段的辅助只读扫描（如 currentRoot）脱离链预算，但保留页与多页提交复核仍计入原计量器，保证 inspect 与 bind 口径一致。
+    return ioMeter.exit(() => publish(evidence, () => ioMeter.run(meter, () => {
       verifyPrefix();
       if (review) review.verify();
       else if (!next.sourceUnchanged()) {
@@ -3004,7 +3125,7 @@ function readNativeRolloutAncestorMetered(previous, current, scan, nextScan, pub
         if (!witness || canonical(witness) !== canonical(nextWitness) || !after.head.equals(next.head) ||
             ['dev', 'ino', 'mode'].some(key => next.identity[key] !== after.identity[key])) throw new Error('native-input-evidence-changed');
       }
-    }, nextWitness, successorSource, review, reviewUnavailable));
+    }), nextWitness, successorSource, review, reviewUnavailable));
   });
 }
 
@@ -3123,40 +3244,115 @@ function inspectNativeRolloutRotation(previous, current, scan, nextScan) {
   return {...currentEvidence, reason: 'bound-native-rollout-rotation', rotationParent: parent};
 }
 
-function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, priorContext, sourceRef) {
+function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, priorContext, sourceRef, allowEffects = false) {
   if (!bytes.length) return receipt ? false : null;
   if (!receipt || bytes.at(-1) !== 10) return false;
   const rows = completeLines(bytes, offset, false), lines = rows.map(parseRow);
   if (lines.length < 6 || !lines.every((line, i) => line?.ordinal === ordinal + i)) return false;
   const times = lines.map(line => rolloutUtcTime(line.timestamp));
   if (times.some((at, i) => !at || at < (i ? times[i - 1] : edge.at))) return false;
-  const [start, context] = lines, end = lines.at(-1);
-  const turn = receipt.turnId, binding = {...previous, turnId: turn, model: context.payload?.model};
+  const start = lines[0], end = lines.at(-1), turn = receipt.turnId;
   const aborted = end.payload;
+  if (!allowEffects) {
+    const context = lines[1];
+    const binding = {...previous, turnId: turn, model: context.payload?.model};
+    if (start.type !== 'event_msg' || start.payload?.type !== 'task_started' || start.payload.turn_id !== turn ||
+        !ordinaryRootStart(start.payload, binding, edge, start.payload.turn_attribution?.turn_trigger === 'composer' ? 'composer' : null) ||
+        context.type !== 'turn_context' || context.payload?.turn_id !== turn ||
+        !executionIdsMatch(context.payload, binding.sessionId, turn, turn) ||
+        !sameCheckpointSettings(priorContext, context.payload) ||
+        end.type !== 'event_msg' || aborted?.type !== 'turn_aborted' || aborted.reason !== 'interrupted' ||
+        aborted.turn_id !== turn || !executionIdsMatch(aborted, binding.sessionId, turn, turn)) return false;
+    const witness = recentCapturedInput(rows, binding, {recentReceipt: receipt}, recentReceiptMarker(binding, receipt), sourceRef);
+    const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
+    if (human < 2 || human + 2 >= lines.length - 1 || lines[human].payload.content.length !== 1) return false;
+    const content = lines[human].payload.content[0];
+    if (content.type !== 'input_text' || !content.text.trim()) return false;
+    const known = lines.slice(2, -1).every((line, i) => {
+      const index = i + 2;
+      if (index >= human && index <= human + 2) return true;
+      if (index > human + 2 && tokenCountEvent(line)) return true;
+      const p = line.payload, meta = p?.internal_chat_message_metadata_passthrough;
+      const kind = index < human ? 'additional_content.codex_apps_client_time_context' : 'generic.turn_aborted';
+      return line.type === 'response_item' && p?.type === 'message' && p.role === 'developer' &&
+        meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical([kind]) &&
+        isNonHookHostAttribution(meta.content_item_metadata) &&
+        Array.isArray(p.content) && p.content.length === 1 && p.content[0]?.type === 'input_text';
+    });
+    return known && witness;
+  }
+  const contextIndex = lines.findIndex(line => line.type === 'turn_context');
+  if (contextIndex < 1 || lines.length < contextIndex + 5) return false;
+  if (!lines.slice(1, contextIndex).every(line =>
+      directoryDelta(line) || environmentDelta(line) || toolDirectoryFrame(line, turn))) return false;
+  const context = lines[contextIndex], binding = {...previous, turnId: turn, model: context.payload?.model};
+  const endedNormally = end.type === 'event_msg' && aborted?.type === 'task_complete' &&
+    aborted.error == null && aborted.turn_id === turn && executionIdsMatch(aborted, binding.sessionId, turn, turn);
+  const endedAborted = end.type === 'event_msg' && aborted?.type === 'turn_aborted' &&
+    aborted.reason === 'interrupted' && aborted.turn_id === turn && executionIdsMatch(aborted, binding.sessionId, turn, turn);
   if (start.type !== 'event_msg' || start.payload?.type !== 'task_started' || start.payload.turn_id !== turn ||
       !ordinaryRootStart(start.payload, binding, edge, start.payload.turn_attribution?.turn_trigger === 'composer' ? 'composer' : null) ||
-      context.type !== 'turn_context' || context.payload?.turn_id !== turn ||
-      !executionIdsMatch(context.payload, binding.sessionId, turn, turn) ||
-      !sameCheckpointSettings(priorContext, context.payload) ||
-      end.type !== 'event_msg' || aborted?.type !== 'turn_aborted' || aborted.reason !== 'interrupted' ||
-      aborted.turn_id !== turn || !executionIdsMatch(aborted, binding.sessionId, turn, turn)) return false;
-  const witness = recentCapturedInput(rows, binding, {recentReceipt: receipt}, recentReceiptMarker(binding, receipt), sourceRef);
+      context.payload?.turn_id !== turn || !executionIdsMatch(context.payload, binding.sessionId, turn, turn) ||
+      !sameCheckpointSettings(priorContext, context.payload) || !(endedNormally || endedAborted)) return false;
+  const witness = recentCapturedInput(rows, binding, {recentReceipt: receipt, media: true}, recentReceiptMarker(binding, receipt), sourceRef);
   const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
-  if (human < 2 || human + 2 >= lines.length - 1 || lines[human].payload.content.length !== 1) return false;
-  const content = lines[human].payload.content[0];
-  if (content.type !== 'input_text' || !content.text.trim()) return false;
-  const known = lines.slice(2, -1).every((line, i) => {
-    const index = i + 2;
-    if (index >= human && index <= human + 2) return true;
-    if (index > human + 2 && tokenCountEvent(line)) return true;
-    const p = line.payload, meta = p?.internal_chat_message_metadata_passthrough;
-    const kind = index < human ? 'additional_content.codex_apps_client_time_context' : 'generic.turn_aborted';
-    return line.type === 'response_item' && p?.type === 'message' && p.role === 'developer' &&
-      meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical([kind]) &&
+  if (human <= contextIndex || human + 2 >= lines.length - 1) return false;
+  const calls = [], seenCalls = new Set(), unanswered = new Map();
+  let hadWork = false;
+  for (let index = contextIndex + 1; index < lines.length - 1; index++) {
+    if (index >= human && index <= human + 2) continue;
+    const line = lines[index], p = line.payload, meta = p?.internal_chat_message_metadata_passthrough;
+    const event = line.type === 'event_msg' ? p?.type : null;
+    if (index < human) {
+      const timeNote = line.type === 'response_item' && p?.type === 'message' && p.role === 'developer' &&
+        meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical(['additional_content.codex_apps_client_time_context']) &&
+        isNonHookHostAttribution(meta.content_item_metadata) &&
+        Array.isArray(p.content) && p.content.length === 1 && p.content[0]?.type === 'input_text';
+      if (!timeNote && !directoryDelta(line) && !toolDirectoryFrame(line, turn)) return false;
+      continue;
+    }
+    if (line.type === 'response_item' && p?.role === 'user' ||
+        isUserMessageCompletion(line) || isSessionInputHook(line, binding.sessionId) ||
+        line.type === 'turn_context' || line.type === 'compacted' ||
+        line.type === 'world_state' && !directoryDelta(line) && !environmentDelta(line) ||
+        event && /^(?:task_|turn_|thread_|model_rerouted|interrupt|shutdown|user_message)/u.test(event)) return false;
+    if (tokenCountEvent(line)) continue;
+    const abortNotice = line.type === 'response_item' && p?.type === 'message' && p.role === 'developer' &&
+      meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical(['generic.turn_aborted']) &&
       isNonHookHostAttribution(meta.content_item_metadata) &&
       Array.isArray(p.content) && p.content.length === 1 && p.content[0]?.type === 'input_text';
-  });
-  return known && witness;
+    if (abortNotice) continue;
+    if (line.type === 'response_item' && ['function_call', 'custom_tool_call'].includes(p?.type)) {
+      if (!boundedText(p.call_id, 200) || seenCalls.has(p.call_id) || calls.length >= 64 ||
+          meta?.turn_id != null && meta.turn_id !== turn) return false;
+      const entry = {id: p.call_id, kind: p.type, name: boundedText(p.name, 200) ? p.name : null,
+        requestOffset: rows[index].offset, requestSha256: sha256(rows[index].bytes),
+        replyOffset: null, replySha256: null};
+      calls.push(entry);
+      seenCalls.add(p.call_id);
+      unanswered.set(p.call_id, entry);
+      hadWork = true;
+      continue;
+    }
+    if (line.type === 'response_item' && ['function_call_output', 'custom_tool_call_output'].includes(p?.type)) {
+      const entry = boundedText(p.call_id, 200) ? unanswered.get(p.call_id) : null;
+      if (!entry || p.type !== entry.kind + '_output' || meta?.turn_id != null && meta.turn_id !== turn) return false;
+      entry.replyOffset = rows[index].offset;
+      entry.replySha256 = sha256(rows[index].bytes);
+      unanswered.delete(p.call_id);
+      hadWork = true;
+      continue;
+    }
+    if (!resumedOutput(rows[index], line, binding)) return false;
+    if (event === 'item_completed' && ['CommandExecution', 'McpToolCall', 'FileChange',
+        'SubAgentActivity', 'CollabAgentToolCall', 'Extension'].includes(p?.item?.type)) hadWork = true;
+  }
+  if (!hadWork && !calls.length) return witness;
+  // 被替换尾部中的工具请求与输出即使配对，也不能证明外部业务效果已落盘；必须保持未知由人工或独立目标对账。
+  return {...witness, tailEffects: {turnId: turn, sourceRef, startOffset: offset, endOffset: offset + bytes.length,
+    endRef: `${sourceRef}#byte=${rows.at(-1).offset}`, endSha256: sha256(rows.at(-1).bytes),
+    endReason: endedAborted ? 'interrupted' : 'completed-then-replaced',
+    callCount: calls.length, calls, unansweredCalls: [...unanswered.values()], businessEffects: 'unverified'}};
 }
 
 function recentReceiptMarker(binding, receipt) {

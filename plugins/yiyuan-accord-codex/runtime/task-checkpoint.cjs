@@ -1408,17 +1408,25 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
       ...(reviewable ? {adoptedReceipts: receipts} : {})},
     {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
       inputIndex: entries.length - 1}}, async (evidence, verify, recentCapturedInput, successorSource, review, reviewUnavailable) => {
+    const discardedTailEffects = review?.discardedEffects?.length ? review.discardedEffects.map(effect => ({
+      turnId: effect.turnId, sourceRef: effect.sourceRef, startOffset: effect.startOffset, endOffset: effect.endOffset,
+      endRef: effect.endRef, endSha256: effect.endSha256, endReason: effect.endReason, callCount: effect.callCount,
+      unansweredCount: effect.unansweredCalls.length, calls: effect.calls, businessEffects: effect.businessEffects,
+    })) : null;
     const adoptedReview = review && {
       sha256: sha(canonical({stateHash, inputHash, parent: evidence.cursor, successor: review.prefix,
-        discardedSha256: review.discardedSha256, ...(review.pages ? {pages: review.pages} : {})})),
+        discardedSha256: review.discardedSha256, ...(review.pages ? {pages: review.pages} : {}),
+        ...(review.discardedEffects?.length ? {discardedEffects: review.discardedEffects} : {})})),
       successorInputCount: review.successorInputCount, firstInput: review.firstInput, latestInput: review.latestInput,
       ...(review.discardedInput ? {discardedInput: review.discardedInput} : {}),
+      ...(discardedTailEffects ? {discardedTailEffects} : {}),
       // 公开只读核验摘要：逐页边界与摘要，不含路径，不授予任何权限。
       ...(review.pages ? {pageCount: review.pages.length, pages: review.pages.map(page => ({role: page.role,
         sourceId: page.sourceId, headSha256: page.headSha256, inputCount: page.inputCount,
         ...(page.role === 'intermediate' ? {endOffset: page.endOffset, endOrdinal: page.endOrdinal,
           prefixSha256: page.prefixSha256} : {}),
-        precedingDiscardedSha256: page.precedingDiscardedSha256}))} : {}),
+        precedingDiscardedSha256: page.precedingDiscardedSha256,
+        ...(page.precedingDiscardedEffects ? {precedingDiscardedEffects: page.precedingDiscardedEffects} : {})}))} : {}),
     };
     if (request.op === 'bind') {
       if (!review || adoptedReview.sha256 !== request.reviewedAdoptedHistorySha256 ||
@@ -1426,7 +1434,35 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
         failNativeInput('initial-validation', reviewUnavailable || 'native-adopted-history-review-required');
       }
       requireRetainedContract(request, state, 'rollout-recovery-disposition-required');
-      const {state: bound, observation} = prepareBinding(request, where, state, input);
+      const effects = review.discardedEffects || [];
+      let mergedUnresolved;
+      if (effects.length) {
+        const inherited = savedUnresolved(state);
+        mergedUnresolved = [...(Object.hasOwn(request, 'unresolved')
+          ? unresolvedConditions(request.unresolved, {maxItems: inherited.length}) : inherited)];
+        const offsets = items => items.slice(0, 8).map(item => item.requestOffset).join(', ') +
+          (items.length > 8 ? ` (+${items.length - 8} more)` : '');
+        const replyOffsets = items => items.slice(0, 8).map(item => item.replyOffset).join(', ') +
+          (items.length > 8 ? ` (+${items.length - 8} more)` : '');
+        for (const effect of effects) {
+          const paired = effect.calls.filter(item => item.replyOffset !== null);
+          const unanswered = effect.unansweredCalls;
+          const note = `Replaced rollout tail turn ${effect.turnId} (${effect.endReason}) had unverified tool effects. ` +
+            `Review ${effect.sourceRef}#byte=${effect.startOffset} up to ${effect.endRef} (SHA-256 ${effect.endSha256}). ` +
+            (effect.callCount ? `Observed ${effect.callCount} tool call${effect.callCount === 1 ? '' : 's'}` +
+              (unanswered.length ? `, ${unanswered.length} without paired reply at bytes ${offsets(unanswered)}` : '') +
+              (paired.length ? `, ${paired.length} with transport reply at bytes ${replyOffsets(paired)}` : '') + '. ' : '') +
+            'Tool output presence does not establish external effects. Check each affected target before retry or transfer; do not replay already verified writes. Independent verifiable work may continue.';
+          if (!mergedUnresolved.includes(note)) mergedUnresolved.push(note);
+        }
+        unresolvedConditions(mergedUnresolved, {retained: true, reason: 'interrupted-effect-review-capacity-exceeded'});
+      }
+      const {state: bound, observation} = prepareBinding(request, where, state, input, mergedUnresolved);
+      if (effects.length) {
+        observation.discardedTailEffects = adoptedReview.discardedTailEffects;
+        observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
+          'Review the replaced rollout tail and verify each affected target before retrying; do not replay already verified writes. Independent verifiable work may continue while the saved unresolved condition stays open.';
+      }
       Object.assign(bound, originProofForCommit(input, request, review.cursor, state, where.root, currentRootInputBasis(input)));
       await new Promise(resolve => setImmediate(resolve));
       check();
