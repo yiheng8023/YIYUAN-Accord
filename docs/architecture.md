@@ -5,9 +5,10 @@
 [The v3.3 consensus and plan](operations/PLAN-v3.3.md) owns current decisions,
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
-is the machine validation projection. The 3.3.19 release distributes the applicable
-ChatGPT/Codex adaptation. Earlier releases and host observations keep their historical
-identities. The separate Claude Code candidate is built locally for verification.
+is the machine validation projection. The published 3.3.19 baseline and the 3.3.20
+candidate distribute the applicable ChatGPT/Codex adaptation. The
+[host table](../README.md#where-can-i-use-accord) lists source previews and
+observations for other hosts. The separate Claude Code candidate is built locally.
 
 <a id="design-to-host"></a>
 
