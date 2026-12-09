@@ -2992,6 +2992,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         if (!activity?.epoch || activity.triplet || activity.epoch !== hooks[inputIndex - 1]?.epoch ||
             (!activity.work && (lastCall || ambiguousCalls || unanswered.size))) return empty('native-input-update-unproven');
         Object.assign(interrupted, {phase: 'settings', unsealed: !sealed, abortRef: location, abortHash: digest,
+          businessEffects: activity.work ? 'unverified' : 'no-tool-execution-observed',
           abortAt: adoptedTerm?.at ?? rolloutUtcTime(line.timestamp),
           abortEndOffset: row.offset + row.bytes.length + 1,
           termination: adoptedTerm,
