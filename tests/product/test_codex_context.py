@@ -1313,16 +1313,27 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
         return meta, old, session, old_turn, stamp, rows_at, settings, applied, perm, old_rows, close_ev, len(old_rows) + len(res), proof
 
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, meter=False,
-                            old_effort=None, zero_tail=False, old_unsealed=None):
-        """合成三页分页转录：保留页 -> 中间页 -> 当前页，逐页登记真实 Hook 回执。"""
+                            old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None):
+        """Build three rollout pages and capture their Hook receipts."""
         contract = output_contract('Continue the approved work', 'Keep the output contract', unresolved=['Verify the earlier effect'])
         meta, old, session, old_turn, _, rows_at, settings, applied, perm, old_rows, close, next_old_ordinal, _ = self._init_bound_old(
             contract, calls=(('manage_task_state', 'call-bind'), ('inspect_task_state', 'call-read')), close_old=False,
             crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort)
         permission_snapshot = lambda: deepcopy(perm)
-        if old_unsealed == 'extra-turn':
+        if old_unsealed in ('extra-turn', 'late-then-extra', 'overload-then-extra'):
             old_t2, old_v2 = 'old-unsealed-root', 'Verify the retained baseline before paging.'
-            unsealed_head = [close, deepcopy(applied), started_root(old_t2, 'composer', 11),
+            between = []
+            if old_unsealed == 'late-then-extra':
+                between.append(rollout_event('item_completed', thread_id=session, turn_id=old_turn,
+                    item={'type': 'CommandExecution', 'id': 'late-completion', 'status': 'completed'}))
+            if old_unsealed == 'overload-then-extra':
+                close['payload']['error'] = {'codex_error_info': 'server_overloaded',
+                    'message': 'Selected model is at capacity. Please try a different model.'}
+            if retry_turn:
+                between.extend([deepcopy(applied), started_root(retry_turn, 'capacity_retry_automatic', 11),
+                    rollout_record('turn_context', {**settings, 'turn_id': retry_turn, 'root_turn_id': retry_turn}),
+                    rollout_event('task_complete', turn_id=retry_turn, root_turn_id=retry_turn, completed_at=11)])
+            unsealed_head = [close, *between, deepcopy(applied), started_root(old_t2, 'composer', 11),
                 rollout_record('turn_context', {**settings, 'turn_id': old_t2, 'root_turn_id': old_t2}),
                 *self.user_msg_rows(session, old_t2, 'user-old-2', old_v2)]
             for row in rows_at(unsealed_head, next_old_ordinal):
@@ -1473,6 +1484,33 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
             page[0] = ctx['base_row'](parent, ordinal, prior.stat().st_size)
             self.write_rollout(target, ctx['rows_at'](page, ordinal))
             ordinal += len(page)
+
+    def test_adopted_multi_page_chain_continues_after_ancestor_completion(self):
+        for variant, end_reason in (('late-then-extra', 'late-native-tool-completion'),
+                                    ('overload-then-extra', 'server_overloaded')):
+            with self.subTest(variant=variant):
+                try:
+                    ctx = self.build_rollout_chain(old_unsealed=variant)
+                    current = ctx['preview']()
+                    evidence = current['nativeInputEvidence']
+                    self.assertIn('adoptedReview', evidence, evidence.get('adoptedAncestorUnavailableReason'))
+                    review = evidence['adoptedReview']
+                    outcomes = [term.get('terminalError', {}).get('code', term['endReason']) for term in review['terminatedTurns']]
+                    self.assertIn(end_reason, outcomes)
+                    binding = self.review_chain(ctx, current, review['sha256'])
+                    self.assertFalse(binding['isError'], binding)
+                    state = self.read_checkpoint()
+                    self.assertEqual(state['mode'], 'paused')
+                    self.assertIn(end_reason, '\n'.join(state['unresolved']))
+                finally:
+                    self.tearDown()
+                    self.setUp()
+
+    def test_adopted_multi_page_chain_rejects_duplicate_receiptless_retry(self):
+        ctx = self.build_rollout_chain(old_unsealed='overload-then-extra', retry_turn='mid-root-a')
+        before = self.state_snapshot()
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+        self.assertEqual(self.state_snapshot(), before)
 
     def test_adopted_multi_page_chain_pairs_across_cut_and_retains_late_completion(self):
         ctx = self.build_rollout_chain(old_unsealed='paired-across-cut')
@@ -2192,7 +2230,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
         self.assertFalse(ctx_tail['call']('manage_task_state', action='bind', epoch=state['epoch'], expectedRevision=3, **{**ctx_tail['contract'], 'unresolved': state['unresolved'], 'nextAction': 'Proceed with independent verified work'})['isError'])
 
     def test_adopted_multi_page_chain_verifies_pre_context_settings_permissions_and_identity(self):
-        """后继页首个 turn_context 之前的 settings、world_state 权限快照与开发者消息须与前页及首上下文一致。"""
+        """Check that pre-context frames agree with the prior page and first turn."""
         ctx = self.build_rollout_chain(zero_pages=1); before = self.state_snapshot(); mid, last = ctx['mid'], ctx['last']
         original_mid, original_last = mid.read_bytes(), ctx['last_rows']
         self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
@@ -2221,7 +2259,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
         self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
 
     def test_adopted_multi_page_chain_verifies_later_turns_on_multi_turn_successor_page(self):
-        """多回合后继页自第 2 回合起仍须逐项核验权限、设置、模型切换、开发者消息与时间戳。"""
+        """Apply the same continuity checks to later turns."""
         ctx = self.build_rollout_chain(zero_pages=1)
         last = ctx['last']
         turn_l2, text_l2 = 'last-root-b', 'Verify turn two continuity on the same successor page.'
@@ -2259,7 +2297,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
         self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
 
     def test_adopted_multi_page_chain_tracks_unsealed_ancestor_turn_tool_effects_and_abort(self):
-        """已采纳祖先页中位于保留游标之后、分页切点之前的未封存回合仍须保留工具调用、中止状态与权限约束。"""
+        """Preserve calls, interruptions and permissions through the unsealed ancestor."""
         for variant in ('interrupted', 'host_rejected', 'developer_notice_eof'):
             with self.subTest(variant=variant):
                 try:
@@ -2303,7 +2341,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
                     self.tearDown(); self.setUp()
 
     def test_adopted_multi_page_chain_validates_unsealed_ancestor_closures_permissions_and_app_update(self):
-        """祖先页未封存段须拒绝畸形/异回合 task_complete、闭合后孤立调用与权限缺失篡改，并保留 app_update_resume 中断效果。"""
+        """Reject invalid ancestor closures, detached calls and permission drift. Retain update interruptions."""
         # 1) client_turn_id 合规闭合、畸形/异回合闭合、闭合后孤立调用与无封存权限起点篡改
         ctx = self.build_rollout_chain(old_unsealed='extra-turn')
         old = ctx['old']
@@ -2427,8 +2465,9 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
         ): deny_old3(label, fn)
 
     def test_adopted_multi_page_chain_verifies_historical_capacity_retry_and_rejects_unproven_predecessors(self):
-        """多页历史 capacity_retry_manual/automatic 须核对 server_overloaded 前驱、设置权限、上下文前帧与宿主 Hook，拒绝缺失前驱或篡改。"""
-        ovl_err = {'codex_error_info': 'server_overloaded', 'message': 'Selected model is at capacity.'}
+        """Historical retries require a proved failure, matching settings and host evidence."""
+        ovl_err = {'codex_error_info': 'server_overloaded',
+                   'message': 'Selected model is at capacity. Please try a different model.'}
         ehook = lambda t: self.host_notice_row(t, 'Accord task entry: current coordination Skill body supplied by the native Hook.\n# Guide', 'hooks.additional_context', hook_input_provenance(), 2)
         rhook = lambda t: self.host_notice_row(t, 'Accord: stored task evidence needs recovery reconciliation. Read checkpoint status and inspect current user/host authority, prior effects and writer ownership. A new native user input enters normally;', 'hooks.additional_context', hook_input_provenance(), 3)
         pframes = lambda t: [self.host_notice_row(t, '<command_sessions/>', 'exec.command_sessions', seq=2),
@@ -2476,8 +2515,18 @@ fs.closeSync = fd => { const was = tracked.delete(fd), exp = expireMode === 'pos
                 lr = deepcopy(lr_base); lr[0] = br(self.MID_PAGE, ord1 + len(rows), mid.stat().st_size); self.write_rollout(last, rows_at(lr, ord1 + len(rows)))
                 self.assertNotIn('adoptedReview', self._snap(call)['nativeInputEvidence']); self.assertEqual(self.state_snapshot(), before)
             mid.write_bytes(saved[0]); last.write_bytes(saved[1])
+
+        def add_unrecognized_directory_item(rows):
+            command, directory = (row['payload'] for row in rows[ic + 3:ic + 5])
+            meta = 'internal_chat_message_metadata_passthrough'
+            directory['content'] += command['content']
+            directory[meta]['content_item_kinds'].append('unrecognized.instructions')
+            directory[meta]['content_item_metadata'] += command[meta]['content_item_metadata']
         for label, fn in (('after-normal-close', lambda r: r[ic]['payload'].pop('error', None)), ('after-rate-limit', lambda r: r[ic]['payload'].update(error={'codex_error_info': 'rate_limit_exceeded', 'message': 'limit'})),
             ('after-interrupted', lambda r: r.__setitem__(ic, rollout_event('turn_aborted', turn_id='mid-cap-1', root_turn_id='mid-cap-1', reason='interrupted', started_at=9, completed_at=10, duration_ms=1))),
+            ('missing-overload-root', lambda r: r[ic]['payload'].pop('root_turn_id')),
+            ('unrecognized-directory-item', add_unrecognized_directory_item),
+            ('unrecognized-overload', lambda r: r[ic]['payload'].update(error={'codex_error_info': 'server_overloaded'})),
             ('missing-settings', lambda r: r.pop(ic + 1)), ('weakened-permissions', lambda r: r[ic + 1]['payload']['thread_settings'].update(approval_policy='never')),
             ('foreign-host-hook', lambda r: r[ie]['payload']['internal_chat_message_metadata_passthrough'].update(turn_id='other-turn')),
             ('client-authored-host-hook', lambda r: r[ie]['metadata'].update(client_authored=True)), ('assistant-role-host-hook', lambda r: r[ie]['payload'].update(role='assistant'))): deny_mid(label, fn)

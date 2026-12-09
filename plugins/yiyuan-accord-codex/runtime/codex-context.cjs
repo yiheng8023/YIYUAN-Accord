@@ -713,6 +713,17 @@ function composerModelDelta(line, edge = {}) {
 }
 
 const CAPACITY_RETRY_TRIGGERS = new Set(['capacity_retry_manual', 'capacity_retry_automatic']);
+const CAPACITY_MESSAGE = 'Selected model is at capacity. Please try a different model.';
+const RETRY_DEVELOPER_KINDS = new Set(['exec.command_sessions', 'model.instructions', 'collaboration_mode.instructions',
+  'host_skills.instructions', 'agents_md.instructions', 'environments.environment_context',
+  'tools.incremental_update', 'tools.removed_definition']);
+
+function provedCapacityFailure(payload, binding, turn) {
+  const error = payload?.error;
+  return payload?.turn_id === turn && payload.root_turn_id === turn &&
+    executionIdsMatch(payload, binding.sessionId, turn, turn) && error?.codex_error_info === 'server_overloaded' &&
+    (error.message === CAPACITY_MESSAGE || error.message === 'Error running remote compact task: ' + CAPACITY_MESSAGE);
+}
 
 function validHostMetadata(m, extra = [], allowSearch = true, attributed = m?.mcp_attribution) {
   return producerKeys(m, ['client_authored'], ['history_sequence', 'sampled_through_sequence',
@@ -727,7 +738,7 @@ function validHostMetadata(m, extra = [], allowSearch = true, attributed = m?.mc
         (item.plugin_id == null || boundedText(item.plugin_id, 200))));
 }
 
-function retryModelDelta(line, edge, expectedModel, boundaryMode, ctx) {
+function retryModelDelta(line, expectedModel, boundaryMode, ctx) {
   const p = line?.payload, state = p?.state, model = state?.model, collab = state?.collaboration_mode;
   if (line?.type !== 'world_state' || !producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) ||
       !producerKeys(p, ['full', 'state']) || p.full !== false || !state || typeof state !== 'object' || Array.isArray(state) ||
@@ -870,7 +881,7 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
   if (!prior.turnId) return null;
   if (prior.overloaded) {
     const changed = composerModelDelta(line, prior) ||
-      retryModelDelta(line, prior, prior.candidateModel, prior.mode, binding);
+      retryModelDelta(line, prior.candidateModel, prior.mode, binding);
     if (changed === prior.candidateModel) return {...next, changed, changedOrdinal: line.ordinal};
     const localCwd = p?.state?.environments?.environments?.local?.cwd;
     if (line.type === 'world_state' && (directoryDelta(line) || environmentDelta(line)) &&
@@ -879,7 +890,7 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
     if (date) return {...next, currentDate: date, dateOrdinal: line.ordinal};
     if (line.type === 'token_usage_record' && nativeExecutionRecord(line, binding, prior.turnId, prior.turnId, prior.candidateModel)) return next;
     const kind = p?.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
-    if (toolDirectoryFrame(line, prior.turnId) || preContextDeveloperMessage(line, prior.turnId) ||
+    if (toolDirectoryFrame(line, prior.turnId, true) || preContextDeveloperMessage(line, prior.turnId, true) ||
         kind && ['agents_md.instructions', 'environments.environment_context'].includes(kind) &&
         (hostInstructionMessage(line, prior.turnId, [kind], true) || hostInstructionMessage(line, prior.turnId, [kind], false))) {
       return next;
@@ -1040,7 +1051,7 @@ function updateFrame(update, line, binding) {
   return toolDirectoryFrame(line, update.turnId);
 }
 
-function toolDirectoryFrame(line, turnId) {
+function toolDirectoryFrame(line, turnId, retry = false) {
   const p = line.payload, kind = p?.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
   if (p?.type === 'additional_tools') {
     const m = line.metadata;
@@ -1056,7 +1067,8 @@ function toolDirectoryFrame(line, turnId) {
   }
   return ['tools.incremental_update', 'tools.removed_definition', 'tools.deferred_namespaces'].includes(kind) &&
     (hostInstructionMessage(line, turnId, [kind], true) ||
-      kind !== 'tools.deferred_namespaces' && (hostInstructionMessage(line, turnId, [kind], false) || preContextDeveloperMessage(line, turnId)));
+      kind !== 'tools.deferred_namespaces' && (hostInstructionMessage(line, turnId, [kind], false) ||
+       preContextDeveloperMessage(line, turnId, retry)));
 }
 
 function tokenCountEvent(line) {
@@ -1353,10 +1365,7 @@ function capacityRetry(rows, origin, binding, host, promptHash, sourceRef, captu
     if (payload?.type === 'model_rerouted' && text(payload.to_model)) model = payload.to_model;
     if (payload?.type === 'task_complete') {
       const at = Date.parse(line.timestamp);
-      if (pending || completedAt !== null || payload.turn_id !== turn || payload.root_turn_id !== turn ||
-          payload.error?.codex_error_info !== 'server_overloaded' ||
-          !['Selected model is at capacity. Please try a different model.',
-            'Error running remote compact task: Selected model is at capacity. Please try a different model.'].includes(payload.error.message) ||
+      if (pending || completedAt !== null || !provedCapacityFailure(payload, binding, turn) ||
           !integer(at) || at < boundaryAt) return empty('capacity-retry-failure-unproven');
       completedAt = at;
     }
@@ -1489,7 +1498,7 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
         if (!['capacity_retry_automatic', 'capacity_retry_manual', 'resume_interrupted_task'].includes(attribution.turn_trigger) ||
             value.root_turn_id !== next || attribution.parent_turn_id !== null ||
             completed.error?.codex_error_info !== 'server_overloaded' ||
-            completed.error.message !== 'Selected model is at capacity. Please try a different model.') return reject();
+            completed.error.message !== CAPACITY_MESSAGE) return reject();
         retries++;
       }
       pending = {turnId: next, root: value.root_turn_id, tool};
@@ -2158,7 +2167,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       calls: [...adoptedCalls], unansweredCalls: [...adoptedUnanswered.values()], hadWork: adoptedHadWork,
     });
     composerBoundary = {ordinal: endLine.ordinal, at: term.at, closedTurn: turn, fromModel: model, mode: turnMode,
-      ...(term.type === 'task_complete' && term.terminalError?.code === 'server_overloaded' ? {overloaded: true} : {})};
+      overloaded: term.type === 'task_complete' && provedCapacityFailure(endLine.payload, binding, turn)};
     adoptedBoundary = {...composerBoundary, context: previousContext, permissionsHash};
     lastComposerClosure = turn;
   };
@@ -2347,6 +2356,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         // A late completion proves activity; the target effect remains open.
         pushAdoptedInterruption({turnId: turn, startOffset: row.offset, endOffset: row.offset + row.bytes.length + 1,
           endRef: location, endSha256: digest, endReason: 'late-native-tool-completion', calls: [], unansweredCalls: [], hadWork: true});
+        adoptedBoundary = {...adoptedBoundary, ordinal: line.ordinal, at};
+        if (composerBoundary?.closedTurn === turn) composerBoundary = {...composerBoundary, ordinal: line.ordinal, at};
         signals.push([row.offset, digest]);
         continue;
       }
@@ -2730,11 +2741,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (!rebuild) composerBoundary = null;
     } else if (composerBoundary?.overloaded && composerBoundary.turnId) {
       if (line.type === 'turn_context') {
-        if (payload?.turn_id !== composerBoundary.turnId || payload.model !== composerBoundary.candidateModel ||
-            !checkpointPermissionsMatch(previousContext, composerBoundary.settings, 'settings') ||
-            !settingsInEffect(payload, {...composerBoundary, context: previousContext}) ||
-            composerBoundary.candidateModel !== composerBoundary.fromModel &&
-              composerBoundary.changed !== composerBoundary.candidateModel) {
+        const retry = composerBoundary;
+        if (!composerModelContext({...retry, changed: retry.candidateModel}, line, binding) ||
+            !checkpointPermissionsMatch(previousContext, retry.settings, 'settings') ||
+            !settingsInEffect(payload, {...retry, context: previousContext}) ||
+            retry.candidateModel !== retry.fromModel && retry.changed !== retry.candidateModel) {
           return empty('native-input-control-unrecognized');
         }
         authorizedNewTurn = payload.turn_id;
@@ -2752,9 +2763,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else if (composerBoundary?.updated) {
       composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
       if (!composerBoundary) return empty('native-input-control-unrecognized');
-    } else if ((sealed || ancestor) && composerBoundary && !composerBoundary.overloaded && composerBoundary.candidateModel === model &&
+    } else if ((sealed || ancestor) && composerBoundary && composerBoundary.candidateModel === model &&
         event !== 'task_complete' &&
-        (composerBoundary.turnId || event === 'task_started')) {
+        (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger))) {
       // Reproduce same-model date signals through the original catalog, directory and context checks.
       const prior = composerBoundary, snapAt = rolloutUtcTime(line.timestamp);
       const localCwd = payload?.state?.environments?.environments?.local?.cwd;
@@ -3240,7 +3251,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     ? rows[nextIndex].offset : null;
   if (checkUnsealed && (unsealedTriplet !== null || optionalTriplet?.rows.length === 2)) unsealedUnpaired = true;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
-    ...(checkUnsealed ? {unsealedInputsVerified: !unsealedUnpaired} : {}),
+    ...(checkUnsealed ? {unsealedInputsVerified: !unsealedUnpaired, adoptedTurns: [...seenTurnContexts]} : {}),
     ...(scan.adoptedReceipts ? {adoptedBoundary: (!(ancestor && permissionsChanged) && adoptedBoundary?.closedTurn === turn) ? adoptedBoundary : null} : {}),
     ...(scan.adoptedReceipts && adoptedTerminations.length ? {adoptedTerminations} : {}),
     ...(scan.renewOrigin ? {independentOrigin: {...independentOrigin,
@@ -3402,10 +3413,9 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
       records.filter(row => !sourcedRows.has(row.recordSha256)).some((row, i) => !ordinary[i] || !matched(ordinary[i], row))) {
     throw new Error('native-adopted-parent-inputs-incomplete');
   }
-  // 每跳都用同一套逐页校验：先按宿主边界识别上一页被丢弃尾部（含尚未收到用户输入的 2-3 帧中止尾），
-  // 再决定是否消费放弃回执，最后逐页校验本页轮次、设置/权限连续性与关闭边界。
+  // Resolve the discarded tail before assigning receipts to the next page.
   const hops = [...pages, {snapshot, final: true}];
-  const seenTurns = new Set(records.map(row => row.turnId));
+  const seenTurns = new Set([...records.map(row => row.turnId), ...(ancestor.adoptedTurns || [])]);
   let edge = boundary, tail = discarded, tailRef = ancestor.sourceRef, rest = receipts.slice(records.length);
   let firstDiscarded = null, firstPreInputAbort = null, result = null, inputCount = 0, firstInput = null;
   const reviewed = [], verifiers = [], discardedEffects = [];
@@ -3475,7 +3485,7 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
       ...(precedingEffect ? {precedingDiscardedEffects: precedingEffect} : {})};
     const hasDiscardedTail = Boolean(cleanDiscarded || preInputAbort);
     if (page.final) {
-      result = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, cleanDiscarded, null, recover, hasDiscardedTail);
+      result = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, host, cleanDiscarded, null, recover, hasDiscardedTail);
       if (result.turns.some(turn => seenTurns.has(turn))) throw new Error('native-adopted-successor-inputs-incomplete');
       inputCount += result.successorInputCount;
       firstInput ??= result.firstInput;
@@ -3486,7 +3496,7 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
       break;
     }
     recover?.();
-    const read = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, null, host, cleanDiscarded, page.cut, recover, hasDiscardedTail);
+    const read = await readAdoptedSuccessor(current, page.snapshot, base, edge, rest, host, cleanDiscarded, page.cut, recover, hasDiscardedTail);
     if (!read.discarded || read.turns.some(turn => seenTurns.has(turn))) {
       throw new Error(read.discarded ? 'native-adopted-successor-inputs-incomplete' : 'native-adopted-parent-inputs-incomplete');
     }
@@ -3520,8 +3530,7 @@ async function reviewAdoptedRollout(previous, current, snapshot, ancestor, disca
     verify: () => { for (const verify of verifiers) verify(); }};
 }
 
-// 后一回合的上下文必须体现此前已应用的设置，规则与既有的作曲器模型切换一致：模型、工作目录、协作模式与推理强度
-// 相符，权限四项必须齐备且与此前确立的上下文相同（设置记录省略的权限项不得借此放宽）。
+// Omitted settings inherit the established permissions.
 function settingsInEffect(context, boundary) {
   const settings = boundary.settings;
   return context?.model === settings.model && text(context.cwd) && path.isAbsolute(context.cwd) &&
@@ -3531,7 +3540,6 @@ function settingsInEffect(context, boundary) {
     checkpointPermissionsMatch(boundary.context, context, 'context');
 }
 
-// 把设置记录投影为回合上下文的对应字段，不把设置专有键（如 reasoning_effort）带进上下文。
 function appliedContext(context, applied) {
   const next = {...context, model: applied.model, cwd: applied.cwd}, effort = applied.reasoning_effort;
   for (const key of ['approval_policy', 'approvals_reviewer', 'permission_profile', 'sandbox_policy']) {
@@ -3540,21 +3548,16 @@ function appliedContext(context, applied) {
   if (Object.hasOwn(applied, 'collaboration_mode')) {
     next.collaboration_mode = applied.collaboration_mode;
   } else {
-    // 设置记录省略协作模式时（此时推理强度也必须省略，consistentComposerEffort 与既有作曲器规则一致），
-    // 保留模式本身，其 settings 的模型跟随本次设置并清除旧强度，不留旧值；缺失或异常的 settings 按空对象重建。
+    // An omitted collaboration mode keeps its name and clears stale effort.
     const old = next.collaboration_mode, settings = old?.settings;
     const {reasoning_effort: _previous, ...rest} = settings !== null && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
     if (old !== null && typeof old === 'object') next.collaboration_mode = {...old, settings: {...rest, model: applied.model}};
   }
-  // 设置记录取消推理强度时，上下文也不再携带旧强度。
   if (effort !== undefined) next.effort = effort; else delete next.effort;
   return next;
 }
 
-// 只有页头与设置记录的已关闭中间页：不含任何用户回合，因此不消费回执，也不豁免设置连续性。
-// 至少要有一条设置记录；页头与每条记录的时间不得早于前一边界，序号连续，顶层键受限，
-// 每条设置记录都要满足执行标识、绝对且一致的工作目录、协作模式与权限不放宽，推理强度自洽；模型可以切换，
-// 最终生效的设置沿用到后续页，并由下一回合上下文逐项印证。
+// A settings-only page advances the boundary while leaving receipts for the next turn.
 function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail) {
   if (rows.length < 2 || rows.length > 65) fail();
   const headerAt = rolloutUtcTime(parseRow(rows[0])?.timestamp);
@@ -3583,7 +3586,7 @@ function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, h
     boundary: {...boundary, overloaded: false, context, at, settings}, discarded, rest: entries, turns: [], verify: verifyPage};
 }
 
-function preContextDeveloperMessage(line, turnId) {
+function preContextDeveloperMessage(line, turnId, retry = false) {
   const p = line?.payload, meta = p?.internal_chat_message_metadata_passthrough;
   const kinds = meta?.content_item_kinds, origins = meta?.content_item_metadata;
   if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], ['metadata']) ||
@@ -3593,7 +3596,8 @@ function preContextDeveloperMessage(line, turnId) {
       Object.hasOwn(meta, 'create_time') && (!Number.isFinite(meta.create_time) || meta.create_time < 0) ||
       meta.turn_id !== turnId || !Array.isArray(kinds) || !kinds.length || kinds.length > 8 ||
       kinds.some(kind => typeof kind !== 'string' || !kind.length || kind === 'hooks.additional_context' ||
-        kind === 'generic.turn_aborted' || kind.startsWith('user.') || kind.startsWith('goal.')) ||
+        kind === 'generic.turn_aborted' || kind.startsWith('user.') || kind.startsWith('goal.') ||
+         retry && !RETRY_DEVELOPER_KINDS.has(kind)) ||
       !Array.isArray(p.content) || p.content.length !== kinds.length ||
       !p.content.every(item => producerKeys(item, ['type', 'text']) && item.type === 'input_text' &&
         typeof item.text === 'string' && goalUtf8Text(item.text))) return false;
@@ -3619,7 +3623,7 @@ async function scanNativeInputsYielding(recover, ...args) {
   return step.value;
 }
 
-async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, turns, host, discardedInput, span = null, recover = null, hasDiscardedTail = Boolean(discardedInput)) {
+async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, host, discardedInput, span = null, recover = null, hasDiscardedTail = Boolean(discardedInput)) {
   const fail = () => { throw new Error('native-adopted-successor-inputs-incomplete'); };
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   let bytes, identity, discarded = null;
@@ -3630,7 +3634,6 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         ['dev', 'ino', 'mode'].some(key => identity[key] !== snapshot.identity[key]) ||
         !snapshot.sourceUnchanged(identity)) fail();
     bytes = await readSliceYielding(fd, 0, limit, recover, 250000);
-    // 仅回读符合长度限制的中间页废弃尾部。
     if (span && size - limit <= TAIL_BYTES) discarded = await readSliceYielding(fd, limit, size - limit, recover);
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
   } finally { fs.closeSync(fd); }
@@ -3653,7 +3656,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       turnStarts.push({turnId: line.payload.turn_id, trigger: line.payload.turn_attribution?.turn_trigger});
     }
   }
-  turns = turnStarts.map(item => item.turnId);
+  const turns = turnStarts.map(item => item.turnId);
   if (span && !turns.length) return zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail);
   if (!turns.length || new Set(turns).size !== turns.length) fail();
   let at = 0;
@@ -3747,7 +3750,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       const term = parseAdoptedTermination(line, current, turns[completed], turnStartedAt);
       if (started !== completed + 1 || turnContext === null || !term) fail();
       lastClosedTurnId = turns[completed];
-      lastClosedOverloaded = term.type === 'task_complete' && term.terminalError?.code === 'server_overloaded';
+      lastClosedOverloaded = term.type === 'task_complete' && provedCapacityFailure(payload, current, lastClosedTurnId);
       completed++;
       turnContext = null;
       currentTurnId = null;
@@ -3776,7 +3779,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         const expectedSettings = turnPreSettings ?? activeSettings;
         if (expectedSettings) {
           if (!settingsInEffect(payload, {...boundary, settings: expectedSettings})) fail();
-          // 跨页继承已核设置。页内换模型或容量重试切模型时均需要相应的宿主变更帧。
+          // Model changes still require a host change record.
           if ((started > 1 || CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger)) &&
               payload.model !== prevTurnContext.model && turnModelDelta !== payload.model) fail();
         } else if (payload.model !== prevTurnContext.model || !samePath(payload.cwd, prevTurnContext.cwd) ||
@@ -3818,7 +3821,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           const expectedModel = turnPreSettings?.model ?? activeSettings?.model ?? prevTurnContext.model;
           const deltaModel = started === completed + 1 ? composerModelDelta(line, turnEdge) ||
             CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger) &&
-              retryModelDelta(line, turnEdge, expectedModel, boundary.mode, turnPreContext) : null;
+              retryModelDelta(line, expectedModel, boundary.mode, turnPreContext) : null;
           if (deltaModel !== null && deltaModel === expectedModel) {
             turnModelDelta = deltaModel;
           } else if (environmentDelta(line) || directoryDelta(line)) {
@@ -3831,12 +3834,14 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         }
       } else if (line.type === 'response_item') {
         if (++preDeveloperCount > 64 || started !== completed + 1 || isSessionInputHook(line, current.sessionId)) fail();
+        const retry = CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger);
         const date = composerEnvironmentDate(line, currentTurnId);
         if (date) {
           turnEdge.currentDate = date;
         } else if (hostInstructionMessage(line, currentTurnId, ['tools.deferred_namespaces'], true)) {
           turnEdge.toolCatalog = true;
-        } else if (!(toolDirectoryFrame(line, currentTurnId) || preContextDeveloperMessage(line, currentTurnId) ||
+        } else if (!(toolDirectoryFrame(line, currentTurnId, retry) ||
+            preContextDeveloperMessage(line, currentTurnId, retry) ||
             hostInstructionMessage(line, currentTurnId, ['environments.environment_context'], true, false) ||
             hostInstructionMessage(line, currentTurnId, ['agents_md.instructions'], true, false) ||
             hostInstructionMessage(line, currentTurnId, ['host_skills.instructions'], true, false))) {
@@ -3865,7 +3870,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const first = {...current, turnId: turns[0], model: firstContext.model};
   const headSha256 = sha256(head.bytes);
   const sourceRef = snapshot.sourceRef;
-  // 宿主调用身份只用于当前页。
+  // Host call identity belongs to the current page.
   const evidence = await scanNativeInputsYielding(recover, rows, bytes, 0, first,
     {anchorHash: entries[0]?.promptSha256 ?? null, captured: entries, collectSignals: true,
       adoptedReceipts: entries, adoptedStartIndex: entries[0]?.turnId === turns[0] ? null : firstContextIndex, yieldEvery: 512,
@@ -3900,7 +3905,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       sessionHooks.some(index => !pairedHooks.has(index))) fail();
   const latest = witnesses.at(-1), hookIndex = entries.length ? indices.get(evidence.records.at(-1).recordOffset) + 2 : rows.length - 1;
   if (span) {
-    // 中间页整段保留内容都纳入摘要：页边界、序号跨度、回合与 Hook 对应都由本页逐行确定。
+    // Hash the full retained portion of each intermediate page.
     const closing = evidence.adoptedBoundary;
     if (!closing?.at || !closing.mode || !closing.context || entries.length && hookIndex >= rows.length) fail();
     const prefixSha256 = await sha256Yielding(bytes, recover);
@@ -3938,18 +3943,17 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     successorInputCount: witnesses.length, cursor: root.cursor, turns, verify};
 }
 
-// 把“保留页→当前页”之间的中间物理页按父指针逆向定位并逐链校验：
-// 父线程、分页模式、序号、字节切点、文件身份和跳数/字节上限。缺页、歧义页与错序均不猜测，直接拒绝。
+// Follow exact predecessor cuts across physical rollout pages.
 function rolloutPageDay(file) {
   const name = ROLLOUT_NAME.exec(path.basename(file));
   if (!name) return null;
   const [year, month, day] = [name[1], name[2], name[3]].map(Number), value = Date.UTC(year, month - 1, day);
   const date = new Date(value);
-  // 拒绝 02-31 之类会被 Date.UTC 悄悄进位的非法日历日期。
+  // Reject calendar dates normalized by Date.UTC.
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? value : null;
 }
 
-// 整条链只遍历一次保留页到当前页之间的日期目录：流式读取，条目预算对整条链共享，并定期检查取消与期限。
+// Build one bounded date-directory index for the chain.
 async function rolloutPageIndex(previous, current, recover = null) {
   recover?.();
   const root = ROLLOUT_NAME.exec(path.basename(current.transcriptPath))?.[4]?.toLowerCase();
@@ -3974,7 +3978,7 @@ async function rolloutPageIndex(previous, current, recover = null) {
         if (match && match[1] === parts[0] && match[2] === parts[1] && match[3] === parts[2] &&
             match[4].toLowerCase() === root) {
           const key = (match[5] || match[4]).toLowerCase();
-          // 同线程出现第二个文件即标记为歧义（null），不保留也不复制其余候选。
+          // Null marks an ambiguous thread.
           index.set(key, index.has(key) ? null : path.join(directory, entry.name));
         }
         if (recover && (scanned & 255) === 0) {
@@ -4046,7 +4050,7 @@ async function rolloutPageChain(previous, current, next, head, parent, scan) {
   return pages;
 }
 
-// 提前定位当前页近期输入收据：按 TAIL_BYTES 分块逆向读取并在块间让出事件循环，检查取消与期限。
+// Look for the recent receipt from the current page's tail.
 async function locateRecentReceiptYielding(current, scan, snapshot) {
   if (!scan.recentReceipt || !currentHost(current, {currentHost: scan.host}).host) return null;
   const page = readNativeTranscript(current, {now: Date.now(), maxAgeMs: 1, pageSnapshot: true}, snapshot);
@@ -4133,14 +4137,14 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
         review = {...await reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host, pages, scan.recover),
           discardedSha256: sha256(old.discarded)};
       } catch (error) {
-        // 取消、期限与链读取预算超限属于本次核验的硬终止，不继续执行后续扫描，也不降级为核验不可用。
+        // Cancelled and over-budget reads stop this review.
         if (/^(?:native-input-recovery-(?:cancelled|expired)|native-adopted-chain-limit-exceeded)$/.test(error.message)) throw error;
         reviewUnavailable = /^native-(?:adopted|input)-[a-z-]+$/.test(error.message)
           ? error.message : 'native-adopted-review-unavailable';
       }
     }
     const meter = ioMeter.getStore();
-    // 只对链证明和提交重验沿用计量器。
+    // Share the meter through commit verification.
     return ioMeter.exit(() => publish(evidence, () => ioMeter.run(meter, () => {
       verifyPrefix();
       if (review) review.verify();
