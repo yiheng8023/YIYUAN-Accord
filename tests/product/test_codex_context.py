@@ -1391,32 +1391,32 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         skipped = deepcopy(last_rows)
         skipped[0] = ctx['base_row'](self.OLD_PAGE, ctx['ordinal2'], ctx['cut2'])
         rewrite_last(skipped)
-        denied('skipped-page')
+        denied('skipped-page', 'transcript-empty-or-too-large')
         rewrite_last(last_rows)
 
         gap = deepcopy(last_rows)
         gap[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal2'] + 1, ctx['cut2'])
         rewrite_last(gap, ctx['ordinal2'] + 1)
-        denied('ordinal-gap')
+        denied('ordinal-gap', 'native-adopted-successor-inputs-incomplete')
         rewrite_last(last_rows)
 
         inside = deepcopy(last_rows)
         inside[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal2'], ctx['cut2'] - 1)
         rewrite_last(inside)
-        denied('cut-inside-record')
+        denied('cut-inside-record', 'native-adopted-successor-inputs-incomplete')
         rewrite_last(last_rows)
 
         lines = mid_bytes[:ctx['cut2']].splitlines(keepends=True)
         early = deepcopy(last_rows)
         early[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal2'] - 1, ctx['cut2'] - len(lines[-1]))
         rewrite_last(early, ctx['ordinal2'] - 1)
-        denied('cut-before-completion')
+        denied('cut-before-completion', 'native-adopted-successor-inputs-incomplete')
         rewrite_last(last_rows)
 
         altered = mid_bytes.replace(b'Read the pending', b'Rend the pending')
         self.assertEqual(len(altered), len(mid_bytes))
         mid.write_bytes(altered)
-        denied('altered-retained-input')
+        denied('altered-retained-input', 'native-input-origin-unavailable')
         mid.write_bytes(mid_bytes)
 
         self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
@@ -1445,6 +1445,55 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
         self.assertEqual(evidence.get('adoptedReviewUnavailableReason'),
                          'native-adopted-successor-inputs-incomplete', evidence)
         self.assertTrue(self.review_chain(ctx, current, 'f' * 64)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def link_fake_pages(self, ctx, count, pad=0):
+        """在保留页与当前页之间接入只有页头的占位中间页，用于核对链长与字节上限（上限在读取内容之前检查）。"""
+        old, last, base_row = ctx['old'], ctx['last'], ctx['base_row']
+        parent, ordinal, cut = self.OLD_PAGE, ctx['ordinal1'], ctx['cut1']
+        for index in range(count):
+            thread = f'bbbbbbbb-0000-4000-8000-{index:012x}'
+            page = old.with_name(old.name.replace('00-00-00', '00-00-01').replace(self.OLD_PAGE, thread))
+            filler = rollout_event('thread_settings_applied', thread_id=self.turn_metadata['session_id'],
+                                   thread_settings=ctx['settings'])
+            self.write_rollout(page, ctx['rows_at']([base_row(parent, ordinal, cut), filler], ordinal))
+            if pad:
+                with open(page, 'r+b') as handle:
+                    handle.truncate(pad)
+            parent, ordinal, cut = thread, ordinal + 2, page.stat().st_size
+        rows = deepcopy(ctx['last_rows'])
+        rows[0] = base_row(parent, ordinal, cut)
+        self.write_rollout(last, ctx['rows_at'](rows, ordinal))
+
+    def chain_reason(self, ctx):
+        evidence = ctx['preview']()['nativeInputEvidence']
+        self.assertNotIn('adoptedReview', evidence, evidence)
+        return evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason')
+
+    def test_adopted_multi_page_chain_enforces_the_page_limit(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        self.link_fake_pages(ctx, 16)
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-chain-limit-exceeded')
+        self.link_fake_pages(ctx, 15)
+        self.assertNotEqual(self.chain_reason(ctx), 'native-adopted-chain-limit-exceeded')
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_multi_page_chain_enforces_the_cumulative_byte_limit(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        self.link_fake_pages(ctx, 3, pad=88 * 1024 * 1024)
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-chain-limit-exceeded')
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_multi_page_chain_rejects_two_pages_for_one_thread(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        twin = ctx['mid'].with_name(ctx['mid'].name.replace('00-00-01', '00-00-03'))
+        twin.write_bytes(ctx['mid'].read_bytes())
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-page-ambiguous')
+        twin.unlink()
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
         self.assertEqual(self.state_snapshot(), before)
 
     def test_adopted_rollout_with_model_and_tool_catalog_change(self):
