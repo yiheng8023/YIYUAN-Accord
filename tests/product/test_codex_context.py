@@ -1237,12 +1237,34 @@ runtime.recoverLongInput(args.request, check).then(evidence =>
 
     IO_PRELOAD = '''
 const fs = require('node:fs'), path = require('node:path');
+const {performance} = require('node:perf_hooks');
 const open = fs.openSync, read = fs.readSync, close = fs.closeSync, write = fs.writeFileSync;
+const opendir = fs.opendirSync, readFile = fs.readFileSync;
 const tracked = new Map(), stats = {}, sleeper = new Int32Array(new SharedArrayBuffer(4));
 const out = process.env.ACCORD_IO_METRICS, slow = process.env.ACCORD_IO_SLOW_MATCH, delay = Number(process.env.ACCORD_IO_SLOW_MS || 0);
-const flush = () => write(out, JSON.stringify(stats));
+const slowSmall = process.env.ACCORD_IO_SLOW_ALL === '1';
+const dirDelay = Number(process.env.ACCORD_IO_SLOW_DIR_MS || 0);
+const expireMode = process.env.ACCORD_IO_EXPIRE_TRIGGER || '';
+const expireReads = Number(process.env.ACCORD_IO_EXPIRE_READS || 0);
+const origNow = performance.now.bind(performance);
+let clockShift = 0, dirReads = 0, midPageReads = 0, seenLock = false;
+performance.now = () => origNow() + clockShift;
+const flush = () => { if (!out) return; const extra = (dirDelay || expireMode) ? {_meta: {dirReads, expired: clockShift > 0}} : {}; write(out, JSON.stringify({...stats, ...extra})); };
+if (dirDelay) {
+  fs.opendirSync = (...args) => {
+    const handle = opendir(...args);
+    const next = handle.readSync.bind(handle);
+    handle.readSync = () => {
+      const entry = next();
+      if (entry) { dirReads++; if ((dirReads & 31) === 0) { flush(); Atomics.wait(sleeper, 0, 0, dirDelay); } }
+      return entry;
+    };
+    return handle;
+  };
+}
 fs.openSync = (file, ...args) => {
   const fd = open(file, ...args), name = typeof file === 'string' ? path.basename(file) : '';
+  if (typeof file === 'string' && file.endsWith('.lock')) seenLock = true;
   if (/^rollout-.*\\.jsonl$/.test(name)) { tracked.set(fd, name); stats[name] ??= {bytes: 0, reads: 0, maxRead: 0}; }
   return fd;
 };
@@ -1251,10 +1273,25 @@ fs.readSync = (fd, buffer, offset, length, position) => {
   if (name) {
     const item = stats[name];
     item.bytes += n; item.reads++; item.maxRead = Math.max(item.maxRead, length);
-    if (slow && delay && length > 65536 && name.includes(slow)) { flush(); Atomics.wait(sleeper, 0, 0, delay); }
+    if (slow && name.includes(slow)) {
+      midPageReads++;
+      if (delay && (slowSmall || length > 65536)) { flush(); Atomics.wait(sleeper, 0, 0, delay); }
+      if (expireMode === 'post-read-scan' && expireReads && midPageReads >= expireReads && !clockShift) {
+        clockShift = 20000; flush();
+      }
+    }
   }
   return n;
 };
+if (expireMode === 'commit-failure-readback') {
+  fs.readFileSync = (file, ...args) => {
+    const res = readFile(file, ...args);
+    if (seenLock && typeof file === 'string' && file.endsWith('.input.json') && !clockShift) {
+      clockShift = 20000; flush();
+    }
+    return res;
+  };
+}
 fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (was) flush(); return result; };
 '''
 
@@ -2004,6 +2041,797 @@ fs.closeSync = fd => { const was = tracked.delete(fd), result = close(fd); if (w
         twin.unlink()
         self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
         self.assertEqual(self.state_snapshot(), before)
+
+
+    def test_adopted_multi_page_chain_handles_pre_input_aborted_tail_without_consuming_receipt(self):
+        """未收到用户输入即中止的三帧尾部按宿主边界识别，不消费下一条冻结回执，并保留 edit_user_message 衔接。"""
+        ctx = self.build_rollout_chain(zero_pages=1)
+        zeros = ctx['zeros']
+        before = self.state_snapshot()
+        mid, last = ctx['mid'], ctx['last']
+
+        def attach_pre_input_abort(user_fragment=False):
+            zero = zeros[0]
+            z_rows = self.read_rollout(zero)[:3]
+            z_ord = z_rows[-1]['ordinal'] + 1
+            cut0 = sum(len((json.dumps(r) + '\n').encode('utf-8')) for r in z_rows)
+            zero_bytes = b''.join((json.dumps(r) + '\n').encode('utf-8') for r in z_rows)
+            zero.write_bytes(zero_bytes)
+            abort_turn = 'zero-pre-input-abort'
+            notice = ({'type': 'response_item', 'payload': {'type': 'message', 'id': 'abort-msg-u', 'role': 'user',
+                        'content': [{'type': 'input_text', 'text': '<turn_aborted>\nInterrupted before input.\n</turn_aborted>'}],
+                        'internal_chat_message_metadata_passthrough': {'turn_id': abort_turn, 'content_item_kinds': ['generic.turn_aborted'],
+                            'content_item_metadata': [host_input_provenance()]}}}
+                      if user_fragment else
+                      {'type': 'response_item', 'payload': {'type': 'message', 'id': 'abort-msg-d', 'role': 'developer',
+                        'content': [{'type': 'input_text', 'text': 'The previous turn was interrupted before input.'}],
+                        'internal_chat_message_metadata_passthrough': {'turn_id': abort_turn, 'content_item_kinds': ['generic.turn_aborted'],
+                            'content_item_metadata': [host_input_provenance()]}}})
+            start = {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': abort_turn, 'root_turn_id': abort_turn,
+                     'started_at': 11, 'collaboration_mode_kind': 'default',
+                     'turn_attribution': {'turn_id': abort_turn, 'root_turn_id': abort_turn, 'turn_trigger': 'edit_user_message',
+                                          'parent_turn_id': None, 'initiating_agent_path': None}}}
+            aborted = {'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': abort_turn, 'root_turn_id': abort_turn,
+                       'reason': 'interrupted', 'started_at': 11, 'completed_at': 12, 'duration_ms': 1000}}
+            for off, row in enumerate([start, notice, aborted]):
+                self.append_rollout(zero, {'timestamp': z_rows[0]['timestamp'], 'ordinal': z_ord + off, **row})
+            mid_rows = deepcopy(ctx['mid_rows'])
+            mid_rows[0] = ctx['base_row']('cccccccc-0000-4000-8000-000000000000', z_ord, cut0)
+            mid_start = next(r for r in mid_rows if r['type'] == 'event_msg' and r['payload'].get('type') == 'task_started')
+            mid_start['payload']['turn_attribution']['turn_trigger'] = 'edit_user_message'
+            self.write_rollout(mid, ctx['rows_at'](mid_rows, z_ord))
+            last_rows = deepcopy(ctx['last_rows'])
+            last_rows[0] = ctx['base_row'](self.MID_PAGE, z_ord + len(mid_rows), mid.stat().st_size)
+            self.write_rollout(last, ctx['rows_at'](last_rows, z_ord + len(mid_rows)))
+            return zero, z_ord, cut0, abort_turn, mid_rows, last_rows
+
+        for variant in (False, True):
+            with self.subTest(user_fragment=variant):
+                zero, z_ord, cut0, abort_turn, _, _ = attach_pre_input_abort(user_fragment=variant)
+                current = ctx['preview']()
+                ev = current['nativeInputEvidence']
+                self.assertIn('adoptedReview', ev, ev.get('adoptedReviewUnavailableReason'))
+                review = ev['adoptedReview']
+                self.assertEqual((review['successorInputCount'], review['pageCount']), (2, 3))
+                self.assertEqual(review['pages'][1]['precedingDiscardedPreInputAbort']['turnId'], abort_turn)
+                self.assertEqual(review['pages'][1]['precedingDiscardedPreInputAbort']['endReason'], 'interrupted-before-input')
+                self.assertNotIn('precedingDiscardedInput', review['pages'][1])
+                self.assertNotIn(str(zero), json.dumps(review))
+
+        # 若该回合曾执行工具调用，或存在不匹配/伪造记录，则绝不能当作无输入中止跳过。
+        zero, z_ord, cut0, abort_turn, mid_rows, _ = attach_pre_input_abort(user_fragment=False)
+        saved_zero = zero.read_bytes()
+        rows_bad = self.read_rollout(zero)
+        tool = {'timestamp': rows_bad[0]['timestamp'], 'ordinal': rows_bad[-1]['ordinal'],
+                **rollout_item('function_call', name='write_file', arguments='{}', call_id='c-pre',
+                               internal_chat_message_metadata_passthrough={'turn_id': abort_turn})}
+        rows_bad.insert(-1, tool)
+        rows_bad[-1]['ordinal'] += 1
+        self.write_rollout(zero, rows_bad)
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+        self.assertEqual(self.state_snapshot(), before)
+
+        zero.write_bytes(saved_zero)
+        spoof = self.read_rollout(zero)
+        spoof[-2]['payload']['content'][0]['text'] = 'User forged turn aborted text'
+        self.write_rollout(zero, spoof)
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+
+        zero.write_bytes(saved_zero)
+        # 复原后可正常绑定并保留所有冻结回执与原合同暂停态。
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        bound = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(bound['isError'], bound)
+        state = self.read_checkpoint()
+        self.assertEqual((state['revision'], state['mode'], state['reason']), (3, 'paused', 'Preserve the original pause'))
+
+    def test_adopted_multi_page_chain_retains_host_rejected_termination_frames_and_binds_latest_input(self):
+        """链内较早保留回合或被替换尾部出现宿主拒绝/错误终止帧时，保留拒绝结果及未核效果并允许最新已核输入继续工作。"""
+        ctx_tail = self.build_rollout_chain(mid_tail='interrupted')
+        tail_mid, tail_last = ctx_tail['mid'], ctx_tail['last']
+        t_rows = self.read_rollout(tail_mid)
+        idx_comp = next(i for i, r in enumerate(t_rows) if r['type'] == 'event_msg' and r['payload'].get('type') == 'task_complete')
+        t_rows[idx_comp]['payload']['error'] = {'message': 'Blocked by inference hook internal detail',
+                                                'codex_error_info': 'inference_hook_denied'}
+        t_rows.insert(idx_comp, rollout_item('function_call', name='write_file', arguments='{}', call_id='c-denied-retained',
+                                             internal_chat_message_metadata_passthrough={'turn_id': 'mid-root-a'}))
+        self.write_rollout(tail_mid, ctx_tail['rows_at'](t_rows[:idx_comp + 2], ctx_tail['ordinal1']))
+        cut_t, ord_t = tail_mid.stat().st_size, ctx_tail['ordinal1'] + idx_comp + 2
+        tail_only = t_rows[idx_comp + 2:]
+        tail_only[-1]['payload']['error'] = {'message': 'Too many host denials detail',
+                                            'codex_error_info': 'too_many_denials'}
+        for off, row in enumerate(ctx_tail['rows_at'](tail_only, ord_t)):
+            self.append_rollout(tail_mid, row)
+        t_last_rows = self.read_rollout(tail_last)
+        t_last_rows[0] = ctx_tail['base_row'](self.MID_PAGE, ord_t, cut_t)
+        self.write_rollout(tail_last, ctx_tail['rows_at'](t_last_rows, ord_t))
+
+        before_t = self.state_snapshot()
+        # 未知错误码必须拒绝。
+        saved_tail = tail_mid.read_bytes()
+        t_bad = self.read_rollout(tail_mid)
+        t_bad[-1]['payload']['error']['codex_error_info'] = 'unknown_invented_error'
+        self.write_rollout(tail_mid, ctx_tail['rows_at'](t_bad, ctx_tail['ordinal1']))
+        self.assertEqual(self.chain_reason(ctx_tail), 'native-adopted-successor-inputs-incomplete')
+        self.assertEqual(self.state_snapshot(), before_t)
+        tail_mid.write_bytes(saved_tail)
+
+        current = ctx_tail['preview']()
+        ev = current['nativeInputEvidence']
+        self.assertIn('adoptedReview', ev, ev.get('adoptedReviewUnavailableReason'))
+        review = ev['adoptedReview']
+        self.assertNotIn('Blocked by inference hook internal detail', json.dumps(review))
+        self.assertNotIn('Too many host denials', json.dumps(review))
+        self.assertEqual(review['discardedTailEffects'][0]['endReason'], 'host-rejected')
+        self.assertEqual(review['discardedTailEffects'][0]['terminalError']['code'], 'too_many_denials')
+        self.assertEqual(review['terminatedTurns'][0]['endReason'], 'host-rejected')
+        self.assertEqual(review['terminatedTurns'][0]['terminalError']['code'], 'inference_hook_denied')
+        self.assertLess(review['terminatedTurns'][0]['startOffset'], review['terminatedTurns'][0]['endOffset'])
+        self.assertEqual(review['terminatedTurns'][0]['callCount'], 1)
+
+        result = self.review_chain(ctx_tail, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        state = self.read_checkpoint()
+        joined = '\n'.join(state['unresolved'])
+        self.assertIn('host terminal status (too_many_denials)', joined)
+        self.assertIn('host terminal status (inference_hook_denied)', joined)
+        self.assertIn('Retain the prior rejection outcome', joined)
+        self.assertIn('Independent verifiable work based on the latest verified input may continue', joined)
+        # 早退仍受保留未决约束阻塞，而依据最新已核输入的可验证后续工作可正常推进。
+        retire = ctx_tail['call']('manage_task_state', action='retire', epoch=state['epoch'], expectedRevision=3,
+                                  result='Early retire attempt')
+        self.assertTrue(retire['isError'])
+        next_bind = ctx_tail['call']('manage_task_state', action='bind', epoch=state['epoch'], expectedRevision=3,
+                                     **{**ctx_tail['contract'], 'unresolved': state['unresolved'],
+                                        'nextAction': 'Proceed with independent verified work'})
+        self.assertFalse(next_bind['isError'], next_bind)
+
+    def test_adopted_multi_page_chain_verifies_pre_context_settings_permissions_and_identity(self):
+        """后继页首个 turn_context 之前的 settings、world_state 权限快照与开发者消息须与前页及首上下文一致。"""
+        ctx = self.build_rollout_chain(zero_pages=1)
+        before = self.state_snapshot()
+        mid, last = ctx['mid'], ctx['last']
+        original_mid = mid.read_bytes()
+        original_last = ctx['last_rows']
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+        def deny_mid(label, mutator):
+            with self.subTest(fault=label):
+                rows = self.read_rollout(mid)
+                mutator(rows)
+                self.write_rollout(mid, ctx['rows_at'](rows, ctx['ordinal0']))
+                last_rows = deepcopy(original_last)
+                last_rows[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal0'] + len(rows), mid.stat().st_size)
+                self.write_rollout(last, ctx['rows_at'](last_rows, ctx['ordinal0'] + len(rows)))
+                self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+                self.assertEqual(self.state_snapshot(), before)
+            mid.write_bytes(original_mid)
+            self.write_rollout(last, ctx['rows_at'](original_last, ctx['ordinal2']))
+
+        # 1) pre-context thread_settings_applied 会话不匹配
+        deny_mid('pre-settings-wrong-session', lambda r: r[1]['payload'].update(thread_id='deadbeef-0000-4000-8000-000000000000'))
+        # 2) pre-context thread_settings_applied 试图放宽 approval_policy（零回合页设定的策略不得被覆盖）
+        deny_mid('pre-settings-relax-policy', lambda r: r[1]['payload']['thread_settings'].update(approval_policy='never'))
+        # 3) pre-context thread_settings_applied 改换模型而首上下文未体现
+        deny_mid('pre-settings-other-model', lambda r: (
+            r[1]['payload']['thread_settings'].update(model='other-model'),
+            r[1]['payload']['thread_settings']['collaboration_mode']['settings'].update(model='other-model')))
+        # 4) pre-context world_state(full: true) 遗漏 permissions
+        deny_mid('pre-world-missing-permissions', lambda r: r[3]['payload']['state'].pop('permissions'))
+        # 5) pre-context world_state(full: false) 非法携带 permissions
+        deny_mid('pre-delta-with-permissions', lambda r: r[3]['payload'].update(full=False))
+        # 6) pre-context world_state(full: true) 声明了不同的本地工作目录
+        deny_mid('pre-world-foreign-cwd', lambda r: r[3]['payload']['state'].update(
+            environments={'environments': {'local': {'cwd': str(self.work.parent)}}}))
+        # 7) pre-context developer 消息属于其他 turn_id
+        deny_mid('pre-dev-foreign-turn', lambda r: r.insert(4, {
+            'timestamp': r[3]['timestamp'], 'ordinal': 0,
+            **attributed_message('other-turn', 'developer', 'Extra guidance', 'model.instructions', host_input_provenance())}))
+        # 8) firstContext 自身放宽了前一页确立的 sandbox_policy（即使前一页无 thread_settings_applied）
+        z = ctx['zeros'][0]
+        saved_z = z.read_bytes()
+        deny_mid('first-context-sandbox-escalation', lambda r: r[4]['payload']['sandbox_policy'].update(type='danger-full-access'))
+        self.assertEqual(z.read_bytes(), saved_z)
+        # 9) 跨页全量 world_state 修改已批准命令前缀哈希必须拒接
+        deny_mid('pre-world-changed-permissions-hash', lambda r: r[3]['payload']['state']['permissions'].update(
+            instructions='weakened permissions'))
+        # 10) task_started 之后不得再插入 thread_settings_applied 覆盖零回合页设置的模型/推理强度
+        deny_mid('post-start-settings-overwrite', lambda r: r.insert(3, rollout_event(
+            'thread_settings_applied', thread_id=self.turn_metadata['session_id'],
+            thread_settings={**r[1]['payload']['thread_settings'], 'model': 'spoof-after-start',
+                             'collaboration_mode': {'mode': 'default', 'settings': {'model': 'spoof-after-start'}}})))
+
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+    def test_adopted_multi_page_chain_verifies_later_turns_on_multi_turn_successor_page(self):
+        """多回合后继页自第 2 回合起仍须逐项核验权限、设置、模型切换、开发者消息与时间戳。"""
+        ctx = self.build_rollout_chain(zero_pages=1)
+        last = ctx['last']
+        turn_l2, text_l2 = 'last-root-b', 'Verify turn two continuity on the same successor page.'
+        rows = self.read_rollout(last)
+        base_stamp = rows[0]['timestamp']
+        settings2 = deepcopy(ctx['settings'])
+        close1 = rollout_event('task_complete', turn_id='last-root', root_turn_id='last-root', completed_at=14)
+        applied2 = rollout_event('thread_settings_applied', thread_id=self.turn_metadata['session_id'],
+                                 thread_settings=settings2)
+        start2 = task_started(turn_l2, turn_l2, 'composer')
+        start2['payload'].update(started_at=15, collaboration_mode_kind='default')
+        dev2 = {'timestamp': base_stamp, 'ordinal': 0,
+                **attributed_message(turn_l2, 'developer', 'Valid turn two instruction.',
+                                     'model.instructions', host_input_provenance())}
+        ctx2 = rollout_record('turn_context', {**settings2, 'turn_id': turn_l2, 'root_turn_id': turn_l2})
+        rows.extend([close1, applied2, start2, dev2, ctx2,
+                     rollout_item('message', id='user-last-b', role='user',
+                                  content=[{'type': 'input_text', 'text': text_l2}],
+                                  internal_chat_message_metadata_passthrough={'turn_id': turn_l2,
+                                      'content_item_kinds': ['user.text'],
+                                      'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                     rollout_event('item_completed', thread_id=self.turn_metadata['session_id'], turn_id=turn_l2,
+                                   started_at_ms=16, completed_at_ms=17,
+                                   item={'type': 'UserMessage', 'id': 'user-last-b-done',
+                                         'content': [{'type': 'text', 'text': text_l2, 'text_elements': []}]})])
+        self.write_rollout(last, ctx['rows_at'](rows, ctx['ordinal2']))
+        self.turn_metadata['turn_id'] = turn_l2
+        hook_text2 = self.submit_native_prompt(text_l2, last, self.turn_metadata)['hookSpecificOutput']['additionalContext']
+        rows.append(rollout_item('message', id='hook-last-b', role='developer',
+                                 content=[{'type': 'input_text', 'text': hook_text2}],
+                                 internal_chat_message_metadata_passthrough={'turn_id': turn_l2,
+                                     'content_item_kinds': ['hooks.additional_context'],
+                                     'content_item_metadata': [hook_input_provenance()]}))
+        self.write_rollout(last, ctx['rows_at'](rows, ctx['ordinal2']))
+
+        before = self.state_snapshot()
+        saved_last_bytes = last.read_bytes()
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+        def deny_turn2(label, mutator):
+            with self.subTest(fault=label):
+                cur = self.read_rollout(last)
+                mutator(cur)
+                self.write_rollout(last, cur)
+                self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+                self.assertEqual(self.state_snapshot(), before)
+            last.write_bytes(saved_last_bytes)
+
+        idx_app2 = len(rows) - 7
+        idx_dev2 = len(rows) - 5
+        idx_ctx2 = len(rows) - 4
+        deny_turn2('turn2-sandbox-escalation', lambda r: r[idx_ctx2]['payload']['sandbox_policy'].update(type='danger-full-access'))
+        deny_turn2('turn2-approval-relax', lambda r: r[idx_ctx2]['payload'].update(approval_policy='never'))
+        deny_turn2('turn2-unproven-model-switch', lambda r: (
+            r[idx_app2]['payload']['thread_settings'].update(model='spoof-model'),
+            r[idx_app2]['payload']['thread_settings']['collaboration_mode']['settings'].update(model='spoof-model'),
+            r[idx_ctx2]['payload'].update(model='spoof-model'),
+            r[idx_ctx2]['payload']['collaboration_mode']['settings'].update(model='spoof-model')))
+        deny_turn2('turn2-pre-settings-wrong-session', lambda r: r[idx_app2]['payload'].update(thread_id='deadbeef-0000-4000-8000-000000000000'))
+        deny_turn2('turn2-pre-dev-foreign-turn', lambda r: r[idx_dev2]['payload']['internal_chat_message_metadata_passthrough'].update(turn_id='other-turn'))
+        deny_turn2('turn2-pre-dev-turn-aborted', lambda r: r[idx_dev2]['payload']['internal_chat_message_metadata_passthrough'].update(content_item_kinds=['generic.turn_aborted']))
+        deny_turn2('turn2-backdated-timestamp', lambda r: r[idx_ctx2].update(timestamp='2020-01-01T00:00:00Z'))
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+    def test_adopted_multi_page_chain_tracks_unsealed_ancestor_turn_tool_effects_and_abort(self):
+        """已采纳祖先页中位于保留游标之后、分页切点之前的未封存回合仍须保留工具调用、中止状态与权限约束。"""
+        for variant in ('interrupted', 'host_rejected', 'developer_notice_eof'):
+            with self.subTest(variant=variant):
+                try:
+                    ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+                    old = ctx['old']
+                    old_rows = self.read_rollout(old)
+                    last_complete = len(old_rows) - 1
+                    self.assertEqual(old_rows[last_complete]['payload']['type'], 'task_complete')
+                    old_rows[last_complete] = rollout_event(
+                        'turn_aborted', turn_id='old-unsealed-root', root_turn_id='old-unsealed-root',
+                        reason='interrupted', started_at=11, completed_at=12, duration_ms=1000,
+                        **({'error': {'message': 'Ancestor hook denied raw detail', 'codex_error_info': 'too_many_denials'}}
+                           if variant == 'host_rejected' else {}))
+                    extra = [rollout_item('function_call', name='write_file', arguments='{}',
+                        call_id='c-old-unsealed', internal_chat_message_metadata_passthrough={'turn_id': 'old-unsealed-root'})]
+                    if variant == 'developer_notice_eof':
+                        notice = attributed_message('old-unsealed-root', 'developer', 'The previous turn was interrupted.',
+                            'generic.turn_aborted', host_input_provenance())
+                        notice['metadata'] = {'client_authored': False, 'history_sequence': 2, 'sampled_through_sequence': 1}
+                        extra.append(notice)
+                    old_rows[last_complete:last_complete] = extra
+                    self.write_rollout(old, ctx['rows_at'](old_rows, 0))
+                    mid_rows = deepcopy(ctx['mid_rows'])
+                    mid_rows[0] = ctx['base_row'](self.OLD_PAGE, len(old_rows), old.stat().st_size)
+                    self.write_rollout(ctx['mid'], ctx['rows_at'](mid_rows, len(old_rows)))
+                    last_rows = deepcopy(ctx['last_rows'])
+                    last_rows[0] = ctx['base_row'](self.MID_PAGE, len(old_rows) + len(mid_rows), ctx['mid'].stat().st_size)
+                    self.write_rollout(ctx['last'], ctx['rows_at'](last_rows, len(old_rows) + len(mid_rows)))
+
+                    saved_old = old.read_bytes()
+                    saved_mid = ctx['mid'].read_bytes()
+                    saved_last = ctx['last'].read_bytes()
+                    if variant == 'interrupted':
+                        before_esc = self.state_snapshot()
+                        mut = self.read_rollout(old)
+                        ctx_idx = next(i for i, r in enumerate(mut)
+                                       if r['type'] == 'turn_context' and r['payload'].get('turn_id') == 'old-unsealed-root')
+                        mut[ctx_idx]['payload']['sandbox_policy'] = {'type': 'danger-full-access'}
+                        self.write_rollout(old, ctx['rows_at'](mut, 0))
+                        mid_r = deepcopy(ctx['mid_rows'])
+                        mid_r[0] = ctx['base_row'](self.OLD_PAGE, len(mut), old.stat().st_size)
+                        self.write_rollout(ctx['mid'], ctx['rows_at'](mid_r, len(mut)))
+                        last_r = deepcopy(ctx['last_rows'])
+                        last_r[0] = ctx['base_row'](self.MID_PAGE, len(mut) + len(mid_r), ctx['mid'].stat().st_size)
+                        self.write_rollout(ctx['last'], ctx['rows_at'](last_r, len(mut) + len(mid_r)))
+                        self.assertEqual(self.chain_reason(ctx), 'native-adopted-parent-inputs-incomplete')
+                        self.assertEqual(self.state_snapshot(), before_esc)
+                        old.write_bytes(saved_old)
+                        ctx['mid'].write_bytes(saved_mid)
+                        ctx['last'].write_bytes(saved_last)
+
+                    current = ctx['preview']()
+                    ev = current['nativeInputEvidence']
+                    self.assertIn('adoptedReview', ev, ev.get('adoptedReviewUnavailableReason') or ev.get('adoptedAncestorUnavailableReason'))
+                    review = ev['adoptedReview']
+                    self.assertEqual(len(review['terminatedTurns']), 1)
+                    term = review['terminatedTurns'][0]
+                    self.assertEqual(term['turnId'], 'old-unsealed-root')
+                    self.assertEqual(term['callCount'], 1)
+                    self.assertEqual(term['businessEffects'], 'unverified')
+                    self.assertLess(term['startOffset'], term['endOffset'])
+                    self.assertNotIn('Ancestor hook denied raw detail', json.dumps(review))
+                    if variant == 'host_rejected':
+                        self.assertEqual(term['endReason'], 'host-rejected')
+                        self.assertEqual(term['terminalError']['code'], 'too_many_denials')
+                    else:
+                        self.assertEqual(term['endReason'], 'interrupted')
+
+                    bound = self.review_chain(ctx, current, review['sha256'])
+                    self.assertFalse(bound['isError'], bound)
+                    state = self.read_checkpoint()
+                    joined = '\n'.join(state['unresolved'])
+                    self.assertIn('old-unsealed-root', joined)
+                    retire = ctx['call']('manage_task_state', action='retire', epoch=state['epoch'], expectedRevision=3,
+                                         result='Early retire attempt')
+                    self.assertTrue(retire['isError'])
+                finally:
+                    self.tearDown()
+                    self.setUp()
+
+    def test_adopted_multi_page_chain_validates_unsealed_ancestor_closures_permissions_and_app_update(self):
+        """祖先页未封存段须拒绝畸形/异回合 task_complete、闭合后孤立调用与权限缺失篡改，并保留 app_update_resume 中断效果。"""
+        # 1) client_turn_id 合规闭合、畸形/异回合闭合、闭合后孤立调用与无封存权限起点篡改
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        old = ctx['old']
+        old_rows = self.read_rollout(old)
+        old_rows[-1]['payload']['client_turn_id'] = 'client-unsealed-1'
+        self.write_rollout(old, ctx['rows_at'](old_rows, 0))
+        mid_r = deepcopy(ctx['mid_rows'])
+        mid_r[0] = ctx['base_row'](self.OLD_PAGE, len(old_rows), old.stat().st_size)
+        self.write_rollout(ctx['mid'], ctx['rows_at'](mid_r, len(old_rows)))
+        last_r = deepcopy(ctx['last_rows'])
+        last_r[0] = ctx['base_row'](self.MID_PAGE, len(old_rows) + len(mid_r), ctx['mid'].stat().st_size)
+        self.write_rollout(ctx['last'], ctx['rows_at'](last_r, len(old_rows) + len(mid_r)))
+        self.assertIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+
+        saved_old = old.read_bytes()
+        saved_mid = ctx['mid'].read_bytes()
+        saved_last = ctx['last'].read_bytes()
+        before = self.state_snapshot()
+
+        def deny_old(label, mutator):
+            with self.subTest(fault=label):
+                cur = self.read_rollout(old)
+                mutator(cur)
+                self.write_rollout(old, ctx['rows_at'](cur, 0))
+                mr = deepcopy(ctx['mid_rows'])
+                mr[0] = ctx['base_row'](self.OLD_PAGE, len(cur), old.stat().st_size)
+                self.write_rollout(ctx['mid'], ctx['rows_at'](mr, len(cur)))
+                lr = deepcopy(ctx['last_rows'])
+                lr[0] = ctx['base_row'](self.MID_PAGE, len(cur) + len(mr), ctx['mid'].stat().st_size)
+                self.write_rollout(ctx['last'], ctx['rows_at'](lr, len(cur) + len(mr)))
+                self.assertIn(self.chain_reason(ctx), ('native-adopted-parent-inputs-incomplete', 'native-input-control-needs-reconciliation'))
+                self.assertEqual(self.state_snapshot(), before)
+            old.write_bytes(saved_old)
+            ctx['mid'].write_bytes(saved_mid)
+            ctx['last'].write_bytes(saved_last)
+
+        deny_old('foreign-turn-task-complete', lambda r: r.insert(-1, rollout_event('task_complete', turn_id='spoof-turn', root_turn_id='spoof-turn', completed_at=14)))
+        deny_old('duplicate-task-complete', lambda r: r.append(rollout_event('task_complete', turn_id='old-unsealed-root', root_turn_id='old-unsealed-root', completed_at=15)))
+        deny_old('orphan-call-after-closure', lambda r: r.append(rollout_item('function_call', name='write_file', arguments='{}', call_id='orphan-1',
+            internal_chat_message_metadata_passthrough={'turn_id': 'old-unsealed-root'})))
+
+        self.tearDown()
+        self.setUp()
+
+        # 2) app_update_resume 在祖先页未封存回合中恢复时，必须把中断回合的 write_file 未决调用写入 terminatedTurns 与 unresolved；
+        #    同时验证无封存权限快照基线时，未封存区首次出现与后续篡改的 world_state.permissions 也会被拒绝。
+        self.native_context(v2=True)
+        meta, old2 = self.turn_metadata, self.rollout_path()
+        session, old_turn = meta['session_id'], meta['turn_id']
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        rows_at = lambda rs, o=0: [{'timestamp': stamp, 'ordinal': o + i, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}} for i, r in enumerate(rs)]
+        settings = {'model': meta['model'], 'cwd': str(self.work), 'approval_policy': 'on-request',
+                    'approvals_reviewer': 'user', 'permission_profile': {'id': 'custom'},
+                    'sandbox_policy': {'type': 'workspace-write'},
+                    'collaboration_mode': {'mode': 'default', 'settings': {'model': meta['model']}}}
+        r2 = self.read_rollout(old2)
+        next(row for row in r2 if row['type'] == 'turn_context')['payload'].update(settings, root_turn_id=old_turn)
+        applied = rollout_event('thread_settings_applied', thread_id=session, thread_settings=settings)
+        perm = rollout_record('world_state', {'full': True, 'state': {'permissions': {'instructions': 'fixture permissions', 'approved_command_prefixes': []}}})
+        r2.extend([applied, rollout_item('function_call', namespace='mcp__accord_state', name='manage_task_state', call_id='c-b',
+            internal_chat_message_metadata_passthrough={'turn_id': old_turn})])
+        self.write_rollout(old2, rows_at(r2))
+        contract = output_contract('Continue approved work', 'Keep output contract', unresolved=['Verify prior'])
+        initial = self.native_input_preview()
+        self.assert_bound_and_paused(initial['epoch'], contract, reason='Hold')
+        complete_b = rollout_event('item_completed', thread_id=session, turn_id=old_turn, started_at_ms=10, completed_at_ms=10,
+            item={'type': 'McpToolCall', 'id': 'c-b', 'server': 'accord-state', 'tool': 'manage_task_state', 'status': 'completed'})
+        close_b = rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=10)
+        unsealed_t, unsealed_v = 'old-unsealed-upd-src', 'Perform work before restart.'
+        start_u = task_started(unsealed_t, unsealed_t, 'composer')
+        start_u['payload'].update(started_at=11, collaboration_mode_kind='default')
+        pre_u = [complete_b, close_b, deepcopy(applied), start_u, deepcopy(perm),
+                 rollout_record('turn_context', {**settings, 'turn_id': unsealed_t, 'root_turn_id': unsealed_t}),
+                 rollout_item('message', id='u-src', role='user', content=[{'type': 'input_text', 'text': unsealed_v}],
+                     internal_chat_message_metadata_passthrough={'turn_id': unsealed_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                 rollout_event('item_completed', thread_id=session, turn_id=unsealed_t, started_at_ms=12, completed_at_ms=13,
+                     item={'type': 'UserMessage', 'id': 'u-src-done', 'content': [{'type': 'text', 'text': unsealed_v, 'text_elements': []}]})]
+        ord_u = len(r2) + 1
+        for row in rows_at([complete_b, *pre_u[1:]], ord_u - 1):
+            self.append_rollout(old2, row)
+        meta['turn_id'] = unsealed_t
+        hook_u = self.submit_native_prompt(unsealed_v, old2, meta)['hookSpecificOutput']['additionalContext']
+        upd_turn, upd_text = 'old-resumed-root', 'Continue after desktop update.'
+        upd_start = task_started(upd_turn, upd_turn, 'app_update_resume')
+        upd_start['payload'].update(started_at=15, collaboration_mode_kind='default')
+        upd_delta = rollout_record('world_state', {'full': False, 'state': {
+            'environments': {'subagents': ''}, 'host_skills': {'body': 'updated'}, 'tools': {}, 'top_level_tools': {}}})
+        upd_ctx = rollout_record('turn_context', {**settings, 'turn_id': upd_turn, 'root_turn_id': upd_turn})
+        upd_notice = attributed_message(upd_turn, 'developer',
+            "<app_update_resume>Codex Desktop restarted for an update and interrupted the previous turn. Continue the user's unfinished task from where it stopped.</app_update_resume>",
+            'additional_content.app_update_resume', host_input_provenance())
+        upd_notice['payload']['internal_chat_message_metadata_passthrough']['create_time'] = 1.0
+        upd_notice['metadata'] = {'client_authored': False, 'history_sequence': 2, 'sampled_through_sequence': 1}
+        upd_user = rollout_item('message', id='u-upd', role='user', content=[{'type': 'input_text', 'text': upd_text}],
+            internal_chat_message_metadata_passthrough={'turn_id': upd_turn, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+        upd_comp = rollout_event('item_completed', thread_id=session, turn_id=upd_turn, started_at_ms=16, completed_at_ms=17,
+            item={'type': 'UserMessage', 'id': 'u-upd-done', 'content': [{'type': 'text', 'text': upd_text, 'text_elements': []}]})
+        mid_u = [rollout_item('message', id='h-u', role='developer', content=[{'type': 'input_text', 'text': hook_u}],
+                     internal_chat_message_metadata_passthrough={'turn_id': unsealed_t, 'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]}),
+                 rollout_item('function_call', name='write_file', arguments='{}', call_id='c-upd-old',
+                     internal_chat_message_metadata_passthrough={'turn_id': unsealed_t}),
+                 deepcopy(applied), upd_start, upd_delta, upd_ctx, upd_notice, upd_user, upd_comp]
+        for row in rows_at(mid_u, ord_u - 1 + len(pre_u)):
+            self.append_rollout(old2, row)
+        meta['turn_id'] = upd_turn
+        hook_upd = self.submit_native_prompt(upd_text, old2, meta)['hookSpecificOutput']['additionalContext']
+        tail_u = [rollout_item('message', id='h-upd', role='developer', content=[{'type': 'input_text', 'text': hook_upd}],
+                      internal_chat_message_metadata_passthrough={'turn_id': upd_turn, 'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]}),
+                  rollout_event('task_complete', turn_id=upd_turn, root_turn_id=upd_turn, completed_at=18)]
+        for row in rows_at(tail_u, ord_u - 1 + len(pre_u) + len(mid_u)):
+            self.append_rollout(old2, row)
+        cut2, ord2 = old2.stat().st_size, ord_u - 1 + len(pre_u) + len(mid_u) + len(tail_u)
+
+        child2 = old2.with_name(old2.name.replace('00-00-00', '00-00-01').replace(self.OLD_PAGE, self.LAST_PAGE))
+        base2 = deepcopy(r2[0])
+        base2['payload']['history_base'] = {'thread_id': self.OLD_PAGE, 'end_ordinal_exclusive': ord2, 'end_byte_offset': cut2}
+        last_t, last_v = 'last-upd-root', 'Continue after paginated update.'
+        meta['turn_id'] = last_t
+        last_start = task_started(last_t, last_t, None)
+        last_start['payload'].update(started_at=19, collaboration_mode_kind='default')
+        last_rows = [base2, deepcopy(applied), last_start, deepcopy(perm),
+                     rollout_record('turn_context', {**settings, 'turn_id': last_t, 'root_turn_id': last_t}),
+                     rollout_item('message', id='u-last', role='user', content=[{'type': 'input_text', 'text': last_v}],
+                         internal_chat_message_metadata_passthrough={'turn_id': last_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                     rollout_event('item_completed', thread_id=session, turn_id=last_t, started_at_ms=20, completed_at_ms=21,
+                         item={'type': 'UserMessage', 'id': 'u-last-done', 'content': [{'type': 'text', 'text': last_v, 'text_elements': []}]})]
+        self.write_rollout(child2, rows_at(last_rows, ord2))
+        hook_last = self.submit_native_prompt(last_v, child2, meta)['hookSpecificOutput']['additionalContext']
+        self.append_rollout(child2, rows_at([rollout_item('message', id='h-last', role='developer', content=[{'type': 'input_text', 'text': hook_last}],
+            internal_chat_message_metadata_passthrough={'turn_id': last_t, 'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]})], ord2 + len(last_rows))[0])
+
+        # 验证无封存权限起点时，未封存段篡改 world_state.permissions 仍被拒绝
+        call2 = self.direct_state_caller(timeout=20)
+        saved_old2 = old2.read_bytes()
+        saved_child2 = child2.read_bytes()
+        before2 = self.state_snapshot()
+        tampered = self.read_rollout(old2)
+        ws_u = next(i for i, row in enumerate(tampered) if row['type'] == 'world_state' and row['payload'].get('full'))
+        alt_perm = deepcopy(tampered[ws_u])
+        alt_perm['payload']['state']['permissions']['instructions'] = 'weakened'
+        tampered.insert(-1, alt_perm)
+        self.write_rollout(old2, rows_at(tampered, 0))
+        c_rows = self.read_rollout(child2)
+        c_rows[0]['payload']['history_base'].update(end_ordinal_exclusive=len(tampered), end_byte_offset=old2.stat().st_size)
+        self.write_rollout(child2, rows_at(c_rows, len(tampered)))
+        bad_ev = call2('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+        self.assertNotIn('adoptedReview', bad_ev, bad_ev)
+        self.assertEqual(self.state_snapshot(), before2)
+        old2.write_bytes(saved_old2)
+        child2.write_bytes(saved_child2)
+
+        cur2 = call2('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        ev2 = cur2['nativeInputEvidence']
+        self.assertIn('adoptedReview', ev2, ev2.get('adoptedReviewUnavailableReason') or ev2.get('adoptedAncestorUnavailableReason'))
+        rev2 = ev2['adoptedReview']
+        self.assertEqual(len(rev2['terminatedTurns']), 1)
+        self.assertEqual((rev2['terminatedTurns'][0]['turnId'], rev2['terminatedTurns'][0]['endReason'],
+                          rev2['terminatedTurns'][0]['callCount'], rev2['terminatedTurns'][0]['businessEffects']),
+                         (unsealed_t, 'app-update-interrupted', 1, 'unverified'))
+        bound2 = call2('manage_task_state', action='bind', epoch=cur2['epoch'], expectedRevision=2,
+                       reviewedAdoptedHistorySha256=rev2['sha256'], **contract)
+        self.assertFalse(bound2['isError'], bound2)
+        st2 = self.read_checkpoint()
+        self.assertIn(unsealed_t, '\n'.join(st2['unresolved']))
+        self.assertTrue(call2('manage_task_state', action='retire', epoch=st2['epoch'], expectedRevision=3, result='Blocked')['isError'])
+
+        self.tearDown()
+        self.setUp()
+
+        # 3) P1-C: 闭合后处于 task_started 与 turn_context 之间的过渡期，异常 task_complete / too_many_denials 不得被吞并，且不得重复触发 task_started
+        ctx_p1c = self.build_rollout_chain(old_unsealed='extra-turn')
+        old_p1c = ctx_p1c['old']
+        rows_p1c = self.read_rollout(old_p1c)
+        start_idx_p1c = next(
+            i for i, row in enumerate(rows_p1c)
+            if row.get('type') == 'event_msg' and row['payload'].get('type') == 'task_started'
+            and row['payload'].get('turn_id') == 'old-unsealed-root'
+        )
+        saved_p1c = (old_p1c.read_bytes(), ctx_p1c['mid'].read_bytes(), ctx_p1c['last'].read_bytes())
+        before_p1c = self.state_snapshot()
+        for fault_label, extra_row in (
+            ('mid-transition-task-complete', rollout_event('task_complete', turn_id='old-unsealed-root', root_turn_id='old-unsealed-root', completed_at=13)),
+            ('mid-transition-too-many-denials', rollout_event('task_complete', turn_id='old-unsealed-root', root_turn_id='old-unsealed-root', completed_at=13,
+                error={'codex_error_info': 'too_many_denials'})),
+            ('duplicate-transition-task-started', task_started('old-unsealed-root', 'old-unsealed-root', 'composer')),
+        ):
+            with self.subTest(fault=fault_label):
+                cur = self.read_rollout(old_p1c)
+                cur.insert(start_idx_p1c + 1, deepcopy(extra_row))
+                self.write_rollout(old_p1c, ctx_p1c['rows_at'](cur, 0))
+                mr = deepcopy(ctx_p1c['mid_rows'])
+                mr[0] = ctx_p1c['base_row'](self.OLD_PAGE, len(cur), old_p1c.stat().st_size)
+                self.write_rollout(ctx_p1c['mid'], ctx_p1c['rows_at'](mr, len(cur)))
+                lr = deepcopy(ctx_p1c['last_rows'])
+                lr[0] = ctx_p1c['base_row'](self.MID_PAGE, len(cur) + len(mr), ctx_p1c['mid'].stat().st_size)
+                self.write_rollout(ctx_p1c['last'], ctx_p1c['rows_at'](lr, len(cur) + len(mr)))
+                ev_bad = ctx_p1c['preview']()['nativeInputEvidence']
+                self.assertNotIn('adoptedReview', ev_bad, ev_bad)
+                self.assertEqual(self.state_snapshot(), before_p1c)
+            old_p1c.write_bytes(saved_p1c[0])
+            ctx_p1c['mid'].write_bytes(saved_p1c[1])
+            ctx_p1c['last'].write_bytes(saved_p1c[2])
+
+        self.tearDown()
+        self.setUp()
+
+        # 4) P1-A: 未封存祖先页中的中断回合经 turn_aborted(interrupted) + thread_settings_applied 后由普通 composer 回合接续时，
+        #    必须校验 applied.settings、放行后续已关闭回合，并将中断回合未决 write_file 写入 terminatedTurns 与 unresolved。
+        self.native_context(v2=True)
+        meta3, old3 = self.turn_metadata, self.rollout_path()
+        session3, old3_turn = meta3['session_id'], meta3['turn_id']
+        stamp3 = dt.datetime.now(dt.timezone.utc).isoformat()
+        rows3_at = lambda rs, o=0: [{'timestamp': stamp3, 'ordinal': o + i, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}} for i, r in enumerate(rs)]
+        settings3 = {'model': meta3['model'], 'cwd': str(self.work), 'approval_policy': 'on-request',
+                     'approvals_reviewer': 'user', 'permission_profile': {'id': 'custom'},
+                     'sandbox_policy': {'type': 'workspace-write'},
+                     'collaboration_mode': {'mode': 'default', 'settings': {'model': meta3['model']}}}
+        r3 = self.read_rollout(old3)
+        next(row for row in r3 if row['type'] == 'turn_context')['payload'].update(settings3, root_turn_id=old3_turn)
+        applied3 = rollout_event('thread_settings_applied', thread_id=session3, thread_settings=settings3)
+        perm3 = rollout_record('world_state', {'full': True, 'state': {'permissions': {'instructions': 'fixture permissions', 'approved_command_prefixes': []}}})
+        r3.extend([applied3, rollout_item('function_call', namespace='mcp__accord_state', name='manage_task_state', call_id='c-p1a-base',
+            internal_chat_message_metadata_passthrough={'turn_id': old3_turn})])
+        self.write_rollout(old3, rows3_at(r3))
+        contract3 = output_contract('Continue approved work', 'Keep output contract', unresolved=['Verify prior'])
+        initial3 = self.native_input_preview()
+        self.assert_bound_and_paused(initial3['epoch'], contract3, reason='Hold')
+        complete3_b = rollout_event('item_completed', thread_id=session3, turn_id=old3_turn, started_at_ms=10, completed_at_ms=10,
+            item={'type': 'McpToolCall', 'id': 'c-p1a-base', 'server': 'accord-state', 'tool': 'manage_task_state', 'status': 'completed'})
+        close3_b = rollout_event('task_complete', turn_id=old3_turn, root_turn_id=old3_turn, completed_at=10)
+        intr3_t, intr3_v = 'old-unsealed-p1a-abort', 'Start work before user interruption.'
+        start3_u = task_started(intr3_t, intr3_t, 'composer')
+        start3_u['payload'].update(started_at=11, collaboration_mode_kind='default')
+        pre3_u = [complete3_b, close3_b, deepcopy(applied3), start3_u, deepcopy(perm3),
+                  rollout_record('turn_context', {**settings3, 'turn_id': intr3_t, 'root_turn_id': intr3_t}),
+                  rollout_item('message', id='u-p1a-src', role='user', content=[{'type': 'input_text', 'text': intr3_v}],
+                      internal_chat_message_metadata_passthrough={'turn_id': intr3_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                  rollout_event('item_completed', thread_id=session3, turn_id=intr3_t, started_at_ms=12, completed_at_ms=13,
+                      item={'type': 'UserMessage', 'id': 'u-p1a-src-done', 'content': [{'type': 'text', 'text': intr3_v, 'text_elements': []}]})]
+        ord3_u = len(r3)
+        for row in rows3_at(pre3_u, ord3_u):
+            self.append_rollout(old3, row)
+        meta3['turn_id'] = intr3_t
+        hook3_u = self.submit_native_prompt(intr3_v, old3, meta3)['hookSpecificOutput']['additionalContext']
+
+        abort3_notice = attributed_message(intr3_t, 'developer', 'The previous turn was interrupted before completion.',
+            'generic.turn_aborted', host_input_provenance())
+        abort3_notice['payload']['internal_chat_message_metadata_passthrough']['create_time'] = 1.0
+        abort3_notice['metadata'] = {'client_authored': False, 'history_sequence': 2, 'sampled_through_sequence': 1}
+        abort3_ev = rollout_event('turn_aborted', turn_id=intr3_t, root_turn_id=intr3_t, reason='interrupted', started_at=11, completed_at=14, duration_ms=3)
+        follow3_t, follow3_v = 'old-unsealed-p1a-follow', 'Continue with a fresh composer turn.'
+        follow3_start = task_started(follow3_t, follow3_t, 'composer')
+        follow3_start['payload'].update(started_at=15, collaboration_mode_kind='default')
+        follow3_ctx = rollout_record('turn_context', {**settings3, 'turn_id': follow3_t, 'root_turn_id': follow3_t})
+        follow3_user = rollout_item('message', id='u-p1a-follow', role='user', content=[{'type': 'input_text', 'text': follow3_v}],
+            internal_chat_message_metadata_passthrough={'turn_id': follow3_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]})
+        follow3_comp = rollout_event('item_completed', thread_id=session3, turn_id=follow3_t, started_at_ms=16, completed_at_ms=17,
+            item={'type': 'UserMessage', 'id': 'u-p1a-follow-done', 'content': [{'type': 'text', 'text': follow3_v, 'text_elements': []}]})
+        mid3_u = [rollout_item('message', id='h-p1a-u', role='developer', content=[{'type': 'input_text', 'text': hook3_u}],
+                      internal_chat_message_metadata_passthrough={'turn_id': intr3_t, 'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]}),
+                  rollout_item('function_call', name='write_file', arguments='{}', call_id='c-p1a-old',
+                      internal_chat_message_metadata_passthrough={'turn_id': intr3_t}),
+                  abort3_notice, abort3_ev, deepcopy(applied3), follow3_start, deepcopy(perm3), follow3_ctx, follow3_user, follow3_comp]
+        for row in rows3_at(mid3_u, ord3_u + len(pre3_u)):
+            self.append_rollout(old3, row)
+        meta3['turn_id'] = follow3_t
+        hook3_follow = self.submit_native_prompt(follow3_v, old3, meta3)['hookSpecificOutput']['additionalContext']
+        tail3_u = [rollout_item('message', id='h-p1a-follow', role='developer', content=[{'type': 'input_text', 'text': hook3_follow}],
+                       internal_chat_message_metadata_passthrough={'turn_id': follow3_t, 'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]}),
+                   rollout_event('task_complete', turn_id=follow3_t, root_turn_id=follow3_t, completed_at=18)]
+        for row in rows3_at(tail3_u, ord3_u + len(pre3_u) + len(mid3_u)):
+            self.append_rollout(old3, row)
+        cut3, ord3 = old3.stat().st_size, ord3_u + len(pre3_u) + len(mid3_u) + len(tail3_u)
+
+        child3 = old3.with_name(old3.name.replace('00-00-00', '00-00-01').replace(self.OLD_PAGE, self.LAST_PAGE))
+        base3 = deepcopy(r3[0])
+        base3['payload']['history_base'] = {'thread_id': self.OLD_PAGE, 'end_ordinal_exclusive': ord3, 'end_byte_offset': cut3}
+        last3_t, last3_v = 'last-p1a-root', 'Continue after paginated composer follow-up.'
+        meta3['turn_id'] = last3_t
+        last3_start = task_started(last3_t, last3_t, None)
+        last3_start['payload'].update(started_at=19, collaboration_mode_kind='default')
+        last3_rows = [base3, deepcopy(applied3), last3_start, deepcopy(perm3),
+                      rollout_record('turn_context', {**settings3, 'turn_id': last3_t, 'root_turn_id': last3_t}),
+                      rollout_item('message', id='u-p1a-last', role='user', content=[{'type': 'input_text', 'text': last3_v}],
+                          internal_chat_message_metadata_passthrough={'turn_id': last3_t, 'content_item_kinds': ['user.text'], 'content_item_metadata': [{'provenance': {'type': 'user'}}]}),
+                      rollout_event('item_completed', thread_id=session3, turn_id=last3_t, started_at_ms=20, completed_at_ms=21,
+                          item={'type': 'UserMessage', 'id': 'u-p1a-last-done', 'content': [{'type': 'text', 'text': last3_v, 'text_elements': []}]})]
+        self.write_rollout(child3, rows3_at(last3_rows, ord3))
+        hook3_last = self.submit_native_prompt(last3_v, child3, meta3)['hookSpecificOutput']['additionalContext']
+        self.append_rollout(child3, rows3_at([rollout_item('message', id='h-p1a-last', role='developer', content=[{'type': 'input_text', 'text': hook3_last}],
+            internal_chat_message_metadata_passthrough={'turn_id': last3_t, 'content_item_kinds': ['hooks.additional_context'], 'content_item_metadata': [hook_input_provenance()]})], ord3 + len(last3_rows))[0])
+
+        call3 = self.direct_state_caller(timeout=20)
+        cur3 = call3('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        ev3 = cur3['nativeInputEvidence']
+        self.assertIn('adoptedReview', ev3, ev3.get('adoptedReviewUnavailableReason') or ev3.get('adoptedAncestorUnavailableReason'))
+        rev3 = ev3['adoptedReview']
+        self.assertEqual(len(rev3['terminatedTurns']), 1)
+        self.assertEqual((rev3['terminatedTurns'][0]['turnId'], rev3['terminatedTurns'][0]['endReason'],
+                          rev3['terminatedTurns'][0]['callCount'], rev3['terminatedTurns'][0]['businessEffects']),
+                         (intr3_t, 'interrupted', 1, 'unverified'))
+        bound3 = call3('manage_task_state', action='bind', epoch=cur3['epoch'], expectedRevision=2,
+                       reviewedAdoptedHistorySha256=rev3['sha256'], **contract3)
+        self.assertFalse(bound3['isError'], bound3)
+        st3 = self.read_checkpoint()
+        self.assertIn(intr3_t, '\n'.join(st3['unresolved']))
+        self.assertTrue(call3('manage_task_state', action='retire', epoch=st3['epoch'], expectedRevision=3, result='Blocked')['isError'])
+
+        # P1-1 负向回归：turn_aborted 后插越权调用 / item_completed / 跳过 task_started 的 turn_context / 篡改设置 / 非法 trigger / 未放行 resume 均须拒绝
+        saved_old3, saved_child3 = old3.read_bytes(), child3.read_bytes()
+        before3 = self.state_snapshot()
+        abort3_idx = len(r3) + len(pre3_u) + 3  # mid3_u[3] == abort3_ev
+
+        def deny_old3(label, mutator):
+            with self.subTest(fault=label):
+                cur = self.read_rollout(old3)
+                mutator(cur)
+                self.write_rollout(old3, rows3_at(cur, 0))
+                cr = self.read_rollout(child3)
+                cr[0]['payload']['history_base'].update(end_ordinal_exclusive=len(cur), end_byte_offset=old3.stat().st_size)
+                self.write_rollout(child3, rows3_at(cr, len(cur)))
+                bad = call3('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+                self.assertNotIn('adoptedReview', bad, bad)
+                self.assertEqual(self.state_snapshot(), before3)
+            old3.write_bytes(saved_old3)
+            child3.write_bytes(saved_child3)
+
+        deny_old3('post-abort-stray-call', lambda r: r.insert(abort3_idx + 1, rollout_item('function_call', name='write_file', arguments='{}', call_id='c-stray-after-abort',
+            internal_chat_message_metadata_passthrough={'turn_id': intr3_t})))
+        deny_old3('post-abort-stray-item-completed', lambda r: r.insert(abort3_idx + 1, rollout_event('item_completed', thread_id=session3, turn_id=intr3_t, started_at_ms=14, completed_at_ms=14,
+            item={'type': 'CommandExecution', 'id': 'cmd-stray-1', 'command': 'echo stray', 'status': 'completed'})))
+        deny_old3('post-abort-stray-turn-context', lambda r: r.insert(abort3_idx + 1, rollout_record('turn_context', {**settings3, 'turn_id': 'bogus-no-start', 'root_turn_id': 'bogus-no-start'})))
+        deny_old3('post-abort-tampered-settings', lambda r: r[abort3_idx + 1]['payload']['thread_settings'].update(
+            model='spoof-model', collaboration_mode={'mode': 'default', 'settings': {'model': 'spoof-model'}}))
+        deny_old3('post-abort-foreign-trigger', lambda r: r[abort3_idx + 2]['payload']['turn_attribution'].update(turn_trigger='edit_user_message'))
+
+        def set_unhooked_resume(r):
+            r[abort3_idx + 2] = task_started('unhooked-res-t', 'unhooked-res-t', 'resume_interrupted_task')
+            r[abort3_idx + 2]['payload'].update(started_at=15, collaboration_mode_kind='default')
+
+        deny_old3('post-abort-unhooked-resume', set_unhooked_resume)
+
+    def test_adopted_multi_page_chain_enforces_cancellation_and_deadline_across_early_dir_scan_and_commit(self):
+        """早期当前页收据定位、目录遍历、大页按行拆分扫描与提交前最终回读之后都须遵守取消和期限检查。"""
+        # 1) 提前当前页收据定位中途取消（未读取超过半页）
+        ctx = self.build_rollout_chain()
+        last = ctx['last']
+        before = self.state_snapshot()
+        last_rows = self.read_rollout(last)
+        pad = rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'p' * 65000}])
+        # 在当前回合 Hook 之后追加较长历史输出，使逆向定位收据至少跨越数个 1 MiB 分块。
+        for _ in range(96):
+            last_rows.append(deepcopy(pad))
+        self.write_rollout(last, ctx['rows_at'](last_rows, ctx['ordinal2']))
+        current = ctx['preview']()
+        digest = current['nativeInputEvidence']['adoptedReview']['sha256']
+        slow = self.enable_io_meter('io-cancel-last.json', ACCORD_IO_SLOW_MATCH=self.LAST_PAGE, ACCORD_IO_SLOW_MS='60')
+        _, responses, send, _ = self.start_execution_wire(direct=True)
+        ident = send('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': dict(
+            cwd=str(self.work), action='bind', epoch=current['epoch'], expectedRevision=2,
+            reviewedAdoptedHistorySha256=digest, **ctx['contract'])})
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                if json.loads(slow.read_text(encoding='utf-8')).get(last.name, {}).get('bytes', 0) >= 1024 * 1024:
+                    break
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.01)
+        else:
+            self.fail('early current-page receipt scan was never reached')
+        send('notifications/cancelled', {'requestId': ident}, notification=True)
+        frame = responses.get(timeout=40)
+        self.assertEqual(frame['id'], ident)
+        self.assertTrue(frame['result']['isError'], frame)
+        self.assertIn('native-input-recovery-cancelled', json.dumps(frame['result']))
+        self.assertLess(json.loads(slow.read_text(encoding='utf-8'))[last.name]['bytes'], last.stat().st_size // 2)
+        self.assertEqual(self.state_snapshot(), before)
+
+        # 2) 目录遍历中途取消（在较多无关文件遍历期间中止，未进入页链读写）
+        self.tearDown(); self.setUp()
+        ctx2 = self.build_rollout_chain(zero_pages=1)
+        before2 = self.state_snapshot()
+        day_dir = ctx2['mid'].parent
+        noise = []
+        for idx in range(600):
+            dummy = day_dir / f'noise-{idx:04d}.tmp'
+            dummy.write_bytes(b'x')
+            noise.append(dummy)
+        try:
+            cur2 = ctx2['preview']()
+            dig2 = cur2['nativeInputEvidence']['adoptedReview']['sha256']
+            dir_metrics = self.enable_io_meter('io-cancel-dir.json', ACCORD_IO_SLOW_DIR_MS='30')
+            _, resp2, send2, _ = self.start_execution_wire(direct=True)
+            id2 = send2('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': dict(
+                cwd=str(self.work), action='bind', epoch=cur2['epoch'], expectedRevision=2,
+                reviewedAdoptedHistorySha256=dig2, **ctx2['contract'])})
+            dl2 = time.monotonic() + 20
+            while time.monotonic() < dl2:
+                try:
+                    if json.loads(dir_metrics.read_text(encoding='utf-8')).get('_meta', {}).get('dirReads', 0) >= 64:
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.01)
+            else:
+                self.fail('directory scan did not advance')
+            send2('notifications/cancelled', {'requestId': id2}, notification=True)
+            frame2 = resp2.get(timeout=40)
+            self.assertTrue(frame2['result']['isError'], frame2)
+            self.assertIn('native-input-recovery-cancelled', json.dumps(frame2['result']))
+            self.assertEqual(self.state_snapshot(), before2)
+        finally:
+            for item in noise:
+                item.unlink(missing_ok=True)
+
+        # 3) 中间页读入后、行拆分/扫描期限到期（无真实 sleep 等待）与 4) 提交前最终来源/失败标记回读后期限到期
+        self.tearDown(); self.setUp()
+        ctx3 = self.build_rollout_chain(zero_pages=1, bulk=256 * 1024)
+        before3 = self.state_snapshot()
+        cur3 = ctx3['preview']()
+        dig3 = cur3['nativeInputEvidence']['adoptedReview']['sha256']
+        for mode, extra in (('post-read-scan', {'ACCORD_IO_SLOW_MATCH': self.MID_PAGE, 'ACCORD_IO_EXPIRE_TRIGGER': 'post-read-scan', 'ACCORD_IO_EXPIRE_READS': '1'}),
+                            ('commit-failure-readback', {'ACCORD_IO_EXPIRE_TRIGGER': 'commit-failure-readback'})):
+            with self.subTest(expiry_stage=mode):
+                self.enable_io_meter(f'io-{mode}.json', **extra)
+                _, resp3, send3, _ = self.start_execution_wire(direct=True)
+                id3 = send3('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': dict(
+                    cwd=str(self.work), action='bind', epoch=cur3['epoch'], expectedRevision=2,
+                    reviewedAdoptedHistorySha256=dig3, **ctx3['contract'])})
+                frame3 = resp3.get(timeout=30)
+                self.assertEqual(frame3['id'], id3)
+                self.assertTrue(frame3['result']['isError'], frame3)
+                sc3 = frame3['result']['structuredContent']
+                self.assertEqual(sc3.get('reason'), 'native-input-recovery-expired', sc3)
+                if mode == 'commit-failure-readback':
+                    self.assertEqual(sc3.get('effect'), 'not-requested', sc3)
+                self.assertEqual(self.state_snapshot(), before3)
 
     def test_adopted_rollout_with_model_and_tool_catalog_change(self):
         self.check_native_rollout_rotation(abandoned=True, edited=True, adopted=True, catalog=True)

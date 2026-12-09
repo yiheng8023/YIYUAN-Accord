@@ -1408,24 +1408,34 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
       ...(reviewable ? {adoptedReceipts: receipts} : {})},
     {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
       inputIndex: entries.length - 1}}, async (evidence, verify, recentCapturedInput, successorSource, review, reviewUnavailable) => {
-    const discardedTailEffects = review?.discardedEffects?.length ? review.discardedEffects.map(effect => ({
+    const projectTermination = effect => ({
       turnId: effect.turnId, sourceRef: effect.sourceRef, startOffset: effect.startOffset, endOffset: effect.endOffset,
-      endRef: effect.endRef, endSha256: effect.endSha256, endReason: effect.endReason, callCount: effect.callCount,
-      unansweredCount: effect.unansweredCalls.length, calls: effect.calls, businessEffects: effect.businessEffects,
-    })) : null;
+      endRef: effect.endRef, endSha256: effect.endSha256, endReason: effect.endReason,
+      ...(effect.terminalError ? {terminalError: effect.terminalError} : {}),
+      callCount: effect.callCount, unansweredCount: effect.unansweredCalls.length,
+      calls: effect.calls, businessEffects: effect.businessEffects,
+    });
+    const discardedTailEffects = review?.discardedEffects?.length ? review.discardedEffects.map(projectTermination) : null;
+    const terminatedTurns = review?.terminatedTurns?.length ? review.terminatedTurns.map(projectTermination) : null;
     const adoptedReview = review && {
       sha256: sha(canonical({stateHash, inputHash, parent: evidence.cursor, successor: review.prefix,
         discardedSha256: review.discardedSha256, ...(review.pages ? {pages: review.pages} : {}),
-        ...(review.discardedEffects?.length ? {discardedEffects: review.discardedEffects} : {})})),
+        ...(review.discardedPreInputAbort ? {discardedPreInputAbort: review.discardedPreInputAbort} : {}),
+        ...(review.discardedEffects?.length ? {discardedEffects: review.discardedEffects} : {}),
+        ...(review.terminatedTurns?.length ? {terminatedTurns: review.terminatedTurns} : {})})),
       successorInputCount: review.successorInputCount, firstInput: review.firstInput, latestInput: review.latestInput,
       ...(review.discardedInput ? {discardedInput: review.discardedInput} : {}),
+      ...(review.discardedPreInputAbort ? {discardedPreInputAbort: review.discardedPreInputAbort} : {}),
       ...(discardedTailEffects ? {discardedTailEffects} : {}),
+      ...(terminatedTurns ? {terminatedTurns} : {}),
       // 公开只读核验摘要：逐页边界与摘要，不含路径，不授予任何权限。
       ...(review.pages ? {pageCount: review.pages.length, pages: review.pages.map(page => ({role: page.role,
         sourceId: page.sourceId, headSha256: page.headSha256, inputCount: page.inputCount,
         ...(page.role === 'intermediate' ? {endOffset: page.endOffset, endOrdinal: page.endOrdinal,
           prefixSha256: page.prefixSha256} : {}),
         precedingDiscardedSha256: page.precedingDiscardedSha256,
+        ...(page.precedingDiscardedInput ? {precedingDiscardedInput: page.precedingDiscardedInput} : {}),
+        ...(page.precedingDiscardedPreInputAbort ? {precedingDiscardedPreInputAbort: page.precedingDiscardedPreInputAbort} : {}),
         ...(page.precedingDiscardedEffects ? {precedingDiscardedEffects: page.precedingDiscardedEffects} : {})}))} : {}),
     };
     if (request.op === 'bind') {
@@ -1434,7 +1444,9 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
         failNativeInput('initial-validation', reviewUnavailable || 'native-adopted-history-review-required');
       }
       requireRetainedContract(request, state, 'rollout-recovery-disposition-required');
-      const effects = review.discardedEffects || [];
+      const tailEffects = (review.discardedEffects || []).map(item => ({...item, scopeKind: 'tail'}));
+      const retainedTerminations = (review.terminatedTurns || []).map(item => ({...item, scopeKind: 'retained'}));
+      const effects = [...tailEffects, ...retainedTerminations];
       let mergedUnresolved;
       if (effects.length) {
         const inherited = savedUnresolved(state);
@@ -1447,21 +1459,32 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
         for (const effect of effects) {
           const paired = effect.calls.filter(item => item.replyOffset !== null);
           const unanswered = effect.unansweredCalls;
-          const note = `Replaced rollout tail turn ${effect.turnId} (${effect.endReason}) had unverified tool effects. ` +
-            `Review ${effect.sourceRef}#byte=${effect.startOffset} up to ${effect.endRef} (SHA-256 ${effect.endSha256}). ` +
-            (effect.callCount ? `Observed ${effect.callCount} tool call${effect.callCount === 1 ? '' : 's'}` +
+          const prefixLabel = effect.scopeKind === 'tail' ? 'Replaced rollout tail turn' : 'Prior rollout turn';
+          const statusClause = effect.terminalError
+            ? ` ended with host terminal status (${effect.terminalError.code}). Retain the prior rejection outcome. `
+            : ` (${effect.endReason}) had unverified tool effects. `;
+          const callsClause = effect.callCount
+            ? `Observed ${effect.callCount} tool call${effect.callCount === 1 ? '' : 's'}` +
               (unanswered.length ? `, ${unanswered.length} without paired reply at bytes ${offsets(unanswered)}` : '') +
-              (paired.length ? `, ${paired.length} with transport reply at bytes ${replyOffsets(paired)}` : '') + '. ' : '') +
-            'Tool output presence does not establish external effects. Check each affected target before retry or transfer; do not replay already verified writes. Independent verifiable work may continue.';
+              (paired.length ? `, ${paired.length} with transport reply at bytes ${replyOffsets(paired)}` : '') +
+              '. Tool output presence does not establish external effects. Check each affected target before retry or transfer; do not replay already verified writes. '
+            : effect.businessEffects === 'unverified'
+              ? 'Check affected targets before retry or transfer; do not replay already verified writes. '
+              : 'No tool calls observed in this turn. ';
+          const note = `${prefixLabel} ${effect.turnId}${statusClause}` +
+            `Review ${effect.sourceRef}#byte=${effect.startOffset} up to ${effect.endRef} (SHA-256 ${effect.endSha256}). ` +
+            callsClause +
+            'Independent verifiable work based on the latest verified input may continue.';
           if (!mergedUnresolved.includes(note)) mergedUnresolved.push(note);
         }
         unresolvedConditions(mergedUnresolved, {retained: true, reason: 'interrupted-effect-review-capacity-exceeded'});
       }
       const {state: bound, observation} = prepareBinding(request, where, state, input, mergedUnresolved);
       if (effects.length) {
-        observation.discardedTailEffects = adoptedReview.discardedTailEffects;
+        if (discardedTailEffects) observation.discardedTailEffects = discardedTailEffects;
+        if (terminatedTurns) observation.terminatedTurns = terminatedTurns;
         observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
-          'Review the replaced rollout tail and verify each affected target before retrying; do not replay already verified writes. Independent verifiable work may continue while the saved unresolved condition stays open.';
+          'Review the prior rejected or replaced rollout turn and verify any affected targets before retrying; do not replay already verified writes. Independent verifiable work based on the latest verified input may continue while the saved unresolved condition stays open.';
       }
       Object.assign(bound, originProofForCommit(input, request, review.cursor, state, where.root, currentRootInputBasis(input)));
       await new Promise(resolve => setImmediate(resolve));
@@ -1476,6 +1499,8 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
           }
           verify();
           if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
+          // 在最后一次失败标记与来源复核后、真正发布检查点前再核一次取消与期限。
+          check();
           publishing();
         };
         atomic(where.state, bound, undefined, recheck);
@@ -1498,6 +1523,7 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
         rootInput.cursor.headSha256 === successorSource.headSha256 && rootInput.records.some(item =>
           item.sourceRef === recentCapturedInput.sourceRef && item.recordSha256 === recentCapturedInput.recordSha256);
       verify();
+      check();
       const media = evidence.enrichments.filter(item => item.captured && item.supported && item.parts.some(part => part.type === 'image'));
       if (selected) {
         if (!media.includes(evidence.selectedPart?.record)) fail('native-source-record-unavailable');
@@ -1582,6 +1608,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         check();
         if (sha(regular(where.state, 128 * 1024)) !== stateHash || sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash ||
             canonical(inputFailures(where)) !== canonical(input.failures || {}) || !sourceUnchanged()) fail('recovery-source-changed');
+        check();
         publishing();
       });
       return {revision: next.revision, mode: next.mode, state: 'verified-origin-renewed',
@@ -1609,10 +1636,12 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   return proof.verify(async (evidence, verifyPrefix, sourceUnchanged) => {
     check();
     const recheck = () => {
+      check();
       if (sha(regular(where.state, 128 * 1024)) !== stateHash) fail('task-revision-conflict');
       if (sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash) fail('latest-user-input-not-reconciled');
       verifyPrefix();
       if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
+      check();
     };
     const suffixMedia = record => prior?.nativeInputOriginProof && record.captured && record.supported &&
       record.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset && record.parts?.some(part => part.type === 'image');
