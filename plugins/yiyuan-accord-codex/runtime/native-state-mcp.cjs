@@ -841,7 +841,9 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
     const effect = needsPostState ? 'The effect of at least one bind is unconfirmed.'
       : 'Both binds stopped before publication.';
     return 'Repeated checkpoint bind met a changing native input source. ' + effect +
-      ' Use read-only inspect_task_state in the same workspace to verify the saved revision, current input receipt and prior effects.' +
+      ' Verify the saved revision, current input receipt and prior effects in the same workspace.' +
+      ' Use inspect_task_state through a host-authorized connection. For saved-file checks alone,' +
+      ' use the permitted checkpoint status helper with the current Hook scope.' +
       ' Rebind only after the current source and prior effects are reconciled. While the affected binding is unresolved, continue independent authorized work.';
   }
   const handle = request => {

@@ -63,6 +63,10 @@ under the root's current task; it cannot control an existing GUI thread,
 change its permissions, survive arbitrary host shutdown or archive a chat.
 The source cooperatively releases the transferred duty while retaining recovery
 and respecting one writer per scope. Independent source work may continue.
+Use an entry that can obtain any approvals required for execution. For saved
+state or input alone, use the permitted `status` or `read-native-input`
+checkpoint helper with the current Hook scope. File reads do not establish
+current MCP identity or write ownership.
 
 1. Inspect current state with the actual receipt `cwd` and complete native-input
    evidence. Reconcile changes, pauses, effects and authority. The bound checkpoint
