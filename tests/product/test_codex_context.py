@@ -13,7 +13,7 @@ from pathlib import Path
 from tests.product.test_native_state_mcp import (
     NativeStateMcpFixture, append_assistant_padding, attributed_message, completed_user_input, hook_message,
     hook_input_provenance, host_input_provenance, output_contract, rollout_event,
-    rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
+    input_text, rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
 )
 
 
@@ -2330,21 +2330,24 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         before = self.state_snapshot()
         mid, last = ctx['mid'], ctx['last']
 
+        def rollout_bytes(rows):
+            return b''.join((json.dumps(row) + '\n').encode('utf-8') for row in rows)
+
         def attach_pre_input_abort(user_fragment=False):
             zero = zeros[0]
             z_rows = self.read_rollout(zero)[:3]
             z_ord = z_rows[-1]['ordinal'] + 1
-            cut0 = sum(len((json.dumps(r) + '\n').encode('utf-8')) for r in z_rows)
-            zero_bytes = b''.join((json.dumps(r) + '\n').encode('utf-8') for r in z_rows)
-            zero.write_bytes(zero_bytes)
+            prefix = rollout_bytes(z_rows)
+            cut0 = len(prefix)
             abort_turn = 'zero-pre-input-abort'
             notice = attributed_message(abort_turn, 'user' if user_fragment else 'developer',
                 '<turn_aborted>\nInterrupted before input.\n</turn_aborted>' if user_fragment else 'The previous turn was interrupted before input.',
                 'generic.turn_aborted', host_input_provenance())
             start = started_root(abort_turn, 'edit_user_message', 11)
             aborted = rollout_event('turn_aborted', turn_id=abort_turn, root_turn_id=abort_turn, reason='interrupted', started_at=11, completed_at=12, duration_ms=1000)
-            for off, row in enumerate([start, notice, aborted]):
-                self.append_rollout(zero, {'timestamp': z_rows[0]['timestamp'], 'ordinal': z_ord + off, **row})
+            tail = [{'timestamp': z_rows[0]['timestamp'], 'ordinal': z_ord + off, **row}
+                    for off, row in enumerate([start, notice, aborted])]
+            zero.write_bytes(prefix + rollout_bytes(tail))
             mid_rows = deepcopy(ctx['mid_rows'])
             mid_rows[0] = ctx['base_row']('cccccccc-0000-4000-8000-000000000000', z_ord, cut0)
             mid_start = next(r for r in mid_rows if r['type'] == 'event_msg' and r['payload'].get('type') == 'task_started')
@@ -2377,14 +2380,14 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                                internal_chat_message_metadata_passthrough={'turn_id': abort_turn})}
         rows_bad.insert(-1, tool)
         rows_bad[-1]['ordinal'] += 1
-        self.write_rollout(zero, rows_bad)
+        zero.write_bytes(rollout_bytes(rows_bad))
         self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
         self.assertEqual(self.state_snapshot(), before)
 
         zero.write_bytes(saved_zero)
         spoof = self.read_rollout(zero)
-        spoof[-2]['payload']['content'][0]['text'] = 'User forged turn aborted text'
-        self.write_rollout(zero, spoof)
+        spoof[-2]['payload'].update(role='user', content=[input_text('The previous turn was interrupted.')])
+        zero.write_bytes(rollout_bytes(spoof))
         self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
 
         zero.write_bytes(saved_zero)
@@ -2670,12 +2673,22 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                    'message': 'Selected model is at capacity. Please try a different model.'}
         ehook = lambda t: self.host_notice_row(t, 'Accord task entry: current coordination Skill body supplied by the native Hook.\n# Guide', 'hooks.additional_context', hook_input_provenance(), 2)
         rhook = lambda t: self.host_notice_row(t, 'Accord: stored task evidence needs recovery reconciliation. Read checkpoint status and inspect current user/host authority, prior effects and writer ownership. A new native user input enters normally;', 'hooks.additional_context', hook_input_provenance(), 3)
+        def retry_catalog(turn):
+            row = self.host_notice_row(turn, 'Skill directory', 'host_skills.instructions', {'provenance': {'type': 'skills'}}, 6)
+            payload = row['payload']
+            meta = payload['internal_chat_message_metadata_passthrough']
+            payload['content'].extend([input_text('Collaboration settings'), input_text('Deferred tool directory')])
+            meta['content_item_kinds'].extend(['collaboration_mode.instructions', 'tools.deferred_namespaces'])
+            meta['content_item_metadata'].extend([host_input_provenance(), {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}])
+            return row
+
         pframes = lambda t: [self.host_notice_row(t, '<command_sessions/>', 'exec.command_sessions', seq=2),
             self.host_notice_row(t, 'tools update', 'tools.incremental_update', {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}, 3),
             self.host_notice_row(t, 'tools remove', 'tools.removed_definition', {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}, 4),
             rollout_record('world_state', {'full': False, 'state': {'command_sessions': {'omitted': 0, 'polling_unavailable': False, 'sessions': {}}, 'tools': {}, 'top_level_tools': {},
                 'model': {'instructions': 'a' * 40}}}),
-            {**self.host_notice_row(t, 'model rules', 'model.instructions', seq=5), 'metadata': {'client_authored': False, 'history_sequence': 5, 'sampled_through_sequence': 4, 'model_search_state': 'unused', 'mcp_attribution': {'status': 'complete', 'sources': [{'server_name': 'accord-state', 'tool_name': 'inspect_task_state', 'first_turn_id': t}]}}}]
+            {**self.host_notice_row(t, 'model rules', 'model.instructions', seq=5), 'metadata': {'client_authored': False, 'history_sequence': 5, 'sampled_through_sequence': 4, 'model_search_state': 'unused', 'mcp_attribution': {'status': 'complete', 'sources': [{'server_name': 'accord-state', 'tool_name': 'inspect_task_state', 'first_turn_id': t}]}}},
+            retry_catalog(t)]
         contract = output_contract('Keep historical capacity-retry continuity', 'Keep output contract', unresolved=['Carry initial unresolved'])
         def build_chain(switch_model=False, receiptless=False, reset=False):
             if reset: self.tearDown(); self.setUp()
@@ -2709,6 +2722,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual([(t['turnId'], t['terminalError']['code'], t['callCount'], t['businessEffects']) for t in rev['terminatedTurns']], [('mid-cap-1', 'server_overloaded', 1, 'unverified')])
         saved = (mid.read_bytes(), last.read_bytes()); before = self.state_snapshot()
         ic = next(i for i, r in enumerate(mr_base) if r.get('type') == 'event_msg' and r['payload'].get('type') == 'task_complete')
+        ib = next(i for i, r in enumerate(mr_base) if (r['payload'].get('content') or [None])[0] == input_text('Skill directory'))
         ie = next(i for i, r in enumerate(mr_base) if r.get('type') == 'response_item' and 'Accord task entry' in (r['payload'].get('content') or [{}])[0].get('text', ''))
         def deny_mid(label, fn):
             with self.subTest(fault=label):
@@ -2727,6 +2741,9 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             ('after-interrupted', lambda r: r.__setitem__(ic, rollout_event('turn_aborted', turn_id='mid-cap-1', root_turn_id='mid-cap-1', reason='interrupted', started_at=9, completed_at=10, duration_ms=1))),
             ('missing-overload-root', lambda r: r[ic]['payload'].pop('root_turn_id')),
             ('unrecognized-directory-item', add_unrecognized_directory_item),
+            ('malformed-bundled-text', lambda r: r[ib]['payload']['content'][1].update(text=chr(0xD800))),
+            ('foreign-bundle-provenance', lambda r: r[ib]['payload']['internal_chat_message_metadata_passthrough']
+                ['content_item_metadata'][2].update(provenance={'type': 'tool', 'namespace': 'other'})),
             ('unrecognized-overload', lambda r: r[ic]['payload'].update(error={'codex_error_info': 'server_overloaded'})),
             ('missing-settings', lambda r: r.pop(ic + 1)), ('weakened-permissions', lambda r: r[ic + 1]['payload']['thread_settings'].update(approval_policy='never')),
             ('foreign-host-hook', lambda r: r[ie]['payload']['internal_chat_message_metadata_passthrough'].update(turn_id='other-turn')),
@@ -3160,17 +3177,17 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         cp = self.checkpoint_path()
         return cp.with_name(cp.name.replace('.state.json', '.adopted-proof.json'))
 
-    def _write_bulk_rows(self, path, start_ord, stamp, rows, pad_specs=(), *, append=False):
+    def _write_bulk_rows(self, path, start_ord, stamp, rows, pad_specs=(), *, append=False, newline=b'\n'):
         """Write rollout rows rapidly with optional (insert_after_len, row_count) 64KB padding spans."""
         base_dt = dt.datetime.fromisoformat(stamp)
         ts = lambda o: (base_dt + dt.timedelta(milliseconds=o)).isoformat()
-        ser = lambda o, r: (json.dumps({'timestamp': ts(o), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
+        ser = lambda o, r: json.dumps({'timestamp': ts(o), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')).encode('utf-8') + newline
         pad_tail = json.dumps(rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'p' * 64000}]), separators=(',', ':'))[1:].encode('utf-8')
         parts, o, span_map = [], start_ord, {idx: cnt for idx, cnt in pad_specs}
         for i, r in enumerate(rows):
             parts.append(ser(o, r)); o += 1
             for _ in range(span_map.get(i + 1, 0)):
-                parts.append(b'{"timestamp":"' + ts(o).encode('ascii') + b'","ordinal":' + str(o).encode('ascii') + b',' + pad_tail + b'\n'); o += 1
+                parts.append(b'{"timestamp":"' + ts(o).encode('ascii') + b'","ordinal":' + str(o).encode('ascii') + b',' + pad_tail + newline); o += 1
         with path.open('ab' if append else 'wb') as stream:
             stream.write(b''.join(parts))
         return o
@@ -3296,6 +3313,92 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         evidence = self._snap(self.direct_state_caller(timeout=20))['nativeInputEvidence']
         self.assertEqual(evidence['adoptedReviewUnavailableReason'], 'native-adopted-successor-inputs-incomplete')
         self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_stepwise_compaction_uses_closed_turn_usage(self):
+        c = self._build_stepwise_chain([[1020, 36]])
+        page, page_id, rows, spans, _, _ = c['pages'][0]
+        padding = [(rows[index - 1], count) for index, count in spans]
+        first_close = next(i for i, row in enumerate(rows) if row['payload'].get('type') == 'task_complete')
+        second_start = next(i for i, row in enumerate(rows[first_close + 1:], first_close + 1)
+                            if row['payload'].get('type') == 'task_started')
+        first_turn = rows[first_close]['payload']['turn_id']
+        start = rows[second_start]['payload']
+        turn, context = start['turn_id'], rows[second_start + 1]
+        model = context['payload']['model']
+        usage = self.response_usage_record(first_turn, 512)
+        mark = rollout_record('compacted', {
+            'compaction_response_id': 'new-compaction-response',
+            'latest_token_usage_record': deepcopy(usage['payload']), 'retained_context': {},
+            'replacement_history': [], 'replacement_history_metadata': [],
+            'resume_metadata': {'multi_agent_version': 'v2', 'last_started_turn_id': turn,
+                                'turn_attribution': start['turn_attribution'], 'previous_turn_settings': {'model': model}},
+        })
+        world = rollout_record('world_state', {'full': True, 'state': {
+            **c['perm']['payload']['state'], 'model': {'model': model},
+            'environments': {'environments': {'local': {'cwd': str(self.work)}}},
+            'collaboration_mode': {'mode': 'default', 'model': model},
+        }})
+        first_ordinal = rows[0]['payload']['history_base']['end_ordinal_exclusive']
+        base_ms = int(dt.datetime.fromisoformat(c['stamp']).timestamp() * 1000)
+        done = rollout_event('item_completed', thread_id=c['session'], turn_id=turn, started_at_ms=base_ms,
+                             completed_at_ms=0, item={'type': 'ContextCompaction', 'id': 'pre-context-rebuild'})
+        rows = [*rows[:first_close], usage, *rows[first_close:second_start + 1], mark, world, context,
+                deepcopy(c['applied']), rollout_event('token_count', info={}, rate_limits={}), done, *rows[second_start + 2:]]
+        spans = [(i + 1, count) for i, row in enumerate(rows) for anchor, count in padding if row is anchor]
+        done_index = rows.index(done)
+        done['payload']['completed_at_ms'] = base_ms + first_ordinal + done_index + sum(
+            count for index, count in spans if index <= done_index)
+        def write_pages():
+            # The usage locator ends at its own physical line, even with a blank line after it.
+            ordinal = self._write_bulk_rows(page, first_ordinal, c['stamp'], rows, spans, newline=b'\r\n\r\n')
+            c['lrows'][0] = c['base_row'](page_id, ordinal, page.stat().st_size)
+            self._write_bulk_rows(c['last'], ordinal, c['stamp'], c['lrows'])
+
+        before = self.state_snapshot()
+        proof = self._adopted_proof_path()
+        call = self.direct_state_caller(timeout=60)
+        renew = dict(action='renew-input-origin', epoch=self.read_receipt()['epoch'], expectedRevision=2)
+
+        mode = world['payload']['state'].pop('collaboration_mode')
+        write_pages()
+        for _ in range(4):
+            advanced = call('manage_task_state', **renew)
+            if advanced['isError']:
+                break
+        self.assertTrue(advanced['isError'], advanced)
+        self.assertEqual(advanced['structuredContent']['reason'], 'native-adopted-successor-inputs-incomplete')
+        proof.unlink()
+        self.assertEqual(self.state_snapshot(), before)
+        world['payload']['state']['collaboration_mode'] = mode
+        write_pages()
+
+        for _ in range(3):
+            advanced = call('manage_task_state', **renew)
+            self.assertFalse(advanced['isError'], advanced)
+            saved = proof.read_bytes()
+            cached = json.loads(saved)
+            if cached['hops'][-1].get('boundary', {}).get('previousUsage'):
+                break
+        else:
+            self.fail('the read cut did not retain the closed turn usage')
+        cached['hops'][-1]['boundary']['previousUsage']['sha256'] = 'f' * 64
+        proof.write_text(json.dumps(cached), encoding='utf-8')
+        try:
+            rejected = call('manage_task_state', **renew)
+            self.assertTrue(rejected['isError'], rejected)
+            self.assertEqual(rejected['structuredContent']['reason'], 'native-adopted-successor-inputs-incomplete')
+        finally:
+            proof.write_bytes(saved)
+        for _ in range(4):
+            advanced = call('manage_task_state', **renew)
+            self.assertFalse(advanced['isError'], advanced)
+            if advanced['structuredContent']['observation']['complete']:
+                break
+        review = self._snap(call)['nativeInputEvidence']['adoptedReview']
+        self.assertEqual((review['pageCount'], review['successorInputCount']), (2, 3))
+        after = self.state_snapshot()
+        self.assertTrue(json.loads(after.pop(proof.name))['complete'])
+        self.assertEqual(after, before)
 
     def test_adopted_stepwise_finishes_a_settings_only_suffix(self):
         c = self._build_stepwise_chain([[1040]])

@@ -788,6 +788,7 @@ const CAPACITY_MESSAGE = 'Selected model is at capacity. Please try a different 
 const RETRY_DEVELOPER_KINDS = new Set(['exec.command_sessions', 'model.instructions', 'collaboration_mode.instructions',
   'host_skills.instructions', 'agents_md.instructions', 'environments.environment_context',
   'tools.incremental_update', 'tools.removed_definition']);
+const RETRY_HOST_CATALOG = ['host_skills.instructions', 'collaboration_mode.instructions', 'tools.deferred_namespaces'];
 
 function provedCapacityFailure(payload, binding, turn) {
   const error = payload?.error;
@@ -1194,6 +1195,20 @@ function resumedOutput(row, line, execution) {
     hostInstructionMessage(line, turn, ['hooks.additional_context'], true, true));
 }
 
+function compactionWorldMatches(line, binding, turn, model, mode, permissionsHash) {
+  const state = line.payload?.state;
+  return line.type === 'world_state' && nativeExecutionRecord(line, binding, turn, turn, model) &&
+    state?.collaboration_mode?.mode === mode && state?.collaboration_mode?.model === model &&
+    state?.permissions && sha(state.permissions) === permissionsHash;
+}
+
+function compactionEndMatches(line, binding, turn, markerMs, priorMs) {
+  const p = line.payload;
+  return completedCompaction(line, binding.sessionId, turn) && executionIdsMatch(p, binding.sessionId, turn, turn) &&
+    integer(p.started_at_ms) && integer(p.completed_at_ms) &&
+    p.started_at_ms <= markerMs && p.completed_at_ms >= priorMs && p.completed_at_ms <= Date.parse(line.timestamp);
+}
+
 // A repeated context may reconstruct the same root only inside this complete
 // producer sequence. Keep replacement history opaque and compare the settings
 // and context with the originals, including permission and collaboration fields.
@@ -1211,9 +1226,7 @@ function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, prev
         !Object.entries(p.resume_metadata.previous_turn_settings).every(([key, value]) =>
           Object.hasOwn(original, key) && canonical(original[key]) === canonical(value))) return false;
   } else if (n === 1) {
-    if (line.type !== 'world_state' || !nativeExecutionRecord(line, binding, turn, turn, model) ||
-        p.state.collaboration_mode?.mode !== edge.mode || p.state.collaboration_mode?.model !== model ||
-        !p.state.permissions || sha(p.state.permissions) !== permissionsHash) return false;
+    if (!compactionWorldMatches(line, binding, turn, model, edge.mode, permissionsHash)) return false;
   } else if (n === 2) {
     if (edge.complete ? line.type !== 'turn_context' || canonical(p) !== canonical(edge.context) :
         !checkpointRootContext({...edge, ordinal: prior.ordinal, at: prior.at}, line, binding, original)) return false;
@@ -1224,13 +1237,42 @@ function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, prev
   } else if (n === 4) {
     if (!tokenCountEvent(line)) return false;
   } else {
-    if (!completedCompaction(line, binding.sessionId, turn) || !executionIdsMatch(p, binding.sessionId, turn, turn) ||
-        !integer(p.started_at_ms) || !integer(p.completed_at_ms) ||
-        p.started_at_ms > prior.markerMs || p.completed_at_ms < prior.rowMs || p.completed_at_ms > Date.parse(line.timestamp)) return false;
+    if (!compactionEndMatches(line, binding, turn, prior.markerMs, prior.rowMs)) return false;
     return null;
   }
   return {step: n + 1, ordinal: line.ordinal, at, markerMs: prior?.markerMs ?? Date.parse(line.timestamp),
     rowMs: Date.parse(line.timestamp)};
+}
+
+// The new root can compact before its context using the preceding root's last usage sample.
+function adoptedPreContextCompaction(rows, index, binding, {turn, previousContext, settings, usage, permissionsHash}) {
+  if (!settings || !usage || !permissionsHash || index < 1 || index + 5 >= rows.length) return null;
+  const frames = rows.slice(index - 1, index + 6).map(parseRow);
+  const [start, compacted, world, context, applied, count, done] = frames;
+  if (frames.some((line, i) => !line || line.ordinal !== start.ordinal + i)) return null;
+  if (start.type !== 'event_msg' || start.payload?.type !== 'task_started' || start.payload.turn_id !== turn) return null;
+  const previousModel = previousContext.model;
+  const priorSettings = compacted.payload?.resume_metadata?.previous_turn_settings;
+  if (compacted.type !== 'compacted' || !producerKeys(compacted, ['timestamp', 'ordinal', 'type', 'payload']) ||
+      !nativeExecutionRecord(compacted, binding, turn, turn, previousModel, start.payload.turn_attribution) ||
+      canonical(compacted.payload.latest_token_usage_record) !== canonical(usage) ||
+      !boundedText(compacted.payload.compaction_response_id, 200) ||
+      compacted.payload.compaction_response_id === usage.response_id || !Object.entries(priorSettings).every(([key, value]) =>
+        Object.hasOwn(previousContext, key) && canonical(previousContext[key]) === canonical(value))) return null;
+  const nextModel = context.payload?.model;
+  const mode = start.payload.collaboration_mode_kind;
+  if (world.payload?.full !== true || !compactionWorldMatches(world, binding, turn, nextModel, mode, permissionsHash) ||
+      context.type !== 'turn_context' || context.payload?.turn_id !== turn ||
+      !settingsInEffect(context.payload, {settings, mode, context: previousContext}) ||
+      applied.type !== 'event_msg' || applied.payload?.type !== 'thread_settings_applied' ||
+      applied.payload.thread_id !== binding.sessionId || canonical(applied.payload.thread_settings) !== canonical(settings) ||
+      !tokenCountEvent(count) || !compactionEndMatches(done, binding, turn, Date.parse(compacted.timestamp), Date.parse(count.timestamp))) return null;
+  return nextModel;
+}
+
+function nativeRootUsage(line, binding, turn, model) {
+  return line?.type === 'token_usage_record' && nativeExecutionRecord(line, binding, turn, turn, model) &&
+    (!Object.hasOwn(line.payload, 'model') || line.payload.model === model);
 }
 
 function rolloutUtcTime(value) {
@@ -3727,6 +3769,8 @@ function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, h
 function preContextDeveloperMessage(line, turnId, retry = false) {
   const p = line?.payload, meta = p?.internal_chat_message_metadata_passthrough;
   const kinds = meta?.content_item_kinds, origins = meta?.content_item_metadata;
+  const bundledCatalog = retry && Array.isArray(kinds) && kinds.length === RETRY_HOST_CATALOG.length &&
+    kinds.every((kind, index) => kind === RETRY_HOST_CATALOG[index]);
   if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], ['metadata']) ||
       !producerKeys(p, ['type', 'id', 'role', 'content', 'internal_chat_message_metadata_passthrough']) ||
       p.type !== 'message' || p.role !== 'developer' || !boundedText(p.id, 200) ||
@@ -3735,10 +3779,11 @@ function preContextDeveloperMessage(line, turnId, retry = false) {
       meta.turn_id !== turnId || !Array.isArray(kinds) || !kinds.length || kinds.length > 8 ||
       kinds.some(kind => typeof kind !== 'string' || !kind.length || kind === 'hooks.additional_context' ||
         kind === 'generic.turn_aborted' || kind.startsWith('user.') || kind.startsWith('goal.') ||
-         retry && !RETRY_DEVELOPER_KINDS.has(kind)) ||
+         retry && !bundledCatalog && !RETRY_DEVELOPER_KINDS.has(kind)) ||
       !Array.isArray(p.content) || p.content.length !== kinds.length ||
       !p.content.every(item => producerKeys(item, ['type', 'text']) && item.type === 'input_text' &&
         typeof item.text === 'string' && goalUtf8Text(item.text))) return false;
+  if (bundledCatalog) return hostInstructionMessage(line, turnId, RETRY_HOST_CATALOG, true);
   if (hostInstructionMessage(line, turnId, kinds, true, false) ||
       hostInstructionMessage(line, turnId, kinds, false, false)) return true;
   if (Object.hasOwn(line, 'metadata') &&
@@ -3797,7 +3842,10 @@ function validAdoptedProofShape(proof) {
     hex64(c.headSha256) && hex64(c.prefixSha256) && hex64(c.signalsSha256));
   const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context) &&
     (b.interruption === undefined || obj(b.interruption) && integer(b.interruption.offset) &&
-      b.interruption.offset >= 0 && hex64(b.interruption.sha256)));
+      b.interruption.offset >= 0 && hex64(b.interruption.sha256)) &&
+    (b.previousUsage === undefined || obj(b.previousUsage) && integer(b.previousUsage.offset) &&
+      b.previousUsage.offset >= 0 && integer(b.previousUsage.endOffset) &&
+      b.previousUsage.endOffset > b.previousUsage.offset && hex64(b.previousUsage.sha256)));
   const validTail = (t) => Boolean(obj(t) && text(t.transcriptPath) && obj(t.identity) &&
     integer(t.cutEnd) && t.cutEnd > 0 && integer(t.length) && t.length >= 0 && t.length <= TAIL_BYTES && hex64(t.sha256));
   const validEff = (e) => Boolean(obj(e) && text(e.turnId) && text(e.sourceRef) &&
@@ -3878,6 +3926,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   let bytes, identity, discarded = null, rows = null, partial = false, nextOffset = null;
   let lastClosedInterrupted = false;
+  let previousUsage = null, usageLocator = boundary.previousUsage;
   try {
     identity = statIdentity(fs.fstatSync(fd, {bigint: true}));
     const size = Number(identity.size), limit = span ? span.end : size;
@@ -3894,6 +3943,16 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       if (line?.ordinal !== startOrdinal - 1 || term?.at !== boundary.at ||
           !resumableInterruption(term) || sha256(row.bytes) !== expectedHash) fail();
       lastClosedInterrupted = true;
+    }
+    if (from > 0 && usageLocator) {
+      const {offset, endOffset, sha256: expectedHash} = usageLocator;
+      if (endOffset > from || endOffset - offset > HEAD_BYTES) fail();
+      const data = await readSliceYielding(fd, offset, endOffset - offset, recover, 1);
+      const [row] = completeLines(data, offset, false), line = row && parseRow(row);
+      const newlineLength = data.at(-2) === 13 ? 2 : 1;
+      if (!nativeRootUsage(line, current, boundary.closedTurn, boundary.context.model) || line.ordinal >= startOrdinal ||
+          data.at(-1) !== 10 || data.length !== row.bytes.length + newlineLength || sha256(row.bytes) !== expectedHash) fail();
+      previousUsage = line.payload;
     }
     const stepCap = segment?.maxBytes ?? MAX_STEP_BYTES;
     let target = allowPartial ? Math.min(limit, from + stepCap) : limit;
@@ -3998,6 +4057,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   let effectivePermissionsHash = boundary.permissionsHash ?? null;
   let turnPreWorldStates = [], turnEdge = {currentDate: null, toolCatalog: false};
   let turnModelDelta = null;
+  let latestUsage = null;
   const userCompletions = [], sessionHooks = [];
   const adoptedResumeStarts = new Map();
   const adoptedHostFrames = new Map();
@@ -4066,6 +4126,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       currentTurnId = payload.turn_id;
       currentTurnTrigger = trigger ?? null;
       turnStartedAt = payload.started_at;
+      latestUsage = null;
       lastClosedOverloaded = false;
       lastClosedInterrupted = false;
       started++;
@@ -4075,6 +4136,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       lastClosedTurnId = turns[completed];
       lastClosedOverloaded = term.type === 'task_complete' && provedCapacityFailure(payload, current, lastClosedTurnId);
       lastClosedInterrupted = resumableInterruption(term);
+      previousUsage = term.type === 'task_complete' && !term.terminalError ? latestUsage?.payload ?? null : null;
+      usageLocator = previousUsage ? latestUsage.locator : null;
       completed++;
       turnContext = null;
       currentTurnId = null;
@@ -4177,12 +4240,23 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
             hostInstructionMessage(line, currentTurnId, ['host_skills.instructions'], true, false))) {
           fail();
         }
+      } else if (line.type === 'compacted') {
+        turnModelDelta = adoptedPreContextCompaction(rows, index, current, {
+          turn: currentTurnId, previousContext: prevTurnContext, settings: turnPreSettings, usage: previousUsage,
+          permissionsHash: effectivePermissionsHash});
+        if (!turnModelDelta) fail();
       } else if (line.type === 'token_usage_record') {
         const expectedModel = turnPreSettings?.model ?? activeSettings?.model ?? prevTurnContext.model;
         if (started !== completed + 1 || !nativeExecutionRecord(line, current, currentTurnId, currentTurnId, expectedModel)) fail();
       } else {
         fail();
       }
+    } else if (line.type === 'token_usage_record') {
+      const row = rows[index];
+      const contentEnd = row.offset + row.bytes.length;
+      const newlineLength = bytes[contentEnd - from] === 13 ? 2 : 1;
+      latestUsage = nativeRootUsage(line, current, currentTurnId, turnContext.model)
+        ? {payload, locator: {offset: row.offset, endOffset: contentEnd + newlineLength, sha256: sha256(row.bytes)}} : null;
     } else if (line.type === 'event_msg' && payload?.type === 'thread_settings_applied') {
       const applied = validateSettingsApplied(line, payload, currentTurnId);
       if (applied.model !== turnContext.model || applied.reasoning_effort !== turnContext.effort) fail();
@@ -4245,6 +4319,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       boundary: {...closing, closedTurn: closing.closedTurn ?? lastClosedTurnId,
         overloaded: closing.overloaded ?? lastClosedOverloaded,
         ...(lastClosedInterrupted ? {interruption: {offset: rows.at(-1).offset, sha256: sha256(rows.at(-1).bytes)}} : {}),
+        ...(usageLocator ? {previousUsage: usageLocator} : {}),
         permissionsHash: closing.permissionsHash ?? effectivePermissionsHash},
       segments: [...priorSegments, {offset: from, endOffset: nextOffset, sha256: segHash}],
       inputCount: witnesses.length, firstInput: witnesses[0] ?? null, latestInput: latest ?? null,
@@ -4480,7 +4555,7 @@ function readOldSnapshotHead(previous, next, pages, base) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 4});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 5});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
