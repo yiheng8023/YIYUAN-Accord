@@ -597,7 +597,9 @@ function boundedTail(fd, size, inspect) {
 }
 
 // Typed directory merge patches are source evidence, never permission or invocation.
-function directoryDelta(line) {
+const instructionDigest = value => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
+
+function directoryDelta(line, retry = false) {
   const p = line?.payload, state = p?.state;
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   if (line?.type !== 'world_state' || !object(p) || p.full !== false ||
@@ -638,6 +640,7 @@ function directoryDelta(line) {
         browser_tabs: item => link(item, 'fco_'),
       });
     }
+    if (section === 'model') return retry && Object.keys(state).length > 1 && fields(value, {instructions: instructionDigest});
     if (section === 'command_sessions') return fields(value, {
       omitted: natural, polling_unavailable: item => typeof item === 'boolean',
       sessions: items => object(items) && Object.entries(items).every(([key, patch]) =>
@@ -701,7 +704,7 @@ function composerModelDelta(line, edge = {}) {
     producerKeys(allocation.totalBudget, ['tokens']) &&
     integer(allocation.totalBudget.tokens) && integer(allocation.cloudLimit) &&
     producerKeys(model, toolCatalog ? ['model'] : ['model', 'instructions']) && boundedText(model.model, 200) &&
-    (toolCatalog || typeof model.instructions === 'string' && /^[a-f0-9]{40}$/u.test(model.instructions)) &&
+    (toolCatalog || instructionDigest(model.instructions)) &&
     producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model)) return null;
   const keys = [...(currentDate ? ['current_date'] : []), ...(catalog ? ['subagents'] : [])];
   if (keys.length && !producerKeys(state.environments, keys) ||
@@ -748,7 +751,7 @@ function retryModelDelta(line, expectedModel, boundaryMode, ctx) {
   if (line?.type !== 'world_state' || !producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) ||
       !producerKeys(p, ['full', 'state']) || p.full !== false || !state || typeof state !== 'object' || Array.isArray(state) ||
       !text(expectedModel) || !producerKeys(model, ['model'], ['instructions']) || model.model !== expectedModel ||
-      (Object.hasOwn(model, 'instructions') && !/^[a-f0-9]{40}$/u.test(model.instructions)) ||
+      (Object.hasOwn(model, 'instructions') && !instructionDigest(model.instructions)) ||
       !producerKeys(collab, ['model'], ['mode']) || collab.model !== expectedModel ||
       (Object.hasOwn(collab, 'mode') && collab.mode !== boundaryMode)) return null;
   if (Object.hasOwn(state, 'permissions') &&
@@ -889,7 +892,7 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
       retryModelDelta(line, prior.candidateModel, prior.mode, binding);
     if (changed === prior.candidateModel) return {...next, changed, changedOrdinal: line.ordinal};
     const localCwd = p?.state?.environments?.environments?.local?.cwd;
-    if (line.type === 'world_state' && (directoryDelta(line) || environmentDelta(line)) &&
+    if (line.type === 'world_state' && (directoryDelta(line, true) || environmentDelta(line)) &&
         (localCwd === undefined || text(localCwd) && path.isAbsolute(localCwd) && samePath(localCwd, binding.cwd))) return next;
     const date = !prior.currentDate && composerEnvironmentDate(line, prior.turnId);
     if (date) return {...next, currentDate: date, dateOrdinal: line.ordinal};
@@ -2940,7 +2943,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         continue;
       }
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
-      if (!approvedPrefixes && !directoryDelta(line)) {
+      if (!approvedPrefixes && !directoryDelta(line, composerBoundary?.overloaded === true)) {
         const localCwd = payload?.state?.environments?.environments?.local?.cwd;
         if (!environmentDelta(line) || checkUnsealed && !sealed && localCwd !== undefined &&
             (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, binding.cwd))) {
@@ -4007,13 +4010,15 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         } else if (payload?.full === false) {
           if (Object.hasOwn(payload?.state ?? {}, 'permissions')) fail();
           const expectedModel = turnPreSettings?.model ?? activeSettings?.model ?? prevTurnContext.model;
+          const retry = started === completed + 1 && CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger);
           const deltaModel = started === completed + 1 ? composerModelDelta(line, turnEdge) ||
-            CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger) &&
+            retry &&
               retryModelDelta(line, expectedModel, boundary.mode, turnPreContext) : null;
           if (deltaModel !== null && deltaModel === expectedModel) {
             turnModelDelta = deltaModel;
-          } else if (environmentDelta(line) || directoryDelta(line)) {
-            validateWorldState(payload.state, turnPreContext);
+          } else if (environmentDelta(line) || directoryDelta(line, retry)) {
+            const {model: _instructions, ...directory} = payload.state;
+            validateWorldState(directory, turnPreContext);
           } else {
             fail();
           }

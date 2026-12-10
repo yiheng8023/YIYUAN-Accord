@@ -1189,6 +1189,13 @@ if (expireMode === 'commit-failure-readback' || commitWait) {
   fs.readFileSync = (f, ...a) => { const r = readFile(f, ...a); if (seenInputLock && typeof f === 'string' && f.endsWith('.input.json')) seenCommitInputRead = true; return r; };
   fs.existsSync = f => { const r = exists(f); if (seenInputLock && seenCommitInputRead && typeof f === 'string' && f.endsWith('.workspace-input-failure.json') && !commitFailureChecked) { commitFailureChecked = true; if (expireMode === 'commit-failure-readback') clockShift = 20000; flush(); if (commitWait) Atomics.wait(sleeper, 0, 0, commitWait); } return r; };
 }
+if (env.ACCORD_IO_BLOCK_PROOF_UNLINK) {
+  const unlink = fs.unlinkSync;
+  fs.unlinkSync = file => {
+    if (String(file).endsWith('.adopted-proof.json')) throw Object.assign(new Error('test proof is busy'), {code: 'EBUSY'});
+    return unlink(file);
+  };
+}
 fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'post-read-scan' && midBodyFds.delete(fd) && !clockShift && !watchingPostRead, r = close(fd); if (hit) watchingPostRead = true; if (was || hit) flush(); return r; };
 '''
 
@@ -2461,7 +2468,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         pframes = lambda t: [self.host_notice_row(t, '<command_sessions/>', 'exec.command_sessions', seq=2),
             self.host_notice_row(t, 'tools update', 'tools.incremental_update', {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}, 3),
             self.host_notice_row(t, 'tools remove', 'tools.removed_definition', {'provenance': {'type': 'tool', 'namespace': 'tool_search'}}, 4),
-            rollout_record('world_state', {'full': False, 'state': {'command_sessions': {'omitted': 0, 'polling_unavailable': False, 'sessions': {}}, 'tools': {}, 'top_level_tools': {}}}),
+            rollout_record('world_state', {'full': False, 'state': {'command_sessions': {'omitted': 0, 'polling_unavailable': False, 'sessions': {}}, 'tools': {}, 'top_level_tools': {},
+                'model': {'instructions': 'a' * 40}}}),
             {**self.host_notice_row(t, 'model rules', 'model.instructions', seq=5), 'metadata': {'client_authored': False, 'history_sequence': 5, 'sampled_through_sequence': 4, 'model_search_state': 'unused', 'mcp_attribution': {'status': 'complete', 'sources': [{'server_name': 'accord-state', 'tool_name': 'inspect_task_state', 'first_turn_id': t}]}}}]
         contract = output_contract('Keep historical capacity-retry continuity', 'Keep output contract', unresolved=['Carry initial unresolved'])
         def build_chain(switch_model=False, receiptless=False, reset=False):
@@ -2526,7 +2534,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         _, m_sw, l_sw, mr_sw, lr_sw, ord1_sw, rat_sw, br_sw = build_chain(switch_model=True, reset=True)
         c_sw = self.direct_state_caller(timeout=20)
         self.assertIn('adoptedReview', self._snap(c_sw)['nativeInputEvidence'])
-        mr_nod = deepcopy(mr_sw); mr_nod.pop(next(i for i, r in enumerate(mr_sw) if r['type'] == 'world_state' and r['payload'].get('state', {}).get('model')))
+        mr_nod = deepcopy(mr_sw); mr_nod.pop(next(i for i, r in enumerate(mr_sw) if r['type'] == 'world_state' and r['payload'].get('state', {}).get('model', {}).get('model')))
         self.write_rollout(m_sw, rat_sw(mr_nod, ord1_sw)); lr_sw[0] = br_sw(self.MID_PAGE, ord1_sw + len(mr_nod), m_sw.stat().st_size); self.write_rollout(l_sw, rat_sw(lr_sw, ord1_sw + len(mr_nod)))
         self.assertNotIn('adoptedReview', self._snap(c_sw)['nativeInputEvidence'])
 
@@ -3129,8 +3137,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertFalse(r['isError'], r)
             if r['structuredContent']['observation']['complete']: break
         rev = self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence']['adoptedReview']
-        self.assertFalse(self.direct_state_caller(timeout=30)('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, reviewedAdoptedHistorySha256=rev['sha256'], **c['contract'])['isError'])
-        proof_path.write_bytes(valid_proof)
+        self.enable_io_meter(ACCORD_IO_BLOCK_PROOF_UNLINK='1')
+        bound = self.direct_state_caller(timeout=30)('manage_task_state', action='bind', epoch=epoch,
+            expectedRevision=2, reviewedAdoptedHistorySha256=rev['sha256'], **c['contract'])
+        self.assertFalse(bound['isError'], bound)
+        self.assertEqual(bound['structuredContent']['observation']['adoptedProofCleanup'], 'pending')
+        self.assertTrue(proof_path.exists())
+        self.env.pop('ACCORD_IO_BLOCK_PROOF_UNLINK')
         st = self.read_checkpoint()
         ret = self.direct_state_caller(timeout=20)('manage_task_state', action='retire', epoch=st['epoch'], expectedRevision=3, disposition='user-cancelled', reason='Done')
         self.assertFalse(ret['isError'], ret); self.assertFalse(proof_path.exists())

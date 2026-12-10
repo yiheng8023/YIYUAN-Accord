@@ -261,7 +261,7 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 工具请求落在检查点切点前、回执落在切点后时，按同一回合和调用标识核对。正常结束时仍未收到回执的请求，以及回合关闭后宿主补发的工具完成记录，都会在绑定时留下待核效果。超过可保存的未决明细上限时保留原检查点。首个回合上下文前的环境变更也核对本地工作目录。历史回合中的手动或自动容量重试（`capacity_retry_manual` / `capacity_retry_automatic`）仅在前驱以 `task_complete(server_overloaded)` 关闭、设置与权限连续、且上下文前控制记录及宿主 Hook/用户回执均逐一核实时纳入页链。
 
-当多页分页链总字节超过 256 MiB 或单个物理页超过 96 MiB 时，只读查询不跨回合扩读，仍按既有冷读上限返回 `native-adopted-chain-limit-exceeded` 且不落盘。此时可复用现有 `manage_task_state(action="renew-input-origin")` 分步推进多页核验（每次不超过 64 MiB 分段步进、单次调用硬上限 96 MiB），按完整回合边界保存或续传受文件身份、`headSha256`、收据摘要与当前检查点状态哈希共同约束的私有增量证明旁路缓存，不改动正式检查点 `state` 文件与既有 `pause`/未决契约；链中任一页发生替换、篡改或前缀变化时，只读查询与 `bind` 拒用过期缓存并按冷读上限失效，而 `renew-input-origin` 从失配页重新起算；旁路缓存格式损坏时 fail-closed 返回 `invalid-adopted-chain-proof`；仅当整条多页链全部核清后，`inspect_task_state` 与 `bind` 对已核页面仅复核文件身份与 64 KiB 页头而不重读正文，`bind` 与 `retire` 成功后清理该旁路缓存。跨越 96 MiB 且无法在闭合回合切分的单个超大回合仍受单回合不可分割上限约束。
+当多页分页链总字节超过 256 MiB 或单个物理页超过 96 MiB 时，只读查询不跨回合扩读，仍按既有冷读上限返回 `native-adopted-chain-limit-exceeded` 且不落盘。此时可复用现有 `manage_task_state(action="renew-input-origin")` 分步推进多页核验（每次不超过 64 MiB 分段步进、单次调用硬上限 96 MiB），按完整回合边界保存或续传受文件身份、`headSha256`、收据摘要与当前检查点状态哈希共同约束的私有增量证明旁路缓存，不改动正式检查点 `state` 文件与既有 `pause`/未决契约；链中任一页发生替换、篡改或前缀变化时，只读查询与 `bind` 拒用过期缓存并按冷读上限失效，而 `renew-input-origin` 从失配页重新起算；旁路缓存格式损坏时 fail-closed 返回 `invalid-adopted-chain-proof`；仅当整条多页链全部核清后，`inspect_task_state` 与 `bind` 对已核页面仅复核文件身份与 64 KiB 页头而不重读正文，`bind` 提交后清理旁路缓存。若返回 `observation.adoptedProofCleanup` 为 `"pending"`，检查点已提交，旁路缓存仍待回读和清理。后续绑定或退役会再次处理该缓存。跨越 96 MiB 且无法在闭合回合切分的单个超大回合仍受单回合不可分割上限约束。
 
 旧工具的终止回执只说明运行状态。已知无副作用的调用可从待查范围移出。对有可查询目标的动作，优先按原操作 ID、Git ref 或已知内容摘要回读。仅当查询覆盖原操作且旧请求已经无法落地时，才可判定效果缺席。在检查点保留仍无法确认的目标与依据，继续可独立完成的工作。通过现有合同修订记录核销证据。交接中的不确定写入通过所属操作的 `reconcile-target` 核对。[目标回读与交接](architecture.md)
 

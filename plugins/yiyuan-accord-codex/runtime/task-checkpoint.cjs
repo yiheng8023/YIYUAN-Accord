@@ -96,9 +96,12 @@ function jsonObject(bytes) {
 }
 const readJson = (file, limit = 128 * 1024) => jsonObject(regular(file, limit));
 
-function removeAdoptedProof(where) {
-  if (!where?.adoptedProof) return;
-  try { fs.unlinkSync(where.adoptedProof); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+function afterBinding(where, observation) {
+  try { fs.unlinkSync(where.adoptedProof); }
+  catch (error) {
+    if (error.code !== 'ENOENT') return {...observation, adoptedProofCleanup: 'pending'};
+  }
+  return observation;
 }
 
 const STATE_LIMIT = 128 * 1024, ADOPTED_PROOF_LIMIT = 1024 * 1024;
@@ -1575,8 +1578,7 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
           publishing();
         };
         await atomicAsync(where.state, bound, undefined, recheck);
-        removeAdoptedProof(where);
-        return {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256};
+        return afterBinding(where, {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256});
       }, false, false));
     }
     return recoveryBasis(where, basis => {
@@ -1904,8 +1906,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         return reconciliationObservation(receipt.epoch, prior, evidence);
       }
       await atomicAsync(where.state, state, undefined, beforeRename);
-      removeAdoptedProof(where);
-      return observation;
+      return afterBinding(where, observation);
     }, reconciling, false));
   });
 }
@@ -2066,8 +2067,7 @@ function operate(request, inspectionOptions) {
         const next = nativeEvidence?.nextOrigin;
         publishCheckpoint(where.state, next ? {...bound, nextNativeInputOrigin: next} : bound,
           () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior, nativeEvidence?.rotationParent));
-        removeAdoptedProof(where);
-        return observation;
+        return afterBinding(where, observation);
       });
     }
     if (request.op === 'retire' && !prior) {

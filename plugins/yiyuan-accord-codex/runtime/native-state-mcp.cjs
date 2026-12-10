@@ -720,7 +720,7 @@ function manageTaskState(params, recover = null) {
       action: args.action, source, workspace: {cwd: args.cwd, binding: 'caller-selected'},
       observation, claimLimit: MANAGE_CLAIM_LIMIT};
     if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) {
-      const summary = Object.fromEntries(['revision', 'mode', 'retired', 'scope', 'reviewAffectedWork']
+      const summary = Object.fromEntries(['revision', 'mode', 'retired', 'scope', 'reviewAffectedWork', 'adoptedProofCleanup']
         .filter(key => own(observation, key)).map(key => [key, observation[key]]));
       const status = observation.inspection?.status ?? observation.pending?.status;
       if (typeof status === 'string') summary.inspection = {status};
