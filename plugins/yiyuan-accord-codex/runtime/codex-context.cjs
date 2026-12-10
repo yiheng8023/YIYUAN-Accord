@@ -3921,9 +3921,10 @@ function validAdoptedProofShape(proof) {
     text(e.endReason) && integer(e.callCount) && Array.isArray(e.calls) && Array.isArray(e.unansweredCalls));
   const validSegments = segments => Array.isArray(segments) && segments.length > 0 && segments.every(s =>
     obj(s) && integer(s.offset) && integer(s.endOffset) && s.offset >= 0 && s.endOffset > s.offset && hex64(s.sha256));
-  const validSeal = s => obj(s) && integer(s.nextOrdinal) && integer(s.rowCount) &&
-    s.rowCount > 0 && s.rowCount <= MAX_ADOPTED_PAGE_ROWS && text(s.lastAt) &&
-    rolloutUtcTime(s.lastAt + 'Z') === s.lastAt && validSegments(s.segments);
+  const validSeal = s => obj(s) && integer(s.nextOrdinal) && validSegments(s.segments) &&
+    (s.rowCount === undefined && s.lastAt === undefined || integer(s.rowCount) &&
+      s.rowCount > 0 && s.rowCount <= MAX_ADOPTED_PAGE_ROWS && text(s.lastAt) &&
+      rolloutUtcTime(s.lastAt + 'Z') === s.lastAt);
   const validMedia = (frame, hop) => obj(frame) && validCursor(frame.cursor) &&
     frame.cursor.sourceId === `${hop.identity.dev}:${hop.identity.ino}` && frame.cursor.headSha256 === hop.headSha256 &&
     Array.isArray(frame.records) && frame.records.length > 0 && frame.records.every(record =>
@@ -4652,6 +4653,7 @@ function adoptedHostHash({threadId, turnId, model, hostVersion}) {
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
   return Boolean(cached && validAdoptedProofShape(cached) &&
+    (!cached.complete || cached.hops.at(-1)?.seal?.rowCount > 0) &&
     cached.stateHash === scan.stateHash && cached.receiptsHash === receiptsHash &&
     cached.hostHash === hostHash && cached.anchorHash === scan.anchorHash &&
     canonical(cached.retainedCursor) === canonical(scan.retainedCursor) &&

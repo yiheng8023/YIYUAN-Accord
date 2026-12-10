@@ -1461,10 +1461,14 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.renew_adopted_chain(call, epoch)
         proof_path = self._adopted_proof_path()
         older = json.loads(proof_path.read_bytes())
-        older['hops'][-1].pop('seal')
         older['hostHash'] = 'f' * 64
-        proof_path.write_text(json.dumps(older), encoding='utf-8')
-        self.renew_adopted_chain(call, epoch)
+        seal = older['hops'][-1]['seal']
+        del seal['rowCount'], seal['lastAt']
+        for removed in (False, True):
+            if removed:
+                del older['hops'][-1]['seal']
+            proof_path.write_text(json.dumps(older), encoding='utf-8')
+            self.renew_adopted_chain(call, epoch)
         current = ctx['preview']()
         review = current['nativeInputEvidence']['adoptedReview']
         frame, = review['mediaSources']

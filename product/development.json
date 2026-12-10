@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "0d807b0f2aa8b82711b89448efc7ff54d4469b1e9086c303809318c46be8687a",
+        "packageSha256": "215b3bb3633907eb206107dd368e4bc2d7779146c7dc7d605f7aa63f90a1256b",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 6295552,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "This integration trial combines stepwise Codex transcript recovery, effect review, Windows carrier discovery, legacy SQLite recorder compatibility, the SDK diagnostic pin, and release copy alignment. Recovery reuses the existing input read and bind APIs to review images from closed turns. It verifies the saved prefix when an active page grows between tool calls. The measured product code and tests total 5,980,291 bytes. The trial ceiling of 6,295,552 is the smallest 4 KiB increment that preserves the five percent reserve for this tree. The tracked-file and instruction limits are 255 and 36,000. Confirm the ceiling during final integration review."
+      "rationale": "This integration trial combines stepwise Codex transcript recovery, effect review, Windows carrier discovery, legacy SQLite recorder compatibility, the SDK diagnostic pin, and release copy alignment. Recovery reuses the existing input read and bind APIs to review images from closed turns. It verifies the saved prefix when an active page grows between tool calls. The measured product code and tests total 5,980,587 bytes. The trial ceiling of 6,295,552 is the smallest 4 KiB increment that preserves the five percent reserve for this tree. The tracked-file and instruction limits are 255 and 36,000. Confirm the ceiling during final integration review."
     }
   },
   "source": {
