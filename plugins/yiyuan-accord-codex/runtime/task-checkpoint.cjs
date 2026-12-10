@@ -13,10 +13,10 @@ const {TextDecoder} = require('node:util');
 // Loading code here performs no transcript read; missing optional code is still
 // reported only when a context operation actually needs it.
 let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeRolloutRotation, nativeRolloutAncestor,
-  nativeContextLoadError, toolRecoveryNotice;
+  advanceAdoptedChainProof, validAdoptedProofShape, nativeContextLoadError, toolRecoveryNotice;
 try { ({observeNativeTranscript: nativeContextReader, associateNativeTurn: nativeTurnAssociation,
   inspectNativeInputs: nativeInputReader, inspectNativeRolloutRotation: nativeRolloutRotation,
-  readNativeRolloutAncestor: nativeRolloutAncestor,
+  readNativeRolloutAncestor: nativeRolloutAncestor, advanceAdoptedChainProof, validAdoptedProofShape,
   toolRecoveryNotice} = require('./codex-context.cjs')); }
 catch (error) { nativeContextLoadError = error; }
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -96,7 +96,7 @@ function jsonObject(bytes) {
 }
 const readJson = (file, limit = 128 * 1024) => jsonObject(regular(file, limit));
 
-const STATE_LIMIT = 128 * 1024;
+const STATE_LIMIT = 128 * 1024, ADOPTED_PROOF_LIMIT = 1024 * 1024;
 function prepareTemporary(file, value, limit = STATE_LIMIT) {
   const encoded = Buffer.isBuffer(value) ? value : JSON.stringify(value);
   if (Buffer.byteLength(encoded) > limit) fail('oversize-state-object');
@@ -154,7 +154,7 @@ function location(session, cwd, create = false) {
     if (!present(base)) return false;
     if (!samePath(fs.realpathSync(base), base) || fs.lstatSync(base).isSymbolicLink()) fail('unsafe-state-directory');
     return [`${id}.input.json`, `${id}.input.json.lock`, `${id}.state.json`, `${id}.lock`, `${id}.lock.recovery`,
-            `${id}.input-failure.json`, `${id}.retired-input-ack.json`, `${workspaceId}.workspace-input-failure.json`]
+            `${id}.input-failure.json`, `${id}.retired-input-ack.json`, `${id}.adopted-proof.json`, `${workspaceId}.workspace-input-failure.json`]
       .some((name) => present(path.join(base, name)));
   };
   const override = process.env.YIYUAN_ACCORD_TASK_STATE_DIR;
@@ -185,6 +185,7 @@ function location(session, cwd, create = false) {
           state: path.join(base, `${id}.state.json`), lock: path.join(base, `${id}.lock`),
           failure: path.join(base, `${id}.input-failure.json`),
            retiredAck: path.join(base, `${id}.retired-input-ack.json`),
+          adoptedProof: path.join(base, `${id}.adopted-proof.json`),
           workspaceFailure: path.join(base, `${workspaceId}.workspace-input-failure.json`),
           storage: {path: base, kind}};
 }
@@ -968,7 +969,8 @@ function retireFiles(where, epoch, prior = null, request = null, expectedInput =
     const input = currentEpoch(where, epoch, request, expectedInput, expectedCursor, prior);
     if (sourceGuard && !sourceGuard(input)) return;
     const receipt = fs.existsSync(where.input) ? readJson(where.input, INPUT_RECEIPT_LIMIT) : null;
-    const files = [[where.state, prior], [where.input, receipt]].filter(([, value]) => value !== null);
+    const adoptedProof = fs.existsSync(where.adoptedProof) ? regular(where.adoptedProof, ADOPTED_PROOF_LIMIT) : null;
+    const files = [[where.state, prior], [where.input, receipt], [where.adoptedProof, adoptedProof]].filter(([, value]) => value !== null);
     const priorAck = fs.existsSync(where.retiredAck) ? regular(where.retiredAck, 128 * 1024) : null;
     let ackAttempted = false;
     try {
@@ -995,7 +997,8 @@ function retireFiles(where, epoch, prior = null, request = null, expectedInput =
       }
       for (const [file, value] of files) {
         try {
-          if (!fs.existsSync(file)) atomic(file, value, file === where.input ? INPUT_RECEIPT_LIMIT : 128 * 1024);
+          if (!fs.existsSync(file)) atomic(file, value, file === where.input ? INPUT_RECEIPT_LIMIT :
+            file === where.adoptedProof ? ADOPTED_PROOF_LIMIT : STATE_LIMIT);
         } catch (_) { compensationFailed = true; }
       }
       if (compensationFailed) {
@@ -1441,7 +1444,7 @@ function mediaReviewPage(records, cursor, start = 0) {
     next: next < records.length ? {evidenceCursor: cursor, recordIndex: next} : null};
 }
 
-function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash}, check, publishing) {
+function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash, adoptedProof}, check, publishing) {
   const proof = historicalOriginProof(input, request, state), source = input.nativeContextSource;
   const entries = retainedInputs(input), last = entries?.at(-1);
   const from = proof ? entries?.findIndex(item => item.epoch === proof.inputBasis.anchorEpoch) : -1;
@@ -1461,7 +1464,8 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
     {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
       retainedCursor: proof.cursor, expectedCursor: selected?.evidenceCursor ?? page?.evidenceCursor,
       readPart: selected, coverage: reviewedRecords(input), recover: check,
-      ...(reviewable ? {adoptedReceipts: receipts} : {})},
+      ...(reviewable ? {adoptedReceipts: receipts} : {}),
+      ...(adoptedProof ? {adoptedProof, stateHash} : {})},
     {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
       inputIndex: entries.length - 1}}, async (evidence, verify, recentCapturedInput, successorSource, review, reviewUnavailable) => {
     const projectTermination = effect => ({
@@ -1566,6 +1570,7 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
           publishing();
         };
         await atomicAsync(where.state, bound, undefined, recheck);
+        try { fs.unlinkSync(where.adoptedProof); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         return {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256};
       }, false, false));
     }
@@ -1608,6 +1613,75 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
   });
 }
 
+async function renewAdoptedChain(request, where, {input, state, inputHash, stateHash, adoptedProof, adoptedProofHash}, proof, check, publishing) {
+  const source = input.nativeContextSource;
+  const entries = retainedInputs(input), last = entries?.at(-1);
+  const from = entries ? entries.findIndex(item => item.epoch === proof.inputBasis.anchorEpoch) : -1;
+  const receipts = from >= 0 ? entries.slice(from).map((item, index) => ({
+    ...capturedForScan([item])[0], epoch: item.epoch, source: item.source, inputIndex: from + index,
+  })) : null;
+  const reviewable = receipts?.every(item => item.source === 'native-input-event' || item.recordSha256);
+  if (!advanceAdoptedChainProof || !reviewable || !source || source.sessionId !== request.session_id ||
+      source.turnId !== input.turnId || !samePath(source.cwd, request.cwd) ||
+      !Number.isSafeInteger(state.revision + 1) || request.currentHost.threadId !== request.session_id ||
+      request.currentHost.turnId !== input.turnId ||
+      input.nativeControlRecovery || input.nativeInputReconciliation ||
+      input.inputSource !== 'native-input-event' || last?.source !== 'native-input-event' ||
+      last.epoch !== input.epoch || last.turnId !== input.turnId || last.promptSha256 !== input.promptSha256) {
+    fail('native-input-recovery-basis-required');
+  }
+  const cacheDigest = () => fs.existsSync(where.adoptedProof) ? sha(regular(where.adoptedProof, ADOPTED_PROOF_LIMIT)) : null;
+  return advanceAdoptedChainProof(proof.inputBasis.source, source,
+    {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
+      retainedCursor: proof.cursor, coverage: reviewedRecords(input), recover: check,
+      adoptedReceipts: receipts, stateHash},
+    {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
+      inputIndex: entries.length - 1}},
+    adoptedProof,
+    async (nextProof, verifyAllSnapshots, unchanged) => {
+      const done = nextProof.hops.filter(h => h.status === 'done').length;
+      const summary = {revision: state.revision, mode: state.mode,
+        state: nextProof.complete ? 'adopted-chain-verified' : 'adopted-chain-step-verified',
+        complete: nextProof.complete, pageCount: nextProof.totalPages,
+        verifiedPages: done, remainingPages: nextProof.totalPages - done, currentInputBound: false};
+      if (unchanged) {
+        return recoveryBasis(where, basis => {
+          check();
+          if (basis.stateHash !== stateHash || basis.inputHash !== inputHash ||
+              basis.adoptedProofHash !== adoptedProofHash || canonical(basis.input) !== canonical(input)) {
+            fail('recovery-source-changed');
+          }
+          verifyAllSnapshots();
+          check();
+          return summary;
+        });
+      }
+      await yieldIo();
+      check();
+      return lockedAsync(where, () => inputLockedAsync(where, async () => {
+        const checkStable = () => {
+          check();
+          if (sha(regular(where.state, STATE_LIMIT)) !== stateHash ||
+              sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash ||
+              cacheDigest() !== adoptedProofHash ||
+              canonical(inputFailures(where)) !== canonical(input.failures || {})) {
+            fail('recovery-source-changed');
+          }
+          check();
+        };
+        await atomicAsync(where.adoptedProof, nextProof, ADOPTED_PROOF_LIMIT, async () => {
+          checkStable();
+          await yieldIo();
+          checkStable();
+          verifyAllSnapshots();
+          check();
+          publishing();
+        });
+        return summary;
+      }, false, false));
+    });
+}
+
 async function recoverLongInput(request, check, publishing, watchExecutionSource = false) {
   if (Object.hasOwn(request, 'reviewedDiscardedInputSha256')) fail('native-rollout-discarded-input-review-unverified');
   const where = location(request.session_id, request.cwd);
@@ -1617,7 +1691,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   const inspecting = request.op === 'status';
   const renewing = request.op === 'renew-input-origin';
   if (!where || !renewing && !reading && !reconciling && !inspecting && request.op !== 'bind') fail('native-input-recovery-basis-required');
-  const {input, state: prior, inputHash, stateHash} = recoveryBasis(where);
+  const {input, state: prior, inputHash, stateHash, adoptedProof, adoptedProofHash} = recoveryBasis(where);
   validateRecoveryIdentity(request, where, input, prior);
   if (!prior || !input || needsInput(input) || input.interrupted ||
       (reading ? request.expectedReceiptEpoch !== input.epoch :
@@ -1628,6 +1702,10 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   const basis = selectedInputOrigin(input, request, prior).basis,
     currentSource = input.nativeContextSource;
   if (renewing) {
+    const hist = historicalOriginProof(input, request, prior);
+    if (hist && currentSource && !sameTranscript(currentSource.transcriptPath, hist.inputBasis.source.transcriptPath)) {
+      return renewAdoptedChain(request, where, {input, state: prior, inputHash, stateHash, adoptedProof, adoptedProofHash}, hist, check, publishing);
+    }
     const proof = checkpointOriginProof(input, request, prior, {historical: true});
     const entries = retainedInputs(input), root = retryBinding(input, request);
     if (!proof || !root || root.turnId !== input.turnId || !Number.isSafeInteger(prior.revision + 1) || request.currentHost.threadId !== request.session_id ||
@@ -1689,9 +1767,9 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
   if (!watchExecutionSource && (inspecting || reading && (request.sourcePart || request.reviewPage)) && basis && currentSource &&
       !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath)) {
-    return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check);
+    return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash, adoptedProof}, check);
   }
-  if (adopting) return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash}, check, publishing);
+  if (adopting) return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash, adoptedProof}, check, publishing);
   // The first recovery preserves all effects. A later bind on an already
   // verified receipt can review away retained overflow without reopening scope.
   if (request.op === 'bind') {
@@ -2147,7 +2225,7 @@ function hint(event, where, currentInput, prior, entryFile) {
 function recoveryBasis(where, project = (basis) => basis) {
   const sources = [[where.input, INPUT_RECEIPT_LIMIT, 'input'], [where.state, 128 * 1024, 'checkpoint'],
     [where.failure, 128 * 1024, 'input-failure'], [where.workspaceFailure, 128 * 1024, 'workspace-input-failure'],
-    [where.retiredAck, 128 * 1024, 'retired-input-ack']];
+    [where.retiredAck, 128 * 1024, 'retired-input-ack'], [where.adoptedProof, ADOPTED_PROOF_LIMIT, 'adopted-proof']];
   const idle = () => {
     if ([where.lock, where.input + '.lock', where.lock + '.recovery'].some((file) => present(file))) {
       fail('recovery-read-busy');
@@ -2159,6 +2237,7 @@ function recoveryBasis(where, project = (basis) => basis) {
       try { return regular(file, limit, file === where.input ? observeReceiptStat : null); }
       catch (error) {
         if (error.code === 'ENOENT') return null;
+        if (label === 'adopted-proof') fail('invalid-adopted-chain-proof');
         fail(`recovery-source-unavailable:${label}:${error.code || 'unsafe-or-unreadable'}`);
       }
     });
@@ -2169,15 +2248,21 @@ function recoveryBasis(where, project = (basis) => basis) {
   const before = capture(stat => { receiptMtimeMs = stat.mtimeMs; });
   const stored = new Map(sources.map(([file], index) => [file, before[index]]));
   const parse = (file) => {
+    const label = sources.find(([source]) => source === file)[2];
     try { return jsonObject(stored.get(file)); }
-    catch (_) { fail(`invalid-recovery-json:${sources.find(([source]) => source === file)[2]}`); }
+    catch (_) { fail(label === 'adopted-proof' ? 'invalid-adopted-chain-proof' : `invalid-recovery-json:${label}`); }
   };
+  const adoptedProof = before[5] ? parse(where.adoptedProof) : null;
+  if (adoptedProof !== null && (!validAdoptedProofShape || !validAdoptedProofShape(adoptedProof))) {
+    fail('invalid-adopted-chain-proof');
+  }
   const input = readInput(where, parse, (file) => stored.get(file) !== null);
   const state = before[1] ? parse(where.state) : null;
   // Status includes outcome inspection inside this read interval. Never return
   // a completed inspection paired with checkpoint/input bytes changed meanwhile.
   const result = project({input, state, inputHash: before[0] ? sha(before[0]) : null,
-    stateHash: before[1] ? sha(before[1]) : null}, receiptMtimeMs);
+    stateHash: before[1] ? sha(before[1]) : null,
+    adoptedProof, adoptedProofHash: before[5] ? sha(before[5]) : null}, receiptMtimeMs);
   const after = capture();
   if (before.some((bytes, index) => bytes === null ? after[index] !== null : !after[index]?.equals(bytes))) {
     fail('recovery-source-changed');

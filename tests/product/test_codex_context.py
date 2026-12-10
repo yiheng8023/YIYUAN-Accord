@@ -2927,6 +2927,181 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.append_timed_rows([{**row, 'ordinal': ordinal, 'timestamp': stamp.isoformat()}
                                 for ordinal, row in enumerate(rows, 300)])
 
+    def _adopted_proof_path(self):
+        cp = self.checkpoint_path()
+        return cp.with_name(cp.name.replace('.state.json', '.adopted-proof.json'))
+
+    def _write_bulk_rows(self, path, start_ord, stamp, rows, pad_specs=()):
+        """Write rollout rows rapidly with optional (insert_after_len, row_count) 64KB padding spans."""
+        stamp_b = stamp.encode('utf-8')
+        ser = lambda o, r: (json.dumps({'timestamp': stamp, 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
+        pad_tail = json.dumps(rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'p' * 64000}]), separators=(',', ':'))[1:].encode('utf-8')
+        parts, o, span_map = [], start_ord, {idx: cnt for idx, cnt in pad_specs}
+        for i, r in enumerate(rows):
+            parts.append(ser(o, r)); o += 1
+            for _ in range(span_map.get(i + 1, 0)):
+                parts.append(b'{"timestamp":"' + stamp_b + b'","ordinal":' + str(o).encode('ascii') + b',' + pad_tail + b'\n'); o += 1
+        path.write_bytes(b''.join(parts))
+        return o
+
+    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False):
+        """Build a customizable multi-page chain for stepwise renew-input-origin tests."""
+        contract = output_contract('Continue multi-page stepwise work', 'Keep output contract', unresolved=['Keep existing unresolved'])
+        meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(contract, reason='Preserve original pause')
+        base_row = lambda p, o, c: {**deepcopy(old_rows[0]), 'payload': {**deepcopy(old_rows[0]['payload']), 'history_base': {'thread_id': p, 'end_ordinal_exclusive': o, 'end_byte_offset': c}}}
+        pages, parent, parent_cut, cut_ord = [], self.OLD_PAGE, old.stat().st_size, ord_cur
+        ovl_err = {'codex_error_info': 'server_overloaded', 'message': 'Selected model is at capacity. Please try a different model.'}
+        for pi, turn_pads in enumerate(spec):
+            tid_p = f'dddddddd-0000-4000-8000-{pi:012x}'
+            pfile = old.with_name(old.name.replace('00-00-00', f'00-01-{pi:02d}').replace(self.OLD_PAGE, tid_p))
+            rows, spans = [base_row(parent, cut_ord, parent_cut)], []
+            for ti, pad_n in enumerate(turn_pads):
+                turn = f'p{pi}-t{ti}'; text = f'Step work {pi}-{ti}.'; meta['turn_id'] = turn
+                head_rows = [deepcopy(applied), started_root(turn, None, 11), *([deepcopy(perm)] if ti == 0 else []),
+                    rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}), *self.user_msg_rows(session, turn, f'u-{pi}-{ti}', text)]
+                rows.extend(head_rows)
+                self._write_bulk_rows(pfile, cut_ord, stamp, rows)
+                hook = self.hook_msg_row(turn, f'h-{pi}-{ti}', self.submit_native_prompt(text, pfile, meta)['hookSpecificOutput']['additionalContext'])
+                rows.append(hook)
+                if overload_first and pi == 0 and ti == 0:
+                    rows.append(rollout_item('function_call', name='write_file', arguments='{}', call_id='c-p0-ovl', producer_metadata={'turn_id': turn}))
+                if pad_n: spans.append((len(rows), pad_n))
+                rows.append(rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=14,
+                    **({'error': ovl_err, 'started_at': 11} if overload_first and pi == 0 and ti == 0 else {})))
+            cut_ord = self._write_bulk_rows(pfile, cut_ord, stamp, rows, spans)
+            parent, parent_cut = tid_p, pfile.stat().st_size
+            pages.append((pfile, tid_p, rows, spans, parent_cut, cut_ord))
+            if tail_last_mid and pi == len(spec) - 1:
+                tt, tv = 'p9-tail', 'Interrupted work at tail.'; meta['turn_id'] = tt
+                trows = [started_root(tt, None, 15), rollout_record('turn_context', {**settings, 'turn_id': tt, 'root_turn_id': tt}), *self.user_msg_rows(session, tt, 'u-tail', tv)]
+                ser = lambda o, r: (json.dumps({'timestamp': stamp, 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
+                with pfile.open('ab') as f: f.write(b''.join(ser(cut_ord + i, r) for i, r in enumerate(trows)))
+                t_rest = [self.hook_msg_row(tt, 'h-tail', self.submit_native_prompt(tv, pfile, meta)['hookSpecificOutput']['additionalContext']),
+                    rollout_item('function_call', name='write_file', arguments='{}', call_id='c-tail', producer_metadata={'turn_id': tt}),
+                    rollout_event('turn_aborted', turn_id=tt, reason='interrupted')]
+                with pfile.open('ab') as f: f.write(b''.join(ser(cut_ord + len(trows) + i, r) for i, r in enumerate(t_rest)))
+        last = old.with_name(old.name.replace('00-00-00', '00-02-00').replace(self.OLD_PAGE, self.LAST_PAGE))
+        lt, lv = 'last-step-root', 'Continue final step cleanly.'; meta['turn_id'] = lt
+        lrows = [base_row(parent, cut_ord, parent_cut), deepcopy(applied), started_root(lt, None, 16), deepcopy(perm),
+            rollout_record('turn_context', {**settings, 'turn_id': lt, 'root_turn_id': lt}), *self.user_msg_rows(session, lt, 'u-last', lv)]
+        self._write_bulk_rows(last, cut_ord, stamp, lrows)
+        lrows.append(self.hook_msg_row(lt, 'h-last', self.submit_native_prompt(lv, last, meta)['hookSpecificOutput']['additionalContext']))
+        self._write_bulk_rows(last, cut_ord, stamp, lrows)
+        return dict(contract=contract, old=old, pages=pages, last=last, lrows=lrows, cut_ord=cut_ord, stamp=stamp, base_row=base_row, meta=meta, session=session, settings=settings, applied=applied, perm=perm)
+
+    def test_adopted_multi_page_stepwise_11_pages_over_96mib_and_cleanup(self):
+        spec = [[300, 10]] + [[300]] * 8 + [[860, 840]]  # 10 intermediates (1 ~106 MiB across 2 turns) + current = 11 pages > 256 MiB
+        c = self._build_stepwise_chain(spec, overload_first=True, tail_last_mid=True)
+        proof_path, before, saved_state = self._adopted_proof_path(), self.state_snapshot(), self.checkpoint_path().read_bytes()
+        cold = self._snap(self.direct_state_caller(timeout=30))
+        self.assertNotIn('adoptedReview', cold['nativeInputEvidence'])
+        self.assertEqual(cold['nativeInputEvidence'].get('adoptedReviewUnavailableReason') or cold['nativeInputEvidence'].get('adoptedAncestorUnavailableReason'), 'native-adopted-chain-limit-exceeded')
+        self.assertFalse(proof_path.exists()); self.assertEqual(self.state_snapshot(), before)
+        steps, obs = 0, None
+        while steps < 12:
+            steps += 1; mp = self.enable_io_meter(f'io-step-{steps}.json')
+            res = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=cold['epoch'], expectedRevision=2)
+            self.assertFalse(res['isError'], res); obs = res['structuredContent']['observation']
+            d = json.loads(mp.read_text(encoding='utf-8'))
+            self.assertLessEqual(sum(v['bytes'] for k, v in d.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            self.assertEqual((self.read_checkpoint()['revision'], self.checkpoint_path().read_bytes()), (2, saved_state))
+            self.assertTrue(proof_path.exists())
+            if obs['complete']: break
+            self.assertEqual(obs['state'], 'adopted-chain-step-verified')
+        self.assertEqual((obs['complete'], obs['state'], obs['pageCount']), (True, 'adopted-chain-verified', 11))
+        mp_idem = self.enable_io_meter('io-step-idem.json')
+        idem = self.direct_state_caller(timeout=30)('manage_task_state', action='renew-input-origin', epoch=cold['epoch'], expectedRevision=2)
+        self.assertFalse(idem['isError'], idem); self.assertTrue(idem['structuredContent']['observation']['complete'])
+        self.assertLess(sum(v['bytes'] for k, v in json.loads(mp_idem.read_text(encoding='utf-8')).items() if k.startswith('rollout-')), 2 * 1024 * 1024)
+        mp_ro = self.enable_io_meter('io-ro-cached.json')
+        snap = self._snap(self.direct_state_caller(timeout=30)); rev = snap['nativeInputEvidence']['adoptedReview']
+        self.assertLess(sum(v['bytes'] for k, v in json.loads(mp_ro.read_text(encoding='utf-8')).items() if k.startswith('rollout-')), 2 * 1024 * 1024)
+        self.assertEqual(rev['pageCount'], 11)
+        self.assertTrue(any(t['turnId'] == 'p0-t0' and t['terminalError']['code'] == 'server_overloaded' for t in rev['terminatedTurns']))
+        self.assertTrue(any(t['turnId'] == 'p9-tail' for t in rev['discardedTailEffects']))
+        bound = self.direct_state_caller(timeout=30)('manage_task_state', action='bind', epoch=cold['epoch'], expectedRevision=2, reviewedAdoptedHistorySha256=rev['sha256'], **c['contract'])
+        self.assertFalse(bound['isError'], bound); st = self.read_checkpoint()
+        self.assertEqual((st['revision'], st['mode'], st['reason']), (3, 'paused', 'Preserve original pause'))
+        self.assertIn('p0-t0', '\n'.join(st['unresolved'])); self.assertIn('p9-tail', '\n'.join(st['unresolved']))
+        self.assertTrue(self.direct_state_caller(timeout=20)('manage_task_state', action='retire', epoch=st['epoch'], expectedRevision=3, result='Blocked')['isError'])
+        self.assertFalse(proof_path.exists())
+
+    def test_adopted_multi_page_stepwise_invalidation_tamper_and_retire_cleanup(self):
+        c = self._build_stepwise_chain([[860, 840], [720, 720], [580, 580]])  # 4 pages (~268 MiB > 256 MiB, p0 ~106 MiB > 96 MiB)
+        proof_path, epoch = self._adopted_proof_path(), self.native_input_preview()['epoch']
+        for _ in range(8):
+            r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(r['isError'], r)
+            if r['structuredContent']['observation']['complete']: break
+        self.assertIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
+        valid_proof = proof_path.read_bytes()
+        missing_review = json.loads(valid_proof.decode('utf-8'))
+        missing_review.pop('review', None)
+        for bad in (b'{corrupt', json.dumps({'schema': 'wrong'}).encode(), json.dumps(missing_review).encode()):
+            proof_path.write_bytes(bad)
+            bad_insp = self.direct_state_caller(timeout=20)('inspect_task_state', includeNativeInputs=True)
+            self.assertEqual(bad_insp['structuredContent']['checkpoint'], {'state': 'unavailable', 'reason': 'invalid-adopted-chain-proof'})
+            bad_ren = self.direct_state_caller(timeout=20)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertTrue(bad_ren['isError']); self.assertEqual(bad_ren['structuredContent']['reason'], 'invalid-adopted-chain-proof')
+        proof_path.write_bytes(valid_proof)
+        p0 = c['pages'][0][0]; raw_p0 = p0.read_bytes(); off = raw_p0.index(b'"pppp') + 4
+        with p0.open('r+b') as f: f.seek(off); f.write(b'q' if raw_p0[off:off+1] == b'p' else b'p')
+        stale = self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence']
+        self.assertNotIn('adoptedReview', stale)
+        self.assertEqual(stale.get('adoptedReviewUnavailableReason') or stale.get('adoptedAncestorUnavailableReason'), 'native-adopted-chain-limit-exceeded')
+        self.assertEqual(proof_path.read_bytes(), valid_proof)
+        with p0.open('r+b') as f: f.seek(off); f.write(raw_p0[off:off+1])
+        self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
+        for _ in range(8):
+            r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(r['isError'], r)
+            if r['structuredContent']['observation']['complete']: break
+        self.assertIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
+        p1, _, p1_rows, p1_spans, _, _ = c['pages'][1]; ord1_prev = c['pages'][0][5]
+        p1_rows.insert(-1, rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'updated'}]))
+        end1 = self._write_bulk_rows(p1, ord1_prev, c['stamp'], p1_rows, p1_spans)
+        p2, tid_p2, p2_rows, p2_spans, _, _ = c['pages'][2]; p2_rows[0] = c['base_row'](c['pages'][1][1], end1, p1.stat().st_size)
+        end2 = self._write_bulk_rows(p2, end1, c['stamp'], p2_rows, p2_spans)
+        l_rows = deepcopy(c['lrows']); l_rows[0] = c['base_row'](tid_p2, end2, p2.stat().st_size)
+        self._write_bulk_rows(c['last'], end2, c['stamp'], l_rows)
+        self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
+        for _ in range(8):
+            r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(r['isError'], r)
+            if r['structuredContent']['observation']['complete']: break
+        rev = self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence']['adoptedReview']
+        self.assertFalse(self.direct_state_caller(timeout=30)('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, reviewedAdoptedHistorySha256=rev['sha256'], **c['contract'])['isError'])
+        proof_path.write_bytes(valid_proof)
+        st = self.read_checkpoint()
+        ret = self.direct_state_caller(timeout=20)('manage_task_state', action='retire', epoch=st['epoch'], expectedRevision=3, disposition='user-cancelled', reason='Done')
+        self.assertFalse(ret['isError'], ret); self.assertFalse(proof_path.exists())
+
+    def test_adopted_multi_page_stepwise_cancellation(self):
+        c = self._build_stepwise_chain([[860, 840]])  # p0 ~106 MiB > 96 MiB
+        proof_path, before = self._adopted_proof_path(), self.state_snapshot()
+        epoch = self.native_input_preview()['epoch']; p0_id = c['pages'][0][1]
+        for mode, extra, key, val in (('mid-scan', {'ACCORD_IO_SLOW_MATCH': p0_id, 'ACCORD_IO_SLOW_MS': '60'}, 'reverseReceiptReads', 0),
+                                      ('commit-wait', {'ACCORD_IO_COMMIT_WAIT_MS': '250'}, 'commitFailureChecked', 1)):
+            with self.subTest(cancel_stage=mode):
+                mp = self.enable_io_meter(f'io-ren-{mode}.json', **extra)
+                _, resp, send, _ = self.start_execution_wire(direct=True)
+                rid = send('tools/call', {**self.params, 'name': 'manage_task_state', 'arguments': dict(cwd=str(self.work), action='renew-input-origin', epoch=epoch, expectedRevision=2)})
+                dl = time.monotonic() + 20
+                while time.monotonic() < dl:
+                    try:
+                        d = json.loads(mp.read_text(encoding='utf-8'))
+                        ready = (d.get('_meta', {}).get(key, 0) >= val if mode == 'commit-wait'
+                                 else any(p0_id in k and v.get('reads', 0) >= 2 for k, v in d.items() if k.startswith('rollout-')))
+                        if ready: break
+                    except (OSError, ValueError): pass
+                    time.sleep(0.01)
+                else:
+                    self.fail(f'{mode} stage not reached')
+                send('notifications/cancelled', {'requestId': rid}, notification=True)
+                fr = resp.get(timeout=40); self.assertEqual((fr['id'], fr['result']['isError']), (rid, True))
+                sc = fr['result']['structuredContent']; self.assertEqual((sc.get('reason'), sc.get('effect')), ('native-input-recovery-cancelled', 'not-requested'), sc)
+                self.assertEqual(self.state_snapshot(), before); self.assertFalse(proof_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
