@@ -2664,6 +2664,11 @@ async function readBoundedNativeInputDetails(request) {
   if (snapshot.epoch !== request.epoch || snapshot.revision !== request.expectedRevision ||
       snapshot.checkpointSource?.sha256 !== request.checkpointSha256) fail('native-input-detail-basis-changed');
   const nativeInputEvidence = await recoverLongInput(request, check);
+  if (Object.hasOwn(request, 'adoptedReviewSha256') &&
+      (nativeInputEvidence.adoptedReview?.sha256 !== request.adoptedReviewSha256 ||
+        canonical(nativeInputEvidence.adoptedAncestor?.cursor ?? null) !== canonical(request.evidenceCursor))) {
+    fail('native-input-detail-basis-changed');
+  }
   check();
   return {...snapshot, nativeInputEvidence};
 }

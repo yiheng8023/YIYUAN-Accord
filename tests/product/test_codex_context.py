@@ -1213,6 +1213,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return [rollout_item('function_call_output', call_id=call_id, output='ok',
             internal_chat_message_metadata_passthrough=metadata) for call_id in call_ids]
 
+    def paired_calls(self, turn, count=183):
+        for i in range(count):
+            call_id = f'long-{i}'
+            yield rollout_item('function_call', name='review_output', arguments='{}', call_id=call_id,
+                               internal_chat_message_metadata_passthrough={'turn_id': turn})
+            yield from self.function_replies(turn, call_id)
+
     @staticmethod
     def user_msg_rows(session, turn, uid, text, start_ms=12, end_ms=13):
         return [
@@ -1287,11 +1294,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return meta, old, session, old_turn, stamp, rows_at, settings, applied, perm, old_rows, close_ev, len(old_rows) + len(res), proof
 
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, bulk_lines=0, meter=False,
-                            old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None):
+                            old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None, sealed_calls=1):
         """Build three rollout pages and capture their Hook receipts."""
         contract = output_contract('Continue the approved work', 'Keep the output contract', unresolved=['Verify the earlier effect'])
         meta, old, session, old_turn, _, rows_at, settings, applied, perm, old_rows, close, next_old_ordinal, _ = self._init_bound_old(
-            contract, calls=(('manage_task_state', 'call-bind'), ('inspect_task_state', 'call-read')), close_old=False,
+            contract, calls=(('manage_task_state', 'call-bind'), *(
+                ('inspect_task_state', 'call-read' if i == 0 else f'call-read-{i}') for i in range(sealed_calls))), close_old=False,
             crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort)
         permission_snapshot = lambda: deepcopy(perm)
         if old_unsealed in ('extra-turn', 'late-then-extra', 'overload-then-extra'):
@@ -1609,6 +1617,113 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         result = self.review_chain(ctx, current, review['sha256'])
         self.assertFalse(result['isError'], result)
         self.assertIn('completed-with-unanswered-calls', self.read_checkpoint()['unresolved'][-1])
+
+    def test_adopted_interruption_retains_all_paired_calls_within_byte_budget(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        rows = self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        rows[-1] = rollout_event('turn_aborted', turn_id=turn, root_turn_id=turn,
+                                 reason='interrupted', started_at=11, completed_at=12)
+        paired = list(self.paired_calls(turn))
+        calls = paired[::2]
+        before = self.state_snapshot()
+        for extra, expected in ((paired + deepcopy(paired), 'native-input-control-needs-reconciliation'),
+                                (calls[:65], 'native-input-control-needs-reconciliation')):
+            self.write_ancestor(ctx, [*rows[:-1], *extra, rows[-1]])
+            self.assertEqual(self.chain_reason(ctx), expected)
+            self.assertEqual(self.state_snapshot(), before)
+        for call in calls:
+            call['payload']['name'] = '复核' * 25
+        self.write_ancestor(ctx, [*rows[:-1], *paired, rows[-1]])
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-effect-review-over-limit')
+        self.assertEqual(self.state_snapshot(), before)
+        for call in calls:
+            call['payload']['name'] = 'review_output'
+        self.write_ancestor(ctx, [*rows[:-1], *paired, rows[-1]])
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        effect, = review['terminatedTurns']
+        self.assertEqual((effect['callCount'], effect['unansweredCount'], effect['businessEffects']),
+                         (183, 0, 'unverified'))
+        self.assertEqual([item['id'] for item in effect['calls']], [call['payload']['call_id'] for call in calls])
+        with ctx['old'].open('rb') as source:
+            previous = -1
+            for item in effect['calls']:
+                for side, kind in (('request', 'function_call'), ('reply', 'function_call_output')):
+                    source.seek(item[side + 'Offset'])
+                    raw = source.readline().rstrip(b'\r\n')
+                    row = json.loads(raw)
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), item[side + 'Sha256'])
+                    self.assertEqual((row['payload']['type'], row['payload']['call_id']), (kind, item['id']))
+                    self.assertGreater(row['ordinal'], previous)
+                    previous = row['ordinal']
+        self.assertEqual(self.state_snapshot(), before)
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        self.assertIn('183 with transport reply', self.read_checkpoint()['unresolved'][-1])
+
+    def test_adopted_pending_call_limit_includes_requests_carried_across_the_seal(self):
+        ctx = self.build_rollout_chain(sealed_calls=63)
+        rows = self.read_rollout(ctx['old'])
+        cut = next(i for i, row in enumerate(rows) if row['payload'].get('call_id') == 'call-read-62') + 1
+        prefix = rows[:cut]
+        turn = rows[-1]['payload']['turn_id']
+        before = self.state_snapshot()
+        for meta in ({'turn_id': turn}, {}):
+            pairs = list(self.paired_calls(turn, 2))
+            calls, replies = pairs[::2], pairs[1::2]
+            for entry in [*calls, *replies]:
+                entry['payload']['internal_chat_message_metadata_passthrough'] = meta
+            self.write_ancestor(ctx, [*prefix, calls[0], replies[0], rows[-1]])
+            self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
+            closed = self.function_replies(turn, 'call-read-61', 'call-read-62')
+            self.write_ancestor(ctx, [*prefix, *closed, *calls, *replies, rows[-1]])
+            effect, = ctx['preview']()['nativeInputEvidence']['adoptedReview']['terminatedTurns']
+            self.assertEqual((effect['callCount'], effect['unansweredCount']), (66, 62))
+            self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_large_review_recovers_full_call_details_from_the_bound_helper(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn', mid_tail='paused')
+        before = self.state_snapshot()
+        old = self.read_rollout(ctx['old'])
+        tail = self.read_rollout(ctx['mid'])[len(ctx['mid_rows']):]
+        for rows in (old, ctx['mid_rows']):
+            turn = rows[-1]['payload']['turn_id']
+            rows[-1] = rollout_event('turn_aborted', turn_id=turn, root_turn_id=turn, reason='interrupted', completed_at=14)
+            rows[-1:-1] = self.paired_calls(turn)
+        self.write_ancestor(ctx, old)
+        tail_calls = list(self.paired_calls('mid-interrupted'))
+        ordinal = len(old) + len(ctx['mid_rows'])
+        for call in tail_calls[::2]:
+            call['payload']['name'] = '复核' * 25
+        mid_prefix = ctx['mid'].read_bytes()
+
+        def append_tail():
+            ctx['mid'].write_bytes(mid_prefix)
+            for row in ctx['rows_at']([*tail[:-1], *tail_calls, tail[-1]], ordinal):
+                self.append_rollout(ctx['mid'], row)
+
+        append_tail()
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-effect-review-over-limit')
+        for call in tail_calls[::2]:
+            call['payload']['name'] = 'review_output'
+        append_tail()
+        current = ctx['preview']()
+        evidence = current['nativeInputEvidence']
+        summary = evidence['adoptedReview']
+        self.assertEqual(summary['callDetails'], 'omitted-bounded-result')
+        locator = evidence['detailRead']
+
+        def read(**changes):
+            return self.run_node_json([locator['helperPath']], {**locator['request'], **changes})
+
+        full = self.json_output(read())['nativeInputEvidence']['adoptedReview']
+        self.assertEqual(full['sha256'], summary['sha256'])
+        effects = [*full['terminatedTurns'], *full['discardedTailEffects']]
+        self.assertEqual([(len(e['calls']), e['businessEffects']) for e in effects], [(183, 'unverified')] * 3)
+        self.assertNotEqual(read(adoptedReviewSha256='f' * 64).returncode, 0)
+        self.assertNotEqual(read(evidenceCursor={**locator['request']['evidenceCursor'], 'prefixSha256': '0' * 64}).returncode, 0)
+        self.assertEqual(self.state_snapshot(), before)
 
     def test_adopted_multi_page_chain_rejects_missing_misordered_and_altered_pages(self):
         ctx = self.build_rollout_chain()

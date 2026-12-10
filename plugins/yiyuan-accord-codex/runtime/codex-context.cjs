@@ -19,6 +19,9 @@ const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt
 const MAX_ROLLOUT_PAGES = 16;
 const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
 const MAX_STEP_BYTES = 64 * TAIL_BYTES;
+const MAX_UNANSWERED_EFFECT_CALLS = 64;
+const MAX_RETAINED_EFFECT_CALL_BYTES = 64 * 1024;
+const EFFECT_REVIEW_OVER_LIMIT = 'native-adopted-effect-review-over-limit';
 const ADOPTABLE_PROOF_SCHEMA = 'yiyuan-accord-adopted-chain-proof/v1';
 const MAX_ROLLOUT_DATE_SPAN = 14;
 // 整条链遍历日期目录时共享的目录条目预算。
@@ -41,6 +44,12 @@ function text(value) {
 function boundedText(value, limit) {
   return text(value) && value.trim().length > 0 && value.length <= limit &&
     !/[\u0000-\u001f\u007f]/u.test(value);
+}
+
+function effectCallBytes(call) {
+  // Reserve the complete paired descriptor, including room for its reply.
+  return Buffer.byteLength(JSON.stringify({...call, replyOffset: Number.MAX_SAFE_INTEGER,
+    replySha256: '0'.repeat(64)})) + 1;
 }
 
 function currentHost(binding, options) {
@@ -2186,12 +2195,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const checkUnsealed = Boolean(ancestor && scan.adoptedReceipts);
   let unsealedTriplet = null, optionalTriplet = null, unsealedUnpaired = false;
   if (!ancestor && scan.adoptedReceipts && scan.expectedPermissionsHash) permissionsHash = scan.expectedPermissionsHash;
-  const effectCallLimit = 64;
   const adoptedCalls = [], adoptedSeenCalls = new Set(), adoptedUnanswered = new Map();
+  let adoptedCallBytes = 1;
   const rememberAdoptedCall = (entry) => {
     adoptedSeenCalls.add(entry.id);
-    // Retain one extra entry so truncated effect evidence cannot be published.
-    if (adoptedCalls.length <= effectCallLimit) adoptedCalls.push(entry);
+    if (adoptedCallBytes > MAX_RETAINED_EFFECT_CALL_BYTES) return;
+    adoptedCallBytes += effectCallBytes(entry);
+    // Preserve overflow through interruption snapshots without publishing partial evidence.
+    adoptedCalls.push(adoptedCallBytes <= MAX_RETAINED_EFFECT_CALL_BYTES ? entry : null);
   };
   let adoptedHadWork = false, adoptedAmbiguousCalls = false, adoptedTurnStartOffset = null;
   let pendingAdoptedAbortNotice = null, pendingBrowserContext = null;
@@ -2200,7 +2211,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const pushAdoptedInterruption = (entry) => {
     const hasWork = Boolean(entry.hadWork || entry.calls.length > 0);
     if (!(hasWork || entry.terminalError || entry.reason === 'budget_limited' || entry.reason === 'server_overloaded')) return;
-    if (entry.calls.length > effectCallLimit) throw new Error('native-adopted-effect-review-over-limit');
+    if (entry.calls.at(-1) === null) throw new Error(EFFECT_REVIEW_OVER_LIMIT);
     adoptedTerminations.push({
       turnId: entry.turnId, sourceRef, startOffset: entry.startOffset, endOffset: entry.endOffset,
       endRef: entry.endRef, endSha256: entry.endSha256, endReason: entry.endReason,
@@ -2212,6 +2223,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const resetAdoptedTurnTracking = (startOff = null) => {
     adoptedTurnStartOffset = startOff;
     adoptedCalls.length = 0; adoptedSeenCalls.clear(); adoptedUnanswered.clear();
+    adoptedCallBytes = 1;
     adoptedHadWork = false; adoptedAmbiguousCalls = false;
   };
   const recordAdoptedTermination = (term, endLine, endRow, notice) => {
@@ -2387,8 +2399,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         return empty('native-input-control-needs-reconciliation');
       }
       if (['function_call', 'custom_tool_call'].includes(payload.type)) {
+        const carried = checkUnsealed
+          ? [...unanswered.values()].filter(call => call.requestOffset < scan.retainedCursor.endOffset).length : 0;
         if (!boundedText(id, 200) || adoptedSeenCalls.has(id) || unanswered.has(id) ||
-            adoptedUnanswered.size >= effectCallLimit || wrongTurn) {
+            carried + adoptedUnanswered.size >= MAX_UNANSWERED_EFFECT_CALLS || wrongTurn) {
           adoptedAmbiguousCalls = true;
         } else {
           const entry = {id, kind: payload.type, name: boundedText(payload.name, 200) ? payload.name : null,
@@ -2451,11 +2465,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (stream && line.type === 'response_item' && payload) {
       const id = payload.call_id;
       if (['function_call', 'custom_tool_call'].includes(payload.type)) {
-        if (!boundedText(id, 200) || unanswered.has(id) || unanswered.size >= 64 ||
+        if (!boundedText(id, 200) || unanswered.has(id) || unanswered.size >= MAX_UNANSWERED_EFFECT_CALLS ||
             payload.internal_chat_message_metadata_passthrough?.turn_id !== turn) {
           ambiguousCalls = true;
-          if (checkUnsealed && sealed && unanswered.size >= effectCallLimit) {
-            return empty('native-adopted-effect-review-over-limit');
+          if (checkUnsealed && sealed && unanswered.size >= MAX_UNANSWERED_EFFECT_CALLS) {
+            return empty(EFFECT_REVIEW_OVER_LIMIT);
           }
         } else {
           lastCall = {id, kind: payload.type, requestOffset: row.offset, requestSha256: digest};
@@ -4403,7 +4417,7 @@ function readOldSnapshotHead(previous, next, pages, base) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 2});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 3});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -4849,6 +4863,7 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
   const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
   if (human <= contextIndex || human + 2 >= lines.length - 1) return false;
   const calls = [], seenCalls = new Set(), unanswered = new Map();
+  let callBytes = 1;
   let hadWork = false, abortNoticeIndex = null, pendingBrowserContext = null;
   const contextAt = rolloutUtcTime(context.timestamp);
   for (let index = contextIndex + 1; index < lines.length - 1; index++) {
@@ -4884,11 +4899,13 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
         event && /^(?:task_|turn_|thread_|model_rerouted|interrupt|shutdown|user_message)/u.test(event)) return false;
     if (tokenCountEvent(line)) continue;
     if (line.type === 'response_item' && ['function_call', 'custom_tool_call'].includes(p?.type)) {
-      if (!boundedText(p.call_id, 200) || seenCalls.has(p.call_id) || calls.length >= 64 ||
+      if (!boundedText(p.call_id, 200) || seenCalls.has(p.call_id) || unanswered.size >= MAX_UNANSWERED_EFFECT_CALLS ||
           meta?.turn_id != null && meta.turn_id !== turn) return false;
       const entry = {id: p.call_id, kind: p.type, name: boundedText(p.name, 200) ? p.name : null,
         requestOffset: rows[index].offset, requestSha256: sha256(rows[index].bytes),
         replyOffset: null, replySha256: null};
+      callBytes += effectCallBytes(entry);
+      if (callBytes > MAX_RETAINED_EFFECT_CALL_BYTES) throw new Error(EFFECT_REVIEW_OVER_LIMIT);
       calls.push(entry);
       seenCalls.add(p.call_id);
       unanswered.set(p.call_id, entry);

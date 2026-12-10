@@ -499,21 +499,30 @@ function projectNativeInspection(value, currentHost, recovered = false) {
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) return {isError: false, value};
     }
     const evidence = snapshot?.nativeInputEvidence;
-    if (evidence && Array.isArray(evidence.records)) {
+    const adopted = recovered && evidence?.adoptedReview;
+    if (Array.isArray(evidence?.records) || adopted) {
       const {source, workspace} = value;
       // Keep the observation and all recovery gates; missing detail is not an
       // empty input set. The existing helper can read the complete evidence.
       const {records, pendingInputs, enrichments, controls, cursor, ...summary} = evidence;
+      if (adopted) {
+        const {discardedTailEffects, terminatedTurns, ...review} = adopted;
+        const withoutCalls = effects => effects.map(({calls, ...effect}) => effect);
+        summary.adoptedReview = {...review, callDetails: 'omitted-bounded-result',
+          ...(discardedTailEffects ? {discardedTailEffects: withoutCalls(discardedTailEffects)} : {}),
+          ...(terminatedTurns ? {terminatedTurns: withoutCalls(terminatedTurns)} : {})};
+      }
       value.checkpoint.snapshot.nativeInputEvidence = {...summary,
         details: 'omitted-bounded-result',
-        counts: {records: records.length, pendingInputs: pendingInputs?.length ?? 0,
-          enrichments: enrichments?.length ?? 0, ...(controls?.length ? {controls: controls.length} : {})},
+        ...(records ? {counts: {records: records.length, pendingInputs: pendingInputs?.length ?? 0,
+          enrichments: enrichments?.length ?? 0, ...(controls?.length ? {controls: controls.length} : {})}} : {}),
         detailRead: {helperPath: path.join(__dirname, 'task-checkpoint.cjs'),
           request: {op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd,
             nativeInputEvidence: true, ...(currentHost ? {currentHost} : {}),
             ...(recovered ? {epoch: snapshot.epoch, expectedRevision: snapshot.revision,
               nativeTurnId: source.turnId, checkpointSha256: locator.sha256,
-              evidenceCursor: cursor, runtimeVersion: value.runtime.serverVersion} : {})},
+              evidenceCursor: adopted ? evidence.adoptedAncestor.cursor : cursor, runtimeVersion: value.runtime.serverVersion,
+              ...(adopted ? {adoptedReviewSha256: adopted.sha256} : {})} : {})},
           expected: {epoch: snapshot.epoch, revision: snapshot.revision, storage: snapshot.storage},
           rule: 'Use an available compatible helper with the same storage selection and host environment. '
             + 'This status request is read-only; inspect its complete evidence and source parts before reconciliation. '
