@@ -6,9 +6,10 @@ plan. Include an exact revision, safe log, screenshot or patch when available.
 
 ## Current development
 
-Review language by audience and file role. Keep English entry points, plugin
-metadata, executable Skill guidance and machine identifiers in their intended
-language; keep paired translations consistent in meaning and current facts.
+Use English as the source for Accord product copy, plugin metadata and Skill
+descriptions. Keep localized reader copy aligned with the English source and
+current product facts. Review language by audience and file role. Preserve
+machine identifiers and the intended language of executable guidance.
 Chinese source guidance, explicitly bilingual sections, historical quotations,
 test inputs and link anchors are intentional where their consumers require them.
 Check context before translating: a character scan is an inventory, not proof of
