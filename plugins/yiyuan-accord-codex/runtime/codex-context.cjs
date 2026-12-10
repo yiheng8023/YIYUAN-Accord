@@ -177,8 +177,6 @@ async function readSliceYielding(fd, position, length, recover, rowLimit = null)
   if (!integer(position) || position < 0 || !integer(length) || length < 0 || length > MAX_LONG_BYTES) {
     throw new Error('native-adopted-successor-inputs-incomplete');
   }
-  const meter = ioMeter.getStore();
-  if (meter && meter.used + length > meter.limit) throw new Error('native-adopted-chain-limit-exceeded');
   const buffer = Buffer.alloc(length);
   let rows = 0;
   for (let offset = 0; offset < length; offset += TAIL_BYTES) {
