@@ -305,12 +305,57 @@ function typedAmbient(line, turnId, activeContextAt) {
       Object.keys(content[0]).sort().join(',') !== 'text,type' ||
       !Array.isArray(attribution) || attribution.length !== 1 ||
       canonical(attribution[0]?.provenance) !== canonical({type: 'harness', hook: false})) return false;
-  const opening = '<external_browser_tabs>\n<in-app-browser-context source="ambient-ui-state">\n';
-  const closing = '\n</in-app-browser-context>\n</external_browser_tabs>';
+  const opening = '<external_browser_tabs>\n', closing = '\n</external_browser_tabs>';
   const value = content[0].text;
+  return value.startsWith(opening) && value.endsWith(closing) &&
+    browserContextText(value.slice(opening.length, -closing.length));
+}
+
+function browserContextText(value) {
+  const opening = '<in-app-browser-context source="ambient-ui-state">\n', closing = '\n</in-app-browser-context>';
   if (!value.startsWith(opening) || !value.endsWith(closing)) return false;
   const body = value.slice(opening.length, -closing.length);
   return Boolean(body.trim()) && !/<\/?(?:external_browser_tabs|in-app-browser-context)\b/u.test(body);
+}
+
+function claimsBrowserContext(line) {
+  const p = line.payload;
+  if (!p) return false;
+  const marked = line.metadata?.additional_context_tool_output === true;
+  if (!marked && (line.type !== 'response_item' || p.type !== 'function_call_output' || Object.hasOwn(p, 'call_id'))) return false;
+  return p.namespace === 'agent' && p.name === 'browser_tabs' ||
+    typeof p.output === 'string' && p.output.startsWith('\n<in-app-browser-context');
+}
+
+function nativeBrowserContext(line, turnId) {
+  const p = line.payload, meta = p.internal_chat_message_metadata_passthrough, source = line.metadata;
+  return line.type === 'response_item' && p.type === 'function_call_output' &&
+    p.namespace === 'agent' && p.name === 'browser_tabs' &&
+    producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload', 'metadata']) &&
+    producerKeys(p, ['type', 'id', 'namespace', 'name', 'output', 'internal_chat_message_metadata_passthrough']) &&
+    validHostMetadata(source, ['additional_context_tool_output', 'fallback_token_limit_override'], false) &&
+    source.additional_context_tool_output === true &&
+    (!Object.hasOwn(source, 'fallback_token_limit_override') ||
+      integer(source.fallback_token_limit_override) && source.fallback_token_limit_override > 0) &&
+    producerKeys(meta, ['turn_id', 'create_time']) && meta.turn_id === turnId &&
+    Number.isFinite(meta.create_time) && meta.create_time > 0 &&
+    boundedText(p.id, 200) && new RegExp('^fco_' + UUID + '$', 'u').test(p.id) &&
+    typeof p.output === 'string' && Buffer.byteLength(p.output, 'utf8') <= MAX_NATIVE_MEDIA_BYTES &&
+    goalUtf8Text(p.output) && p.output.startsWith('\n') && p.output.endsWith('\n') &&
+    browserContextText(p.output.slice(1, -1));
+}
+
+// The directory pointer confirms the ambient record's identity. Its digest is a
+// host reference; the caller still verifies the underlying transcript bytes.
+function advanceBrowserContext(pending, line, turnId, contextAt) {
+  const at = rolloutUtcTime(line.timestamp);
+  if (contextAt === null || !at || at < contextAt || !integer(line.ordinal)) return false;
+  if (!pending) return nativeBrowserContext(line, turnId) && {at, ordinal: line.ordinal, id: line.payload.id};
+  if (at < pending.at || line.ordinal !== pending.ordinal + 1) return false;
+  if (producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) && directoryDelta(line) &&
+      line.payload.state.additional_context?.browser_tabs?.[1] === pending.id) return true;
+  return !pending.clock && hostInstructionMessage(line, turnId, ['additional_content.codex_apps_client_time_context'], true) &&
+    {...pending, at, ordinal: line.ordinal, clock: true};
 }
 
 // Runtime context is a source classification, never human authorization or a
@@ -1091,10 +1136,11 @@ function tokenCountEvent(line) {
 
 // Track the entire source root in order. Only the human / completion / Hook
 // triplet needs retained rows. Any unrecognized record invalidates this proof.
-function trackInterruptedRoot(activity, row, line, expected, sourceRef) {
+function trackInterruptedRoot(activity, row, line, expected, sourceRef, browserContext = false) {
   const at = rolloutUtcTime(line.timestamp), p = line.payload, binding = activity.binding;
   if (!at || at < activity.at || line.ordinal !== activity.ordinal + 1) return false;
   activity.at = at; activity.ordinal = line.ordinal;
+  if (browserContext) return Boolean(activity.context && !activity.triplet);
   if (!activity.context) {
     if (line.type !== 'turn_context') return toolDirectoryFrame(line, binding.turnId) || directoryDelta(line);
     activity.context = p.turn_id === binding.turnId && p.root_turn_id === binding.turnId && boundedText(p.model, 200);
@@ -2148,7 +2194,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (adoptedCalls.length <= effectCallLimit) adoptedCalls.push(entry);
   };
   let adoptedHadWork = false, adoptedAmbiguousCalls = false, adoptedTurnStartOffset = null;
-  let pendingAdoptedAbortNotice = null;
+  let pendingAdoptedAbortNotice = null, pendingBrowserContext = null;
   const adoptedTerminations = [];
   const expectedStartedAt = () => (taskStart?.payload?.turn_id === turn ? (taskStart.payload.started_at ?? null) : null);
   const pushAdoptedInterruption = (entry) => {
@@ -2231,6 +2277,21 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     previousOrdinal = line.ordinal ?? null;
     const user = line.type === 'response_item' && payload?.role === 'user';
     const sealed = row.offset < scan.retainedCursor?.endOffset;
+    let browserDirectory = false;
+    if (pendingBrowserContext || scan.adoptedReceipts && !sealed && claimsBrowserContext(line)) {
+      const opening = !pendingBrowserContext;
+      const next = !gap && !chain && !interrupted && !update && lastComposerClosure !== turn &&
+        (!taskStart || taskStart.payload?.turn_id === turn) &&
+        advanceBrowserContext(pendingBrowserContext, line, turn, activeContextAt);
+      if (!next) return empty('native-input-control-needs-reconciliation');
+      browserDirectory = next === true;
+      pendingBrowserContext = browserDirectory ? null : next;
+      if (opening) {
+        if (activity && !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef, true)) activity = null;
+        signals.push([row.offset, sha256(row.bytes)]);
+        continue;
+      }
+    }
     if (checkUnsealed && !sealed) {
       let consumedByTriplet = false;
       if (unsealedTriplet) {
@@ -2286,7 +2347,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const at = rolloutUtcTime(line.timestamp);
       activity = stream && at && [null, 'composer'].some(trigger => ordinaryRootStart(payload, binding, {mode: turnMode}, trigger))
         ? {binding: {...binding, turnId: payload.turn_id}, at, ordinal: line.ordinal} : null;
-    } else if (activity && !interrupted && !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef)) activity = null;
+    } else if (activity && !interrupted &&
+        !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef, browserDirectory)) activity = null;
     const digest = sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
     if (checkUnsealed && !sealed && (event === 'task_complete' || event === 'turn_aborted') && payload.turn_id === turn) {
@@ -3206,6 +3268,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   if (interrupted?.phase === 'settings' && scan.adoptedReceipts && interrupted.unsealed) {
     flushInterruptedAdopted();
   }
+  if (pendingBrowserContext) return empty('native-input-control-needs-reconciliation');
   if (pendingAdoptedAbortNotice) return empty('native-input-control-unrecognized');
   if (interrupted || update || chain || applied?.required) return empty('native-input-update-unproven');
   if (guidance) return empty('native-input-control-unrecognized');
@@ -4339,7 +4402,8 @@ function readOldSnapshotHead(previous, next, pages, base) {
 }
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
-  return sha({threadId, turnId, model, hostVersion});
+  // Reuse completed evidence only under the same input-classification rules.
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 2});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -4785,11 +4849,21 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
   const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
   if (human <= contextIndex || human + 2 >= lines.length - 1) return false;
   const calls = [], seenCalls = new Set(), unanswered = new Map();
-  let hadWork = false, abortNoticeIndex = null;
+  let hadWork = false, abortNoticeIndex = null, pendingBrowserContext = null;
+  const contextAt = rolloutUtcTime(context.timestamp);
   for (let index = contextIndex + 1; index < lines.length - 1; index++) {
-    if (index >= human && index <= human + 2) continue;
+    if (index >= human && index <= human + 2) {
+      if (pendingBrowserContext) return false;
+      continue;
+    }
     const line = lines[index], p = line.payload, meta = p?.internal_chat_message_metadata_passthrough;
     const event = line.type === 'event_msg' ? p?.type : null;
+    if (pendingBrowserContext || claimsBrowserContext(line)) {
+      const next = advanceBrowserContext(pendingBrowserContext, line, turn, contextAt);
+      if (!next) return false;
+      pendingBrowserContext = next === true ? null : next;
+      continue;
+    }
     if (index < human) {
       const timeNote = line.type === 'response_item' && p?.type === 'message' && p.role === 'developer' &&
         meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical(['additional_content.codex_apps_client_time_context']) &&
@@ -4834,7 +4908,8 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
     if (event === 'item_completed' && ['CommandExecution', 'McpToolCall', 'FileChange',
         'SubAgentActivity', 'CollabAgentToolCall', 'Extension'].includes(p?.item?.type)) hadWork = true;
   }
-  if (abortNoticeIndex !== null && (term.type !== 'turn_aborted' || abortNoticeIndex !== lines.length - 2)) return false;
+  if (pendingBrowserContext || abortNoticeIndex !== null &&
+      (term.type !== 'turn_aborted' || abortNoticeIndex !== lines.length - 2)) return false;
   if (!hadWork && !calls.length && !term.terminalError &&
       !(term.type === 'turn_aborted' && term.reason === 'budget_limited')) return witness;
   // 被替换尾部中的工具请求与输出即使配对，也不能证明外部业务效果已落盘；宿主拒绝、预算/错误终态同样保留待审。

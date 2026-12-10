@@ -1498,6 +1498,69 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                                  evidence.get('adoptedAncestorUnavailableReason'))
                 self.assertEqual(self.state_snapshot(), saved)
 
+    def browser_context_rows(self, turn):
+        browser_id = 'fco_01234567-89ab-cdef-0123-456789abcdef'
+        browser = rollout_record('response_item', {
+            'type': 'function_call_output', 'id': browser_id, 'namespace': 'agent', 'name': 'browser_tabs',
+            'output': '\n<in-app-browser-context source="ambient-ui-state">\nOne tab\n</in-app-browser-context>\n',
+            'internal_chat_message_metadata_passthrough': {'turn_id': turn, 'create_time': 1.0},
+        })
+        browser['metadata'] = {'client_authored': False, 'additional_context_tool_output': True,
+                               'history_sequence': 9, 'sampled_through_sequence': 7, 'fallback_token_limit_override': 12000}
+        clock = self.host_notice_row(turn, 'Client clock context', 'additional_content.codex_apps_client_time_context')
+        directory = rollout_record('world_state', {'full': False, 'state': {
+            'additional_context': {'browser_tabs': ['1' * 40, browser_id]},
+        }})
+        return browser, clock, directory
+
+    def test_adopted_paired_host_browser_context_on_each_page(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        before = self.state_snapshot()
+        originals = [self.read_rollout(ctx['old']), ctx['mid_rows'], ctx['last_rows']]
+
+        def preview(page, turn, frames):
+            old, middle, last = pages = deepcopy(originals)
+            rows = pages[page]
+            index = next(i for i, row in enumerate(rows, 1)
+                         if row['type'] == 'turn_context' and row['payload']['turn_id'] == turn)
+            rows[index:index] = frames
+            self.write_ancestor({**ctx, 'mid_rows': middle, 'last_rows': last}, old)
+            return ctx['preview']()
+
+        for page, turn in enumerate(('old-unsealed-root', 'mid-root-a', 'last-root')):
+            with self.subTest(page=page):
+                current = preview(page, turn, self.browser_context_rows(turn))
+                evidence = current['nativeInputEvidence']
+                self.assertIn('adoptedReview', evidence, evidence.get('adoptedAncestorUnavailableReason'))
+                self.assertEqual(self.state_snapshot(), before)
+
+        for fault in ('source', 'name', 'type', 'turn', 'pointer-source', 'pointer-id', 'missing'):
+            with self.subTest(fault=fault):
+                browser, clock, directory = self.browser_context_rows('last-root')
+                frames = [browser, clock, directory]
+                if fault == 'source':
+                    browser['metadata']['client_authored'] = True
+                elif fault == 'name':
+                    browser['payload']['name'] = 'wrong-browser-tool'
+                elif fault == 'type':
+                    browser['payload']['type'] = 'custom_tool_call_output'
+                elif fault == 'turn':
+                    browser['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'foreign-root'
+                elif fault == 'pointer-source':
+                    directory['metadata'] = {'client_authored': True}
+                elif fault == 'pointer-id':
+                    directory['payload']['state']['additional_context']['browser_tabs'][1] = 'fco_other'
+                else:
+                    frames.pop()
+                self.assertNotIn('adoptedReview', preview(2, 'last-root', frames)['nativeInputEvidence'])
+                self.assertEqual(self.state_snapshot(), before)
+
+        browser, _, directory = self.browser_context_rows('last-root')
+        current = preview(2, 'last-root', [browser, directory])
+        result = self.review_chain(ctx, current, current['nativeInputEvidence']['adoptedReview']['sha256'])
+        self.assertFalse(result['isError'], result)
+        self.assertEqual(self.read_checkpoint()['unresolved'], ctx['contract']['unresolved'])
+
     def test_adopted_multi_page_chain_rejects_duplicate_receiptless_retry(self):
         ctx = self.build_rollout_chain(old_unsealed='overload-then-extra', retry_turn='mid-root-a')
         before = self.state_snapshot()
@@ -1612,6 +1675,16 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
     def test_adopted_multi_page_chain_retains_unverified_tail_effects_and_allows_independent_bind(self):
         ctx = self.build_rollout_chain(mid_tail='unreconciled-call')
         before = self.state_snapshot()
+        rows = self.read_rollout(ctx['mid'])
+        index = next(i for i, row in enumerate(rows, 1)
+                     if row['type'] == 'turn_context' and row['payload']['turn_id'] == 'mid-interrupted')
+        frames = self.browser_context_rows('mid-interrupted')
+        anchor = rows[index - 1]
+        for delta, frame in enumerate(frames, 1):
+            frame.update(ordinal=anchor['ordinal'] + delta, timestamp=anchor['timestamp'])
+        for row in rows[index:]:
+            row['ordinal'] += len(frames)
+        self.write_rollout(ctx['mid'], [*rows[:index], *frames, *rows[index:]])
         current = ctx['preview']()
         evidence = current['nativeInputEvidence']
         self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
@@ -2955,7 +3028,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         cp = self.checkpoint_path()
         return cp.with_name(cp.name.replace('.state.json', '.adopted-proof.json'))
 
-    def _write_bulk_rows(self, path, start_ord, stamp, rows, pad_specs=()):
+    def _write_bulk_rows(self, path, start_ord, stamp, rows, pad_specs=(), *, append=False):
         """Write rollout rows rapidly with optional (insert_after_len, row_count) 64KB padding spans."""
         base_dt = dt.datetime.fromisoformat(stamp)
         ts = lambda o: (base_dt + dt.timedelta(milliseconds=o)).isoformat()
@@ -2966,28 +3039,24 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             parts.append(ser(o, r)); o += 1
             for _ in range(span_map.get(i + 1, 0)):
                 parts.append(b'{"timestamp":"' + ts(o).encode('ascii') + b'","ordinal":' + str(o).encode('ascii') + b',' + pad_tail + b'\n'); o += 1
-        path.write_bytes(b''.join(parts))
+        with path.open('ab' if append else 'wb') as stream:
+            stream.write(b''.join(parts))
         return o
 
     def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pad=0):
         """Build a customizable multi-page chain for stepwise renew-input-origin tests."""
         contract = output_contract('Continue multi-page stepwise work', 'Keep output contract', unresolved=['Keep existing unresolved'])
         meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(contract, reason='Preserve original pause')
-        base_dt = dt.datetime.fromisoformat(stamp)
-        ser = lambda o, r: (json.dumps({'timestamp': (base_dt + dt.timedelta(milliseconds=o)).isoformat(), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
         if old_pad:
-            ot, ov = 'old-unsealed-root', 'Retained baseline work before paging.'; meta['turn_id'] = ot
-            orows = [deepcopy(applied), started_root(ot, 'composer', 11), rollout_record('turn_context', {**settings, 'turn_id': ot, 'root_turn_id': ot}), *self.user_msg_rows(session, ot, 'u-old-2', ov)]
-            with old.open('ab') as f: f.write(b''.join(ser(ord_cur + i, r) for i, r in enumerate(orows)))
-            ord_cur += len(orows)
-            pad_tail = json.dumps(rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'p' * 64000}]), separators=(',', ':'))[1:].encode('utf-8')
-            oreply = [self.hook_msg_row(ot, 'h-old-2', self.submit_native_prompt(ov, old, meta)['hookSpecificOutput']['additionalContext'])]
-            chunks = [ser(ord_cur, oreply[0])]
-            for k in range(1, old_pad + 1):
-                chunks.append(b'{"timestamp":"' + (base_dt + dt.timedelta(milliseconds=ord_cur + k)).isoformat().encode('ascii') + b'","ordinal":' + str(ord_cur + k).encode('ascii') + b',' + pad_tail + b'\n')
-            chunks.append(ser(ord_cur + old_pad + 1, rollout_event('task_complete', turn_id=ot, root_turn_id=ot, completed_at=14)))
-            with old.open('ab') as f: f.write(b''.join(chunks))
-            ord_cur += old_pad + 2
+            ot, ov = 'old-unsealed-root', 'Retained baseline work before paging.'
+            meta['turn_id'] = ot
+            orows = [deepcopy(applied), started_root(ot, 'composer', 11),
+                rollout_record('turn_context', {**settings, 'turn_id': ot, 'root_turn_id': ot}),
+                *self.user_msg_rows(session, ot, 'u-old-2', ov)]
+            ord_cur = self._write_bulk_rows(old, ord_cur, stamp, orows, append=True)
+            hook = self.hook_msg_row(ot, 'h-old-2', self.submit_native_prompt(ov, old, meta)['hookSpecificOutput']['additionalContext'])
+            completion = rollout_event('task_complete', turn_id=ot, root_turn_id=ot, completed_at=14)
+            ord_cur = self._write_bulk_rows(old, ord_cur, stamp, [hook, completion], [(1, old_pad)], append=True)
         base_row = lambda p, o, c: {**deepcopy(old_rows[0]), 'payload': {**deepcopy(old_rows[0]['payload']), 'history_base': {'thread_id': p, 'end_ordinal_exclusive': o, 'end_byte_offset': c}}}
         pages, parent, parent_cut, cut_ord = [], self.OLD_PAGE, old.stat().st_size, ord_cur
         ovl_err = {'codex_error_info': 'server_overloaded', 'message': 'Selected model is at capacity. Please try a different model.'}
@@ -3014,13 +3083,11 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             if tail_last_mid and pi == len(spec) - 1:
                 tt, tv = 'p9-tail', 'Interrupted work at tail.'; meta['turn_id'] = tt
                 trows = [started_root(tt, None, 15), rollout_record('turn_context', {**settings, 'turn_id': tt, 'root_turn_id': tt}), *self.user_msg_rows(session, tt, 'u-tail', tv)]
-                base_dt = dt.datetime.fromisoformat(stamp)
-                ser = lambda o, r: (json.dumps({'timestamp': (base_dt + dt.timedelta(milliseconds=o)).isoformat(), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
-                with pfile.open('ab') as f: f.write(b''.join(ser(cut_ord + i, r) for i, r in enumerate(trows)))
+                tail_ord = self._write_bulk_rows(pfile, cut_ord, stamp, trows, append=True)
                 t_rest = [self.hook_msg_row(tt, 'h-tail', self.submit_native_prompt(tv, pfile, meta)['hookSpecificOutput']['additionalContext']),
                     rollout_item('function_call', name='write_file', arguments='{}', call_id='c-tail', producer_metadata={'turn_id': tt}),
                     rollout_event('turn_aborted', turn_id=tt, reason='interrupted')]
-                with pfile.open('ab') as f: f.write(b''.join(ser(cut_ord + len(trows) + i, r) for i, r in enumerate(t_rest)))
+                self._write_bulk_rows(pfile, tail_ord, stamp, t_rest, append=True)
         last = old.with_name(old.name.replace('00-00-00', '00-02-00').replace(self.OLD_PAGE, self.LAST_PAGE))
         lt, lv = 'last-step-root', 'Continue final step cleanly.'; meta['turn_id'] = lt
         lrows = [base_row(parent, cut_ord, parent_cut), deepcopy(applied), started_root(lt, None, 16), deepcopy(perm),
@@ -3100,6 +3167,14 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         parsed_valid = json.loads(valid_proof.decode('utf-8'))
         def corrupt_copy(mut):
             obj = deepcopy(parsed_valid); mut(obj); return json.dumps(obj).encode('utf-8')
+        host = self.params['_meta']['x-codex-turn-metadata']
+        legacy = dict(threadId=host['thread_id'], turnId=host['turn_id'],
+                      model=host['model'], hostVersion=host['codex_version'])
+        legacy_hash = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        legacy_proof = corrupt_copy(lambda o: o.update(hostHash=legacy_hash))
+        proof_path.write_bytes(legacy_proof)
+        self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
+        self.assertEqual(proof_path.read_bytes(), legacy_proof)
         bad_cases = [
             b'{corrupt',
             json.dumps({'schema': 'wrong'}).encode('utf-8'),
