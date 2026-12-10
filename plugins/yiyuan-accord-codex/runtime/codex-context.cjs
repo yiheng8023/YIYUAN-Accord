@@ -977,7 +977,11 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   const date = multipleRoots && directoryOpen && !edge.currentDate && composerEnvironmentDate(line, edge.turnId);
   const catalog = directoryOpen && (toolDirectoryFrame(line, edge.turnId) ? 'tools' :
     hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) && 'host_skills');
-  if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], date || catalog ? ['metadata'] : []) || !at ||
+  const kinds = line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+  const commandSessions = multipleRoots && directoryOpen && !edge.commandSessions &&
+    Array.isArray(kinds) && kinds.length === 1 && kinds[0] === 'exec.command_sessions' &&
+    preContextDeveloperMessage(line, edge.turnId, true);
+  if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], date || catalog || commandSessions ? ['metadata'] : []) || !at ||
       edge && (line.ordinal !== edge.ordinal + 1 || at < edge.at)) return false;
   if (!edge?.turnId) {
     // A native App Server turn/start may follow completion directly. Its
@@ -1003,6 +1007,7 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     return {...next, multipleRoots};
   }
   if (date) return {...edge, ordinal: line.ordinal, at, currentDate: date, dateOrdinal: line.ordinal};
+  if (commandSessions) return {...edge, commandSessions: true, ordinal: line.ordinal, at};
   if (catalog) {
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
     return line.ordinal - first < 16 && composerCollaborationMatches(settings?.collaboration_mode, edge.mode, settings?.model) &&

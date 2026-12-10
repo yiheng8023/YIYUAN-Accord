@@ -1475,6 +1475,22 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                     self.tearDown()
                     self.setUp()
 
+    def test_adopted_ancestor_accepts_host_command_sessions_for_the_open_root(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        saved = self.state_snapshot()
+        rows = self.read_rollout(ctx['old'])
+        root = 'old-unsealed-root'
+        context_at = next(i for i, row in enumerate(rows)
+                          if row['type'] == 'turn_context' and row['payload']['turn_id'] == root)
+        for turn in (root, 'foreign-root'):
+            with self.subTest(turn=turn):
+                record = self.host_notice_row(turn, '<command_sessions/>', 'exec.command_sessions')
+                self.write_ancestor(ctx, [*rows[:context_at], record, *rows[context_at:]])
+                evidence = ctx['preview']()['nativeInputEvidence']
+                self.assertEqual('adoptedReview' in evidence, turn == root,
+                                 evidence.get('adoptedAncestorUnavailableReason'))
+                self.assertEqual(self.state_snapshot(), saved)
+
     def test_adopted_multi_page_chain_rejects_duplicate_receiptless_retry(self):
         ctx = self.build_rollout_chain(old_unsealed='overload-then-extra', retry_turn='mid-root-a')
         before = self.state_snapshot()
