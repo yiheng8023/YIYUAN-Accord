@@ -624,7 +624,7 @@ function readTaskInput(params, recover = null) {
   try { return success(operate(request)); }
   catch (error) {
     if (recover && request.sourcePart && ['native-input-recovery-range-exceeded',
-      'native-adopted-source-part-check-required'].includes(error.message)) {
+      'native-adopted-source-part-check-required', 'native-input-evidence-changed'].includes(error.message)) {
       return recover({...request, nativeTurnId: source.turnId}).then(success, error => rejected(inspectionReason(error)));
     }
     return rejected(inspectionReason(error));

@@ -269,7 +269,11 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 工具请求落在检查点切点前、回执落在切点后时，按同一回合和调用标识核对。正常结束时仍未收到回执的请求，以及回合关闭后宿主补发的工具完成记录，都会在绑定时留下待核效果。超过可保存的未决明细上限时保留原检查点。首个回合上下文前的环境变更也核对本地工作目录。历史回合中的手动或自动容量重试（`capacity_retry_manual` / `capacity_retry_automatic`）仅在前驱以 `task_complete(server_overloaded)` 关闭、设置与权限连续、且上下文前控制记录及宿主 Hook/用户回执均逐一核实时纳入页链。
 
-当多页分页链总字节超过 256 MiB 或单个物理页超过 96 MiB 时，只读查询不跨回合扩读，仍按既有冷读上限返回 `native-adopted-chain-limit-exceeded` 且不落盘。此时可复用现有 `manage_task_state(action="renew-input-origin")` 分步推进多页核验（分段以 64 MiB 为起点寻找闭合回合，单次调用的读取硬上限为 96 MiB），按完整回合边界保存或续传受文件身份、`headSha256`、收据摘要与当前检查点状态哈希共同约束的私有增量证明旁路缓存，不改动正式检查点 `state` 文件与既有 `pause`/未决契约；链中任一页发生替换、篡改或前缀变化，或输入分类规则更新时，只读查询与 `bind` 拒用过期缓存并按冷读上限失效，而 `renew-input-origin` 从失配页重新起算；旁路缓存格式损坏时 fail-closed 返回 `invalid-adopted-chain-proof`；仅当整条多页链全部核清后，`inspect_task_state` 与 `bind` 对已核页面仅复核文件身份与 64 KiB 页头而不重读正文，`bind` 提交后清理旁路缓存。若返回 `observation.adoptedProofCleanup` 为 `"pending"`，检查点已提交，旁路缓存仍待回读和清理。后续绑定或退役会再次处理该缓存。最后一轮状态回读后，分步续证和多页绑定会处理已到达的取消，并重新核验提交依据。跨越 96 MiB 且无法在闭合回合切分的单个超大回合仍受单回合不可分割上限约束。
+当多页分页链总字节超过 256 MiB 或单个物理页超过 96 MiB 时，只读查询不跨回合扩读，仍按既有冷读上限返回 `native-adopted-chain-limit-exceeded` 且不落盘。此时可复用现有 `manage_task_state(action="renew-input-origin")` 分步推进多页核验（分段以 64 MiB 为起点寻找闭合回合，常规单次扫描上限为 96 MiB），按完整回合边界保存或续传受文件身份、`headSha256`、收据摘要与当前检查点状态哈希共同约束的私有增量证明旁路缓存，不改动正式检查点 `state` 文件与既有 `pause`/未决契约；链中任一页发生替换、篡改或前缀变化，或输入分类规则更新时，只读查询与 `bind` 拒用过期缓存并按冷读上限失效，而 `renew-input-origin` 从失配页重新起算；旁路缓存格式损坏时 fail-closed 返回 `invalid-adopted-chain-proof`；整条多页链核清且文件身份未变化时，`inspect_task_state` 与 `bind` 复核已核页面的文件身份与 64 KiB 页头，`bind` 提交后清理旁路缓存。若返回 `observation.adoptedProofCleanup` 为 `"pending"`，检查点已提交，旁路缓存仍待回读和清理。后续绑定或退役会再次处理该缓存。最后一轮状态回读后，分步续证和多页绑定会处理已到达的取消，并重新核验提交依据。跨越 96 MiB 且无法在闭合回合切分的单个超大回合仍受单回合不可分割上限约束。
+
+活动页追加记录时，分步核验先重算已核前缀的摘要，再继续正常扫描。全链核清后，只有同一活跃回合中序号连续的普通输出能沿用原审阅摘要。追加场景的已核内容重读和新读取合计受单次 256 MiB 上限约束。
+
+闭合历史回合里的图文与原始用户输入、完成项和 Hook 收据配对后，`adoptedReview.mediaSources` 给出附件组的游标和摘要。用同一 `expectedReceiptEpoch`，按每组游标发 `read_task_input(reviewPage={evidenceCursor, recordIndex: 0})` 取定位，再用 `sourcePart` 逐项读取文字和 PNG 原件。读回会复核原记录摘要。核清相关原件后，用当前审阅摘要续绑并保留尚未核实的效果。
 
 每个中断回合或被替换尾部保留至多 128 KiB 的 UTF-8 调用定位和摘要，为每条请求预留回复描述符的空间。同一回合最多允许 64 条请求同时待答，封存切点两侧合计。组合明细超过 MCP 响应上限时，`adoptedReview.callDetails` 标为 `omitted-bounded-result`。按返回的 `detailRead.request` 只读回取完整描述符，按调用顺序分段查核。该请求校验检查点、回执、祖先游标和整条审阅摘要。仍待核实的业务效果继续留在原作用域。
 

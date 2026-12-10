@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "8123390e2833fc34c5764b71660064bee6558de41407af69709788f5f7d9cf82",
+        "packageSha256": "9a86aa02caa2da963cce345fc418cf74df17858c9038faa199627cce566923ed",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6279168,
+      "maxProductCodeAndTestBytes": 6295552,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "This integration trial combines stepwise Codex transcript recovery and effect review with Windows carrier discovery, legacy SQLite recorder compatibility, the SDK diagnostic pin, and release copy alignment. It also checks compaction before the new context, including previous turn usage and current turn permissions, and tests the same interruption fixture bytes on each OS. It reuses the existing recovery and detail-read APIs and retains the source effect and host denial evidence. The measured product code and regression tests total 5,963,854 bytes. The trial ceiling of 6,279,168 is the smallest 4 KiB increment that preserves the five percent reserve for this tree. The tracked-file and instruction limits are 255 and 36,000. Confirm the ceiling during final integration review."
+      "rationale": "This integration trial combines stepwise Codex transcript recovery, effect review, Windows carrier discovery, legacy SQLite recorder compatibility, the SDK diagnostic pin, and release copy alignment. Recovery reuses the existing input read and bind APIs to review images from closed turns. It verifies the saved prefix when an active page grows between tool calls. The measured product code and tests total 5,977,996 bytes. The trial ceiling of 6,295,552 is the smallest 4 KiB increment that preserves the five percent reserve for this tree. The tracked-file and instruction limits are 255 and 36,000. Confirm the ceiling during final integration review."
     }
   },
   "source": {

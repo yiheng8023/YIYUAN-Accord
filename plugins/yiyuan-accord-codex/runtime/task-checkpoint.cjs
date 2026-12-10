@@ -1484,13 +1484,15 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
     fail('native-input-evidence-changed');
   }
   const selected = request.sourcePart, page = request.reviewPage;
-  const receipts = selected || page ? null : entries.slice(from).map((item, index) => ({
+  const selectedCursor = selected?.evidenceCursor ?? page?.evidenceCursor;
+  const readAdoptedMedia = adoptedProof?.complete && selectedCursor && selectedCursor.sourceId !== proof.cursor.sourceId;
+  const receipts = (selected || page) && !readAdoptedMedia ? null : entries.slice(from).map((item, index) => ({
     ...capturedForScan([item])[0], epoch: item.epoch, source: item.source, inputIndex: from + index,
   }));
   const reviewable = receipts?.every(item => item.source === 'native-input-event' || item.recordSha256);
   return nativeRolloutAncestor(proof.inputBasis.source, source,
     {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
-      retainedCursor: proof.cursor, expectedCursor: selected?.evidenceCursor ?? page?.evidenceCursor,
+      retainedCursor: proof.cursor, expectedCursor: selectedCursor,
       readPart: selected, coverage: reviewedRecords(input), recover: check,
       ...(reviewable ? {adoptedReceipts: receipts} : {}),
       ...(adoptedProof ? {adoptedProof, stateHash} : {})},
@@ -1510,12 +1512,14 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
         discardedSha256: review.discardedSha256, ...(review.pages ? {pages: review.pages} : {}),
         ...(review.discardedPreInputAbort ? {discardedPreInputAbort: review.discardedPreInputAbort} : {}),
         ...(review.discardedEffects?.length ? {discardedEffects: review.discardedEffects} : {}),
-        ...(review.terminatedTurns?.length ? {terminatedTurns: review.terminatedTurns} : {})})),
+        ...(review.terminatedTurns?.length ? {terminatedTurns: review.terminatedTurns} : {}),
+        ...(review.mediaSources?.length ? {mediaSources: review.mediaSources} : {})})),
       successorInputCount: review.successorInputCount, firstInput: review.firstInput, latestInput: review.latestInput,
       ...(review.discardedInput ? {discardedInput: review.discardedInput} : {}),
       ...(review.discardedPreInputAbort ? {discardedPreInputAbort: review.discardedPreInputAbort} : {}),
       ...(discardedTailEffects ? {discardedTailEffects} : {}),
       ...(terminatedTurns ? {terminatedTurns} : {}),
+      ...(review.mediaSources ? {mediaSources: review.mediaSources} : {}),
       // 公开只读核验摘要：逐页边界与摘要，不含路径，不授予任何权限。
       ...(review.pages ? {pageCount: review.pages.length, pages: review.pages.map(page => ({role: page.role,
         sourceId: page.sourceId, headSha256: page.headSha256, inputCount: page.inputCount,
@@ -1612,6 +1616,11 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
       verify();
       check();
       const media = evidence.enrichments.filter(item => item.captured && item.supported && item.parts.some(part => part.type === 'image'));
+      if (selected && evidence.adoptedMedia) {
+        return {...projectSourcePart(request, input, evidence), coverage: 'adopted-successor-source-part'};
+      }
+      if (page && evidence.adoptedMedia) return {receiptEpoch: input.epoch, coverage: 'adopted-successor-media-locators',
+        mediaReview: mediaReviewPage(evidence.adoptedMedia, selectedCursor, page.recordIndex)};
       if (selected) {
         if (!media.includes(evidence.selectedPart?.record)) fail('native-source-record-unavailable');
         return {...projectSourcePart(request, input, evidence), coverage: 'adopted-parent-source-part'};

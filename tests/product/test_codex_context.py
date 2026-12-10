@@ -1294,7 +1294,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return meta, old, session, old_turn, stamp, rows_at, settings, applied, perm, old_rows, close_ev, len(old_rows) + len(res), proof
 
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, bulk_lines=0, meter=False,
-                            old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None, sealed_calls=1):
+                            old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None, sealed_calls=1,
+                            mid_media=None):
         """Build three rollout pages and capture their Hook receipts."""
         contract = output_contract('Continue the approved work', 'Keep the output contract', unresolved=['Verify the earlier effect'])
         meta, old, session, old_turn, _, rows_at, settings, applied, perm, old_rows, close, next_old_ordinal, _ = self._init_bound_old(
@@ -1390,6 +1391,18 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 self.append_rollout(zeros[-1], row)
         turn_a, text_a = 'mid-root-a', 'Read the pending deliverable.'
         mid_rows = [base_row(parent, ordinal0, cut0), applied, *root_rows(turn_a, text_a)]
+        if mid_media is not None:
+            user, completion = (row['payload'] for row in mid_rows[-2:])
+            parts = self.wrapped_png(mid_media, text_a)['content']
+            user['content'] = parts
+            user['internal_chat_message_metadata_passthrough'].update(
+                content_item_kinds=['user.text', 'user.text', 'user.image', 'user.text'],
+                content_item_metadata=[{'provenance': {'type': 'user'}} for _ in parts])
+            completion['item']['content'].append({'type': 'local_image', 'path': 'fixture.png'})
+            environment = self.host_notice_row(turn_a, '<environment_context>Fixture</environment_context>',
+                                               'environments.environment_context')
+            environment['payload']['role'] = 'user'
+            mid_rows.insert(-2, environment)
         self.write_rollout(mid, rows_at(mid_rows, ordinal0))
         mid_rows.append(notice_row(text_a, mid))
         for _ in range(bulk // 65536):
@@ -1432,6 +1445,62 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
     def review_chain(self, ctx, current, candidate, **options):
         return ctx['call']('manage_task_state', action='bind', epoch=current['epoch'], expectedRevision=2,
                            reviewedAdoptedHistorySha256=candidate, **{**ctx['contract'], **options})
+
+    def test_adopted_media_readback_and_bind_after_live_tool_output(self):
+        png = self.png_fixture(red=24)
+        ctx = self.build_rollout_chain(mid_media=png)
+        call, epoch = ctx['call'], self.read_receipt()['epoch']
+        for _ in range(5):
+            step = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(step['isError'], step)
+            if step['structuredContent']['observation']['complete']:
+                break
+        else:
+            self.fail('missing completed adopted proof')
+        current = ctx['preview']()
+        review = current['nativeInputEvidence']['adoptedReview']
+        frame, = review['mediaSources']
+        self.assertEqual(frame['recordCount'], 1)
+        before = self.state_snapshot()
+        last = ctx['last']
+        original = last.read_bytes()
+        metadata = {'turn_id': 'last-root'}
+        ordinary = [
+            rollout_item('function_call', name='read_file', call_id='part-read', arguments='{}',
+                         internal_chat_message_metadata_passthrough=metadata),
+            rollout_item('function_call_output', call_id='part-read', output='Read complete',
+                         internal_chat_message_metadata_passthrough=metadata),
+        ]
+        def append_tail(rows):
+            last.write_bytes(original)
+            for row in ctx['rows_at'](rows, ctx['ordinal2'] + len(ctx['last_rows'])):
+                self.append_rollout(last, row)
+        append_tail(ordinary)
+        after = ctx['preview']()['nativeInputEvidence']['adoptedReview']
+        self.assertEqual(after['sha256'], review['sha256'])
+        read = call('read_task_input', expectedReceiptEpoch=epoch,
+                    reviewPage={'evidenceCursor': frame['cursor'], 'recordIndex': 0})
+        self.assertFalse(read['isError'], read)
+        index = read['structuredContent']['input']
+        self.assertEqual(index['coverage'], 'adopted-successor-media-locators')
+        media = index['mediaReview']
+        record, = media['enrichments']
+        selector = source_part(media, record, 2)
+        read = call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=selector)
+        self.assertFalse(read['isError'], read)
+        self.assertEqual(read['structuredContent']['input']['coverage'], 'adopted-successor-source-part')
+        image, = [block for block in read['content'] if block['type'] == 'image']
+        self.assertEqual(base64.b64decode(image['data']), png)
+        self.assertTrue(call('read_task_input', expectedReceiptEpoch=epoch,
+                            sourcePart={**selector, 'recordSha256': 'f' * 64})['isError'])
+        append_tail([*ordinary, attributed_message('last-root', 'user', 'Review the new output.',
+                     'user.text', {'provenance': {'type': 'user'}})])
+        self.assertTrue(self.review_chain(ctx, current, review['sha256'])['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        append_tail(ordinary)
+        outcome = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(outcome['isError'], outcome)
+        self.assertEqual(self.read_checkpoint()['unresolved'], ctx['contract']['unresolved'])
 
     def test_adopted_multi_page_chain_binds_the_current_page(self):
         ctx = self.build_rollout_chain()
