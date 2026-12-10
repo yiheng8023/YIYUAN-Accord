@@ -3010,14 +3010,28 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         spec = [[300, 10]] + [[300]] * 8 + [[860, 840]]  # 10 intermediates (1 ~106 MiB across 2 turns) + current = 11 pages > 256 MiB
         c = self._build_stepwise_chain(spec, overload_first=True, tail_last_mid=True)
         proof_path, before, saved_state = self._adopted_proof_path(), self.state_snapshot(), self.checkpoint_path().read_bytes()
-        cold = self._snap(self.direct_state_caller(timeout=30))
+        next_call_id = 0
+
+        def wire(timeout=30):
+            send = self.direct_state_caller(timeout=timeout)
+
+            def request(name, **arguments):
+                nonlocal next_call_id
+                next_call_id += 1
+                params = deepcopy(self.params)
+                params['_meta']['callId'] = f'stepwise-call-{next_call_id}'
+                return send(name, params=params, **arguments)
+
+            return request
+
+        cold = self._snap(wire())
         self.assertNotIn('adoptedReview', cold['nativeInputEvidence'])
         self.assertEqual(cold['nativeInputEvidence'].get('adoptedReviewUnavailableReason') or cold['nativeInputEvidence'].get('adoptedAncestorUnavailableReason'), 'native-adopted-chain-limit-exceeded')
         self.assertFalse(proof_path.exists()); self.assertEqual(self.state_snapshot(), before)
         steps, obs = 0, None
         while steps < 12:
             steps += 1; mp = self.enable_io_meter(f'io-step-{steps}.json')
-            res = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=cold['epoch'], expectedRevision=2)
+            res = wire(timeout=60)('manage_task_state', action='renew-input-origin', epoch=cold['epoch'], expectedRevision=2)
             self.assertFalse(res['isError'], res); obs = res['structuredContent']['observation']
             d = json.loads(mp.read_text(encoding='utf-8'))
             self.assertLessEqual(sum(v['bytes'] for k, v in d.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
@@ -3027,20 +3041,20 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertEqual(obs['state'], 'adopted-chain-step-verified')
         self.assertEqual((obs['complete'], obs['state'], obs['pageCount']), (True, 'adopted-chain-verified', 11))
         mp_idem = self.enable_io_meter('io-step-idem.json')
-        idem = self.direct_state_caller(timeout=30)('manage_task_state', action='renew-input-origin', epoch=cold['epoch'], expectedRevision=2)
+        idem = wire()('manage_task_state', action='renew-input-origin', epoch=cold['epoch'], expectedRevision=2)
         self.assertFalse(idem['isError'], idem); self.assertTrue(idem['structuredContent']['observation']['complete'])
         self.assertLess(sum(v['bytes'] for k, v in json.loads(mp_idem.read_text(encoding='utf-8')).items() if k.startswith('rollout-')), 2 * 1024 * 1024)
         mp_ro = self.enable_io_meter('io-ro-cached.json')
-        snap = self._snap(self.direct_state_caller(timeout=30)); rev = snap['nativeInputEvidence']['adoptedReview']
+        snap = self._snap(wire()); rev = snap['nativeInputEvidence']['adoptedReview']
         self.assertLess(sum(v['bytes'] for k, v in json.loads(mp_ro.read_text(encoding='utf-8')).items() if k.startswith('rollout-')), 2 * 1024 * 1024)
         self.assertEqual(rev['pageCount'], 11)
         self.assertTrue(any(t['turnId'] == 'p0-t0' and t['terminalError']['code'] == 'server_overloaded' for t in rev['terminatedTurns']))
         self.assertTrue(any(t['turnId'] == 'p9-tail' for t in rev['discardedTailEffects']))
-        bound = self.direct_state_caller(timeout=30)('manage_task_state', action='bind', epoch=cold['epoch'], expectedRevision=2, reviewedAdoptedHistorySha256=rev['sha256'], **c['contract'])
+        bound = wire()('manage_task_state', action='bind', epoch=cold['epoch'], expectedRevision=2, reviewedAdoptedHistorySha256=rev['sha256'], **c['contract'])
         self.assertFalse(bound['isError'], bound); st = self.read_checkpoint()
         self.assertEqual((st['revision'], st['mode'], st['reason']), (3, 'paused', 'Preserve original pause'))
         self.assertIn('p0-t0', '\n'.join(st['unresolved'])); self.assertIn('p9-tail', '\n'.join(st['unresolved']))
-        self.assertTrue(self.direct_state_caller(timeout=20)('manage_task_state', action='retire', epoch=st['epoch'], expectedRevision=3, result='Blocked')['isError'])
+        self.assertTrue(wire(timeout=20)('manage_task_state', action='retire', epoch=st['epoch'], expectedRevision=3, result='Blocked')['isError'])
         self.assertFalse(proof_path.exists())
 
     def test_adopted_multi_page_stepwise_invalidation_tamper_and_retire_cleanup(self):

@@ -4328,6 +4328,10 @@ function readOldSnapshotHead(previous, next, pages, base) {
   return {ok, oldSnap, oldHeadSha: oldFirst ? sha256(oldFirst.bytes) : null};
 }
 
+function adoptedHostHash({threadId, turnId, model, hostVersion}) {
+  return sha({threadId, turnId, model, hostVersion});
+}
+
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
   return Boolean(cached && validAdoptedProofShape(cached) &&
     cached.stateHash === scan.stateHash && cached.receiptsHash === receiptsHash &&
@@ -4364,7 +4368,7 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
     const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base);
     const specs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, cut: p.cut})),
       {snapshot: next, headSha256: nextHeadSha, cut: null}];
-    if (ok && cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, sha(scan.adoptedReceipts), sha(nextScan.host)) &&
+    if (ok && cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, sha(scan.adoptedReceipts), adoptedHostHash(nextScan.host)) &&
         canonical(cached.recentCapturedInput) === canonical(nextWitness) && cached.hops.length === specs.length &&
         specs.every((spec, i) => cached.hops[i]?.status === 'done' && pageSnapshotMatches(spec, cached.hops[i]))) {
       const a = cached.parent.ancestorSummary;
@@ -4430,7 +4434,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
   if (!ok) throw new Error('native-input-evidence-changed');
   const chainSpecs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, base: p.base, cut: p.cut, final: false})),
     {snapshot: next, headSha256: nextHeadSha, base: head.payload.history_base, cut: null, final: true}];
-  const receiptsHash = sha(scan.adoptedReceipts), hostHash = sha(nextScan.host);
+  const receiptsHash = sha(scan.adoptedReceipts), hostHash = adoptedHostHash(nextScan.host);
   let parentInfo, verifiedHops = [], partialState = null, madeProgress = false;
   if (cachedBaseMatches(cachedProof, oldSnap, oldHeadSha, base0, scan, receiptsHash, hostHash)) {
     parentInfo = cachedProof.parent;
