@@ -121,3 +121,11 @@ version-bound facts when the host changes: [native turn refresh](https://github.
 [active-root cache check](https://github.com/openai/codex/blob/rust-v0.154.0/codex-rs/core-plugins/src/manager.rs#L567),
 [Hook trust](https://learn.chatgpt.com/docs/hooks), and
 [App Server refresh interfaces](https://learn.chatgpt.com/docs/app-server).
+
+Before rolling back from 3.3.20 to 3.3.19, check both state compatibility gates:
+resolve checkpoint `unresolved` items down to at most 32 and verify 3.3.19 can
+read and resume the checkpoint; if the durable handoff recorder is used, verify
+a consistent v1 SQLite snapshot that includes committed WAL data before the
+first 3.3.20 write (which upgrades v1 to v2 atomically and cannot be opened by
+earlier releases) and reconcile later handoffs and file writes before restoring
+that v1 snapshot.

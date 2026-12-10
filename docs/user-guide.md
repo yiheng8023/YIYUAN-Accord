@@ -97,7 +97,7 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让助手或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。[首用实测](operations/PLAN-v3.3.md#r180-work) |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
 | 显示旧版本或更新后无变化 | 助手核对安装来源、安装包和原聊天当前应答的进程版本。 |
-| 升级后旧聊天还能回复，助手却打不开原来的工作流 | 继续在原聊天交代任务即可。助手会从当前目录查找工作流，并核对实际加载的版本。开发版也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，助手会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
+| 升级后旧聊天还能回复，助手却打不开原来的工作流 | 继续在原聊天交代任务即可。助手会从当前目录查找工作流，并核对实际加载的版本。3.3.20 也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，助手会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
 | 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。助手可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由助手说明具体用途。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
@@ -264,7 +264,7 @@ When changing a fixed source revision, if the host reports an existing different
 | Codex CLI 0.171.0 replies, but a tool reports `Code Mode` and `host executable was not found` | Have the assistant or installer check whether the active Codex package includes the matching Code Mode host. In the Ubuntu first-use check, the official full package of the same version let the same task read the file. [First-use observation](operations/PLAN-v3.3.md#r180-work) |
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
 | Old version shown or update has no effect | The assistant checks the installation source, package and version of the process answering in the original chat. |
-| The chat still replies after an update, but the assistant cannot open a workflow at its old path | Continue in the same chat. The assistant looks up the workflow in the current catalog and checks the loaded version. The development build can use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the assistant uses available tools for the work it can still complete. Confirm personal trust when the host prompts you. |
+| The chat still replies after an update, but the assistant cannot open a workflow at its old path | Continue in the same chat. The assistant looks up the workflow in the current catalog and checks the loaded version. Version 3.3.20 can use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the assistant uses available tools for the work it can still complete. Confirm personal trust when the host prompts you. |
 | A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The assistant checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
@@ -272,7 +272,7 @@ Before update, rollback or removal, use a healthy executor independent of the pl
 
 Before rolling back to 3.3.19, use a compatible release to verify and resolve outstanding items until the checkpoint contains at most 32. Then verify that 3.3.19 can read the checkpoint and resume the actual input. Long transcripts remain subject to the older reader's limit. [Checkpoint rollback conditions](task-state-clients.md#retained-unresolved)
 
-If you use the handoff recorder and need a rollback path, create and verify a consistent v1 database snapshot including committed WAL data before the first write with 3.3.20. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界)
+If you use the handoff recorder and need a rollback path, create and verify a consistent v1 database snapshot including committed WAL data before the first write with 3.3.20. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界) · [SDK recorder contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
 
 ### Versions and evidence
 

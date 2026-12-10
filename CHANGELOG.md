@@ -20,6 +20,7 @@
 - 修复 ChatGPT/Codex 桌面压缩后的用量读取。宿主已给出重建后的用量，随后才通知压缩完成时，Accord 可以在同一任务内核实并沿用该读数。压缩恢复入口会结合已验证进展、下一步工作和验证余量复查是否需要交接。[本轮核查](docs/operations/PLAN-v3.3.md#r148-work)
 - 修正验收器对已选入口模式和同一业务因果顺序的漏核。长聊天收到待配对的用量时保留已核进展，并提示可独立推进的小步或准备恢复。压缩快照沿用输入原件的覆盖标签。[核查与发布边界](docs/operations/PLAN-v3.3.md#r181-work)
 - 原生中断积累超过 32 项未决时，兼容版本可以保留或据原件逐项处置。回退到 3.3.19 前，先将未决减至 32 项及以下，再核对旧版读取、续绑和暂停状态。[回退条件](docs/task-state-clients.md)
+- 交权记录器在 3.3.20 首次成功写入时会将遗留 SQLite v1 数据库于同一事务内原子升级为 v2（不支持自动降级，旧版运行时将按 `SCHEMA_UNKNOWN` 拒开）；只读巡检不触发升级。需要保留回退到 3.3.19 路径的调用者，须在首次写入前创建并核验包含已提交 WAL 数据的一致性 v1 快照，恢复快照前另行核清此后的交权与文件写入。[记录器兼容与回滚边界](docs/task-state-clients.md#写权属摘要与图投影边界) · [SDK 接口说明](plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
 
 ### 原生能力、Skill 发现与交接
 

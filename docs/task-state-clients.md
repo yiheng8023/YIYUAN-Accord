@@ -1,6 +1,6 @@
 # MCP 任务状态调用指南
 
-3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 开发候选还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。[公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
+3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。[公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 
 所属启动取消首片见[计划记录](operations/PLAN-v3.3.md#r79-首片所属启动取消与迟到效果核查2026-11-04)。执行接口的取消／期限信号覆盖所属版本查询与初始化等待，恢复reader同样接线；旧peer关闭后取消不再启动替换peer。`cancel`回执仍不等于效果全部停止。普通启动按`stateEvidence`定位并读取证据正文中的`nativeStartFailure`；恢复reader读`failure`及`targetRecoveryResource`中的`startupFailure`／`process`，分别核停止原因、先前错误及initialize请求关联和真实关闭事实。先前错误码缺省时保留null，不能补造；未返还owner／未审效果的原pending及租约保留，不自动重试或归还writer。该内部接线不增加用户状态参数或应用接续文档要求。
 
@@ -236,7 +236,7 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 回退 3.3.19 时，超过 32 项的检查点会被旧版拒读。减到 32 项及以下后，分别核实旧版检查点读取与实际续绑。长转录仍受旧版 32 MiB 读取上限约束。任何未决均阻止 `verified-local` 和成功退役。已暂停的任务在实际获得恢复授权时才可用 `resumeReason` 解除。输入丢失或恢复隔离须沿相应的原生恢复路径核对。[未决与恢复规则](../runtime/task-checkpoint.cjs)
 
-3.3.20 开发候选接受明确的受保护输入修订后，在成功绑定回执提供
+3.3.20 接受明确的受保护输入修订后，在成功绑定回执提供
 `observation.reviewAffectedWork`。同一活跃目标的 `nextAction` 与未决项集合同时变化时，
 也会提示复核。精简成功回执保留该提示。查看输入修订、应用图相关输出和具体谓词，
 核对哪些结果实际受影响并按授权修正。暂停和未知效果依原状态处理。
@@ -247,7 +247,7 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 当返回 `native-input-reconciliation-required` 时，以同一工作区调用 `inspect_task_state` 并传 `includeNativeInputs: true`。核对实际 root/turn、宿主、输入依据、待处理记录、来源及覆盖；按需读取原始内容并审查用户意图和授权。没有可信来源、可用 cursor 或受支持内容时保持未决。上文超长回退须先取得完整证据，不把省略列表当空值。
 
-3.3.20 开发候选在原生来源可核时，会用已绑定合同的历史锚点核对同一任务的多轮输入。停用或重装期间漏收的消息可能因此出现在 `pendingInputs`。用原件对账后重新核对原合同。对账本身不解除暂停或丢弃未决效果。跨普通轮次完整核验并成功绑定后，运行时可在检查点保存下一轮用的锚点。同轮核验仍沿用当时的锚点。锚点或字节覆盖无法核验时，保留未决并沿原恢复路径处理。[重装实测](operations/PLAN-v3.3.md#r182-work) · [跨轮核验](operations/PLAN-v3.3.md#r183-work)
+3.3.20 在原生来源可核时，会用已绑定合同的历史锚点核对同一任务的多轮输入。停用或重装期间漏收的消息可能因此出现在 `pendingInputs`。用原件对账后重新核对原合同。对账本身不解除暂停或丢弃未决效果。跨普通轮次完整核验并成功绑定后，运行时可在检查点保存下一轮用的锚点。同轮核验仍沿用当时的锚点。锚点或字节覆盖无法核验时，保留未决并沿原恢复路径处理。[重装实测](operations/PLAN-v3.3.md#r182-work) · [跨轮核验](operations/PLAN-v3.3.md#r183-work)
 
 对已有合同和有效输入回执，`bind` 可在可取消的 15 秒请求中从原始锚点流式核验最多 96 MiB。首次恢复保留原目标、输入、输出、`canContinue`、暂停及既有未决项。回执已绑定后，可按[未决处置条件](#retained-unresolved)另行提交有据减项。运行时逐次核对回合衔接、模型、权限和输入回执。若宿主重新载入工作区指引，保留两处原件以供核其影响。缺少可核的衔接时，检查点保留原修订。[主线程九回合的读取记录](operations/PLAN-v3.3.md#r227-input-recovery)
 
