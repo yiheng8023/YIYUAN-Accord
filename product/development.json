@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "a84d476e05aa412fdc1edb007ac7f87827bf6db987f33dafb019869e48eb2c73",
+        "packageSha256": "88cb66171a50ce6a74fc8080e63c495f63966ca8f915c22bbdaf4e47964c532e",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6012928,
+      "maxProductCodeAndTestBytes": 6025216,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Cancellation and long-checkpoint recovery share the Codex model and tool-catalog validation. Continuation checks each transcript page against its base, identity, ordinals and byte cut. Stepwise verification reuses renew-input-origin and retains unsettled effects. A closed historical resume requires a verified interruption, and the reader checks late input receipts, host denials, preserved settings and displaced-tail controls. Its effect descriptors use a UTF-8 budget with a separate outstanding-call ceiling, and the guarded detail reader supplies omitted MCP details. This isolated branch adds 12 KiB for the runtime and focused cold and stepwise regressions, including an altered interruption proof and a settings-only suffix. At 5,710,204 measured bytes the ceiling of 6,012,928 is the smallest 4 KiB increment that preserves the five percent reserve. The tracked-file and instruction limits are 255 and 36,000."
+      "rationale": "Cancellation and long-checkpoint recovery share the Codex model and tool-catalog validation. Continuation checks each transcript page against its base, identity, ordinals and byte cut. Stepwise verification reuses renew-input-origin and retains unsettled effects. Pre-context compaction now checks the preceding closed turn's usage, the current turn's permissions, and the native completion. The reader reopens the exact usage bytes across segments, including CRLF and an intervening blank line. Tests exercise malformed text and wrong sources in a bundled retry message. The pre-input interruption fixture preserves the same prefix bytes on each OS. At 5,721,938 measured bytes the ceiling of 6,025,216 is the smallest 4 KiB increment that preserves the five percent reserve. The tracked-file and instruction limits are 255 and 36,000."
     }
   },
   "source": {
