@@ -1872,6 +1872,23 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
 
     def test_adopted_multi_page_chain_keeps_paired_tail_tool_output_unverified(self):
         ctx = self.build_rollout_chain(mid_tail='paired-call-output')
+        mid, retained = ctx['mid'], len(ctx['mid_rows'])
+        rows = self.read_rollout(mid)
+        tail = rows[retained:]
+        turn = tail[0]['payload']['turn_id']
+        directory = rollout_record('world_state', {'full': False, 'state': {
+            'environments': {'subagents': 'Native directory'}, 'host_skills': {'body': 'Available skills'}}})
+        tail[1:1] = [self.host_notice_row(turn, 'Active commands.', 'exec.command_sessions'), directory]
+        tail[-2]['payload']['output'] += 'x' * (1024 * 1024)
+        self.write_rollout(mid, rows[:retained] + ctx['rows_at'](tail, ctx['ordinal2']))
+        for _ in range(5):
+            step = ctx['call']('manage_task_state', action='renew-input-origin',
+                               epoch=self.read_receipt()['epoch'], expectedRevision=2)
+            self.assertFalse(step['isError'], step)
+            if step['structuredContent']['observation']['complete']:
+                break
+        else:
+            self.fail('Adopted tail verification did not complete')
         current = ctx['preview']()
         review = current['nativeInputEvidence']['adoptedReview']
         effect, = review['discardedTailEffects']

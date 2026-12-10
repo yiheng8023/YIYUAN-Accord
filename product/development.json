@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "95a0cf7aae7d7767efa7bc3f3c6f4a3c14b25078a59b3d1e83909ad1d828c535",
+        "packageSha256": "32240cab1951bc1235627508e33bf02faddf8918b93db498048f267ed642e606",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",

@@ -3847,7 +3847,7 @@ function validAdoptedProofShape(proof) {
       b.previousUsage.offset >= 0 && integer(b.previousUsage.endOffset) &&
       b.previousUsage.endOffset > b.previousUsage.offset && hex64(b.previousUsage.sha256)));
   const validTail = (t) => Boolean(obj(t) && text(t.transcriptPath) && obj(t.identity) &&
-    integer(t.cutEnd) && t.cutEnd > 0 && integer(t.length) && t.length >= 0 && t.length <= TAIL_BYTES && hex64(t.sha256));
+    integer(t.cutEnd) && t.cutEnd > 0 && integer(t.length) && t.length >= 0 && t.length <= MAX_TAIL_BYTES && hex64(t.sha256));
   const validEff = (e) => Boolean(obj(e) && text(e.turnId) && text(e.sourceRef) &&
     integer(e.startOffset) && integer(e.endOffset) && text(e.endRef) && hex64(e.endSha256) &&
     text(e.endReason) && integer(e.callCount) && Array.isArray(e.calls) && Array.isArray(e.unansweredCalls));
@@ -3998,7 +3998,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         target = nextEnd;
       }
     }
-    if (!partial && span && size - limit <= TAIL_BYTES) discarded = await readSliceYielding(fd, limit, size - limit, recover);
+    if (!partial && span && size - limit <= MAX_TAIL_BYTES) discarded = await readSliceYielding(fd, limit, size - limit, recover);
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
   } finally { fs.closeSync(fd); }
   if (!rows) rows = await completeLinesYielding(bytes, from, false, recover);
@@ -5005,8 +5005,9 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
   if (contextIndex < 1 || lines.length < contextIndex + 5) return false;
   const context = lines[contextIndex], binding = {...previous, turnId: turn, model: context.payload?.model};
   const prologue = lines.slice(1, contextIndex);
-  if (!discardedComposerPrologue(prologue, binding) && !prologue.every(line =>
-      directoryDelta(line) || environmentDelta(line) || toolDirectoryFrame(line, turn))) return false;
+  if (!discardedComposerPrologue(prologue, binding) && !prologue.every((line, index) =>
+      directoryDelta(line) || environmentDelta(line) || toolDirectoryFrame(line, turn) ||
+      index === 0 && hostInstructionMessage(line, turn, ['exec.command_sessions'], true))) return false;
   const trigger = ['composer', 'edit_user_message'].includes(start.payload.turn_attribution?.turn_trigger)
     ? start.payload.turn_attribution.turn_trigger : null;
   const term = parseAdoptedTermination(end, binding, turn, start.payload.started_at);
