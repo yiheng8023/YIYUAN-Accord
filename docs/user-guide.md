@@ -105,6 +105,8 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 
 回退到 3.3.19 前，在兼容版本中逐项核对并处置超额未决，减到 32 项及以下。先确认旧版能读检查点，再核对旧版能否续接实际输入。长转录仍受旧版读取上限约束。[检查点回退条件](task-state-clients.md#retained-unresolved)
 
+如果使用交权记录器且需要保留回退路径，请在 3.3.20 首次写入前，创建并核验一份纳入已提交 WAL 数据的 v1 数据库快照。首次成功写入会升级为 v2。恢复 v1 快照前须另行核清此后的交权与文件写入。[记录器兼容说明](task-state-clients.md#写权属摘要与图投影边界)
+
 ### 版本与证据
 
 版本表链接指向各版的原始记录或收尾。当前工作见[计划](operations/PLAN-v3.3.md#current-work)，更多往期记录见[历史导航](operations/CONTINUATION.md)。
@@ -269,6 +271,8 @@ When changing a fixed source revision, if the host reports an existing different
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).
 
 Before rolling back to 3.3.19, use a compatible release to verify and resolve outstanding items until the checkpoint contains at most 32. Then verify that 3.3.19 can read the checkpoint and resume the actual input. Long transcripts remain subject to the older reader's limit. [Checkpoint rollback conditions](task-state-clients.md#retained-unresolved)
+
+If you use the handoff recorder and need a rollback path, create and verify a consistent v1 database snapshot including committed WAL data before the first write with 3.3.20. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界)
 
 ### Versions and evidence
 

@@ -546,9 +546,12 @@ restoration, not an automatic crash detector or arbitrary-thread adoption.
 
 `runtime/carrier-recorder.cjs` exports
 `openCarrierRecorder({path, create?, busyTimeoutMs?})`. The path must be an
-absolute, ordinary caller-owned database file; `create: true` exclusively creates
-a new file, while the default requires this exact recorder schema. No directory,
-database migration, account or background service is created implicitly.
+absolute, ordinary caller-owned database file. `create: true` exclusively creates
+a new file. Opening and reading a supported v1 database preserve its schema.
+The first successful recorder write upgrades v1 to v2 in the same transaction.
+Earlier releases cannot open the resulting database. For rollback, verify a
+consistent v1 snapshot that includes committed WAL data before the first write,
+and reconcile newer effects before restoring that snapshot.
 `readScope` throws `SCOPE_NOT_FOUND` for an unbound scope. `bindScope`, `begin`,
 `compareAndSet` and `read` implement the core's existing durable recorder contract.
 `claimScope(scopeRef, expectedScope)` rotates only an unchanged inactive scope's

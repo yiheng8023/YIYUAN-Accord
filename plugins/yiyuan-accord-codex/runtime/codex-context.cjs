@@ -19,6 +19,7 @@ const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt
 const MAX_ROLLOUT_PAGES = 16;
 const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
 const MAX_STEP_BYTES = 64 * TAIL_BYTES;
+const MAX_ADOPTED_PAGE_ROWS = 250000;
 const MAX_UNANSWERED_EFFECT_CALLS = 64;
 const MAX_RETAINED_EFFECT_CALL_BYTES = 128 * 1024;
 const EFFECT_REVIEW_OVER_LIMIT = 'native-adopted-effect-review-over-limit';
@@ -3877,12 +3878,16 @@ async function verifyLivePageGrowth(spec, cached, binding, recover) {
     }
     if (offset !== end) return false;
     if (!partial) {
-      const tail = await readSliceYielding(fd, end, growth, recover, 250000);
+      const seal = cached.seal;
+      const tail = await readSliceYielding(fd, end, growth, recover, MAX_ADOPTED_PAGE_ROWS - seal.rowCount);
       const rows = await completeLinesYielding(tail, end, false, recover);
+      let lastAt = seal.lastAt;
       if (tail.at(-1) !== 10 || !rows.length || !rows.every((row, index) => {
         const line = parseRow(row), p = line?.payload;
         const turn = p?.internal_chat_message_metadata_passthrough?.turn_id;
-        if (line?.ordinal !== cached.seal.nextOrdinal + index || turn != null && turn !== binding.turnId) return false;
+        const at = rolloutUtcTime(line?.timestamp);
+        if (!at || at < lastAt || line.ordinal !== seal.nextOrdinal + index || turn != null && turn !== binding.turnId) return false;
+        lastAt = at;
         return line.type === 'token_usage_record' ? retryNonControlAppend(row, binding, line.type)
           : ['response_item', 'event_msg'].includes(line.type) && !nativeTaskOutput(p) && lateOriginOutput(row, binding, line);
       })) return false;
@@ -3916,6 +3921,9 @@ function validAdoptedProofShape(proof) {
     text(e.endReason) && integer(e.callCount) && Array.isArray(e.calls) && Array.isArray(e.unansweredCalls));
   const validSegments = segments => Array.isArray(segments) && segments.length > 0 && segments.every(s =>
     obj(s) && integer(s.offset) && integer(s.endOffset) && s.offset >= 0 && s.endOffset > s.offset && hex64(s.sha256));
+  const validSeal = s => obj(s) && integer(s.nextOrdinal) && integer(s.rowCount) &&
+    s.rowCount > 0 && s.rowCount <= MAX_ADOPTED_PAGE_ROWS && text(s.lastAt) &&
+    rolloutUtcTime(s.lastAt + 'Z') === s.lastAt && validSegments(s.segments);
   const validMedia = (frame, hop) => obj(frame) && validCursor(frame.cursor) &&
     frame.cursor.sourceId === `${hop.identity.dev}:${hop.identity.ino}` && frame.cursor.headSha256 === hop.headSha256 &&
     Array.isArray(frame.records) && frame.records.length > 0 && frame.records.every(record =>
@@ -3942,7 +3950,7 @@ function validAdoptedProofShape(proof) {
     return h.cut === null && obj(h.prefix) && text(h.prefix.sourceId) && hex64(h.prefix.headSha256) &&
       hex64(h.prefix.prefixSha256) && integer(h.prefix.endOffset) && validCursor(h.cursor) &&
       obj(h.page) && integer(h.page.inputCount) && obj(h.latestInput) && hex64(h.latestInput.recordSha256) &&
-      obj(h.seal) && integer(h.seal.nextOrdinal) && validSegments(h.seal.segments);
+      (h.seal === undefined || validSeal(h.seal));
   };
   const p = proof?.parent, a = p?.ancestorSummary, r = proof?.review;
   return Boolean(obj(proof) && proof.schema === ADOPTABLE_PROOF_SCHEMA &&
@@ -4029,7 +4037,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     }
     const stepCap = segment?.maxBytes ?? MAX_STEP_BYTES;
     let target = allowPartial ? Math.min(limit, from + stepCap) : limit;
-    bytes = await readSliceYielding(fd, from, target - from, recover, 250000 - priorRows);
+    bytes = await readSliceYielding(fd, from, target - from, recover, MAX_ADOPTED_PAGE_ROWS - priorRows);
     if (allowPartial && target < limit) {
       const meter = ioMeter.getStore();
       const chunks = [bytes];
@@ -4065,7 +4073,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         }
         const nextEnd = Math.min(limit, from + MAX_LONG_BYTES, target + Math.min(4 * TAIL_BYTES, remaining, avail));
         if (nextEnd <= target) throw new Error('native-adopted-chain-limit-exceeded');
-        const extra = await readSliceYielding(fd, target, nextEnd - target, recover, 250000 - priorRows - chunkRows);
+        const extra = await readSliceYielding(fd, target, nextEnd - target, recover, MAX_ADOPTED_PAGE_ROWS - priorRows - chunkRows);
         chunkRows += countRows(extra);
         chunks.push(extra);
         target = nextEnd;
@@ -4075,7 +4083,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(identity) || bytes.at(-1) !== 10) fail();
   } finally { fs.closeSync(fd); }
   if (!rows) rows = await completeLinesYielding(bytes, from, false, recover);
-  if (priorRows + rows.length > 250000) fail();
+  if (priorRows + rows.length > MAX_ADOPTED_PAGE_ROWS) fail();
   let headerAt;
   if (from === 0) {
     headerAt = rolloutUtcTime(parseRow(rows[0])?.timestamp);
@@ -4430,7 +4438,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const endOffset = rows[hookIndex + 1]?.offset ?? (from + bytes.length);
   // Ordinary tool output after the Hook does not change the review digest.
   const partHash = await sha256Yielding(bytes.subarray(0, endOffset - from), recover);
-  const seal = segment ? {nextOrdinal: startOrdinal + rows.length, segments: [...priorSegments,
+  const seal = segment ? {nextOrdinal: startOrdinal + rows.length, rowCount: priorRows + rows.length,
+    lastAt: preAt, segments: [...priorSegments,
     {offset: from, endOffset: from + bytes.length,
       sha256: endOffset === from + bytes.length ? partHash : await sha256Yielding(bytes, recover)}]} : null;
   const prefix = {sourceId: evidence.cursor.sourceId, headSha256, endOffset,
@@ -4638,7 +4647,7 @@ function readOldSnapshotHead(previous, next, pages, base) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 6});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 7});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
