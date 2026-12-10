@@ -570,6 +570,26 @@ function inspectDiagnostic(where, state, inspectionOptions) {
 
 const yieldIo = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
 
+function publicationFence(where, inputs, stable, verify, check, publishing) {
+  const files = [...inputs, where.state, where.input, where.adoptedProof, where.failure, where.workspaceFailure];
+  const stamp = () => files.map(file => {
+    const stat = fs.lstatSync(file, {bigint: true, throwIfNoEntry: false});
+    return stat && [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+  }).join(':');
+  return async () => {
+    stable();
+    await yieldIo();
+    const checked = stamp();
+    stable();
+    await yieldIo();
+    check();
+    verify();
+    if (stamp() !== checked) fail('recovery-source-changed');
+    check();
+    publishing();
+  };
+}
+
 function locked(where, callback, wait = false, retainOnFailure = false) {
   let fd;
   let keepLock = false;
@@ -1568,16 +1588,9 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
           if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
           check();
         };
-        const recheck = async () => {
-          checkStable();
-          // 在发布检查点之前让出一次轮询，使读取失败标记期间到达的真实取消通知能中止提交。
-          await yieldIo();
-          checkStable();
-          verify();
-          check();
-          publishing();
-        };
-        await atomicAsync(where.state, bound, undefined, recheck);
+        const inputs = bound.inputs.map(item => relative(where.root, item.path));
+        await atomicAsync(where.state, bound, undefined,
+          publicationFence(where, inputs, checkStable, verify, check, publishing));
         return afterBinding(where, {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256});
       }, false, false));
     }
@@ -1676,14 +1689,8 @@ async function renewAdoptedChain(request, where, {input, state, inputHash, state
           }
           check();
         };
-        await atomicAsync(where.adoptedProof, nextProof, ADOPTED_PROOF_LIMIT, async () => {
-          checkStable();
-          await yieldIo();
-          checkStable();
-          verifyAllSnapshots();
-          check();
-          publishing();
-        });
+        await atomicAsync(where.adoptedProof, nextProof, ADOPTED_PROOF_LIMIT,
+          publicationFence(where, [], checkStable, verifyAllSnapshots, check, publishing));
         return summary;
       }, false, false));
     });

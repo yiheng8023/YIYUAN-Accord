@@ -1173,7 +1173,7 @@ const [open, read, close, write, opendir, readFile, exists, origImm] = [fs.openS
 const tracked = new Map(), midBodyFds = new Set(), stats = {}, sleeper = new Int32Array(new SharedArrayBuffer(4)), env = process.env;
 const [out, slow, delay, slowSmall, dirDelay, expireMode, commitWait] = [env.ACCORD_IO_METRICS, env.ACCORD_IO_SLOW_MATCH, Number(env.ACCORD_IO_SLOW_MS || 0), env.ACCORD_IO_SLOW_ALL === '1', Number(env.ACCORD_IO_SLOW_DIR_MS || 0), env.ACCORD_IO_EXPIRE_TRIGGER || '', Number(env.ACCORD_IO_COMMIT_WAIT_MS || 0)];
 const origNow = performance.now.bind(performance);
-let clockShift = 0, dirReads = 0, reverseReceiptReads = 0, postReadImmediates = 0, watchingPostRead = false, postReadTriggered = false, commitFailureChecked = false, seenInputLock = false, seenCommitInputRead = false;
+let clockShift = 0, dirReads = 0, reverseReceiptReads = 0, postReadImmediates = 0, watchingPostRead = false, postReadTriggered = false, commitFailureChecked = false, commitReads = 0, seenInputLock = false, seenCommitInputRead = false;
 performance.now = () => origNow() + clockShift;
 const flush = () => out && write(out, JSON.stringify({...stats, _meta: {dirReads, reverseReceiptReads, postReadImmediates, postReadTriggered, commitFailureChecked}}));
 global.setImmediate = (cb, ...a) => origImm(() => { if (watchingPostRead && ++postReadImmediates === 2) { watchingPostRead = false; clockShift = 20000; postReadTriggered = true; flush(); } cb(...a); });
@@ -1187,7 +1187,7 @@ fs.readSync = (fd, buf, off, len, pos) => {
 };
 if (expireMode === 'commit-failure-readback' || commitWait) {
   fs.readFileSync = (f, ...a) => { const r = readFile(f, ...a); if (seenInputLock && typeof f === 'string' && f.endsWith('.input.json')) seenCommitInputRead = true; return r; };
-  fs.existsSync = f => { const r = exists(f); if (seenInputLock && seenCommitInputRead && typeof f === 'string' && f.endsWith('.workspace-input-failure.json') && !commitFailureChecked) { commitFailureChecked = true; if (expireMode === 'commit-failure-readback') clockShift = 20000; flush(); if (commitWait) Atomics.wait(sleeper, 0, 0, commitWait); } return r; };
+  fs.existsSync = f => { const r = exists(f); if (seenInputLock && seenCommitInputRead && typeof f === 'string' && f.endsWith('.workspace-input-failure.json') && ++commitReads === Number(env.ACCORD_IO_COMMIT_READ || 1)) { commitFailureChecked = true; if (expireMode === 'commit-failure-readback') clockShift = 20000; flush(); if (commitWait) Atomics.wait(sleeper, 0, 0, commitWait); } return r; };
 }
 if (env.ACCORD_IO_BLOCK_PROOF_UNLINK) {
   const unlink = fs.unlinkSync;
@@ -2620,7 +2620,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         cur3 = ctx3['preview'](); dig3 = cur3['nativeInputEvidence']['adoptedReview']['sha256']
         for mode, extra in (('post-read-scan', {'ACCORD_IO_SLOW_MATCH': self.MID_PAGE, 'ACCORD_IO_EXPIRE_TRIGGER': 'post-read-scan'}),
                             ('commit-failure-readback', {'ACCORD_IO_EXPIRE_TRIGGER': 'commit-failure-readback'}),
-                            ('commit-failure-cancel', {'ACCORD_IO_COMMIT_WAIT_MS': '250'})):
+                            ('commit-failure-cancel', {'ACCORD_IO_COMMIT_WAIT_MS': '250', 'ACCORD_IO_COMMIT_READ': '2'})):
             with self.subTest(expiry_stage=mode):
                 mp = self.enable_io_meter(f'io-{mode}.json', **extra); _, resp3, send3, _ = self.start_execution_wire(direct=True)
                 id3 = bind_msg(send3, cur3, dig3, ctx3['contract'])
@@ -3084,10 +3084,17 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
     def test_adopted_multi_page_stepwise_invalidation_tamper_and_retire_cleanup(self):
         c = self._build_stepwise_chain([[860, 840], [720, 720], [580, 580]], old_pad=840)  # old ~54 MiB (> 48 MiB), chain ~322 MiB > 256 MiB
         proof_path, epoch = self._adopted_proof_path(), self.native_input_preview()['epoch']
-        for _ in range(8):
-            r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(r['isError'], r)
-            if r['structuredContent']['observation']['complete']: break
+
+        def advance():
+            for _ in range(8):
+                result = self.direct_state_caller(timeout=60)('manage_task_state',
+                    action='renew-input-origin', epoch=epoch, expectedRevision=2)
+                self.assertFalse(result['isError'], result)
+                if result['structuredContent']['observation']['complete']:
+                    return
+            self.fail('Stepwise proof never completed')
+
+        advance()
         self.assertIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
         valid_proof = proof_path.read_bytes()
         parsed_valid = json.loads(valid_proof.decode('utf-8'))
@@ -3119,10 +3126,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual(proof_path.read_bytes(), valid_proof)
         with p0.open('r+b') as f: f.seek(off); f.write(raw_p0[off:off+1])
         self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
-        for _ in range(8):
-            r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(r['isError'], r)
-            if r['structuredContent']['observation']['complete']: break
+        advance()
         self.assertIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
         p1, _, p1_rows, p1_spans, _, _ = c['pages'][1]; ord1_prev = c['pages'][0][5]
         p1_rows.insert(-1, rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'updated'}]))
@@ -3132,10 +3136,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         l_rows = deepcopy(c['lrows']); l_rows[0] = c['base_row'](tid_p2, end2, p2.stat().st_size)
         self._write_bulk_rows(c['last'], end2, c['stamp'], l_rows)
         self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
-        for _ in range(8):
-            r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(r['isError'], r)
-            if r['structuredContent']['observation']['complete']: break
+        advance()
         rev = self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence']['adoptedReview']
         self.enable_io_meter(ACCORD_IO_BLOCK_PROOF_UNLINK='1')
         bound = self.direct_state_caller(timeout=30)('manage_task_state', action='bind', epoch=epoch,
@@ -3153,7 +3154,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         proof_path, before = self._adopted_proof_path(), self.state_snapshot()
         epoch = self.native_input_preview()['epoch']; p0_id = c['pages'][0][1]
         for mode, extra, key, val in (('mid-scan', {'ACCORD_IO_SLOW_MATCH': p0_id, 'ACCORD_IO_SLOW_MS': '60'}, 'reverseReceiptReads', 0),
-                                      ('commit-wait', {'ACCORD_IO_COMMIT_WAIT_MS': '250'}, 'commitFailureChecked', 1)):
+                                      ('commit-wait', {'ACCORD_IO_COMMIT_WAIT_MS': '250', 'ACCORD_IO_COMMIT_READ': '2'}, 'commitFailureChecked', 1)):
             with self.subTest(cancel_stage=mode):
                 mp = self.enable_io_meter(f'io-ren-{mode}.json', **extra)
                 _, resp, send, _ = self.start_execution_wire(direct=True)
