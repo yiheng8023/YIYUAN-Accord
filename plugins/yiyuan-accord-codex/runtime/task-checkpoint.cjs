@@ -96,6 +96,11 @@ function jsonObject(bytes) {
 }
 const readJson = (file, limit = 128 * 1024) => jsonObject(regular(file, limit));
 
+function removeAdoptedProof(where) {
+  if (!where?.adoptedProof) return;
+  try { fs.unlinkSync(where.adoptedProof); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
 const STATE_LIMIT = 128 * 1024, ADOPTED_PROOF_LIMIT = 1024 * 1024;
 function prepareTemporary(file, value, limit = STATE_LIMIT) {
   const encoded = Buffer.isBuffer(value) ? value : JSON.stringify(value);
@@ -1570,7 +1575,7 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
           publishing();
         };
         await atomicAsync(where.state, bound, undefined, recheck);
-        try { fs.unlinkSync(where.adoptedProof); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        removeAdoptedProof(where);
         return {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256};
       }, false, false));
     }
@@ -1899,6 +1904,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         return reconciliationObservation(receipt.epoch, prior, evidence);
       }
       await atomicAsync(where.state, state, undefined, beforeRename);
+      removeAdoptedProof(where);
       return observation;
     }, reconciling, false));
   });
@@ -2060,6 +2066,7 @@ function operate(request, inspectionOptions) {
         const next = nativeEvidence?.nextOrigin;
         publishCheckpoint(where.state, next ? {...bound, nextNativeInputOrigin: next} : bound,
           () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior, nativeEvidence?.rotationParent));
+        removeAdoptedProof(where);
         return observation;
       });
     }

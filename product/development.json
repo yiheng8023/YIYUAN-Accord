@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "91c0c9d5adb9c31c1095029ee3c88aff3d81a6400a7d6523943de0e7becd302c",
+        "packageSha256": "5ab47e92ef4e5a2c43492c4c96a94b7efd841c03e26c4824241f709a08516b6f",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 5971968,
+      "maxProductCodeAndTestBytes": 5980160,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Cancellation and long-checkpoint recovery share the Codex model and tool-catalog validation. The applied settings and the recorded turn must agree before recovery can advance. Bounded multi-page continuation reviews each intermediate transcript page against its recorded base, identity, ordinals and byte cut before the current page can bind. Unsealed parent inputs, intermediate completions and hooks, zero-turn settings pages, real I/O metering and replaced-tail effects are verified per page and unresolved tail effects stay open. Bounded stepwise multi-page verification reuses renew-input-origin with a private proof cache and turn-bounded segmented reading while preserving the five percent reserve. The ceiling uses 5,971,968 bytes as the smallest 4 KiB step above 5,672,365 bytes. The tracked-file and instruction limits are 255 and 36,000."
+      "rationale": "Cancellation and long-checkpoint recovery share the Codex model and tool-catalog validation. The applied settings and the recorded turn must agree before recovery can advance. Bounded multi-page continuation reviews each intermediate transcript page against its recorded base, identity, ordinals and byte cut before the current page can bind. Unsealed parent inputs, intermediate completions and hooks, zero-turn settings pages, real I/O metering and replaced-tail effects are verified per page and unresolved tail effects stay open. Bounded stepwise multi-page verification reuses renew-input-origin with a private proof cache and turn-bounded segmented reading while preserving the five percent reserve. The ceiling uses 5,980,160 bytes as the smallest 4 KiB step above 5,678,251 bytes. The tracked-file and instruction limits are 255 and 36,000."
     }
   },
   "source": {

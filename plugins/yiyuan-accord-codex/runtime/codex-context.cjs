@@ -174,6 +174,11 @@ function readSlice(fd, position, length, chunkBytes = length) {
 
 // 分块读取并在块间让出事件循环、检查取消与期限；每块读前按真实读取量计费，并按换行数流式限制行数，超限即停读。
 async function readSliceYielding(fd, position, length, recover, rowLimit = null) {
+  if (!integer(position) || position < 0 || !integer(length) || length < 0 || length > MAX_LONG_BYTES) {
+    throw new Error('native-adopted-successor-inputs-incomplete');
+  }
+  const meter = ioMeter.getStore();
+  if (meter && meter.used + length > meter.limit) throw new Error('native-adopted-chain-limit-exceeded');
   const buffer = Buffer.alloc(length);
   let rows = 0;
   for (let offset = 0; offset < length; offset += TAIL_BYTES) {
@@ -3350,6 +3355,7 @@ async function verifyLongInput(source, publish) {
     };
     // Rehash the entire reviewed prefix including the extension. Restart this
     // read at most once, outside the lock, within the original 96 MiB budget.
+    const singlePass = Boolean(scan.adoptedAncestor && scan.stepwiseAncestor && !evidence.independentOrigin);
     let digest = crypto.createHash('sha256'), offset = tailOffset, rereadBytes = 0;
     const origin = evidence.independentOrigin;
     if (origin && Number(identity.size) - origin.offset > MAX_LONG_BYTES) throw new Error('native-input-recovery-range-exceeded');
@@ -3360,7 +3366,7 @@ async function verifyLongInput(source, publish) {
       if (suffixHash && position + count > origin.offset) suffixHash.update(bytes.subarray(Math.max(0, origin.offset - position)));
     }
     refreshUsage();
-    while (reviewedEnd - offset > HEAD_BYTES) {
+    while (!singlePass && reviewedEnd - offset > HEAD_BYTES) {
       const count = Math.min(TAIL_BYTES, reviewedEnd - offset - HEAD_BYTES);
       rehash(offset, count);
       offset += count;
@@ -3379,9 +3385,11 @@ async function verifyLongInput(source, publish) {
       scan.recover();
       if (!stable()) throw new Error('native-input-evidence-changed');
       const first = completeLines(readSlice(fd, 0, Math.min(size, HEAD_BYTES)), 0, false)[0];
-      rehash(offset, reviewedEnd - offset);
+      if (!singlePass) rehash(offset, reviewedEnd - offset);
       if (!first || sha256(first.bytes) !== headHash ||
-          digest.digest('hex') !== evidence.cursor.prefixSha256 || !stable()) throw new Error('native-input-evidence-changed');
+          (!singlePass && digest.digest('hex') !== evidence.cursor.prefixSha256) || !stable()) {
+        throw new Error('native-input-evidence-changed');
+      }
       scan.recover();
       if (origin) Object.assign(origin, {observedSize: Number(checkedIdentity.size),
         cursor: {...evidence.cursor, anchorOffset: origin.offset, signalsSha256: origin.signalsSha256, prefixSha256: suffixHash.digest('hex')}});
@@ -3669,26 +3677,58 @@ function pageSnapshotMatches(spec, cached) {
 function validAdoptedProofShape(proof) {
   const obj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
   const hex64 = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
-  const p = proof?.parent, a = p?.ancestorSummary;
+  const validCursor = (c) => Boolean(obj(c) && text(c.sourceId) &&
+    integer(c.anchorOffset) && c.anchorOffset >= 0 && integer(c.endOffset) && c.endOffset > c.anchorOffset &&
+    hex64(c.headSha256) && hex64(c.prefixSha256) && hex64(c.signalsSha256));
+  const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context));
+  const validTail = (t) => Boolean(obj(t) && text(t.transcriptPath) && obj(t.identity) &&
+    integer(t.cutEnd) && t.cutEnd > 0 && integer(t.length) && t.length >= 0 && t.length <= TAIL_BYTES && hex64(t.sha256));
+  const validEff = (e) => Boolean(obj(e) && text(e.turnId) && text(e.sourceRef) &&
+    integer(e.startOffset) && integer(e.endOffset) && text(e.endRef) && hex64(e.endSha256) &&
+    text(e.endReason) && integer(e.callCount) && Array.isArray(e.calls) && Array.isArray(e.unansweredCalls));
+  const validHop = (h, idx) => {
+    if (!obj(h) || !(h.status === 'done' || h.status === 'partial' && !proof.complete && idx === proof.hops.length - 1) ||
+        !(h.role === 'intermediate' || h.role === 'current') || !text(h.transcriptPath) ||
+        !hex64(h.headSha256) || !obj(h.identity) || !Array.isArray(h.turns) || !Array.isArray(h.terminatedTurns) ||
+        !obj(h.preceding)) return false;
+    if (h.status === 'partial') {
+      return (h.cut === null || obj(h.cut)) && integer(h.nextOffset) && h.nextOffset > 0 &&
+        integer(h.nextOrdinal) && h.nextOrdinal > 0 && text(h.headerAt) &&
+        validBoundary(h.boundary) && Array.isArray(h.segments) && integer(h.restOut) && h.restOut >= 0 &&
+        integer(h.rowsCount) && h.rowsCount > 0 && integer(h.inputCount) && h.inputCount >= 0 && Array.isArray(h.extraTurns);
+    }
+    if (h.role === 'intermediate') {
+      return obj(h.cut) && text(h.sourceRef) && obj(h.page) && text(h.page.sourceId) &&
+        hex64(h.page.headSha256) && integer(h.page.inputCount) && validBoundary(h.boundaryOut) &&
+        validTail(h.tailOut) && integer(h.restOut) && h.restOut >= 0 && Array.isArray(h.effects);
+    }
+    return h.cut === null && obj(h.prefix) && text(h.prefix.sourceId) && hex64(h.prefix.headSha256) &&
+      hex64(h.prefix.prefixSha256) && integer(h.prefix.endOffset) && validCursor(h.cursor) &&
+      obj(h.page) && integer(h.page.inputCount) && obj(h.latestInput) && hex64(h.latestInput.recordSha256);
+  };
+  const p = proof?.parent, a = p?.ancestorSummary, r = proof?.review;
   return Boolean(obj(proof) && proof.schema === ADOPTABLE_PROOF_SCHEMA &&
     hex64(proof.stateHash) && hex64(proof.receiptsHash) && hex64(proof.hostHash) && hex64(proof.anchorHash) &&
     typeof proof.complete === 'boolean' && Array.isArray(proof.hops) &&
     integer(proof.totalPages) && proof.totalPages >= 1 && proof.totalPages <= MAX_ROLLOUT_PAGES + 1 &&
-    proof.hops.length <= proof.totalPages &&
-    proof.hops.every((h, idx) => obj(h) &&
-      (h.status === 'done' || h.status === 'partial' && !proof.complete && idx === proof.hops.length - 1) &&
-      (h.role === 'intermediate' || h.role === 'current') &&
-      text(h.transcriptPath) && hex64(h.headSha256) && obj(h.identity)) &&
+    proof.hops.length <= proof.totalPages && proof.hops.every(validHop) &&
     obj(p) && text(p.transcriptPath) && hex64(p.headSha256) && text(p.sourceRef) && hex64(p.discardedSha256) &&
-    obj(p.identity) && obj(p.boundary) && obj(p.tailOut) &&
+    obj(p.identity) && validBoundary(p.boundary) && validTail(p.tailOut) &&
     integer(p.cutEnd) && p.cutEnd > 0 && integer(p.cutOrdinal) && p.cutOrdinal > 0 &&
     integer(p.restFrom) && p.restFrom >= 0 && Array.isArray(p.seenTurns) &&
-    obj(a) && text(a.sourceRef) && obj(a.cursor) &&
+    obj(a) && text(a.sourceRef) && validCursor(a.cursor) &&
     integer(a.recordCount) && a.recordCount >= 0 && integer(a.pendingCount) && a.pendingCount >= 0 &&
     Array.isArray(a.controls) && Array.isArray(a.media) &&
-    obj(proof.retainedCursor) && obj(proof.successorSource) && obj(proof.recentCapturedInput) &&
-    (!proof.complete || proof.hops.length === proof.totalPages && obj(proof.review) &&
-      obj(proof.review.prefix) && obj(proof.review.latestInput)));
+    validCursor(proof.retainedCursor) && obj(proof.successorSource) && obj(proof.recentCapturedInput) &&
+    (!proof.complete || proof.hops.length === proof.totalPages && obj(r) && obj(r.prefix) &&
+      hex64(r.discardedSha256) && integer(r.successorInputCount) && r.successorInputCount >= 0 &&
+      obj(r.latestInput) && hex64(r.latestInput.recordSha256) && validCursor(r.cursor) &&
+      (r.discardedPreInputAbort === undefined || obj(r.discardedPreInputAbort)) &&
+      (r.pages === undefined || Array.isArray(r.pages) && r.pages.every(pg => obj(pg) &&
+        (pg.role === 'intermediate' || pg.role === 'current') && text(pg.sourceId) &&
+        hex64(pg.headSha256) && integer(pg.inputCount) && hex64(pg.precedingDiscardedSha256))) &&
+      (r.discardedEffects === undefined || Array.isArray(r.discardedEffects) && r.discardedEffects.every(validEff)) &&
+      (r.terminatedTurns === undefined || Array.isArray(r.terminatedTurns) && r.terminatedTurns.every(validEff))));
 }
 
 // Split only right after a completed/aborted turn so pre-turn prologues remain
@@ -3755,7 +3795,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           }
         }
         const remaining = limit - target;
-        if (!remaining) { bytes = joined; rows = null; break; }
+        if (!remaining) { bytes = joined; rows = lastNl === joined.length - 1 ? rows : null; break; }
         const avail = meter ? meter.limit - meter.used : MAX_LONG_BYTES;
         if (avail <= 0 || target >= Math.min(limit, from + MAX_LONG_BYTES)) {
           throw new Error('native-adopted-chain-limit-exceeded');
@@ -3779,7 +3819,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     if (!rows[0]?.bytes.equals(head.bytes) || !headerAt || headerAt < boundary.at) fail();
   } else {
     headerAt = segment.headerAt;
-    if (!rows.length || !headerAt || headerAt < boundary.at) fail();
+    if (!rows.length || !headerAt || boundary.at < headerAt) fail();
   }
   let remaining = [];
   if (span && !partial && priorRows + rows.length !== span.endOrdinal - base.end_ordinal_exclusive) fail();
@@ -4301,22 +4341,27 @@ function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash
     cached.parent.cutEnd === base.end_byte_offset && cached.parent.cutOrdinal === base.end_ordinal_exclusive);
 }
 
+async function initAdoptedChain(previous, current, scan, nextScan, stepwise) {
+  const next = {}, nextWitness = await locateRecentReceiptYielding(current, {...nextScan, recover: scan.recover}, next);
+  if (!nextWitness) throw new Error('native-input-evidence-changed');
+  const first = completeLines(next.head, 0, false)[0], head = parseRow(first);
+  const parentMatch = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
+  if (!parentMatch) throw new Error('native-input-evidence-changed');
+  const pages = await rolloutPageChain(previous, current, next, head, parentMatch, scan, stepwise);
+  const base = pages.length ? pages[0].base : head.payload.history_base, nextHeadSha = sha256(first.bytes);
+  next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
+  return {next, nextWitness, head, pages, base, nextHeadSha,
+    successorSource: {sourceId: `${next.identity.dev}:${next.identity.ino}`, headSha256: nextHeadSha}};
+}
+
 async function readNativeRolloutAncestorMetered(previous, current, scan, nextScan, publish) {
   const read = (binding, inputScan, snapshot) =>
     readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
-  const next = {};
-  const nextWitness = await locateRecentReceiptYielding(current, {...nextScan, recover: scan.recover}, next);
-  if (!nextWitness) throw new Error('native-input-evidence-changed');
-  const first = completeLines(next.head, 0, false)[0], head = parseRow(first);
-  const parent = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
-  if (!parent) throw new Error('native-input-evidence-changed');
   const cached = scan.adoptedProof;
   const allowCache = Boolean(cached?.complete && validAdoptedProofShape(cached) &&
     scan.adoptedReceipts && !scan.readPart && !scan.expectedCursor && scan.stateHash);
-  const pages = await rolloutPageChain(previous, current, next, head, parent, scan, allowCache);
-  const base = pages.length ? pages[0].base : head.payload.history_base, nextHeadSha = sha256(first.bytes);
-  const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`, headSha256: nextHeadSha};
-  next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
+  const {next, nextWitness, pages, base, nextHeadSha, successorSource} =
+    await initAdoptedChain(previous, current, scan, nextScan, allowCache);
   if (allowCache) {
     const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base);
     const specs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, cut: p.cut})),
@@ -4381,17 +4426,10 @@ function advanceAdoptedChainProof(...args) {
 async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan, cachedProof, publish) {
   const meter = ioMeter.getStore();
   const read = (binding, inputScan, snapshot) => readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
-  const next = {}, nextWitness = await locateRecentReceiptYielding(current, {...nextScan, recover: scan.recover}, next);
-  if (!nextWitness) throw new Error('native-input-evidence-changed');
-  const first = completeLines(next.head, 0, false)[0], head = parseRow(first);
-  const parentMatch = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
-  if (!parentMatch) throw new Error('native-input-evidence-changed');
-  const pages = await rolloutPageChain(previous, current, next, head, parentMatch, scan, true);
-  const base0 = pages.length ? pages[0].base : head.payload.history_base, nextHeadSha = sha256(first.bytes);
-  next.sourceRef = nextWitness.sourceRef.split('#byte=')[0];
+  const {next, nextWitness, head, pages, base: base0, nextHeadSha, successorSource} =
+    await initAdoptedChain(previous, current, scan, nextScan, true);
   const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base0);
   if (!ok) throw new Error('native-input-evidence-changed');
-  const successorSource = {sourceId: `${next.identity.dev}:${next.identity.ino}`, headSha256: nextHeadSha};
   const chainSpecs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, base: p.base, cut: p.cut, final: false})),
     {snapshot: next, headSha256: nextHeadSha, base: head.payload.history_base, cut: null, final: true}];
   const receiptsHash = sha(scan.adoptedReceipts), hostHash = sha(nextScan.host);
@@ -4405,7 +4443,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
       else { if (entry.status === 'partial') partialState = entry; break; }
     }
   } else {
-    const old = {}, oldProof = read(previous, {...scan, rolloutEnd: base0.end_byte_offset, adoptedAncestor: {endOrdinalExclusive: base0.end_ordinal_exclusive}}, old);
+    const old = {}, oldProof = read(previous, {...scan, rolloutEnd: base0.end_byte_offset, adoptedAncestor: {endOrdinalExclusive: base0.end_ordinal_exclusive}, stepwiseAncestor: true}, old);
     if (!oldProof.verify) throw new Error(oldProof.reason);
     parentInfo = await oldProof.verify((evidence, verifyPrefix) => {
       const {records, boundary} = validateAdoptedParentReceipts(evidence, old.discarded, scan.adoptedReceipts);
@@ -4500,7 +4538,8 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
         role: 'intermediate', status: 'done',
         transcriptPath: spec.snapshot.transcriptPath, identity: spec.snapshot.identity,
         headSha256: spec.headSha256, cut: spec.cut, sourceRef: spec.snapshot.sourceRef,
-        page: {...res.page, inputCount: priorCount + res.page.inputCount, firstInput: mergedFirst},
+        page: {...res.page, inputCount: priorCount + res.page.inputCount, firstInput: mergedFirst,
+          latestInput: res.page.latestInput ?? partialState?.latestInput ?? null},
         preceding: step.preceding, cleanDiscarded: step.cleanDiscarded, preInputAbort: step.preInputAbort,
         effects: step.effects, terminatedTurns: mergedTerminations, turns: mergedTurns, extraTurns: step.extraTurns,
         boundaryOut: res.boundary, tailOut: tailDescriptor(spec.snapshot.transcriptPath, spec.snapshot.identity, spec.cut.end, res.discarded),
@@ -4520,7 +4559,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
         prefix: res.prefix,
         page: {role: 'current', sourceId: res.prefix.sourceId, headSha256: res.prefix.headSha256,
           inputCount: priorCount + res.successorInputCount},
-        firstInput: mergedFirst, latestInput: res.latestInput,
+        firstInput: mergedFirst, latestInput: res.latestInput ?? partialState?.latestInput ?? null,
         preceding: step.preceding, cleanDiscarded: step.cleanDiscarded, preInputAbort: step.preInputAbort,
         effects: step.effects, terminatedTurns: mergedTerminations, turns: mergedTurns, extraTurns: step.extraTurns,
         cursor: res.cursor, restOut: receipts.length,

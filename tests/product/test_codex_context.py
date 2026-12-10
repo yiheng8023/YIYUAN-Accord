@@ -2933,21 +2933,37 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
 
     def _write_bulk_rows(self, path, start_ord, stamp, rows, pad_specs=()):
         """Write rollout rows rapidly with optional (insert_after_len, row_count) 64KB padding spans."""
-        stamp_b = stamp.encode('utf-8')
-        ser = lambda o, r: (json.dumps({'timestamp': stamp, 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
+        base_dt = dt.datetime.fromisoformat(stamp)
+        ts = lambda o: (base_dt + dt.timedelta(milliseconds=o)).isoformat()
+        ser = lambda o, r: (json.dumps({'timestamp': ts(o), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
         pad_tail = json.dumps(rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'p' * 64000}]), separators=(',', ':'))[1:].encode('utf-8')
         parts, o, span_map = [], start_ord, {idx: cnt for idx, cnt in pad_specs}
         for i, r in enumerate(rows):
             parts.append(ser(o, r)); o += 1
             for _ in range(span_map.get(i + 1, 0)):
-                parts.append(b'{"timestamp":"' + stamp_b + b'","ordinal":' + str(o).encode('ascii') + b',' + pad_tail + b'\n'); o += 1
+                parts.append(b'{"timestamp":"' + ts(o).encode('ascii') + b'","ordinal":' + str(o).encode('ascii') + b',' + pad_tail + b'\n'); o += 1
         path.write_bytes(b''.join(parts))
         return o
 
-    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False):
+    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pad=0):
         """Build a customizable multi-page chain for stepwise renew-input-origin tests."""
         contract = output_contract('Continue multi-page stepwise work', 'Keep output contract', unresolved=['Keep existing unresolved'])
         meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(contract, reason='Preserve original pause')
+        base_dt = dt.datetime.fromisoformat(stamp)
+        ser = lambda o, r: (json.dumps({'timestamp': (base_dt + dt.timedelta(milliseconds=o)).isoformat(), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
+        if old_pad:
+            ot, ov = 'old-unsealed-root', 'Retained baseline work before paging.'; meta['turn_id'] = ot
+            orows = [deepcopy(applied), started_root(ot, 'composer', 11), rollout_record('turn_context', {**settings, 'turn_id': ot, 'root_turn_id': ot}), *self.user_msg_rows(session, ot, 'u-old-2', ov)]
+            with old.open('ab') as f: f.write(b''.join(ser(ord_cur + i, r) for i, r in enumerate(orows)))
+            ord_cur += len(orows)
+            pad_tail = json.dumps(rollout_item('message', role='assistant', content=[{'type': 'output_text', 'text': 'p' * 64000}]), separators=(',', ':'))[1:].encode('utf-8')
+            oreply = [self.hook_msg_row(ot, 'h-old-2', self.submit_native_prompt(ov, old, meta)['hookSpecificOutput']['additionalContext'])]
+            chunks = [ser(ord_cur, oreply[0])]
+            for k in range(1, old_pad + 1):
+                chunks.append(b'{"timestamp":"' + (base_dt + dt.timedelta(milliseconds=ord_cur + k)).isoformat().encode('ascii') + b'","ordinal":' + str(ord_cur + k).encode('ascii') + b',' + pad_tail + b'\n')
+            chunks.append(ser(ord_cur + old_pad + 1, rollout_event('task_complete', turn_id=ot, root_turn_id=ot, completed_at=14)))
+            with old.open('ab') as f: f.write(b''.join(chunks))
+            ord_cur += old_pad + 2
         base_row = lambda p, o, c: {**deepcopy(old_rows[0]), 'payload': {**deepcopy(old_rows[0]['payload']), 'history_base': {'thread_id': p, 'end_ordinal_exclusive': o, 'end_byte_offset': c}}}
         pages, parent, parent_cut, cut_ord = [], self.OLD_PAGE, old.stat().st_size, ord_cur
         ovl_err = {'codex_error_info': 'server_overloaded', 'message': 'Selected model is at capacity. Please try a different model.'}
@@ -2974,7 +2990,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             if tail_last_mid and pi == len(spec) - 1:
                 tt, tv = 'p9-tail', 'Interrupted work at tail.'; meta['turn_id'] = tt
                 trows = [started_root(tt, None, 15), rollout_record('turn_context', {**settings, 'turn_id': tt, 'root_turn_id': tt}), *self.user_msg_rows(session, tt, 'u-tail', tv)]
-                ser = lambda o, r: (json.dumps({'timestamp': stamp, 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
+                base_dt = dt.datetime.fromisoformat(stamp)
+                ser = lambda o, r: (json.dumps({'timestamp': (base_dt + dt.timedelta(milliseconds=o)).isoformat(), 'ordinal': o, **{k: r[k] for k in ('type', 'payload', 'metadata') if k in r}}, separators=(',', ':')) + '\n').encode('utf-8')
                 with pfile.open('ab') as f: f.write(b''.join(ser(cut_ord + i, r) for i, r in enumerate(trows)))
                 t_rest = [self.hook_msg_row(tt, 'h-tail', self.submit_native_prompt(tv, pfile, meta)['hookSpecificOutput']['additionalContext']),
                     rollout_item('function_call', name='write_file', arguments='{}', call_id='c-tail', producer_metadata={'turn_id': tt}),
@@ -3027,7 +3044,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertFalse(proof_path.exists())
 
     def test_adopted_multi_page_stepwise_invalidation_tamper_and_retire_cleanup(self):
-        c = self._build_stepwise_chain([[860, 840], [720, 720], [580, 580]])  # 4 pages (~268 MiB > 256 MiB, p0 ~106 MiB > 96 MiB)
+        c = self._build_stepwise_chain([[860, 840], [720, 720], [580, 580]], old_pad=840)  # old ~54 MiB (> 48 MiB), chain ~322 MiB > 256 MiB
         proof_path, epoch = self._adopted_proof_path(), self.native_input_preview()['epoch']
         for _ in range(8):
             r = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
@@ -3035,9 +3052,21 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             if r['structuredContent']['observation']['complete']: break
         self.assertIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
         valid_proof = proof_path.read_bytes()
-        missing_review = json.loads(valid_proof.decode('utf-8'))
-        missing_review.pop('review', None)
-        for bad in (b'{corrupt', json.dumps({'schema': 'wrong'}).encode(), json.dumps(missing_review).encode()):
+        parsed_valid = json.loads(valid_proof.decode('utf-8'))
+        def corrupt_copy(mut):
+            obj = deepcopy(parsed_valid); mut(obj); return json.dumps(obj).encode('utf-8')
+        bad_cases = [
+            b'{corrupt',
+            json.dumps({'schema': 'wrong'}).encode('utf-8'),
+            corrupt_copy(lambda o: o.pop('review', None)),
+            corrupt_copy(lambda o: o['parent']['tailOut'].__setitem__('length', -1)),
+            corrupt_copy(lambda o: o['parent'].__setitem__('tailOut', {})),
+            corrupt_copy(lambda o: o['parent'].__setitem__('boundary', {})),
+            corrupt_copy(lambda o: o['hops'][0].pop('tailOut', None)),
+            corrupt_copy(lambda o: (o.__setitem__('complete', False), o['hops'][-1].__setitem__('status', 'partial'), o['hops'][-1].pop('nextOffset', None))),
+            corrupt_copy(lambda o: o['review'].__setitem__('cursor', {})),
+        ]
+        for bad in bad_cases:
             proof_path.write_bytes(bad)
             bad_insp = self.direct_state_caller(timeout=20)('inspect_task_state', includeNativeInputs=True)
             self.assertEqual(bad_insp['structuredContent']['checkpoint'], {'state': 'unavailable', 'reason': 'invalid-adopted-chain-proof'})
