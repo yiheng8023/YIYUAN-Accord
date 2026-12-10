@@ -20,7 +20,7 @@ const MAX_ROLLOUT_PAGES = 16;
 const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
 const MAX_STEP_BYTES = 64 * TAIL_BYTES;
 const MAX_UNANSWERED_EFFECT_CALLS = 64;
-const MAX_RETAINED_EFFECT_CALL_BYTES = 64 * 1024;
+const MAX_RETAINED_EFFECT_CALL_BYTES = 128 * 1024;
 const EFFECT_REVIEW_OVER_LIMIT = 'native-adopted-effect-review-over-limit';
 const ADOPTABLE_PROOF_SCHEMA = 'yiyuan-accord-adopted-chain-proof/v1';
 const MAX_ROLLOUT_DATE_SPAN = 14;
@@ -772,6 +772,15 @@ function composerModelDelta(line, edge = {}) {
         includesPermissionDirectory && !approvedPrefixDirectoryDelta(projection({permissions}))) return null;
   }
   return model.model;
+}
+
+function composerToolModelDelta(line, edge) {
+  const declared = composerModelDelta(line, edge);
+  if (declared || !edge.toolCatalog) return declared;
+  // A catalogue notice can carry just the tool directory alongside the model.
+  const {tools, ...state} = line?.payload?.state ?? {};
+  const project = state => ({...line, payload: {...line?.payload, state}});
+  return directoryDelta(project({tools})) ? composerModelDelta(project(state), {currentDate: edge.currentDate}) : null;
 }
 
 const CAPACITY_RETRY_TRIGGERS = new Set(['capacity_retry_manual', 'capacity_retry_automatic']);
@@ -1926,6 +1935,10 @@ function terminationEndReason(term, replaced = false) {
   return term.reason === 'interrupted' ? 'interrupted' : `aborted-${term.reason}`;
 }
 
+function resumableInterruption(term) {
+  return term?.type === 'turn_aborted' && term.reason === 'interrupted' && !term.terminalError;
+}
+
 function isTurnAbortedNotice(line, turn) {
   if (line?.type !== 'response_item' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], ['metadata'])) return false;
   if (Object.hasOwn(line, 'metadata') && !validHostMetadata(line.metadata)) return false;
@@ -2227,13 +2240,17 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     adoptedHadWork = false; adoptedAmbiguousCalls = false;
   };
   const recordAdoptedTermination = (term, endLine, endRow, notice) => {
-    const startOff = adoptedTurnStartOffset ?? activeRootOffset ?? endRow.offset;
+    const resumeOffset = scan.adoptedResumeStarts?.get(turn);
+    const startOff = resumeOffset ?? adoptedTurnStartOffset ?? activeRootOffset ?? endRow.offset;
+    let endReason = terminationEndReason(term, false);
+    if (endReason === 'completed') {
+      endReason = adoptedUnanswered.size ? 'completed-with-unanswered-calls' : 'completed-after-resume';
+    }
     pushAdoptedInterruption({
       turnId: turn, startOffset: startOff, endOffset: endRow.offset + endRow.bytes.length + 1,
       endRef: `${sourceRef}#byte=${notice ? notice.offset : endRow.offset}`,
       endSha256: sha256((notice ? notice : endRow).bytes),
-      endReason: term.type === 'task_complete' && !term.terminalError
-        ? 'completed-with-unanswered-calls' : terminationEndReason(term, false),
+      endReason,
       terminalError: term.terminalError, reason: term.reason,
       calls: [...adoptedCalls], unansweredCalls: [...adoptedUnanswered.values()], hadWork: adoptedHadWork,
     });
@@ -2351,6 +2368,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
     if (event === 'task_started') {
+      if (scan.adoptedResumeStarts?.has(payload.turn_id)) {
+        composerBoundary = null;
+        resetAdoptedTurnTracking(row.offset);
+      }
       if (scan.adoptedReceipts && !sealed && !interrupted && !chain &&
           ![UPDATE_TRIGGER, RESUME_TRIGGER, 'capacity_retry_manual', 'capacity_retry_automatic'].includes(payload?.turn_attribution?.turn_trigger)) {
         resetAdoptedTurnTracking(row.offset);
@@ -2363,6 +2384,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef, browserDirectory)) activity = null;
     const digest = sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
+    const adoptedHostFrameTurn = scan.adoptedHostFrames?.get(row.offset);
     if (checkUnsealed && !sealed && (event === 'task_complete' || event === 'turn_aborted') && payload.turn_id === turn) {
       for (const call of unanswered.values()) {
         if (call.requestOffset >= scan.retainedCursor.endOffset) continue;
@@ -2883,7 +2905,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
               adoptedAmbiguousCalls || !previousContext || !turnMode || !boundedText(model, 200)) {
             return empty('native-input-control-needs-reconciliation');
           }
-          if (payload.error != null || adoptedUnanswered.size) {
+          if (payload.error != null || adoptedUnanswered.size || scan.adoptedResumeStarts?.has(turn)) {
             recordAdoptedTermination(term, line, row, null);
           } else {
             composerBoundary ??= {ordinal: line.ordinal, at: term.at, closedTurn: turn, fromModel: model, mode: turnMode};
@@ -3019,7 +3041,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         continue;
       }
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
-      if (!approvedPrefixes && !directoryDelta(line, composerBoundary?.overloaded === true)) {
+      if (!approvedPrefixes && !adoptedHostFrameTurn && !directoryDelta(line, composerBoundary?.overloaded === true)) {
         const localCwd = payload?.state?.environments?.environments?.local?.cwd;
         if (!environmentDelta(line) || checkUnsealed && !sealed && localCwd !== undefined &&
             (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, binding.cwd))) {
@@ -3034,14 +3056,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             prefixAt < activeContextAt || prefixAt < hookAt ||
             lastPrefixAt !== null && prefixAt < lastPrefixAt) return empty('native-input-control-unrecognized');
         lastPrefixAt = prefixAt;
-      } else {
+      } else if (!adoptedHostFrameTurn) {
         const at = Date.parse(line.timestamp);
         if (!integer(contextAt) || !integer(at) || at < contextAt) return empty('native-input-control-unrecognized');
       }
       signals.push([row.offset, digest]);
       const sections = Object.keys(payload.state);
       const section = sections.length === 1 ? sections[0] : 'directories';
-      controls.push({turnId: freshRoot && rootEdge?.directory && !rootEdge.complete ? rootEdge.turnId : turn,
+      controls.push({turnId: adoptedHostFrameTurn ?? (freshRoot && rootEdge?.directory && !rootEdge.complete ? rootEdge.turnId : turn),
         sourceRef: location, recordOffset: row.offset, recordSha256: digest, type: 'world_state', section, controlDisposition: {
           permissions: APPROVED_PREFIX_REVIEW,
           tools: 'host-tool-directory-not-permission-or-invocation',
@@ -3049,6 +3071,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       continue;
     }
     if (line.type === 'response_item' && nativeTaskOutput(payload)) signals.push([row.offset, digest]);
+    if (adoptedHostFrameTurn && user) {
+      signals.push([row.offset, digest]);
+      continue;
+    }
     const claimedSelection = line.type === 'response_item' && claimedPageSelection(payload);
     const ambient = user && typedAmbient(line, turn, activeContextAt);
     if (claimedSelection && !ambient) return empty('native-input-control-unrecognized');
@@ -3663,18 +3689,21 @@ function appliedContext(context, applied) {
   return next;
 }
 
-// A settings-only page advances the boundary while leaving receipts for the next turn.
-function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail) {
-  if (rows.length < 2 || rows.length > 65) fail();
-  const headerAt = rolloutUtcTime(parseRow(rows[0])?.timestamp);
-  if (!headerAt || headerAt < boundary.at) fail();
-  let context = boundary.context, settings = boundary.settings ?? null, at = headerAt;
-  for (let index = 1; index < rows.length; index++) {
+// Settings-only pages and final segments leave the receipts for the next turn.
+function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail, segment) {
+  const start = segment ? 0 : 1;
+  if (rows.length <= start || rows.length - start > 64) fail();
+  const firstOrdinal = segment?.ordinal ?? base.end_ordinal_exclusive;
+  const initialAt = segment ? boundary.at : rolloutUtcTime(parseRow(rows[0])?.timestamp);
+  if (!initialAt || initialAt < boundary.at) fail();
+  let context = boundary.context, settings = boundary.settings ?? null, at = initialAt;
+  for (let index = start; index < rows.length; index++) {
     const line = parseRow(rows[index]), payload = line?.payload, applied = payload?.thread_settings;
     const when = rolloutUtcTime(line?.timestamp);
     if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], ['metadata']) ||
-        line.ordinal !== base.end_ordinal_exclusive + index || line.type !== 'event_msg' ||
-        payload?.type !== 'thread_settings_applied' || !producerKeys(payload, ['type', 'thread_id', 'thread_settings']) ||
+        line.ordinal !== firstOrdinal + index || line.type !== 'event_msg' ||
+        payload?.type !== 'thread_settings_applied' || !producerKeys(payload, ['type', 'thread_id', 'thread_settings'], ['turn_id']) ||
+        payload.turn_id != null ||
         payload.thread_id !== current.sessionId || !when || when < at || !boundedText(applied?.model, 200) ||
         !text(applied.cwd) || !path.isAbsolute(applied.cwd) || !samePath(applied.cwd, current.cwd) ||
         !consistentComposerEffort(applied) || Object.hasOwn(applied, 'collaboration_mode') &&
@@ -3686,10 +3715,13 @@ function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, h
     if (!snapshot.sourceUnchanged(identity)) throw new Error('native-input-evidence-changed');
   };
   verifyPage();
+  const digest = sha256(bytes);
+  const prefixSha256 = segment ? sha([...segment.segments, {offset: segment.offset, endOffset: span.end, sha256: digest}]) : digest;
   return {page: {sourceId: `${snapshot.identity.dev}:${snapshot.identity.ino}`, headSha256: sha256(head.bytes),
-      endOffset: span.end, endOrdinal: span.endOrdinal, prefixSha256: sha256(bytes), inputCount: 0,
+      endOffset: span.end, endOrdinal: span.endOrdinal, prefixSha256, inputCount: 0,
       firstInput: null, latestInput: null},
-    boundary: {...boundary, overloaded: false, context, at, settings}, discarded, rest: entries, turns: [], verify: verifyPage};
+    boundary: {...boundary, overloaded: Boolean(segment && boundary.overloaded), context, at, settings},
+    discarded, rest: entries, turns: [], verify: verifyPage};
 }
 
 function preContextDeveloperMessage(line, turnId, retry = false) {
@@ -3763,7 +3795,9 @@ function validAdoptedProofShape(proof) {
   const validCursor = (c) => Boolean(obj(c) && text(c.sourceId) &&
     integer(c.anchorOffset) && c.anchorOffset >= 0 && integer(c.endOffset) && c.endOffset > c.anchorOffset &&
     hex64(c.headSha256) && hex64(c.prefixSha256) && hex64(c.signalsSha256));
-  const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context));
+  const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context) &&
+    (b.interruption === undefined || obj(b.interruption) && integer(b.interruption.offset) &&
+      b.interruption.offset >= 0 && hex64(b.interruption.sha256)));
   const validTail = (t) => Boolean(obj(t) && text(t.transcriptPath) && obj(t.identity) &&
     integer(t.cutEnd) && t.cutEnd > 0 && integer(t.length) && t.length >= 0 && t.length <= TAIL_BYTES && hex64(t.sha256));
   const validEff = (e) => Boolean(obj(e) && text(e.turnId) && text(e.sourceRef) &&
@@ -3843,6 +3877,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const head = completeLines(snapshot.head, 0, false)[0];
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   let bytes, identity, discarded = null, rows = null, partial = false, nextOffset = null;
+  let lastClosedInterrupted = false;
   try {
     identity = statIdentity(fs.fstatSync(fd, {bigint: true}));
     const size = Number(identity.size), limit = span ? span.end : size;
@@ -3850,6 +3885,16 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         !allowPartial && limit > MAX_LONG_BYTES || limit <= (from === 0 ? head?.bytes.length ?? 0 : from) ||
         ['dev', 'ino', 'mode'].some(key => identity[key] !== snapshot.identity[key]) ||
         !snapshot.sourceUnchanged(identity)) fail();
+    if (from > 0 && boundary.interruption) {
+      const {offset, sha256: expectedHash} = boundary.interruption;
+      if (offset >= from || from - offset > HEAD_BYTES) fail();
+      const ending = await readSliceYielding(fd, offset, from - offset, recover, 1);
+      const [row] = completeLines(ending, offset, false), line = row && parseRow(row);
+      const term = parseAdoptedTermination(line, current, boundary.closedTurn);
+      if (line?.ordinal !== startOrdinal - 1 || term?.at !== boundary.at ||
+          !resumableInterruption(term) || sha256(row.bytes) !== expectedHash) fail();
+      lastClosedInterrupted = true;
+    }
     const stepCap = segment?.maxBytes ?? MAX_STEP_BYTES;
     let target = allowPartial ? Math.min(limit, from + stepCap) : limit;
     bytes = await readSliceYielding(fd, from, target - from, recover, 250000 - priorRows);
@@ -3865,20 +3910,23 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       for (;;) {
         const joined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
         const lastNl = joined.lastIndexOf(10);
-        if (lastNl >= 0) {
+        if (target < limit && lastNl >= 0) {
           rows = await completeLinesYielding(joined.subarray(0, lastNl + 1), from, false, recover);
-          const cutIdx = findTurnSplit(rows, from === 0 ? 1 : 0, segment.avoidTurnId ?? null);
-          const splitAt = cutIdx < rows.length ? rows[cutIdx].offset : from + lastNl + 1;
-          if (cutIdx > (from === 0 ? 1 : 0) && splitAt < limit) {
-            partial = true;
-            nextOffset = splitAt;
-            rows = rows.slice(0, cutIdx);
-            bytes = joined.subarray(0, nextOffset - from);
-            break;
+          const rowStart = from === 0 ? 1 : 0;
+          const cutIndex = findTurnSplit(rows, rowStart, segment.avoidTurnId ?? null);
+          if (cutIndex > rowStart) {
+            const splitAt = rows[cutIndex]?.offset ?? (from + lastNl + 1);
+            if (splitAt < limit) {
+              partial = true;
+              nextOffset = splitAt;
+              rows = rows.slice(0, cutIndex);
+              bytes = joined.subarray(0, nextOffset - from);
+              break;
+            }
           }
         }
         const remaining = limit - target;
-        if (!remaining) { bytes = joined; rows = lastNl === joined.length - 1 ? rows : null; break; }
+        if (!remaining) { bytes = joined; rows = null; break; }
         const avail = meter ? meter.limit - meter.used : MAX_LONG_BYTES;
         if (avail <= 0 || target >= Math.min(limit, from + MAX_LONG_BYTES)) {
           throw new Error('native-adopted-chain-limit-exceeded');
@@ -3921,8 +3969,9 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     }
   }
   const turns = turnStarts.map(item => item.turnId);
-  if (span && !partial && from === 0 && !turns.length) {
-    return zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail);
+  if (span && !partial && !turns.length) {
+    return zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail,
+      from ? segment : null);
   }
   if (!turns.length || new Set(turns).size !== turns.length) fail();
   let at = 0;
@@ -3945,11 +3994,13 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   let currentTurnTrigger = null;
   let preAt = from === 0 ? headerAt : boundary.at, prevTurnContext = boundary.context, activeSettings = from === 0 ? boundary.settings ?? null : null;
   let turnPreSettings = null, turnPreContext = boundary.context;
-  let preSettingsCount = 0, preDeveloperCount = 0;
+  let preSettingsCount = 0, preDeveloperCount = 0, trailingSettingsCount = 0;
   let effectivePermissionsHash = boundary.permissionsHash ?? null;
   let turnPreWorldStates = [], turnEdge = {currentDate: null, toolCatalog: false};
   let turnModelDelta = null;
   const userCompletions = [], sessionHooks = [];
+  const adoptedResumeStarts = new Map();
+  const adoptedHostFrames = new Map();
   const validateWorldState = (state, ctx) => {
     if (Object.hasOwn(state, 'model') && state.model?.model !== ctx.model) fail();
     if (Object.hasOwn(state, 'collaboration_mode') &&
@@ -4005,20 +4056,25 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     preAt = when;
     if (line.type === 'event_msg' && payload?.type === 'task_started') {
       const trigger = payload.turn_attribution?.turn_trigger, retry = CAPACITY_RETRY_TRIGGERS.has(trigger);
+      const closedResume = trigger === RESUME_TRIGGER && lastClosedInterrupted && turnPreSettings &&
+        (openPage || started + 1 < turns.length);
       if (started !== completed || turnContext !== null || payload.turn_id !== turns[started] ||
           !(trigger === 'composer' || trigger === null || !started && !priorTurns && hasDiscardedTail && trigger === 'edit_user_message' ||
-            retry && lastClosedOverloaded && (turnPreSettings || activeSettings)) ||
+            retry && lastClosedOverloaded && (turnPreSettings || activeSettings) || closedResume) ||
           !ordinaryRootStart(payload, current, {...boundary, closedTurn: lastClosedTurnId ?? boundary.closedTurn}, trigger)) fail();
+      if (closedResume) adoptedResumeStarts.set(payload.turn_id, rows[index].offset);
       currentTurnId = payload.turn_id;
       currentTurnTrigger = trigger ?? null;
       turnStartedAt = payload.started_at;
       lastClosedOverloaded = false;
+      lastClosedInterrupted = false;
       started++;
     } else if (line.type === 'event_msg' && (payload?.type === 'task_complete' || payload?.type === 'turn_aborted')) {
       const term = parseAdoptedTermination(line, current, turns[completed], turnStartedAt);
       if (started !== completed + 1 || turnContext === null || !term) fail();
       lastClosedTurnId = turns[completed];
       lastClosedOverloaded = term.type === 'task_complete' && provedCapacityFailure(payload, current, lastClosedTurnId);
+      lastClosedInterrupted = resumableInterruption(term);
       completed++;
       turnContext = null;
       currentTurnId = null;
@@ -4071,7 +4127,10 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       }
     } else if (!turnContext) {
       if (line.type === 'event_msg' && payload?.type === 'thread_settings_applied') {
-        if (started !== completed || started >= turns.length) fail();
+        // A physical cut can preserve settings emitted after the last closed turn.
+        const afterLastTurn = span && !partial && started === turns.length && payload.turn_id == null;
+        if (started !== completed || started >= turns.length && !afterLastTurn) fail();
+        if (afterLastTurn && ++trailingSettingsCount > 64) fail();
         const expectedTurnId = turns[started];
         const applied = validateSettingsApplied(line, payload, expectedTurnId);
         if (started === 0 && !priorTurns && activeSettings) {
@@ -4088,11 +4147,11 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           if (Object.hasOwn(payload?.state ?? {}, 'permissions')) fail();
           const expectedModel = turnPreSettings?.model ?? activeSettings?.model ?? prevTurnContext.model;
           const retry = started === completed + 1 && CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger);
-          const deltaModel = started === completed + 1 ? composerModelDelta(line, turnEdge) ||
-            retry &&
-              retryModelDelta(line, expectedModel, boundary.mode, turnPreContext) : null;
+          const declaredModel = started === completed + 1 ? composerToolModelDelta(line, turnEdge) : null;
+          const deltaModel = declaredModel ?? (retry ? retryModelDelta(line, expectedModel, boundary.mode, turnPreContext) : null);
           if (deltaModel !== null && deltaModel === expectedModel) {
             turnModelDelta = deltaModel;
+            if (declaredModel) adoptedHostFrames.set(rows[index].offset, currentTurnId);
           } else if (environmentDelta(line) || directoryDelta(line, retry)) {
             const {model: _instructions, ...directory} = payload.state;
             validateWorldState(directory, turnPreContext);
@@ -4108,6 +4167,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         const date = composerEnvironmentDate(line, currentTurnId);
         if (date) {
           turnEdge.currentDate = date;
+          adoptedHostFrames.set(rows[index].offset, currentTurnId);
         } else if (hostInstructionMessage(line, currentTurnId, ['tools.deferred_namespaces'], true)) {
           turnEdge.toolCatalog = true;
         } else if (!(toolDirectoryFrame(line, currentTurnId, retry) ||
@@ -4144,6 +4204,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const evidence = await scanNativeInputsYielding(recover, rows, bytes, from, first,
     {anchorHash: entries[0]?.promptSha256 ?? null, captured: entries, collectSignals: true,
       adoptedReceipts: entries, adoptedStartIndex: entries[0]?.turnId === turns[0] ? null : firstContextIndex, yieldEvery: 512,
+      adoptedResumeStarts, adoptedHostFrames,
       ...(effectivePermissionsHash ? {expectedPermissionsHash: effectivePermissionsHash} : {}),
       ...(openPage ? {} : {host})}, identity, headSha256, sourceRef);
   if (!evidence.latestNativeInputsComplete || evidence.records.length !== entries.length) {
@@ -4183,6 +4244,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     return {partial: true, nextOffset, nextOrdinal: startOrdinal + rows.length, headerAt,
       boundary: {...closing, closedTurn: closing.closedTurn ?? lastClosedTurnId,
         overloaded: closing.overloaded ?? lastClosedOverloaded,
+        ...(lastClosedInterrupted ? {interruption: {offset: rows.at(-1).offset, sha256: sha256(rows.at(-1).bytes)}} : {}),
         permissionsHash: closing.permissionsHash ?? effectivePermissionsHash},
       segments: [...priorSegments, {offset: from, endOffset: nextOffset, sha256: segHash}],
       inputCount: witnesses.length, firstInput: witnesses[0] ?? null, latestInput: latest ?? null,
@@ -4204,6 +4266,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         prefixSha256, inputCount: witnesses.length, firstInput: witnesses[0] ?? null, latestInput: latest ?? null},
       boundary: {...closing, closedTurn: closing.closedTurn ?? lastClosedTurnId,
         overloaded: closing.overloaded ?? lastClosedOverloaded,
+        ...(turnPreSettings ? {at: preAt, context: turnPreContext, settings: turnPreSettings} : {}),
         permissionsHash: closing.permissionsHash ?? effectivePermissionsHash},
       terminatedTurns: evidence.adoptedTerminations || [],
       discarded, rest: remaining, turns, verify: verifyPage};
@@ -4417,7 +4480,7 @@ function readOldSnapshotHead(previous, next, pages, base) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 3});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 4});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -4568,7 +4631,8 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
     const hopIndex = verifiedHops.length, spec = chainSpecs[hopIndex];
     const spare = meter.limit - meter.used - 8 * TAIL_BYTES;
     const hopRemaining = Math.max(0, (spec.cut ? spec.cut.end : spec.snapshot.size) - (partialState ? partialState.nextOffset : 0));
-    if (madeProgress && (meter.used >= MAX_STEP_BYTES || spare < 8 * TAIL_BYTES ||
+    // Save a newly verified page before checking its separately displaced tail.
+    if (madeProgress && (!partialState && tailDesc.length || meter.used >= MAX_STEP_BYTES || spare < 8 * TAIL_BYTES ||
         hopRemaining > spare && meter.used > 8 * TAIL_BYTES)) break;
     const isPartial = Boolean(partialState);
     let step, segmentArg, priorCount, priorFirstInput, priorTurns, priorTerminations;
@@ -4810,6 +4874,21 @@ function inspectNativeRolloutRotation(previous, current, scan, nextScan) {
   return {...currentEvidence, reason: 'bound-native-rollout-rotation', rotationParent: parent};
 }
 
+function discardedComposerPrologue(rows, {turnId, model}) {
+  if (rows.length < 3 || !hostInstructionMessage(rows[0], turnId, ['model.instructions'], true)) return false;
+  let toolCatalog = hostInstructionMessage(rows[1], turnId, ['collaboration_mode.instructions', 'tools.deferred_namespaces'], true);
+  if (!toolCatalog && !hostInstructionMessage(rows[1], turnId, ['collaboration_mode.instructions'], true)) return false;
+  let next = 2;
+  const currentDate = next < rows.length - 1 ? composerEnvironmentDate(rows[next], turnId) : null;
+  if (currentDate) next++;
+  if (!toolCatalog && next < rows.length - 1 && hostInstructionMessage(rows[next], turnId, ['tools.deferred_namespaces'], true)) {
+    toolCatalog = true;
+    next++;
+  }
+  if (next !== rows.length - 1) return false;
+  return composerToolModelDelta(rows[next], {toolCatalog, currentDate}) === model;
+}
+
 function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, priorContext, sourceRef, allowEffects = false) {
   if (!bytes.length) return receipt ? false : null;
   if (!receipt || bytes.at(-1) !== 10) return false;
@@ -4849,9 +4928,10 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
   }
   const contextIndex = lines.findIndex(line => line.type === 'turn_context');
   if (contextIndex < 1 || lines.length < contextIndex + 5) return false;
-  if (!lines.slice(1, contextIndex).every(line =>
-      directoryDelta(line) || environmentDelta(line) || toolDirectoryFrame(line, turn))) return false;
   const context = lines[contextIndex], binding = {...previous, turnId: turn, model: context.payload?.model};
+  const prologue = lines.slice(1, contextIndex);
+  if (!discardedComposerPrologue(prologue, binding) && !prologue.every(line =>
+      directoryDelta(line) || environmentDelta(line) || toolDirectoryFrame(line, turn))) return false;
   const trigger = ['composer', 'edit_user_message'].includes(start.payload.turn_attribution?.turn_trigger)
     ? start.payload.turn_attribution.turn_trigger : null;
   const term = parseAdoptedTermination(end, binding, turn, start.payload.started_at);
@@ -4884,7 +4964,8 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
         meta?.turn_id === turn && canonical(meta.content_item_kinds) === canonical(['additional_content.codex_apps_client_time_context']) &&
         isNonHookHostAttribution(meta.content_item_metadata) &&
         Array.isArray(p.content) && p.content.length === 1 && p.content[0]?.type === 'input_text';
-      if (!timeNote && !directoryDelta(line) && !toolDirectoryFrame(line, turn)) return false;
+      if (!timeNote && !directoryDelta(line) && !toolDirectoryFrame(line, turn) &&
+          !isValidNonReceiptHostHook(line, turn, binding.sessionId)) return false;
       continue;
     }
     if (isTurnAbortedNotice(line, turn)) {
@@ -4892,6 +4973,7 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
       abortNoticeIndex = index;
       continue;
     }
+    if (meta?.content_item_kinds?.[0] === 'environments.environment_context' && typedAmbient(line, turn, contextAt)) continue;
     if (line.type === 'response_item' && p?.role === 'user' ||
         isUserMessageCompletion(line) || isSessionInputHook(line, binding.sessionId) ||
         line.type === 'turn_context' || line.type === 'compacted' ||
@@ -4921,7 +5003,8 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
       hadWork = true;
       continue;
     }
-    if (!resumedOutput(rows[index], line, binding)) return false;
+    if (!resumedOutput(rows[index], line, binding) &&
+        !hostInstructionMessage(line, turn, ['exec.command_sessions'], true)) return false;
     if (event === 'item_completed' && ['CommandExecution', 'McpToolCall', 'FileChange',
         'SubAgentActivity', 'CollabAgentToolCall', 'Extension'].includes(p?.item?.type)) hadWork = true;
   }

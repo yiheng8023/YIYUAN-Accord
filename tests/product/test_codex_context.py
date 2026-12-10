@@ -1633,7 +1633,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertEqual(self.chain_reason(ctx), expected)
             self.assertEqual(self.state_snapshot(), before)
         for call in calls:
-            call['payload']['name'] = '复核' * 25
+            call['payload']['name'] = '复核' * 100
         self.write_ancestor(ctx, [*rows[:-1], *paired, rows[-1]])
         self.assertEqual(self.chain_reason(ctx), 'native-adopted-effect-review-over-limit')
         self.assertEqual(self.state_snapshot(), before)
@@ -1695,7 +1695,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         tail_calls = list(self.paired_calls('mid-interrupted'))
         ordinal = len(old) + len(ctx['mid_rows'])
         for call in tail_calls[::2]:
-            call['payload']['name'] = '复核' * 25
+            call['payload']['name'] = '复核' * 100
         mid_prefix = ctx['mid'].read_bytes()
 
         def append_tail():
@@ -1791,15 +1791,32 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         ctx = self.build_rollout_chain(mid_tail='unreconciled-call')
         before = self.state_snapshot()
         rows = self.read_rollout(ctx['mid'])
+        turn = 'mid-interrupted'
         index = next(i for i, row in enumerate(rows, 1)
-                     if row['type'] == 'turn_context' and row['payload']['turn_id'] == 'mid-interrupted')
-        frames = self.browser_context_rows('mid-interrupted')
-        anchor = rows[index - 1]
-        for delta, frame in enumerate(frames, 1):
-            frame.update(ordinal=anchor['ordinal'] + delta, timestamp=anchor['timestamp'])
-        for row in rows[index:]:
-            row['ordinal'] += len(frames)
-        self.write_rollout(ctx['mid'], [*rows[:index], *frames, *rows[index:]])
+                     if row['type'] == 'turn_context' and row['payload']['turn_id'] == turn)
+        model = rows[index - 1]['payload']['model']
+        combined = self.host_notice_row(turn, 'Host settings.', 'collaboration_mode.instructions')
+        payload = combined['payload']
+        payload['content'].append({'type': 'input_text', 'text': 'Available tool catalogue.'})
+        meta = payload['internal_chat_message_metadata_passthrough']
+        meta['content_item_kinds'].append('tools.deferred_namespaces')
+        meta['content_item_metadata'].append({'provenance': {'type': 'tool', 'namespace': 'tool_search'}})
+        directory = rollout_record('world_state', {'full': False, 'state': {
+            'cloud_skills': {'allocation': {'totalBudget': {'tokens': 700}, 'cloudLimit': 400}},
+            'collaboration_mode': {'model': model}, 'model': {'model': model, 'instructions': 'a' * 40},
+            'tools': {'example': 'catalogue'}}})
+        prologue = [self.host_notice_row(turn, 'Model instructions.', 'model.instructions'), combined, directory]
+        frames = self.browser_context_rows(turn)
+        ambient = attributed_message(turn, 'user', '<environment_context>workspace update</environment_context>',
+                                     'environments.environment_context', host_input_provenance())
+        ambient['payload']['internal_chat_message_metadata_passthrough']['create_time'] = 1.0
+        sessions = self.host_notice_row(turn, 'Existing command sessions.', 'exec.command_sessions')
+        tail = [*rows[:index - 1], *prologue, rows[index - 1], *frames, *rows[index:-1], ambient, sessions, rows[-1]]
+        directory['payload']['state']['model']['model'] = 'foreign-model'
+        self.write_rollout(ctx['mid'], ctx['rows_at'](tail, ctx['ordinal0']))
+        self.assertEqual(self.chain_reason(ctx), 'native-adopted-successor-inputs-incomplete')
+        directory['payload']['state']['model']['model'] = model
+        self.write_rollout(ctx['mid'], ctx['rows_at'](tail, ctx['ordinal0']))
         current = ctx['preview']()
         evidence = current['nativeInputEvidence']
         self.assertIn('adoptedReview', evidence, evidence.get('adoptedReviewUnavailableReason') or evidence.get('adoptedAncestorUnavailableReason'))
@@ -3158,7 +3175,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             stream.write(b''.join(parts))
         return o
 
-    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pad=0):
+    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pad=0,
+                              resume_first=False):
         """Build a customizable multi-page chain for stepwise renew-input-origin tests."""
         contract = output_contract('Continue multi-page stepwise work', 'Keep output contract', unresolved=['Keep existing unresolved'])
         meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(contract, reason='Preserve original pause')
@@ -3181,8 +3199,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             rows, spans = [base_row(parent, cut_ord, parent_cut)], []
             for ti, pad_n in enumerate(turn_pads):
                 turn = f'p{pi}-t{ti}'; text = f'Step work {pi}-{ti}.'; meta['turn_id'] = turn
-                head_rows = [deepcopy(applied), started_root(turn, None, 11), *([deepcopy(perm)] if ti == 0 else []),
-                    rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn}), *self.user_msg_rows(session, turn, f'u-{pi}-{ti}', text)]
+                resumed = resume_first and pi == 0 and ti == 1
+                trigger = 'resume_interrupted_task' if resumed else None
+                head_rows = [deepcopy(applied), started_root(turn, trigger, 11), *([deepcopy(perm)] if ti == 0 else []),
+                    rollout_record('turn_context', {**settings, 'turn_id': turn, 'root_turn_id': turn})]
+                if resumed:
+                    head_rows.extend(self.paired_calls(turn, 388))
+                head_rows.extend(self.user_msg_rows(session, turn, f'u-{pi}-{ti}', text))
                 rows.extend(head_rows)
                 self._write_bulk_rows(pfile, cut_ord, stamp, rows)
                 hook = self.hook_msg_row(turn, f'h-{pi}-{ti}', self.submit_native_prompt(text, pfile, meta)['hookSpecificOutput']['additionalContext'])
@@ -3190,8 +3213,16 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 if overload_first and pi == 0 and ti == 0:
                     rows.append(rollout_item('function_call', name='write_file', arguments='{}', call_id='c-p0-ovl', producer_metadata={'turn_id': turn}))
                 if pad_n: spans.append((len(rows), pad_n))
-                rows.append(rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=14,
-                    **({'error': ovl_err, 'started_at': 11} if overload_first and pi == 0 and ti == 0 else {})))
+                close_type, close_fields = 'task_complete', {}
+                if overload_first and pi == 0 and ti == 0:
+                    close_fields = {'error': ovl_err, 'started_at': 11}
+                if resume_first is True and pi == ti == 0:
+                    close_type, close_fields = 'turn_aborted', {'reason': 'interrupted'}
+                if resumed:
+                    close_fields = {'error': {'codex_error_info': 'cyber_policy', 'message': 'Fixture host denial'}}
+                rows.append(rollout_event(close_type, turn_id=turn, root_turn_id=turn, completed_at=14, **close_fields))
+            if resume_first and pi == 0:
+                rows.extend([deepcopy(applied), deepcopy(applied)])
             cut_ord = self._write_bulk_rows(pfile, cut_ord, stamp, rows, spans)
             parent, parent_cut = tid_p, pfile.stat().st_size
             pages.append((pfile, tid_p, rows, spans, parent_cut, cut_ord))
@@ -3211,6 +3242,84 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         lrows.append(self.hook_msg_row(lt, 'h-last', self.submit_native_prompt(lv, last, meta)['hookSpecificOutput']['additionalContext']))
         self._write_bulk_rows(last, cut_ord, stamp, lrows)
         return dict(contract=contract, old=old, pages=pages, last=last, lrows=lrows, cut_ord=cut_ord, stamp=stamp, base_row=base_row, meta=meta, session=session, settings=settings, applied=applied, perm=perm)
+
+    def test_adopted_stepwise_resume_retains_late_user_input_and_original_host_denial(self):
+        self._build_stepwise_chain([[0, 1050]], resume_first=True)
+        before = self.state_snapshot()
+        epoch = self.read_receipt()['epoch']
+        call = self.direct_state_caller(timeout=60)
+        proof = self._adopted_proof_path()
+        rejected_tamper = False
+        for _ in range(5):
+            checked = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(checked['isError'], checked)
+            if checked['structuredContent']['observation']['complete']:
+                break
+            saved = proof.read_bytes()
+            hops = json.loads(saved)['hops']
+            if hops and hops[-1]['status'] == 'partial' and not rejected_tamper:
+                bad = json.loads(saved)
+                bad['hops'][-1]['boundary']['interruption']['sha256'] = 'f' * 64
+                proof.write_text(json.dumps(bad), encoding='utf-8')
+                try:
+                    invalid = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+                    self.assertTrue(invalid['isError'], invalid)
+                    self.assertEqual(invalid['structuredContent']['reason'], 'native-adopted-successor-inputs-incomplete')
+                    rejected_tamper = True
+                finally:
+                    proof.write_bytes(saved)
+        self.assertTrue(rejected_tamper)
+        current = self._snap(call)
+        review = current['nativeInputEvidence']['adoptedReview']
+        effect, = review['terminatedTurns']
+        self.assertEqual((review['successorInputCount'], effect['turnId'], effect['businessEffects']),
+                         (3, 'p0-t1', 'unverified'))
+        self.assertEqual((effect['callCount'], effect['unansweredCount'], effect['terminalError']['code']),
+                         (388, 0, 'cyber_policy'))
+        self.assertEqual(len(effect['calls']), 388)
+        after = self.state_snapshot()
+        self.assertTrue(json.loads(after.pop(proof.name))['complete'])
+        self.assertEqual(after, before)
+
+    def test_adopted_cold_read_accepts_the_same_proven_historical_resume(self):
+        self._build_stepwise_chain([[0, 0]], resume_first=True)
+        before = self.state_snapshot()
+        review = self._snap(self.direct_state_caller(timeout=20))['nativeInputEvidence']['adoptedReview']
+        effect, = review['terminatedTurns']
+        self.assertEqual((review['successorInputCount'], len(effect['calls']), effect['endReason']),
+                         (3, 388, 'host-rejected'))
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_resume_requires_a_proven_interruption(self):
+        self._build_stepwise_chain([[0, 0]], resume_first='unproved')
+        before = self.state_snapshot()
+        evidence = self._snap(self.direct_state_caller(timeout=20))['nativeInputEvidence']
+        self.assertEqual(evidence['adoptedReviewUnavailableReason'], 'native-adopted-successor-inputs-incomplete')
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_stepwise_finishes_a_settings_only_suffix(self):
+        c = self._build_stepwise_chain([[1040]])
+        page, page_id, rows, spans, cut, ordinal = c['pages'][0]
+        settings = deepcopy(c['applied'])
+        settings['payload']['turn_id'] = None
+        start = rows[0]['payload']['history_base']['end_ordinal_exclusive']
+        self.assertEqual(self._write_bulk_rows(page, start, c['stamp'], [*rows, settings], spans), ordinal + 1)
+        # Force a read cut between the completed turn and one small settings record.
+        with page.open('r+b') as source:
+            source.seek(-1, 2)
+            source.write(b' ' * (1024 * 1024) + b'\n')
+        c['lrows'][0] = c['base_row'](page_id, ordinal + 1, page.stat().st_size)
+        self._write_bulk_rows(c['last'], ordinal + 1, c['stamp'], c['lrows'])
+        self.assertLess(cut, 64 * 1024 * 1024)
+        self.assertGreater(page.stat().st_size, 64 * 1024 * 1024)
+        call, epoch = self.direct_state_caller(timeout=60), self.read_receipt()['epoch']
+        for _ in range(5):
+            checked = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(checked['isError'], checked)
+            if checked['structuredContent']['observation']['complete']:
+                break
+        review = self._snap(call)['nativeInputEvidence']['adoptedReview']
+        self.assertEqual((review['pageCount'], review['successorInputCount']), (2, 2))
 
     def test_adopted_multi_page_stepwise_11_pages_over_96mib_and_cleanup(self):
         spec = [[300, 10]] + [[300]] * 8 + [[860, 840]]  # 10 intermediates (1 ~106 MiB across 2 turns) + current = 11 pages > 256 MiB
