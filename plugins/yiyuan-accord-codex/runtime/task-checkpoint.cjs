@@ -97,7 +97,7 @@ function jsonObject(bytes) {
 const readJson = (file, limit = 128 * 1024) => jsonObject(regular(file, limit));
 
 const STATE_LIMIT = 128 * 1024;
-function atomic(file, value, limit = STATE_LIMIT, beforeRename = null) {
+function prepareTemporary(file, value, limit = STATE_LIMIT) {
   const encoded = Buffer.isBuffer(value) ? value : JSON.stringify(value);
   if (Buffer.byteLength(encoded) > limit) fail('oversize-state-object');
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
@@ -109,10 +109,28 @@ function atomic(file, value, limit = STATE_LIMIT, beforeRename = null) {
     fs.closeSync(descriptor);
     descriptor = null;
     if (fs.existsSync(file)) regular(file, limit);
+    return temporary;
+  } catch (error) {
+    if (descriptor !== null) fs.closeSync(descriptor);
+    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    throw error;
+  }
+}
+function atomic(file, value, limit = STATE_LIMIT, beforeRename = null) {
+  const temporary = prepareTemporary(file, value, limit);
+  try {
     if (beforeRename) beforeRename();
     fs.renameSync(temporary, file);
   } finally {
-    if (descriptor !== null) fs.closeSync(descriptor);
+    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+  }
+}
+async function atomicAsync(file, value, limit = STATE_LIMIT, beforeRename = null) {
+  const temporary = prepareTemporary(file, value, limit);
+  try {
+    if (beforeRename) await beforeRename();
+    fs.renameSync(temporary, file);
+  } finally {
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
   }
 }
@@ -541,6 +559,8 @@ function inspectDiagnostic(where, state, inspectionOptions) {
   }
 }
 
+const yieldIo = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+
 function locked(where, callback, wait = false, retainOnFailure = false) {
   let fd;
   let keepLock = false;
@@ -564,16 +584,52 @@ function locked(where, callback, wait = false, retainOnFailure = false) {
   }
 }
 
+async function lockedAsync(where, callback, wait = false, retainOnFailure = false) {
+  let fd;
+  let keepLock = false;
+  const deadline = Date.now() + 500;
+  while (fd === undefined) {
+    try { fd = fs.openSync(where.lock, 'wx', 0o600); }
+    catch (error) {
+      if (!wait || error.code !== 'EEXIST' || Date.now() >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+  try {
+    fs.writeSync(fd, JSON.stringify({pid: process.pid}));
+    return await callback();
+  } catch (error) {
+    keepLock = retainOnFailure && error.inputPublicationFailed === true;
+    throw error;
+  } finally {
+    fs.closeSync(fd);
+    if (!keepLock) fs.unlinkSync(where.lock);
+  }
+}
+
 // Only short receipt/state publication sections hold this lock. Expensive file
 // inspection never delays input invalidation. Lock order is state then input;
 // native input handling never takes the state lock.
 const inputLocked = (where, callback, retainOnFailure = false, wait = true) =>
   locked({...where, lock: where.input + '.lock'}, callback, wait, retainOnFailure);
+const inputLockedAsync = (where, callback, retainOnFailure = false, wait = true) =>
+  lockedAsync({...where, lock: where.input + '.lock'}, callback, wait, retainOnFailure);
 function publishInput(where, input, beforeRename = null) {
   let preconditionFailed = false;
   try {
     atomic(where.input, input, INPUT_RECEIPT_LIMIT, beforeRename && (() => {
       try { beforeRename(); }
+      catch (error) { preconditionFailed = true; throw error; }
+    }));
+    if (fs.existsSync(where.retiredAck)) fs.unlinkSync(where.retiredAck);
+  }
+  catch (error) { error.inputPublicationFailed = !preconditionFailed; throw error; }
+}
+async function publishInputAsync(where, input, beforeRename = null) {
+  let preconditionFailed = false;
+  try {
+    await atomicAsync(where.input, input, INPUT_RECEIPT_LIMIT, beforeRename && (async () => {
+      try { await beforeRename(); }
       catch (error) { preconditionFailed = true; throw error; }
     }));
     if (fs.existsSync(where.retiredAck)) fs.unlinkSync(where.retiredAck);
@@ -1487,23 +1543,29 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
           'Review the prior rejected or replaced rollout turn and verify any affected targets before retrying; do not replay already verified writes. Independent verifiable work based on the latest verified input may continue while the saved unresolved condition stays open.';
       }
       Object.assign(bound, originProofForCommit(input, request, review.cursor, state, where.root, currentRootInputBasis(input)));
-      await new Promise(resolve => setImmediate(resolve));
+      await yieldIo();
       check();
-      return locked(where, () => inputLocked(where, () => {
-        const recheck = () => {
+      return lockedAsync(where, () => inputLockedAsync(where, async () => {
+        const checkStable = () => {
           check();
           if (sha(regular(where.state, STATE_LIMIT)) !== stateHash) fail('task-revision-conflict');
           if (sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash) fail('latest-user-input-not-reconciled');
           if (bound.inputs.some(item => canonical(fingerprint(where.root, item.path)) !== canonical(item.observed))) {
             fail('input-revision-unstable');
           }
-          verify();
           if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
-          // 在最后一次失败标记与来源复核后、真正发布检查点前再核一次取消与期限。
+          check();
+        };
+        const recheck = async () => {
+          checkStable();
+          // 在发布检查点之前让出一次轮询，使读取失败标记期间到达的真实取消通知能中止提交。
+          await yieldIo();
+          checkStable();
+          verify();
           check();
           publishing();
         };
-        atomic(where.state, bound, undefined, recheck);
+        await atomicAsync(where.state, bound, undefined, recheck);
         return {...observation, reviewedAdoptedHistorySha256: adoptedReview.sha256};
       }, false, false));
     }
@@ -1591,7 +1653,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       ...(reviewed ? {sealedByOffset: true} : {}),
       captured: capturedForScan(sealed), coverage: reviewedRecords(input)?.filter(row => row.recordOffset < proof.cursor.endOffset)});
     if (!evidence.verify) failNativeInput('initial-validation', evidence.reason);
-    return evidence.verify((result, verify, sourceUnchanged) => locked(where, () => inputLocked(where, () => {
+    return evidence.verify((result, verify, sourceUnchanged) => lockedAsync(where, () => inputLockedAsync(where, async () => {
       const origin = result.independentOrigin;
       const sealedHooks = reviewed ? sealed.filter(item =>
         item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).slice(0, result.sealedInputs) : sealed;
@@ -1604,10 +1666,17 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       const next = {...checkpoint, revision: prior.revision + 1,
         nativeInputOriginProof: {...proof, inputBasis: nextBasis, cursor: origin.cursor},
         originRenewal: {previousCheckpointSha256: stateHash, previousProof: proof, inputBasis: nextBasis, observedSize: origin.observedSize}};
-      atomic(where.state, next, undefined, () => {
+      const checkStable = () => {
         check();
-        if (sha(regular(where.state, 128 * 1024)) !== stateHash || sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash ||
-            canonical(inputFailures(where)) !== canonical(input.failures || {}) || !sourceUnchanged()) fail('recovery-source-changed');
+        if (sha(regular(where.state, STATE_LIMIT)) !== stateHash || sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash ||
+            canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('recovery-source-changed');
+        check();
+      };
+      await atomicAsync(where.state, next, undefined, async () => {
+        checkStable();
+        await yieldIo();
+        checkStable();
+        if (!sourceUnchanged()) fail('recovery-source-changed');
         check();
         publishing();
       });
@@ -1635,12 +1704,16 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
   return proof.verify(async (evidence, verifyPrefix, sourceUnchanged) => {
     check();
-    const recheck = () => {
+    const checkMeta = () => {
       check();
-      if (sha(regular(where.state, 128 * 1024)) !== stateHash) fail('task-revision-conflict');
+      if (sha(regular(where.state, STATE_LIMIT)) !== stateHash) fail('task-revision-conflict');
       if (sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash) fail('latest-user-input-not-reconciled');
-      verifyPrefix();
       if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
+      check();
+    };
+    const recheck = () => {
+      checkMeta();
+      verifyPrefix();
       check();
     };
     const suffixMedia = record => prior?.nativeInputOriginProof && record.captured && record.supported &&
@@ -1733,16 +1806,21 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       }
     }
     // Deliver cancellation/EOF queued during synchronous reference inspection.
-    await new Promise(resolve => setImmediate(resolve));
+    await yieldIo();
     check();
-    return locked(where, () => inputLocked(where, () => {
-      // Recheck immediately before the atomic rename, after syncing the temp file.
-      const beforeRename = () => { recheck(); publishing(); };
+    return lockedAsync(where, () => inputLockedAsync(where, async () => {
+      // Recheck immediately before the atomic rename, after yielding and syncing the temp file.
+      const beforeRename = async () => {
+        checkMeta();
+        await yieldIo();
+        recheck();
+        publishing();
+      };
       if (reconciling) {
-        publishInput(where, receipt, beforeRename);
+        await publishInputAsync(where, receipt, beforeRename);
         return reconciliationObservation(receipt.epoch, prior, evidence);
       }
-      atomic(where.state, state, undefined, beforeRename);
+      await atomicAsync(where.state, state, undefined, beforeRename);
       return observation;
     }, reconciling, false));
   });
