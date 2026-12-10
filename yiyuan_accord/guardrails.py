@@ -672,6 +672,9 @@ def activation_mechanism_errors(
             expected_value["hooks"][event] = [{"matcher": matcher, "hooks": [{
                 "type": "mcp_tool", "server": "accord-state", "tool": "inspect_tool_failure",
                 "timeout": 2, "input": fields}]}]
+        # Retained packages predate call-scoped workspace observation.
+        if value != expected_value:
+            expected_value["hooks"]["PreToolUse"][0]["hooks"][0]["input"]["tool_use_id"] = "${tool_use_id}"
     if value != expected_value:
         errors.append(f"{prefix} activation mechanism contract is invalid")
     try:

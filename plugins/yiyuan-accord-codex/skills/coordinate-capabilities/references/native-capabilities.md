@@ -12,14 +12,13 @@ workflow fit, target control, execution, verification and resource closure.
 Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`.
 
 - This tool obtains native Skill metadata without starting a model turn,
-  observing execution state or changing an in-progress operation. It checks the
-  current root turn's workspace against the native PreToolUse Hook. The lookup
-  starts a temporary native App Server on the effective profile and owns its
-  shutdown. When the scope is unavailable, use a permitted native catalog or
-  metadata helper.
-  `workspaceObservation` distinguishes a missing working directory for this root
-  turn on this connection (`not-observed`) from conflicting observations
-  (`conflicting`). On Windows, supply an absolute local-drive workspace.
+  observing execution state or changing an in-progress operation. It uses the
+  workspace from this call's native PreToolUse Hook. A legacy Hook without a
+  call ID uses the consistent workspace observed for the current root turn.
+  The lookup starts a temporary native App Server on the effective profile
+  and owns its shutdown. If the workspace is missing or conflicting, use a
+  permitted native catalog or metadata helper. On Windows, supply an absolute
+  local-drive workspace.
   The temporary Windows lookup blocks Git transfers while reading installed
   sources. The host may still refresh via HTTP. Use the marketplace for updates.
   Treat load errors as incomplete

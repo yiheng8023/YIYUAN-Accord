@@ -135,8 +135,8 @@
     "startupEntry": "SessionStart/startup and clear inject shared core guidance and same-package detail paths without reading or writing task-state storage; no receipt, restored state or new authority. Node and current Hook trust remain prerequisites.",
     "metaGuidance": {
       "source": "skills/deliver-demand-driven-outcome/references/meta-guidance.md",
-      "sourceSha256": "1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff",
-      "sourceBytes": 5825,
+      "sourceSha256": "c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234",
+      "sourceBytes": 5865,
       "effect": "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand",
       "subagentEvent": "SubagentStart-guidance-only; no-parent-task-state-access",
       "additionalContextLimit": 4000,

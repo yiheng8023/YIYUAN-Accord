@@ -139,7 +139,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.20",
-        "packageSha256": "a84d476e05aa412fdc1edb007ac7f87827bf6db987f33dafb019869e48eb2c73",
+        "packageSha256": "cc22bf8d6ec42b3b435809eb582790cc49adb1ba5ce4e34d3a91ea2113b0878d",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -398,10 +398,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6012928,
+      "maxProductCodeAndTestBytes": 6266880,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Cancellation and long-checkpoint recovery share the Codex model and tool-catalog validation. Continuation checks each transcript page against its base, identity, ordinals and byte cut. Stepwise verification reuses renew-input-origin and retains unsettled effects. A closed historical resume requires a verified interruption, and the reader checks late input receipts, host denials, preserved settings and displaced-tail controls. Its effect descriptors use a UTF-8 budget with a separate outstanding-call ceiling, and the guarded detail reader supplies omitted MCP details. This isolated branch adds 12 KiB for the runtime and focused cold and stepwise regressions, including an altered interruption proof and a settings-only suffix. At 5,710,204 measured bytes the ceiling of 6,012,928 is the smallest 4 KiB increment that preserves the five percent reserve. The tracked-file and instruction limits are 255 and 36,000."
+      "rationale": "This integration trial combines stepwise Codex transcript recovery and effect review with Windows carrier discovery, legacy SQLite recorder compatibility, the SDK diagnostic pin, and release copy alignment. It reuses the existing recovery and detail-read APIs and retains the source effect and host denial evidence. The measured product code and regression tests total 5,952,120 bytes. The trial ceiling of 6,266,880 is the smallest 4 KiB increment that preserves the five percent reserve for this tree. Tracked files and primary instructions remain limited to 255 and 36,000. Confirm the ceiling during final integration review."
     }
   },
   "source": {

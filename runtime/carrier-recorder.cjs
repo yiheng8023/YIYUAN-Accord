@@ -1,3 +1,3 @@
 'use strict';
-// Packaged implementation SHA256: 78e76c3e69a3872c75e6b9ab25af836f6dceca4d671ea8426e0ca4640160ad66
+// Packaged implementation SHA256: 9c5ab93c0f469c290c3270cdef654aba4de5957d0ea6547e63d9dea6057f8bcd
 module.exports = require('../plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs');

@@ -1,7 +1,7 @@
 {
   "name": "yiyuan-accord-codex",
   "version": "3.3.20",
-  "description": "Helps agents pursue user outcomes by assessing feasibility, coordinating capabilities, correcting work and verifying results within the user's authority.",
+  "description": "Helps your agent choose tools, keep track of unfinished work, and check the result.",
   "author": {
     "name": "yiheng8023",
     "url": "https://github.com/yiheng8023"
@@ -22,8 +22,8 @@
   },
   "interface": {
     "displayName": "YIYUAN Accord",
-    "shortDescription": "Pursue outcomes with coordinated, verified work",
-    "longDescription": "Tell your agent what you want to achieve. YIYUAN Accord is designed to help it assess feasibility, establish necessary conditions, choose and combine native and external capabilities, correct affected work, preserve continuity and verify the result. It works within your choices and permissions. Accord's general collaboration design is supplier-neutral and separate from host adapters; this package provides the ChatGPT/Codex adaptation, including supported local Work paths. See the user guide for desktop, CLI, IDE and Remote entry conditions. Actual behavior depends on the host, available capabilities and the task's conditions.",
+    "shortDescription": "Choose tools, continue work, and check the result",
+    "longDescription": "Tell your agent what you need. Accord helps it check what is possible, combine the tools and Skills available to it, keep track of unfinished work, and verify the result. It follows your choices and the host's permissions. This package is for ChatGPT/Codex. Install through the ChatGPT desktop app or Codex CLI. See the user guide for IDE and Remote requirements.",
     "developerName": "yiheng8023",
     "category": "Developer Tools",
     "capabilities": [

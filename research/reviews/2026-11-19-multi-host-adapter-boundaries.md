@@ -149,6 +149,10 @@ dsh --profile headless --json --permission-mode workspace-write --approval-polic
 架构归属说明：DeepSeek Harness 是随附上述无头运行时与外部插件的桌面壳应用，本节配对实测直接调用其随附运行时 0.2.2-rc.5 执行。
 - **Claude Code 离线静态包与多宿主回归**：离线运行 [Claude 构建器](../../scripts/build_claude_plugin.py) 生成 16 文件独立候选包并对 `accord-hook.cjs` 执行 `node --check`（退出码 `0`）；离线执行 [Claude 构建测试](../../tests/product/test_claude_code_adapter.py)、[Pi 扩展测试](../../tests/product/test_pi_extension.py)、[能力探针测试](../../tests/product/test_host_capability_probe.py)、[基准种子测试](../../tests/product/test_accord_bench_seed.py) 与 [生态盒测试](../../tests/product/test_ecosystem_cartridge_audit.py) 合计 **`50` 项 `6.055s` 全过（`0` 跳过）**。本轮未发起任何在线或认证 CLI 调用，桌面端实装继续待对应正式发布与人工授权后核对。
 
+<a id="antigravity-acp-transport-recheck"></a>
+
+**12 月 6 日 Antigravity 连接复验。** CLI 1.5.25 的探针进程单独调整代理环境后，`agy conversations list` 成功，Google 端点可直连 HTTPS。隔离 ACP 的 `initialize` 返回协议 1，公布 `fork` 能力，进程以 0 退出。远端账号登录及真实模型的 `session/fork` 与冷 `session/new` 接续仍按探索取证。[复核回执](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7454128055)
+
 <a id="pi-native-skill-entry"></a>
 
 **12 月 8 日 Pi 技能入口增量。** 同一 Pi 1.8.0 在三个独立离线 RPC 进程中核实，无项目授权时两份项目夹具均未列出，单次授权后 `.pi/skills/` 与 `.agents/skills/` 均显示项目来源。`--no-skills --skill <path>` 可单次装入指定原件。两个本机模拟报文确认，启用原生读取工具后，普通 Skill 进入模型目录，默认显式的 Skill 留在该目录之外。输入 `/skill:name` 时，Pi 将其正文放进请求，两次请求中的新增 Accord 指引均只出现一次。该观察覆盖原生发现和正文送达，实际模型选用另核。[Pi 项目信任](https://docs.pi.dev/latest/security) · [Pi Skills](https://docs.pi.dev/latest/skills)

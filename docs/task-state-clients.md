@@ -1,6 +1,6 @@
 # MCP 任务状态调用指南
 
-3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 开发候选还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。 [公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
+3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 开发候选还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。[公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 
 所属启动取消首片见[计划记录](operations/PLAN-v3.3.md#r79-首片所属启动取消与迟到效果核查2026-11-04)。执行接口的取消／期限信号覆盖所属版本查询与初始化等待，恢复reader同样接线；旧peer关闭后取消不再启动替换peer。`cancel`回执仍不等于效果全部停止。普通启动按`stateEvidence`定位并读取证据正文中的`nativeStartFailure`；恢复reader读`failure`及`targetRecoveryResource`中的`startupFailure`／`process`，分别核停止原因、先前错误及initialize请求关联和真实关闭事实。先前错误码缺省时保留null，不能补造；未返还owner／未审效果的原pending及租约保留，不自动重试或归还writer。该内部接线不增加用户状态参数或应用接续文档要求。
 
@@ -8,7 +8,7 @@
 
 Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`／`terminationSignal`／`terminationError`及耗时；失败且原主进程尚未退出时，只对仍持有的ChildProcess句柄作一次回退，另记`primaryFallback`。`attempted`／`signalSent`不等于已退出，仍须分别核真实`exitObserved`／`closeObserved`；同步回退耗时计入原恢复窗口。`descendantVerification=not-independently-observed`及`recoveryRequired=true`保持，不能把主进程停止或最终容器清空当作函数返回时全部后代／业务效果已停止，也不能据诊断自动重放。
 
-状态及输入读取本身不写检查点或业务文件、不派发新任务；共享 MCP 处理器仍会核对本进程已有所属执行，来源失效时可保护性停止它并保留操作证据。因此两个 MCP 读取工具需要宿主允许这些潜在效果。
+状态及输入读取本身不写检查点、记录器主数据库或协议状态，不写业务文件也不派发新任务（只读打开 SQLite WAL 数据库时仍可能读取或创建 WAL/SHM 边车文件）；共享 MCP 处理器仍会核对本进程已有所属执行，来源失效时可保护性停止它并保留操作证据。因此两个 MCP 读取工具需要宿主允许这些潜在效果。
 
 宿主禁止审批且当前只需核回保存状态或原始输入时，可以选择宿主已经允许的纯读取路径。按当前 Hook 给出的会话、工作区和 helper 路径，调用 `status` 或 `read-native-input`；续页时沿用返回游标中的输入代际。读权限也不可用时，让缺失的状态继续待核，并推进有独立来源支持的工作。需要核实当前 MCP 响应身份、保护性停止或更新状态时，使用获得相应权限的宿主入口。
 
@@ -40,7 +40,7 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时省略接续关系。
 未决事项可在完整图或普通状态中读取。只请求图时，回复包含检查点定位，
 完整合同通过常规状态请求读取。
-图的读取沿用共享 MCP 处理器的执行观察。 [图格式与查询](architecture.md#querying-the-local-views)。
+图的读取沿用共享 MCP 处理器的执行观察。受管执行的来源失效时，处理器可能停止当前任务中已有的受管执行并保留操作证据。[图格式与查询](architecture.md#querying-the-local-views)。
 
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
@@ -49,6 +49,14 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 源端保持写权。图按原生入站项列出有效补交，观察数也随 `inspect` 更新。
 查看图中每项的来源指针，缺证项保持未知。如需核原始接收正文和独立审阅，按同一
 操作的 `read-evidence` 取得对应原件。[接管与核验](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
+
+### 写权属摘要与图投影边界
+
+- **权属状态与图行为**：存在独立执行存储时，`inspect_task_state` 返回有界 `executionOwnership`，并在启用 `applicationGraph` 时把 `writerOwnership` 投射到任务根节点的 `properties.writerOwnership`（`source`、`source-preparing`、`delegated` 或 `unknown`）。仅有 `delegated` 或 `unknown`（包含记录器不可用或历史冲突）会抑制 `has-next-action` 边并将任务节点 `state` 设为 `held`；`source-preparing` 与 `source` 保持 `active`，且检查点历史字段 `canContinue` 原样保留。触发异步长恢复时，运行时在最终核得的检查点之上重新读取 `executionOwnership`，确保已结算的交权抑制过期 `has-next-action`。
+- **明细上限与回退**：`executionOwnership` 至多列出 8 个关联作用域（`relevantScopes`，`omittedScopes` 报告省略数量）、每个作用域至多 8 项 `writeOutputs`（`writeOutputsTruncated` 标明截断）、重叠检查点输出列表 `delegatedCheckpointOutputs` / `reservedCheckpointOutputs` 各至多 16 项（`checkpointOutputsTruncated` 标明截断）。当整个响应超过 128 KiB 上限时，运行时先回退精简作用域明细并置 `details: "omitted-bounded-result"`，仍须结合 `checkpointSource` 与直接只读核查确认完整边界。
+- **Windows 工作区归属标识**：新存储与作用域散列统一按规范化路径键计算。成功准备后保存 `<canonicalHash>.binding.json`，供后续定位已核定的库。每次在 Windows 上仍核对可能属于同一任务的旧库，目录名集合相同也会读取当前归属证据。与目录哈希匹配的其他属主记录可直接排除，无需打开其 SQLite。目录或库无法读取、达到 64 次 SQLite 探测上限后仍有候选、发现分叉或同作用域多个拼写时，返回 `unknown`（`AMBIGUOUS_EXECUTION_OWNERSHIP`）。读取和准备复用经核验的路径提示，冷操作查找也会读取本任务的输入回执提示。对实际命中的旧库使用其原始工作区拼写，维持同一作用域的单写者校验。
+- **Schema v1 排序、按写升级与回滚边界**：Schema v2 使用单调递增的 `record_seq`、`settled_outputs.provenance` 与独立 `settled_outputs` 表区分先序已结算写者（含跨交权后经核验重归源端的 `source-current` 输出结算，而不覆盖后续已确认的新写者或把未发生交权的只读 intake 停机收尾误记为夺权）与在途预留（`orderingProven: true`）。无论尚未升级的只读 v1 巡检还是已升级的 v2 巡检，均按所请求输出的精确集合及其触及的作用域保持 `orderingProven` 语义一致（新尝试的启动或结算不会补出旧结算的顺序，跨作用域同写者多次无序结算保留 `orderingProven: false`，而无关遗留作用域不会污染独立输出观测）。作用域列表可证明所展示的新尝试顺序，具体输出仍沿用实际结算证据。为延续合法的既有历史并保留单调序号，首次对 Schema v1 数据库发起写操作时，会在写事务内原子升级为 Schema v2，在不伪造遗留历史序号或最后尝试 ID 的前提下按输出粒度保留历史证明级别（单写者冲突输出保持 `legacy-v1-ambiguous` 阻断写入、同写者多次无序结算保留 `legacy-v1-same-owner-unordered` 与 `orderingProven: false`，而独立输出可正常升级并维持有序写权推进）；**只读巡检绝不触发升级，本次写事务执行升级后若失败，DDL 会随事务回滚到 v1。其他连接已提交的 v2 升级继续有效**。如命中 `legacy-v1-ambiguous` 输出或无序冲突，巡检与写入继续 fail-closed 报告 `writerOwnership: "unknown"`、`orderingProven: false`（`LEGACY_V1_ORDERING_AMBIGUOUS`）。**Schema v2 兼容与回滚边界**：Schema v2 随 `3.3.20` 最终定型为含 `settled_outputs.provenance` 与可空 `transfers.record_seq` 的格式。此前已发布版本使用 Schema v1，维护机已核的有效状态库均为 Schema v1。若遇早期预发布草案遗留的无 `provenance` 列 v2 库，运行时会故意按 `SCHEMA_UNKNOWN` fail-closed 拒开而非静默误读，请通过升级前的 SQLite v1 一致性快照恢复，或使用对应预发布构建进行只读核查。一旦 v1 数据库在写事务提交后升级为 v2，不支持自动降级且早于 v2 的旧版运行时会因 `SCHEMA_UNKNOWN` 拒开该库；需要跨版本回退时，请在第一次写入前生成并核验包含已提交 WAL 数据的一致性 SQLite v1 快照，或保持只读巡检。
+- **只读与边车说明**：只读状态与写权巡检不会改动检查点、记录器主库或协议状态，但以只读方式打开 SQLite 数据库仍可能创建或访问同目录的 `-wal` / `-shm` 边车文件；该只读边界仅保证主数据库与任务协议状态不被写入。
 
 ## 输入隔离不等于本轮正文缺失
 
@@ -352,4 +360,4 @@ bind 缺参时返回 `invalid-task-state-binding`、requiredFields/missingFields
 
 宿主拒绝可能发生在 adapter 前；按实际 disposition 保留未完成工作，不能换策略或路线绕过拒绝。App Server 的工具错误有结果，宿主拒绝无结果；其规范化结果不重复原始 MCP isError。管理记录、原生 metadata、工具 annotations、原因文字及本地谓词均不证明 permission、当前意图、写者所有权、接管或外部验收。[架构：调用身份与效果边界](architecture.md#current-candidate-and-scoped-connections)。
 
-本指南的模板用于构造参数。各版本实际接入、普通模型行为及正式验收按其原件核对。 [当前验证范围](operations/PLAN-v3.3.md#current-work) · [验收判据](operations/ACCEPTANCE-v3.3.md)
+本指南的模板用于构造参数。各版本实际接入、普通模型行为及正式验收按其原件核对。[当前验证范围](operations/PLAN-v3.3.md#current-work) · [验收判据](operations/ACCEPTANCE-v3.3.md)

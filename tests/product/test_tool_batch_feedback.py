@@ -387,7 +387,8 @@ async function bind(handle, callId, args, race = true, native = params._meta['x-
                     self.assertNotIn('recoveryHint', result)
 
         repeated = observed['repeated']
-        self.assertIn('inspect_task_state', repeated.get('recoveryHint', ''))
+        self.assertIn('inspect_task_state through a host-authorized connection', repeated.get('recoveryHint', ''))
+        self.assertIn('checkpoint status helper with the current Hook scope', repeated['recoveryHint'])
         self.assertIn('independent authorized work', repeated['recoveryHint'])
         if repeated['effect'] == 'unknown-check-post-state':
             self.assertIn('unconfirmed', repeated['recoveryHint'])
