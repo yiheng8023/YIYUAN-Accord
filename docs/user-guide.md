@@ -16,14 +16,14 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
 | VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| ChatGPT 桌面中的 Work Local | 3.3.20 延期正式验收。编排和执行均在本机时，OpenAI 保留受支持的 Hook。后续按同一实际任务核实运行位置、工作目录、Hook、状态 MCP、任务结果和退出。 [OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
-| 云端编排的 Work、Synced Work | 云端编排的 Hook 支持限符合条件的组织管理员配置的全局 MCP Hook。Accord 插件附带的命令与 MCP Hook 都要求本地编排。工具在连接设备上执行时，仍按编排位置判断。 [云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
+| ChatGPT 桌面中的 Work Local | 3.3.20 延期正式验收。编排和执行均在本机时，OpenAI 保留受支持的 Hook。后续按同一实际任务核实运行位置、工作目录、Hook、状态 MCP、任务结果和退出。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
+| 云端编排的 Work、Synced Work | 云端编排的 Hook 支持限符合条件的组织管理员配置的全局 MCP Hook。Accord 插件附带的命令与 MCP Hook 都要求本地编排。工具在连接设备上执行时，仍按编排位置判断。[云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | 手机 Remote 与所连电脑 | 手机上发送提示、处理审批、查看结果。电脑运行 Accord，执行任务并保留权限与恢复状态。重连后可在手机核对同一任务的结果。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
 
 2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。首次安装请从桌面或 CLI 开始。已配置的项目可以在兼容 IDE 与桌面之间继续对话。[对话同步说明](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-桌面端能否选择执行环境，取决于实际版本、账号与工作区。Work Cloud 可在云端协调并连接获准的本机工具和文件。使用 Accord 的命令 Hook 或状态 MCP 时，请核对该任务的本地编排、执行和实际加载。Work 的执行环境无法确认时，可在桌面 Codex 中选择已验证的本机项目。启用 Work Cloud 的本机访问后，旧任务仍按原模式核验。 [Work 执行环境](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
+桌面端能否选择执行环境，取决于实际版本、账号与工作区。Work Cloud 可在云端协调并连接获准的本机工具和文件。使用 Accord 的命令 Hook 或状态 MCP 时，请核对该任务的本地编排、执行和实际加载。Work 的执行环境无法确认时，可在桌面 Codex 中选择已验证的本机项目。启用 Work Cloud 的本机访问后，旧任务仍按原模式核验。[Work 执行环境](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 当前 Hook 和状态 MCP 通过独立的 `node` 命令运行。安装执行者应确认**实际宿主进程**能找到兼容 Node；另一个终端能运行，或宿主内部自带 Node，都不能替代该核验。
 
@@ -44,7 +44,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
    这条命令将来源登记到当前终端进程实际使用的 Codex 配置目录。如果目标入口使用自定义配置目录（例如通过 `CODEX_HOME` 指定），安装执行者应使用同一配置目录登记来源，并确认目标入口能看到 `yiyuan-accord`。CLI 在 `/plugins` 中切到该来源，查看并安装 YIYUAN Accord；桌面使用实际可用的插件目录与来源入口。本项目来源不等于已被官方公共目录收录。
 3. 确认宿主或组织允许使用插件，再在目标作用域启用 Accord。CLI 可对 `/plugins` 内已安装项按 `Space` 启停；桌面的全局插件使用开关和单插件启用分别核对，具体界面以所用版本为准。
-4. **首次安装和每次更新后，手动允许 Hook。** 当前桌面实机使用中，用户均需审阅 Accord 的当前 Hook。按界面显示点击“允许”或“信任”，即可确认该 Hook。可在 **设置 → 钩子 → YIYUAN Accord** 管理，也可点击对话输入区的钩子提示进行允许；存在未信任Hook时会出现该提示，允许后消失。CLI 输入 `/hooks` 审阅并信任；其他版本、入口和回退流程由安装执行者核对实际支持的确认方式。没有可用路径时明确报告限制，不据安装成功声称已生效，也不把另一 CLI 的信任状态直接外推到桌面。安装、启用或声明字节相同都不能替代用户确认。不要用手工修改信任摘要或全量放行代替审阅。当前[官方信任规则](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)说明未获信任的插件 Hook 会被跳过，CLI 操作见[审阅与信任](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)。
+4. **首次安装和每次更新后，手动允许 Hook。** 当前桌面实机使用中，用户均需审阅 Accord 的当前 Hook。按界面显示点击“允许”或“信任”，即可确认该 Hook。可在 **设置 → 钩子 → YIYUAN Accord** 管理，也可点击对话输入区的钩子提示进行允许；存在未信任 Hook 时会出现该提示，允许后消失。CLI 输入 `/hooks` 审阅并信任；其他版本、入口和回退流程由安装执行者核对实际支持的确认方式。没有可用路径时明确报告限制，不据安装成功声称已生效，也不把另一 CLI 的信任状态直接外推到桌面。安装、启用或声明字节相同都不能替代用户确认。不要用手工修改信任摘要或全量放行代替审阅。当前[官方信任规则](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)说明未获信任的插件 Hook 会被跳过，CLI 操作见[审阅与信任](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)。
 5. 核对插件来源、版本、实际 Hook 参与和所需的 MCP 连接。首次安装按所用版本完成会话初始化。升级或回退时保留原任务的暂停与未完工作，完成宿主要求的确认后，先查原会话能否加载目标版本。原会话无法切换时，再按该入口支持的方式重载或接续任务。
 
 在实测的 Codex CLI 0.171.0 中，`/hooks` 的勾选框控制启用，详情里的 `Trust` 显示信任状态。事件总列表底部若显示 `t trust all`，按 `t` 可一次确认所有待审阅项。先审阅列表，仅在同意其中每一项时使用。[该版本的菜单实现](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs)
@@ -77,9 +77,9 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 
 ### 输入保存与隐私
 
-启用输入 Hook 后，根任务的原生输入文字保留在本机既有回执中，用于恢复；每份回执上限为 **8 MiB**。显式审阅和对账也会保留受支持的宿主上下文、目标控制文字及相应状态原文；结构化媒体保留字节与记录摘要，不缓存base64正文。其中可能含敏感信息，中断时即使没有检查点也可能保留，结束会话不保证立即删除。状态按任务生命周期处理，清理前须确认未完工作和恢复依据。
+启用输入 Hook 后，根任务的原生输入文字保留在本机既有回执中，用于恢复；每份回执上限为 **8 MiB**。显式审阅和对账也会保留受支持的宿主上下文、目标控制文字及相应状态原文；结构化媒体保留字节与记录摘要，不缓存 base64 正文。其中可能含敏感信息，中断时即使没有检查点也可能保留，结束会话不保证立即删除。状态按任务生命周期处理，清理前须确认未完工作和恢复依据。
 
-3.3.9会在必要时保留每会话的最小失败确认记录，防止已确认的旧失败在退役后再次触发隔离；其中没有原输入或会话正文，后续输入成功保存后移除。原3.3.8发行包保持；各版发行、验证和实际采用分别从[历史导航](operations/CONTINUATION.md#目标与当前写者)核对，当前工作见[计划](operations/PLAN-v3.3.md#current-work)。
+3.3.9 会在必要时保留每会话的最小失败确认记录，防止已确认的旧失败在退役后再次触发隔离；其中没有原输入或会话正文，后续输入成功保存后移除。原 3.3.8 发行包保持；各版发行、验证和实际采用分别从[历史导航](operations/CONTINUATION.md#目标与当前写者)核对，当前工作见[计划](operations/PLAN-v3.3.md#current-work)。
 
 这不是完整对话或进度记录，也不产生新授权。子代理使用宿主自己的任务状态，不承接根检查点。请勿公开上传原始回执、凭据或私人会话；报告问题可先描述现象，由执行者选取必要且脱敏的证据。保留、退役及失败边界见[架构](architecture.md#current-release-and-scoped-connections)与[状态调用指南](task-state-clients.md)。
 
@@ -87,14 +87,14 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 
 更新后若原聊天仍显示旧运行时，先保存当前工作、暂停条件和待处理操作。正常关闭并重新打开承载任务的宿主，在同一档案恢复原聊天。若新版 Hook 请求信任，请亲自审阅。用下一条输入核对实际加载的包版本或路径，并确认原有暂停仍有效，再继续获准的操作。
 
-固定提交来源变更时，若宿主提示来源已登记且与新来源不同，先由执行者保留未完任务、原来源和恢复副本，再按当前宿主支持的流程只替换具名来源。3.3.12更新时，Codex 0.166.0-alpha.6实测使用`codex plugin marketplace remove yiyuan-accord --json`后重新登记当时3.3.12的固定提交并安装，已核默认来源与启用状态。安装结束时旧聊天仍加载MCP3.3.11；随后正常重启，在同一聊天实测3.3.12并另核包字节及当前输入。其余来源与当前用户设置保留，重启时的外部配置变化按实际字段另行对账。此操作观察保其版本范围，不将反复安装当作刷新。
+固定提交来源变更时，若宿主提示来源已登记且与新来源不同，先由执行者保留未完任务、原来源和恢复副本，再按当前宿主支持的流程只替换具名来源。3.3.12 更新时，Codex 0.166.0-alpha.6 实测使用 `codex plugin marketplace remove yiyuan-accord --json` 后重新登记当时 3.3.12 的固定提交并安装，已核默认来源与启用状态。安装结束时旧聊天仍加载 MCP 3.3.11；随后正常重启，在同一聊天实测 3.3.12 并另核包字节及当前输入。其余来源与当前用户设置保留，重启时的外部配置变化按实际字段另行对账。该观察仅适用对应版本范围，不将反复安装当作刷新。
 
 | 现象 | 由执行者优先核对 |
 |---|---|
 | 看不到 Accord 标记或 MCP 调用 | 核对指导是否进入、适用 Skill 或原生操作是否实际发生、必要结果是否成立。Skill 读取可能显示为普通命令；MCP 按需调用，次数不代表参与程度。展示或读取本身也不证明全部职责落实或收益。 |
 | 安装后看不到或不参与 | 入口是否支持插件、组织与全局开关、目标作用域内的启用状态、新会话是否加载。 |
 | Codex CLI 0.171.0 启动时提示没有完整的本地安装包 | 先核对终端实际启动的 Codex。使用包含所需组件的官方发行包。若错误同时提示可跳过后台服务，可在原命令中加上 `--no-daemon` 重试，保留原有参数。 |
-| Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让助手或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。 [首用实测](operations/PLAN-v3.3.md#r180-work) |
+| Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让助手或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。[首用实测](operations/PLAN-v3.3.md#r180-work) |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
 | 显示旧版本或更新后无变化 | 助手核对安装来源、安装包和原聊天当前应答的进程版本。 |
 | 升级后旧聊天还能回复，助手却打不开原来的工作流 | 继续在原聊天交代任务即可。助手会从当前目录查找工作流，并核对实际加载的版本。开发版也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，助手会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
@@ -114,20 +114,20 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | 3.3.2 | `ef8bde2a` 的原绑定 18 案、17 范围、52 义务资格及 11 项 CI，详见[发行复核](../research/reviews/2026-10-21-functional-realization-release-audit.md)。 |
 | 3.3.3 | `1d965e79` 修复新版根会话格式误判，保留身份、输入和恢复校验。 |
 | 3.3.4 | `e58f016a` 的文字与维护说明补丁，发行和 CI 记录见[更新日志](../CHANGELOG.md)及[原版接续记录][continuation-3.3.4]。 |
-| 3.3.5 | `9825f03f` 的 Goal 来源与续轮兼容补丁，保留身份、暂停与恢复校验；精确 CI 全11项通过。发行、本机采用及未完恢复条件分别见[原版接续记录][continuation-3.3.5]。 |
-| 3.3.6 | `fc30f8e6` 的推理设置、工具目录增量与新根Goal接续兼容补丁；精确CI #1040全11项成功，正式发行标签为[v3.3.6](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.6)。已核本机安装与实际加载，完整重绑仍待恢复。见[原版接续记录][continuation-3.3.6]。 |
-| 3.3.7 | `d972da27` 的用户目标设置/清除、正文省略及独立状态观察兼容修正；精确CI #1043全11项成功，正式标签为[v3.3.7](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.7)。发布、安装、实际加载与完整重绑分别见[原版接续记录][continuation-3.3.7]。 |
-| 3.3.8 | `213dbea2` 的Skill目录、环境组合与完整快照变化检测修正；[CI #1046](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41081944936)全11项成功，正式标签为[v3.3.8](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.8)。发布、本机更新和实际加载见[原版接续记录][continuation-3.3.8]。 |
-| 3.3.9 | 退役确认、精确文本/部分输入视图、有限并发读取及既有经验/接续/交互控制指导修正；发行、CI和实际采用见[原版接续记录][continuation-3.3.9]，原失败及证据限制保持。 |
+| 3.3.5 | `9825f03f` 的 Goal 来源与续轮兼容补丁，保留身份、暂停与恢复校验；精确 CI 全 11 项通过。发行、本机采用及未完恢复条件分别见[原版接续记录][continuation-3.3.5]。 |
+| 3.3.6 | `fc30f8e6` 的推理设置、工具目录增量与新根 Goal 接续兼容补丁；精确 CI #1040 全 11 项成功，正式发行标签为[v3.3.6](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.6)。已核本机安装与实际加载，完整重绑仍待恢复。见[原版接续记录][continuation-3.3.6]。 |
+| 3.3.7 | `d972da27` 的用户目标设置/清除、正文省略及独立状态观察兼容修正；精确 CI #1043 全 11 项成功，正式标签为[v3.3.7](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.7)。发布、安装、实际加载与完整重绑分别见[原版接续记录][continuation-3.3.7]。 |
+| 3.3.8 | `213dbea2` 的 Skill 目录、环境组合与完整快照变化检测修正；[CI #1046](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41081944936) 全 11 项成功，正式标签为[v3.3.8](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.8)。发布、本机更新和实际加载见[原版接续记录][continuation-3.3.8]。 |
+| 3.3.9 | 退役确认、精确文本/部分输入视图、有限并发读取及既有经验/接续/交互控制指导修正；发行、CI 和实际采用见[原版接续记录][continuation-3.3.9]，原失败及证据限制保持。 |
 | 3.3.10 | 原生交接可选时间字段兼容、仓库转发与测试路径核验修正；验证、发行与实际采用状态见[原版接续记录][continuation-3.3.10]，不扩大实际恢复或收益承诺。 |
 | 3.3.11 | `3a39ed98` 的入口指导和维护验证修订；[发行原件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)与原 CI／采用记录各保其身份。 |
-| 3.3.12 | 取消、严格来源兼容和仓库验证器修正，细化既有核验指导；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.12)，提交 `e6b3594c5f56091ecf9a03d58a845c1a206c53cf`。C11 本地1461项及18案／17范围资格通过；托管、安装和实际加载分别见[原版接续记录][continuation-3.3.12]，不证明普遍收益。 |
-| 3.3.13 | 有界已批准命令前缀目录、精确空选区及普通输入UTC排序兼容；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.13)，提交 `2a1bf4cbb4e34de25cc144f1ef2693815dac3dfc`。精确r100候选通过1468项本地检查及原18案／17范围资格；托管终态、安装和实际加载分别见[原版接续记录][continuation-3.3.13]，历史角色及对照限制保持。 |
-| 3.3.14 | 资产回溯与开发／发布链维护：修正Shell观察、Git原件读取、CI取消条件及独立脚本入口；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.14)，提交 `55b675ff5ef02c8b09470328b71f1b549f4c7b14`。本地1483项及CI #1064十项通过；运行包仅版本清单变化。本机安装及当前聊天MCP采用已核，标签CI与收尾另见[原版接续记录][continuation-3.3.14]。 |
-| 3.3.15 | 维护者`check-snapshot --summary`可选控制台视图、有限已选版本契约及文档校准；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.15)，提交`f7bf747b950c777e717cc60760f13dc3397c730b`。本地1,487项及三静态、18案材料四轴和正式两阶段已核；包内仅版本清单变化。托管、安装、实际加载与收尾分别见[原版接续记录][continuation-3.3.15]，不签新运行能力或普遍收益。 |
-| 3.3.16 | 开发文档及资产维护、有限版本契约，统一ChatGPT/Codex、本地Work和已选VS Code入口说明；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16)，提交`df7a198853dc7e71e98cbd2362f5451dcbc18199`。1,487项本地回归、三静态、四轴审阅、正式两阶段和CI #1069十项均通过。包内仅版本与描述清单变化，本机安装、当前聊天新版加载和用户手动Hook允许已核，标签CI #1070十项成功。 [收尾记录](operations/PLAN-v3.3.md#3316-发行结果与收尾) |
+| 3.3.12 | 取消、严格来源兼容和仓库验证器修正，细化既有核验指导；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.12)，提交 `e6b3594c5f56091ecf9a03d58a845c1a206c53cf`。C11 本地 1,461 项及 18 案／17 范围资格通过；托管、安装和实际加载分别见[原版接续记录][continuation-3.3.12]，不证明普遍收益。 |
+| 3.3.13 | 有界已批准命令前缀目录、精确空选区及普通输入 UTC 排序兼容；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.13)，提交 `2a1bf4cbb4e34de25cc144f1ef2693815dac3dfc`。精确 r100 候选通过 1,468 项本地检查及原 18 案／17 范围资格；托管终态、安装和实际加载分别见[原版接续记录][continuation-3.3.13]，历史角色及对照限制保持。 |
+| 3.3.14 | 资产回溯与开发／发布链维护：修正 Shell 观察、Git 原件读取、CI 取消条件及独立脚本入口；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.14)，提交 `55b675ff5ef02c8b09470328b71f1b549f4c7b14`。本地 1,483 项及 CI #1064 十项通过；运行包仅版本清单变化。本机安装及当前聊天 MCP 采用已核，标签 CI 与收尾另见[原版接续记录][continuation-3.3.14]。 |
+| 3.3.15 | 维护者 `check-snapshot --summary` 可选控制台视图、有限已选版本契约及文档校准；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.15)，提交 `f7bf747b950c777e717cc60760f13dc3397c730b`。本地 1,487 项及三静态、18 案材料四轴和正式两阶段已核；包内仅版本清单变化。托管、安装、实际加载与收尾分别见[原版接续记录][continuation-3.3.15]，不签新运行能力或普遍收益。 |
+| 3.3.16 | 开发文档及资产维护、有限版本契约，统一 ChatGPT/Codex、本机 Work 和已选 VS Code 入口说明；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16)，提交 `df7a198853dc7e71e98cbd2362f5451dcbc18199`。1,487 项本地回归、三静态、四轴审阅、正式两阶段和 CI #1069 十项均通过。包内仅版本与描述清单变化，本机安装、当前聊天新版加载和用户手动 Hook 允许已核，标签 CI #1070 十项成功。[收尾记录](operations/PLAN-v3.3.md#3316-发行结果与收尾) |
 | 3.3.17 | 已核实配置 metadata 的兼容修复，补齐组合回归并隔离测试夹具前提。[发行源码](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17)为 `1fe60c2c7febd83c60287510873fe830642825f6`。1,492 项本地回归、三静态、四轴审阅及正式资格均通过。CI #1071 的 10 项通过，标签 CI #1072 补跑后累计 10 项通过。本机安装、当前聊天加载和用户手动允许新版 Hook 已核。详情见[收尾记录](operations/PLAN-v3.3.md#release-3.3.17-closeout)。 |
-| 3.3.18 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18)的精确源码为 `699b24c3092edbafc431f0760a539eeca3f175e3`。双语首页和架构图已更新，普通回执说明已精简。1,492 项本地回归、三项静态检查、独立审阅和正式验收通过，[CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) 全部 10 项通过。[标签 CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) 补跑后全部 10 项通过。 每次更新仍需手动允许 Hook。 |
+| 3.3.18 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18)的精确源码为 `699b24c3092edbafc431f0760a539eeca3f175e3`。双语首页和架构图已更新，普通回执说明已精简。1,492 项本地回归、三项静态检查、独立审阅和正式验收通过，[CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) 全部 10 项通过。[标签 CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) 补跑后全部 10 项通过。每次更新仍需手动允许 Hook。 |
 | 3.3.19 | 桌面安装助手现能说明两种 Hook 允许入口，CLI 可用 `/hooks`。四条安装命令指向已核验的发行标签。[正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
@@ -152,7 +152,7 @@ Agent 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目
 
 开发版 r154 的持久 Codex 会话在后续工具调用时，可以提醒助手核实上一次失败的效果。例如，浏览器测量失败时，助手仍可先交付依据原数值改好的图表，并说明哪些屏宽尚待实测。可从实际答复、成品和测量结果判断这次补救是否奏效。[开发条件与实测](operations/PLAN-v3.3.md#r154-work)
 
-在干净的完整 Git 检出中运行以下维护命令。维护目录保留本地原件时，请用贡献指南中的隔离快照检查。 [隔离检查](../CONTRIBUTING.md#load-and-validate-a-development-package)
+在干净的完整 Git 检出中运行以下维护命令。维护目录保留本地原件时，请用贡献指南中的隔离快照检查。[隔离检查](../CONTRIBUTING.md#load-and-validate-a-development-package)
 
 ```sh
 python -B -m yiyuan_accord verify-development --json

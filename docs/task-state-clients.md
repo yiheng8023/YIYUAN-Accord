@@ -1,6 +1,6 @@
 # MCP 任务状态调用指南
 
-3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 开发候选还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。 [公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
+3.3.19 提供本文的三个状态工具及 `coordinate_task_execution`。后者提供原生 Skill 库存、受托输入准备和有限新目标执行。3.3.20 开发候选还提供独立目录工具 `search_skill_catalog`，以及下文说明的同轮长输入复核与绑定反馈。各入口按实载版本使用宿主列出的工具。[公开发行范围](operations/BASELINE-v3.3.md) · [当前验证](operations/PLAN-v3.3.md#current-work) · [能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) · [接管接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)
 
 所属启动取消首片见[计划记录](operations/PLAN-v3.3.md#r79-首片所属启动取消与迟到效果核查2026-11-04)。执行接口的取消／期限信号覆盖所属版本查询与初始化等待，恢复reader同样接线；旧peer关闭后取消不再启动替换peer。`cancel`回执仍不等于效果全部停止。普通启动按`stateEvidence`定位并读取证据正文中的`nativeStartFailure`；恢复reader读`failure`及`targetRecoveryResource`中的`startupFailure`／`process`，分别核停止原因、先前错误及initialize请求关联和真实关闭事实。先前错误码缺省时保留null，不能补造；未返还owner／未审效果的原pending及租约保留，不自动重试或归还writer。该内部接线不增加用户状态参数或应用接续文档要求。
 
@@ -40,7 +40,7 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时省略接续关系。
 未决事项可在完整图或普通状态中读取。只请求图时，回复包含检查点定位，
 完整合同通过常规状态请求读取。
-图的读取沿用共享 MCP 处理器的执行观察。 [图格式与查询](architecture.md#querying-the-local-views)。
+图的读取沿用共享 MCP 处理器的执行观察。[图格式与查询](architecture.md#querying-the-local-views)。
 
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
@@ -350,4 +350,4 @@ bind 缺参时返回 `invalid-task-state-binding`、requiredFields/missingFields
 
 宿主拒绝可能发生在 adapter 前；按实际 disposition 保留未完成工作，不能换策略或路线绕过拒绝。App Server 的工具错误有结果，宿主拒绝无结果；其规范化结果不重复原始 MCP isError。管理记录、原生 metadata、工具 annotations、原因文字及本地谓词均不证明 permission、当前意图、写者所有权、接管或外部验收。[架构：调用身份与效果边界](architecture.md#current-candidate-and-scoped-connections)。
 
-本指南的模板用于构造参数。各版本实际接入、普通模型行为及正式验收按其原件核对。 [当前验证范围](operations/PLAN-v3.3.md#current-work) · [验收判据](operations/ACCEPTANCE-v3.3.md)
+本指南的模板用于构造参数。各版本实际接入、普通模型行为及正式验收按其原件核对。[当前验证范围](operations/PLAN-v3.3.md#current-work) · [验收判据](operations/ACCEPTANCE-v3.3.md)

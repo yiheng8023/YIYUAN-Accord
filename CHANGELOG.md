@@ -2,52 +2,48 @@
 
 ## 3.3.20
 
-- 原生中断积累超过 32 项未决时，兼容版本可以保留或据原件逐项处置。回退到 3.3.19 前，先将未决减至 32 项及以下，再核对旧版读取、续绑和暂停状态。[回退条件](docs/task-state-clients.md)
+本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核实同一任务的本地编排、执行与 Accord 实际作用。本期还验证了 Claude Code、Antigravity、Pi 和 DeepSeek Harness 的开发适配或宿主入口，具体范围见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。[各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
 
-- Codex SDK 的连接所有者可在普通模型回合完成后核对业务结果。源端确实缺少履职权限、同一任务允许继任时，可以依据原生回执发起冷接管。暂停和效果不明可保留在源端。[连接所有者接口](plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
+### 入口与宿主范围
 
-- 修复 Codex 0.172.0 已确认交权提议后，控制器因完成通知附带可选 token 计数而拒绝继续的问题。 [原生通知与复现](docs/operations/PLAN-v3.3.md#current-work)
-
-- 受控 App Server 的交权工具和连续性 Skill 现向模型说明独占写权的转移入口，以及平行子任务的权限边界。 [实测记录](docs/operations/PLAN-v3.3.md#current-work)
-
-本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核同一任务的本地编排、执行与 Accord 实际作用。本期还验证了 Claude Code、Antigravity、Pi 和 DeepSeek Harness 的开发适配或宿主入口，具体范围见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。 [各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
-
-- 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
-
-- 交接应用图重开账本时使用只读连接，可以读取尚未合并的 WAL。[图复验](docs/operations/PLAN-v3.3.md#current-work)
-- Pi 源码预览可独立构建，补充项目 Skill 发现、显式调用和会话续接的原生指引。DeepSeek 首用示例支持两版 Windows PowerShell，已有目标时拒绝覆盖并返回失败。[Pi 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [DeepSeek 首用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use)
-
-- 获准写入的接收方在首次续作时会收到账本已确认的写权分配、提交修订和审批依据，可据实完成作用域内的交付。[写权回执与核验](docs/operations/PLAN-v3.3.md#r204-writer-assignment)
-
-- 修复 Windows 接管时的误停。目标持独占句柄写入已授权文件期间，源端继续核验保护输入，文件的实际内容在回合结束后严格回读。[复现与修复](docs/operations/PLAN-v3.3.md#r205-in-flight-output)
-
-- 冷接收可在同一目标按已核缺口继续只读补交。图显示补交的原生入站项。账本已记录暂停或取消，且原目标连接的自然关闭可核实时，恢复入口可在同一控制器或重连后复核长输入、实际效果及当前写者。补交、交权和目标文件写入已在使用固定模型响应的 Windows App Server 中贯通。 [开发原件](docs/operations/PLAN-v3.3.md#current-work)
-
-- 修复 SDK 接管后核对 SQLite 租约时因新增结算字段而拒绝继续的问题。SDK 允许未结算记录进入原有恢复校验。交权须核实当前授权、源修订和租约。已结算记录继续受防重放约束。[当前回归](docs/operations/PLAN-v3.3.md#current-work)
-
-- 恢复交接时保留实际的暂停或取消原因。登记恢复操作前复用同一 SQLite 句柄核对原记录和租约，失败时保留明确的清理责任。[恢复核查](docs/operations/PLAN-v3.3.md#current-work)
-
-- 普通软件工程任务可按用户的语言发现并采用已启用的 Skill。语义浏览优先展示本机已启用的独立工作流，有用的工作流进入选择范围后由宿主按实际任务判断。默认显式工作流核验后可在当前任务取得原文，委托时可提交原生 Skill 项。 [当前功能与原件](docs/operations/PLAN-v3.3.md#r197-skill-adoption)
-- 修复启用新插件后按任务检索可能漏掉其 Skill 的问题。新的原生查询按自身启动情况核实插件发现，未核到的部分会明确提示。 [复现与验证](docs/operations/PLAN-v3.3.md#r207-skill-catalog)
-
-- 新增两种只读图查询。维护侧可按职责找到宿主接口、测试案例及关联验收，也可查询冻结候选的已核结论和缺口。应用侧在已对账的本机根任务中显示目标、受保护输入、要求输出和未决责任。可按文件追查需要复核的交付，即使它还满足变化前的输出条件。已在同一任务中实测压缩后的接续。 [图查询的用法与依据](docs/architecture.md#querying-the-local-views)
-- 修复长任务的应用图超限。图可保留目标、未决责任及其来源，过长的正文显示带检查点指针的预览。[图查询接口](docs/task-state-clients.md)
-- 细化输入隔离提示。当前原生请求完整、必要材料齐备且已核授权和独立性的只读任务可先交付。依赖未决状态的步骤继续走原有核对和令牌回放。 [隔离验证](docs/operations/PLAN-v3.3.md#r196-independent-work)
-
-- 修正验收器对已选入口模式和同一业务因果顺序的漏核。长聊天收到待配对的用量时保留已核进展，并提示可独立推进的小步或准备恢复。压缩快照沿用输入原件的覆盖标签。 [核查与发布边界](docs/operations/PLAN-v3.3.md#r181-work)
-- 修复子任务查询已装 Skill 受阻后无路可走、复制历史后漏读子线程实际配置，以及全部保留旧成果也能通过“实际纠正”验收的问题。普通入口在派发时要求按任务选择模型、推理强度和历史，并核对有效配置。[原生记录与验收范围](docs/operations/PLAN-v3.3.md#r153-work)
-
-- 用户只提目标时，协调者可沿已有委托，通过宿主显式调用默认要求点名的 Skill。调用记录区分谁先选择、谁实际分派，历史成果用于当前验收时逐项核原件。修正长安装路径下的启动指导，并在交接前核接收方实际目录。普通入口在重试前核先前结果，支持按需分支核验并汇回主线。双语 README 增加同一首用任务的交付耗时与用量图。[功能复核与验收要求](docs/operations/ACCEPTANCE-v3.3.md#r152-functions)
-
-- 修复市场插件的 Skill 能被发现、却因名称带插件前缀而无法准备调用的问题。结构化 Skill 输入和 CLI 入口均已核到正文送达，作者保留给用户的 Skill 仍受其原策略约束。[固定版本实测](docs/operations/PLAN-v3.3.md#r151-work)
-- 在仅有宿主和 Accord 的 Ubuntu 配置中，实测交出一份可用的本地文件交接说明，安装辅助与失败原件均已保留。开发指引要求助手遇到实质缺口时比较宿主市场或公开网络上的工具，由用户确认新增安装。普通任务自主发现、实际采用和后续退出仍分项验收。 [初装原件及后续验证](docs/operations/PLAN-v3.3.md#r180-work)
-- Codex 的原生 Skill 库存可以按任务词查询完整简介。协调器在准备委托调用时会核对所选 Skill 的来源策略，尊重保留给用户的调用。普通维护入口补充了何时比较外部能力、怎样核实接收方的第一项实际工作及未决效果。[实际观察与验收状态](docs/operations/PLAN-v3.3.md#r149-work)
-- 修复 ChatGPT/Codex 桌面压缩后的用量读取。宿主已给出重建后的用量，随后才通知压缩完成时，Accord 可以在同一任务内核实并沿用该读数。压缩恢复入口会结合已验证进展、下一步工作和验证余量复查是否需要交接。[本轮核查](docs/operations/PLAN-v3.3.md#r148-work)
 - ChatGPT/Codex 安装助手补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
 - 中英文快速安装说明将登记市场来源、安装并启用插件分成两步，并链接各入口的运行条件。[中文版](README.zh-CN.md#开始使用) · [英文版](README.md#get-started)
-- 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。主验证工作流在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。双语安装示例的检查现会核对公开标签实际指向的提交。[贡献指南](CONTRIBUTING.md)
 - Pi 开发扩展可按会话加载普通任务指导。一组启用、一组未启用的隔离会话都交付了可用的 Hook 文案改动。[实际对照](research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
+- Pi 源码预览可独立构建，补充项目 Skill 发现、显式调用和会话续接的原生指引。DeepSeek 首用示例支持两版 Windows PowerShell，已有目标时拒绝覆盖并返回失败。[Pi 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [DeepSeek 首用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use)
 - Claude 开发包从共用源码构建，可移开整个 Codex 目录再生成。迁移时核对了 Claude dev.4，插件成员和市场清单逐字节一致。[构建与入口](docs/architecture.md#local-claude-code-candidate)
+
+### 状态恢复、任务连续性与应用图
+
+- 新增两种只读图查询。维护侧可按职责找到宿主接口、测试案例及关联验收，也可查询冻结候选的已核结论和缺口。应用侧在已对账的本机根任务中显示目标、受保护输入、要求输出和未决责任。可按文件追查需要复核的交付，即使它还满足变化前的输出条件。已在同一任务中实测压缩后的接续。[图查询的用法与依据](docs/architecture.md#querying-the-local-views)
+- 修复长任务的应用图超限。图可保留目标、未决责任及其来源，过长的正文显示带检查点指针的预览。[图查询接口](docs/task-state-clients.md)
+- 细化输入隔离提示。当前原生请求完整、必要材料齐备且已核授权和独立性的只读任务可先交付。依赖未决状态的步骤继续走原有核对和令牌回放。[隔离验证](docs/operations/PLAN-v3.3.md#r196-independent-work)
+- 修复 ChatGPT/Codex 桌面压缩后的用量读取。宿主已给出重建后的用量，随后才通知压缩完成时，Accord 可以在同一任务内核实并沿用该读数。压缩恢复入口会结合已验证进展、下一步工作和验证余量复查是否需要交接。[本轮核查](docs/operations/PLAN-v3.3.md#r148-work)
+- 修正验收器对已选入口模式和同一业务因果顺序的漏核。长聊天收到待配对的用量时保留已核进展，并提示可独立推进的小步或准备恢复。压缩快照沿用输入原件的覆盖标签。[核查与发布边界](docs/operations/PLAN-v3.3.md#r181-work)
+- 原生中断积累超过 32 项未决时，兼容版本可以保留或据原件逐项处置。回退到 3.3.19 前，先将未决减至 32 项及以下，再核对旧版读取、续绑和暂停状态。[回退条件](docs/task-state-clients.md)
+
+### 原生能力、Skill 发现与交接
+
+- 普通软件工程任务可按用户的语言发现并采用已启用的 Skill。语义浏览优先展示本机已启用的独立工作流，有用的工作流进入选择范围后由宿主按实际任务判断。默认显式工作流核验后可在当前任务取得原文，委托时可提交原生 Skill 项。[当前功能与原件](docs/operations/PLAN-v3.3.md#r197-skill-adoption)
+- 修复启用新插件后按任务检索可能漏掉其 Skill 的问题。新的原生查询按自身启动情况核实插件发现，未核到的部分会明确提示。[复现与验证](docs/operations/PLAN-v3.3.md#r207-skill-catalog)
+- Codex 的原生 Skill 库存可以按任务词查询完整简介。协调器在准备委托调用时会核对所选 Skill 的来源策略，尊重保留给用户的调用。普通维护入口补充了何时比较外部能力、怎样核实接收方的第一项实际工作及未决效果。[实际观察与验收状态](docs/operations/PLAN-v3.3.md#r149-work)
+- 用户只提目标时，协调者可沿已有委托，通过宿主显式调用默认要求点名的 Skill。调用记录区分谁先选择、谁实际分派，历史成果用于当前验收时逐项核原件。修正长安装路径下的启动指导，并在交接前核接收方实际目录。普通入口在重试前核先前结果，支持按需分支核验并汇回主线。双语 README 增加同一首用任务的交付耗时与用量图。[功能复核与验收要求](docs/operations/ACCEPTANCE-v3.3.md#r152-functions)
+- 修复市场插件的 Skill 能被发现、却因名称带插件前缀而无法准备调用的问题。结构化 Skill 输入和 CLI 入口均已核到正文送达，作者保留给用户的 Skill 仍受其原策略约束。[固定版本实测](docs/operations/PLAN-v3.3.md#r151-work)
+- 在仅有宿主和 Accord 的 Ubuntu 配置中，实测交出一份可用的本地文件交接说明，安装辅助与失败原件均已保留。开发指引要求助手遇到实质缺口时比较宿主市场或公开网络上的工具，由用户确认新增安装。普通任务自主发现、实际采用和后续退出仍分项验收。[初装原件及后续验证](docs/operations/PLAN-v3.3.md#r180-work)
+- 修复子任务查询已装 Skill 受阻后无路可走、复制历史后漏读子线程实际配置，以及全部保留旧成果也能通过“实际纠正”验收的问题。普通入口在派发时要求按任务选择模型、推理强度和历史，并核对有效配置。[原生记录与验收范围](docs/operations/PLAN-v3.3.md#r153-work)
+- 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
+- 获准写入的接收方在首次续作时会收到账本已确认的写权分配、提交修订和审批依据，可据实完成作用域内的交付。[写权回执与核验](docs/operations/PLAN-v3.3.md#r204-writer-assignment)
+- 修复 Windows 接管时的误停。目标持独占句柄写入已授权文件期间，源端继续核验保护输入，文件的实际内容在回合结束后严格回读。[复现与修复](docs/operations/PLAN-v3.3.md#r205-in-flight-output)
+- 交接应用图重开账本时使用只读连接，可以读取尚未合并的 WAL。[图复验](docs/operations/PLAN-v3.3.md#current-work)
+- 冷接收可在同一目标按已核缺口继续只读补交。图显示补交的原生入站项。账本已记录暂停或取消，且原目标连接的自然关闭可核实时，恢复入口可在同一控制器或重连后复核长输入、实际效果及当前写者。补交、交权和目标文件写入已在使用固定模型响应的 Windows App Server 中贯通。[开发原件](docs/operations/PLAN-v3.3.md#current-work)
+- Codex SDK 的连接所有者可在普通模型回合完成后核对业务结果。源端确实缺少履职权限、同一任务允许继任时，可以依据原生回执发起冷接管。暂停和效果不明可保留在源端。[连接所有者接口](plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
+- 修复 Codex 0.172.0 已确认交权提议后，控制器因完成通知附带可选 token 计数而拒绝继续的问题。[原生通知与复现](docs/operations/PLAN-v3.3.md#current-work)
+- 受控 App Server 的交权工具和连续性 Skill 现向模型说明独占写权的转移入口，以及平行子任务的权限边界。[实测记录](docs/operations/PLAN-v3.3.md#current-work)
+- 修复 SDK 接管后核对 SQLite 租约时因新增结算字段而拒绝继续的问题。SDK 允许未结算记录进入原有恢复校验。交权须核实当前授权、源修订和租约。已结算记录继续受防重放约束。[当前回归](docs/operations/PLAN-v3.3.md#current-work)
+- 恢复交接时保留实际的暂停或取消原因。登记恢复操作前复用同一 SQLite 句柄核对原记录和租约，失败时保留明确的清理责任。[恢复核查](docs/operations/PLAN-v3.3.md#current-work)
+
+### 生命周期、兼容与维护
+
+- 仓库开发与验证采用 Python 3.13–3.15，以 3.15 为基准。主验证工作流在 Windows、macOS 配置首尾两个版本，在 Ubuntu 覆盖全部三个版本。双语安装示例的检查现会核对公开标签实际指向的提交。[贡献指南](CONTRIBUTING.md)
 
 ## 3.3.19（2026-11-21）
 
