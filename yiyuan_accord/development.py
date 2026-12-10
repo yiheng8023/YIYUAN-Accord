@@ -292,7 +292,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
                 build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
                 if package_version == "3.3.20":
-                    en = "50ac126e3280eb249e4d664b8cc1e0ead683420b5240da599dee6bcfd7273012", 5811
+                    en = "c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234", 5865
                     zh = "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f", 4157
                 elif build and int(build[1]) >= 78:
                     en = "1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff", 5825

@@ -40,7 +40,7 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时省略接续关系。
 未决事项可在完整图或普通状态中读取。只请求图时，回复包含检查点定位，
 完整合同通过常规状态请求读取。
-图的读取沿用共享 MCP 处理器的执行观察。[图格式与查询](architecture.md#querying-the-local-views)。
+图的读取沿用共享 MCP 处理器的执行观察。受管执行的来源失效时，处理器可能停止当前任务中已有的受管执行并保留操作证据。[图格式与查询](architecture.md#querying-the-local-views)。
 
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。

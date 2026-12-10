@@ -1931,7 +1931,7 @@ function entryGuidance(eventContext = '', entryFile = __filename) {
   };
   const original = readGuidance(foundation, 8000);
   // Pin the approved English translation for this build, including its CRLFs.
-  if (sha(Buffer.from(original, 'utf8')) !== '50ac126e3280eb249e4d664b8cc1e0ead683420b5240da599dee6bcfd7273012') fail('entry-guidance-unavailable');
+  if (sha(Buffer.from(original, 'utf8')) !== 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234') fail('entry-guidance-unavailable');
   if (!/^# Idea-Driven Long-Term Evolution Meta-Guidance Framework\r?\n/.test(original) ||
       !original.includes('Authority: Execution guidance only; not a fact source, release authority, or') ||
       !original.trimEnd().endsWith('refinement.')) fail('entry-guidance-unavailable');
