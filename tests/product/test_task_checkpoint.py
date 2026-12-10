@@ -755,9 +755,9 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         package = shutil.copytree(CODEX_PACKAGE, self.root / 'meta-package')
         foundation = package / FOUNDATION
         original = foundation.read_bytes()
-        self.assertEqual(len(original), 5825)
+        self.assertEqual(len(original), 5811)
         self.assertEqual(hashlib.sha256(original).hexdigest(),
-                         '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff')
+                         '50ac126e3280eb249e4d664b8cc1e0ead683420b5240da599dee6bcfd7273012')
         result = self.read_packaged_guidance(package)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count(original), 1)
