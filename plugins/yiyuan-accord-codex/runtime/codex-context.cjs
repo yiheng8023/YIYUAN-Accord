@@ -919,7 +919,7 @@ function composerEnvironmentDate(line, turnId) {
 // An AGENTS.md refresh has a user-role carrier. Require the native producer,
 // the workspace wrapper and the adjacent world-state copy of its exact text.
 function workspaceGuidanceText(line, binding, turnId) {
-  if (!hostInstructionMessage(line, turnId, ['agents_md.instructions'])) return null;
+  if (!hostInstructionMessage(line, turnId, ['agents_md.instructions'], line.metadata?.model_search_state === undefined)) return null;
   const prefix = `# AGENTS.md instructions for ${binding.cwd}\n\n<INSTRUCTIONS>\n` +
     'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n';
   const full = line.payload.content[0].text, suffix = '\n</INSTRUCTIONS>';
@@ -2683,7 +2683,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       continue;
     }
     const kind = user && payload.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
-    if (kind === 'agents_md.instructions' && (sealed || freshRoot && extension.multipleRoots && rootEdge?.complete && !rebuild)) {
+    if (kind === 'agents_md.instructions' && (sealed || !rebuild && (freshRoot
+        ? extension.multipleRoots && rootEdge?.complete
+        : !ancestor && !pendingResume && !chain && !update && !interrupted && !noActiveTurn &&
+          turn === suffix.turnId && hookAt !== null && rolloutUtcTime(line.timestamp) >= hookAt &&
+          !sourced.some(record => record.sourceRef === location)))) {
       const body = workspaceGuidanceText(line, binding, turn);
       if (!body) return empty('native-input-control-unrecognized');
       guidance = {section: 'agents_md', state: {agents_md: {text: body}}, disposition: 'host-workspace-instructions-require-review'};

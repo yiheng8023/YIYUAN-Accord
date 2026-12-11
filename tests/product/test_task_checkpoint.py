@@ -4438,8 +4438,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
             with self.subTest(later_input_milliseconds=offset, captured_by_hook=captured):
                 self.setUp()
                 self.native_context()
-                transcript = self.rollout_path()
-                rows = [json.loads(line) for line in transcript.read_bytes().splitlines()]
+                transcript, rows = self.read_current_rollout()
                 context_at = datetime.fromisoformat(rows[1]['timestamp'])
                 rows[2]['timestamp'] = (context_at + timedelta(milliseconds=2)).isoformat()
                 self.write_rollout(transcript, rows)
@@ -4553,6 +4552,9 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         self.assert_unknown(evidence, 'native-input-control-unrecognized')
 
     def test_approved_prefix_directory_rejects_unproved_controls(self):
+        def assert_rejected():
+            self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
+
         prefixes = {'approved_command_prefixes': [['example-command']]}
         for state in (
             {'permissions': {**prefixes, 'instructions': 'A different permission rule'}},
@@ -4569,8 +4571,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 self.native_context()
                 self.append_timed_rows([{'ordinal': 42, 'type': 'world_state',
                     'payload': {'full': False, 'state': state}}])
-                evidence = self.input_evidence()
-                self.assert_unknown(evidence, 'native-input-control-unrecognized')
+                assert_rejected()
 
         for alter in (
             {'timestamp': '2000-01-01T00:00:00Z'}, {'timestamp': 9999},
@@ -4582,13 +4583,11 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                 self.native_context()
                 self.append_timed_rows([{'ordinal': 42, 'type': 'world_state',
                     'payload': {'full': False, 'state': {'permissions': prefixes}}, **alter}])
-                evidence = self.input_evidence()
-                self.assert_unknown(evidence, 'native-input-control-unrecognized')
+                assert_rejected()
 
         self.setUp()
         self.native_context()
-        transcript = self.rollout_path()
-        rows = [json.loads(line) for line in transcript.read_bytes().splitlines()]
+        transcript, rows = self.read_current_rollout()
         context_at = datetime.fromisoformat(rows[1]['timestamp'])
         rows[2]['timestamp'] = (context_at + timedelta(milliseconds=2)).isoformat()
         base = ''.join(json.dumps(row) + '\n' for row in rows)
@@ -4596,8 +4595,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         delta = self.approved_prefix_directory()
         delta['timestamp'] = (context_at + timedelta(milliseconds=1)).isoformat()
         self.append_timed_rows([delta])
-        evidence = self.input_evidence()
-        self.assert_unknown(evidence, 'native-input-control-unrecognized')
+        assert_rejected()
 
         transcript.write_text(base, encoding='utf-8')
         delta['timestamp'] = (context_at + timedelta(milliseconds=3)).isoformat()
@@ -4605,8 +4603,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
         self.append_timed_rows([delta, {
             'type': 'event_msg', 'timestamp': rows[2]['timestamp'], 'payload': {
                 'type': 'task_complete', 'turn_id': turn, 'root_turn_id': turn, 'error': None}}])
-        evidence = self.input_evidence()
-        self.assert_unknown(evidence, 'native-input-control-unrecognized')
+        assert_rejected()
 
         for position in ('completed', 'next-started', 'both'):
             with self.subTest(position=position):
@@ -4622,8 +4619,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
                     boundary.append(rollout_event('task_started',
                         turn_id='next-turn', root_turn_id='next-turn'))
                 self.append_timed_rows([*boundary, self.approved_prefix_directory()])
-                evidence = self.input_evidence()
-                self.assert_unknown(evidence, 'native-input-control-unrecognized')
+                assert_rejected()
 
         self.setUp()
         self.native_context()
@@ -4632,8 +4628,7 @@ class ApprovalPrefixDirectoryNativeTests(NativeStateMcpFixture, unittest.TestCas
             self.turn_context_record('unproved-turn', meta['model']),
             {'ordinal': 42, 'type': 'world_state', 'payload': {'full': False, 'state': {'permissions': prefixes}}},
         ])
-        evidence = self.input_evidence()
-        self.assert_unknown(evidence, 'native-input-control-unrecognized')
+        assert_rejected()
 
 
 class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
@@ -4747,12 +4742,10 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 targets[owner][field] = value
                 raw = json.dumps(variant).encode() + b'\n'
                 transcript.write_bytes(prefix + raw + suffix)
-                evidence = self.input_evidence()
-                self.assert_unknown(evidence, 'native-input-origin-unavailable')
+                self.assert_unknown(self.input_evidence(), 'native-input-origin-unavailable')
                 if meta['content_item_kinds'] != ['user.text']:
                     transcript.write_bytes(prefix + suffix + raw)
-                    evidence = self.input_evidence()
-                    self.assert_unknown(evidence, 'native-input-control-unrecognized')
+                    self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
 
         transcript.write_bytes(prefix + suffix)
         turn = self.turn_metadata['turn_id']
@@ -4761,8 +4754,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 turn_id=turn, root_turn_id=turn, error=None),
             self.empty_selection_record(),
         ])
-        evidence = self.input_evidence()
-        self.assert_unknown(evidence, 'native-input-control-unrecognized')
+        self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
 
         transcript.write_bytes(prefix + suffix)
         bound = self.native_input_preview()
@@ -4770,8 +4762,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
             result='Preserve original source', inputs=[], outputs=[{'path': 'report.txt'}],
             nextAction='Review', canContinue=True)['isError'])
         transcript.write_bytes(prefix + json.dumps(row).encode() + b'\n' + suffix)
-        evidence = self.input_evidence()
-        self.assert_unknown(evidence, 'native-input-evidence-changed')
+        self.assert_unknown(self.input_evidence(), 'native-input-evidence-changed')
 
 
 class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
@@ -5027,6 +5018,15 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
 
         message = self.context_message
 
+        host_metadata = dict(producer, model_search_state='unused')
+
+        def guidance_pair(turn, metadata):
+            instructions = (f'# AGENTS.md instructions for {self.work}\n\n<INSTRUCTIONS>\n'
+                'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n'
+                'Retain the sources.\n</INSTRUCTIONS>')
+            host = message(turn, instructions, 'agents_md.instructions', {'provenance': {'type': 'agents_md'}}, 'user')
+            return [dict(host, metadata=metadata), rr('world_state', {'full': False, 'state': {'agents_md': {'text': 'Retain the sources.'}}})]
+
         def replace_tail(at, data):
             with transcript.open('r+b') as s:
                 s.seek(at)
@@ -5134,12 +5134,7 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             prompt = f'Continue in {turn}.'
             boundary.extend([root_context(turn), rollout_text_message(prompt)])
             if n == 0 and multiple:
-                instructions = (f'# AGENTS.md instructions for {self.work}\n\n<INSTRUCTIONS>\n'
-                    'These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n'
-                    'Retain the sources.\n</INSTRUCTIONS>')
-                host = message(turn, instructions, 'agents_md.instructions', {'provenance': {'type': 'agents_md'}}, 'user')
-                host_metadata = dict(producer, model_search_state='unused')
-                boundary.extend([dict(host, metadata=host_metadata), rr('world_state', {'full': False, 'state': {'agents_md': {'text': 'Retain the sources.'}}})])
+                boundary.extend(guidance_pair(turn, host_metadata))
             if n == 1 and multiple:
                 date = self.environment_context_payload(turn)
                 date['content'][0]['text'] = ('<environment_context>\n  <current_date>2026-12-03</current_date>\n'
@@ -5306,14 +5301,17 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             submit_turn(next_turn, later, rows)
             eq(seal(rebound['revision'])['unresolved'], saved['unresolved'])
             return
-        if multiple:
-            reread = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
-            proof = reread['nativeInputEvidence']
+        def refresh_controls():
+            proof = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']['nativeInputEvidence']
             isT(proof['latestNativeInputsComplete'], proof)
-            controls = [item for item in proof['controls'] if item.get('section') in ('agents_md', 'environments') and item.get('messageSourceRef')]
-            eq([item['section'] for item in controls], ['agents_md', 'environments'])
             isF(proof['sourceReleaseAllowed'])
             isT(proof['records'][-1]['hookMatched'])
+            eq(proof['records'][-1]['promptSha256'], rcpt()['promptSha256'])
+            return [c for c in proof['controls'] if c.get('section') in ('agents_md', 'environments') and c.get('messageSourceRef')]
+
+        if multiple:
+            controls = refresh_controls()
+            eq([c['section'] for c in controls], ['agents_md', 'environments'])
             notice = sc(resumed)['observation']['reviewAffectedWork']
             for key in ('messageSourceRef', 'messageSha256', 'sourceRef', 'recordSha256'):
                 for control in controls:
@@ -5337,11 +5335,16 @@ class LongCapturedMediaTests(NativeStateMcpFixture, unittest.TestCase):
             boundary = root_boundary(updated, next_turn, completed_at=4)
             boundary.append(root_context(next_turn))
             revision = state['revision']
-            for turn, prefix in [(updated, []), (next_turn, boundary)]:
+            refresh = guidance_pair(updated, producer) if variant == 'multiple' else []
+            for turn, prefix in [(updated, refresh), (next_turn, boundary)]:
                 prompt = f'Continue the ordinary work in {turn}.'
                 submit_turn(turn, prompt, [*prefix, rollout_text_message(prompt)])
                 epoch = rcpt()['epoch']
                 saved = seal(revision, epoch)
+                if prefix is refresh and refresh:
+                    old, date, new = refresh_controls()
+                    eq(new['section'], 'agents_md')
+                    self.assertNotEqual(new['messageSourceRef'], new['sourceRef'])
                 revision += 1
                 eq((saved['revision'], saved['epoch']), (revision, epoch))
                 eq((saved['mode'], saved['reason'], saved['unresolved']), ('paused', 'Wait for the owner', state['unresolved']))

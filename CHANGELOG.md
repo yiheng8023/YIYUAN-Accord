@@ -1,5 +1,9 @@
 # 更新日志
 
+## 未发布
+
+- 修复 Codex 在同一轮中刷新工作区 `AGENTS.md` 后，长聊天可能无法核对下一条用户输入的问题。读取器分别核实宿主刷新记录和用户输入回执，保留已有暂停与未决事项。[兼容性说明](docs/task-state-clients.md#同一轮中的工作区指引刷新)
+
 ## 3.3.20
 
 本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核实同一任务的本地编排、执行与 Accord 实际作用。本期还验证了 Claude Code、Antigravity、Pi 和 DeepSeek Harness 的开发适配或宿主入口，具体范围见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。[各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
