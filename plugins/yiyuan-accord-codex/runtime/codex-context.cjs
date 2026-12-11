@@ -750,20 +750,22 @@ function approvedPrefixDirectoryDelta(line) {
 const COMPOSER_PERMISSION_NOTES = ['host_skills.instructions', 'permissions.approved_command_prefix_saved',
   'collaboration_mode.instructions'];
 
+function cloudBudget(skills) {
+  const a = skills?.allocation;
+  return producerKeys(skills, ['allocation']) && producerKeys(a, ['totalBudget', 'cloudLimit']) &&
+    producerKeys(a.totalBudget, ['tokens']) && integer(a.totalBudget.tokens) && integer(a.cloudLimit);
+}
+
 function composerModelDelta(line, edge = {}) {
   const {includesPermissionDirectory, currentDate, toolCatalog} = edge;
   const p = line?.payload, state = p?.state, model = state?.model;
-  const allocation = state?.cloud_skills?.allocation;
   const sections = ['cloud_skills', 'collaboration_mode', 'model'];
   const catalog = includesPermissionDirectory || toolCatalog;
   if (catalog) sections.push('environments', 'host_skills', toolCatalog ? 'tools' : 'permissions');
   else if (currentDate) sections.push('environments');
   if (!(line?.type === 'world_state' && producerKeys(line, ['ordinal', 'payload', 'timestamp', 'type']) &&
     producerKeys(p, ['full', 'state']) && p.full === false &&
-    producerKeys(state, sections) && producerKeys(state.cloud_skills, ['allocation']) &&
-    producerKeys(allocation, ['totalBudget', 'cloudLimit']) &&
-    producerKeys(allocation.totalBudget, ['tokens']) &&
-    integer(allocation.totalBudget.tokens) && integer(allocation.cloudLimit) &&
+    producerKeys(state, sections) && cloudBudget(state.cloud_skills) &&
     producerKeys(model, toolCatalog ? ['model'] : ['model', 'instructions']) && boundedText(model.model, 200) &&
     (toolCatalog || instructionDigest(model.instructions)) &&
     producerKeys(state.collaboration_mode, ['model']) && state.collaboration_mode.model === model.model)) return null;
@@ -828,10 +830,8 @@ function retryModelDelta(line, expectedModel, boundaryMode, ctx) {
   if (Object.hasOwn(state, 'permissions') &&
       !approvedPrefixDirectoryDelta({...line, payload: {full: false, state: {permissions: state.permissions}}})) return null;
   if (Object.hasOwn(state, 'cloud_skills')) {
-    const a = state.cloud_skills?.allocation;
-    if (!producerKeys(state.cloud_skills, ['allocation']) ||
-        a !== null && (!producerKeys(a, ['totalBudget', 'cloudLimit']) ||
-          !producerKeys(a.totalBudget, ['tokens']) || !integer(a.totalBudget.tokens) || !integer(a.cloudLimit))) return null;
+    const skills = state.cloud_skills;
+    if (!cloudBudget(skills) && !(producerKeys(skills, ['allocation']) && skills.allocation === null)) return null;
   }
   const rest = Object.fromEntries(Object.entries(state).filter(([k]) => !['model', 'collaboration_mode', 'cloud_skills', 'permissions'].includes(k)));
   if (Object.keys(rest).length) {
@@ -1049,7 +1049,10 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   const at = rolloutUtcTime(line.timestamp);
   const directoryOpen = edge?.turnId && !edge.direct && !edge.directory && !edge.usageHash;
   const date = multipleRoots && directoryOpen && !edge.currentDate && composerEnvironmentDate(line, edge.turnId);
-  const catalog = directoryOpen && (toolDirectoryFrame(line, edge.turnId) ? 'tools' :
+  const refresh = directoryOpen && edge.catalogOrdinal == null && !edge.currentDate && !edge.commandSessions &&
+    edge.candidateModel === edge.fromModel && hostInstructionMessage(line, edge.turnId, ['model.instructions'], true) &&
+    /^<model_instructions>[\s\S]+<\/model_instructions>$/u.test(line.payload.content[0].text);
+  const catalog = directoryOpen && (refresh ? 'model' : toolDirectoryFrame(line, edge.turnId) ? 'tools' :
     hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) && 'host_skills');
   const kinds = line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
   const commandSessions = multipleRoots && directoryOpen && !edge.commandSessions &&
@@ -1080,13 +1083,23 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     if (event === 'task_started') next.attribution = line.payload.turn_attribution;
     return {...next, multipleRoots};
   }
+  // The same model can refresh its instructions and cloud allocation together.
+  // Accept only the adjacent pair, followed by the unchanged permission context.
+  if (edge.refresh) {
+    const state = line.payload?.state;
+    if (!edge.directory) return producerKeys(state, ['model', 'cloud_skills']) &&
+      cloudBudget(state.cloud_skills) && directoryDelta(line, true) &&
+      {...edge, directory: true, ordinal: line.ordinal, at};
+    return checkpointRootContext(edge, line, binding, previousContext) &&
+      {...edge, complete: true, context: line.payload};
+  }
   if (date) return {...edge, ordinal: line.ordinal, at, currentDate: date, dateOrdinal: line.ordinal};
   if (commandSessions) return {...edge, commandSessions: true, ordinal: line.ordinal, at};
   if (catalog) {
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
     return line.ordinal - first < 16 && composerCollaborationMatches(settings?.collaboration_mode, edge.mode, settings?.model) &&
       checkpointPermissionsMatch(previousContext, settings, 'settings') &&
-      {...edge, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), catalog], ordinal: line.ordinal, at};
+      {...edge, refresh, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), catalog], ordinal: line.ordinal, at};
   }
   if (!edge.direct && !edge.directory && directoryDelta(line) &&
       (edge.catalogs || []).every(key => Object.hasOwn(line.payload.state, key)) &&
@@ -2346,6 +2359,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (matched !== null) renewalCandidate = null;
     }
     const freshRoot = crossExtension && row.offset >= sameTurnFrom;
+    // A second close or another control cannot discard a partially matched pair.
+    const pending = freshRoot ? rootEdge : composerBoundary;
+    if (pending?.refresh && !pending.complete &&
+        line.type !== (pending.directory ? 'turn_context' : 'world_state')) return empty('native-input-control-unrecognized');
     const orderedSuffix = freshRoot && extension.multipleRoots;
     const gap = !integer(line.ordinal) || previousOrdinal !== null && line.ordinal !== previousOrdinal + 1;
     if (gap) lastOrdinalGap = row.offset;
@@ -2923,13 +2940,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else if (composerBoundary?.updated) {
       composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
       if (!composerBoundary) return empty('native-input-control-unrecognized');
-    } else if ((sealed || ancestor) && composerBoundary && composerBoundary.candidateModel === model &&
+    } else if (!freshRoot && composerBoundary && composerBoundary.candidateModel === model &&
         event !== 'task_complete' &&
         (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger))) {
-      // Reproduce same-model date signals through the original catalog, directory and context checks.
+      // Retained roots also need to reproduce their original date and directory signals.
       const prior = composerBoundary, snapAt = rolloutUtcTime(line.timestamp);
       const localCwd = payload?.state?.environments?.environments?.local?.cwd;
-      if (prior.turnId && checkUnsealed && !sealed && line.type === 'world_state' && payload?.full === true &&
+      if (prior.turnId && !prior.refresh && checkUnsealed && !sealed && line.type === 'world_state' && payload?.full === true &&
           producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) && line.ordinal === prior.ordinal + 1 &&
           snapAt && snapAt >= prior.at &&
           (localCwd === undefined || text(localCwd) && path.isAbsolute(localCwd) && samePath(localCwd, binding.cwd))) {
@@ -2937,7 +2954,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       } else {
         composerBoundary = nextCheckpointRoot(prior, line, event, binding, turn, model, turnMode, prior.closedTurn,
           {turnId: hooks[inputIndex]?.turnId}, true, lastComposerClosure, seenTurnContexts, previousContext, true);
-        if (!composerBoundary && (prior.currentDate || scan.adoptedReceipts && !sealed && (prior.turnId || event === 'task_started'))) {
+        // Only follow the new pair on ordinary reads. Other preambles use the normal input path.
+        if (!sealed && !ancestor && prior.turnId && !prior.refresh && !composerBoundary?.refresh) composerBoundary = null;
+        if (!composerBoundary && (prior.refresh || prior.currentDate || checkUnsealed && !sealed && (prior.turnId || event === 'task_started'))) {
           return empty('native-input-control-unrecognized');
         }
         if (composerBoundary?.complete) { authorizedNewTurn = composerBoundary.turnId; composerBoundary = null; }
@@ -3090,7 +3109,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         continue;
       }
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
-      if (!approvedPrefixes && !adoptedHostFrameTurn && !directoryDelta(line, composerBoundary?.overloaded === true)) {
+      const edge = freshRoot ? rootEdge : composerBoundary;
+      const refresh = edge?.refresh && edge.directory && !edge.complete;
+      if (!approvedPrefixes && !adoptedHostFrameTurn && !refresh && !directoryDelta(line, composerBoundary?.overloaded === true)) {
         const localCwd = payload?.state?.environments?.environments?.local?.cwd;
         if (!environmentDelta(line) || checkUnsealed && !sealed && localCwd !== undefined &&
             (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, binding.cwd))) {
@@ -3112,7 +3133,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       signals.push([row.offset, digest]);
       const sections = Object.keys(payload.state);
       const section = sections.length === 1 ? sections[0] : 'directories';
-      controls.push({turnId: adoptedHostFrameTurn ?? (freshRoot && rootEdge?.directory && !rootEdge.complete ? rootEdge.turnId : turn),
+      const directoryTurn = (freshRoot || refresh) && edge?.directory && !edge.complete ? edge.turnId : turn;
+      controls.push({turnId: adoptedHostFrameTurn ?? directoryTurn,
         sourceRef: location, recordOffset: row.offset, recordSha256: digest, type: 'world_state', section, controlDisposition: {
           permissions: APPROVED_PREFIX_REVIEW,
           tools: 'host-tool-directory-not-permission-or-invocation',
@@ -3364,7 +3386,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   if (interrupted || update || chain || applied?.required) return empty('native-input-update-unproven');
   if (guidance) return empty('native-input-control-unrecognized');
   if (rebuild || crossExtension && !rootEdge?.complete) return empty('native-input-current-turn-conflict');
-  if (composerBoundary?.changed || composerBoundary?.currentDate || composerBoundary?.updated) {
+  if (composerBoundary?.changed || composerBoundary?.currentDate || composerBoundary?.updated || composerBoundary?.refresh) {
     return empty('native-input-control-unrecognized');
   }
   if (matchOrigin) return empty('native-input-origin-unavailable');
@@ -5751,21 +5773,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (!samePath(meta.cwd, binding.cwd)) return empty('session-cwd-mismatch');
   if (options.toolFailure) return finish({recentToolFailure: true, failures: toolFailureState.failures, notices: toolFailureState.notices});
-  if (options.pageSnapshot) {
-    if (!['cli', 'vscode', 'exec', 'appServer'].includes(meta.source)) return empty('capacity-retry-root-source-unproven');
-    if (match[5] && meta.multi_agent_version !== 'v2') return empty('capacity-retry-subagent-rollout');
-    if (meta.multi_agent_version === 'v2' && (meta.session_id !== binding.sessionId ||
-        meta.thread_source === 'subagent' || meta.parent_thread_id != null || meta.agent_path != null)) {
-      return empty('capacity-retry-root-source-unproven');
-    }
-    return finish({pageSnapshot: true});
-  }
   // v2 root rollouts can have a UUID suffix; children can be unsuffixed.
   // The shared session/tree ID must equal the bound thread, independently of
   // the filename suffix. Keep the native caller's thread/tree isolation and
   // all subsequent input/continuation checks. The retained cursor starts at
   // turn_context, so a preceding task_started need not remain in its window.
-  if (retry || inputScan || capacitySourceCursor || options.compactHook) {
+  if (options.pageSnapshot || retry || inputScan || capacitySourceCursor || options.compactHook) {
     if (!['cli', 'vscode', 'exec', 'appServer'].includes(meta.source)) return empty('capacity-retry-root-source-unproven');
     if (match[5] && meta.multi_agent_version !== 'v2') return empty('capacity-retry-subagent-rollout');
     if (meta.multi_agent_version === 'v2' && (meta.session_id !== binding.sessionId ||
@@ -5774,6 +5787,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
   }
 
+  if (options.pageSnapshot) return finish({pageSnapshot: true});
   if (longRecovery || inputScan?.adoptedAncestor || inputScan?.renewOrigin) {
     return {verify: publish => verifyLongInput({size: inputScan.rolloutEnd ?? Number(before.size), tailOffset, binding, scan: inputScan,
       identity, headHash: sha256(headRows[0].bytes), sourceRef: rolloutRef,

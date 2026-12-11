@@ -6,10 +6,10 @@
 
 ## 3.3.20 当前工作
 
-**待发布。** 3.3.20 候选由 r234 联合候选合成。开发版已核跨回合续绑、桌面停启后实际调用、共享 IDE 交付和退出。主聊天跨越多个转录页后的正式续绑仍待核。回退至 3.3.19 前，若存量未决超过 32 项，须先由兼容版本依据原件减至 32 项及以下，再核对旧版读取及续绑。最终候选仍需核实影响范围、完成联合准入和托管检查。[续绑与 A06 进展](#r234-recovery-and-a06) · [多页续绑](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7490339503)
+**3.3.20 发版核查。** r235 已在原聊天中跨 11 页核对输入并重新绑定任务。随后发现 Codex 在两轮之间刷新同一模型的说明时，读取器可能无法识别新的回合。修复后已用原记录核回最新输入。回退到 3.3.19 前，先核对记录器的升级与备份条件。若未决事项超过 32 项，须用兼容版本逐项核实，减至 32 项及以下后再验证旧版读取和续绑。[升级与回退](../task-state-clients.md#写权属摘要与图投影边界) · [同模型刷新](../task-state-clients.md#普通用户新轮次的模型切换)
 
-- **协作。** #14、#17、#18、#19、#20 经 #21 合入宿主集成分支，合入后的九项托管检查全部通过。联合候选和跨轮恢复增量已合成本地 r234。云端 #13 单独探索。[宿主集成回读](#r233-host-integration) · [审查与后续](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7436584447)
-- **主线验收。** A06 在同一候选 `c184be61` 正式接收四案，合计覆盖五项结果、五个范围中的四个。签名桌面后端已核 r232 停用及卸载后的实际状态，个人桌面和共享 IDE 已补实机证据，供最终候选按影响范围复用。[桌面与 IDE 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7455089092) A02 已核共享后端、桌面实际授权及 Skill 采用。普通任务里的选用应接到交付结果，遇到需要的能力仍未选中时追查选路原因。A05 已通过受限窗口实测，普通用户确需交权时的自然触发稳定性正在独立实测。[本轮结果](#r232-ordinary-handoff) · [A05 裁定](#r228-continuity) · [A06 裁定](#r229-lifecycle)
+- **协作。** [#30](https://github.com/yiheng8023/YIYUAN-Accord/pull/30) 汇总发版候选。#22 至 #29 的提交已纳入，#13 的云端探索单独跟进。旧候选的托管检查仅适用于当时的提交。[宿主集成回读](#r233-host-integration) · [协作复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/29#issuecomment-7603566707)
+- **主线验收。** A02 已核共享后端、桌面授权和 Skill 采用。A06 已核普通任务交付、桌面停启与共享 IDE 收尾。A05 已有受限窗口下的自主交权及普通权限下的受控交权记录。补验重点是普通入口能否自行判断接续需要，以及同一接收方能否独写交付、在源端放权后继续工作。[桌面与 IDE](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7455089092) · [A05 裁定](#r228-continuity) · [普通入口补验](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7456532076) · [A06 裁定](#r229-lifecycle)
 - **本版范围。** 本期适配涉及 ChatGPT/Codex、Claude Code、Antigravity、Pi 和 DeepSeek Harness。Codex 发行入口按 CLI、桌面、共享 IDE、SDK、Remote 通信的实际职责复核。其他适配按各自入口和实测列明交付，公开分发按已授权对象执行。Work Local 已延期，Windows 默认沙箱单列，云端属探索。[协作分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/4#issuecomment-7356089517)
 - **发版准备。** 并行推进功能及影响验收、整版 Astra 审核、精确托管检查和发行材料。本期协作闭环且最终候选达标后发布。临时元指导只投放本期适配宿主。正式版发布并在对应入口实装后，移除个人规则中重复的元指导，核回新会话由 Accord 加载且用户自定义规则完整。
 - **宿主指引复核。** Antigravity、Claude Code、DeepSeek Harness 和 Pi 的指引采用各自入口。Pi 1.8.0 已核项目发现与显式调用时的原文送达。DeepSeek Harness 在 Windows PowerShell 5.1 和 PowerShell 7.6 均生成同样的八个文件，已有目标时均拒绝覆盖并返回失败。[宿主实测范围](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [协作原件](https://github.com/yiheng8023/YIYUAN-Accord/pull/22#issuecomment-7493608890)
