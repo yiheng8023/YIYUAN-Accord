@@ -335,12 +335,17 @@ class SkillReferencePackageTests(unittest.TestCase):
                          '14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026')
         self.assertEqual(translated['originalSourceSha256'],
                          '9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a')
-        for version in ('3.3.2', '3.3.2-dev.1+codex.20261021091952', '3.3.3', '3.3.4', '3.3.5', '3.3.6', '3.3.7', '3.3.8', '3.3.9', '3.3.10', '3.3.11', '3.3.11-dev.1', '3.3.12', '3.3.12-dev.1', '3.3.13', '3.3.13-dev.1', R101_TARGET, R101_TARGET+'-dev.1+fixture', R103_TARGET, R103_TARGET+'-dev.1+fixture', R105_TARGET, R105_TARGET+'-dev.1+fixture', R108_TARGET, R108_TARGET+'-dev.1+fixture'):
+        builds = [f'3.3.{i}' for i in range(2, 14)] + ['3.3.2-dev.1+codex.20261021091952']
+        builds += [f'3.3.{i}-dev.1' for i in range(11, 14)]
+        for target in (R101_TARGET, R103_TARGET, R105_TARGET, R108_TARGET):
+            builds.extend((target, target+'-dev.1+fixture'))
+        for version in builds:
             with self.subTest(version=version):
                 self.assertEqual(foundation(version), translated)
 
         self.assertEqual(foundation('3.3.20-dev.77+r223'), translated)
         final = foundation('3.3.20')
+        self.assertEqual(foundation('3.3.21-dev.1'), final)
         self.assertEqual(final['sourceSha256'], 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234')
         self.assertEqual(final['originalSourceSha256'], '41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f')
         self.assertEqual(foundation('3.3.20-dev.78+guidance.31cb607')['sourceSha256'],

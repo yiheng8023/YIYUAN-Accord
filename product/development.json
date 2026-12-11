@@ -2,10 +2,10 @@
   "schema": "yiyuan-accord-development/v5",
   "productId": "yiyuan-accord",
   "phase": "whole-system-optimization-and-functional-closure",
-  "status": "candidate-frozen",
+  "status": "in-development",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "The maintainer selected the 3.3.20 developer build for active local maintenance and authorized public release once the applicable functional and quality acceptance is met. The previous publication applied to 3.3.19. On 2026-11-26 the maintainer selected a Codex-first release and deferred formal Work Local acceptance until its actual local entry can be verified.",
+    "basis": "The maintainer selected development of 3.3.21 from the published 3.3.20 baseline. Qualify the five selected host adaptations separately. Preserve user settings, trust choices and previous release identities.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -28,8 +28,8 @@
       "blind-process-termination-or-global-environment-reset"
     ],
     "conditionalRelease": {
-      "target": "3.3.20",
-      "decision": "user-authorized-after-acceptance",
+      "target": "3.3.21",
+      "decision": "not-authorized",
       "ready": false,
       "conditions": [
         "all-in-scope-changes-committed-and-exact-candidate-pushed",
@@ -40,20 +40,20 @@
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
-      "rule": "Publish 3.3.20 when the existing conditions are met on the selected candidate. Cloud entries and alternatives to native MCP or Hooks are exploratory for this release. A developer installation and load check can precede qualification. After public release and verified loading through Accord on a host, remove its temporary account guidance block and verify user rules and fresh entry behavior. PLAN records the current pass and failure evidence."
+      "rule": "Development and host qualification only. Confirm the actual distribution scope before freezing or publishing. Cloud and Work Local remain exploratory."
     },
-    "rule": "Follow PLAN current-work. The maintainer authorized loading the candidate for development on their own Codex entry. Public installation uses the published source. Other distribution and persistent installations require their own authority."
+    "rule": "Follow PLAN current-work. Use controlled development profiles. Preserve the public install source until a new release is qualified. Personal trust stays with the user."
   },
   "baselineRole": "The public baseline is v3.3.20 at dec97f94060b9903b6a81778e18ff91bdf1f478e. PLAN links the release, CI and host-specific evidence.",
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
-    "targetVersion": "3.3.20",
-    "versionState": "final-candidate-not-publication-proof",
+    "targetVersion": "3.3.21",
+    "versionState": "development-target-not-published",
     "existingHosts": [
       "codex"
     ],
     "additionalHostAdaptation": "deferred",
-    "scopeRule": "The 3.3.20 release covers the selected Codex execution and control paths: CLI, Desktop, VS Code, the Remote channel between a phone and its authorized Codex host, and bounded SDK duties. On 2026-11-26 the maintainer chose to defer formal acceptance of local Work until its actual local orchestration and execution can be verified. Independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations remain deferred for this release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
+    "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Independent release qualification is required for each additional host.",
     "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
@@ -131,15 +131,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.20",
+    "version": "3.3.21-dev.1",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.20",
-        "packageSha256": "8d9aadc51a9ce794cd7cc426f8d2e499608cab01cc5d6fe0c931e46f3e90d75e",
+        "packageVersion": "3.3.21-dev.1",
+        "packageSha256": "0673b3779822074ef24e755b36927afd9fb2741a834a9aad0178a358ad986521",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -401,7 +401,7 @@
       "maxProductCodeAndTestBytes": 6295552,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "This release candidate integrates stepwise Codex transcript recovery, effect review, Windows carrier discovery, legacy SQLite recorder compatibility, the SDK diagnostic pin, and release copy alignment. Recovery reuses the input read and bind APIs for closed-turn images and verifies the saved prefix as a page grows. Same-model instruction refreshes use the existing turn and permission checks. Shared assertions keep product code and tests at 5,980,585 bytes. The ceiling of 6,295,552 bytes is the smallest 4 KiB increment that preserves the five percent reserve. The tracked-file and instruction limits remain 255 and 36,000."
+      "rationale": "Carry forward the 3.3.20 limits and five percent reserve. Share fixtures and historical version cases while adding same-turn workspace refresh coverage. Check measured code and test bytes on each candidate."
     }
   },
   "source": {
@@ -6498,7 +6498,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.21 from published 3.3.20. P0 covers Codex continuity, host changes, native replacement and reversible packaging, starting with Antigravity. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, on-demand explanations, comparisons, video and opt-in experiments. Follow PLAN current-work for scope and evidence. Qualify each host separately. The frozen 3.3.20 delivery projection grants no later publication authority.",
+    "work": "Develop 3.3.21 from published 3.3.20. P0 covers Codex continuity, host changes, native replacement and reversible packaging, starting with Antigravity. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, on-demand explanations, comparisons, video and opt-in experiments. Follow PLAN current-work for scope and evidence. Qualify each host separately. The development build grants no publication authority.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. Use the same-host Accord enabled/disabled comparisons for long-term incremental value as usable compositions become available. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6507,7 +6507,7 @@
     "currentHostBehavior": "unverified",
     "incrementalValue": "unverified",
     "candidateEligible": false,
-    "releaseIntent": "conditional-v3.3-release-after-acceptance"
+    "releaseIntent": "not-authorized"
   },
   "navigation": {
     "BASELINE": "docs/operations/BASELINE-v3.3.md",

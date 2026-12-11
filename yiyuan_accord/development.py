@@ -22,9 +22,9 @@ from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_p
 DEVELOPMENT_FILE = "product/development.json"
 PLAN_FILE = "docs/operations/PLAN-v3.2.md"
 V5_SCHEMA = "yiyuan-accord-development/v5"
-# Reviewed source-contract generations through the 3.3.20 maintenance target.
+# Reviewed source-contract generations through the 3.3.21 development target.
 # This finite set describes compatibility, not release authority or readiness.
-_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(21))
+_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(22))
 PREVIOUS_DEVELOPMENT = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json"
 V5_DOCUMENTS = {name: f"docs/operations/{name}-v3.3.md"
                 for name in ("BASELINE", "PLAN", "PROCEDURE", "ACCEPTANCE")}
@@ -291,7 +291,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
             }
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
                 build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
-                if package_version == "3.3.20":
+                if package_version == "3.3.20" or package_baseline == "3.3.21":
                     en = "c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234", 5865
                     zh = "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f", 4157
                 elif build and int(build[1]) >= 78:
@@ -467,7 +467,7 @@ def development_contract_errors(contract, golden_task_ids):
                 and (cycle.get("claudeAdaptation") == "cancelled-by-user" and "claude" not in candidate_ids
                      or cycle.get("claudeAdaptation") == ("candidate-only" if unversioned_future else "candidate-for-v3.4")
                      and "claude" in candidate_ids),
-                "3.3 distributes only OpenAI adaptation; future candidates grant no active host support")
+                "delivery must match the selected host projection; candidates do not grant support")
         require(contract.get("navigation") == V5_DOCUMENTS,
                 "3.3 development must resolve the plan and its result, acceptance and historical views")
         node = section("consensusNode", ("id", "revision", "path", "evaluation", "procedures",
