@@ -17,6 +17,13 @@ ENTRY_SOURCE = "product/skill-sources/deliver-demand-driven-outcome.md"
 FOUNDATION_SOURCE = "product/skill-sources/meta-guidance.md"
 
 
+def preview_version(version, adapter):
+    """Keep numeric development revisions separate from adapter identifiers."""
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
+        raise ValueError("Expected a current Accord version")
+    return version + ("." if "-" in version else "-") + adapter
+
+
 def compose_entry(source, host_intro=None):
     """Render the Skill, collecting the named duties without exposing source markers."""
     text = source.decode("utf-8").replace("\r\n", "\n")

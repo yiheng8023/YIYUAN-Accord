@@ -36,7 +36,8 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         for field in ("description", "author", "homepage", "repository", "license", "keywords"):
             self.assertEqual(source_manifest[field], manifest[field])
         self.assertEqual(manifest["version"], record["candidateVersion"])
-        self.assertTrue(manifest["version"].startswith(record["accordSourceVersion"] + "-"))
+        source = record["accordSourceVersion"]
+        self.assertEqual(manifest["version"], source + ("." if "-" in source else "-") + "claude-dev.5")
         self.assertEqual(record["sources"]["scripts/build_claude_plugin.py"],
                          sha256(Path(builder.__file__).read_bytes()).hexdigest())
         common = (builder.ROOT / builder.LIFECYCLE_SOURCE).read_bytes()

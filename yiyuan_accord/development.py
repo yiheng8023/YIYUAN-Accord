@@ -428,7 +428,7 @@ def development_contract_errors(contract, golden_task_ids):
     if successor:
         granted.difference_update({"conditional-v3.2-release",
                                    "conditional-existing-accord-upgrade-after-v3.2-release"})
-        granted.update({"chatgpt-codex-functional-development", "conditional-v3.3-release"})
+        granted.add("chatgpt-codex-functional-development")
     release = authority.get("conditionalRelease")
     require(isinstance(release, dict) and release.get("target") in (_V33_REVIEWED_TARGETS if successor else ("3.2.0", "3.2.1"))
             and release.get("decision") in (("not-authorized", "user-authorized-after-acceptance")
@@ -445,7 +445,9 @@ def development_contract_errors(contract, golden_task_ids):
             and cycle.get("versionState") in ("development-target-not-published",
                                               "final-candidate-not-publication-proof"),
             "a declared version is not publication evidence")
+    qualifying = successor and cycle.get("targetVersion") == "3.3.21"
     if successor:
+        granted.add("selected-host-qualification" if qualifying else "conditional-v3.3-release")
         require(cycle.get("targetVersion") in _V33_REVIEWED_TARGETS
                 and (contract.get("status") != "candidate-frozen"
                      or isinstance(release, dict)
@@ -488,7 +490,7 @@ def development_contract_errors(contract, golden_task_ids):
                 and user.get("modeActivation") == "explicit-user-selection-or-request-only",
                 "ordinary users cannot supply technical orchestration or rescue acceptance")
     require(cycle.get("existingHosts") == (["codex"] if successor else ["codex", "claude-code"])
-            and cycle.get("additionalHostAdaptation") == "deferred",
+            and cycle.get("additionalHostAdaptation") == ("qualification-only" if qualifying else "deferred"),
             "delivery hosts must match the authorized version scope")
     delivery = section("delivery", ("rule",))
     version = delivery.get("version")

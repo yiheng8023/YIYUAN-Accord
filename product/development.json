@@ -16,7 +16,7 @@
       "next-version-development",
       "controlled-existing-host-evaluation",
       "chatgpt-codex-functional-development",
-      "conditional-v3.3-release"
+      "selected-host-qualification"
     ],
     "notGranted": [
       "unselected-host-experiments",
@@ -52,7 +52,7 @@
     "existingHosts": [
       "codex"
     ],
-    "additionalHostAdaptation": "deferred",
+    "additionalHostAdaptation": "qualification-only",
     "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Independent release qualification is required for each additional host.",
     "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
     "claudeAdaptation": "candidate-only",

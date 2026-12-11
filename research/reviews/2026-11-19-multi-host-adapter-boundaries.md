@@ -14,6 +14,8 @@
 
 在本仓库工作区，`dsh 0.2.2-rc.5` 的原生文件系统 Skill 提供方同时承认两个项目级发现根：`.dsh/skills/`（`project-dsh`，rank `100`）与 `.agents/skills/`（`project-agents`，rank `200`）。在本机对 `dsh 0.2.2-rc.5` 的零模型调用探测中，空工作区返回 `0` 项；仅放入 `.agents/skills/` 时返回 `project-agents`（rank `200`）；同时放入 `.dsh/skills/` 与 `.agents/skills/` 时两者均被发现，且同名 Skill 由 rank `100` 遮蔽 rank `200`。仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`；做项目级试点时，优先装配到 `.dsh/skills/`（若按其它宿主约定单独放入 `.agents/skills/` 也能被发现，只需留意同名会被 `.dsh/skills/` 遮蔽）。
 
+2026-12-12 更新装配示例。入口从实际加载的 Skill 目录读取随附元指导。以下两个发现根的实测范围仍限于上述项目环境。
+
 在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、两份元指导和一份宿主能力指引。入口采用 `dsh` 的原生指引。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
 
 ```powershell
@@ -32,7 +34,11 @@ foundation = ("meta-guidance.md", "meta-guidance.zh-CN.md")
 
 intro = """# dsh Entry (0.2.2-rc.5)
 
-Use active dsh tools and the `.dsh/skills/` or `.agents/skills/` project root.
+Reuse the meta-guidance already supplied in this session. If missing, read the
+[English translation](references/meta-guidance.md) of the
+[Chinese source](references/meta-guidance.zh-CN.md) relative to this SKILL.md.
+Respect host instructions and the user's authority.
+Use the active dsh tools and the Skill roots the host actually loaded.
 Use `--session-id <id>` to resume an existing session. For a missing capability,
 check the supported alternatives in the active session and report any gap.
 """

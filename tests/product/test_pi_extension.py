@@ -17,7 +17,8 @@ class PiExtensionTests(unittest.TestCase):
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes()
         _, duties = builder.compose_entry(source)
         foundation = (builder.ROOT / builder.FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
-        wanted = "\n\n".join([foundation, *(duties[k] for k in ("scope", "action", "verification")),
+        inline = foundation.replace("[Chinese source](meta-guidance.zh-CN.md)", "Chinese source")
+        wanted = "\n\n".join([inline, *(duties[k] for k in ("scope", "action", "verification")),
                               builder.NATIVE_CAPABILITIES.strip()])
         with tempfile.TemporaryDirectory(prefix="accord-pi-test-") as tmp:
             output = Path(tmp) / "entry.mjs"
@@ -46,6 +47,7 @@ class PiExtensionTests(unittest.TestCase):
             full, repeat, partial = json.loads(run.stdout)
             self.assertEqual(full, "Host instructions.\n\n" + wanted)
             self.assertIsNone(repeat)
-            self.assertEqual(partial, full)
+            self.assertEqual(partial, full.replace(inline, foundation))
+            self.assertNotIn("(meta-guidance.zh-CN.md)", full)
             with self.assertRaises(FileExistsError):
                 builder.build(output)

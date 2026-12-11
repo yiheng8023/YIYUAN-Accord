@@ -3,6 +3,7 @@
 import copy
 import hashlib
 from contextlib import contextmanager
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -15,24 +16,18 @@ from unittest.mock import patch
 
 from tests.product.git_fixture import owned_git_environment
 
+from yiyuan_accord import admission, control, development
 from yiyuan_accord.development import (
     DEVELOPMENT_FILE, development_contract_errors, development_is_declared,
-    query_release_graph, verify_development,
+    V5_SCHEMA, delivery_adapter_contract, development_observations,
+    query_release_graph, render_development_plan, verify_development,
 )
 
 
 ROOT = Path(__file__).resolve().parents[2]
 V4_REVISION = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88"
-# Explicit user-selected target for the PLAN r101 contract fixtures.
-R101_TARGET = "3.3.14"
-# Explicit user-selected successor; older fixtures retain their own identity.
-R103_TARGET = "3.3.15"
-# User-selected maintenance successor; historical targets stay independently tested.
-R105_TARGET = "3.3.16"
-R108_TARGET = "3.3.17"
-R115_TARGET = "3.3.18"
-R133_TARGET = "3.3.19"
-R147_TARGET = "3.3.20"
+# Selected patches from PLAN r101 through r237, including frozen baselines.
+SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 22))
 
 
 def historical_development():
@@ -299,7 +294,6 @@ class SkillReferencePackageTests(unittest.TestCase):
             self.assertTrue(check(references=[*projection['referenceFiles'], outside.as_posix()])[1])
 
     def test_startup_guidance_is_an_explicit_variant_not_a_relabelled_predecessor(self):
-        from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         previous = delivery_adapter_contract("codex", "yiyuan-accord-codex", development_schema=V5_SCHEMA)
         current = delivery_adapter_contract("codex", "yiyuan-accord-codex",
                                             development_schema=V5_SCHEMA, startup_entry=True)
@@ -309,7 +303,6 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(previous["optionalTaskCheckpoint"], current["optionalTaskCheckpoint"])
 
     def test_input_notice_variant_preserves_historical_guidance_and_state_contract(self):
-        from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         options = dict(development_schema=V5_SCHEMA, startup_entry=True, meta_guidance=True)
         previous = delivery_adapter_contract("codex", "yiyuan-accord-codex", **options)
         current = delivery_adapter_contract("codex", "yiyuan-accord-codex", input_state_notice=True, **options)
@@ -321,7 +314,6 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(old_input["existingCheckpoint"], new_input["existingCheckpoint"])
 
     def test_v332_translation_contract_preserves_both_released_predecessors(self):
-        from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         options = dict(development_schema=V5_SCHEMA, startup_entry=True, meta_guidance=True)
         foundation = lambda version: delivery_adapter_contract(
             'codex', 'yiyuan-accord-codex', package_version=version, **options
@@ -337,7 +329,7 @@ class SkillReferencePackageTests(unittest.TestCase):
                          '9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a')
         builds = [f'3.3.{i}' for i in range(2, 14)] + ['3.3.2-dev.1+codex.20261021091952']
         builds += [f'3.3.{i}-dev.1' for i in range(11, 14)]
-        for target in (R101_TARGET, R103_TARGET, R105_TARGET, R108_TARGET):
+        for target in SELECTED_PATCHES[:4]:
             builds.extend((target, target+'-dev.1+fixture'))
         for version in builds:
             with self.subTest(version=version):
@@ -352,7 +344,6 @@ class SkillReferencePackageTests(unittest.TestCase):
                          '1d339d9757de7bf39bef23ffb85f61ddb7b17749ce4d5965ef337bf057cd18ff')
 
     def test_v332_execution_tool_description_is_version_bound(self):
-        from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         options = dict(development_schema=V5_SCHEMA, native_state_mcp=True,
                        carrier_handoff=True, carrier_session=True)
         for version in ('3.3.0', '3.3.1'):
@@ -364,7 +355,7 @@ class SkillReferencePackageTests(unittest.TestCase):
             package_version='3.3.2-dev.1+codex.20261021091952', **options)
         older = [f'3.3.{patch}' for patch in range(3, 14)]
         older.extend(('3.3.11-dev.1', '3.3.12-dev.1', '3.3.13-dev.1', '3.3.20-dev.13+r159'))
-        for target in (R101_TARGET, R103_TARGET, R105_TARGET, R108_TARGET):
+        for target in SELECTED_PATCHES[:4]:
             older.extend((target, target + '-dev.1+fixture'))
         for version in older:
             with self.subTest(version=version):
@@ -453,7 +444,6 @@ class NativeOnboardingContractTests(unittest.TestCase):
                 self.assertEqual([expected] * count, commands)
 
     def test_onboarding_is_explicit_and_preserves_the_previous_adapter_contract(self):
-        from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         options = dict(development_schema=V5_SCHEMA, startup_entry=True, meta_guidance=True,
                        input_state_notice=True)
         previous = delivery_adapter_contract("codex", "yiyuan-accord-codex", **options)
@@ -678,7 +668,6 @@ class DevelopmentContractTests(unittest.TestCase):
                 self.assertTrue(self.errors(altered), "bound publication condition was lost")
 
     def test_release_plan_follows_bound_conditions_without_freezing_extra_guards(self):
-        from yiyuan_accord.development import render_development_plan
         altered = copy.deepcopy(self.contract)
         conditions = altered["authority"]["conditionalRelease"]["conditions"]
         conditions.reverse()
@@ -743,7 +732,6 @@ class DevelopmentContractTests(unittest.TestCase):
         self.assertTrue(self.errors(altered))
 
     def test_entry_surface_set_is_revisable_and_visible_from_one_source(self):
-        from yiyuan_accord.development import render_development_plan
         altered = copy.deepcopy(self.contract)
         entries = altered["capabilityMap"]["entrySurfaces"]
         entries["rule"] = "Bind the actual execution surface."
@@ -827,7 +815,6 @@ class DevelopmentContractTests(unittest.TestCase):
             self.assertTrue(self.errors(altered))
 
     def test_plan_exposes_current_admission_scope_and_not_a_pass_ledger(self):
-        from yiyuan_accord.development import render_development_plan
         policy = self.contract["acceptance"]["admission"]
         policy["rule"] = "Fixture source and scope rule; this is not functional evidence."
         rendered = render_development_plan(self.contract)
@@ -865,7 +852,6 @@ class DevelopmentContractTests(unittest.TestCase):
         self.assertTrue(self.errors(altered))
 
     def test_quality_plan_follows_source_floor_and_stage_allocation(self):
-        from yiyuan_accord.development import render_development_plan
         altered = copy.deepcopy(self.contract)
         axis = altered["systemOptimization"]["qualityAxes"][-1]
         axis.update(name="Revised maintenance need", floor="Bounded verification cost.")
@@ -887,7 +873,6 @@ class DevelopmentContractTests(unittest.TestCase):
             self.assertTrue(self.errors(altered))
 
     def test_visible_plan_is_derived_and_stale_progress_is_rejected(self):
-        from yiyuan_accord import development
         original = development._bounded_regular_bytes
         expected = development.render_development_plan(self.contract)
         self.assertEqual((ROOT / development.PLAN_FILE).read_text(encoding="utf-8"), expected)
@@ -910,7 +895,6 @@ class DevelopmentContractTests(unittest.TestCase):
                           verify_development(ROOT)["errors"])
 
     def test_visible_environment_policy_follows_current_source(self):
-        from yiyuan_accord.development import render_development_plan
         altered = copy.deepcopy(self.contract)
         policy = "Inspect only the currently consequential environment fields."
         altered["environmentControl"]["handlingRule"] = policy
@@ -919,7 +903,6 @@ class DevelopmentContractTests(unittest.TestCase):
         self.assertNotIn("核对全局、父目录与项目的 AGENTS.md、config.toml 等全部生效配置", rendered)
 
     def test_visible_coverage_follows_revised_acceptance_not_a_fixed_issue_list(self):
-        from yiyuan_accord.development import render_development_plan
         altered = copy.deepcopy(self.contract)
         altered["acceptance"]["coverageRule"] = "Discover unlisted gaps in the required outcomes."
         self.assertIn(altered["acceptance"]["coverageRule"], render_development_plan(altered))
@@ -944,7 +927,6 @@ class DevelopmentContractTests(unittest.TestCase):
                 self.assertTrue(self.errors(altered))
 
     def test_final_candidate_freeze_keeps_external_qualification_required(self):
-        from yiyuan_accord.development import render_development_plan
         candidate = copy.deepcopy(self.contract)
         candidate["status"] = "candidate-frozen"
         candidate["cycle"]["versionState"] = "final-candidate-not-publication-proof"
@@ -977,7 +959,6 @@ class DevelopmentContractTests(unittest.TestCase):
             self.assertTrue(self.errors(altered))
 
     def test_patch_cycle_requires_matching_bounded_release_authority(self):
-        from yiyuan_accord.development import render_development_plan
         for target in ("3.2.0", "3.2.1"):
             with self.subTest(target=target):
                 altered = copy.deepcopy(self.contract)
@@ -1170,7 +1151,6 @@ class DevelopmentContractTests(unittest.TestCase):
             self.assertFalse(verify_development(root)["valid"])
 
     def test_reference_copy_rejects_drift_and_retired_prompt_restoration(self):
-        from yiyuan_accord import development
         original = development._bounded_regular_bytes
         revision = self.contract["predecessorSnapshot"].split(":", 1)[0]
         prior = subprocess.check_output(["git", "show", f"{revision}:product/acceptance.json"], cwd=ROOT,
@@ -1189,7 +1169,6 @@ class DevelopmentContractTests(unittest.TestCase):
             self.assertIn("historical reference retirement changed", report["errors"])
 
     def test_unrelated_mutation_is_not_development_authority(self):
-        from yiyuan_accord import development
         original = development._bounded_git_bytes
 
         def changed(root, arguments, *args, **kwargs):
@@ -1303,7 +1282,6 @@ class ReleaseGraphTests(unittest.TestCase):
                 }])
 
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
-        from yiyuan_accord import development
 
         with tempfile.TemporaryDirectory(prefix="accord-release-graph-") as temporary:
             root = Path(temporary).resolve()
@@ -1472,27 +1450,21 @@ class SuccessorDevelopmentTests(unittest.TestCase):
         self.assertNotIn(message, self.errors(legacy))
 
     def unselected_patch_target(self):
-        # The frozen baseline's next patch can already be user-selected.
-        # Derive rejection beyond the baseline and explicit selected successors.
-        parts = max(tuple(map(int, version.split('.'))) for version in
-                    (self.contract['cycle']['targetVersion'], R101_TARGET, R103_TARGET,
-                     R105_TARGET, R108_TARGET, R115_TARGET, R133_TARGET, R147_TARGET))
-        return '.'.join(map(str, (*parts[:-1], parts[-1] + 1)))
+        patch = max(int(v.split(".")[-1]) for v in (*SELECTED_PATCHES, self.contract["cycle"]["targetVersion"]))
+        return f"3.3.{patch + 1}"
 
     def test_selected_targets_retain_unversioned_future_and_unqualified_claims(self):
-        for target, frozen in ((R101_TARGET, False), (R101_TARGET, True),
-                               (R103_TARGET, False), (R103_TARGET, True),
-                               (R105_TARGET, False), (R105_TARGET, True),
-                               (R108_TARGET, False), (R108_TARGET, True),
-                               (R115_TARGET, False), (R115_TARGET, True),
-                               (R133_TARGET, False), (R133_TARGET, True),
-                               (R147_TARGET, False), (R147_TARGET, True)):
+        for target, frozen in product(SELECTED_PATCHES, (False, True)):
             with self.subTest(target=target, frozen=frozen):
                 candidate = copy.deepcopy(self.contract)
                 candidate['status'] = 'candidate-frozen' if frozen else 'in-development'
                 candidate['cycle']['versionState'] = ('final-candidate-not-publication-proof'
                     if frozen else 'development-target-not-published')
                 candidate['cycle']['targetVersion'] = target
+                if target != '3.3.21':
+                    candidate['cycle']['additionalHostAdaptation'] = 'deferred'
+                    scope = candidate['authority']['scope']
+                    scope[scope.index('selected-host-qualification')] = 'conditional-v3.3-release'
                 candidate['authority']['conditionalRelease']['target'] = target
                 candidate['authority']['conditionalRelease']['decision'] = 'user-authorized-after-acceptance'
                 candidate['claimCeiling']['releaseIntent'] = 'conditional-v3.3-release-after-acceptance'
@@ -1613,6 +1585,8 @@ class SuccessorDevelopmentTests(unittest.TestCase):
         manifest = json.loads((ROOT / self.contract["delivery"]["hostProjections"][0]["manifest"])
                               .read_text(encoding="utf-8"))
         self.assertEqual(self.contract["delivery"]["version"], manifest["version"])
+        self.assertEqual(json.loads((ROOT / "product/plugin-metadata.json").read_bytes())["version"],
+                         manifest["version"])
         base_version = manifest["version"].split('-', 1)[0].split('+', 1)[0]
         self.assertEqual(self.contract["authority"]["conditionalRelease"]["target"], base_version)
         if self.contract["status"] == 'candidate-frozen':
@@ -1628,6 +1602,7 @@ class SuccessorDevelopmentTests(unittest.TestCase):
         for section, field, value in (
                 ("authority", "scope", self.contract["authority"]["scope"] + ["conditional-v3.2-release"]),
                 ("cycle", "priorityHosts", ["codex"]),
+                ("cycle", "additionalHostAdaptation", "deferred"),
                 ("cycle", "claudeAdaptation", "automatically-enabled"),
                 ("cycle", "claudeAdaptation", "next-version-not-in-v3.3-distribution"),
                 ("cycle", "claudeAdaptation", "cancelled-by-user"),
@@ -1671,7 +1646,6 @@ class SuccessorDevelopmentTests(unittest.TestCase):
             self.assertTrue(self.errors(changed))
 
     def test_consensus_revision_is_data_but_must_match_the_plan(self):
-        from yiyuan_accord import development
         changed = copy.deepcopy(self.contract)
         revision = "r" + str(int(self.contract["consensusNode"]["revision"][1:]) + 1)
         changed["consensusNode"]["revision"] = revision
@@ -1690,7 +1664,6 @@ class SuccessorDevelopmentTests(unittest.TestCase):
             self.assertEqual(development._successor_navigation_errors(ROOT, changed["consensusNode"]), [])
 
     def test_dynamic_documents_allow_prose_updates_but_require_mappings(self):
-        from yiyuan_accord import development
         original = development._bounded_regular_bytes
         baseline = ROOT / development.V5_DOCUMENTS["BASELINE"]
         replacement = None
@@ -1709,7 +1682,6 @@ class SuccessorDevelopmentTests(unittest.TestCase):
             development.render_development_plan(self.contract)
 
     def test_input_adapter_change_is_versioned_and_codex_only(self):
-        from yiyuan_accord.development import V5_SCHEMA, delivery_adapter_contract
         previous = delivery_adapter_contract("codex", "yiyuan-accord-codex")
         current = delivery_adapter_contract("codex", "yiyuan-accord-codex", development_schema=V5_SCHEMA)
         self.assertEqual(previous["entry"], "host-skill")
@@ -1740,7 +1712,6 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                          delivery_adapter_contract("claude-code", "yiyuan-accord-claude", development_schema=V5_SCHEMA))
 
     def test_unavailable_previous_definition_fails_as_a_report(self):
-        from yiyuan_accord import development
         original = development._bounded_git_bytes
 
         def unavailable(root, args, **kwargs):
@@ -1819,7 +1790,6 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         self.assertEqual(report["incrementalValue"], "unverified")
 
     def test_summary_matches_admission_and_never_observes_or_mutates(self):
-        from yiyuan_accord import admission
         before = copy.deepcopy(self.contract)
         with patch.object(admission, "_git", side_effect=AssertionError("unexpected Git observation")), \
                 patch.object(admission, "evidence_subject", side_effect=AssertionError("unexpected subject lookup")), \
@@ -1888,7 +1858,6 @@ class DeclarationCaseBindingTests(unittest.TestCase):
                 self.assertIsNone(declaration_case_binding_summary(contract))
 
     def test_invalid_source_cli_preserves_unknown_summary_and_false_qualification(self):
-        from yiyuan_accord import development
         original_read = development._bounded_regular_bytes
         missing_cases = copy.deepcopy(self.contract)
         missing_cases["acceptance"]["admission"].pop("cases")
@@ -1914,7 +1883,6 @@ class DeclarationCaseBindingTests(unittest.TestCase):
             self.assertFalse(report["candidateEligible"])
 
     def test_legacy_admission_and_static_report_do_not_gain_current_summary(self):
-        from yiyuan_accord import admission, development
         legacy = historical_development()
         legacy_program = subprocess.check_output(
             ["git", "show", f"{V4_REVISION}:product/program.json"], cwd=ROOT,
@@ -1947,7 +1915,6 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         self.assertNotIn("declarationSummary", report)
 
     def test_historical_top_schema_keeps_existing_current_policy_report(self):
-        from yiyuan_accord import admission
         historical_top = copy.deepcopy(self.contract)
         historical_top["schema"] = "yiyuan-accord-development/v4"
         with patch.object(admission, "_git", side_effect=AssertionError("unexpected Git observation")), \
@@ -2011,7 +1978,6 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             self.assertTrue(any('historical observation' in error for error in report['errors']))
 
     def test_historical_reference_rejects_unavailable_reordered_and_ambiguous_history(self):
-        from yiyuan_accord.development import development_observations
         source = copy.deepcopy(self.contract)
         rows = development_observations(self.root, source)
         source.pop('developmentObservations', None)
@@ -2048,7 +2014,6 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                     self.assertFalse(product['repositoryCandidateReady'])
 
     def test_original_inline_history_is_readable_without_git_or_authority_changes(self):
-        from yiyuan_accord.development import development_observations
         legacy = {'developmentObservations': [{'id': 'original', 'remaining': 'unknown',
                     'qualificationPassed': False, 'failure': 'retained'}]}
         frozen = copy.deepcopy(legacy)
@@ -2183,7 +2148,6 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                                 for error in self.report()["errors"]))
 
     def test_current_delivery_never_inherits_predecessor_behavior_or_review(self):
-        from yiyuan_accord import control
         with patch.object(control, "_validate_acceptance", side_effect=AssertionError("historical replay")):
             report = control.verify_product(self.root, {"decision": "accepted"})
         self.assertTrue(report["valid"], report["errors"])
@@ -2400,7 +2364,6 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             self.assertFalse(self.report()['valid'])
 
     def test_admission_consumes_checked_source_not_a_second_worktree_read(self):
-        from yiyuan_accord import control
         original = control._read_json
 
         def read(root, locator, errors):
@@ -2554,7 +2517,6 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                 self.assertEqual(report["programStatus"], "in-development")
 
     def test_invalid_delivery_shape_is_rejected_without_promotion(self):
-        from yiyuan_accord.development import development_contract_errors
         tasks = [item["id"] for item in json.loads(
             (self.root / "evals/golden-tasks.json").read_text(encoding="utf-8"))["tasks"]]
         for value in (None, [], {}, {"version": "3.2.0", "hostProjections": []},
@@ -2575,7 +2537,6 @@ class DevelopmentDeliveryTests(unittest.TestCase):
 
 class SnapshotReadOptimizationTests(unittest.TestCase):
     def test_related_documents_use_one_bounded_batch_and_fresh_parsed_objects(self):
-        from yiyuan_accord import control
         revision = "2d09d6d089453d165f5bacb6c1f1492ddfc618aa"
         calls, original = [], control._bounded_git_bytes
 
@@ -2598,7 +2559,6 @@ class SnapshotReadOptimizationTests(unittest.TestCase):
         self.assertIsNone(control._SNAPSHOT_READ_CACHE.get())
 
     def test_invocations_release_cache_even_after_failure(self):
-        from yiyuan_accord import control
         scopes = []
 
         @control._snapshot_read_scope
@@ -2615,7 +2575,6 @@ class SnapshotReadOptimizationTests(unittest.TestCase):
         self.assertIsNone(control._SNAPSHOT_READ_CACHE.get())
 
     def test_worktree_observations_are_not_cached_with_immutable_blobs(self):
-        from yiyuan_accord import control
 
         @control._snapshot_read_scope
         def read_twice():

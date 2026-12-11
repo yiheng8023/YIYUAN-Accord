@@ -4,16 +4,15 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import re
 
 
 if __package__:
     from .accord_skill_sources import (
-        ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory, write_new_projection,
+        ENTRY, ENTRY_SOURCE, compose_entry, preview_version, write_new_package_directory, write_new_projection,
     )
 else:
     from accord_skill_sources import (
-        ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory, write_new_projection,
+        ENTRY, ENTRY_SOURCE, compose_entry, preview_version, write_new_package_directory, write_new_projection,
     )
 
 
@@ -208,11 +207,9 @@ def build(output):
 
     metadata = json.loads(sources[METADATA_SOURCE])
     version = metadata["version"]
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
-        raise ValueError("Expected a current Accord version")
     manifest = {key: metadata[key] for key in
                 ("description", "author", "homepage", "repository", "license", "keywords")}
-    manifest.update(name=PACKAGE, version=f"{version}-claude-dev.5", skills="./skills/")
+    manifest.update(name=PACKAGE, version=preview_version(version, "claude-dev.5"), skills="./skills/")
     hook_command = 'node "${CLAUDE_PLUGIN_ROOT}/runtime/accord-hook.cjs"'
     command = {"type": "command", "command": hook_command, "timeout": 3}
     hooks = {

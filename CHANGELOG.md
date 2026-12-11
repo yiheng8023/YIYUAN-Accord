@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修正 Claude Code 和 Antigravity 预览包的开发版本排序。Pi 单文件扩展保留元指导来源说明，移除指向未打包文件的链接。DeepSeek Harness 的[装配示例](research/reviews/2026-11-19-multi-host-adapter-boundaries.md)从实际加载的入口定位随附元指导。
+
 - 修复 Codex 在同一轮中刷新工作区 `AGENTS.md` 后，长聊天可能无法核对下一条用户输入的问题。读取器分别核实宿主刷新记录和用户输入回执，保留已有暂停与未决事项。[兼容性说明](docs/task-state-clients.md#同一轮中的工作区指引刷新)
 
 ## 3.3.20

@@ -59,7 +59,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertEqual(manifest["name"], builder.PACKAGE)
         self.assertEqual(manifest["displayName"], "YIYUAN Accord")
         self.assertEqual(manifest["version"], record["candidateVersion"])
-        self.assertTrue(manifest["version"].startswith(source_metadata["version"] + "-"))
+        source = source_metadata["version"]
+        self.assertEqual(manifest["version"], source + ("." if "-" in source else "-") + "antigravity-dev.1")
         for field in ("description", "author", "homepage", "repository", "license"):
             self.assertEqual(manifest[field], source_metadata[field])
         self.assertIn("antigravity", manifest["keywords"])
@@ -86,6 +87,28 @@ class AntigravityAdapterTests(unittest.TestCase):
                 (self.package / name).read_bytes(),
                 (builder.ROOT / builder.SHARED_MEMBERS[name]).read_bytes(),
             )
+
+    def test_preview_skills_keep_host_fallback_and_handoff(self):
+        from scripts.build_claude_plugin import build
+        guide = builder.ROOT / "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
+        sample = guide.read_text(encoding="utf-8").split("$accordSkillAssembly = @'\n")[1].split("\n'@")[0]
+        dsh = self.root / ".dsh/skills"
+        subprocess.run([sys.executable, "-B", "-", str(dsh)], input=sample, encoding="utf-8",
+                       cwd=builder.ROOT, check=True, timeout=20)
+        for root in (self.package / "skills", build(self.root / "market") / "skills", dsh):
+            with self.subTest(root=root):
+                entry = root / builder.ENTRY
+                text = (entry / "SKILL.md").read_text(encoding="utf-8")
+                for name in ("meta-guidance.md", "meta-guidance.zh-CN.md"):
+                    self.assertIn(f"](references/{name})", text)
+                    self.assertTrue((entry / "references" / name).is_file())
+                self.assertNotRegex(text, r"search_skill_catalog|inventoryRead|reviewedSkillRead|skillRequest|"
+                                          r"spawn_agent|send_input|coordinate_task_execution|accord_request_handoff|"
+                                          r"(?:inspect|manage)_task_state|read_task_input|\$name")
+                native = root / "coordinate-capabilities/references/native-capabilities.md"
+                content = " ".join(native.read_text(encoding="utf-8").split())
+                self.assertIn("## Transfer responsibility", content)
+                self.assertIn("fall back to", content)
 
     def test_all_packaged_skills_have_valid_frontmatter_closed_links_and_host_isolation(self):
         for skill in EXPECTED_SKILLS:

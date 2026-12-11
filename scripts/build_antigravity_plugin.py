@@ -4,13 +4,12 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import re
 
 
 if __package__:
-    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory
+    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, preview_version, write_new_package_directory
 else:
-    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory
+    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, preview_version, write_new_package_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,15 +159,10 @@ def build_package_files():
     sources = {name: (ROOT / name).read_bytes() for name in source_paths}
     metadata = json.loads(sources[METADATA_SOURCE])
     version = metadata["version"]
-    if not isinstance(version, str) or not re.fullmatch(
-        r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version
-    ):
-        raise ValueError("Expected a current Accord version")
-
     manifest = {
         "name": PACKAGE,
         "displayName": "YIYUAN Accord",
-        "version": f"{version}-antigravity-dev.1",
+        "version": preview_version(version, "antigravity-dev.1"),
         "description": metadata["description"],
         "author": metadata["author"],
         "homepage": metadata["homepage"],
