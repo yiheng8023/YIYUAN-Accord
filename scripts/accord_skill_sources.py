@@ -19,9 +19,13 @@ FOUNDATION_SOURCE = "product/skill-sources/meta-guidance.md"
 
 def preview_version(version, adapter):
     """Keep numeric development revisions separate from adapter identifiers."""
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
+    pattern = r"(\d+\.\d+\.\d+)(-dev\.[1-9][0-9]*)?(\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    match = re.fullmatch(pattern, version, re.ASCII) if isinstance(version, str) else None
+    if not match:
         raise ValueError("Expected a current Accord version")
-    return version + ("." if "-" in version else "-") + adapter
+    base, stage, metadata = match.groups()
+    # A preview of the stable source follows dev.N but precedes the release.
+    return base + (stage or "-preview") + "." + adapter + (metadata or "")
 
 
 def compose_entry(source, host_intro=None):

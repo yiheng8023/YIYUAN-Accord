@@ -26,6 +26,11 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.package = builder.build(self.market)
         self.current = builder.ROOT / "plugins/yiyuan-accord-codex"
 
+    def test_preview_order_and_build_identity(self):
+        preview = accord_skill_sources.preview_version
+        self.assertEqual(preview("3.3.21-dev.10+r238", "claude-dev.5"), "3.3.21-dev.10.claude-dev.5+r238")
+        self.assertEqual(preview("3.3.21", "antigravity-dev.1"), "3.3.21-preview.antigravity-dev.1")
+
     def test_build_preserves_portable_guidance_and_records_versions_and_hashes(self):
         source_metadata = (builder.ROOT / builder.METADATA_SOURCE).read_bytes()
         source_manifest = json.loads(source_metadata)
@@ -37,7 +42,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             self.assertEqual(source_manifest[field], manifest[field])
         self.assertEqual(manifest["version"], record["candidateVersion"])
         source = record["accordSourceVersion"]
-        self.assertEqual(manifest["version"], source + ("." if "-" in source else "-") + "claude-dev.5")
+        self.assertEqual(manifest["version"], accord_skill_sources.preview_version(source, "claude-dev.5"))
         self.assertEqual(record["sources"]["scripts/build_claude_plugin.py"],
                          sha256(Path(builder.__file__).read_bytes()).hexdigest())
         common = (builder.ROOT / builder.LIFECYCLE_SOURCE).read_bytes()

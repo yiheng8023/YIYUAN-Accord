@@ -42,12 +42,12 @@ class PiExtensionTests(unittest.TestCase):
                                             before({systemPrompt: start}).systemPrompt]));
             """
             run = subprocess.run(["node", "--input-type=module", "-e", script, output.as_uri()],
-                                 input=json.dumps(foundation), text=True, encoding="utf-8",
+                                 input=json.dumps(foundation.replace("\n", "\r\n")), text=True, encoding="utf-8",
                                  capture_output=True, check=True, timeout=10)
             full, repeat, partial = json.loads(run.stdout)
             self.assertEqual(full, "Host instructions.\n\n" + wanted)
             self.assertIsNone(repeat)
-            self.assertEqual(partial, full.replace(inline, foundation))
+            self.assertEqual(partial, full.replace(inline, foundation.replace("\n", "\r\n")))
             self.assertNotIn("(meta-guidance.zh-CN.md)", full)
             with self.assertRaises(FileExistsError):
                 builder.build(output)

@@ -1462,6 +1462,7 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                     if frozen else 'development-target-not-published')
                 candidate['cycle']['targetVersion'] = target
                 if target != '3.3.21':
+                    candidate['cycle'].pop('qualificationHosts')
                     candidate['cycle']['additionalHostAdaptation'] = 'deferred'
                     scope = candidate['authority']['scope']
                     scope[scope.index('selected-host-qualification')] = 'conditional-v3.3-release'
@@ -1603,6 +1604,8 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                 ("authority", "scope", self.contract["authority"]["scope"] + ["conditional-v3.2-release"]),
                 ("cycle", "priorityHosts", ["codex"]),
                 ("cycle", "additionalHostAdaptation", "deferred"),
+                ("cycle", "qualificationHosts", ["claude"] * 4),
+                ("cycle", "futureAdaptationCandidates", self.contract["cycle"]["futureAdaptationCandidates"][:1]),
                 ("cycle", "claudeAdaptation", "automatically-enabled"),
                 ("cycle", "claudeAdaptation", "next-version-not-in-v3.3-distribution"),
                 ("cycle", "claudeAdaptation", "cancelled-by-user"),
@@ -1644,6 +1647,12 @@ class SuccessorDevelopmentTests(unittest.TestCase):
             changed = copy.deepcopy(self.contract)
             changed["consensusNode"][field] = value
             self.assertTrue(self.errors(changed))
+
+    def test_preview_host_substitution_loses_plan_alignment(self):
+        cycle = self.contract["cycle"]
+        cycle["qualificationHosts"][-1] = "opencode"
+        self.assertIn("preview hosts differ between plan and machine projection",
+                      development._successor_navigation_errors(ROOT, self.contract["consensusNode"], cycle))
 
     def test_consensus_revision_is_data_but_must_match_the_plan(self):
         changed = copy.deepcopy(self.contract)

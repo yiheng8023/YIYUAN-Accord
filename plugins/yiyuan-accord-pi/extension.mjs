@@ -8,7 +8,7 @@ export default function accord(pi) {
   pi.on("before_agent_start", (event) => {
     // The single-file extension has no sibling Markdown files.
     const inline = (text) => text.replace("[Chinese source](meta-guidance.zh-CN.md)", "Chinese source");
-    const prompt = inline(event.systemPrompt);
+    const prompt = inline(event.systemPrompt).replace(/\r\n/g, "\n");
     const missing = guidance.map(inline).filter((part) => !prompt.includes(part));
     if (missing.length) {
       return { systemPrompt: [event.systemPrompt, ...missing].join("\n\n") };

@@ -53,6 +53,7 @@
       "codex"
     ],
     "additionalHostAdaptation": "qualification-only",
+    "qualificationHosts": ["antigravity", "claude", "pi", "deepseek-harness"],
     "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Independent release qualification is required for each additional host.",
     "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
     "claudeAdaptation": "candidate-only",
@@ -60,7 +61,7 @@
     "futureAdaptationCandidates": [
       {
         "id": "claude",
-        "name": "Claude",
+        "name": "Claude Code",
         "sources": [
           "https://code.claude.com/docs/en/plugin-evals"
         ]

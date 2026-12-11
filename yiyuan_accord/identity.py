@@ -831,6 +831,12 @@ def _external_module_reference_text(text, locator, references):
                 value = document.get(section, {}).get(field)
                 if isinstance(value, str):
                     document[section][field] = prose(value)
+            # Qualification IDs only cite existing candidates. Ignore no other fields.
+            selected = document["cycle"].get("qualificationHosts")
+            if isinstance(selected, list):
+                ids = {row["id"] for row in references}
+                document["cycle"]["qualificationHosts"] = [
+                    prose(key) if isinstance(key, str) and key in ids else key for key in selected]
             # Only these validated descriptive records, never execution/config fields.
             document["cycle"]["futureAdaptationCandidates"] = [
                 {"id": prose(row["id"]), "name": prose(row["name"]),

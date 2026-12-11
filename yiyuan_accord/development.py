@@ -465,6 +465,10 @@ def development_contract_errors(contract, golden_task_ids):
                 or cycle.get("futureAdaptationVersion") == ("undecided" if unversioned_future else "3.4"),
                 "future candidates must retain their version-bound planning status, not current delivery")
         candidate_ids = {row["id"] for row in candidates} if not candidate_errors else set()
+        if qualifying:
+            hosts = cycle.get("qualificationHosts")
+            require(_strings(hosts) and len(hosts) == 4 and set(hosts) <= candidate_ids,
+                    "each selected preview must reference a distinct host candidate")
         require(cycle.get("priorityHosts") == ["chatgpt", "codex"]
                 and (cycle.get("claudeAdaptation") == "cancelled-by-user" and "claude" not in candidate_ids
                      or cycle.get("claudeAdaptation") == ("candidate-only" if unversioned_future else "candidate-for-v3.4")
@@ -822,7 +826,7 @@ def _inspect_development(root):
                 path = root / locator
                 if path.exists() or path.is_symlink():
                     errors.append(f"out-of-scope package remains in current distribution: {locator}")
-            errors.extend(_successor_navigation_errors(root, contract["consensusNode"]))
+            errors.extend(_successor_navigation_errors(root, contract["consensusNode"], contract["cycle"]))
         elif not errors:
             plan, state = _bounded_regular_bytes(root / PLAN_FILE)
             if state is not None or plan.decode("utf-8").replace("\r\n", "\n") != render_development_plan(contract):
@@ -1257,7 +1261,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
     return graph
 
 
-def _successor_navigation_errors(root, node):
+def _successor_navigation_errors(root, node, cycle=None):
     """Check bounded cross-document identifiers, not prose adequacy or behavior."""
     errors = []
     expected = {"BASELINE": {f"F{i:02}" for i in range(1, 9)},
@@ -1272,6 +1276,13 @@ def _successor_navigation_errors(root, node):
             continue
         text = data.decode("utf-8")
         if name == "PLAN":
+            if cycle and cycle["targetVersion"] == "3.3.21":
+                section = text.partition('<a id="host-work-3321">')[2].partition('<a id=')[0]
+                labels = re.findall(r"^\|\s*([^|\n]+?)\s*\|", section, re.M)[2:]
+                selected = {row["name"] for row in cycle["futureAdaptationCandidates"]
+                            if row["id"] in cycle["qualificationHosts"]}
+                if len(labels) != 5 or set(labels) != selected | {"ChatGPT/Codex"}:
+                    errors.append("preview hosts differ between plan and machine projection")
             identity = re.search(r"^节点：([^\s·]+) · 修订：([^\s·]+) ·", text, re.MULTILINE)
             if not identity or identity.groups() != (node["id"], node["revision"]):
                 errors.append("current consensus node metadata differs between plan and machine projection")

@@ -60,7 +60,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertEqual(manifest["displayName"], "YIYUAN Accord")
         self.assertEqual(manifest["version"], record["candidateVersion"])
         source = source_metadata["version"]
-        self.assertEqual(manifest["version"], source + ("." if "-" in source else "-") + "antigravity-dev.1")
+        self.assertEqual(manifest["version"], accord_skill_sources.preview_version(source, "antigravity-dev.1"))
         for field in ("description", "author", "homepage", "repository", "license"):
             self.assertEqual(manifest[field], source_metadata[field])
         self.assertIn("antigravity", manifest["keywords"])
