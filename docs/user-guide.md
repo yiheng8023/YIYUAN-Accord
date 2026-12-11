@@ -36,7 +36,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。已经安装的用户可直接看[更新步骤](#排查更新与退出)。
 
 1. 核对当前宿主、运行时、已有配置和插件，以及正式发行的精确 tag。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. v3.3.20 标签正式发布后，由你或已有权限的助手通过宿主支持的插件管理入口登记来源。终端可用下方命令。已核验的公开基线见 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. 你或已获授权的 agent 可通过宿主支持的插件管理入口登记来源。终端可用下方命令。如需旧版，请参阅 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
@@ -49,7 +49,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 在实测的 Codex CLI 0.171.0 中，`/hooks` 的勾选框控制启用，详情里的 `Trust` 显示信任状态。事件总列表底部若显示 `t trust all`，按 `t` 可一次确认所有待审阅项。先审阅列表，仅在同意其中每一项时使用。[该版本的菜单实现](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs)
 
-如果已有具备相应权限的 AI 助手，可以直接交给它：
+如果已经授权 AI agent 安装插件，可以直接这样说：
 
 > 请从 https://github.com/yiheng8023/YIYUAN-Accord 核对当前正式版本和我的宿主条件，保留无关配置、已有插件和未完工作，在授权范围内完成安装并验证生效。遇到需要我决定的插件启用、Hook 信任或本人操作时，先把具体事项与影响准备好再告诉我。
 
@@ -57,21 +57,21 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 ### 从目标开始
 
-先给助手材料，再说清你想拿到什么。例如：“请把这两份记录整理成待办，标明哪些已完成、哪些现在能做、哪些要等。每条注明依据。”也可以直接交代要修改什么，或请助手核对进度后继续未完工作。你无需先选 Skill、工具或检查点格式。
+先给 agent 材料，再说清你想拿到什么。例如：“请把这两份记录整理成待办，标明哪些已完成、哪些现在能做、哪些要等。每条注明依据。”也可以直接交代要修改什么，或请 agent 核对进度后继续未完工作。你无需先选 Skill、工具或检查点格式。
 
-初装只需宿主和 Accord。已启用的 Matt Skills 等工作流会和宿主能力一起按实际任务选择。先考虑哪种方法能让成品更可靠或少返工。你用日常语言表达目标即可，助手核对并采用适合的工作流，把方法用在成品上。CC Switch 等管理工具按需使用。有实际缺口或可预见的改进时，助手会比较宿主市场或公开来源。新增安装、启用或信任由你确认。替换或退出已用扩展前，先核接替效果、现有使用方和恢复办法。
+初装只需宿主和 Accord。已启用的 Matt Skills 等工作流会和宿主能力一起按实际任务选择。先考虑哪种方法能让成品更可靠或少返工。你用日常语言表达目标即可，agent 核对并采用适合的工作流，把方法用在成品上。CC Switch 等管理工具按需使用。有实际缺口或可预见的改进时，agent 会比较宿主市场或公开来源。新增安装、启用或信任由你确认。替换或退出已用扩展前，先核接替效果、现有使用方和恢复办法。
 
-有时助手能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，助手应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
+有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
-例如，维护项目时直接说明需要修复的现象。助手应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，助手可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
+例如，维护项目时直接说明需要修复的现象。agent 应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，agent 可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
 
-**长聊天什么时候会交接？** 压缩后还能保留目标、暂停和未完事项，并完成下一步时，可以留在原聊天。如果继续工作会丢失这些信息，或剩余空间不足以完成下一步和必要的恢复，助手应主动准备交接。入口须能在你的授权内启动接收方。接收方核对原件，交付首项实际结果或说明有据可查的暂停，才算接管。任务涉及写入时，还要确认同一份工作只有一方在写。入口受限时，助手应说明具体卡在哪一步，并保留源端恢复能力。[开发版的实测与限制](operations/PLAN-v3.3.md#r228-continuity)
+**长聊天什么时候会交接？** 压缩后还能保留目标、暂停和未完事项，并完成下一步时，可以留在原聊天。如果继续工作会丢失这些信息，或剩余空间不足以完成下一步和必要的恢复，agent 应主动准备交接。入口须能在你的授权内启动接收方。接收方核对原件，交付首项实际结果或说明有据可查的暂停，才算接管。任务涉及写入时，还要确认同一份工作只有一方在写。入口受限时，agent 应说明具体卡在哪一步，并保留源端恢复能力。[开发版的实测与限制](operations/PLAN-v3.3.md#r228-continuity)
 
-**一次任务里，助手具体帮了什么？** 在一次开发维护中，受托助手要回答“命令失败后，能否更早提醒”。它自行查阅宿主文档、试了两种退出结果。维护者随后把有效的方法接入开发包。在桌面内核使用预设收尾回复的试验中，失败提示已进入该回复的输入。另一次，作者先提醒留意可用的 Skill，协调者才代选平时需要点名的复盘方法，交出了用例漏检原因。两次记录分别说明了谁先提出方法、实际改进了什么。日常任务可以直接说目标。[维护实证与适用范围](operations/PLAN-v3.3.md#r158-work)
+**一次任务里，agent 具体帮了什么？** 在一次开发维护中，受托 agent 要回答“命令失败后，能否更早提醒”。它自行查阅宿主文档、试了两种退出结果。维护者随后把有效的方法接入开发包。在桌面内核使用预设收尾回复的试验中，失败提示已进入该回复的输入。另一次，作者先提醒留意可用的 Skill，协调者才代选平时需要点名的复盘方法，交出了用例漏检原因。两次记录分别说明了谁先提出方法、实际改进了什么。日常任务可以直接说目标。[维护实证与适用范围](operations/PLAN-v3.3.md#r158-work)
 
-Accord 的目标是让助手按实际任务研究可行性，发现宿主设置、选项、模型、权限、工具、项目和会话操作、记忆、自动化及扩展能力，协调需要的部分并验证结果。工具列表不是发现范围的全集，发现也不代表全部启用。已选模型、推理强度、限制和用户操作继续有效；不要求先重置环境，不因发现另一种配置便擅自改回默认。
+Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置、选项、模型、权限、工具、项目和会话操作、记忆、自动化及扩展能力，协调需要的部分并验证结果。工具列表不是发现范围的全集，发现也不代表全部启用。已选模型、推理强度、限制和用户操作继续有效；不要求先重置环境，不因发现另一种配置便擅自改回默认。
 
-子代理是可选能力。不可用或关闭时使用足够的单代理路线，保留必要核验缺口；委派不自动授权改变主模型。变更固定选择或跨越既有授权未涵盖的账户、数据、服务商与重大费用边界时，先说明影响并取得必要决定；已有明确授权不重复索取。
+是否启用 subagent 由你决定。无法委派时，单个 agent 可继续完成力所能及的工作，并说明还缺哪些核验。委派不自动授权改变主模型。变更固定选择或跨越既有授权未涵盖的账户、数据、服务商与重大费用边界时，先说明影响并取得必要决定；已有明确授权不重复索取。
 
 开始、过程与结果可以反馈、并行和嵌套。组件帮助保持目标、解释变化、修正受影响产物、恢复未完工作，并核验交付和资源后态；它不要求所有调用经过一个统一代理。第三方 App、Skill、MCP 等按用途组合、复用和退出，保护用户与其它任务仍在使用的共享依赖。
 
@@ -81,7 +81,7 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 
 3.3.9 会在必要时保留每会话的最小失败确认记录，防止已确认的旧失败在退役后再次触发隔离；其中没有原输入或会话正文，后续输入成功保存后移除。原 3.3.8 发行包保持；各版发行、验证和实际采用分别从[历史导航](operations/CONTINUATION.md#目标与当前写者)核对，当前工作见[计划](operations/PLAN-v3.3.md#current-work)。
 
-这不是完整对话或进度记录，也不产生新授权。子代理使用宿主自己的任务状态，不承接根检查点。请勿公开上传原始回执、凭据或私人会话；报告问题可先描述现象，由执行者选取必要且脱敏的证据。保留、退役及失败边界见[架构](architecture.md#current-release-and-scoped-connections)与[状态调用指南](task-state-clients.md)。
+这不是完整对话或进度记录，也不产生新授权。subagent 使用宿主自己的任务状态，不承接根检查点。请勿公开上传原始回执、凭据或私人会话；报告问题可先描述现象，由执行者选取必要且脱敏的证据。保留、退役及失败边界见[架构](architecture.md#current-release-and-scoped-connections)与[状态调用指南](task-state-clients.md)。
 
 ### 排查、更新与退出
 
@@ -94,11 +94,11 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | 看不到 Accord 标记或 MCP 调用 | 核对指导是否进入、适用 Skill 或原生操作是否实际发生、必要结果是否成立。Skill 读取可能显示为普通命令；MCP 按需调用，次数不代表参与程度。展示或读取本身也不证明全部职责落实或收益。 |
 | 安装后看不到或不参与 | 入口是否支持插件、组织与全局开关、目标作用域内的启用状态、新会话是否加载。 |
 | Codex CLI 0.171.0 启动时提示没有完整的本地安装包 | 先核对终端实际启动的 Codex。使用包含所需组件的官方发行包。若错误同时提示可跳过后台服务，可在原命令中加上 `--no-daemon` 重试，保留原有参数。 |
-| Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让助手或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。[首用实测](operations/PLAN-v3.3.md#r180-work) |
+| Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让 agent 或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。[首用实测](operations/PLAN-v3.3.md#r180-work) |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
-| 显示旧版本或更新后无变化 | 助手核对安装来源、安装包和原聊天当前应答的进程版本。 |
-| 升级后旧聊天还能回复，助手却打不开原来的工作流 | 继续在原聊天交代任务即可。助手会从当前目录查找工作流，并核对实际加载的版本。3.3.20 也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，助手会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
-| 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。助手可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由助手说明具体用途。 |
+| 显示旧版本或更新后无变化 | agent 核对安装来源、安装包和原聊天当前应答的进程版本。 |
+| 升级后旧聊天还能回复，agent 却打不开原来的工作流 | 继续在原聊天交代任务即可。agent 会从当前目录查找工作流，并核对实际加载的版本。3.3.20 也能使用桌面自带的 Codex 内核查询。工作流已经停用或卸载时，agent 会用现有工具继续能做的部分。宿主提示需要个人信任时，由你确认。 |
+| 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。agent 可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由 agent 说明具体用途。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
@@ -130,7 +130,7 @@ Accord 的目标是让助手按实际任务研究可行性，发现宿主设置�
 | 3.3.16 | 开发文档及资产维护、有限版本契约，统一 ChatGPT/Codex、本机 Work 和已选 VS Code 入口说明；[精确发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.16)，提交 `df7a198853dc7e71e98cbd2362f5451dcbc18199`。1,487 项本地回归、三静态、四轴审阅、正式两阶段和 CI #1069 十项均通过。包内仅版本与描述清单变化，本机安装、当前聊天新版加载和用户手动 Hook 允许已核，标签 CI #1070 十项成功。[收尾记录](operations/PLAN-v3.3.md#3316-发行结果与收尾) |
 | 3.3.17 | 已核实配置 metadata 的兼容修复，补齐组合回归并隔离测试夹具前提。[发行源码](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17)为 `1fe60c2c7febd83c60287510873fe830642825f6`。1,492 项本地回归、三静态、四轴审阅及正式资格均通过。CI #1071 的 10 项通过，标签 CI #1072 补跑后累计 10 项通过。本机安装、当前聊天加载和用户手动允许新版 Hook 已核。详情见[收尾记录](operations/PLAN-v3.3.md#release-3.3.17-closeout)。 |
 | 3.3.18 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18)的精确源码为 `699b24c3092edbafc431f0760a539eeca3f175e3`。双语首页和架构图已更新，普通回执说明已精简。1,492 项本地回归、三项静态检查、独立审阅和正式验收通过，[CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) 全部 10 项通过。[标签 CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) 补跑后全部 10 项通过。每次更新仍需手动允许 Hook。 |
-| 3.3.19 | 桌面安装助手现能说明两种 Hook 允许入口，CLI 可用 `/hooks`。四条安装命令指向已核验的发行标签。[正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
+| 3.3.19 | 桌面端的安装 Skill 可说明两种 Hook 允许入口，CLI 可用 `/hooks`。四条安装命令指向已核验的发行标签。[正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
 
@@ -138,21 +138,21 @@ Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 
 
 协调可能增加上下文、延迟、计算、指令冲突与维护负担。增量价值需要公平对照并同时考虑质量、自动化程度、人工协调和总成本；合理额外开销不等于失败，“省用量但仍需用户盯着”也不能替代必要自动化。首轮[两对有限试行](../research/evaluations/accord-toggle-v1.md#2026-10-30-首轮有限试行)已完成：两组交付均正确，启用组报告用量和耗时更高；这不构成普遍收益、性能或统计结论。
 
-当前指导要求助手在经验可能影响下一步时，从获准的宿主记忆或任务记录中取回相关内容，核对来源、适用条件与反例，再观察实际采用的结果。重复尝试前应明确什么条件改变、哪项检查能区分原因，或正在等待什么可观察的变化；保留有依据的重试与等待。一次纠正不必写成永久规则，过期经验也应在权限范围内修订或退出。指导已提供不保证每次都被正确执行；普通任务中的实际采用和收益仍需观察。这不建立独立的跨项目经验库、全工具停滞监控或任意执行取消能力。发行状态、安装与实际采用分别核验，原记录见[历史导航](operations/CONTINUATION.md#目标与当前写者)，当前工作见[计划](operations/PLAN-v3.3.md#current-work)。
+当前指导要求 agent 在经验可能影响下一步时，从获准的宿主记忆或任务记录中取回相关内容，核对来源、适用条件与反例，再观察实际采用的结果。重复尝试前应明确什么条件改变、哪项检查能区分原因，或正在等待什么可观察的变化；保留有依据的重试与等待。一次纠正不必写成永久规则，过期经验也应在权限范围内修订或退出。指导已提供不保证每次都被正确执行；普通任务中的实际采用和收益仍需观察。这不建立独立的跨项目经验库、全工具停滞监控或任意执行取消能力。发行状态、安装与实际采用分别核验，原记录见[历史导航](operations/CONTINUATION.md#目标与当前写者)，当前工作见[计划](operations/PLAN-v3.3.md#current-work)。
 
 ### 原理与进阶阅读
 
-Agent 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
+agents 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
 
 当前包通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口采用[英文元指导](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)，以[中文原文](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md)为语义基准；它不改变宿主优先级，也不要求用户创建或替换 `AGENTS.md`。
 
-状态工具读取已存根任务状态和输入，评估有界工作段，并管理 Accord 自有检查点；它们不重放输入、不写业务文件、不改变宿主模式、不派发交接。共享处理器在已有所属执行来源失效时可能保护性停止该执行并留证。单独的 `coordinate_task_execution` 提供能力库存、受托 Skill 准备及受当前根任务约束的有限目标，默认只读；范围写入另需实际原生限制、来源静止、写者归属及独立核验。它不控制已有 GUI 线程或自动替换根助手。详见[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)和[交接接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)。
+状态工具读取已存根任务状态和输入，评估有界工作段，并管理 Accord 自有检查点；它们不重放输入、不写业务文件、不改变宿主模式、不派发交接。共享处理器在已有所属执行来源失效时可能保护性停止该执行并留证。单独的 `coordinate_task_execution` 提供能力库存、受托 Skill 准备及受当前根任务约束的有限目标，默认只读；范围写入另需实际原生限制、来源静止、写者归属及独立核验。它不控制已有 GUI 线程或自动替换根 agent。详见[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)和[交接接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)。
 
 自举、自纠、恢复与长期演进是[设计和验收方向](operations/PLAN-v3.3.md#自举的能力维度与证据)，不把“自知、自洽、自治、自学、自纠、自愈、自证、自进化”八项称为全部实现。详细职责、来源覆盖、动态顺序与资源治理见[系统图](operations/PLAN-v3.3.md#稳定关系与动态方法)、[工序关系](operations/PLAN-v3.3.md#工序与依赖)、[架构](architecture.md)、[验收](operations/ACCEPTANCE-v3.3.md)及[词表](../GLOSSARY.md)。
 
 ### 维护者检查
 
-开发版 r154 的持久 Codex 会话在后续工具调用时，可以提醒助手核实上一次失败的效果。例如，浏览器测量失败时，助手仍可先交付依据原数值改好的图表，并说明哪些屏宽尚待实测。可从实际答复、成品和测量结果判断这次补救是否奏效。[开发条件与实测](operations/PLAN-v3.3.md#r154-work)
+开发版 r154 的持久 Codex 会话在后续工具调用时，可以提醒 agent 核实上一次失败的效果。例如，浏览器测量失败时，agent 仍可先交付依据原数值改好的图表，并说明哪些屏宽尚待实测。可从实际答复、成品和测量结果判断这次补救是否奏效。[开发条件与实测](operations/PLAN-v3.3.md#r154-work)
 
 在干净的完整 Git 检出中运行以下维护命令。维护目录保留本地原件时，请用贡献指南中的隔离快照检查。[隔离检查](../CONTRIBUTING.md#load-and-validate-a-development-package)
 
@@ -198,7 +198,7 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient. If you already use Accord, see the [update steps](#troubleshooting-updates-and-exit).
 
 1. Check the host, runtime, existing configuration/plugins and exact official release tag. Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Once the v3.3.20 tag is published, register the marketplace through a supported plugin manager or ask an authorized assistant to do so. For a terminal, use the command below. For the verified public baseline, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Register the marketplace through a supported plugin manager or ask an authorized agent to do so. For a terminal, use the command below. For the previous release, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
@@ -211,7 +211,7 @@ Complete **installation, enablement and Hook trust** separately, then verify act
 
 In the tested Codex CLI 0.171.0, the `/hooks` checkbox controls whether a hook is enabled. The `Trust` field shows its trust status. If the event list shows `t trust all`, pressing `t` trusts every hook awaiting review. Review the list first and use this shortcut only if you approve every pending hook. [Menu implementation for this version](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs)
 
-You can ask an existing assistant with suitable authority:
+You can ask an existing agent with suitable authority:
 
 > Check the current official release at https://github.com/yiheng8023/YIYUAN-Accord and my host's conditions. Preserve unrelated configuration, plugins and unfinished work; install within my authority and verify actual participation. Prepare the concrete impact before asking for any necessary plugin enablement, Hook trust decision or personal action.
 
@@ -219,24 +219,24 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 
 ### Start with the goal
 
-Give the assistant your material and say what you want back. For example, “Turn these two notes into a checklist. Mark what is done, what I can do now, and what has to wait. Name the source for each item.” You can also ask for a change or ask the assistant to verify progress and continue. You need not choose the Skills, tools or checkpoint format.
+Give the agent your material and say what you want back. For example, “Turn these two notes into a checklist. Mark what is done, what I can do now, and what has to wait. Name the source for each item.” You can also ask for a change or ask the agent to verify progress and continue. You need not choose the Skills, tools or checkpoint format.
 
-A fresh installation can use just the host and Accord. If you have enabled workflows such as Matt Skills, the assistant considers them alongside host capabilities and selects the ones that improve the result or reduce rework. Describe the goal in your own words. The assistant checks how the author allows the workflow to be used and applies it to the work. Managers such as CC Switch are optional. For a material gap or a worthwhile improvement, the assistant compares tools from the host marketplace or public sources. You confirm new installation, enablement or trust. Before replacing or removing an extension, check that the alternative works and account for existing users and recovery.
+A fresh installation can use just the host and Accord. If you have enabled workflows such as Matt Skills, the agent considers them alongside host capabilities and selects the ones that improve the result or reduce rework. Describe the goal in your own words. The agent checks how the author allows the workflow to be used and applies it to the work. Managers such as CC Switch are optional. For a material gap or a worthwhile improvement, the agent compares tools from the host marketplace or public sources. You confirm new installation, enablement or trust. Before replacing or removing an extension, check that the alternative works and account for existing users and recovery.
 
-Sometimes the assistant can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
+Sometimes the agent can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 
-For project maintenance, describe the problem you want fixed. The assistant
+For project maintenance, describe the problem you want fixed. The agent
 should select suitable workflows, including ones usually started by name, as
 work moves from diagnosis to writing or review. If two investigations need the
 same history and separate checks can change the choice, it can use an authorized
 host fork and bring verified findings back. Simple work can stay in one chat.
 A missing capability or repeated workaround can justify checking alternatives.
 
-**When should a long chat hand off work?** Work can stay in the same chat when compaction preserves the goal, pauses and unfinished work and the assistant can finish the next step. If continuing would lose that information or leave too little room for the next step and recovery, the assistant should prepare a handoff. The entry point must be able to start a receiver within your existing authorization. The receiver checks the original sources, takes responsibility for any writes and delivers a first useful result or a verified reason to pause. If the entry point cannot complete a step, the assistant should identify it and keep the source available for recovery. [Development observations and limits](operations/PLAN-v3.3.md#r228-continuity)
+**When should a long chat hand off work?** Work can stay in the same chat when compaction preserves the goal, pauses and unfinished work and the agent can finish the next step. If continuing would lose that information or leave too little room for the next step and recovery, the agent should prepare a handoff. The entry point must be able to start a receiver within your existing authorization. The receiver checks the original sources, takes responsibility for any writes and delivers a first useful result or a verified reason to pause. If the entry point cannot complete a step, the agent should identify it and keep the source available for recovery. [Development observations and limits](operations/PLAN-v3.3.md#r228-continuity)
 
-**What did the assistant contribute?** In one development task, a delegated assistant was asked whether a failed command could be reported sooner. It looked up the host documentation and tested two exit codes. The maintainer then added the working method to the development build. In a desktop test with a preset final answer, the failure notice reached the model input for that answer. In a separate review, the author had already asked the coordinator to consider available Skills. The coordinator chose a normally explicit retrospective and used it to explain a missed test condition. The records show who chose each method and what it changed. You can start an ordinary task by describing your goal. [Maintenance observations and limits](operations/PLAN-v3.3.md#r158-work)
+**What did the agent contribute?** In one development task, a delegated agent was asked whether a failed command could be reported sooner. It looked up the host documentation and tested two exit codes. The maintainer then added the working method to the development build. In a desktop test with a preset final answer, the failure notice reached the model input for that answer. In a separate review, the author had already asked the coordinator to consider available Skills. The coordinator chose a normally explicit retrospective and used it to explain a missed test condition. The records show who chose each method and what it changed. You can start an ordinary task by describing your goal. [Maintenance observations and limits](operations/PLAN-v3.3.md#r158-work)
 
-Accord aims to have the assistant assess feasibility and discover relevant host settings, options, models, permissions, tools, project/session operations, memory, automations and extensions. The exposed tool list is not the whole discovery boundary; discovering capabilities does not enable all of them. Explicit model/effort choices, restrictions and user actions remain effective. No reset to defaults is required, and an alternative configuration is not permission to undo your choices.
+Accord aims to have the agent assess feasibility and discover relevant host settings, options, models, permissions, tools, project/session operations, memory, automations and extensions. The exposed tool list is not the whole discovery boundary; discovering capabilities does not enable all of them. Explicit model/effort choices, restrictions and user actions remain effective. No reset to defaults is required, and an alternative configuration is not permission to undo your choices.
 
 Subagents are optional. When unavailable or disabled, use an adequate single-agent route and retain any necessary review gap. Delegation does not authorize changing the main model. Explain and obtain a necessary decision before changing a pinned choice or crossing an uncovered account, data, provider or significant-cost boundary; do not ask again for existing clear authority.
 
@@ -261,11 +261,11 @@ When changing a fixed source revision, if the host reports an existing different
 | No Accord label or MCP call is visible | Check delivered guidance, actual relevant Skill reads or native actions, and required outcomes. A Skill read may appear as an ordinary command; MCP calls are demand-driven and their count does not measure participation. Visibility or reading alone does not prove full compliance or benefit. |
 | Installed but invisible or inactive | Entry support, organization/global gates, enablement in the intended scope, and a newly loaded session. |
 | Codex CLI 0.171.0 reports that it has no complete local package at startup | Check which Codex the terminal actually launches. Use an official distribution that includes the required components. If the error also offers to run without the background server, retry the original command with `--no-daemon` and keep its other arguments. |
-| Codex CLI 0.171.0 replies, but a tool reports `Code Mode` and `host executable was not found` | Have the assistant or installer check whether the active Codex package includes the matching Code Mode host. In the Ubuntu first-use check, the official full package of the same version let the same task read the file. [First-use observation](operations/PLAN-v3.3.md#r180-work) |
+| Codex CLI 0.171.0 replies, but a tool reports `Code Mode` and `host executable was not found` | Have the agent or installer check whether the active Codex package includes the matching Code Mode host. In the Ubuntu first-use check, the official full package of the same version let the same task read the file. [First-use observation](operations/PLAN-v3.3.md#r180-work) |
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
-| Old version shown or update has no effect | The assistant checks the installation source, package and version of the process answering in the original chat. |
-| The chat still replies after an update, but the assistant cannot open a workflow at its old path | Continue in the same chat. The assistant looks up the workflow in the current catalog and checks the loaded version. Version 3.3.20 can use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the assistant uses available tools for the work it can still complete. Confirm personal trust when the host prompts you. |
-| A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The assistant checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
+| Old version shown or update has no effect | The agent checks the installation source, package and version of the process answering in the original chat. |
+| The chat still replies after an update, but the agent cannot open a workflow at its old path | Continue in the same chat. The agent looks up the workflow in the current catalog and checks the loaded version. Version 3.3.20 can use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the agent uses available tools for the work it can still complete. Confirm personal trust when the host prompts you. |
+| A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The agent checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).
@@ -305,7 +305,7 @@ Accord uses the host's existing model and context window within its permissions.
 
 Coordination may add context, latency, compute, instruction conflicts and maintenance. Incremental value needs a fair comparison accounting for quality, automation, human coordination and total cost. Reasonable extra cost is not failure; lower usage that still leaves the user supervising cannot replace necessary automation. The initial [two-pair pilot](../research/evaluations/accord-toggle-v1.md#2026-10-30-首轮有限试行) is complete: both arms produced correct outputs, while the enabled arm used more reported tokens and time. This establishes no general benefit, performance or statistical conclusion.
 
-Current guidance asks the assistant to retrieve relevant authorized host memory or task records when prior experience could change the next decision, check sources, applicability and counterexamples, then verify the result of actual use. Before repeating an attempt, identify a changed condition, a check that can distinguish causes, or an observable waiting condition; preserve justified retries and waits. A single correction need not become a permanent rule, and invalidated experience should be revised or retired within authority. Supplied guidance does not guarantee correct execution every time; ordinary adoption and benefits still need observation. This does not establish a separate cross-project memory service, all-tool stagnation monitoring or arbitrary execution cancellation. Publication status, installation and actual adoption are checked separately: use [historical navigation](operations/CONTINUATION.md#目标与当前写者) for original records and the [plan](operations/PLAN-v3.3.md#current-work) for ongoing work.
+Current guidance asks the agent to retrieve relevant authorized host memory or task records when prior experience could change the next decision, check sources, applicability and counterexamples, then verify the result of actual use. Before repeating an attempt, identify a changed condition, a check that can distinguish causes, or an observable waiting condition; preserve justified retries and waits. A single correction need not become a permanent rule, and invalidated experience should be revised or retired within authority. Supplied guidance does not guarantee correct execution every time; ordinary adoption and benefits still need observation. This does not establish a separate cross-project memory service, all-tool stagnation monitoring or arbitrary execution cancellation. Publication status, installation and actual adoption are checked separately: use [historical navigation](operations/CONTINUATION.md#目标与当前写者) for original records and the [plan](operations/PLAN-v3.3.md#current-work) for ongoing work.
 
 ### Principles and further reading
 
@@ -313,15 +313,15 @@ Agents and host components can read structured task goals, relevant inputs and o
 
 The current package combines one coordination entry Skill, four specialist Skills, native event Hooks and optional state mechanisms. Entry uses the [English meta-guidance](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md), with the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md) as the semantic basis. It does not change host instruction priority or require creating/replacing your `AGENTS.md`.
 
-State tools read saved root state/input, assess a bounded work span and manage Accord checkpoints. They do not replay input, write business files, change host modes or dispatch handoff. Their shared handler may protectively stop owned execution when its source becomes invalid and retain evidence. The separate `coordinate_task_execution` provides inventory, delegated Skill preparation and bounded targets under the current root task. It defaults to read-only; scoped writes additionally need verified effective native restrictions, source quiescence, writer ownership and independent checks. It does not control existing GUI threads or automatically replace the root assistant. See the [capability](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) and [handoff](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) interfaces.
+State tools read saved root state/input, assess a bounded work span and manage Accord checkpoints. They do not replay input, write business files, change host modes or dispatch handoff. Their shared handler may protectively stop owned execution when its source becomes invalid and retain evidence. The separate `coordinate_task_execution` provides inventory, delegated Skill preparation and bounded targets under the current root task. It defaults to read-only; scoped writes additionally need verified effective native restrictions, source quiescence, writer ownership and independent checks. It does not control existing GUI threads or automatically replace the root agent. See the [capability](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) and [handoff](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) interfaces.
 
 Bootstrap, correction, recovery and long-term evolution are [design and acceptance directions](operations/PLAN-v3.3.md#自举的能力维度与证据), not a claim that all eight dimensions—self-knowledge, coherence, autonomy, learning, correction, recovery, evidence and evolution—are implemented. Full duties, justified source coverage, dynamic ordering and resource stewardship remain in the [system diagram](operations/PLAN-v3.3.md#稳定关系与动态方法), [procedure relationships](operations/PLAN-v3.3.md#工序与依赖), [architecture](architecture.md), [acceptance criteria](operations/ACCEPTANCE-v3.3.md) and [glossary](../GLOSSARY.md).
 
 ### Maintainer checks
 
 In the r154 developer build, a later tool call in a persistent Codex session
-can prompt the assistant to check the effect of an earlier failure. For
-example, if browser measurement fails, the assistant can still deliver a chart
+can prompt the agent to check the effect of an earlier failure. For
+example, if browser measurement fails, the agent can still deliver a chart
 using the supplied figures and identify which screen widths need testing.
 Check the actual reply, chart and measurements to assess the recovery.
 [Development conditions and observations](operations/PLAN-v3.3.md#r154-work)

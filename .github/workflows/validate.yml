@@ -15,13 +15,37 @@ permissions:
   contents: read
 
 concurrency:
-  # Preserve each immutable push/manual candidate while newer work continues.
-  # A superseded PR merge candidate can still be replaced by the newer PR run.
-  group: validate-product-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A tag, push and manual dispatch may share a SHA. Keep their queues separate.
+  group: validate-product-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before != github.event.after }}
 
 jobs:
+  tag-evidence:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.prior.outputs.run }}
+    steps:
+      - name: Look for a successful push of this exact release commit
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs"
+          if ! run=$(gh api "$endpoint?event=push&status=success&head_sha=$GITHUB_SHA" \
+            --jq '[.workflow_runs[] | select(.head_branch == "main" or
+              ((.head_branch // "") | startswith("validation/")))][0].id // empty'); then
+            echo "::warning::Could not check prior runs. Running the full matrix."
+          elif [[ "$run" =~ ^[0-9]+$ ]]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "Reusing [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run) for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   validate:
+    needs: tag-evidence
+    if: ${{ !cancelled() && (needs.tag-evidence.result != 'success' || !needs.tag-evidence.outputs.run) }}
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     timeout-minutes: 240
     strategy:
@@ -90,6 +114,8 @@ jobs:
         run: python -B -c "import json,sys,unittest; e=json.load(open('product/program.json',encoding='utf-8'))['complexityBudget']['minimumTestCount']; s=unittest.defaultTestLoader.discover('tests/product'); r=unittest.TextTestRunner(verbosity=2).run(s); sys.exit(not(r.wasSuccessful() and r.testsRun>=e and not r.skipped and not r.expectedFailures))"
 
   native-lifecycle:
+    needs: tag-evidence
+    if: ${{ !cancelled() && (needs.tag-evidence.result != 'success' || !needs.tag-evidence.outputs.run) }}
     name: Native lifecycle / ${{ matrix.os }}
     timeout-minutes: 20
     strategy:

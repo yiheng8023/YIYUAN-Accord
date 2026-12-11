@@ -10,6 +10,9 @@ Use English as the source for Accord product copy, plugin metadata and Skill
 descriptions. Keep localized reader copy aligned with the English source and
 current product facts. Review language by audience and file role. Preserve
 machine identifiers and the intended language of executable guidance.
+Use `agent` or `agents` for the acting role in both English and Chinese. Keep
+terms such as `subagent` and protocol values such as `assistant` distinct.
+Name installation Skills, readers and helper processes by their function.
 Chinese source guidance, explicitly bilingual sections, historical quotations,
 test inputs and link anchors are intentional where their consumers require them.
 Check context before translating: a character scan is an inventory, not proof of
@@ -37,6 +40,13 @@ baseline. CI runs the product suite on 3.13 and 3.15 on Windows and macOS, and
 on all three versions on Ubuntu. The native lifecycle jobs use 3.15. Ordinary
 plugin use needs Node.js and does not require Python. The [current plan](docs/operations/PLAN-v3.3.md#python-toolchain-follow-up)
 tracks verification of the development toolchain.
+
+A pull request tests the proposed merge. Keep that run even if the head SHA
+also appears on a branch run. A release tag can reuse a successful push of
+the exact commit to `main` or `validation/**` in the same workflow. The tag
+summary links to the result. If the lookup fails or finds no match, all nine
+checks run. Manual dispatch always runs the full matrix.
+
 Use the existing result and acceptance views; do not add parallel governance.
 
 These project documents govern Accord development and evidence review. Ordinary

@@ -4,7 +4,7 @@
 
 所属启动取消首片见[计划记录](operations/PLAN-v3.3.md#r79-首片所属启动取消与迟到效果核查2026-11-04)。执行接口的取消／期限信号覆盖所属版本查询与初始化等待，恢复reader同样接线；旧peer关闭后取消不再启动替换peer。`cancel`回执仍不等于效果全部停止。普通启动按`stateEvidence`定位并读取证据正文中的`nativeStartFailure`；恢复reader读`failure`及`targetRecoveryResource`中的`startupFailure`／`process`，分别核停止原因、先前错误及initialize请求关联和真实关闭事实。先前错误码缺省时保留null，不能补造；未返还owner／未审效果的原pending及租约保留，不自动重试或归还writer。该内部接线不增加用户状态参数或应用接续文档要求。
 
-适用对象：维护者、原生 MCP 接入者及消费此指南的 Agent。原调用模板依据源码 `315e2476e4818545d0dbb6a2c241be72b01ceae4`；输入隔离补充依据 `73120669` 与2026-10-06原生回执对账。
+适用对象：维护者、原生 MCP 接入者及使用此指南的 agent。原调用模板依据源码 `315e2476e4818545d0dbb6a2c241be72b01ceae4`；输入隔离补充依据 `73120669` 与2026-10-06原生回执对账。
 
 Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`／`terminationSignal`／`terminationError`及耗时；失败且原主进程尚未退出时，只对仍持有的ChildProcess句柄作一次回退，另记`primaryFallback`。`attempted`／`signalSent`不等于已退出，仍须分别核真实`exitObserved`／`closeObserved`；同步回退耗时计入原恢复窗口。`descendantVerification=not-independently-observed`及`recoveryRequired=true`保持，不能把主进程停止或最终容器清空当作函数返回时全部后代／业务效果已停止，也不能据诊断自动重放。
 
@@ -60,7 +60,7 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 ## 输入隔离不等于本轮正文缺失
 
-Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子代理文件则可能没有该后缀。3.3.3 兼容修复（先在 `3.3.2-dev.21` 验证）对带后缀路径要求明确的 v2 元数据，并核对文件名首 UUID、`meta.id`、`meta.session_id` 与绑定线程一致；继续要求根来源字符串白名单，拒绝子代理分类及非空父线程/代理路径。原生调用的 thread/tree 隔离不变，后缀本身不提供身份或权限。
+Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subagent 文件则可能没有该后缀。3.3.3 兼容修复（先在 `3.3.2-dev.21` 验证）对带后缀路径要求明确的 v2 元数据，并核对文件名首 UUID、`meta.id`、`meta.session_id` 与绑定线程一致；继续要求根来源字符串白名单，拒绝 subagent 分类及非空父线程/代理路径。原生调用的 thread/tree 隔离不变，后缀本身不提供身份或权限。
 
 保留窗从原输入的 `turn_context` 开始，紧前 `task_started` 可能已在窗外，因此不新增“必须读到首次启动事件”的条件。后续容量重试、恢复、人类与 App 消息续轮仍按各自归属链核验；输入摘要、暂停、读取预算、文件变更和提交前复核均保留。旧版 `capacity-retry-subagent-rollout` 也可能来自合法的新格式根会话，须核对实际元数据后更新兼容实现，不能重写回执、变更线程身份或清除水印来放行。
 
@@ -93,7 +93,7 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 长任务可用 `includeContext: true` 同时查看模型用量和输入核验余量。已绑定来源时，`inputVerificationRemainingBytes` 以字节计数。宿主完整记录过本轮压缩重建时，`compaction.sourceBytes` 包含压缩标记、期间的宿主状态和完成事件。若余量已容不下同样大小的重建，评估会建议提前准备交接。输入核验超界时，开发候选仍可通过 `capacityObservation` 提供同一回合有据可查的近期用量，供安排下一步工作量。新用量先到时，`pendingUsage` 给出实际计数。上一份完整样本仍在有效期内时一并返回，保留原始时间和对应窗口。普通评估也等待当前窗口报告，再判断下一段工作是否可继续。余量用尽时源端保留恢复职责，通过宿主原件核对输入、暂停和待确认效果。只有核实接收方实际接续及唯一写者后才可交出责任。
 
-用状态助手的 `assess-context` 基于原生转录评估时，`assessment.estimates.contextTailUpperBoundTokens` 是最新响应边界之后的上下文增长上界。使用有来源的估计，换轮、换模型或压缩后重新核对。
+用状态工具的 `assess-context` 基于原生转录评估时，`assessment.estimates.contextTailUpperBoundTokens` 是最新响应边界之后的上下文增长上界。使用有来源的估计，换轮、换模型或压缩后重新核对。
 
 已核验的附件可以更新检查点的回执代际，同时保留早先的原生输入条目。下一个普通回合续绑时，运行时可用相邻原始 Hook 定位，再核对旧前缀、附件范围、回合边界及当前原文。原生 App Server 直接开启相邻普通回合时，须从原件核对相同的执行设置和权限字段。遇到尚未核清的权限变化、前缀变化或额外回合时，保留原合同和未确认效果。
 
@@ -103,13 +103,13 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，子�
 
 已绑定任务以当前收据与匹配修订发起原生 `bind` 时，初核与提交前复核分别可对原锚快照重读一次。每次最多读取锚点起 32 MiB 和 64 KiB 文件头。普通只读重试沿用原累计预算。重读须逐字节核对原已读范围，遇到新输入、控制记录或再次漂移须保留待核状态。
 
-`needsNativeReplay=true` 表示助手的输入基准尚不能用于绑定或续轮，不单独证明本轮正文漏收。先区分 `inputReceipt.present`、`failureWatermarkScopes` 和 `inputSource`，再将捕获文本与实际当前任务的原生输入、身份及轮次核对。完整捕获可以与 `quarantined-native-input` 同时存在；这既不是恢复成功，也不是输入必然缺失。
+`needsNativeReplay=true` 表示检查点的输入基准尚不能用于绑定或续轮，不单独证明本轮正文漏收。先区分 `inputReceipt.present`、`failureWatermarkScopes` 和 `inputSource`，再将捕获文本与实际当前任务的原生输入、身份及轮次核对。完整捕获可以与 `quarantined-native-input` 同时存在；这既不是恢复成功，也不是输入必然缺失。
 
 未能确定会话归属的工作区故障标记会影响同工作区尚未确认该标记的会话。旧标记只含 generation 时，文件时间不能补出原事件、原会话或丢失内容。不得因新会话、标记较旧或当前正文完整便删除共享标记、设置自动过期或宣称旧责任已恢复。
 
 `SessionStart(source=startup)` 也不单独证明此前没有输入。已核官方 `rust-v0.161.0` 在部分启动错误路径先运行 UserPromptSubmit，再于后续正常轮次消费待执行的 startup；若先前输入传输失败，可能只留下匿名工作区水印，没有本会话回执。不能将随后 startup 看到的 generation 自动记为已确认基线。已有回归覆盖这个顺序，以及按会话核对后只恢复本会话、仍保共享水印和其它暂停任务的既有路径；没有新增自动初始化或清理接口。
 
-实际需要恢复本任务时，使用既有最新 recovery epoch 与宿主保留的真实当前输入，按该会话进行核对和恢复；不能从哈希重构输入，也不能借此解除其他会话的隔离或暂停。不要为改判已结束案例而事后重放。只停止依赖该未恢复输入基准的动作；助手恢复状态、独立来源证明的当前任务事实和其他已授权职责分别记账，不把局部隔离误报为全宿主故障或完成。
+实际需要恢复本任务时，使用既有最新 recovery epoch 与宿主保留的真实当前输入，按该会话进行核对和恢复；不能从哈希重构输入，也不能借此解除其他会话的隔离或暂停。不要为改判已结束案例而事后重放。只停止依赖该未恢复输入基准的动作；状态工具的恢复状态、独立来源证明的当前任务事实和其他已授权职责分别记账，不把局部隔离误报为全宿主故障或完成。
 
 已捕获的多纯文本按当前轮次、原生 part 种类/数量和真实捕获 hash 核对；不按版本猜测拼接。每个原始 part 保留独立描述，仍经已有 enrichment/sourcePart/reconcile 完成覆盖；后续 Skill 原文独立待核，未捕获证明的多文本保持 unsupported。
 
@@ -255,7 +255,7 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 普通检查仍可能报告输入覆盖未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。媒体审阅限于返回的来源范围。
 
-r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。如果原生记录能证明前一回合结束、同模型的新回合启动及其工作目录，助手可沿原锚点核对新输入。新回合内出现压缩时，还须核对恢复前后的权限、线程设置和压缩完成记录。消息标记属于另一回合、原记录缺失或附件尚待审阅时，应保留相应的未决状态。[实测与已知边界](operations/PLAN-v3.3.md#current-work)
+r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。如果原生记录能证明前一回合结束、同模型的新回合启动及其工作目录，读取器可沿原锚点核对新输入。新回合内出现压缩时，还须核对恢复前后的权限、线程设置和压缩完成记录。消息标记属于另一回合、原记录缺失或附件尚待审阅时，应保留相应的未决状态。[实测与已知边界](operations/PLAN-v3.3.md#current-work)
 
 r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。旧回合缺少完成记录时，需由同一原生记录中的连续序号、原设置、更新事件、宿主通知和新输入回执共同定位两端。成功绑定后，检查点的 `unresolved` 会保留旧回合的来源区间及待核调用，后续普通绑定沿用该项。只在核清具体目标后处置对应效果。若记录不全或无法保存新增的未决项，维持原检查点。[读取与绑定实测](operations/PLAN-v3.3.md#r227-input-recovery)
 
@@ -285,7 +285,7 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 旧工具的终止回执只说明运行状态。已知无副作用的调用可从待查范围移出。对有可查询目标的动作，优先按原操作 ID、Git ref 或已知内容摘要回读。仅当查询覆盖原操作且旧请求已经无法落地时，才可判定效果缺席。在检查点保留仍无法确认的目标与依据，继续可独立完成的工作。通过现有合同修订记录核销证据。交接中的不确定写入通过所属操作的 `reconcile-target` 核对。[目标回读与交接](architecture.md)
 
-从开发候选 r191 起，如果当前普通输入已经保存到检查点，读取起点仍在较早轮次，根聊天可以显式查询 `includeNativeInputs: true`。核对会话、工作区以及当前轮次和模型后，助手能沿原起点流式复核输入，并用 `read_task_input` 的 `sourcePart` 重读已审附件。记录与收据保持匹配时，`bind` 可继续保存原合同。MCP 摘要超过 128 KiB 时，原样使用返回的 `detailRead.request`。该只读请求绑定运行时版本、检查点摘要和原件游标，完整详情的返回上限为 8 MiB。超时、超出读取范围或原件已变时，保留相应未决项。[跨轮核验记录](operations/PLAN-v3.3.md#r191-work)
+从开发候选 r191 起，如果当前普通输入已经保存到检查点，读取起点仍在较早轮次，根聊天可以显式查询 `includeNativeInputs: true`。核对会话、工作区以及当前轮次和模型后，读取器能沿原起点流式复核输入，并用 `read_task_input` 的 `sourcePart` 重读已审附件。记录与收据保持匹配时，`bind` 可继续保存原合同。MCP 摘要超过 128 KiB 时，原样使用返回的 `detailRead.request`。该只读请求绑定运行时版本、检查点摘要和原件游标，完整详情的返回上限为 8 MiB。超时、超出读取范围或原件已变时，保留相应未决项。[跨轮核验记录](operations/PLAN-v3.3.md#r191-work)
 
 r192 也处理当前轮次在保存检查点后收到的新普通输入。显式状态查询会核对旧前缀、轮次、模型及新增输入的顺序。查询只读。保存进度时，须用最新收据和原修订执行 `bind`。如果新输入带有待审附件，按原部件读取，使用返回的游标显式 `reconcile-input`，再持新收据保存。此前的暂停及未决责任继续有效。[新收据与附件实例](operations/PLAN-v3.3.md#r192-work)
 
