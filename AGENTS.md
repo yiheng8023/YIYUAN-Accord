@@ -18,7 +18,8 @@ review, dynamic evaluation, historical disposition and non-linear procedures.
 Detailed result and acceptance views are linked there; the former procedure
 file contains historical observations only. `product/development.json` is the
 machine validation projection, not a competing source of user decisions.
-Version 3.3 distributes only the applicable ChatGPT/Codex adaptation. Preserve
+Version 3.3.20 distributes the ChatGPT/Codex adaptation. For later targets,
+check each host’s qualification and distribution authority separately. Preserve
 vendor-independent design and immutable historical identities. Reconcile all
 editable or usable host surfaces, including UI-only controls, settings and
 commands; discovery is not enablement, and unobserved coverage remains unknown.

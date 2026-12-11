@@ -16,17 +16,17 @@
 
 **Make tools adapt to people, rather than making people adapt to tools.**
 
-YIYUAN Accord is an open-source human–AI collaboration system. Describe what you want to achieve. The AI agent and its host work together to understand your request, choose capabilities, carry out the task and check the result. You should not have to study the host's settings, options, models, tools and workflows before coordinating them yourself.
+YIYUAN Accord is an open-source system for collaboration between people and AI agents. Describe the result you need. The agent works with the tools in your application to plan the work, carry it out and check what changed.
 
-Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
+Accord works through a separate adapter for each host. Its design is independent of any one vendor or model. You can review the result and its evidence in plain language. Where the host supports it, agents can also read structured goals, inputs and unfinished work to pick up a task.
 
-Version 3.3.20 adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+Version 3.3.20 adds a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
 ## Where can I use Accord?
 
-| Icon | Your application | What you can use today |
+| Icon | Your application | Availability and tested capabilities |
 | :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Codex plugin 3.3.20.** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the agent to check your build. With Remote, the plugin runs on the connected computer. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the agent to check your build. With Remote, the plugin runs on the connected computer. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** Build the adapter separately. CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Load the extension for a local session. Pi 1.8.0 listed Skills from trusted project roots. With a local mock server, `/skill:name` sent the original instructions in the request. [Skill discovery and use](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** In one task with a live model, the bundled headless runtime 0.2.2-rc.5 read two shared Skills without being asked to use them. Both groups passed all eight task checks. [Paired task](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [First-use guide](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
@@ -34,9 +34,13 @@ Version 3.3.20 adds a relation graph for people and agents. In a task, it traces
 
 ## Get started
 
-For a first installation, download and open the ChatGPT desktop app, select Codex and send the message below. If you already use Codex CLI, you can send it there. [Desktop app and downloads](https://learn.chatgpt.com/docs/app)
+Find your application in the [host table](#where-can-i-use-accord). For a source preview, follow the build and usage notes in its row. The DeepSeek Harness guide covers project Skills.
 
-> Please install and enable the current release of YIYUAN Accord from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Tell me where to click if I need to approve something, then verify which version actually loads in a new task.
+### Install the 3.3.20 release for ChatGPT/Codex
+
+Select Codex in the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) or open Codex CLI. Send this request from the profile where you want to use Accord.
+
+> Please install and enable the released YIYUAN Accord plugin for Codex from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Tell me where to click if I need to approve something, then verify which version actually loads in a new task.
 
 After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review them. Hooks let the host load Accord when a task starts.
 
@@ -47,7 +51,7 @@ For a task run both ways, compare what each agent delivered and the time and tok
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
 
-Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. This release distributes the Codex plugin. The host table above also tracks development and tests for Claude Code, Antigravity, Pi and DeepSeek Harness. Formal acceptance for Work Local is deferred until its local orchestration and execution can be verified. See the [entry guide](docs/user-guide.md#current-entries-and-runtime). The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). Work Local is pending verification of local execution. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
 1. **Register the marketplace source.** Use the CLI command below for v3.3.20. For the previous release, see the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
 
@@ -62,7 +66,7 @@ Published versions are available in [Releases](https://github.com/yiheng8023/YIY
 
 </details>
 
-### Optional recommendations
+## Optional recommendations
 
 Choose either of these when you want to add a workflow or connect another tool.
 
@@ -86,7 +90,7 @@ flowchart TD
 
 Tell the agent what you want to achieve. It can combine the host's tools, enabled Skills, integrations and reliable sources when that serves the task. Install third-party Skills and their managers as needed.
 
-You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [Find and use Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
 ## What problem it addresses
 
@@ -112,13 +116,13 @@ In a separate Windows CLI review of bilingual release notes, the enabled r195 ru
 ## Before you use it
 
 - Your chosen models, reasoning effort and usage limits remain in force. Accord cannot bypass host permissions or enable features you have disabled, and does not require resetting your environment. Subagents are optional.
-- Accord uses the host's existing model and context window. The host controls you choose govern long-running work in the source chat. An authorized handoff may start native turns in the receiving chat.
-- With the input Hook enabled, root-task input is retained locally for recovery and may contain sensitive text; ending a session does not necessarily delete it immediately. See [input retention and privacy](docs/user-guide.md#input-retention-and-privacy).
+- Each host controls the model, context window and long-running tasks. In Codex, an authorized handoff can start a new turn in the receiving conversation.
+- With the Codex input Hook enabled, root-task input is retained locally for recovery and may contain sensitive text; ending a session does not necessarily delete it immediately. See [input retention and privacy](docs/user-guide.md#input-retention-and-privacy).
 - Coordination may add context, latency and compute overhead. Existing qualification and CI have bounded scopes and do not replace a comparison of ordinary-use benefits. See [versions and evidence](docs/user-guide.md#versions-and-evidence).
 
 ## Learn more and participate
 
-[User guide](docs/user-guide.md#english-user-guide) · [Design and current plan](docs/operations/PLAN-v3.3.md) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md) · [Continuation and history](docs/operations/CONTINUATION.md) · [Public host evidence & PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [Changelog](CHANGELOG.md)
+[User guide](docs/user-guide.md#english-user-guide) · [Design and current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md) · [Continuation and history](docs/operations/CONTINUATION.md) · [Public host evidence & PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [Changelog](CHANGELOG.md)
 
 See [Contributing](CONTRIBUTING.md) for development, evaluation and maintainer checks. For help, start with what you expected and what happened in your own words; see [Support](SUPPORT.md). Do not publish credentials or private raw transcripts. Report security issues under the [security policy](SECURITY.md).
 
