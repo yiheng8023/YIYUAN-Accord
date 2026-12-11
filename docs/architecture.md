@@ -18,7 +18,7 @@ observations for other hosts. The separate Claude Code candidate is built locall
 flowchart TD
     D["Accord's design<br/>Coordination, continuity, verification"]
     A["ChatGPT/Codex adapter<br/>Skills, Hooks, state tools"]
-    H["Host assistant<br/>Model or agent"]
+    H["Host<br/>Model or agent"]
     U["User<br/>Goal, limits, permission"]
     E["Relevant capabilities<br/>Host tools, plugins and external services"]
     R["Result and effects"]
@@ -49,11 +49,11 @@ what reached the executor and what changed in the result.
 [Capability lookup and invocation](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare)
 
 For example, a drawing reader can report its units and supported operations.
-If it loses write access, the assistant can still inspect the drawing and
+If it loses write access, the agent can still inspect the drawing and
 explain which requested change needs a different authorized route. If the
-user changes the drawing, the assistant checks whether the earlier correction
+user changes the drawing, the agent checks whether the earlier correction
 still applies. The component supplies the domain facts. Accord helps the
-assistant decide which earlier assumptions and results need checking.
+agent decide which earlier assumptions and results need checking.
 
 The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and

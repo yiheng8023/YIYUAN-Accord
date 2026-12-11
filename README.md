@@ -16,9 +16,9 @@
 
 **Make tools adapt to people, rather than making people adapt to tools.**
 
-YIYUAN Accord is an open-source human–AI collaboration system. Its goal is to let you describe what you want to achieve while the AI assistant and its host work together to understand the request, choose capabilities, carry out the task and check the result. You should not have to study the host's settings, options, models, tools and workflows before coordinating them yourself.
+YIYUAN Accord is an open-source human–AI collaboration system. Describe what you want to achieve. The AI agent and its host work together to understand your request, choose capabilities, carry out the task and check the result. You should not have to study the host's settings, options, models, tools and workflows before coordinating them yourself.
 
-Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
+Accord serves people and machines. You can describe a goal in plain language and review the result and the evidence behind it. On supported hosts, agents and host components can read structured task goals, relevant inputs and outstanding responsibilities to coordinate and resume work.
 
 Version 3.3.20 adds a relation graph for people and agents. In a task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
@@ -26,7 +26,7 @@ Version 3.3.20 adds a relation graph for people and agents. In a task, it traces
 
 | Your application | What you can use today |
 | --- | --- |
-| **ChatGPT / Codex** | **Codex plugin 3.3.20.** Install from the ChatGPT desktop app or Codex CLI once the tag appears in Releases. Specific builds of the Codex extension for VS Code have been tested. Ask the assistant to check your build. With Remote, the plugin runs on the connected computer. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
+| **ChatGPT / Codex** | **Codex plugin 3.3.20.** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the agent to check your build. With Remote, the plugin runs on the connected computer. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
 | **Claude Code** | **Source preview.** Build the adapter separately. CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **Source preview.** Load the extension for a local session. Pi 1.8.0 listed Skills from trusted project roots. With a local mock server, `/skill:name` sent the original instructions in the request. [Skill discovery and use](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | **DeepSeek Harness** | **Host observations.** In one task with a live model, the bundled headless runtime 0.2.2-rc.5 read two shared Skills without being asked to use them. Both groups passed all eight task checks. [Paired task](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [First-use guide](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
@@ -40,16 +40,16 @@ For a first installation, download and open the ChatGPT desktop app, select Code
 
 After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review them. Hooks let the host load Accord when a task starts.
 
-If the app asks for a new task, open it in the same Codex entry you used for installation. Once the assistant verifies the loaded version and its tools, try asking “I’ll send Lin the quote by Friday. Lin still needs to confirm the acceptance date. Turn those notes into a to-do list.” Check that the list keeps your Friday deadline and marks the acceptance date as pending. Accord and the tools already in your host are enough for this task.
+If the app asks for a new task, open it in the same Codex entry you used for installation. Once the agent verifies the loaded version and its tools, try asking “I’ll send Lin the quote by Friday. Lin still needs to confirm the acceptance date. Turn those notes into a to-do list.” Check that the list keeps your Friday deadline and marks the acceptance date as pending. Accord and the tools already in your host are enough for this task.
 
-For a task run both ways, compare what each assistant delivered and the time and tokens it used. [Ordinary-use evaluation](#ordinary-use-evaluation)
+For a task run both ways, compare what each agent delivered and the time and tokens it used. [Ordinary-use evaluation](#ordinary-use-evaluation)
 
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
 
 Published versions are available in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Install through Codex CLI or the ChatGPT desktop app. This release distributes the Codex plugin. The host table above also tracks development and tests for Claude Code, Antigravity, Pi and DeepSeek Harness. Formal acceptance for Work Local is deferred until its local orchestration and execution can be verified. See the [entry guide](docs/user-guide.md#current-entries-and-runtime). The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
-1. **Register the marketplace source.** Use the CLI command below after the v3.3.20 tag is published. For the verified public baseline, use the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
+1. **Register the marketplace source.** Use the CLI command below for v3.3.20. For the previous release, see the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
@@ -66,7 +66,7 @@ Published versions are available in [Releases](https://github.com/yiheng8023/YIY
 
 Choose either of these when you want to add a workflow or connect another tool.
 
-- **CC Switch** manages extensions from a desktop app. Use **Skills** to add workflows and **MCP** to add servers that connect the assistant to other tools or data. Use **Plugins** to add plugins for hosts that support them. Choose your host and enable the items you want. [CC Switch repository](https://github.com/farion1231/cc-switch)
+- **CC Switch** manages extensions from a desktop app. Use **Skills** to add workflows and **MCP** to add servers that connect the agent to other tools or data. Use **Plugins** to add plugins for hosts that support them. Choose your host and enable the items you want. [CC Switch repository](https://github.com/farion1231/cc-switch)
 - **Matt Pocock’s Skills** cover requirements, design, debugging, testing and code review. In CC Switch, add `mattpocock/skills` in the **Skills** repository manager. Open **Discover** to choose and install the workflows you want. You can add other compatible skill repositories the same way. [Matt’s Skills repository](https://github.com/mattpocock/skills) · [CC Switch Skills guide](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/en/3-extensions/3.3-skills.md)
 
 ## How it works
@@ -75,24 +75,24 @@ Here is how the roles fit together when you ask for a quick-start troubleshootin
 
 ```mermaid
 flowchart TD
-    U["You ask for a result<br/>A quick-start card"] --> A["The assistant follows<br/>Accord’s guidance<br/>to choose tools"]
-    A -- Ready --> H["The assistant drafts<br/>with host tools"]
-    H --> V["The assistant checks<br/>Steps and sources"]
+    U["You ask for a result<br/>A quick-start card"] --> A["The agent follows<br/>Accord’s guidance<br/>to choose tools"]
+    A -- Ready --> H["The agent drafts<br/>with host tools"]
+    H --> V["The agent checks<br/>Steps and sources"]
     V -- Meets the goal --> R["You get the card<br/>Sources and scope"]
     V -- Needs revision --> A
     A -. As needed .-> Q["You decide<br/>or grant permission"]
     Q -. Decision received .-> A
 ```
 
-Tell the assistant what you want to achieve. It can combine the host's tools, enabled Skills, integrations and reliable sources when that serves the task. Install third-party Skills and their managers as needed.
+Tell the agent what you want to achieve. It can combine the host's tools, enabled Skills, integrations and reliable sources when that serves the task. Install third-party Skills and their managers as needed.
 
-You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the assistant can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the assistant checks which requirements and results still apply. [Find and use Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [Find and use Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 
 ## What problem it addresses
 
-- **Many tools, but you have to coordinate them.** Let the assistant discover and coordinate host, Accord and third-party capabilities, including necessary settings and dependencies. Ask you only for a decision, authorization or action that actually needs you.
+- **Many tools, but you have to coordinate them.** Let the agent discover and coordinate host, Accord and third-party capabilities, including necessary settings and dependencies. It should involve you only when a decision, authorization or action needs your input.
 - **Requirements change, but earlier work does not follow.** Incorporate additions and changes, correct affected work, and preserve requirements and results that remain valid.
-- **Repeated failures, with the same approach again.** Help the assistant check whether prior experience applies, distinguish useful investigation from repetition without progress, and verify the result after changing approach.
+- **Repeated failures, with the same approach again.** Help the agent check whether prior experience applies, distinguish useful investigation from repetition without progress, and verify the result after changing approach.
 - **An interruption means explaining everything again.** Preserve goals, progress and unfinished work for recovery through supported host workflows.
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 

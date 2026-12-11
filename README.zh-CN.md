@@ -16,17 +16,17 @@
 
 **让工具适应人，而非人适应工具。**
 
-YIYUAN Accord 是开源的人与 AI 协作系统。它的目标是让你直接说想完成什么，由 AI 助手与宿主共同理解需求、选择能力、推进任务并核对结果。你不必先研究宿主的设置、选项、模型、工具和工作流程，再亲自把它们组织起来。
+YIYUAN Accord 是开源的人与 AI 协作系统。你可以直接说想完成什么。AI agent 会与宿主一起理解需求、选择能力、推进任务并核对结果。你不必先研究宿主的设置、选项、模型、工具和工作流程，再亲自把它们组织起来。
 
-Accord 同时服务人和机器。你可以用自然语言表达目标，查看结果及其依据。在受支持的宿主中，Agent 和宿主组件可以读取结构化的任务目标、相关输入和未决责任，用于协调和接续工作。
+Accord 同时服务人和机器。你可以用自然语言表达目标，查看结果及其依据。在受支持的宿主中，agents 和宿主组件可以读取结构化的任务目标、相关输入和未决责任，用于协调和接续工作。
 
-3.3.20 加入人与 Agent 都能查询的关系图。执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+3.3.20 加入人与 agent 都能查询的关系图。执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
 
-## 我的助手能用 Accord 吗？
+## 我的 agent 能用 Accord 吗？
 
 | 你使用的应用 | 当前可以怎么用 |
 | --- | --- |
-| **ChatGPT / Codex** | **Codex 插件 3.3.20**。标签发布后可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请助手核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
+| **ChatGPT / Codex** | **Codex 插件 3.3.20**。可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请 agent 核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
 | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | **DeepSeek Harness** | **宿主观察**。在一次实模任务中，随附的无头运行时 0.2.2-rc.5 在用户未指定 Skill 时读取了两份共享 Skill。启停两组均通过该任务的八项检查。[配对实测](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
@@ -34,13 +34,13 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 ## 开始使用
 
-第一次用，可以先下载并打开 ChatGPT 桌面应用，选择 Codex，把下面这句话发给助手。已有 Codex CLI 的用户也可以直接在其中发送。[桌面应用与下载](https://learn.chatgpt.com/docs/app)
+第一次用，可以先下载并打开 ChatGPT 桌面应用，选择 Codex，把下面这句话发给 agent。已有 Codex CLI 的用户也可以直接在其中发送。[桌面应用与下载](https://learn.chatgpt.com/docs/app)
 
 > 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用当前正式版。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自点允许时，告诉我在哪里点，再帮我核实新任务实际加载了哪个版本。
 
 首次安装或更新后，点击桌面对话输入框旁的钩子（Hook）提示，或打开「设置 → 钩子 → YIYUAN Accord」。逐项审阅，对你同意的项点击界面显示的「允许」或「信任」。在 CLI 中输入 `/hooks` 即可审阅。钩子让宿主能在任务开始等时机加载 Accord。
 
-如果界面提示新建任务，就在刚才安装 Accord 的 Codex 入口新建。助手核实实际加载的版本和可用工具后，可以试一句“周五前我把报价发给小林，验收日期还等小林确认。请整理成待办。”看看结果是否保留了报价的截止时间，并把验收日期列为待确认。这件事用宿主原有工具和 Accord 就能完成。
+如果界面提示新建任务，就在刚才安装 Accord 的 Codex 入口新建。agent 核实实际加载的版本和可用工具后，可以试一句“周五前我把报价发给小林，验收日期还等小林确认。请整理成待办。”看看结果是否保留了报价的截止时间，并把验收日期列为待确认。这件事用宿主原有工具和 Accord 就能完成。
 
 想看同一项任务在启用和停用时分别交付了什么、花了多少时间和 token，可以看本页的[普通任务的对照结果](#普通任务的对照结果)。
 
@@ -49,7 +49,7 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。本版公开分发 Codex 插件。Claude Code、Antigravity、Pi 和 DeepSeek Harness 的源码预览或宿主实测见上表。待实际本机编排与执行可核验后，再正式验收 Work Local。见[入口说明](docs/user-guide.md#当前入口与运行条件)。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **登记插件来源。** v3.3.20 标签正式发布后可用下方命令。已核验的公开基线见 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
+1. **登记插件来源。** 用下方命令登记 v3.3.20。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
@@ -64,9 +64,9 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 ### 可选推荐
 
-想给助手添加现成的工作流或工具时，再按需选择下面两项。
+想给 agent 添加现成的工作流或工具时，再按需选择下面两项。
 
-- **CC Switch** 把扩展管理集中在一个桌面应用里。「Skills」可以添加技能，「MCP」可以添加让助手连接其他工具或数据的服务。从「插件」页可为支持的宿主添加插件。选定你使用的宿主，再启用需要的项目。[CC Switch 仓库](https://github.com/farion1231/cc-switch)
+- **CC Switch** 把扩展管理集中在一个桌面应用里。「Skills」可以添加技能，「MCP」可以添加让 agent 连接其他工具或数据的服务。从「插件」页可为支持的宿主添加插件。选定你使用的宿主，再启用需要的项目。[CC Switch 仓库](https://github.com/farion1231/cc-switch)
 - **Matt Pocock 的 Skills** 提供需求梳理、设计、故障诊断、测试和代码审查等工作流。使用 CC Switch 时，在「Skills」的仓库管理中添加 `mattpocock/skills`，再到「发现」中挑选并安装所需技能。其他兼容的技能仓库也可以用同一方法添加。[Matt 的 Skills 仓库](https://github.com/mattpocock/skills) · [CC Switch 技能管理指南](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/zh/3-extensions/3.3-skills.md)
 
 ## 如何工作
@@ -75,24 +75,24 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 ```mermaid
 flowchart TD
-    U["你提出目标<br/>一张首用排障卡"] --> A["助手按 Accord 指引<br/>理清要求，选用工具"]
-    A -- 条件齐备 --> H["助手用宿主工具<br/>查资料，写卡片"]
-    H --> V["助手核对卡片<br/>步骤和出处"]
+    U["你提出目标<br/>一张首用排障卡"] --> A["agent 按 Accord 指引<br/>理清要求，选用工具"]
+    A -- 条件齐备 --> H["agent 用宿主工具<br/>查资料，写卡片"]
+    H --> V["agent 核对卡片<br/>步骤和出处"]
     V -- 符合要求 --> R["你收到卡片<br/>附出处和适用范围"]
     V -- 需要调整 --> A
     A -. 有需要时 .-> Q["你做决定或授权"]
     Q -. 收到决定 .-> A
 ```
 
-你只需把目标告诉助手。它可按任务需要组合宿主工具、已启用的 Skill、集成和可靠来源。第三方 Skill 和管理工具按需安装。
+你只需把目标告诉 agent。它可按任务需要组合宿主工具、已启用的 Skill、集成和可靠来源。第三方 Skill 和管理工具按需安装。
 
-你可以把已启用 Skill 的选择交给助手，包括通常需要点名的 Skill。宿主支持、作者策略允许时，助手可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，助手还要核对哪些要求和成果依然有效。[发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 
 ## 它要解决什么问题
 
-- **工具很多，却需要你自己调度。** 让助手按任务发现和协调宿主、Accord 及第三方能力，处理必要设置与依赖；只有确需你决定、授权或本人操作时才打扰你。
+- **工具很多，却需要你自己调度。** 让 agent 按任务发现和协调宿主、Accord 及第三方能力，处理必要设置与依赖；只有确需你决定、授权或本人操作时才打扰你。
 - **需求改了，旧成果没有跟上。** 跟进补充和调整，修正受影响的工作，保留仍然有效的要求与成果。
-- **重复碰壁，仍沿原路重试。** 帮助助手核对以往经验是否适用，区分有效排查与无进展的重复，并在换路后继续核验结果。
+- **重复碰壁，仍沿原路重试。** 让 agent 核对以往经验是否适用，识别哪些尝试没有进展，并在改变方法后核验结果。
 - **中断后，要重新交代一遍。** 在宿主支持的流程中保留目标、进度和未完事项，为继续工作提供恢复依据。
 - **做了很多，却难以判断是否完成。** 按约定核对成果、实际影响和收尾情况，说明剩余问题。
 
@@ -111,7 +111,7 @@ flowchart TD
 
 ## 使用前需要知道
 
-- 你的模型、推理强度和使用限制继续有效；Accord 不能越过宿主权限、替你启用已关闭的功能，也不要求先重置现有环境。子代理是可选能力。
+- 你的模型、推理强度和使用限制继续有效；Accord 不能越过宿主权限、替你启用已关闭的功能，也不要求先重置现有环境。你可以自行决定是否启用 subagent。
 - Accord 使用宿主已有的模型和上下文窗口。源对话的长程运行由你选择的宿主能力控制。经授权的交接可以在接收方发起原生回合。
 - 启用输入 Hook 后，根任务输入会保留在本机用于恢复，可能包含敏感文字；退出会话不一定立即删除。见[隐私与保存](docs/user-guide.md#输入保存与隐私)。
 - 额外协调可能增加上下文、耗时和计算开销。已有验收和 CI 各有适用范围，不能替代普通使用中的收益对照。见[版本与证据](docs/user-guide.md#版本与证据)。

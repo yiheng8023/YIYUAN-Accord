@@ -6,6 +6,12 @@ Host-specific and engineering fields retain the meanings of their own protocols.
 
 ## English
 
+**agent / agents**
+
+An agent works toward a user’s goal within the authority granted for the task.
+It can choose tools, act and check results. Use `assistant` for the message
+role when a protocol defines it. Name scripts and tools by what they do.
+
 **Authorized objective**:
 The concrete outcome undertaken by the responsible collaborator within the user's
 intent, valid authority and completion conditions. Later corrections, tradeoffs
@@ -23,7 +29,7 @@ A successful local action, complete materials or a record of unfinished duties
 does not replace those completion conditions.
 
 **Capability composition**:
-The host, Agent and surrounding capabilities selected for an authorized objective,
+The host, agent and surrounding capabilities selected for an authorized objective,
 together with their responsibilities. Applicability depends on actual availability,
 quality, authority, total cost, privacy and exit conditions.
 
@@ -64,6 +70,10 @@ the authority to publish are assessed separately.
 
 ## 简体中文
 
+**agent / agents**
+
+agent 在用户授权的范围内推进任务，可以选择工具、执行操作并核对结果。复数形式为 agents。协议中的消息角色保留原名 `assistant`。脚本和工具按实际用途称呼。
+
 这些术语描述 Accord 协作约定中的目标、责任与证据，不表示相应功能已经全部验证。具体宿主与工程字段按各自的协议解释。
 
 **受托目标（Authorized objective）**：
@@ -76,7 +86,7 @@ the authority to publish are assessed separately.
 在约定范围内满足完成条件，并经实际核验、资源收尾及未完责任处置的交付结果。局部动作成功、材料齐备或未完责任留档不能代替该范围内的完成条件。
 
 **能力组合（Capability composition）**：
-为受托目标选用的宿主、Agent 与外围能力及其责任关系。其适用性受实际可用性、质量、权限、总成本、隐私与退出条件共同限定。
+为受托目标选用的宿主、agent 与外围能力及其责任关系。其适用性受实际可用性、质量、权限、总成本、隐私与退出条件共同限定。
 
 **能力生命周期（Capability lifecycle）**
 

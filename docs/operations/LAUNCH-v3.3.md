@@ -112,13 +112,13 @@ Before publishing, record the final candidate's full SHA. Use `git rev-parse` in
 
 ### 已有材料讲解稿（2026-11-02，未拍摄）
 
-主题：**说出目标，理解不同工具的实际用法。** 取材于[真实配置与正常澄清记录](../../research/evaluations/accord-toggle-v1.md#2026-11-02-真实配置任务与正常澄清)，讲解用户怎样表达目标、助手怎样处理入口差异，以及能核实到什么。原过程没有同步录像；以下是基于记录的讲解稿。如后续用图示复述，须标注“记录复述”，保留先后关系，不包装为原生连续录屏。
+主题：**说出目标，理解不同工具的实际用法。** 取材于[真实配置与正常澄清记录](../../research/evaluations/accord-toggle-v1.md#2026-11-02-真实配置任务与正常澄清)，讲解用户怎样表达目标、agent 怎样处理入口差异，以及能核实到什么。原过程没有同步录像；以下是基于记录的讲解稿。如后续用图示复述，须标注“记录复述”，保留先后关系，不包装为原生连续录屏。
 
 | 片段 | 中文旁白工作稿 | English narration draft | 配图／来源要求 |
 |---|---|---|---|
 | 用户目标 | 我想把这款工具配置好、确认能用，也想知道怎样开始；保留官方源码。 | Configure this tool, check that it works, and explain how to start, while preserving official source code. | 匿名复述需求，不显示账号、凭据或其它聊天 |
 | 工具差异 | 不同工具的终端入口可以不同。首轮已经给了入口示例，后来对无参数入口的追问属于正常澄清。 | Terminal entry points differ. The first reply included entry examples; the later question clarified the bare-command behavior. | 同时保留首轮正确示例及后续问题，不能只截报错制造失败叙事 |
-| 结果与核对 | 助手报告完成配置和验证；独立读回确认了保存说明、两份验证文件和一次端口后态，全部功能仍是另一个验收范围。 | The assistant reported configuration and checks. Independent readback confirmed the saved guide, two verification files and one port observation; full functional acceptance is a separate question. | 使用脱敏资料；文件存在不能冒充全功能或官方源码完整审计 |
+| 结果与核对 | agent 报告完成配置和验证；独立读回确认了保存说明、两份验证文件和一次端口后态，全部功能仍是另一个验收范围。 | The agent reported configuration and checks. Independent readback confirmed the saved guide, two verification files and one port observation; full functional acceptance is a separate question. | 使用脱敏资料；文件存在不能冒充全功能或官方源码完整审计 |
 | Accord参与 | 没有独立调用标签，不等于没收到指导。这里核到了工具调用前完整指导送达，实际采用和效果还要另证。 | No separate call label does not mean guidance was absent. Delivery before the first tool call was verified; adoption and impact need separate evidence. | 展示3.3.9及原生记录的匿名证据卡，不展示私人回执 |
 | 收尾 | 这段材料说明使用过程和核验边界；收益比较要等公平对照。 | This material explains the workflow and verification limits. Benefit claims await a fair comparison. | 明示无未启用组，不标省时百分比、性能优势或完整恢复 |
 
@@ -134,7 +134,7 @@ Before publishing, record the final candidate's full SHA. Use `git rev-parse` in
 | Declaration | Empower every dream. | 宣言：助力每一个梦想。 |
 | Mission | Support reliable long-term human–AI collaboration | 为人与AI的长期协作提供协调与可靠性支持 |
 | Tagline | Make tools adapt to people, rather than making people adapt to tools. | 让工具适应人，而非人适应工具。 |
-| Description | An open-source human–AI collaboration system whose general design is independent of any vendor or host. It aims to let users describe goals while the assistant and host coordinate capabilities, settings, execution, changes and result checks. | 通用设计不绑定模型厂商或宿主的开源人机协作系统，旨在让用户直接描述目标，由助手与宿主共同协调能力、设置、执行、变化和结果核验。 |
+| Description | An open-source human–AI collaboration system whose general design is independent of any vendor or host. It aims to let users describe goals while the agent and host coordinate capabilities, settings, execution, changes and result checks. | 通用设计不绑定模型厂商或宿主的开源人机协作系统，旨在让用户直接描述目标，由 agent 与宿主共同协调能力、设置、执行、变化和结果核验。 |
 
 项目发布说明底稿：
 

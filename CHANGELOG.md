@@ -2,11 +2,11 @@
 
 ## 3.3.20
 
-本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核实同一任务的本地编排、执行与 Accord 实际作用。本期还验证了 Claude Code、Antigravity、Pi 和 DeepSeek Harness 的开发适配或宿主入口，具体范围见 [README 的宿主表](README.zh-CN.md#我的助手能用-accord-吗)。[各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前候选进度与发行条件](docs/operations/PLAN-v3.3.md#current-work)
+本版分发 ChatGPT/Codex 插件，覆盖 Codex 的 CLI、桌面、共享 IDE、手机与获准电脑之间的 Remote 通信，以及限定的 SDK 职责。Work Local 延期正式验收，届时核实同一任务的本地编排、执行与 Accord 实际作用。本期还验证了 Claude Code、Antigravity、Pi 和 DeepSeek Harness 的开发适配或宿主入口，具体范围见 [README 的宿主表](README.zh-CN.md#我的-agent-能用-accord-吗)。[各入口的运行条件](docs/user-guide.md#当前入口与运行条件) · [当前工作与发行范围](docs/operations/PLAN-v3.3.md#current-work)
 
 ### 入口与宿主范围
 
-- ChatGPT/Codex 安装助手补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
+- ChatGPT/Codex 安装 Skill 补全了 Hook 审批说明。首次安装和每次更新后，可在桌面的「设置 → 钩子」或输入框钩子图标中审阅新版 Hook。**允许（Allow）** 和 **信任（Trust）** 是受测界面对同一审批的两种写法。CLI 用户可用 `/hooks` 审阅。普通用户安装插件仍使用 Node.js。[安装说明](docs/user-guide.md)
 - 中英文快速安装说明将登记市场来源、安装并启用插件分成两步，并链接各入口的运行条件。[中文版](README.zh-CN.md#开始使用) · [英文版](README.md#get-started)
 - Pi 开发扩展可按会话加载普通任务指导。一组启用、一组未启用的隔离会话都交付了可用的 Hook 文案改动。[实际对照](research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 - Pi 源码预览可独立构建，补充项目 Skill 发现、显式调用和会话续接的原生指引。DeepSeek 首用示例支持两版 Windows PowerShell，已有目标时拒绝覆盖并返回失败。[Pi 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [DeepSeek 首用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use)
@@ -31,7 +31,7 @@
 - Codex 的原生 Skill 库存可以按任务词查询完整简介。协调器在准备委托调用时会核对所选 Skill 的来源策略，尊重保留给用户的调用。普通维护入口补充了何时比较外部能力、怎样核实接收方的第一项实际工作及未决效果。[实际观察与验收状态](docs/operations/PLAN-v3.3.md#r149-work)
 - 用户只提目标时，协调者可沿已有委托，通过宿主显式调用默认要求点名的 Skill。调用记录区分谁先选择、谁实际分派，历史成果用于当前验收时逐项核原件。修正长安装路径下的启动指导，并在交接前核接收方实际目录。普通入口在重试前核先前结果，支持按需分支核验并汇回主线。双语 README 增加同一首用任务的交付耗时与用量图。[功能复核与验收要求](docs/operations/ACCEPTANCE-v3.3.md#r152-functions)
 - 修复市场插件的 Skill 能被发现、却因名称带插件前缀而无法准备调用的问题。结构化 Skill 输入和 CLI 入口均已核到正文送达，作者保留给用户的 Skill 仍受其原策略约束。[固定版本实测](docs/operations/PLAN-v3.3.md#r151-work)
-- 在仅有宿主和 Accord 的 Ubuntu 配置中，实测交出一份可用的本地文件交接说明，安装辅助与失败原件均已保留。开发指引要求助手遇到实质缺口时比较宿主市场或公开网络上的工具，由用户确认新增安装。普通任务自主发现、实际采用和后续退出仍分项验收。[初装原件及后续验证](docs/operations/PLAN-v3.3.md#r180-work)
+- 在仅有宿主和 Accord 的 Ubuntu 配置中，实测交出一份可用的本地文件交接说明，安装辅助与失败原件均已保留。开发指引要求 agent 遇到实质缺口时比较宿主市场或公开网络上的工具，由用户确认新增安装。普通任务自主发现、实际采用和后续退出仍分项验收。[初装原件及后续验证](docs/operations/PLAN-v3.3.md#r180-work)
 - 修复子任务查询已装 Skill 受阻后无路可走、复制历史后漏读子线程实际配置，以及全部保留旧成果也能通过“实际纠正”验收的问题。普通入口在派发时要求按任务选择模型、推理强度和历史，并核对有效配置。[原生记录与验收范围](docs/operations/PLAN-v3.3.md#r153-work)
 - 受控原生接管可核验超出普通窗口的同轮及跨轮记录。冷接收方的原生入站回执绑定源检查点、已审授权和作用域，交权后读回 SQLite 中的唯一写者。接管图可查询冷绑定、首次续作和现行写者。长安装路径下的压缩恢复继续提供完整接管指引。[接管接口](docs/architecture.md#querying-the-local-views)
 - 获准写入的接收方在首次续作时会收到账本已确认的写权分配、提交修订和审批依据，可据实完成作用域内的交付。[写权回执与核验](docs/operations/PLAN-v3.3.md#r204-writer-assignment)
@@ -54,7 +54,7 @@
 
 - 发行源码包含可独立构建的 Claude Code dev.4 适配。隔离 CLI 与 Windows Squirrel 版 Desktop Code 的启动指导已由受控网关实测。项目的 GitHub 插件市场提供 ChatGPT/Codex 安装入口。 [Claude 实测记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)
 - 3.3.19 的中英文安装命令使用完整发行标签，两份 README 和双语指南均保留 3.3.18 的固定安装入口。Codex 的两个 Skill 生成命令先写完临时文件再发布，写入失败后可以原路径重试，已有输出受到保护。
-- 补齐 ChatGPT/Codex 安装助手的 Hook 指引。实测桌面首次安装及更新后，用户可从「设置 → 钩子 → YIYUAN Accord」或输入框的钩子图标审阅并允许。已经允许时继续核对会话中的实际 Hook 事件。CLI 使用 `/hooks`。[安装说明](docs/user-guide.md)
+- 补齐 ChatGPT/Codex 安装 Skill 的 Hook 指引。实测桌面首次安装及更新后，用户可从「设置 → 钩子 → YIYUAN Accord」或输入框的钩子图标审阅并允许。已经允许时继续核对会话中的实际 Hook 事件。CLI 使用 `/hooks`。[安装说明](docs/user-guide.md)
 - 在 Codex CLI 0.171.0 复验开发说明的启用差异对照。通过同一录制二进制还原新版请求记录，核对实际工具定义、预热上下文、Skill 目录和被动 MCP 启动状态。[新对照](research/evaluations/accord-toggle-v1.md#r129-builder-note-pair)
 - 历史证据校验复用已有的 Git 读取环境隔离，按选定检出目录复核祖先关系、跟踪文件及内容，避免继承的错误 Git 路由导致误判。[本地回归](docs/operations/PLAN-v3.3.md#r129-local-regression)
 
@@ -406,7 +406,7 @@
   后态与终态保存交由实际 owner 承担，局部成功不解除尾项或自动授予资格。
   复用现有生命周期控制，不新增全局计时模块或宣称能抢占宿主任意推理。
 
-- 原生输入快照遇到正常助手/工具记录追加时，允许一次有界重新取证；
+- 向原生输入快照追加常规 `assistant` 或工具记录时，允许一次有界重新取证；
   保留已读字节、新输入/控制、源身份和最终写入守卫，并在读取前核剩余预算。
 
 - 用薄来源适用性材料夹具替换已结束的源码审查夹具，前瞻复用三steering
