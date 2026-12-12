@@ -237,18 +237,19 @@ creates a parent directory containing the plugin and build records.
 
 Build a self-contained extension from the same English foundation and the scope,
 action and verification sections of the ordinary-task guidance. Choose a new
-output file. To try it in this checkout, run from the repository root in a
-POSIX shell or PowerShell 7+.
+output file. Skip this example if you want to keep Accord off. Check the
+extensions your project and profile load. Run the example only if neither
+loads Accord. Start at the repository root in a POSIX shell or PowerShell 7+.
 
 ```sh
 python -B scripts/build_pi_extension.py --output ../accord-pi.mjs &&
 pi -e ../accord-pi.mjs
 ```
 
-For later runs, start Pi from your project with `pi -e` and the absolute
-path to the verified file. Pass it again when resuming in a new process.
-Starting without this flag omits this session override. Project Skill
-discovery and trust are separate.
+When resuming in another process, reuse an active matching copy. If a
+different version is active, try the new one in an isolated profile and
+project. If Accord is absent, use `pi -e` with the absolute path to the
+verified file. Project Skill discovery and trust are separate.
 
 The extension appends missing guidance to Pi's existing system prompt at
 `before_agent_start`. Pi owns its tools, permissions, session and cancellation.
