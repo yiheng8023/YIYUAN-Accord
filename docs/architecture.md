@@ -180,6 +180,15 @@ budget and binds its Hook to the rendered Skill. If installed members become
 mismatched, the Hook exits with an error. Rebuild from source after editing.
 [Entry tests and CLI observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
 
+**After an update or removal.** A resumed Claude Code conversation can still
+contain instructions from an earlier build. Check the plugin that is active
+now and the Hook events from this run. The build label identifies the text
+that was added at the time. If you need a session free of earlier guidance,
+save the goal, permissions, pauses, completed work and uncertain effects.
+Confirm the previous writer has stopped. Start a fresh session, pass on those
+facts and verify the workspace and sole writer before continuing.
+[Claude Code 2.1.346 observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)
+
 For the shared capability and verification Skills and the two meta-guidance texts,
 edit the portable sources and keep the corresponding Codex package files in sync.
 The shared continuity text contains the introduction and interruption guidance.
