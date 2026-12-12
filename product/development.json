@@ -6509,7 +6509,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.21 from published 3.3.20. P0 follows F01-F08 in docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321. Check usable everyday delivery after corrections, capability choice, unprompted recovery, later reuse, Codex continuity, pressure and exit. Keep host adaptation, native replacement and reversible packaging in scope. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, human and agent comparisons, explanations, video and opt-in experiments. Follow PLAN current-work. Qualify hosts separately. No publication authority.",
+    "work": "Develop 3.3.21 from published 3.3.20. P0 follows F01-F08 in docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321. Check everyday delivery after corrections. Compare what a new reader would do with the authorized roles and holds. Check capability choice, unprompted recovery, later reuse, Codex continuity, pressure and exit. Keep host adaptation, native replacement and reversible packaging in scope. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, human and agent comparisons, explanations, video and opt-in experiments. Follow PLAN current-work. Qualify hosts separately. No publication authority.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. Use the same-host Accord enabled/disabled comparisons for long-term incremental value as usable compositions become available. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6538,7 +6538,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r243",
+    "revision": "r244",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
