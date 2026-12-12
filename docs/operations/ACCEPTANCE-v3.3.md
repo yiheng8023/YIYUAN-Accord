@@ -41,7 +41,7 @@
 
 **机器可追到哪里。** [开发声明](../../product/development.json)中的 13 项职责在 19 个案例里都有引用，覆盖 17 个范围。A01–A08 合计 52 项结果义务，当前案例均绑定 Codex。用 `python -B -m yiyuan_accord release-graph --revision <commit> --focus A04` 查已提交定义。验收观察另附 `--run`、`--report-sha256` 和 `--readback-sha256`。职责关联不能代替结果证据。例如 A04 的四项义务侧重纠偏，要主张后续复用还得核实下一次采用。其他宿主按各自入口补证，不能继承 Codex 资格。
 
-**待验宿主与发行包。** 用 `--label kind=qualification-host` 查本轮待验宿主。这些节点只标明待验范围。用 `--focus host-projection:codex` 查声明的发行包。多包并列时，图逐包核对同一提交的文件，暂不接受 `--run`。支持多包观察前，须先能把每个案例和补充证据归到具体宿主和包。
+**待选、待验与发行包。** 按[计划时间线](PLAN-v3.3.md#plan-timeline)比较两个提交。用 `--label kind=candidate-host` 查待选宿主，用 `--label kind=qualification-host` 查已选入验证的宿主。两类节点都不承接验收记录。用 `--focus host-projection:codex` 查声明的发行包。多包并列时，图逐包核对同一提交的文件，暂不接受 `--run`。支持多包观察前，须先能把每个案例和补充证据归到具体宿主和包。
 
 **环境变化由哪项案例检查？** 先用 `--label kind=scenario` 查看环境条件。用 `--focus scenario:mid-task-user-steering` 查任务中途补充或改口会影响哪些职责。沿 `selects-scenario` 分别看明确选择该条件的范围和案例。同一范围下，普通故障恢复案例没有检查中途改口，不能从另一个案例借用这个结论。
 

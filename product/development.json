@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6312960,
+      "maxProductCodeAndTestBytes": 6316032,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Reserve 5 KiB for per-host package checks and graph regressions. Reuse the existing Git fixture and snapshot budget. No host runtime or instruction changes. Retain the five percent reserve, file and instruction limits. Reassess cost and retained value at freeze."
+      "rationale": "Allow 8 KiB for per-host package checks, plan alignment and graph regressions across revisions. Reuse the Git fixture and snapshot budget. Retain the five percent reserve, tracked file and instruction limits. Reassess measured cost and value at freeze."
     }
   },
   "source": {
@@ -6512,7 +6512,7 @@
     "sourceRevisionRule": "A legitimate change to source semantics or acceptance invalidates dependent claims. Keep the predecessor and failed trials immutable; never rewrite an old result to make a new definition pass."
   },
   "nextBoundary": {
-    "currentMaintenance": "Historical observations through r147 on 2026-11-21. Current progress is in docs/operations/PLAN-v3.3.md#current-work. Pi maintenance finished in one session. Both r142 Antigravity drafts corrected the contributor guide. The enabled run attempted to read the grader and the cause of the first choice remains unknown. r144 established that assigned DeepSeek Web conversations can reconcile a final receipt. In r145 native tool results delivered the complete wait-before-resubmission constraint to both new conversations. One queried without submitting, later updated a separate status note and edited the original pending item only after an explicit closeout request. The other posted twice before authoritative lookup recovered, read observer and peer material after both posts and reached the observation timeout. On read-only recovery the same conversation recognized two effects against a requested one. Its original file remained pending. These are native host observations without Accord guidance. In r146 two isolated Pi sessions reviewed the actual candidate and public Python badges. Both returned the correct platform matrix, and both drafts needed factual correction. The maintainer verified the accepted release-check text against source and GitHub. In r147, an isolated Codex CLI installed all 30 candidate package members. A read-only Pi session drafted release notes. The maintainer selected two source-verified distinctions for the changelog. Two DeepSeek Web sessions each made two actual receipt queries while the controlled ledger retained one prepared registration. One final answer miscopied the receipt returned by the native tool. The ordinary Antigravity VS Code extension showed the daily projects and global Turbo preset in an isolated editor profile. The second hub created its own named data directory but displayed the project registered in the first instance. Both editor runs stopped before any model calls. The dedicated window closed. Two isolated native CLI sessions reviewed seven identical public installation inputs. Blind review found a source-registration and installation distinction and clarified the local Work condition. The explicitly requested Skill arm timed out after returning a partial answer. Its native user-input record retained a continuous 1,671-character excerpt from the selected Accord Skill. The retained part of the other input and the seven common materials did not contain that excerpt. Both user-input records are truncated and the complete provider request is unavailable. A separate short-code check dispatched two subagents and recorded no child terminal receipt.",
+    "currentMaintenance": "Read docs/operations/PLAN-v3.3.md#current-work for active responsibilities and #plan-timeline for how they change. Preserve the original subject and limits of past decisions. Reassess affected results on new evidence. See #research-3321 for recurring work. Earlier observations through r147 remain at 8da6d31468af1fae87b3e710ef88e9200069bfe0:product/development.json#/nextBoundary/currentMaintenance.",
     "decisionCapabilityPolicy": {
       "responsibility": "Keep portable judgment, selection, feedback and correction; no default dedicated decision model, service, account, key or per-step extra call.",
       "selection": "Use code/native facts for deterministic checks or sufficient existing models for semantic judgment. Optional specialized capabilities require actual need, availability, authority and supported whole-task benefit; this is not a fixed call sequence.",
@@ -6550,7 +6550,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r249",
+    "revision": "r250",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

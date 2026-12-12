@@ -1354,6 +1354,21 @@ class ReleaseGraphTests(unittest.TestCase):
 
             yield root, contract, write, commit
 
+    def test_host_selection_follows_the_requested_revision(self):
+        with self._graph_repository() as (root, contract, _, commit):
+            row = {"id": "pi", "name": "Pi", "sources": ["https://example.org/pi"]}
+            cycle = contract["cycle"] = {"futureAdaptationCandidates": [row]}
+            before = commit()["revision"]
+            cycle["additionalHostAdaptation"] = "qualification-only"
+            unbound = commit()["revision"]
+            cycle["qualificationHosts"] = ["pi"]
+            commit()
+            for rev, states in ((before, ["candidate-only"]), (unbound, []), ("HEAD", ["qualification-only"])):
+                view = query_release_graph(root, revision=rev, labels=["host=pi"])
+                self.assertTrue(view["valid"], view.get("error"))
+                self.assertEqual([n["properties"]["state"] for n in view["nodes"]], states)
+                self.assertIsNone(view["acceptance"])
+
     def test_release_graph_pins_each_package_before_filtering(self):
         with self._graph_repository() as (root, contract, write, commit):
             hosts = contract["delivery"]["hostProjections"]
@@ -1386,7 +1401,8 @@ class ReleaseGraphTests(unittest.TestCase):
 
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
         with self._graph_repository() as (root, contract, write, commit):
-            contract["cycle"] = {"qualificationHosts": ["pi"]}
+            contract["cycle"] = {"qualificationHosts": ["pi"], "futureAdaptationCandidates": [
+                {"id": name, "name": name.title(), "sources": ["https://example.org/"]} for name in ("pi", "other")]}
             subject = commit()
             host, = contract["delivery"]["hostProjections"]
             version, package_sha, manifest = host["packageVersion"], host["packageSha256"], host["manifest"]
@@ -1429,7 +1445,7 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertTrue(observed["acceptance"]["candidateEligible"])
             self.assertTrue(observed["acceptance"]["obligationsRechecked"])
             for selection in ({"focus": "qualification-host:pi"}, {"labels": ["host=pi"]},
-                              {"labels": ["kind=qualification-host"]}):
+                              {"labels": ["kind=qualification-host"]}, {"labels": ["kind=candidate-host"]}):
                 preview = query_release_graph(root, run=run, **selection, **pins)
                 self.assertIn("no applicable", preview.get("error", ""))
             self.assertEqual(observed["acceptance"]["host"], "codex")
@@ -1728,6 +1744,13 @@ class SuccessorDevelopmentTests(unittest.TestCase):
             changed = copy.deepcopy(self.contract)
             changed["consensusNode"][field] = value
             self.assertTrue(self.errors(changed))
+
+    def test_future_host_removal_loses_plan_alignment(self):
+        cycle = self.contract["cycle"]
+        cycle["futureAdaptationCandidates"] = [
+            row for row in cycle["futureAdaptationCandidates"] if row["id"] in cycle["qualificationHosts"]]
+        self.assertIn("future hosts differ between plan and machine projection",
+                      development._successor_navigation_errors(ROOT, self.contract["consensusNode"], cycle))
 
     def test_preview_host_substitution_loses_plan_alignment(self):
         cycle = self.contract["cycle"]

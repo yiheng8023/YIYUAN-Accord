@@ -13,7 +13,8 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
-from .identity import _bounded_git_bytes, _bounded_regular_bytes, _strict_json_object
+from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_object,
+                       external_product_references_errors)
 from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_package_snapshot,
                         admission_contract_errors, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject)
@@ -461,7 +462,6 @@ def development_contract_errors(contract, golden_task_ids):
                 "3.3 candidate freezing requires the bound conditional release authority")
         require(contract.get("previousDevelopmentSnapshot") == PREVIOUS_DEVELOPMENT,
                 "3.2.1 development evidence must retain its immutable identity")
-        from .identity import external_product_references_errors
         candidates = cycle.get("futureAdaptationCandidates", [])
         candidate_errors = external_product_references_errors(candidates)
         require(not candidate_errors, "future adaptation candidates must have bounded source references")
@@ -1151,9 +1151,20 @@ def _release_relations(contract, admission, readback):
         for dependency in verdict.get("blockedBy", []):
             edge(requirement, "blocked-by", f"requirement:{dependency}", None, evidence=evidence)
     # Package declarations add provenance without implying case or obligation links.
-    targets = contract.get("cycle", {}).get("qualificationHosts", [])
+    cycle = contract.get("cycle", {})
+    targets = cycle.get("qualificationHosts", [])
     if not _strings(targets, empty=True):
         raise ValueError("invalid qualification hosts")
+    candidates = cycle.get("futureAdaptationCandidates", [])
+    if errors := external_product_references_errors(candidates):
+        raise ValueError(errors[0])
+    if not targets and cycle.get("additionalHostAdaptation") == "qualification-only":
+        candidates = []  # Older plans named the selected hosts only in prose.
+    active = set(targets) | {p["id"] for p in contract["delivery"]["hostProjections"]}
+    for index, row in enumerate(candidates):
+        if row["id"] not in active:
+            node("candidate-host", row["id"], {"host": row["id"]},
+                 f"/cycle/futureAdaptationCandidates/{index}", {"state": "candidate-only"})
     for index, host in enumerate(targets):
         node("qualification-host", host, {"host": host}, f"/cycle/qualificationHosts/{index}",
              {"state": "qualification-only"})
@@ -1292,7 +1303,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         selected = {key for key in selected if all(
             value in nodes[key]["labels"].get(dimension, ()) for dimension, value in selections)}
         if run is not None:
-            if all(nodes[k]["kind"] == "qualification-host" for k in selected):
+            if all(nodes[k]["kind"] in ("candidate-host", "qualification-host") for k in selected):
                 raise ValueError("selection has no applicable delivery evidence")
             for name, digest in pins.items():
                 _graph_evidence(run / f"{name}.json", digest)
@@ -1330,12 +1341,18 @@ def _successor_navigation_errors(root, node, cycle=None):
         text = data.decode("utf-8")
         if name == "PLAN":
             if cycle and cycle["targetVersion"] == "3.3.21":
-                section = text.partition('<a id="host-work-3321">')[2].partition('<a id=')[0]
-                labels = re.findall(r"^\|\s*([^|\n]+?)\s*\|", section, re.M)[2:]
-                selected = {row["name"] for row in cycle["futureAdaptationCandidates"]
-                            if row["id"] in cycle["qualificationHosts"]}
-                if len(labels) != 5 or set(labels) != selected | {"ChatGPT/Codex"}:
+                def names(anchor):
+                    section = text.partition(f'<a id="{anchor}">')[2].partition('<a id=')[0]
+                    return sorted(re.findall(r"^\|\s*([^|\n]+?)\s*\|", section, re.M)[2:])
+
+                hosts = {r["id"]: r["name"] for r in cycle["futureAdaptationCandidates"]}
+                selected = [hosts[k] for k in cycle["qualificationHosts"] if k in hosts]
+                if (names("host-work-3321") != sorted(["ChatGPT/Codex", *selected])
+                        or names("host-candidates") != sorted(selected)):
                     errors.append("preview hosts differ between plan and machine projection")
+                future = hosts.keys() - set(cycle["qualificationHosts"]) - set(cycle["existingHosts"])
+                if names("future-hosts") != sorted(hosts[k] for k in future):
+                    errors.append("future hosts differ between plan and machine projection")
             identity = re.search(r"^节点：([^\s·]+) · 修订：([^\s·]+) ·", text, re.MULTILINE)
             if not identity or identity.groups() != (node["id"], node["revision"]):
                 errors.append("current consensus node metadata differs between plan and machine projection")

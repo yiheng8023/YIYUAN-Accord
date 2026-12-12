@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r249 · 2026-12-13。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r250 · 2026-12-13。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.21 当前工作
 
-基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。
+基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
 - **P0 · 从一个想法到可判断的结果。** 按[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核对 agent 能否选对方法、在授权内处理设置和集成，把关键决定和验收留给人。从[还没想好怎么开始](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)查到[交接改派](../../research/evaluations/accord-toggle-v1.md#pi-reader-3321)与[收件人负担](../../research/evaluations/accord-toggle-v1.md#pi-attachment-3321)，再查能力遗漏、故障后自主恢复、后续复用和压力退出。[依赖漏检与修正](#coverage-3321)
 - **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本和[长会话](#codex-refresh-3321)的暂停、未决操作与写权。跟进确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
@@ -24,7 +24,19 @@
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。在真实任务中再核项目与用户范围、规则与 Skill 采用、写入审批及中断后暂停。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示送达，旧版后加载仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
-| DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。分开核项目、用户目录中的实际发现与采用，区分稳定渠道和预发行观察。 |
+| DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
+
+<a id="plan-timeline"></a>
+
+### 计划如何更新
+
+以决定和实际结果串起时间线。涉及同一件事，沿现有索引更新一次，按需同步验收、图和对外说明。
+
+- **过去**保留原时间、版本、适用条件、结果和反例。旧记录的“当前”“下一步”以当时为准。判断被修正时，让读者能从旧入口找到后续依据。
+- **当前**只保留仍有效的决定、待解问题及下一步。条件变化时，沿依赖核受影响的结果。已完成部分回到原件，持续责任留下一次复查的触发条件。
+- **未来**保留问题、可能收益和重评条件。需求、宿主或证据变化时再决定试行、采用、暂缓或退出。选入本期就从待选项移出，仍可追到原提案。未解决且影响交付的事项必须明确承接或调整承诺。
+
+例如，[3.3.20](#release-3.3.20) 留下了 DeepSeek Harness 的定位问题。[dev.1](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321) 已核原文定位。现在只需沿[宿主任务](#host-work-3321)看实际采用。若入口或加载规则变化，再复核定位。
 
 <a id="scope-3321"></a>
 
@@ -42,6 +54,10 @@
 维护图现在也能从宿主查到四份参考文档。图关联只用于选择复核范围。[Pi 与依赖检查](ACCEPTANCE-v3.3.md#outcomes-3321)新增代码及测试合计 3,917 字节。开发期总上限增加 4 KiB 至 6,303,744 字节，实测 5,988,496 字节。保留 5% 余量，主指令与文件数上限不变，冻结前一并复核。
 
 <a id="scenario-coverage-3321"></a>
+
+**r250 · 查一项计划怎样变化。** 对照[发行图](../architecture.md#querying-the-local-views)的 `--label host=pi`。在 3.3.20 的 `dec97f94`，Pi 属于待选宿主。早期 3.3.21 的 [`94365f61`](https://github.com/yiheng8023/YIYUAN-Accord/blob/94365f61bb92bd8bff38b5d2482a655e0bc6f71d/product/development.json) 已写明验证意向，但名单只在文字中，图不推断个体状态。自 [`7294c07e`](https://github.com/yiheng8023/YIYUAN-Accord/commit/7294c07ef03081120fda64d6588a9c7a69f7aeea) 起，四个待验宿主有明确标识，另外四个仍[待选](#future-hosts)。进入验证不等于取得发行资格。
+
+开发检查比对本期宿主表、来源和待选名单。增量代码 1,100 字节、测试 1,564 字节，累计 5,999,881 字节。上限再增 3 KiB 至 6,316,032 字节，保留 5% 余量、文件数和主指令限制。
 
 **r249 · 只有想法的用户。** 新增 `scenario:idea-without-a-plan`，沿职责查意图、选路、纠正和验收。保留[实测原件](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)的原始条件。现有案例没有直接选择这一条件，不能据此推定通过。
 
@@ -86,9 +102,11 @@
 - **每次宿主升级或真实反馈到来时**，适配维护者先查受影响的原生能力、默认值、版本和入口。只对有实际影响的路径补验。同等效果下优先低负担的原生实现，保留[退出与恢复条件](#host-adapter-retirement)。
 - **每次候选复核时**，维护者回看[开放议题及原始讨论](#pr4-follow-through)，按新证据标明继续、试行、采用、搁置或退出及重新评估条件。保留反例。试行功能默认关闭，用户可选择启停，预先说明影响、风险、未知及退出后保留的数据。
 - **复查能力选择。** 反馈、失败或上游变化提示可能有更好的做法时，对照原生能力、Skill、MCP、联网检索和可行组合。查明哪些途径没被发现、受限、比较后未选或实际采用。按交付效果和总代价决定保留、替换、[退役或恢复](#host-adapter-retirement)。
-- **先试一组跨议题关系。** 在[维护图](#dynamic-graph-work)分别查询宿主能力变化、默认显式 Skill 的选择和原生替代。用同一业务核对中英文及混合输入下的实际选用、产出和退出。保留来源、方向和置信边界，允许孤立节点。应用侧只处理获准的任务关系，个人记录不进入维护图。
+- **检验已发现的跨议题关系。** [首次查图](#first-graph-3321)已查出额外受影响的案例。下次宿主能力变化时，复查默认显式 Skill 的选择和原生替代。用同一业务核对中英文及混合输入下的实际选用、产出和退出。保留来源、方向和置信边界，允许孤立节点。应用侧只处理获准的任务关系，个人记录不进入维护图。
 - **持续检验基础假设。** 把数学与计算机科学中的可验证条件、软件工程与人机协作的实践、历史规律、经济周期和人性洞察记作待检验假设。结合实际决策、激励、用户负担和反例，评估 AI OS、端云分工与平台变化对自主选择的影响。
 - **取证与素材准备并行。** 选普通任务和确需恢复或复用能力的任务，在相同条件下记录交付质量、人工介入、耗时、token 与失败。双语说明和视频标明受测宿主、版本及局限。单次结果不外推，集中传播等实证充分后另议。研究和素材准备不阻塞发版。
+
+<a id="first-graph-3321"></a>
 
 **首次查图结果。** 对[3.3.20 原提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/dec97f94060b9903b6a81778e18ff91bdf1f478e)运行下列命令。沿 `maps-to-native-capability` 反查，Codex 与 Claude 的扩展接口都关联环境发现、经验复用、包生命周期和原生替代四项职责。沿 `case-tests-duty`、`case-in-scope` 和 `requires-scope` 查并集，11 个案例关联 A02、A04、A06、A07、A08。仅从 Skill 复用出发会漏掉 SDK 作用域和整宿主生命周期两个与退役有关的案例。下次升级时先核原有能力是否仍可用、旧适配退出后能否恢复，再按差异选测。这是设计关联，实际采用另取证。其余宿主的图关系待实测补齐。
 
@@ -110,6 +128,9 @@ python -B -m yiyuan_accord release-graph --revision dec97f94060b9903b6a81778e18f
 - **本版范围。** 公开分发 ChatGPT/Codex 适配。CLI、桌面、共享 IDE、SDK 和 Remote 通信按各自职责验收。Claude Code、Antigravity、Pi 和 DeepSeek Harness 保留各自的开发适配或源码预览。Work Local 延期，Windows 默认沙箱另行跟踪。[入口范围](../../README.zh-CN.md#我的-agent-能用-accord-吗) · [宿主实测](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry)
 - **升级与回退。** 升级前先核对记录器的迁移与备份条件。回退到 3.3.19 前，若未决事项超过 32 项，须用兼容版本逐项核实，减至 32 项及以下后再验证旧版读取和续绑。[升级与回退](../task-state-clients.md#写权属摘要与图投影边界)
 - **发布后维护。** 3.3.20 已支持[新轮的同模型说明刷新](../task-state-clients.md#普通用户新轮次的模型切换)。另有[同轮工作区指引刷新](https://github.com/yiheng8023/YIYUAN-Accord/blob/b098bfe374f17434ec0b19183bfd95fdced1173a/docs/task-state-clients.md#同一轮中的工作区指引刷新)的修正仅在维护分支验证。同步复查 DeepSeek Harness 用户目录安装时，入口能否找到两份元指导原文。
+
+后续进展见 [3.3.21-dev.1 原文定位](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)及 [dev.3 同轮刷新](#codex-refresh-3321)。以上发布记录保留当时的判断。
+
 [逐轮记录与证据](#r223-work-evidence) · [验收规则](ACCEPTANCE-v3.3.md) · [接续索引](CONTINUATION.md)
 
 ## 3.3.20 的过程与证据
@@ -3320,11 +3341,13 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 ## 未来候选适配
 
-本期评估的五个宿主见[宿主与发行](#host-work-3321)。持续对照和传播已移到上方独立入口；本节保存尚待决定的候选。原旧标题锚点保留供已有链接使用，不表示这些持续职责仍未启动。
+本期工作见[宿主与发行](#host-work-3321)。[候选资料](#host-candidates)保留各宿主当时的来源。已进入验证的宿主沿当前入口接续。后续候选只在具体需求、可用接口或维护成本足以改变选择时重评。[持续对照](#持续对照与真实观察)和[传播](#持续传播与社区材料)各自跟进。
 
 沿[既有下一阶段方向](#基于-3311-的下一阶段准备2026-11-03)，优先巩固、复用和必要的有限重塑。新宿主、可选公开目录及其它候选按需求、证据和依赖推进、替换或退出；不因历史出现过就永久有效，也不预建实现或预定版本。宿主持续变化影响已有职责时，归当前协作核查；新增支持则依相应候选决定及验证。
 
 ### 统一 ChatGPT 入口的前置核查
+
+以下是升级前的观察和核查方法。按[3.3.20 发布范围](#release-3.3.20)，Work Local 仍待本地执行证据。实际入口或职责有变化时，沿[当前宿主任务](#host-work-3321)复核。
 
 2026-11-01用户确认：把此项列入近期准备清单，先研究与跟进，待真实接口和载体可用再决定适配。OpenAI当前[官方说明](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)计划自12月起将Work的Agent能力融入ChatGPT主体验，并让Plus、Pro、Business共享ChatGPT与Codex用量。12月是上游计划时间，不是Accord的交付期限；界面、迁移、接口和可用范围仍可能调整，不预设未来版本号或支持结论。
 
@@ -3358,19 +3381,32 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 2026-10-28用户已确认未来方向不预设具体版本号。下文日期记录中的3.4保留为当时讨论背景；现行候选状态不绑定3.4或其它发行版本。宿主/第三方协作核查、启用/未启用对照及新传播素材按实际需要规划，官方公开目录为可选渠道，既有其它宿主候选保留。
 
+下列日期记录解释当时为何暂缓。后续选择见[早期并行验证](#r134-parallel-work)和[本期工作](#host-work-3321)。
+
 2026-09-28用户要求在现有后续计划之外，可能考虑Claude、Pi、DeepSeek Harness、ZCode及随后补充的Google Antigravity适配。仅登记为宿主候选，是否适配尚未决定，也不影响3.3仅OpenAI的范围、验收或发布顺序；Jev/Laya等既有后续评估与发布后的安装、传播、市场和治理计划保持。较早取消Claude的记录及旧观察链退役保留；本次重新纳入候选不恢复旧包或失效代码。
 
 2026-10-02用户明确：上述名单仅为候选，不构成已排定的适配任务。等3.3正式发布后，用户说明原因，双方再讨论并决定哪些宿主是否适配；不在当前主线预先定案或启动这些适配。其它后续计划保持不变。
 
 2026-10-03用户补充发布后版本节奏：3.3之后可先安排小版本维护、更新或迭代，不要求下一次发布直接进入3.4。具体版本、范围和时间按届时实际需要决定；3.4候选名单及其它后续计划保持，当前3.3发布前验收和条件发布授权不变。此为路线弹性，不预先排定小版本，也不新增其它版本的发布授权。
 
+<a id="host-candidates"></a>
+
+**已进入本期验证的来源。** [宿主与发行](#host-work-3321)维护现状和下一步。以下仅保留研究入口。
+
+| 宿主 | 原问题与资料 |
+|---|---|
+| Claude Code | 隔离 CLI 与 Windows Squirrel 本地 Code 已在相应候选上实测读写、权限和中断后的效果。当时的 dev.4 首轮指导另有[启用对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)。其他入口按实际条件核查。[原生 plugin eval](https://code.claude.com/docs/en/plugin-evals) |
+| Pi | [首轮指导与版本混载](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已有观察。取消后的 `agent_settled` 只用于定位，实际效果另核。[Pi 扩展文档](https://docs.pi.dev/latest/extensions) |
+| DeepSeek Harness | 隔离的 headless profile、Web 与 WebSocket 记录有助于定位会话。按[实际装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)核对入口差异。[官方项目](https://www.deepseek.com/harness/en/) · [Profile 和插件架构](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) |
+| Google Antigravity | 以 CLI 和独立桌面 Agent（Antigravity App）为基础。Google 官方 VS Code 扩展在后台运行 `agy`，可作为共享同一 Agent 核心的候选入口。第一方 Antigravity IDE 暂不单列。其他 IDE 扩展按实际连接的 Agent 及入口差异评估。[产品形态](https://antigravity.google/docs/overview) · [扩展如何运行](https://antigravity.google/docs/ide/extensions/vscode/) · [Google 发布的扩展](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) |
+
+<a id="future-hosts"></a>
+
+**待选宿主。** 在[发行图](../architecture.md#querying-the-local-views)用 `--label kind=candidate-host` 查所选提交仍待决定的宿主。它们尚无交付版本。
+
 | 候选 | 已保留资料与可能评估内容 |
 |---|---|
-| Claude Code | 隔离 CLI 与 Windows Squirrel 本地 Code 已在相应候选上实测读写、权限和中断后的效果。各版候选及入口的验证范围见[当前工作](#current-work)。dev.4 的首轮指导另有[启用对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation)。其他入口按实际条件核查。[原生 plugin eval](https://code.claude.com/docs/en/plugin-evals) |
-| Pi | 下一阶段从终端 Agent 的原生扩展和 Skill 切入，先核首轮是否收到指导，再核取消后宿主报告的最终状态。已有 `agent_settled` 事件可作为查找实际效果的线索。[Pi 扩展文档](https://docs.pi.dev/latest/extensions) |
-| DeepSeek Harness | 下一阶段先选隔离的 headless profile，以宿主原生插件接入一项新维护任务。已有 Web／WebSocket 记录可用于定位会话，跨入口行为按实际运行核对。[官方项目](https://www.deepseek.com/harness/en/) · [Profile 和插件架构](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) |
 | ZCode | 本次按[Z.ai ZCode](https://github.com/zai-org/ZCode)及[官方Agent文档](https://zcode.z.ai/cn/docs/agents)理解；区分自有Agent、模型、插件/Skill/Hook与其它代理入口，不能按相似UI或组件名称推定兼容。 |
-| Google Antigravity | 以 CLI 和独立桌面 Agent（Antigravity App）为基础。Google 官方 VS Code 扩展在后台运行 `agy`，可作为共享同一 Agent 核心的候选入口。第一方 Antigravity IDE 暂不单列。其他 IDE 扩展按实际连接的 Agent 及入口差异评估。[产品形态](https://antigravity.google/docs/overview) · [扩展如何运行](https://antigravity.google/docs/ide/extensions/vscode/) · [Google 发布的扩展](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) |
 | OpenCode | 2026-11-20 按用户要求列入后续候选。若选定评估，按 CLI、Desktop 和 Web 的实际入口核对插件、Skill、权限与接续条件。[OpenCode 官方文档](https://opencode.ai/docs/) |
 | Grok Build | 候选为 SpaceXSI 的终端编程 Agent。官方列有交互 CLI、无界面执行和 ACP 入口。实测时先核一个入口的插件加载、授权和退出。SpaceX 已完成收购 Cursor，产品整合情况以届时的插件、会话和权限接口为准。[Grok Build](https://docs.x.ai/build/overview) · [扩展源码说明](https://x.ai/news/grok-build-open-source) · [Cursor 收购公告](https://cursor.com/blog/joining-spacex) |
 | Kimi Code CLI | 候选为 Moonshot AI 的终端 Agent。其原生插件可在会话开始时加载指定 Skill。若进入实测，核启动指导实际送达、工具审批和接续。[CLI 入门](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/getting-started.md) · [插件说明](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/customization/plugins.md) |
@@ -3381,7 +3417,7 @@ W02持续承担完整入口处置，W04随受影响历史依赖纠偏，W06/W07�
 
 2026-11-18 用户选定 Claude Code 先做只读可行性核查。入口、原生职责、历史材料和后续实证条件见[只读初查](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-code-read-only-feasibility)。交互式 CLI 为首个待证入口，实施、支持范围与交付版本待定。
 
-Pi、DeepSeek Harness 和 Google Antigravity 已进入[当前阶段](#r134-parallel-work)。以上名单保留各宿主的候选资料。随着宿主、需求与维护成本变化，可以加深、暂停、退役或重新适配。各入口的公开范围和交付版本按届时实证决定。
+当时的只读初查已推进到[并行验证](#r134-parallel-work)。Claude Code、Pi、DeepSeek Harness 和 Google Antigravity 的后续状态以[本期记录](#host-work-3321)为准。
 
 对照展示分开安排：3.3发布后的素材可复用本版实际支持入口的有/无Accord比较，沿原A08评估取得适用证据，不等待Claude版本。后续Claude候选可使用plugin eval减少测试/报告维护；其评分、重复运行、隔离、报告发布和费用边界见[官方核实记录](../../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md)。工具评分不替代成品核验、真实多轮变化、连续性/失败恢复、用户环境或跨宿主证据；Claude上的差值只用于该宿主和受测条件。 用户进一步明确：plugin eval只作为传播素材的一部分，而非全部，不能完整证明Accord的能力和价值。
 

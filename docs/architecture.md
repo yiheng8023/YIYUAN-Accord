@@ -1103,9 +1103,17 @@ two endpoints remain in the view. Query results can include isolated nodes.
   and document anchor. Case duties and obligations in the same declared
   scope supply further review context. An absent file mapping leaves its
   behavioral impact unknown.
-  Use `--label kind=qualification-host` to list hosts under evaluation.
-  Each points to its own entry in `cycle.qualificationHosts`. A target
-  carries no package or verdict. Use `--focus host-projection:codex` for
+  To follow a host over time, compare `--label host=pi` at two Git
+  revisions. Each view uses that revision's declarations. In 3.3.20 Pi
+  was a candidate for distribution. The 3.3.21 plan selected it for
+  qualification. Neither stage establishes support. When an older revision
+  identifies the selection only in prose, the graph omits planning nodes
+  for that revision. Consult the [plan history](operations/PLAN-v3.3.md#scenario-coverage-3321).
+  Use `--label kind=candidate-host` for entries in
+  `cycle.futureAdaptationCandidates` outside the qualification and
+  package lists. Use `--label kind=qualification-host` for the selected
+  entries in `cycle.qualificationHosts`. These planning nodes carry
+  no package or verdict. Use `--focus host-projection:codex` for
   the declared Codex package. The graph verifies every declared package
   against the same Git revision before filtering, with a shared read budget.
   A single package retains `subject.packageSha256`. Multiple disjoint
@@ -1119,8 +1127,8 @@ two endpoints remain in the view. Query results can include isolated nodes.
   against the pinned report and its initial and repeat readback. With
   multiple packages, the graph rejects `--run` until observations can be
   bound to individual hosts. `acceptance.host` identifies the package
-  covered by the summary. An empty selection or one containing only
-  qualification targets rejects `--run`. Assess release eligibility
+  covered by the summary. The graph rejects `--run` if the selection
+  is empty or contains only planning nodes. Assess release eligibility
   separately.
   Older readbacks may leave individual obligation verdicts attributable
   only to the report.
