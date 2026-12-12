@@ -33,6 +33,8 @@
 
 **2026-12-12 复验 3.3.21-dev.1。** 在独立目录按[当时的示例](https://github.com/yiheng8023/YIYUAN-Accord/blob/7294c07ef03081120fda64d6588a9c7a69f7aeea/research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)装配，使用 dsh 0.2.2-rc.5 随附的 FileSystemSkillProvider、SkillRegistry 和 renderSkillContent，关闭网络和模型调用。空目录发现 0 项。项目的 `.dsh`、`.agents` 和用户的 `.dsh`、`.agents` 四个根分别发现并加载 5 项 Skill，优先级依次为 100、200、400、500。项目与用户的 `.dsh` 同名时五项均选项目副本。按渲染结果的 `resourceBase.path` 定位入口随附的两份元指导，两份摘要均与源码一致。实际任务中模型是否读取并采用这些指引，仍需另验。
 
+**2026-12-12 复查接续指引。** 从[原装配示例](https://github.com/yiheng8023/YIYUAN-Accord/blob/fbfafbd037ed1e0dce7a04980d5cf0cc4c706483/research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)生成的文件按相对链接查找，入口和连续性 Skill 到宿主接续说明的最短路径分别经过 2 条和 3 条链接。两处改为直达同一份说明后，两个项目根各自装配仍为 8 个文件，合计各增加 247 字节。在 `.dsh/skills` 试用目录，实际的 0.2.2-rc.5 注册表和渲染器从两处都能定位到同一份指引。这里只核对可达性。模型是否少读文件、用户是否少纠错，仍需用实际交接判断。
+
 在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、英文元指导、中文译文和一份宿主能力指引。英文是唯一规范文本。入口复用会话中已有的英文元指导，缺失时再读取，中文译文仅供按需对照。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
 
 ```powershell
@@ -56,8 +58,11 @@ already present in this session. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Resolve links relative to this SKILL.md. Respect host instructions and the user's authority.
 Use the active dsh tools and the Skill roots the host actually loaded.
-Use `--session-id <id>` to resume an existing session. For a missing capability,
-check the supported alternatives in the active session and report any gap.
+For a missing capability, check alternatives in the active session and report any gap.
+"""
+recovery = """
+Before resuming with `--session-id <id>` or transferring work, check the
+[dsh recovery steps](../coordinate-capabilities/references/native-capabilities.md).
 """
 native = """# dsh Native Capabilities (0.2.2-rc.5)
 
@@ -80,7 +85,8 @@ lifecycle = lifecycle.replace(
 )
 contents = {f"{name}/SKILL.md": (sources / f"{name}.md").read_bytes() for name in shared}
 contents.update({f"{ENTRY}/references/{name}": (sources / name).read_bytes() for name in foundation})
-contents[f"{ENTRY}/SKILL.md"] = compose_entry(Path(ENTRY_SOURCE).read_bytes(), host_intro=intro)[0]
+contents[f"{ENTRY}/SKILL.md"] = compose_entry(Path(ENTRY_SOURCE).read_bytes(), host_intro=intro + recovery)[0]
+contents["maintain-task-continuity/SKILL.md"] += recovery.encode()
 contents["coordinate-capabilities/references/native-capabilities.md"] = native.encode()
 contents["manage-plugin-lifecycle/SKILL.md"] = lifecycle.encode()
 
