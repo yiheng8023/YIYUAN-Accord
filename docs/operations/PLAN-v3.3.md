@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r239 · 2026-12-12。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r240 · 2026-12-12。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -8,7 +8,7 @@
 
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。
 
-- **P0 · 已有用户。** 开发版已纳入 [Codex 同轮指引刷新](https://github.com/yiheng8023/YIYUAN-Accord/commit/b098bfe374f17434ec0b19183bfd95fdced1173a)，回归已区分刷新和真实输入。实机仍要核对原输入、暂停和写权。跟进普通用户确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
+- **P0 · 已有用户。** [Codex 同轮刷新](#codex-refresh-3321)已用真实记录核对到下一条用户输入。仍须验证实际会话中的暂停和写权。跟进普通用户确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** Codex、Claude Code 和 Antigravity 构建已对齐到同一开发版本。已核 Antigravity CLI 的隔离安装、升级与恢复，接着核实际会话。宿主变化时对照原生能力、适配成本及受影响任务，验证替代与恢复后再退出冗余实现。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。用[启停对照](#持续对照与真实观察)看[人和 agent 双方的收益](ACCEPTANCE-v3.3.md#capability-reassessment)。人能核对、纠正结果，agent 能接住修正、反馈缺口、复用已完成的工作。默认不打扰。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** 维护者负责集成、复核与发布判断。Antigravity 可通过独立分支和 PR 参与实现与复核。协作方暂时不可用时由其他独立审查者复核，不等待配额重置。文案和 CI 维护审过可先合入，运行时变更进开发候选。收尾时保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
@@ -19,11 +19,17 @@
 
 | 宿主 | 优先核对的变化与实际任务 |
 | --- | --- |
-| ChatGPT/Codex | 在当前开发包的实际长会话中复核同轮指引和下一条真实输入。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
+| ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。再核项目与用户范围、规则与 Skill 采用、真实写入审批及中断后暂停。按差异核桌面、CLI 和 ACP。 |
 | Claude Code | 从可安装产物核对新开和恢复会话的指导、首次有效交付及更新退出。桌面按入口差异补证。 |
-| Pi | [单次加载的 PR 交接对照](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)未见稳定增益。另核轻任务负担、项目授权后 Skill 发现与采用、长期安装、版本固定和卸载。 |
+| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语安装说明修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)均未见稳定增益。先减少首次编辑前的重复读取，核对初稿及修订是否保留原要求。另核项目授权后 Skill 发现与采用、长期安装、版本固定和卸载。 |
 | DeepSeek Harness | 分别核项目目录、用户目录能否找到英文元指导和中文译文，验证选择与成品贡献。区分稳定渠道和预发行观察。 |
+
+<a id="codex-refresh-3321"></a>
+
+**3.3.21-dev.3 的 [Codex 同轮刷新](../task-state-clients.md#同一轮中的工作区指引刷新)。** 沿用[初版修复](https://github.com/yiheng8023/YIYUAN-Accord/commit/b098bfe374f17434ec0b19183bfd95fdced1173a)。将真实长会话的原始记录分两段交给隔离读取器。先核对三条用户输入及一对宿主刷新记录，再沿游标续读约 14.9 MB。第四条输入与自己的 Hook 回执匹配，前三条及刷新记录的摘要不变，待核输入为零。原会话无需重发，未改个人安装、检查点或写权。中断、容量重试、线程消息和 Goal 续作中的暂停与归属只在回归用例中核过。
+
+本次代码净增 2,852 字节，测试净增 1,684 字节，已通过共用夹具节省 2,521 字节。保留顺序倒退、来源矛盾和合法多段输入等用例。开发期代码与测试总上限增加 4 KiB 至 6,299,648 字节。实测 5,984,084 字节，留足 5% 后还余 581 字节。文件数和主指引上限不变，冻结时复核。
 
 3.3.21-dev.2 起，Accord 元指导以[英文原文](../../product/skill-sources/meta-guidance.md)为准，[中文译文](../../product/skill-sources/meta-guidance.zh-CN.md)同步维护。已用[目录与 CI 查询](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#recheck-3321)核对漏选。按[同一任务对照](ACCEPTANCE-v3.3.md#capability-reassessment)核收益，优先查错误建议引起的重复操作。
 

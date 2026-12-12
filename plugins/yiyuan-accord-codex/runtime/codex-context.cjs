@@ -1175,11 +1175,11 @@ function tokenCountEvent(line) {
 
 // Track the entire source root in order. Only the human / completion / Hook
 // triplet needs retained rows. Any unrecognized record invalidates this proof.
-function trackInterruptedRoot(activity, row, line, expected, sourceRef, browserContext = false) {
+function trackInterruptedRoot(activity, row, line, expected, sourceRef, pairedControl = false) {
   const at = rolloutUtcTime(line.timestamp), p = line.payload, binding = activity.binding;
   if (!at || at < activity.at || line.ordinal !== activity.ordinal + 1) return false;
   activity.at = at; activity.ordinal = line.ordinal;
-  if (browserContext) return Boolean(activity.context && !activity.triplet);
+  if (pairedControl) return Boolean(activity.context && !activity.triplet);
   if (!activity.context) {
     if (line.type !== 'turn_context') return toolDirectoryFrame(line, binding.turnId) || directoryDelta(line);
     activity.context = p.turn_id === binding.turnId && p.root_turn_id === binding.turnId && boundedText(p.model, 200);
@@ -1674,6 +1674,19 @@ function executionIdsMatch(payload, session, turn, root) {
     (!Object.hasOwn(payload, 'session_id') || payload.session_id === session) &&
     (!Object.hasOwn(payload, 'turn_id') || payload.turn_id === turn) &&
     (!Object.hasOwn(payload, 'root_turn_id') || payload.root_turn_id === root);
+}
+
+// A Hook can match plain text without part metadata. Any supplied attribution
+// must still describe this input, including inputs split into multiple parts.
+function declaredUserPartsMatch(payload, session, turn, root) {
+  const {content, internal_chat_message_metadata_passthrough: meta} = payload;
+  if (!meta) return true;
+  const {content_item_kinds: kinds, content_item_metadata: origins} = meta;
+  return executionIdsMatch(meta, session, turn, root) &&
+    (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
+      kinds.every((kind, i) => kind === ({input_image: 'user.image', input_text: 'user.text'})[content[i]?.type])) &&
+    (origins === undefined || Array.isArray(origins) && origins.length === content.length &&
+      origins.every(item => item?.provenance?.type === 'user'));
 }
 
 function nativeExecutionRecord(line, binding, turn, root, model, attribution, human, anchor) {
@@ -2230,7 +2243,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     .map(item => [item.recordOffset, item]));
   let turn = binding.turnId, model = null, originModel = null, inputIndex = 0;
   const signals = [], fullOffsets = new Set(), pendingInputs = [], records = [], enrichments = [], controls = [];
-  let contextAt = null, activeContextAt = null, hookAt = null, lastPrefixAt = null;
+  let contextAt = null, activeContextAt = null, hookAt = null, controlAt = null;
+  let refreshed = false, turnOrdinal = -1;
   const hooks = scan.captured.filter(item => !item.recordSha256);
   const sourced = scan.captured.filter(item => item.recordSha256);
   const matchedSources = new Set();
@@ -2371,6 +2385,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     previousOrdinal = line.ordinal ?? null;
     const user = line.type === 'response_item' && payload?.role === 'user';
+    const kind = user && payload.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
+    const workspaceRefresh = kind === 'agents_md.instructions';
+    if ((refreshed || workspaceRefresh) && line.ordinal !== undefined &&
+        (!integer(line.ordinal) || line.ordinal <= turnOrdinal)) return empty('native-input-control-unrecognized');
+    if (integer(line.ordinal)) turnOrdinal = Math.max(turnOrdinal, line.ordinal);
     const sealed = row.offset < scan.retainedCursor?.endOffset;
     let browserDirectory = false;
     if (pendingBrowserContext || scan.adoptedReceipts && !sealed && claimsBrowserContext(line)) {
@@ -2447,7 +2466,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       activity = stream && at && [null, 'composer'].some(trigger => ordinaryRootStart(payload, binding, {mode: turnMode}, trigger))
         ? {binding: {...binding, turnId: payload.turn_id}, at, ordinal: line.ordinal} : null;
     } else if (activity && !interrupted &&
-        !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef, browserDirectory)) activity = null;
+        !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef,
+          browserDirectory || workspaceRefresh || guidance?.section === 'agents_md')) activity = null;
     const digest = sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
     const adoptedHostFrameTurn = scan.adoptedHostFrames?.get(row.offset);
@@ -2673,8 +2693,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (guidance) {
       if (line.type !== 'world_state' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
           !producerKeys(payload, ['full', 'state']) || payload.full !== false ||
-          line.ordinal !== guidance.ordinal + 1 || canonical(payload.state) !== canonical(guidance.state) ||
+          index !== guidance.index + 1 || line.ordinal !== guidance.ordinal + 1 || canonical(payload.state) !== canonical(guidance.state) ||
           !rolloutUtcTime(line.timestamp) || rolloutUtcTime(line.timestamp) < guidance.at) return empty('native-input-control-unrecognized');
+      if (guidance.section === 'agents_md') {
+        controlAt = rolloutUtcTime(line.timestamp);
+        refreshed = true;
+      }
       signals.push([row.offset, digest]);
       controls.push({turnId: turn, sourceRef: location, recordOffset: row.offset,
         recordSha256: digest, type: 'world_state', section: guidance.section, messageSourceRef: guidance.sourceRef,
@@ -2682,12 +2706,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       guidance = null;
       continue;
     }
-    const kind = user && payload.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
-    if (kind === 'agents_md.instructions' && (sealed || !rebuild && (freshRoot
-        ? extension.multipleRoots && rootEdge?.complete
-        : !ancestor && !pendingResume && !chain && !update && !interrupted && !noActiveTurn &&
-          turn === suffix.turnId && hookAt !== null && rolloutUtcTime(line.timestamp) >= hookAt &&
-          !sourced.some(record => record.sourceRef === location)))) {
+    if (workspaceRefresh) {
+      const activeRoot = freshRoot
+        ? rootEdge ? rootEdge.complete && turn === rootEdge.turnId : prefixTurnMatched && turn === sealedPreviousTurn
+        : turn === suffix.turnId || turn === binding.turnId || activity?.epoch;
+      if (!sealed && (!activeRoot || rebuild || ancestor || pendingResume || chain || update || interrupted ||
+          noActiveTurn || lastComposerClosure === turn || taskStart && taskStart.payload.turn_id !== turn ||
+          hookAt === null || rolloutUtcTime(line.timestamp) < hookAt ||
+          sourced.some(record => record.sourceRef === location))) return empty('native-input-control-unrecognized');
       const body = workspaceGuidanceText(line, binding, turn);
       if (!body) return empty('native-input-control-unrecognized');
       guidance = {section: 'agents_md', state: {agents_md: {text: body}}, disposition: 'host-workspace-instructions-require-review'};
@@ -2707,9 +2733,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     if (guidance) {
       const at = rolloutUtcTime(line.timestamp);
-      if (!activeContextAt || !at || at < activeContextAt || !integer(line.ordinal)) return empty('native-input-control-unrecognized');
+      if (!activeContextAt || !at || at < activeContextAt || controlAt !== null && at < controlAt ||
+          !integer(line.ordinal)) return empty('native-input-control-unrecognized');
       signals.push([row.offset, digest]);
-      Object.assign(guidance, {at, ordinal: line.ordinal, digest, sourceRef: location});
+      Object.assign(guidance, {at, index, ordinal: line.ordinal, digest, sourceRef: location});
       continue;
     }
     if (stream && line.type === 'world_state' && (payload?.full || payload?.state?.environments)) {
@@ -3022,9 +3049,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         !(line.type === 'event_msg' && payload?.type === 'task_started')) {
       return empty('native-input-control-needs-reconciliation');
     }
-    if (lastPrefixAt !== null && (line.type === 'turn_context' || event === 'task_started' || event === 'task_complete')) {
+    if (controlAt !== null && (line.type === 'turn_context' || event === 'task_started' || event === 'task_complete')) {
       const at = rolloutUtcTime(line.timestamp);
-      if (at === null || at < lastPrefixAt) return empty('native-input-control-unrecognized');
+      if (at === null || at < controlAt) return empty('native-input-control-unrecognized');
     }
     if (line.type === 'turn_context') {
       if (!text(payload?.turn_id) || !text(payload.model) || !text(payload.cwd) ||
@@ -3072,6 +3099,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             match: originMatcher(line, null, next, nextHook.promptSha256, scan.retainedCursor.endOffset)};
         }
         turn = payload.turn_id;
+        refreshed = false;
+        turnOrdinal = integer(line.ordinal) ? line.ordinal : -1;
         activeRootOffset = taskStart?.payload.turn_id === turn ? startOffset : null;
         lastCall = null; unanswered.clear(); ambiguousCalls = false;
         seenTurnContexts.add(turn);
@@ -3128,8 +3157,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         const prefixAt = rolloutUtcTime(line.timestamp);
         if (activeContextAt === null || hookAt === null || prefixAt === null ||
             prefixAt < activeContextAt || prefixAt < hookAt ||
-            lastPrefixAt !== null && prefixAt < lastPrefixAt) return empty('native-input-control-unrecognized');
-        lastPrefixAt = prefixAt;
+            controlAt !== null && prefixAt < controlAt) return empty('native-input-control-unrecognized');
+        controlAt = prefixAt;
       } else if (!adoptedHostFrameTurn) {
         const at = Date.parse(line.timestamp);
         if (!integer(contextAt) || !integer(at) || at < contextAt) return empty('native-input-control-unrecognized');
@@ -3170,9 +3199,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const userGoal = userGoalControl(line, binding, turn, contextAt);
       const hostContext = ambient || goal || userGoal || stateGoal;
       if (noActiveTurn && !hostContext) return empty('native-input-control-needs-reconciliation');
-      if (!hostContext && lastPrefixAt !== null) {
+      if (!hostContext && controlAt !== null) {
         const at = rolloutUtcTime(line.timestamp);
-        if (at === null || at < lastPrefixAt) return empty('native-input-control-unrecognized');
+        if (at === null || at < controlAt) return empty('native-input-control-unrecognized');
+        if (refreshed) {
+          if (!activeContextAt || at < activeContextAt || lastComposerClosure === turn ||
+              taskStart && taskStart.payload.turn_id !== turn) {
+            return empty('native-input-control-unrecognized');
+          }
+          controlAt = at;
+        }
       }
       const sourceCategory = userGoal ? 'user-goal-control' : stateGoal ? 'goal-state-observation' : goal ? 'goal-runtime-context' : null;
       const kinds = payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
@@ -3190,11 +3226,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
-      if (freshRoot && hookMatch) {
+      if ((freshRoot || refreshed) && hookMatch) {
         // Contradictory producer identity cannot consume a current-turn Hook,
         // even when the surrounding context and the single-part text match.
         const retained = line.metadata?.retained_source;
-        if (!hookTurnMatches || !executionIdsMatch(payload, binding.sessionId, turn, turn) ||
+        const root = freshRoot ? turn : previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
+        if (!hookTurnMatches || !executionIdsMatch(payload, binding.sessionId, turn, root) ||
+            refreshed && !declaredUserPartsMatch(payload, binding.sessionId, turn, root) ||
             retained != null && (retained.id?.turn_id !== turn || retained.id.role !== payload.role ||
               !boundedText(payload.id, 200) || retained.id.message_id !== payload.id)) {
           return empty('native-captured-input-prefix-mismatch');
@@ -5808,24 +5846,29 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (tailRows.length === 0) return empty('bounded-tail-unavailable');
   if (inputScan) return finish(scanNativeInputs(tailRows, tail, tailOffset, binding, inputScan, identity,
     sha256(headRows[0].bytes), rolloutRef));
-  let recoveredInterruptOffsets = [], inputProof = null;
+  let recoveredInterruptOffsets = [], inputProof = null, associationRows = tailRows;
   if (options.retryInputScan) {
     const evidence = scanNativeInputs(tailRows, tail, tailOffset, binding, options.retryInputScan, identity,
       sha256(headRows[0].bytes), rolloutRef);
     if (evidence.state !== 'observed' || !evidence.latestInputReconciled) return finish(empty('native-input-evidence-changed'));
     recoveredInterruptOffsets = evidence.recoveredInterruptOffsets || [];
     inputProof = evidence;
+    // Only the exact pairs just proved in this snapshot are host controls.
+    // Keep both original rows in input evidence and out of execution attribution.
+    const refresh = new Set(evidence.controls.filter(item => item.section === 'agents_md' && item.messageSourceRef)
+      .flatMap(item => [item.messageSourceRef, item.sourceRef]));
+    if (refresh.size) associationRows = tailRows.filter(row => !refresh.has(`${rolloutRef}#byte=${row.offset}`));
   }
-  const origin = retry ? retryOrigin(tailRows, binding, options.retryInputSha256, inputProof?.cursor) : -1;
-  let association = retry ? continuationAssociation(tailRows, origin, binding, liveHost.host, options.retryInputSha256,
+  const origin = retry ? retryOrigin(associationRows, binding, options.retryInputSha256, inputProof?.cursor) : -1;
+  let association = retry ? continuationAssociation(associationRows, origin, binding, liveHost.host, options.retryInputSha256,
     rolloutRef, options.capturedInputHashes, accepted, recoveredInterruptOffsets) : null;
   if (retry && inputProof && association.state !== 'observed') {
-    const goal = goalContinuation(tailRows, binding, liveHost.host, options.retryInputSha256,
+    const goal = goalContinuation(associationRows, binding, liveHost.host, options.retryInputSha256,
       rolloutRef, inputProof, accepted, recoveredInterruptOffsets);
     if (goal.state === 'observed') association = goal;
   }
   if (retry && inputProof && association.state !== 'observed') {
-    const human = nativeHumanContinuation(tailRows, binding, liveHost.host, options.retryInputSha256,
+    const human = nativeHumanContinuation(associationRows, binding, liveHost.host, options.retryInputSha256,
       rolloutRef, inputProof, accepted, recoveredInterruptOffsets);
     if (human.state === 'observed') association = human;
   }

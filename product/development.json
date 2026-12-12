@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.2",
+    "version": "3.3.21-dev.3",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.2",
-        "packageSha256": "1c151f98711ddfc88544910a64c42cca999237837968f94843e399e242229bd4",
+        "packageVersion": "3.3.21-dev.3",
+        "packageSha256": "02d8d920bcbf5cb5a167e4fe39e218f116c0d5348fad3e2dbc249df023887171",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6295552,
+      "maxProductCodeAndTestBytes": 6299648,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Carry forward the 3.3.20 limits and five percent reserve. Share fixtures and historical version cases while adding same-turn workspace refresh coverage. Check measured code and test bytes on each candidate."
+      "rationale": "Allow 4 KiB more for verifying Codex input identity and order across workspace refreshes and continuation. Shared recovery fixtures saved 2,521 bytes. Preserve the five percent reserve, tracked file limit and instruction limit. Review the measured increase again at freeze."
     }
   },
   "source": {
@@ -6528,7 +6528,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r239",
+    "revision": "r240",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
