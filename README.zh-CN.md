@@ -27,10 +27,10 @@ Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配�
 | 图&NoBreak;标 | 你使用的应用 | 分发状态与实测范围 |
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请 agent 核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[构建](docs/architecture.md#local-claude-code-candidate) · [CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。适配器 `3.3.19-claude-dev.5` 在 CLI 2.1.332 新开和恢复会话时均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[构建](docs/architecture.md#local-claude-code-candidate) · [CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
 | <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[构建](docs/architecture.md#local-pi-extension) · [Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。在一次实模任务中，随附的无头运行时 0.2.2-rc.5 在用户未指定 Skill 时读取了两份共享 Skill。启停两组均通过该任务的八项检查。[配对实测](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[构建](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter) · [版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[构建](docs/architecture.md#local-antigravity-preview) · [版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 ## 开始使用
 
@@ -53,13 +53,13 @@ Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配�
 
 安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。Work Local 待核实本机执行。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **登记插件来源。** 用下方命令登记 v3.3.20。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
+1. **核对插件来源。** 如果目标入口已登记 v3.3.20，直接看第 2 步。首次登记可用下方命令。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
-2. **安装并启用 Accord。** 确认宿主允许使用插件后，在 CLI 的 `/plugins` 中选择来源，安装 **YIYUAN Accord**，然后对已安装项按 `Space` 启用。桌面端可在插件目录中安装，再在实际使用的范围内启用。
+2. **按需安装，先看当前状态。** 确认宿主或组织允许使用插件。若未安装 **YIYUAN Accord**，在 CLI 的 `/plugins` 中选择来源安装，或从桌面端插件目录安装。想保持停用就到此为止。已启用时无需切换。在 CLI 中，`Space` 会切换所选插件的状态。仅在 Accord 已停用且想启用时按一次。在桌面端，分别核对全局插件开关和目标范围内的 Accord 开关。
 3. **首次安装及更新后，手动允许 Hook。** Hook 让宿主能在特定事件发生时调用插件，例如在任务开始时调用它。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[安装与核验说明](docs/user-guide.md)
 
 **安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、Work 与 Remote 的加载路线分别见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
