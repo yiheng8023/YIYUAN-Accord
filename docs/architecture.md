@@ -147,11 +147,10 @@ It can build a complete marketplace with the Codex directory removed. It supplie
 Claude-specific capability, continuity and lifecycle guidance, then records the
 source and package hashes in `build.json`.
 Claude's native `SessionStart` and `SubagentStart` Hooks deliver three duties
-selected when the plugin is built. The Claude Skill directs the agent to
-reuse the meta-guidance present in the session or read the bundled English source
-when needed. It links to the packaged Chinese translation when the bundle
-moves to a different machine or directory. Claude handles execution,
-interruption and restoration through its native task history.
+selected when the plugin is built. The Claude Skill reuses the English
+meta-guidance only when it matches the active build. Otherwise the agent
+reads that build's English source. The Chinese translation is available
+on request. Claude Code manages execution, interruption and session history.
 
 Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
 Code. Build into a new directory and validate before loading for one CLI session.
