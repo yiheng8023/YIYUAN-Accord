@@ -36,7 +36,7 @@ SHARED_MEMBERS = {
 }
 
 CLAUDE_ENTRY = """Reuse the [canonical English guidance](references/meta-guidance.md)
-only when it matches the active build. Otherwise read it from that build.
+only when it matches the active build. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Apply the guidance within the host's instruction hierarchy and the user's authority."""
 
@@ -208,7 +208,7 @@ def build(output):
     version = metadata["version"]
     manifest = {key: metadata[key] for key in
                 ("description", "author", "homepage", "repository", "license", "keywords")}
-    manifest.update(name=PACKAGE, version=preview_version(version, "claude-dev.6"), skills="./skills/")
+    manifest.update(name=PACKAGE, version=preview_version(version, "claude-dev.7"), skills="./skills/")
     hook_command = 'node "${CLAUDE_PLUGIN_ROOT}/runtime/accord-hook.cjs"'
     command = {"type": "command", "command": hook_command, "timeout": 3}
     hooks = {
