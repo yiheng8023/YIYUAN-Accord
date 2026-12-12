@@ -92,7 +92,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         from scripts.build_claude_plugin import build
         guide = builder.ROOT / "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
         sample = guide.read_text(encoding="utf-8").split("$accordSkillAssembly = @'\n")[1].split("\n'@")[0]
-        dsh = self.root / ".dsh/skills"
+        # macOS can locate the temporary root under the /var alias.
+        dsh = self.root.resolve(strict=True) / ".dsh/skills"
         subprocess.run([sys.executable, "-B", "-", str(dsh)], input=sample, encoding="utf-8",
                        cwd=builder.ROOT, check=True, timeout=20)
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
