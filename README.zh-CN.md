@@ -34,7 +34,7 @@ Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配�
 
 ## 开始使用
 
-直接告诉 agent 你想做什么、哪些事先别做。例如，“把这些记录整理成给小林的待办。先给我看草稿，发不发由我决定。”
+只有一个想法也可以开口。“我想在小区办个读书会，还不知道从哪开始。” agent 可以先写一段问邻居有没有兴趣的短消息。你看过就能说“再随意些”或“我想办的是亲子读书会”。什么时候发、发给谁，由你决定。
 
 想试用 Accord，可以在你平时用的应用里问 agent。
 
@@ -94,7 +94,7 @@ flowchart TD
     Q -. 收到决定 .-> A
 ```
 
-你只需把目标告诉 agent。它可按任务需要组合宿主工具、已启用的 Skill、集成和可靠来源。第三方 Skill 和管理工具按需安装。
+agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需要借助其他工具、如何配合、怎样核对结果。需要连接新服务时，agent 应先说明授权后能做什么，由你决定。[各方如何配合](docs/architecture.md#design-to-host)
 
 你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 

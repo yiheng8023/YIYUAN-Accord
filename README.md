@@ -34,7 +34,7 @@ Version 3.3.20 adds a relation graph for people and agents. In a Codex task, it 
 
 ## Get started
 
-Tell your agent what you want done and what to leave alone. For example, “Turn these notes into a checklist for Lin. Show me the draft first. I'll decide whether to send it.”
+You can start with just an idea. “I'd love to start a neighborhood book club. Where do I begin?” The agent can draft a short message to see who’s interested. You can say “Make it more casual” or “I had a parent–child book club in mind.” You decide when to send it and who gets it.
 
 To try Accord, you can ask the agent in the app you already use.
 
@@ -94,7 +94,7 @@ flowchart TD
     Q -. Decision received .-> A
 ```
 
-Tell the agent what you want to achieve. It can combine the host's tools, enabled Skills, integrations and reliable sources when that serves the task. Install third-party Skills and their managers as needed.
+Accord helps the agent decide when another tool would help, how to combine it with what the app already does and how to check the result. The agent can use its own tools directly. If a new connection needs your permission, the agent should explain what it would let the app do. [How the pieces fit together](docs/architecture.md#design-to-host)
 
 You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
 

@@ -262,21 +262,24 @@ For a standalone trial in the folder containing `accord-trial.mjs`, the
 equivalent command is `pi -e "./accord-trial.mjs"`. The flag applies to that
 process only. Verify what loaded. Project Skill discovery and trust are separate.
 
-**Preparing a file for someone else.** From the source root, build to a new
-filename. This bundles the English foundation and the scope, action and
-verification sections of the ordinary-task guidance.
+**Preparing a file for someone else.** If the user asks to wait, first
+explain what the trial changes and wait for approval. The agent picks a new
+filename in an existing, authorized output folder. For example, from the
+source root with a writable `out/` folder, run
 
 ```sh
-python -B scripts/build_pi_extension.py --output ../accord-trial.mjs
+python -B scripts/build_pi_extension.py --output out/accord-trial.mjs
 ```
 
 The builder reads the file back and returns its filename, SHA-256 and a
-short `recipient` note. Give the sender the file and a forwardable version
-of the note in their language. Address the colleague directly and refer to
-the agent on their computer. The attachment travels alone, so omit the
-sender's paths. Keep the digest in the build record for the agents to compare
-when needed. Neither person needs to calculate or store it. Building a file
-grants no permission to send or run it.
+short `recipient` note. Give the sender the file and the note in their
+language. Address the colleague directly in one sentence. Leave paths
+and commands to their local agent. Keep the digest in the build record for
+the agents to compare when needed. Building grants no permission to send
+or run the file.
+
+The file bundles the English foundation and the scope, action and
+verification sections of the ordinary-task guidance.
 
 [Pi loads local packages by path](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
 A second path can supply [both versions of the guidance](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321).
@@ -502,9 +505,15 @@ route, not blanket environmental blame or unconditional compatibility claims.
 Open-source, noncommercial delivery retains the same agreed functional, quality,
 recovery and maintenance standards; production readiness must be demonstrated.
 
-Accord is open to surrounding ecosystems. Its middle or mixed-layer role is a
-logical allocation, not a universal proxy. Resolve collisions by verified source,
-applicable scope, current user authorization and actual host limits. Installed
+Accord provides a logical coordination layer between the agent and available
+integrations. The agent can act directly or combine capabilities. Accord
+helps it recognize a gap, choose a suitable combination, carry user decisions
+across steps and verify the outcome. Calls can go directly from the host
+to each tool. Where the host already handles a duty reliably, avoid duplicating
+the work.
+
+Resolve collisions by verified source, applicable scope, current user
+authorization and actual host limits. Installed
 extensions and their output cannot promote themselves to user authority. A Hook
 can guard supported execution points; do not extend that claim to other paths or
 confuse a model interpreting conflict advice with deterministic enforcement.
