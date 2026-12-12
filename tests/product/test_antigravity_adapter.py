@@ -59,7 +59,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertEqual(manifest["name"], builder.PACKAGE)
         self.assertEqual(manifest["displayName"], "YIYUAN Accord")
         self.assertEqual(manifest["version"], record["candidateVersion"])
-        self.assertTrue(manifest["version"].startswith(source_metadata["version"] + "-"))
+        source = source_metadata["version"]
+        self.assertEqual(manifest["version"], accord_skill_sources.preview_version(source, "antigravity-dev.1"))
         for field in ("description", "author", "homepage", "repository", "license"):
             self.assertEqual(manifest[field], source_metadata[field])
         self.assertIn("antigravity", manifest["keywords"])
@@ -86,6 +87,38 @@ class AntigravityAdapterTests(unittest.TestCase):
                 (self.package / name).read_bytes(),
                 (builder.ROOT / builder.SHARED_MEMBERS[name]).read_bytes(),
             )
+
+    def test_preview_skills_keep_host_fallback_and_handoff(self):
+        from scripts.build_claude_plugin import build
+        guide = builder.ROOT / "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
+        sample = guide.read_text(encoding="utf-8").split("$accordSkillAssembly = @'\n")[1].split("\n'@")[0]
+        # macOS can locate the temporary root under the /var alias.
+        dsh = self.root.resolve(strict=True) / ".dsh/skills"
+        subprocess.run([sys.executable, "-B", "-", str(dsh)], input=sample, encoding="utf-8",
+                       cwd=builder.ROOT, check=True, timeout=20)
+        source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
+        action = source.split("<!-- accord:action -->\n", 1)[1].split("\n<!-- /accord -->", 1)[0]
+        self.assertNotIn(action, (self.package / builder.ENTRY_RULE).read_text(encoding="utf-8"))
+        for root in (self.package / "skills", build(self.root / "market") / "skills", dsh):
+            with self.subTest(root=root):
+                entry = root / builder.ENTRY
+                text = (entry / "SKILL.md").read_text(encoding="utf-8")
+                self.assertEqual(1, text.count(action))
+                self.assertIn("Reuse the [canonical English guidance](references/meta-guidance.md)", text)
+                self.assertIn("Otherwise read it before applying these duties.", text)
+                self.assertIn("Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.", text)
+                for name in ("meta-guidance.md", "meta-guidance.zh-CN.md"):
+                    self.assertEqual(1, text.count(f"](references/{name})"))
+                    reference = (entry / "references" / name).read_bytes()
+                    self.assertEqual((builder.ROOT / "product/skill-sources" / name).read_bytes(), reference)
+                    self.assertNotIn(reference.decode("utf-8").replace("\r\n", "\n").strip(), text)
+                self.assertNotRegex(text, r"search_skill_catalog|inventoryRead|reviewedSkillRead|skillRequest|"
+                                          r"spawn_agent|send_input|coordinate_task_execution|accord_request_handoff|"
+                                          r"(?:inspect|manage)_task_state|read_task_input|\$name")
+                native = root / "coordinate-capabilities/references/native-capabilities.md"
+                content = " ".join(native.read_text(encoding="utf-8").split())
+                self.assertIn("## Transfer responsibility", content)
+                self.assertIn("fall back to", content)
 
     def test_all_packaged_skills_have_valid_frontmatter_closed_links_and_host_isolation(self):
         for skill in EXPECTED_SKILLS:

@@ -16,6 +16,10 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 ## 调用前：取得可用的最新观察
 
+先判断任务是否有文件交付。新任务只需要在对话里给出结论时，直接在原生对话中保留暂停条件、未完事项和下一步。不要编造文件路径，也不要为此创建空文件。已有检查点时，先核对原合同，保留仍有效的输出要求和暂停条件。
+
+`bind` 至少需要一个约定的交付文件路径。文件可以稍后创建。没有受保护输入时可传 `inputs: []`。在 `3.3.21-dev.4` 中，其他参数有效但传入 `outputs: []` 时，MCP 返回 `invalid-task-state-binding` 和 `effect: "not-requested"`，并在 `recoveryHint` 中说明文件要求。原样重试无法补齐条件。`pause` 只适用于已绑定的检查点。
+
 先通过宿主已获授权的原生 MCP 路径调用 `inspect_task_state`，参数为 `{cwd: absoluteWorkspace}`。确认返回 `checkpoint.state === "observed"`，读取 `checkpoint.snapshot` 的当前 `epoch`、`revision`、完整合同、pause 与恢复标志。每次管理调用都取同一次最新观察的 epoch/revision；更新后的 revision 再 inspect 取得。旧 `checkpoint.epoch` 是上次绑定依据，不可替代 snapshot.epoch。缺失或不可用观察保持未决。[读取实现](../runtime/native-state-mcp.cjs)、[snapshot](../runtime/task-checkpoint.cjs)。
 
 `cwd` 是调用者选择的绝对工作区；inputs 路径与每个 outputs.path 均相对该工作区。管理共同必填字段是 cwd、action、epoch、expectedRevision。当前 root/session/turn 身份由原生调用元数据提供；调用者 arguments 不填 session_id、threadId、nativeTurnId 或伪造 metadata。后代共享 session 的身份差异会被拒绝。[参数与身份 guard](../runtime/native-state-mcp.cjs)、[相对路径](../runtime/task-checkpoint.cjs)。
@@ -190,6 +194,14 @@ Goal记录完整进入来源顺序、原字节摘要和pending列表，标为`so
 读取器在新轮的 `controls` 中返回 `composer-model-transition`、原始记录偏移与摘要。实际用户输入另按 Hook 和原生消息核验。完整记录进入游标校验，过期游标或矛盾身份仍须重新核实。其它起轮方式、工具权限、暂停及未决效果继续按各自来源判定。
 
 3.3.20 也能识别模型名称不变时的说明刷新。上轮正常结束后，读取器核对同一聊天的设置、新轮启动记录及输入回执。宿主生成的 `model.instructions` 后须紧接仅含说明摘要和云端技能额度的 `world_state` 增量，再接同一轮、同一工作区且权限一致的 `turn_context`。这次刷新记入新轮的 `controls`，分类为 `directories`。它不增加用户输入，也不授予权限。中途插入关闭事件、记录错位或权限不一致时，读取器保留原检查点，等待核对。
+
+## 同一轮中的工作区指引刷新
+
+**3.3.21 开发版，尚未发布。** Codex 在同一轮内重新加载 `AGENTS.md` 时，可能用用户角色传送工作区指引。读取器只在已核实本轮输入回执后识别这种刷新。它核对宿主来源、工作区和轮次，要求 `agents_md.instructions` 与紧随其后的 `world_state` 增量中 `state.agents_md.text` 的正文一致，并检查顺序和时间。宿主可以省略 `model_search_state`。正文相似的普通用户消息仍按用户输入核对。
+
+刷新记录连同原始位置进入 `controls`，供接续方复核。中断恢复、容量重试、线程消息和 Goal 续作时，已核实的刷新仍是宿主记录。它不增加用户输入，也不改变写权、暂停或未决操作。后续用户输入须单独匹配 Hook 回执。轮次矛盾、时间缺失或早于刷新时，保留原检查点等待核对。
+
+3.3.20 可能拒读包含这类刷新的新检查点。若需兼容旧版，请保留原检查点和输入回执，在隔离副本上验证新旧读取结果，再决定是否切换。
 
 ## 线程间消息之后的首次用户输入
 

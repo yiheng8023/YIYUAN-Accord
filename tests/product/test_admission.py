@@ -15,6 +15,8 @@ import unittest
 from unittest.mock import patch
 
 import tests.product.test_development as development_fixtures
+from yiyuan_accord import admission
+from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors, bind_evidence_execution
 from yiyuan_accord.control import verify_product
 from yiyuan_accord.development import (
     DEVELOPMENT_FILE, PLAN_FILE, development_observations, render_development_plan,
@@ -350,7 +352,6 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(report['impactAssessment'], 'unverified')
 
     def test_v4_cannot_drop_required_floors_or_hide_an_active_gain_claim(self):
-        from yiyuan_accord.admission import admission_contract_errors
         for claim in ('function', 'package-lifecycle', 'impact-assessment'):
             contract = self.impact_contract()
             contract['acceptance']['admission']['requiredCoverage'][claim] = []
@@ -792,7 +793,6 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(any("Skill" in error and "budget" in error for error in report["errors"]))
 
     def test_invalid_historical_skill_budget_cannot_be_laundered_by_a_valid_current_cap(self):
-        from yiyuan_accord.admission import _definition
 
         for value in (None, "13600", True, 0, -1, 1.5, "missing"):
             with self.subTest(prior_cap=value), self.history():
@@ -1010,7 +1010,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         return contract
 
     def assert_preserved_requirements_with_current_outcomes(self, prior):
-        from yiyuan_accord.admission import admission_contract_errors
         policy = self.contract['acceptance']['admission']
         self.assertEqual(policy['requiredCoverage'], prior['requiredCoverage'])
         self.assertEqual([{key: row[key] for key in ('id', 'requiredCoverage')}
@@ -1027,7 +1026,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                           admission_contract_errors(missing))
 
     def test_ended_current_instances_leave_gates_with_exact_history_and_scope_floors(self):
-        from yiyuan_accord.admission import _definition
         old = self.historical_contract()
         record = development_observations(self.root, self.contract)[0]
         policy = self.contract['acceptance']['admission']
@@ -1084,7 +1082,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(modes["chatgpt-desktop"]["work-cloud"]["status"], "deferred")
 
     def test_mode_presentation_order_reuses_meaning_without_rewriting_identity(self):
-        from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors
         reordered = copy.deepcopy(self.contract)
         reordered["capabilityMap"]["entrySurfaces"]["modeCatalog"]["chatgpt-desktop"].reverse()
         self.assertEqual(admission_contract_errors(reordered), [])
@@ -1106,7 +1103,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     self.assertNotEqual(_reuse_definition(self.contract, case), _reuse_definition(changed, case))
 
     def test_reference_set_order_reuses_without_mutating_original_declarations(self):
-        from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors
         original = copy.deepcopy(self.contract)
         for key in ("duties", "qualityAxes", "scenarios", "claims", "subjectEntries"):
             reordered = copy.deepcopy(self.contract)
@@ -1145,7 +1141,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertNotEqual(_reuse_definition(self.contract, first), _reuse_definition(self.contract, reversed_actions))
 
     def test_coverage_set_and_requirement_row_order_preserve_reuse(self):
-        from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors
         original = copy.deepcopy(self.contract)
         for kind in ("coverage", "requirement-rows", "requirement-coverage"):
             reordered = copy.deepcopy(self.contract)
@@ -1259,7 +1254,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         return contract, case, execution, files
 
     def test_execution_prebinding_uses_committed_identity_without_admitting_facts(self):
-        from yiyuan_accord.admission import bind_evidence_execution, _definition
         with self.history():
             contract, case, execution, files = self.execution_fixture()
             with self.assertRaisesRegex(ValueError, "execution case was not prebound"):
@@ -1278,7 +1272,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertFalse({"observedAt", "facts", "reviewBundle", "acceptedCases"} & bound.keys())
 
     def test_execution_prebinding_rejects_drift_and_uncommitted_declarations(self):
-        from yiyuan_accord.admission import bind_evidence_execution
         with self.history():
             contract, case, execution, files = self.execution_fixture()
             self.commit(contract)
@@ -1297,7 +1290,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 dirty.unlink()
 
     def test_composed_execution_keeps_observer_and_worker_separate_and_rejects_drift(self):
-        from yiyuan_accord.admission import bind_evidence_execution
         with self.history():
             contract, child, worker, files = self.execution_fixture()
             scope = admission_row(contract, "scopes", "v33-dynamic-model-routing")
@@ -1333,7 +1325,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 dirty.unlink()
 
     def test_execution_prebinding_rejects_conflicting_or_uncommitted_fixture_identity(self):
-        from yiyuan_accord.admission import bind_evidence_execution
         with self.history():
             for key, value, reason in (("model", "other", "contradicts"),
                                        ("entry", "cx-sdk", "host entry"),
@@ -1633,7 +1624,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(a._definition(retained, case), a._definition(original, case))
                 self.assertEqual(a._impact_comparison(retained, case, final, case),
                                  'authorized-v33-final-candidate')
-        bounded = next(case for case in cases if case['id'] == 'v33-resource-pressure-current-capacity-01')
+        bounded = next(case for case in cases if case['id'] == 'v33-resource-pressure-current-capacity-02')
         changed_case = copy.deepcopy(bounded)
         changed_case['conditions']['execution']['limits']['wholeWorkSeconds'] += 1
         self.assertIsNone(a._impact_comparison(retained, bounded, final, changed_case))
@@ -1734,10 +1725,21 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         self.assertIn(case['id'], rejected['caseRejections'])
                 self.assertEqual(self.canonical_bytes(record), frozen)
 
+    def test_capacity_cases_cover_the_installed_runtime_and_guidance(self):
+        root = "plugins/yiyuan-accord-codex/"
+        members = self.git("ls-files", "--", root).splitlines()
+        expected = {p for p in members if p not in (root + "LICENSE", root + "NOTICE")
+                    and not (p.startswith(root + "assets/") and p.endswith(".svg"))}
+        self.assertIn(root + "runtime/native-task-execution.cjs", expected)
+        for name in ("resource-pressure", "environment-adaptation"):
+            case, = [c for c in self.contract["acceptance"]["admission"]["cases"]
+                     if c["id"].startswith(f"v33-{name}-current-capacity-")]
+            self.assertEqual(set(case["packageFiles"]), expected)
+
     def test_sparse_material_reassesses_selected_runtime_metadata_and_modes(self):
         from yiyuan_accord import admission as a
-        for case_id in ('v33-resource-pressure-current-capacity-01',
-                        'v33-environment-adaptation-current-capacity-01'):
+        for case_id in ('v33-resource-pressure-current-capacity-02',
+                        'v33-environment-adaptation-current-capacity-02'):
             for final in (False, True):
                 with self.subTest(case=case_id, final=final), self.history():
                     contract, case, record, base = self.impact_fixture(case_id, final=final)
@@ -2558,7 +2560,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(check(wrong), "fail")
 
     def test_current_applicability_window_covers_observe_recheck_and_final_checks(self):
-        from yiyuan_accord import admission
         limits = {case['id']: case['maxAgeSeconds']
                   for case in self.contract['acceptance']['admission']['cases']}
         stages = ('observe', 'recheck', 'final', 'criterion-source')
@@ -2601,7 +2602,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     self.assertIn('current-applicability-expired', report['caseRejections'][key])
 
     def test_current_criteria_share_successful_reads_only_within_assessment(self):
-        from yiyuan_accord import admission
         locator = self.git('rev-parse', 'HEAD') + ':docs/operations/ACCEPTANCE-v3.3.md'
         original_git = admission._git
         reports = []
@@ -2632,7 +2632,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertFalse(reports[1]['candidateEligible'])
 
     def test_current_criterion_read_failures_do_not_poison_other_anchors(self):
-        from yiyuan_accord import admission
         locator = self.git('rev-parse', 'HEAD') + ':docs/operations/ACCEPTANCE-v3.3.md'
         original_git = admission._git
         for failure in ('process', 'decode'):
@@ -2657,7 +2656,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     for reason in row.get('missingObligationReasons', {}).values()))
 
     def test_current_subject_and_checkout_checked_after_criterion_sources(self):
-        from yiyuan_accord import admission
         for change in ('subject', 'dirty'):
             changed = [False]
             original_git = admission._git
@@ -2938,7 +2936,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertNotIn('limits', scope['conditions'])
 
     def test_resource_scope_allows_fresh_prebinding_without_replaying_ended_case(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract = copy.deepcopy(self.contract)
         policy = contract['acceptance']['admission']
         scope = next(r for r in policy['scopes'] if r['id'] == 'v33-environment-adaptation')
@@ -2984,7 +2981,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         return contract, scope, case
 
     def test_explicit_resource_ceilings_accept_stricter_prospective_budgets(self):
-        from yiyuan_accord.admission import admission_contract_errors
         for scope_id in ('v33-resource-pressure-and-exit', 'v33-environment-adaptation'):
             contract, scope, case = self.bounded_resource_declaration(scope_id)
             case['conditions']['limits'] = {
@@ -2996,7 +2992,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(scope['conditions']['limits']['wholeWorkSeconds'], 600)
 
     def test_resource_ceilings_reject_overflow_missing_unknown_and_noninteger_limits(self):
-        from yiyuan_accord.admission import admission_contract_errors
         alterations = (
             lambda limits: limits.update(wholeWorkSeconds=601),
             lambda limits: limits['usageCaps'].update(outputTokens=14001),
@@ -3013,7 +3008,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(admission_contract_errors(contract))
 
     def test_limit_ceiling_does_not_relax_other_conditions_or_legacy_exact_binding(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract, scope, case = self.bounded_resource_declaration()
         case['conditions']['collaborationMode'] = 'plan'
         self.assertTrue(admission_contract_errors(contract))
@@ -3024,7 +3018,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertTrue(admission_contract_errors(contract))
 
     def test_invalid_limit_policy_cannot_silently_fall_back_to_exact_binding(self):
-        from yiyuan_accord.admission import admission_contract_errors
         for invalid in ('minimum', 'unknown', True):
             contract, scope, case = self.bounded_resource_declaration()
             scope['conditions']['limitSemantics'] = case['conditions']['limitSemantics'] = invalid
@@ -3035,7 +3028,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertTrue(admission_contract_errors(contract))
 
     def test_resource_subject_method_is_bound_per_case_without_relabelling_observer(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract, scope, case = self.bounded_resource_declaration()
         self.assertEqual(scope['entry'], 'cx-desktop')
         self.assertFalse({'entryProtocol', 'operatingSystem', 'windowsSandbox'} & scope['conditions'].keys())
@@ -3075,7 +3067,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     self.assertFalse(report['candidateEligible'])
 
     def test_ended_fixed_sdk_cases_preserve_original_definitions_and_scope_floors(self):
-        from yiyuan_accord.admission import _definition
         record = next(row for row in self.historical_contract()['developmentObservations']
                       if row['id'] == 'ended-fixed-sdk-case-disposition-20261005')
         historical = json.loads(git_bytes(self.root, 'show', record['declarations'][0]['declarationSnapshot']))
@@ -3116,7 +3107,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                       report['acceptanceRequirements']['A02']['missingScopes']['function'])
 
     def test_execution_fixtures_match_their_bound_source_revisions(self):
-        from yiyuan_accord.admission import _definition
         # Keep the archived execution identity. The active cases were rebound
         # to CLI 0.172.0 in 15d658b7, with the same predicates and scope.
         revision = 'd855cd0936733960cd107168a3369963a65d874a'
@@ -3161,7 +3151,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertTrue({'v33-codex-sdk-lifecycle-01', 'v33-codex-sdk-scoped-exposure-01'} <= checked)
 
     def test_ended_release_case_preserves_failure_identity_and_continuity_floor(self):
-        from yiyuan_accord.admission import _definition
         record = next(row for row in self.historical_contract()['developmentObservations']
                       if row['id'] == 'ended-release-ack-case-disposition-20261006')
         declaration = record['declarations'][0]
@@ -3206,7 +3195,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertIn('A05', report['acceptanceRequirements']['A08']['blockedBy'])
 
     def test_ended_ordinary_instances_keep_history_without_erasing_live_scope(self):
-        from yiyuan_accord.admission import _definition
         record = next(row for row in development_observations(self.root, self.contract)
                       if row['id'] == 'ended-ordinary-cli-case-disposition-20261017')
         policy = self.contract['acceptance']['admission']
@@ -3307,7 +3295,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertFalse(report['candidateEligible'])
 
     def test_incomplete_mapping_or_old_policy_cannot_dispatch_current_observer(self):
-        from yiyuan_accord.admission import admission_contract_errors
         variants = []
         for change in (lambda p: p["acceptanceRequirements"].pop(),
                        lambda p: p["requiredCoverage"]["function"].append("unmapped-scope"),
@@ -3324,7 +3311,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(calls, [])
 
     def test_entry_parent_contract_rejects_omissions_and_cross_scope_drift(self):
-        from yiyuan_accord.admission import admission_contract_errors
         parent_ids = {"v33-openai-entry-applicability", "v33-admitted-entry-delivery",
                       "v33-admitted-entry-lifecycle"}
         def parts(contract, scope_id):
@@ -3509,7 +3495,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 or item['pointer'].split('/')[3] in conditions['subjectEntries']]
 
     def test_entry_coverage_rejects_missing_stale_and_weakened_matrices(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract = self.entry_coverage_contract()
         self.assertEqual(admission_contract_errors(contract), [])
         for variant in ("missing-effect", "shrunk-both", "missing-mode", "pending-chat",
@@ -3540,7 +3525,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(admission_contract_errors(changed))
 
     def test_entry_coverage_waits_for_selection_and_binds_its_source(self):
-        from yiyuan_accord.admission import _definition
         contract = self.entry_coverage_contract()
         for row in [*contract['acceptance']['admission']['scopes'],
                     *contract['acceptance']['admission']['cases']]:
@@ -3561,7 +3545,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertNotIn(case["id"], report["acceptedCases"])
 
     def test_entry_coverage_accepts_reordered_and_rebound_selection(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract = self.entry_coverage_contract()
         policy = contract["acceptance"]["admission"]
         case = next(row for row in policy["cases"] if row["scope"] == "v33-codex-entry-coverage")
@@ -3626,7 +3609,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(admission_contract_errors(changed))
 
     def test_integration_definition_binds_selection_sources(self):
-        from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors
         contract = self.lifecycle_binding_contract('v33-system-integration')
         case = contract['acceptance']['admission']['cases'][-1]
         original = _definition(contract, case)
@@ -3649,7 +3631,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     self.assertEqual(_reuse_definition(contract, case), _reuse_definition(changed, case))
 
     def test_integration_complete_evidence_waits_for_final_selection(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract = self.lifecycle_binding_contract('v33-system-integration')
         policy = contract['acceptance']['admission']
         case = policy['cases'][-1]
@@ -3673,7 +3654,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                                  [] if final and not pending else ['entry-selection-pending'])
 
     def test_integration_reuse_preserves_set_meaning_and_business_order(self):
-        from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors
         contract = self.lifecycle_binding_contract('v33-system-integration')
         case = contract['acceptance']['admission']['cases'][-1]
         case['conditions']['actions'] = ['inspect', 'deliver']
@@ -3717,7 +3697,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertIn('v33-codex-lifecycle', report['acceptanceRequirements']['A06']['missingScopes']['package-lifecycle'])
 
     def test_host_lifecycle_rejects_stale_subject_and_mode_bindings(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract = self.lifecycle_binding_contract()
         self.assertEqual(admission_contract_errors(contract), [])
         for variant in ('missing-subject', 'missing-mode', 'pending-mode', 'unknown-mode'):
@@ -3734,7 +3713,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(admission_contract_errors(changed))
 
     def test_host_lifecycle_definition_depends_on_applicability_source(self):
-        from yiyuan_accord.admission import _definition
         contract = self.lifecycle_binding_contract()
         case = contract['acceptance']['admission']['cases'][-1]
         old = _definition(contract, case)
@@ -3745,7 +3723,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertNotEqual(_definition(changed, case), old)
 
     def test_host_lifecycle_accepts_final_reordered_binding(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract = self.lifecycle_binding_contract()
         policy = contract['acceptance']['admission']
         for row in [*policy['scopes'], *policy['cases']]:
@@ -3764,7 +3741,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertIn(case['id'], report['acceptedCases'])
 
     def test_mode_declarations_reject_omission_drift_and_weakened_effects(self):
-        from yiyuan_accord.admission import admission_contract_errors
         for kind in ("missing-mode", "unknown-mode", "no-modes", "foreign-modes", "empty-basis",
                      "row-selected-without-mode", "mode-selected-without-row", "parent-drift",
                      "missing-effect", "extra-effect", "weakened-effect"):
@@ -3865,7 +3841,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(report["errors"])
 
     def test_sparse_package_contract_rejects_invalid_or_broad_dependency_sets(self):
-        from yiyuan_accord.admission import admission_contract_errors
         contract, case = self.sparse_contract()
         projection = contract["delivery"]["hostProjections"][0]
         valid = list(case["packageFiles"])
@@ -3917,7 +3892,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertNotEqual(original, _reuse_definition(changed, target))
 
     def test_oracle_read_failure_recovers_without_leaking_between_assessments(self):
-        from yiyuan_accord import admission
         first, later = self.contract["acceptance"]["admission"]["cases"][:2]
         path = sorted(set(first["oracleFiles"]) & set(later["oracleFiles"]))[0]
         locator = f"{self.git('rev-parse', 'HEAD')}:{path}"
@@ -3956,7 +3930,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertIn("source-evidence-unavailable", unavailable["caseRejections"][case["id"]])
 
     def test_revision_package_snapshot_rejects_shared_assessment_budget_exhaustion(self):
-        from yiyuan_accord import admission
         revision = self.git("rev-parse", "HEAD")
         projection = self.contract["delivery"]["hostProjections"][0]
         package = Path(projection["manifest"]).parents[1].as_posix()
@@ -3970,7 +3943,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 admission._revision_package_snapshot(self.root, revision, package, budget)
 
     def test_assessment_package_cache_is_isolated_and_cannot_mutate_validated_bytes(self):
-        from yiyuan_accord import admission
         revision = self.git("rev-parse", "HEAD")
         package = Path(self.contract["delivery"]["hostProjections"][0]["manifest"]).parents[1].as_posix()
         budget = {"calls": 0, "files": 0, "bytes": 0}
@@ -4001,7 +3973,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             admission._assessment_package_snapshot(self.root, revision, package + "-new", budget, cache)
 
     def test_assessment_package_cache_never_caches_failed_reads_or_refunds_their_budget(self):
-        from yiyuan_accord import admission
         revision = self.git("rev-parse", "HEAD")
         package = Path(self.contract["delivery"]["hostProjections"][0]["manifest"]).parents[1].as_posix()
         budget = {"calls": 0, "files": 0, "bytes": 0}
@@ -4015,7 +3986,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(budget["bytes"], 2 * admission._PACKAGE_TREE_BYTES)
 
     def test_failed_package_reads_consume_the_shared_assessment_budget(self):
-        from yiyuan_accord import admission
         revision = self.git("rev-parse", "HEAD")
         projection = self.contract["delivery"]["hostProjections"][0]
         package = Path(projection["manifest"]).parents[1].as_posix()

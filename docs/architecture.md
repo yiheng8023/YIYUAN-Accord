@@ -147,11 +147,10 @@ It can build a complete marketplace with the Codex directory removed. It supplie
 Claude-specific capability, continuity and lifecycle guidance, then records the
 source and package hashes in `build.json`.
 Claude's native `SessionStart` and `SubagentStart` Hooks deliver three duties
-selected when the plugin is built. The Claude Skill directs the agent to
-reuse the meta-guidance present in the session or read the bundled translation
-when needed. The translation links to the packaged Chinese text when the bundle
-moves to a different machine or directory. Claude handles execution,
-interruption and restoration through its native task history.
+selected when the plugin is built. The Claude Skill reuses the English
+meta-guidance only when it matches the active build. Otherwise the agent
+reads that build's English source. The Chinese translation is available
+on request. Claude Code manages execution, interruption and session history.
 
 Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
 Code. Build into a new directory and validate before loading for one CLI session.
@@ -187,6 +186,15 @@ to render the Codex copy for review. A Claude build checks each event’s 1,800-
 budget and binds its Hook to the rendered Skill. If installed members become
 mismatched, the Hook exits with an error. Rebuild from source after editing.
 [Entry tests and CLI observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
+
+**After an update or removal.** A resumed Claude Code conversation can still
+contain instructions from an earlier build. Check the plugin that is active
+now and the Hook events from this run. The build label identifies the text
+that was added at the time. If you need a session free of earlier guidance,
+save the goal, permissions, pauses, completed work and uncertain effects.
+Confirm the previous writer has stopped. Start a fresh session, pass on those
+facts and verify the workspace and sole writer before continuing.
+[Claude Code 2.1.346 observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)
 
 For the shared capability and verification Skills and the two meta-guidance texts,
 edit the portable sources and keep the corresponding Codex package files in sync.
@@ -235,6 +243,13 @@ creates a parent directory containing the plugin and build records.
 
 ### Local Pi extension
 
+Use **one Accord version per session**. Before adding `-e`, check `pi list`
+and the extensions loaded by this profile and project. Reuse a matching copy.
+If another version is active, try the new file in an isolated profile or make
+an authorized switch. Keep the previous file and its digest for rollback.
+[Pi loads local packages by path](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
+A second path can supply [both versions of the guidance](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321).
+
 Build a self-contained extension from the same English foundation and the scope,
 action and verification sections of the ordinary-task guidance. Choose a new
 output file. Skip this example if you want to keep Accord off. Check the
@@ -251,10 +266,17 @@ different version is active, try the new one in an isolated profile and
 project. If Accord is absent, use `pi -e` with the absolute path to the
 verified file. Project Skill discovery and trust are separate.
 
-The extension appends missing guidance to Pi's existing system prompt at
-`before_agent_start`. Pi owns its tools, permissions, session and cancellation.
-It loads only this generated file. No reference to the source checkout or
-another host's package is required. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
+At [`before_agent_start`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#before_agent_start)
+the extension adds missing guidance in its own prompt section so later
+extensions can still add theirs. It appends text when Pi supplies a fixed
+prompt or no sections. A detected conflict with an earlier Accord copy
+skips the addition and warns once. A later legacy copy can still append
+its text. Check `pi list`, project settings and `-e`, then start a fresh
+session with one verified copy. Resuming can retain historical text.
+Pi owns its tools, permissions, session and cancellation.
+The generated file is self-contained. `-e` adds it for this process and
+leaves other enabled extensions active. Use the flag on a later run only
+if Accord would otherwise be absent. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 records which instructions reached the model and what each arm delivered.
 
 ### Shared coordination across hosts
@@ -329,13 +351,17 @@ old/new state formats, removal during unfinished work and shared-library changes
 Bind each verdict to its host, entry, version and conditions. This direction
 does not prebuild empty candidate interfaces or schedule another adaptation.
 
-The current 3.3 foundation is the [English translation](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)
-of the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md).
-Both follow the [reviewed bilingual editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance).
-The Chinese text is the semantic basis. Its translation and source are pinned
-separately. In the ChatGPT/Codex adapter, the entry reader supplies the English
+Starting with 3.3.21-dev.2, maintain Accord's
+[English original](../product/skill-sources/meta-guidance.md) and its
+[Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md).
+Use English to resolve differences and correct any drift in the translation.
+The earlier [reviewed editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance)
+retain their provenance. Version 3.3.20 and 3.3.21-dev.1 used the Chinese
+original. Each package contract pins both texts separately.
+
+In the ChatGPT/Codex adapter, the entry reader supplies the English
 foundation and task coordination guidance at supported `SessionStart` and
-`SubagentStart` events. The Chinese source is available on demand. The
+`SubagentStart` events. The Chinese translation is available on demand. The
 `SubagentStart` handler leaves parent state untouched.
 The Codex `UserPromptSubmit` hook captures the current input and supplies a bounded reconciliation
 notice with an authorized guidance locator; it does not repeat the full bodies
@@ -541,7 +567,7 @@ and a progress-change reminder in binding results.
 
 The package exposes one brief coordinator and four independently discoverable specialist
 Skills for capabilities, continuity, verification and plugin lifecycle. Native
-SessionStart and SubagentStart supply the English meta-guidance translation and the same
+SessionStart and SubagentStart supply the English meta-guidance and the same
 brief Skill body with package-local pointers. UserPromptSubmit captures input
 and provides a bounded state reconciliation notice, without repeating that body
 or depending on its readability. The notice reuses applicable guidance and
@@ -1033,11 +1059,20 @@ two endpoints remain in the view. Query results can include isolated nodes.
   the mapped host interfaces and their source references. The design review
   records its proposed probe. Task-time availability and candidate acceptance
   need observations from their respective owners.
+  For a change in working conditions, try `--focus scenario:conflicting-extension`.
+  Each scenario names its trigger, expected effect and failure criterion.
+  Follow `scenario-maps-to-duty` to the responsibilities it may affect.
+  Each scope and case that explicitly names this scenario has its own
+  `selects-scenario` edge. A case can cover just part of its scope.
+  An empty case selection leaves behavior under this condition open.
+  Scenarios remain declarations even when a related case has passed.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
   at the requested Git revision. A host projection links to its manifest
-  and declared mechanism files in that exact package. A package declaration
+  and the declared mechanism and reference files in that exact package.
+  This includes the Chinese translation even when only the English guidance
+  loads by default. A package declaration
   alone leaves behavioral impact unknown. Cases name their oracle files and any
   explicitly declared package files. Obligations name their criterion file
   and document anchor. Case duties and obligations in the same declared

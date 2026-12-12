@@ -5,7 +5,7 @@
 > Authority: Execution guidance only; not a fact source, release authority, or
 > replacement for domain expertise.
 >
-> English translation of the [Chinese source](meta-guidance.zh-CN.md).
+> Canonical English guidance. [Chinese translation](meta-guidance.zh-CN.md).
 
 Follow the Idea-Driven Long-Term Evolution Meta-Guidance Framework.
 

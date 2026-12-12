@@ -135,17 +135,17 @@
     "startupEntry": "SessionStart/startup and clear inject shared core guidance and same-package detail paths without reading or writing task-state storage; no receipt, restored state or new authority. Node and current Hook trust remain prerequisites.",
     "metaGuidance": {
       "source": "skills/deliver-demand-driven-outcome/references/meta-guidance.md",
-      "sourceSha256": "c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234",
-      "sourceBytes": 5865,
-      "effect": "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand",
+      "sourceSha256": "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c",
+      "sourceBytes": 5871,
+      "effect": "canonical-english-plus-task-coordination-at-supported-entry-events; Chinese-translation-on-demand",
       "subagentEvent": "SubagentStart-guidance-only; no-parent-task-state-access",
       "additionalContextLimit": 4000,
       "limits": "host-priority-and-user-authority-preserved; enabled-trusted-host-support-required; injection-is-not-behavior-or-all-surface-coverage",
       "sourceLanguage": "en",
-      "originalSource": "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
-      "originalSourceSha256": "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f",
-      "originalSourceBytes": 4157,
-      "originalSourceLanguage": "zh-CN"
+      "translation": "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
+      "translationSha256": "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64",
+      "translationBytes": 4369,
+      "translationLanguage": "zh-CN"
     },
     "toolFailureFeedback": "Trusted Bash PostToolUse checks the completed command ID. Bash/MCP PreToolUse checks recent failures. Both read a 16 KiB tail via accord-state, up to 64 KiB for bound model progress. A failure requires up to 64 KiB of header. Only verified failures return advice."
   },

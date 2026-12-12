@@ -6,14 +6,15 @@ plan. Include an exact revision, safe log, screenshot or patch when available.
 
 ## Current development
 
-Use English as the source for Accord product copy, plugin metadata and Skill
-descriptions. Keep localized reader copy aligned with the English source and
-current product facts. Review language by audience and file role. Preserve
+Use English as the source for Accord product copy, plugin metadata, Skills
+and [meta-guidance](product/skill-sources/meta-guidance.md). Update the
+[Chinese translation](product/skill-sources/meta-guidance.zh-CN.md) in the
+same change. Preserve meaning across languages and check the built entries. Review language by audience and file role. Preserve
 machine identifiers and the intended language of executable guidance.
 Use `agent` or `agents` for the acting role in both English and Chinese. Keep
 terms such as `subagent` and protocol values such as `assistant` distinct.
 Name installation Skills, readers and helper processes by their function.
-Chinese source guidance, explicitly bilingual sections, historical quotations,
+Localized guidance, bilingual sections, historical quotations,
 test inputs and link anchors are intentional where their consumers require them.
 Check context before translating: a character scan is an inventory, not proof of
 misplaced prose. Preserve contributor recognition, badges and sponsorship content.
@@ -40,6 +41,23 @@ baseline. CI runs the product suite on 3.13 and 3.15 on Windows and macOS, and
 on all three versions on Ubuntu. The native lifecycle jobs use 3.15. Ordinary
 plugin use needs Node.js and does not require Python. The [current plan](docs/operations/PLAN-v3.3.md#python-toolchain-follow-up)
 tracks verification of the development toolchain.
+
+<a id="pr-handoff"></a>
+
+For a PR handoff, tell the reviewer what changed and what still needs a
+decision. An agent can check the same facts directly. Replace `35` with the
+PR number in this read-only query.
+
+```sh
+gh pr view 35 --json number,state,isDraft,baseRefName,baseRefOid,headRefOid,mergeCommit,changedFiles,files,statusCheckRollup --jq '.files |= map(.path) | .statusCheckRollup |= map(del(.startedAt,.completedAt,.__typename))'
+```
+
+Read `state` before acting. For a merged PR, use `mergeCommit.oid` to find
+the target branch checks. For an open PR, compare the path count with
+`changedFiles`. Even a complete list can describe an earlier base. If the
+target has moved, use `git diff --name-only TARGET_OID...PR_HEAD_OID` with
+the verified current target and PR commit IDs. Use the check links for
+missing details and verify the workflow condition before retrying a skipped job.
 
 A pull request tests the proposed merge. Keep that run even if the head SHA
 also appears on a branch run. A release tag can reuse a successful push of

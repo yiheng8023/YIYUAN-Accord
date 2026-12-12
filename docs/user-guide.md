@@ -59,6 +59,8 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 先给 agent 材料，再说清你想拿到什么。例如：“请把这两份记录整理成待办，标明哪些已完成、哪些现在能做、哪些要等。每条注明依据。”也可以直接交代要修改什么，或请 agent 核对进度后继续未完工作。你无需先选 Skill、工具或检查点格式。
 
+要把待办交给同事，可以让 agent 从收件人的角度再读一遍。例如，原本由你发报价，后来只改了期限，同事读完不应以为自己可以代发。有歧义时，让 agent 先从原话核实谁负责、哪些事还在暂停，再修改草稿，保留你明确转交的工作。[待办与交接对照](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
+
 初装只需宿主和 Accord。已启用的 Matt Skills 等工作流会和宿主能力一起按实际任务选择。先考虑哪种方法能让成品更可靠或少返工。你用日常语言表达目标即可，agent 核对并采用适合的工作流，把方法用在成品上。CC Switch 等管理工具按需使用。有实际缺口或可预见的改进时，agent 会比较宿主市场或公开来源。新增安装、启用或信任由你确认。替换或退出已用扩展前，先核接替效果、现有使用方和恢复办法。
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
@@ -144,7 +146,7 @@ Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 
 
 agents 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
 
-当前包通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口采用[英文元指导](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)，以[中文原文](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md)为语义基准；它不改变宿主优先级，也不要求用户创建或替换 `AGENTS.md`。
+3.3.20 通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口加载英文元指导，该版以中文原文为准。从 3.3.21-dev.2 起，Accord 以[英文原文](../product/skill-sources/meta-guidance.md)为准，按需查阅[中文译文](../product/skill-sources/meta-guidance.zh-CN.md)。你可以用自己的语言或混合语种描述目标。元指导不改变宿主指令的优先级，也不要求你创建或替换 `AGENTS.md`。
 
 状态工具读取已存根任务状态和输入，评估有界工作段，并管理 Accord 自有检查点；它们不重放输入、不写业务文件、不改变宿主模式、不派发交接。共享处理器在已有所属执行来源失效时可能保护性停止该执行并留证。单独的 `coordinate_task_execution` 提供能力库存、受托 Skill 准备及受当前根任务约束的有限目标，默认只读；范围写入另需实际原生限制、来源静止、写者归属及独立核验。它不控制已有 GUI 线程或自动替换根 agent。详见[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)和[交接接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)。
 
@@ -220,6 +222,8 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 ### Start with the goal
 
 Give the agent your material and say what you want back. For example, “Turn these two notes into a checklist. Mark what is done, what I can do now, and what has to wait. Name the source for each item.” You can also ask for a change or ask the agent to verify progress and continue. You need not choose the Skills, tools or checkpoint format.
+
+When sharing a checklist, you can ask the agent to reread it from your colleague’s perspective. If you agreed to send a quote and only changed the deadline, the wording should still make it clear that you will send it. If a draft is ambiguous, have the agent check the original instructions for responsibilities and holds before revising it, keeping any work you explicitly reassigned. [Checklist and handoff comparison](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
 
 A fresh installation can use just the host and Accord. If you have enabled workflows such as Matt Skills, the agent considers them alongside host capabilities and selects the ones that improve the result or reduce rework. Describe the goal in your own words. The agent checks how the author allows the workflow to be used and applies it to the work. Managers such as CC Switch are optional. For a material gap or a worthwhile improvement, the agent compares tools from the host marketplace or public sources. You confirm new installation, enablement or trust. Before replacing or removing an extension, check that the alternative works and account for existing users and recovery.
 
@@ -311,7 +315,7 @@ Current guidance asks the agent to retrieve relevant authorized host memory or t
 
 Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities through supported MCP interfaces. See the [task state client guide](task-state-clients.md) for scope, identity checks and recovery.
 
-The current package combines one coordination entry Skill, four specialist Skills, native event Hooks and optional state mechanisms. Entry uses the [English meta-guidance](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md), with the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md) as the semantic basis. It does not change host instruction priority or require creating/replacing your `AGENTS.md`.
+Version 3.3.20 combines one coordination Skill, four specialist Skills, native Hooks and optional state mechanisms. It loads the English translation of the Chinese original. Starting with 3.3.21-dev.2, Accord uses the [English original](../product/skill-sources/meta-guidance.md) and offers a [Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md) on demand. You can describe your goal in your own language or mix languages. The guidance preserves host instruction priority. You can leave your `AGENTS.md` as it is.
 
 State tools read saved root state/input, assess a bounded work span and manage Accord checkpoints. They do not replay input, write business files, change host modes or dispatch handoff. Their shared handler may protectively stop owned execution when its source becomes invalid and retain evidence. The separate `coordinate_task_execution` provides inventory, delegated Skill preparation and bounded targets under the current root task. It defaults to read-only; scoped writes additionally need verified effective native restrictions, source quiescence, writer ownership and independent checks. It does not control existing GUI threads or automatically replace the root agent. See the [capability](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) and [handoff](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) interfaces.
 

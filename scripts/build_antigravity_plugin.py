@@ -4,13 +4,12 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import re
 
 
 if __package__:
-    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory
+    from .accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, preview_version, write_new_package_directory
 else:
-    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, write_new_package_directory
+    from accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry, preview_version, write_new_package_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,9 +34,10 @@ SHARED_MEMBERS = {
 }
 
 ANTIGRAVITY_ENTRY = """Antigravity discovers workspace and user plugins from `.agents/plugins/` and `~/.gemini/config/plugins/`.
-Reuse the meta-guidance already present in your rules or load the bundled
-[English translation](references/meta-guidance.md) and [Chinese source](references/meta-guidance.zh-CN.md)
-within Antigravity's instruction hierarchy and the user's effective permission preset.
+Reuse the [canonical English guidance](references/meta-guidance.md) if
+already present in your rules. Otherwise read it before applying these duties.
+Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
+Apply the guidance within Antigravity's instruction hierarchy and the user's effective permission preset.
 Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`, Orchestrator)
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
@@ -160,15 +160,10 @@ def build_package_files():
     sources = {name: (ROOT / name).read_bytes() for name in source_paths}
     metadata = json.loads(sources[METADATA_SOURCE])
     version = metadata["version"]
-    if not isinstance(version, str) or not re.fullmatch(
-        r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version
-    ):
-        raise ValueError("Expected a current Accord version")
-
     manifest = {
         "name": PACKAGE,
         "displayName": "YIYUAN Accord",
-        "version": f"{version}-antigravity-dev.1",
+        "version": preview_version(version, "antigravity-dev.1"),
         "description": metadata["description"],
         "author": metadata["author"],
         "homepage": metadata["homepage"],

@@ -24,7 +24,13 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.market = Path(temporary.name) / "local market"
         self.package = builder.build(self.market)
+        self.version = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())["version"]
         self.current = builder.ROOT / "plugins/yiyuan-accord-codex"
+
+    def test_preview_order_and_build_identity(self):
+        preview = accord_skill_sources.preview_version
+        self.assertEqual(preview("3.3.21-dev.10+r238", "claude-dev.5"), "3.3.21-dev.10.claude-dev.5+r238")
+        self.assertEqual(preview("3.3.21", "antigravity-dev.1"), "3.3.21-preview.antigravity-dev.1")
 
     def test_build_preserves_portable_guidance_and_records_versions_and_hashes(self):
         source_metadata = (builder.ROOT / builder.METADATA_SOURCE).read_bytes()
@@ -36,7 +42,8 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         for field in ("description", "author", "homepage", "repository", "license", "keywords"):
             self.assertEqual(source_manifest[field], manifest[field])
         self.assertEqual(manifest["version"], record["candidateVersion"])
-        self.assertTrue(manifest["version"].startswith(record["accordSourceVersion"] + "-"))
+        source = record["accordSourceVersion"]
+        self.assertEqual(self.version, accord_skill_sources.preview_version(source, "claude-dev.7"))
         self.assertEqual(record["sources"]["scripts/build_claude_plugin.py"],
                          sha256(Path(builder.__file__).read_bytes()).hexdigest())
         common = (builder.ROOT / builder.LIFECYCLE_SOURCE).read_bytes()
@@ -57,9 +64,11 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 self.assertEqual((self.current / name).read_bytes(), (self.package / name).read_bytes())
                 source = builder.SHARED_MEMBERS[name]
                 self.assertEqual(sha256((self.current / name).read_bytes()).hexdigest(), record["sources"][source])
-        translation, original = (self.package / name for name in builder.FOUNDATION)
-        self.assertIn(f"[Chinese source]({original.name})", translation.read_text(encoding="utf-8"))
-        self.assertEqual(translation.parent, original.parent)
+        canonical, translation = (self.package / name for name in builder.FOUNDATION)
+        self.assertIn(f"Canonical English guidance. [Chinese translation]({translation.name}).",
+                      canonical.read_text(encoding="utf-8"))
+        self.assertIn(f"]({canonical.name})", translation.read_text(encoding="utf-8"))
+        self.assertEqual(canonical.parent, translation.parent)
         continuity = (self.package / "skills/maintain-task-continuity/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Claude Code’s native history", continuity)
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
@@ -76,8 +85,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(1, codex.count(intro))
         self.assertEqual(codex.replace(intro, builder.CLAUDE_ENTRY), claude)
         self.assertNotIn("<!-- accord:", claude)
-        self.assertIn("meta-guidance already present in this task. When it is missing, read the bundled\n"
-                      "[English translation](references/meta-guidance.md) before applying these duties.", claude)
+        self.assertIn("only when it matches the active build", claude)
 
     def test_codex_coordination_projection_matches_the_packaged_skill(self):
         output = self.market.parent / "codex coordination.md"
@@ -400,7 +408,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         revised = source.replace(marker, marker + padding.encode("ascii"), 1)
         skill, sections = builder.compose_entry(revised, builder.CLAUDE_ENTRY)
         with self.assertRaisesRegex(ValueError, "1800-byte context budget"):
-            builder.compile_entry_hook((builder.ROOT / builder.HOOK_SOURCE).read_bytes(), skill, sections)
+            builder.compile_entry_hook((builder.ROOT / builder.HOOK_SOURCE).read_bytes(), skill, sections, self.version)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
     def test_hook_recognizes_line_endings_and_rejects_a_damaged_or_missing_skill(self):
@@ -413,7 +421,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         converted = self.invoke_hook(event)
         self.assertEqual(0, converted.returncode, converted.stderr)
         self.assertEqual(expected.stdout, converted.stdout)
-        for data in (original.replace(b"Claude Code", b"Other Code", 1), b"\xff", None):
+        for data in (original.swapcase(), b"\xff", None):
             with self.subTest(damage="missing" if data is None else len(data)):
                 if data is None:
                     skill.unlink()
@@ -429,10 +437,11 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual({"SessionStart", "SubagentStart"}, set(hooks))
         self.assertEqual("node", hooks["SessionStart"][0]["hooks"][0]["command"].split()[0])
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
-        foundation = (self.current / builder.FOUNDATION[0]).read_bytes().decode("utf-8").strip()
+        references = [(self.package / name).read_text(encoding="utf-8").strip() for name in builder.FOUNDATION]
         expected_duties = [source.split(f"<!-- accord:{role} -->\n", 1)[1].split("\n<!-- /accord -->", 1)[0]
                            for role in ("scope", "action", "verification")]
         sources = hooks["SessionStart"][0]["matcher"].split("|")
+        self.assertIn("resume", sources)
         events = [{"hook_event_name": "SessionStart", "source": source} for source in sources]
         events.append({"hook_event_name": "SubagentStart", "agent_id": "synthetic-id", "agent_type": "Explore"})
         for event in events:
@@ -449,7 +458,11 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 for paragraph in expected_duties:
                     self.assertIn(paragraph, context)
                 self.assertIn(f"{builder.PACKAGE}:{builder.ENTRY}", context)
-                self.assertNotIn(foundation, context)
+                self.assertTrue(context.startswith(f"Accord {self.version}\n"))
+                self.assertIn("Reuse only this build's English guidance.", context)
+                self.assertEqual("History cannot confirm activation" in context, event.get("source") == "resume")
+                for guidance in references:
+                    self.assertNotIn(guidance, context)
                 self.assertNotIn("never-forward-this", context)
                 self.assertNotIn("synthetic-id", context)
 

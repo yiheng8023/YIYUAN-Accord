@@ -6,18 +6,18 @@ description: Coordinate an authorized outcome from feasibility and capability ch
 # Coordinate the current task
 
 <!-- accord:host-entry -->
-Apply the bundled [English translation](references/meta-guidance.md) of the
-[Chinese meta-guidance source](references/meta-guidance.zh-CN.md). Read it if
-the native entry has yet to supply it. Treat it as guidance within the host's
-instruction hierarchy and the user's authority.
+Apply the [canonical English guidance](references/meta-guidance.md) within
+host and user authority. Read it if the native entry has yet to supply it.
+Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 
 Understand the goal in the user's language. For substantive work, look for a
 fitting enabled workflow before choosing a route. Use it when helpful alongside
 native tools, integrations or reliable sources.
 
 Discover enabled default-explicit Skills with `search_skill_catalog` and the
-actual workspace `cwd`. Search by task and author metadata, then compare
-descriptions by meaning. If offered, run `inventoryRead` in the authorized
+actual workspace `cwd`. Try the user's terms and likely author wording, including
+English. If hits are poor or partial, narrow the query or compare descriptions
+by meaning with `semanticOffset`. If offered, run `inventoryRead` in the authorized
 task directory or use the host catalog. Review the original and its policy.
 
 Within scope, set `skillRequest.useInCurrentTask` and pin both hashes.
@@ -42,8 +42,10 @@ premises and ask only for a necessary decision, authorization or personal action
 <!-- /accord -->
 
 <!-- accord:action -->
-Handle simple work directly. Check feasibility and use an authorized route
-that fits available resources.
+Handle simple work directly. For a material gap or likely gain, compare
+native tools, Skills, MCP and permitted web sources as relevant. If a result
+is empty or partial, check what the source covers before ruling out options.
+Reassess when feedback or host changes challenge the choice.
 For delegation, set and verify the role, history, model and effort. Consider
 an authorized fork when authentic shared history matters. Assign each branch
 a question, keep one writer and verify the results.

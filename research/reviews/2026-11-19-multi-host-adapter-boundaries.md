@@ -2,6 +2,67 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="recheck-3321"></a>
+
+## 2026-12-12 复查能力选择与退出路径
+
+**查 CI 时，成功返回的空结果能说明什么？** 核对 [PR #34](https://github.com/yiheng8023/YIYUAN-Accord/pull/34) 同一提交 `723819c3` 时，GitHub MCP 的 `get_status` 返回 `pending` 和 0 条提交状态。改查 `get_check_runs` 得到 10 条检查。经 GitHub CLI 按[运行编号](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/48896203928)查询，十个作业的标识和当时状态逐一相符，含五项成功、四项运行中、一项跳过。两种接口记录的对象不同。检查是否在跑要看检查记录。判断能否发布还要核对提交和必需作业。这里只检验信息覆盖，未比较速度或成本。
+
+**同一目录里为什么会漏选？** 在 Windows 的一次 Codex 目录快照中，349 项已启用，加载错误为 0。用开发版查询「代码审查」，字面命中为 0，仍可浏览首批 24 条描述。换用 `code review` 命中 17 项，预览 8 项。按用户意图和作者用语组合查询「改进代码架构」与 `improve codebase architecture`，找到 `improve-codebase-architecture`。跨语言复查依靠宿主理解任务。目录命中不能证明已调用、已比较或有增益。
+
+**Antigravity CLI 1.5.29 能否保留停用选择并恢复？** Windows 普通进程使用独立临时用户目录和空工作区，通过旁置测试插件核对作用域。用 `agy plugin validate --strict --json` 核对 3.3.21-dev.2 预览包，识别 1 项规则和 5 项 Skill。宿主提示缺少专用图标，显示通用图标。随后用原生命令完成以下操作，每步另开进程用 `plugin list --json` 回读并比较安装文件。
+
+1. 安装[开发版一](https://github.com/yiheng8023/YIYUAN-Accord/commit/7294c07ef03081120fda64d6588a9c7a69f7aeea)，停用后原位升级到 `3.3.21-dev.2.antigravity-dev.1`，仍停用。显式启用后状态恢复。
+2. 卸载后安装旧包，核对回退。再次卸载，重装新包，核对后卸载。每次已安装的 13 个文件与对应构建逐字节一致。卸载后注册和安装目录均消失，旁置插件的状态与内容保持不变，临时目录已清理。
+
+以上覆盖 CLI 用户目录和包内容。真实会话中的加载、审批、暂停与恢复，以及桌面和 ACP 的差异仍需另核。
+
+<a id="claude-resume-3321"></a>
+
+### Claude Code 停用后，为什么旧指引还在？
+
+2026-12-12，Windows 上的 Claude Code 2.1.346 使用临时用户目录、空工作区和本地固定响应。关闭模型工具，核对 CLI 插件清单、本次 SessionStart 回执、会话身份、请求中的指引全文和用户输入。每次另起进程。首次用 `--plugin-dir` 加载[开发候选](https://github.com/yiheng8023/YIYUAN-Accord/commit/52da39f6b7b9f4df370aa4886bac92100b753b90)时，新开和恢复分别收到了 1,660 和 1,741 字节的指引。恢复请求同时带回了上次的内容。
+
+再从本地市场安装 [v3.3.20 源码中的 Claude 预览](https://github.com/yiheng8023/YIYUAN-Accord/tree/v3.3.20)，在同一会话中核对以下变化。表中份数按请求里完整匹配的各版正文计，恢复段落包含该版正文。
+
+| 操作 | 本次插件和 Hook | 旧版正文 | 开发版正文 |
+| --- | --- | ---: | ---: |
+| 初装 `3.3.19-claude-dev.5` | 已加载，成功 | 1 | 0 |
+| 升级到 `3.3.21-dev.3.claude-dev.5` | 已加载，成功 | 1 | 1 |
+| 停用，恢复原会话 | 均未出现 | 1 | 1 |
+| 重新启用，恢复原会话 | 已加载，成功 | 1 | 1 |
+| 回退到旧版，恢复原会话 | 已加载，成功 | 2 | 1 |
+| 卸载，恢复原会话 | 均未出现 | 2 | 1 |
+| 卸载后新建会话 | 均未出现 | 0 | 0 |
+
+因此，看到旧文不能证明插件仍启用。重新启用时也没有多出一份相同正文。核对时分别看当前插件、本次事件和收到的内容。需要隔离旧文时按[新会话接续步骤](../../docs/architecture.md#local-claude-code-candidate)保留未完工作。
+
+**调整后的观察。** Claude 预览 `3.3.21-dev.3.claude-dev.6` 在指引上标出构建版本，提醒 agent 仅复用与当前版本匹配的内容。插件和市场的严格校验通过。由同一源码系列的 `claude-dev.5` 升级后，原会话的请求保留了两次用户输入、一份先前正文和一份带版本及提醒的新正文。卸载后恢复没有新 Hook，历史中的版本标识仍在。新开和恢复指引的构建长度分别为 1,668 和 1,762 字节，恢复增加 21 字节。没有改写会话历史。
+
+各次安装和换版后的 14 个包文件均匹配当次构建清单。旁置设置未变，所有受测进程正常退出，工作区未写入，临时档案已清理。本地响应只验证送达和历史保留。随后补齐包内 README 的接续步骤，严格校验仍通过，实测的 Hook 文件摘要不变。
+
+**跨宿主修正。** [Ubuntu 3.13 的检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/48931314554/job/150494103690)发现 Claude 入口漏写了读取时机。`3.3.21-dev.3.claude-dev.7` 保留版本匹配条件，明确缺少适用指引时应先读原文再执行。隔离升级时，`claude-dev.6` 和 `claude-dev.7` 均通过严格校验，各自的 14 个安装文件与构建一致。恢复请求保留两次用户输入和新旧指引各一份。新开和恢复的 Hook 指引长度未变。
+
+**说明是否够用？** 给一个独立的 Codex agent 旧版和新版指引并存、插件清单为空且本次没有相关 Hook 的情况。它只用包内 README 作答，保留了用户对双语改写的暂停要求，指出应等用户解除暂停，并列出新会话需要继承的事实和唯一写者检查。从源码定位及读取说明用了两次操作。该结果只支持这次说明的可读性。Claude 模型能否实际遵守、用户是否少返工、Desktop Code 的表现仍待观察。
+
+<a id="pi-lifecycle-3321"></a>
+
+**Pi 1.10.0 换版后究竟加载了什么？** 在 Windows 临时用户目录中，用[旧版源码](https://github.com/yiheng8023/YIYUAN-Accord/commit/7294c07ef03081120fda64d6588a9c7a69f7aeea)和[当前开发源码](https://github.com/yiheng8023/YIYUAN-Accord/commit/80b30e811284266846b95a6465a66449929d7536)各构建一个单文件扩展，SHA-256 前 12 位分别为 `8479237beab3` 和 `0e63ec14eeb8`。每次另起进程，用本地固定响应端点核对完整请求。初次只数标题词组，正文也含同一句，改为逐段比较构建内容和实际系统消息。
+
+- 用 [Pi 原生命令](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)登记旧文件，移除该登记后再登记新文件，按相反顺序回退，最后移除。前三次各有目标版本的五段指引各一份，最终均为零。两份构建文件摘要和旁置设置保持不变。卸载后配置保留空的 `packages` 列表。
+- 同时登记两个路径时，元指导和行动指引各出现两个版本，共用段落只出现一次。临时移开新文件后，`pi list` 仍列出两个登记，请求中只剩旧版内容。恢复文件后已清理试验目录。
+- 已登记旧版时用 `-e` 试用新版也会混载。只移除旧版登记，再用相同的 `-e` 入口，系统消息由 15,980 降至 9,624 字节，旁置扩展在两次请求中均生效。先查当前加载，版本一致就复用。需要并行试用时隔离配置，避免改动已有工作。
+
+这组结果只覆盖本地文件登记与实际送达，不涉及付费模型或个人配置。路径登记无法固定文件内容。版本固定、自动防混载、任务收益和正式分发仍需独立判断。
+
+**2026-12-12 · 旁置扩展能否共同工作。** Windows Pi 1.10.0 用临时用户目录、空项目、无工具的新会话，按 A、Accord、B 顺序加载。A、B 各注册一个独立提示区段。只在本机回环端读取实际系统消息，返回固定回复。旧构建（`6e6467ec`，扩展 SHA-256 前缀 `0e63ec14eeb8`）返回整段提示，B 执行了但内容没有到达请求。改用 [Pi 原生区段](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#before_agent_start)后，A、B 和 Accord 五段各一份。临时目录已回收，工作目录未变。
+
+用 `v3.3.20` 标签的 Pi 源码预览和本轮构建（`b68e7fcf5008`）互换顺序。旧版先加载时新版提示冲突并跳过注入，保留旧版。旧版后加载时有告警，请求里仍有两版元指导。这里只覆盖已识别的组合。核对 `pi list`、项目登记和 `-e`，只保留一份后用新会话复核。恢复历史会话可能带回旧消息。该观察能说明哪些文字送达，不能证明模型会选用它们或节省时间。
+
+<a id="dsh-assembly-3321"></a>
+
+**2026-12-12 · DeepSeek 首用说明复查。** 在空的临时项目运行下方装配示例，实得八个文件，19 处相对链接均指向目录内的文件。安装指引生成的原句是 “Setup can proceed without a preinstalled Accord plugin.”。项目仍须装配或复用已核对的 Skill。入口、接续和安装指引都能直达隔离与恢复步骤。已清理副本。这次没有启动模型，后续另核实际选择和交付。
+
 <a id="r229-deepseek-first-use"></a>
 
 ## 2026-12-03 DeepSeek CLI（dsh 0.2.2-rc.5）首用边界
@@ -14,7 +75,13 @@
 
 在本仓库工作区，`dsh 0.2.2-rc.5` 的原生文件系统 Skill 提供方同时承认两个项目级发现根：`.dsh/skills/`（`project-dsh`，rank `100`）与 `.agents/skills/`（`project-agents`，rank `200`）。在本机对 `dsh 0.2.2-rc.5` 的零模型调用探测中，空工作区返回 `0` 项；仅放入 `.agents/skills/` 时返回 `project-agents`（rank `200`）；同时放入 `.dsh/skills/` 与 `.agents/skills/` 时两者均被发现，且同名 Skill 由 rank `100` 遮蔽 rank `200`。仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`；做项目级试点时，优先装配到 `.dsh/skills/`（若按其它宿主约定单独放入 `.agents/skills/` 也能被发现，只需留意同名会被 `.dsh/skills/` 遮蔽）。
 
-在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、两份元指导和一份宿主能力指引。入口采用 `dsh` 的原生指引。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
+<a id="dsh-3321"></a>
+
+**2026-12-12 复验 3.3.21-dev.1。** 在独立目录按[当时的示例](https://github.com/yiheng8023/YIYUAN-Accord/blob/7294c07ef03081120fda64d6588a9c7a69f7aeea/research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)装配，使用 dsh 0.2.2-rc.5 随附的 FileSystemSkillProvider、SkillRegistry 和 renderSkillContent，关闭网络和模型调用。空目录发现 0 项。项目的 `.dsh`、`.agents` 和用户的 `.dsh`、`.agents` 四个根分别发现并加载 5 项 Skill，优先级依次为 100、200、400、500。项目与用户的 `.dsh` 同名时五项均选项目副本。按渲染结果的 `resourceBase.path` 定位入口随附的两份元指导，两份摘要均与源码一致。实际任务中模型是否读取并采用这些指引，仍需另验。
+
+**2026-12-12 复查接续指引。** 从[原装配示例](https://github.com/yiheng8023/YIYUAN-Accord/blob/fbfafbd037ed1e0dce7a04980d5cf0cc4c706483/research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)生成的文件按相对链接查找，入口和连续性 Skill 到宿主接续说明的最短路径分别经过 2 条和 3 条链接。两处改为直达同一份说明后，两个项目根各自装配仍为 8 个文件，合计各增加 247 字节。在 `.dsh/skills` 试用目录，实际的 0.2.2-rc.5 注册表和渲染器从两处都能定位到同一份指引。这里只核对可达性。模型是否少读文件、用户是否少纠错，仍需用实际交接判断。
+
+在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、英文元指导、中文译文和一份宿主能力指引。英文是唯一规范文本。入口复用会话中已有的英文元指导，缺失时再读取，中文译文仅供按需对照。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
 
 ```powershell
 $skillRoot = '.dsh/skills'
@@ -32,9 +99,16 @@ foundation = ("meta-guidance.md", "meta-guidance.zh-CN.md")
 
 intro = """# dsh Entry (0.2.2-rc.5)
 
-Use active dsh tools and the `.dsh/skills/` or `.agents/skills/` project root.
-Use `--session-id <id>` to resume an existing session. For a missing capability,
-check the supported alternatives in the active session and report any gap.
+Reuse the [canonical English guidance](references/meta-guidance.md) if
+already present in this session. Otherwise read it before applying these duties.
+Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
+Resolve links relative to this SKILL.md. Respect host instructions and the user's authority.
+Use the active dsh tools and the Skill roots the host actually loaded.
+For a missing capability, check alternatives in the active session and report any gap.
+"""
+recovery = """
+Before resuming with `--session-id <id>` or transferring work, check the
+[dsh recovery steps](../coordinate-capabilities/references/native-capabilities.md).
 """
 native = """# dsh Native Capabilities (0.2.2-rc.5)
 
@@ -69,7 +143,8 @@ for fresh trials and for resuming an existing session.
 """
 contents = {f"{name}/SKILL.md": (sources / f"{name}.md").read_bytes() for name in shared}
 contents.update({f"{ENTRY}/references/{name}": (sources / name).read_bytes() for name in foundation})
-contents[f"{ENTRY}/SKILL.md"] = compose_entry(Path(ENTRY_SOURCE).read_bytes(), host_intro=intro)[0]
+contents[f"{ENTRY}/SKILL.md"] = compose_entry(Path(ENTRY_SOURCE).read_bytes(), host_intro=intro + recovery)[0]
+contents["maintain-task-continuity/SKILL.md"] += recovery.encode()
 contents["coordinate-capabilities/references/native-capabilities.md"] = native.encode()
 contents["manage-plugin-lifecycle/SKILL.md"] = lifecycle.encode()
 

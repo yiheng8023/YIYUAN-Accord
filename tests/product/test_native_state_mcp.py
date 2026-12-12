@@ -2458,21 +2458,29 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             result='Deliver three reviewed artifacts', inputs=[],
             outputs=[{'path': name} for name in ('report.md', 'facts.json', 'review.md')],
             nextAction='Verify the artifacts', canContinue=False)
+
+        def reject(request):
+            before = self.files()
+            reply = self.manage(**request)
+            self.assert_mcp_error(reply, 'invalid-task-state-binding')
+            self.assertEqual(reply['value']['effect'], 'not-requested')
+            self.assertEqual(self.files(), before)
+            return reply['value']
+
+        hint = reject(dict(contract, outputs=[]))['recoveryHint']
+        self.assertIn('at least one intended output path', hint)
+        self.assertIn('chat-only tasks without a checkpoint', hint)
+        self.assertIn('Never invent a path', hint)
         self.assertFalse(self.manage(**contract)['isError'])
         saved = self.stored_status()
         contract['expectedRevision'] = saved['revision']
-        before = self.files()
+        self.assertEqual(reject(dict(contract, outputs=[]))['recoveryHint'], hint)
         required = ['result', 'inputs', 'outputs', 'nextAction', 'canContinue']
         for omitted in (['inputs', 'outputs'], *([field] for field in required)):
             with self.subTest(omitted=omitted):
-                request = {key: value for key, value in contract.items() if key not in omitted}
-                response = self.manage(**request)
-                self.assert_mcp_error(response, 'invalid-task-state-binding')
-                self.assertEqual(response['value']['effect'], 'not-requested')
-                self.assertEqual(response['value']['requiredFields'], required)
-                self.assertEqual(response['value']['missingFields'], omitted)
-                self.assertEqual(self.files(), before)
-        # Empty inputs and false continuation are explicit values, not omissions.
+                error = reject({k: v for k, v in contract.items() if k not in omitted})
+                self.assertEqual(error['requiredFields'], required)
+                self.assertEqual(error['missingFields'], omitted)
         response = self.manage(**contract)
         self.assertFalse(response['isError'])
         self.assertNotIn('missingFields', response['value'])

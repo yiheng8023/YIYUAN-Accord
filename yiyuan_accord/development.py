@@ -22,9 +22,9 @@ from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_p
 DEVELOPMENT_FILE = "product/development.json"
 PLAN_FILE = "docs/operations/PLAN-v3.2.md"
 V5_SCHEMA = "yiyuan-accord-development/v5"
-# Reviewed source-contract generations through the 3.3.20 maintenance target.
+# Reviewed source-contract generations through the 3.3.21 development target.
 # This finite set describes compatibility, not release authority or readiness.
-_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(21))
+_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(22))
 PREVIOUS_DEVELOPMENT = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json"
 V5_DOCUMENTS = {name: f"docs/operations/{name}-v3.3.md"
                 for name in ("BASELINE", "PLAN", "PROCEDURE", "ACCEPTANCE")}
@@ -291,7 +291,11 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
             }
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
                 build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
-                if package_version == "3.3.20":
+                canonical = package_baseline == "3.3.21" and package_version.partition("+")[0] != "3.3.21-dev.1"
+                if canonical:
+                    en = "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c", 5871
+                    zh = "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64", 4369
+                elif package_version == "3.3.20" or package_baseline == "3.3.21":
                     en = "c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234", 5865
                     zh = "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f", 4157
                 elif build and int(build[1]) >= 78:
@@ -300,11 +304,13 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 else:
                     en = "14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026", 4656
                     zh = "9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a", 3418
+                secondary = "translation" if canonical else "originalSource"
                 contract["ordinaryInputParticipation"]["metaGuidance"].update({
                     "sourceSha256": en[0], "sourceBytes": en[1], "sourceLanguage": "en",
-                    "originalSource": "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
-                    "originalSourceSha256": zh[0], "originalSourceBytes": zh[1], "originalSourceLanguage": "zh-CN",
-                    "effect": "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand",
+                    secondary: "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
+                    secondary + "Sha256": zh[0], secondary + "Bytes": zh[1], secondary + "Language": "zh-CN",
+                    "effect": ("canonical-english-plus-task-coordination-at-supported-entry-events; Chinese-translation-on-demand"
+                               if canonical else "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand"),
                 })
     if adapter_id == "codex" and native_onboarding:
         contract["nativeOnboarding"] = {
@@ -428,7 +434,7 @@ def development_contract_errors(contract, golden_task_ids):
     if successor:
         granted.difference_update({"conditional-v3.2-release",
                                    "conditional-existing-accord-upgrade-after-v3.2-release"})
-        granted.update({"chatgpt-codex-functional-development", "conditional-v3.3-release"})
+        granted.add("chatgpt-codex-functional-development")
     release = authority.get("conditionalRelease")
     require(isinstance(release, dict) and release.get("target") in (_V33_REVIEWED_TARGETS if successor else ("3.2.0", "3.2.1"))
             and release.get("decision") in (("not-authorized", "user-authorized-after-acceptance")
@@ -445,7 +451,9 @@ def development_contract_errors(contract, golden_task_ids):
             and cycle.get("versionState") in ("development-target-not-published",
                                               "final-candidate-not-publication-proof"),
             "a declared version is not publication evidence")
+    qualifying = successor and cycle.get("targetVersion") == "3.3.21"
     if successor:
+        granted.add("selected-host-qualification" if qualifying else "conditional-v3.3-release")
         require(cycle.get("targetVersion") in _V33_REVIEWED_TARGETS
                 and (contract.get("status") != "candidate-frozen"
                      or isinstance(release, dict)
@@ -463,11 +471,15 @@ def development_contract_errors(contract, golden_task_ids):
                 or cycle.get("futureAdaptationVersion") == ("undecided" if unversioned_future else "3.4"),
                 "future candidates must retain their version-bound planning status, not current delivery")
         candidate_ids = {row["id"] for row in candidates} if not candidate_errors else set()
+        if qualifying:
+            hosts = cycle.get("qualificationHosts")
+            require(_strings(hosts) and len(hosts) == 4 and set(hosts) <= candidate_ids,
+                    "each selected preview must reference a distinct host candidate")
         require(cycle.get("priorityHosts") == ["chatgpt", "codex"]
                 and (cycle.get("claudeAdaptation") == "cancelled-by-user" and "claude" not in candidate_ids
                      or cycle.get("claudeAdaptation") == ("candidate-only" if unversioned_future else "candidate-for-v3.4")
                      and "claude" in candidate_ids),
-                "3.3 distributes only OpenAI adaptation; future candidates grant no active host support")
+                "delivery must match the selected host projection; candidates do not grant support")
         require(contract.get("navigation") == V5_DOCUMENTS,
                 "3.3 development must resolve the plan and its result, acceptance and historical views")
         node = section("consensusNode", ("id", "revision", "path", "evaluation", "procedures",
@@ -488,7 +500,7 @@ def development_contract_errors(contract, golden_task_ids):
                 and user.get("modeActivation") == "explicit-user-selection-or-request-only",
                 "ordinary users cannot supply technical orchestration or rescue acceptance")
     require(cycle.get("existingHosts") == (["codex"] if successor else ["codex", "claude-code"])
-            and cycle.get("additionalHostAdaptation") == "deferred",
+            and cycle.get("additionalHostAdaptation") == ("qualification-only" if qualifying else "deferred"),
             "delivery hosts must match the authorized version scope")
     delivery = section("delivery", ("rule",))
     version = delivery.get("version")
@@ -820,7 +832,7 @@ def _inspect_development(root):
                 path = root / locator
                 if path.exists() or path.is_symlink():
                     errors.append(f"out-of-scope package remains in current distribution: {locator}")
-            errors.extend(_successor_navigation_errors(root, contract["consensusNode"]))
+            errors.extend(_successor_navigation_errors(root, contract["consensusNode"], contract["cycle"]))
         elif not errors:
             plan, state = _bounded_regular_bytes(root / PLAN_FILE)
             if state is not None or plan.decode("utf-8").replace("\r\n", "\n") != render_development_plan(contract):
@@ -947,6 +959,10 @@ def _graph_run(run, pins, subject, contract, projection):
     return admission, None if legacy_192 or legacy_193 else readback
 
 
+_PACKAGE_LINKS = {"mechanismFiles": "declares-package-mechanism-file",
+                  "referenceFiles": "declares-package-reference-file"}
+
+
 def _release_relations(contract, admission, readback):
     nodes, edges = {}, []
     policy = contract["acceptance"]["admission"]
@@ -971,6 +987,9 @@ def _release_relations(contract, admission, readback):
         nodes[node_id] = {"id": node_id, "kind": kind, "key": key, "labels": labels,
                           "properties": properties,
                           "sourceRefs": [{"source": "development", "pointer": pointer}, *evidence]}
+        if kind in ("scope", "case"):
+            for i, scenario in enumerate(row.get("scenarios", [])):
+                edge(node_id, "selects-scenario", f"scenario:{scenario}", f"{pointer}/scenarios/{i}")
         return node_id
 
     def edge(source, relation, target, pointer, properties=None, evidence=None):
@@ -1013,6 +1032,14 @@ def _release_relations(contract, admission, readback):
         fields = ("name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle")
         node("duty", duty["id"], {"duties": [duty["id"]]}, f"/acceptance/duties/{index}",
              {"state": "declared", **{field: duty[field] for field in fields}})
+
+    for index, scenario in enumerate(contract.get("environmentControl", {}).get("adaptationScenarios", [])):
+        pointer = f"/environmentControl/adaptationScenarios/{index}"
+        fields = ("trigger", "requiredEffect", "failureOracle")
+        key = node("scenario", scenario["id"], scenario, pointer,
+                   {"state": "declared", **{k: scenario[k] for k in fields}})
+        for offset, duty in enumerate(scenario["duties"]):
+            edge(key, "scenario-maps-to-duty", f"duty:{duty}", f"{pointer}/duties/{offset}")
 
     # The capability map is a dated design review. Only the admission sources
     # below may attach acceptance observations to this maintenance view.
@@ -1134,10 +1161,10 @@ def _release_relations(contract, admission, readback):
     ref = pointer + "/manifest"
     edge(host_projection, "declares-package-manifest",
          file_ref(projection["manifest"], ref, package_only=True), ref)
-    for index, filename in enumerate(projection.get("mechanismFiles", [])):
-        ref = f"{pointer}/mechanismFiles/{index}"
-        edge(host_projection, "declares-package-mechanism-file",
-             file_ref(filename, ref, package_only=True), ref)
+    for field, relation in _PACKAGE_LINKS.items():
+        for index, filename in enumerate(projection.get(field, [])):
+            ref = f"{pointer}/{field}/{index}"
+            edge(host_projection, relation, file_ref(filename, ref, package_only=True), ref)
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
         raise ValueError("graph refers to an undeclared node")
     if admission:
@@ -1186,10 +1213,11 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                 or projection["packageVersion"] != manifest["version"]
                 or projection["packageVersion"] != contract["delivery"]["version"]):
             raise ValueError("Git package contents or version disagree with the development declaration")
-        mechanisms = projection.get("mechanismFiles", [])
-        if (not isinstance(mechanisms, list)
-                or any(not isinstance(path, str) or path not in snapshot["files"] for path in mechanisms)):
-            raise ValueError("host projection mechanism file is absent from the Git package")
+        for field in _PACKAGE_LINKS:
+            members = projection.get(field, [])
+            if (not isinstance(members, list)
+                    or any(not isinstance(path, str) or path not in snapshot["files"] for path in members)):
+                raise ValueError(f"host projection member in {field} is absent from the Git package")
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         admission = readback = None
         if run is not None:
@@ -1230,7 +1258,8 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                 raw = _git(root, "cat-file", "blob", locator)
                 sources["focusedFile"] = {"locator": locator, "sha256": sha256(raw).hexdigest()}
                 nodes[focal]["sourceRefs"].append({"source": "focusedFile", "pointer": ""})
-            else:
+            elif nodes[focal]["kind"] != "scenario":
+                # Other cases in a selected scope may exercise different conditions.
                 scope_ids = {key for key in selected if nodes[key]["kind"] == "scope"}
                 selected.update(rel["from"] for rel in edges
                                 if rel["type"] == "case-in-scope" and rel["to"] in scope_ids)
@@ -1255,7 +1284,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
     return graph
 
 
-def _successor_navigation_errors(root, node):
+def _successor_navigation_errors(root, node, cycle=None):
     """Check bounded cross-document identifiers, not prose adequacy or behavior."""
     errors = []
     expected = {"BASELINE": {f"F{i:02}" for i in range(1, 9)},
@@ -1270,6 +1299,13 @@ def _successor_navigation_errors(root, node):
             continue
         text = data.decode("utf-8")
         if name == "PLAN":
+            if cycle and cycle["targetVersion"] == "3.3.21":
+                section = text.partition('<a id="host-work-3321">')[2].partition('<a id=')[0]
+                labels = re.findall(r"^\|\s*([^|\n]+?)\s*\|", section, re.M)[2:]
+                selected = {row["name"] for row in cycle["futureAdaptationCandidates"]
+                            if row["id"] in cycle["qualificationHosts"]}
+                if len(labels) != 5 or set(labels) != selected | {"ChatGPT/Codex"}:
+                    errors.append("preview hosts differ between plan and machine projection")
             identity = re.search(r"^节点：([^\s·]+) · 修订：([^\s·]+) ·", text, re.MULTILINE)
             if not identity or identity.groups() != (node["id"], node["revision"]):
                 errors.append("current consensus node metadata differs between plan and machine projection")
