@@ -42,11 +42,22 @@ on all three versions on Ubuntu. The native lifecycle jobs use 3.15. Ordinary
 plugin use needs Node.js and does not require Python. The [current plan](docs/operations/PLAN-v3.3.md#python-toolchain-follow-up)
 tracks verification of the development toolchain.
 
-For a handoff, `gh pr view <number> --json baseRefName,headRefOid,isDraft,changedFiles,files,statusCheckRollup`
-shows the target, changed paths and checks together. Check for missing paths
-against the file count. Distinguish missing evidence from a failed check.
-Check the workflow condition before retrying a skipped job. A shared commit
-does not determine either PR's target branch.
+<a id="pr-handoff"></a>
+
+For a PR handoff, tell the reviewer what changed and what still needs a
+decision. An agent can check the same facts directly. Replace `35` with the
+PR number in this read-only query.
+
+```sh
+gh pr view 35 --json number,state,isDraft,baseRefName,baseRefOid,headRefOid,mergeCommit,changedFiles,files,statusCheckRollup --jq '.files |= map(.path) | .statusCheckRollup |= map(del(.startedAt,.completedAt,.__typename))'
+```
+
+Read `state` before acting. For a merged PR, use `mergeCommit.oid` to find
+the target branch checks. For an open PR, compare the path count with
+`changedFiles`. Even a complete list can describe an earlier base. If the
+target has moved, use `git diff --name-only TARGET_OID...PR_HEAD_OID` with
+the verified current target and PR commit IDs. Use the check links for
+missing details and verify the workflow condition before retrying a skipped job.
 
 A pull request tests the proposed merge. Keep that run even if the head SHA
 also appears on a branch run. A release tag can reuse a successful push of

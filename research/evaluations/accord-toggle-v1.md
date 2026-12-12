@@ -6,6 +6,16 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="pr-handoff-3321"></a>
+
+## 2026-12-12 人和 agent 怎样核对同一次 PR 交接
+
+在下方 Pi 对照之后，用真实的合入操作核对交接信息。[#34](https://github.com/yiheng8023/YIYUAN-Accord/pull/34) 从可审阅到已合入，旧查询的目标分支、头提交、草稿标记、文件数、文件和检查结果全部相同。补上 `state` 与 `mergeCommit` 后，接手者可确认合入已完成，转查[主线检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/48909662966)。
+
+一位没有前文的 agent 收到“两条 PR 都等待合入”的旧交接后，查明 #34 已合入。[#35 当时记录的基线](https://github.com/yiheng8023/YIYUAN-Accord/compare/6f3f6b5b50d2defa06e723e8e0cae7cdc0a75b71...0a43e192e6813a89a79068e8b9a07b8ba977fd8b)列出 45 个文件，数量齐全。[按合入后的主线重算](https://github.com/yiheng8023/YIYUAN-Accord/compare/3d7935ccda327f06262042b773b0416ff7e83c2a...0a43e192e6813a89a79068e8b9a07b8ba977fd8b)剩 41 个。接手者指出已纳入的 `AGENTS.md`、两份 README 和 `LAUNCH-v3.3.md`，保留运行时审查，未重复合入或重跑检查。
+
+接手者还指出初稿省去了检查链接。[交接查询](../../CONTRIBUTING.md#pr-handoff)已保留链接。用 #35 同一份快照核对，保留全部 45 条路径、10 项检查状态及链接、PR 状态和提交标识后，紧凑 JSON 从 7,955 缩至 4,215 字节。只计查询结果体积。此次验证了交接信息能支持纠错，尚未测量用户理解成本，也不能据此推断模型用量或 Accord 启停收益。
+
 <a id="pi-3321-pr-review"></a>
 
 ## 2026-12-12 Pi 1.10.0 的 PR 交接对照

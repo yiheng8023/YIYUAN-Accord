@@ -10,7 +10,7 @@
 
 - **P0 · 已有用户。** 开发版已纳入 [Codex 同轮指引刷新](https://github.com/yiheng8023/YIYUAN-Accord/commit/b098bfe374f17434ec0b19183bfd95fdced1173a)，回归已区分刷新和真实输入。实机仍要核对原输入、暂停和写权。跟进普通用户确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** Codex、Claude Code 和 Antigravity 构建已对齐到同一开发版本。已核 Antigravity CLI 的隔离安装、升级与恢复，接着核实际会话。宿主变化时对照原生能力、适配成本及受影响任务，验证替代与恢复后再退出冗余实现。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
-- **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。默认不打扰用户，按需说明 Accord 做了什么、依据和异常。用[启停对照](#持续对照与真实观察)持续衡量实际收益，准备[完整演示视频](LAUNCH-v3.3.md)。[开放议题和图试验](#research-3321)独立推进。
+- **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。用[启停对照](#持续对照与真实观察)看[人和 agent 双方的收益](ACCEPTANCE-v3.3.md#capability-reassessment)。人能核对、纠正结果，agent 能接住修正、反馈缺口、复用已完成的工作。默认不打扰。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** 维护者负责集成、复核与发布判断。Antigravity 可通过独立分支和 PR 参与实现与复核。协作方暂时不可用时由其他独立审查者复核，不等待配额重置。文案和 CI 维护审过可先合入，运行时变更进开发候选。收尾时保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
 
 <a id="host-work-3321"></a>
