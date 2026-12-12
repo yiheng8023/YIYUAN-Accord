@@ -266,8 +266,14 @@ different version is active, try the new one in an isolated profile and
 project. If Accord is absent, use `pi -e` with the absolute path to the
 verified file. Project Skill discovery and trust are separate.
 
-The extension appends missing guidance to Pi's existing system prompt at
-`before_agent_start`. Pi owns its tools, permissions, session and cancellation.
+At [`before_agent_start`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#before_agent_start)
+the extension adds missing guidance in its own prompt section so later
+extensions can still add theirs. It appends text when Pi supplies a fixed
+prompt or no sections. A detected conflict with an earlier Accord copy
+skips the addition and warns once. A later legacy copy can still append
+its text. Check `pi list`, project settings and `-e`, then start a fresh
+session with one verified copy. Resuming can retain historical text.
+Pi owns its tools, permissions, session and cancellation.
 The generated file is self-contained. `-e` adds it for this process and
 leaves other enabled extensions active. Use the flag on a later run only
 if Accord would otherwise be absent. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
@@ -1057,7 +1063,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
   at the requested Git revision. A host projection links to its manifest
-  and declared mechanism files in that exact package. A package declaration
+  and the declared mechanism and reference files in that exact package.
+  This includes the Chinese translation even when only the English guidance
+  loads by default. A package declaration
   alone leaves behavioral impact unknown. Cases name their oracle files and any
   explicitly declared package files. Obligations name their criterion file
   and document anchor. Case duties and obligations in the same declared

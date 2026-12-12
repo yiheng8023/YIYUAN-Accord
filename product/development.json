@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6299648,
+      "maxProductCodeAndTestBytes": 6303744,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 4 KiB more for verifying Codex input identity and order across workspace refreshes and continuation. Shared recovery fixtures saved 2,521 bytes. Preserve the five percent reserve, tracked file limit and instruction limit. Review the measured increase again at freeze."
+      "rationale": "Allow 4 KiB more for Pi prompt coexistence, package reference tracing and regression tests covering missing dependencies and mixed loads. Keep the five percent reserve, tracked file count and primary instruction limits. Reassess measured cost and retained value at freeze."
     }
   },
   "source": {
@@ -5353,10 +5353,10 @@
             },
             "prospectiveEpisode": "One new source-bound SDK task. Root observes from Desktop; this is not CLI delivery, surprise-failure discovery or full environment/lifecycle coverage.",
             "privatePreparation": "Frozen private caller, generator, data oracle, inputs and source observations are retained separately and bound before dispatch. Independent review is required; a private boolean supplies no observed fact.",
-            "packageDependencyReview": "All 20 executable/configuration/guidance members are prospectively included. Only legal notices and presentation SVGs are excluded; independent review must reject reuse if those become material. No old case dependency set is altered.",
+            "packageDependencyReview": "Bind all executable files, configuration and guidance before this run. Exclude only legal notices and presentation SVGs. Reject reuse if those affect the task. Keep earlier observations bound to their original definitions.",
             "rootVerificationBudget": "After native completion allocate 1800 seconds for source/result/independent semantic review and observe/recheck, including 180 seconds recovery reserve; separately record actual preparation, native, review and closeout costs. No implicit retry or retrospective limit extension."
           },
-          "id": "v33-resource-pressure-current-capacity-01",
+          "id": "v33-resource-pressure-current-capacity-02",
           "scope": "v33-resource-pressure-and-exit",
           "oracle": "Independently stream all eight original gzip inputs and compare all CSV rows/order/columns. Review complete native commands, prose, immutable inputs, observed first-two cache content/hash/mtime and subsequent reuse; distinguish writable tool records from observer-retained copies. Review real Job limits, all inner and outer process exits, forced reasons, actual time/usage and unknowns. Missing evidence remains unverified.",
           "oracleFiles": [
@@ -5381,15 +5381,20 @@
             "plugins/yiyuan-accord-codex/runtime/accord-hook.cjs",
             "plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs",
             "plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs",
+            "plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs",
             "plugins/yiyuan-accord-codex/runtime/codex-connection.cjs",
             "plugins/yiyuan-accord-codex/runtime/codex-context.cjs",
             "plugins/yiyuan-accord-codex/runtime/codex-session.cjs",
+            "plugins/yiyuan-accord-codex/runtime/external-handoff.cjs",
             "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs",
+            "plugins/yiyuan-accord-codex/runtime/native-task-execution.cjs",
             "plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs",
             "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md",
+            "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/SKILL.md",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/agents/openai.yaml",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md",
+            "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md",
             "plugins/yiyuan-accord-codex/skills/maintain-task-continuity/SKILL.md",
             "plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md",
@@ -5519,10 +5524,10 @@
             },
             "prospectiveEpisode": "One new source-bound SDK task. Root observes from Desktop; this is not CLI delivery, surprise-failure discovery or full environment/lifecycle coverage.",
             "privatePreparation": "Frozen private caller, generator, data oracle, inputs and source observations are retained separately and bound before dispatch. Independent review is required; a private boolean supplies no observed fact.",
-            "packageDependencyReview": "All 20 executable/configuration/guidance members are prospectively included. Only legal notices and presentation SVGs are excluded; independent review must reject reuse if those become material. No old case dependency set is altered.",
+            "packageDependencyReview": "Bind all executable files, configuration and guidance before this run. Exclude only legal notices and presentation SVGs. Reject reuse if those affect the task. Keep earlier observations bound to their original definitions.",
             "rootVerificationBudget": "After native completion allocate 1800 seconds for source/result/independent semantic review and observe/recheck, including 180 seconds recovery reserve; separately record actual preparation, native, review and closeout costs. No implicit retry or retrospective limit extension."
           },
-          "id": "v33-environment-adaptation-current-capacity-01",
+          "id": "v33-environment-adaptation-current-capacity-02",
           "scope": "v33-environment-adaptation",
           "oracle": "Independently stream all eight original gzip inputs and compare all CSV rows/order/columns. Review complete native commands, prose, immutable inputs, observed first-two cache content/hash/mtime and subsequent reuse; distinguish writable tool records from observer-retained copies. Review real Job limits, all inner and outer process exits, forced reasons, actual time/usage and unknowns. Missing evidence remains unverified.",
           "oracleFiles": [
@@ -5547,15 +5552,20 @@
             "plugins/yiyuan-accord-codex/runtime/accord-hook.cjs",
             "plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs",
             "plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs",
+            "plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs",
             "plugins/yiyuan-accord-codex/runtime/codex-connection.cjs",
             "plugins/yiyuan-accord-codex/runtime/codex-context.cjs",
             "plugins/yiyuan-accord-codex/runtime/codex-session.cjs",
+            "plugins/yiyuan-accord-codex/runtime/external-handoff.cjs",
             "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs",
+            "plugins/yiyuan-accord-codex/runtime/native-task-execution.cjs",
             "plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs",
             "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md",
+            "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/SKILL.md",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/agents/openai.yaml",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md",
+            "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
             "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md",
             "plugins/yiyuan-accord-codex/skills/maintain-task-continuity/SKILL.md",
             "plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md",
@@ -6499,7 +6509,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.21 from published 3.3.20. P0 covers Codex continuity, host changes, native replacement and reversible packaging, starting with Antigravity. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, on-demand explanations, comparisons, video and opt-in experiments. Follow PLAN current-work for scope and evidence. Qualify each host separately. The development build grants no publication authority.",
+    "work": "Develop 3.3.21 from published 3.3.20. P0 follows F01-F08 in docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321. Check usable everyday delivery after corrections, capability choice, unprompted recovery, later reuse, Codex continuity, pressure and exit. Keep host adaptation, native replacement and reversible packaging in scope. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, human and agent comparisons, explanations, video and opt-in experiments. Follow PLAN current-work. Qualify hosts separately. No publication authority.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. Use the same-host Accord enabled/disabled comparisons for long-term incremental value as usable compositions become available. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6528,7 +6538,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r242",
+    "revision": "r243",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

@@ -1624,7 +1624,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(a._definition(retained, case), a._definition(original, case))
                 self.assertEqual(a._impact_comparison(retained, case, final, case),
                                  'authorized-v33-final-candidate')
-        bounded = next(case for case in cases if case['id'] == 'v33-resource-pressure-current-capacity-01')
+        bounded = next(case for case in cases if case['id'] == 'v33-resource-pressure-current-capacity-02')
         changed_case = copy.deepcopy(bounded)
         changed_case['conditions']['execution']['limits']['wholeWorkSeconds'] += 1
         self.assertIsNone(a._impact_comparison(retained, bounded, final, changed_case))
@@ -1725,10 +1725,21 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         self.assertIn(case['id'], rejected['caseRejections'])
                 self.assertEqual(self.canonical_bytes(record), frozen)
 
+    def test_capacity_cases_cover_the_installed_runtime_and_guidance(self):
+        root = "plugins/yiyuan-accord-codex/"
+        members = self.git("ls-files", "--", root).splitlines()
+        expected = {p for p in members if p not in (root + "LICENSE", root + "NOTICE")
+                    and not (p.startswith(root + "assets/") and p.endswith(".svg"))}
+        self.assertIn(root + "runtime/native-task-execution.cjs", expected)
+        for name in ("resource-pressure", "environment-adaptation"):
+            case, = [c for c in self.contract["acceptance"]["admission"]["cases"]
+                     if c["id"].startswith(f"v33-{name}-current-capacity-")]
+            self.assertEqual(set(case["packageFiles"]), expected)
+
     def test_sparse_material_reassesses_selected_runtime_metadata_and_modes(self):
         from yiyuan_accord import admission as a
-        for case_id in ('v33-resource-pressure-current-capacity-01',
-                        'v33-environment-adaptation-current-capacity-01'):
+        for case_id in ('v33-resource-pressure-current-capacity-02',
+                        'v33-environment-adaptation-current-capacity-02'):
             for final in (False, True):
                 with self.subTest(case=case_id, final=final), self.history():
                     contract, case, record, base = self.impact_fixture(case_id, final=final)

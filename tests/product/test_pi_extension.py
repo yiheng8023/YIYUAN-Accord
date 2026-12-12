@@ -30,13 +30,35 @@ class PiExtensionTests(unittest.TestCase):
                 builder.build(output)
             script = """
                 const register = (await import(process.argv[1])).default;
-                let before;
-                register({on(name, fn) {
-                  if (name !== "before_agent_start") throw Error(name);
-                  before = fn;
-                }});
+                function load() {
+                  const events = {};
+                  register({on(name, fn) {events[name] = fn}});
+                  return events;
+                }
+                const before = load().before_agent_start;
                 const base = "Host instructions.";
                 const full = before({systemPrompt: base}).systemPrompt;
+                const options = {sections: {neighbor: "Keep"}};
+                const result = before({systemPrompt: base, systemPromptOptions: options});
+                if (result || options.forceSystemPrompt !== undefined || options.sections.neighbor !== "Keep" ||
+                    options.sections.yiyuan_accord !== full.slice(base.length + 2)) throw Error("lost Pi sections");
+                const forced = before({systemPrompt: base, systemPromptOptions: {...options, sections: {}, forceSystemPrompt: base}});
+                if (forced.systemPrompt !== full) throw Error("lost forced prompt");
+                for (const link of ["Chinese source", "[Chinese source](meta-guidance.zh-CN.md)"]) {
+                  const older = full.replace("Canonical English guidance. Chinese translation.",
+                                             "English translation of the " + link + ".");
+                  for (const first of [true, false]) {
+                    const alerts = [], ext = load();
+                    const ctx = {hasUI: true, ui: {notify: (_, level) => alerts.push(level)},
+                                 getSystemPrompt: () => first ? older : full + older};
+                    for (let turn = 0; turn < 2; turn++) {
+                      const out = ext.before_agent_start({systemPrompt: first ? older : base}, ctx);
+                      if (first && out) throw Error("mixed guidance");
+                      ext.agent_start({}, ctx);
+                    }
+                    if (alerts.join() !== "warning") throw Error("missing or noisy warning");
+                  }
+                }
                 const {readFileSync} = await import("node:fs");
                 const preloaded = JSON.parse(readFileSync(0, "utf8"));
                 console.log(JSON.stringify([full, before({systemPrompt: full}) ?? null,
@@ -45,7 +67,8 @@ class PiExtensionTests(unittest.TestCase):
             preloaded = [text.replace("\n", eol) for text in (foundation, inline) for eol in ("\n", "\r\n")]
             run = subprocess.run(["node", "--input-type=module", "-e", script, output.as_uri()],
                                  input=json.dumps(preloaded), text=True, encoding="utf-8",
-                                 capture_output=True, check=True, timeout=10)
+                                 capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
             full, repeat, partials = json.loads(run.stdout)
             self.assertEqual(full, "Host instructions.\n\n" + wanted)
             self.assertIsNone(repeat)

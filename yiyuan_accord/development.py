@@ -959,6 +959,10 @@ def _graph_run(run, pins, subject, contract, projection):
     return admission, None if legacy_192 or legacy_193 else readback
 
 
+_PACKAGE_LINKS = {"mechanismFiles": "declares-package-mechanism-file",
+                  "referenceFiles": "declares-package-reference-file"}
+
+
 def _release_relations(contract, admission, readback):
     nodes, edges = {}, []
     policy = contract["acceptance"]["admission"]
@@ -1146,10 +1150,10 @@ def _release_relations(contract, admission, readback):
     ref = pointer + "/manifest"
     edge(host_projection, "declares-package-manifest",
          file_ref(projection["manifest"], ref, package_only=True), ref)
-    for index, filename in enumerate(projection.get("mechanismFiles", [])):
-        ref = f"{pointer}/mechanismFiles/{index}"
-        edge(host_projection, "declares-package-mechanism-file",
-             file_ref(filename, ref, package_only=True), ref)
+    for field, relation in _PACKAGE_LINKS.items():
+        for index, filename in enumerate(projection.get(field, [])):
+            ref = f"{pointer}/{field}/{index}"
+            edge(host_projection, relation, file_ref(filename, ref, package_only=True), ref)
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
         raise ValueError("graph refers to an undeclared node")
     if admission:
@@ -1198,10 +1202,11 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                 or projection["packageVersion"] != manifest["version"]
                 or projection["packageVersion"] != contract["delivery"]["version"]):
             raise ValueError("Git package contents or version disagree with the development declaration")
-        mechanisms = projection.get("mechanismFiles", [])
-        if (not isinstance(mechanisms, list)
-                or any(not isinstance(path, str) or path not in snapshot["files"] for path in mechanisms)):
-            raise ValueError("host projection mechanism file is absent from the Git package")
+        for field in _PACKAGE_LINKS:
+            members = projection.get(field, [])
+            if (not isinstance(members, list)
+                    or any(not isinstance(path, str) or path not in snapshot["files"] for path in members)):
+                raise ValueError(f"host projection member in {field} is absent from the Git package")
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         admission = readback = None
         if run is not None:
