@@ -147,11 +147,10 @@ It can build a complete marketplace with the Codex directory removed. It supplie
 Claude-specific capability, continuity and lifecycle guidance, then records the
 source and package hashes in `build.json`.
 Claude's native `SessionStart` and `SubagentStart` Hooks deliver three duties
-selected when the plugin is built. The Claude Skill directs the agent to
-reuse the meta-guidance present in the session or read the bundled English source
-when needed. It links to the packaged Chinese translation when the bundle
-moves to a different machine or directory. Claude handles execution,
-interruption and restoration through its native task history.
+selected when the plugin is built. The Claude Skill reuses the English
+meta-guidance only when it matches the active build. Otherwise the agent
+reads that build's English source. The Chinese translation is available
+on request. Claude Code manages execution, interruption and session history.
 
 Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
 Code. Build into a new directory and validate before loading for one CLI session.
@@ -179,6 +178,15 @@ to render the Codex copy for review. A Claude build checks each event’s 1,800-
 budget and binds its Hook to the rendered Skill. If installed members become
 mismatched, the Hook exits with an error. Rebuild from source after editing.
 [Entry tests and CLI observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-projection-result)
+
+**After an update or removal.** A resumed Claude Code conversation can still
+contain instructions from an earlier build. Check the plugin that is active
+now and the Hook events from this run. The build label identifies the text
+that was added at the time. If you need a session free of earlier guidance,
+save the goal, permissions, pauses, completed work and uncertain effects.
+Confirm the previous writer has stopped. Start a fresh session, pass on those
+facts and verify the workspace and sole writer before continuing.
+[Claude Code 2.1.346 observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)
 
 For the shared capability and verification Skills and the two meta-guidance texts,
 edit the portable sources and keep the corresponding Codex package files in sync.

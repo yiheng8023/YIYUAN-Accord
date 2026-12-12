@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r240 · 2026-12-12。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r241 · 2026-12-12。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。再核项目与用户范围、规则与 Skill 采用、真实写入审批及中断后暂停。按差异核桌面、CLI 和 ACP。 |
-| Claude Code | 从可安装产物核对新开和恢复会话的指导、首次有效交付及更新退出。桌面按入口差异补证。 |
+| Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语安装说明修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)均未见稳定增益。先减少首次编辑前的重复读取，核对初稿及修订是否保留原要求。[本地文件换版与卸载](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核，双版本混载会重复注入。再核项目授权后 Skill 采用、版本固定与混载防护。 |
 | DeepSeek Harness | 分别核项目目录、用户目录能否找到英文元指导和中文译文，验证选择与成品贡献。区分稳定渠道和预发行观察。 |
 

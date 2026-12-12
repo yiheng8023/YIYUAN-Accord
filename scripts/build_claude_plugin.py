@@ -35,15 +35,14 @@ SHARED_MEMBERS = {
     **{name: f"product/skill-sources/{Path(name).name}" for name in FOUNDATION},
 }
 
-CLAUDE_ENTRY = """Claude Code's native Hook supplies brief coordination guidance.
-Reuse the [canonical English guidance](references/meta-guidance.md) if
-already present in this task. Otherwise read it before applying these duties.
+CLAUDE_ENTRY = """Reuse the [canonical English guidance](references/meta-guidance.md)
+only when it matches the active build. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Apply the guidance within the host's instruction hierarchy and the user's authority."""
 
 SESSION_NOTES = {
     "startup": "",
-    "resume": "On resume, recheck the current request, pauses, ownership and observed effects.",
+    "resume": "On resume, check the request, pauses, writer and effects. History cannot confirm activation.",
     "clear": "After a clear, recover open work from retained evidence that still applies.",
     "compact": "After compaction, check what survived and recover missing evidence before acting.",
     "fork": "On fork, use copied history for context. Confirm this task's authority and writer.",
@@ -99,11 +98,10 @@ available. Keep unfinished responsibilities with enough source evidence to recov
 CLAUDE_LIFECYCLE = """
 ## Claude Code entry conditions
 
-Use the installed CLI’s `--plugin-dir` for an isolated session. For local Desktop
-Code, start with its native plugin management and check the actual Code engine,
-provider, plugin scope and effective Hook policy. Use scoped setup and removal
-controls within the user’s authority. Observe enabled state, actual events and
-usable output before concluding adoption.
+Use `--plugin-dir` for one CLI run. On Desktop check the Code engine,
+provider, scope and Hook policy. After a change, compare the current plugin
+and Hook events with a fresh session. History can retain old guidance after removal.
+Verify actual use within the user's authority.
 [CLI flags](https://code.claude.com/docs/en/cli-reference) · [Desktop plugin management](https://code.claude.com/docs/en/desktop#install-plugins)
 """
 
@@ -119,13 +117,14 @@ def split_guidance(data, heading):
     return text.split("\n" + heading, 1)
 
 
-def compile_entry_hook(template, skill, sections):
+def compile_entry_hook(template, skill, sections, version):
     """Bind the short Claude context to the full Skill before exposing the package."""
     context = "\n\n".join((
-        "Use yiyuan-accord:deliver-demand-driven-outcome when needed. Reuse loaded English meta-guidance.",
+        f"Accord {version}\nIf active, use yiyuan-accord:deliver-demand-driven-outcome as needed. "
+        "Reuse only this build's English guidance.",
         sections["scope"],
         sections["action"],
-        "Keep goals, authority, pauses, verified results and open work. Verify effects and the writer before retry, recovery or handoff.",
+        "Reuse verified results. Check effects and the writer before retry, recovery or handoff.",
         sections["verification"],
     ))
     # Keep every variant within the project's budget for the local Desktop entry.
@@ -209,7 +208,7 @@ def build(output):
     version = metadata["version"]
     manifest = {key: metadata[key] for key in
                 ("description", "author", "homepage", "repository", "license", "keywords")}
-    manifest.update(name=PACKAGE, version=preview_version(version, "claude-dev.5"), skills="./skills/")
+    manifest.update(name=PACKAGE, version=preview_version(version, "claude-dev.7"), skills="./skills/")
     hook_command = 'node "${CLAUDE_PLUGIN_ROOT}/runtime/accord-hook.cjs"'
     command = {"type": "command", "command": hook_command, "timeout": 3}
     hooks = {
@@ -223,18 +222,19 @@ def build(output):
         "NOTICE": sources["NOTICE"],
         "README.md": (
             "# YIYUAN Accord development package\n\n"
-            f"This Claude Code candidate uses Accord {version} guidance. It is intended for scoped verification.\n\n"
-            "Use the plugin directory with `claude --plugin-dir` for a single CLI session. "
-            "The package supplies Skills and adds coordination guidance at supported native entry events. "
-            "Claude Code owns execution, interruption and session restoration. "
-            "Validate the actual local Desktop Code entry before treating it as supported.\n"
+            f"Claude Code preview `{manifest['version']}` supplies Skills and Hook guidance. "
+            "Use `claude --plugin-dir` for one run. Verify Desktop separately.\n\n"
+            "`--resume` can retain guidance after removal. Check the active plugin and this run's Hook. "
+            "To exclude old guidance, save the goal, permissions, pauses, results and unresolved effects. "
+            "Confirm writes have stopped. Pass these facts to a new session. "
+            "Check the workspace and sole writer before continuing.\n"
         ).encode("utf-8"),
     }
     for name, source in SHARED_MEMBERS.items():
         files[name] = sources[source]
     entry = f"skills/{ENTRY}/SKILL.md"
     files[entry], sections = compose_entry(sources[ENTRY_SOURCE], CLAUDE_ENTRY)
-    files["runtime/accord-hook.cjs"] = compile_entry_hook(sources[HOOK_SOURCE], files[entry], sections)
+    files["runtime/accord-hook.cjs"] = compile_entry_hook(sources[HOOK_SOURCE], files[entry], sections, manifest["version"])
     files["skills/coordinate-capabilities/references/native-capabilities.md"] = NATIVE_CAPABILITIES.encode("utf-8")
 
     head, interruptions = split_guidance(files[CONTINUITY_SKILL], "## Interruptions and changed surroundings")
