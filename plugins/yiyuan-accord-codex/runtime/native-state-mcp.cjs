@@ -106,31 +106,32 @@ const OUTPUT_CHECK = Object.freeze({type: 'object', properties: {
 const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
   present: {type: 'boolean'}, sha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
 }, required: ['present'], additionalProperties: false});
+const FILE_OUTPUT_HINT = 'Bind needs at least one intended output path. The file need not exist yet. Never invent a path. For chat-only tasks without a checkpoint, keep pauses and next steps in chat.';
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: 'Manage this root checkpoint using its observed epoch, revision and native caller identity. Bind requires result, inputs, outputs, nextAction and canContinue. Preserve pauses, recovery flags and unresolved effects. Retire retains its output requirements. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts with read_task_input, reconcile-input with evidenceCursor, then rebind at the new epoch. A same-turn bind can use a larger cancellable read. For long cross-turn recovery, renew-input-origin can relocate a sealed origin or verify an adopted chain in steps. For an adopted chain, continue until observation.complete is true. Inspect with includeNativeInputs, check the sources and effects, then bind with the current epoch, revision and adoptedReview.sha256 as reviewedAdoptedHistorySha256. Review any affected work reported in reviewAffectedWork. Operates on local Accord task state and evidence.',
+  description: `Manage the root checkpoint for this native caller. Bind requires result, inputs, outputs, nextAction and canContinue. ${FILE_OUTPUT_HINT} Pause needs a checkpoint. Preserve pauses, recovery flags and pending effects. Verified completion requires output checks. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts via read_task_input, reconcile-input with evidenceCursor and rebind at the new epoch. Same-turn bind supports a larger cancellable read. Use renew-input-origin to relocate a sealed origin or verify an adopted chain. For adopted chains only, continue until observation.complete, inspect with includeNativeInputs, verify sources and effects, then bind with current epoch, revision and adoptedReview.sha256 as reviewedAdoptedHistorySha256. Check reviewAffectedWork.`,
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin']},
     evidenceCursor: {...CURSOR_SCHEMA, description: 'Exact prior inspect nativeInputEvidence.cursor; benign later tool/assistant append is permitted, changed input/control or old bytes is rejected.'},
     reviewedDiscardedInputSha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
-      description: 'Optional for bind. When inspect returns rotationReview, read both original text entries using their inputIndex at the current epoch. Reconcile their meaning within actual user authority and keep the prior contract, pauses and unresolved effects. Then pass rotationReview.discardedInput.recordSha256. The digest identifies evidence and grants no permission.'},
+      description: 'For rotationReview, read both originals by inputIndex at the current epoch. Reconcile them within user authority. Preserve the contract, pauses and pending effects. Pass rotationReview.discardedInput.recordSha256 for bind. The digest grants no permission.'},
     epoch: {type: 'string', minLength: 1, maxLength: 256,
-      description: 'Exact current receipt epoch from inspect_task_state. The adapter never refreshes it automatically.'},
+      description: 'Current epoch from inspect_task_state. No automatic refresh.'},
     reviewedAdoptedHistorySha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
-      description: 'Use adoptedReview.sha256 after checking the retained sources, any displaced input and prior effects. Keeps the original contract, pauses and unsettled effects.'},
+      description: 'Check retained sources, displaced input and prior effects before using adoptedReview.sha256. Preserve the contract, pauses and pending effects.'},
     expectedRevision: {...TOKEN_BOUND,
-      description: 'Exact current checkpoint revision from inspect_task_state. The adapter never refreshes it automatically.'},
+      description: 'Current revision from inspect_task_state. No automatic refresh.'},
     result: {type: 'string', minLength: 1, maxLength: 16384,
-      description: 'Required for bind. Intended authorized outcome and scope. Put progress in nextAction and record unresolved effects separately.'},
+      description: 'Required for bind. Authorized goal and scope. Keep progress in nextAction and pending effects in unresolved.'},
     inputs: {type: 'array', maxItems: 100, items: {type: 'string', minLength: 1, maxLength: 4096},
-      description: 'Required for bind. Complete protected input list. Use [] when there are no protected inputs. Reconcile removal of a prior input.'},
+      description: 'Required for bind. List all protected inputs. Use [] for no protected inputs. Reconcile removals.'},
     outputs: {type: 'array', minItems: 1, maxItems: 100, items: OUTPUT_CHECK,
-      description: 'Required for bind. The complete output predicate list is not inherited. Read the current contract and reconcile changes first.'},
+      description: 'Required for bind. Reconcile prior checks first. Supply all output checks (one or more files). They are not inherited.'},
     nextAction: {type: 'string', minLength: 1, maxLength: 16384,
-      description: 'Required for bind. Next concrete action within current authority.'},
+      description: 'Required for bind. Next authorized action.'},
     canContinue: {type: 'boolean',
-      description: 'Required for bind. True only when the next action is safe and feasible within current authority. False while waiting for a required decision, observation, authorization or external condition. This observation never requests a turn or drives automatic execution. Pause, cancellation and completion use their own controls.'},
+      description: 'Required for bind. True only for a safe, feasible, authorized next step. False while blocked. This flag never requests a turn or drives automatic execution. Pause, cancellation and completion have separate controls.'},
     revisionReason: {type: 'string', minLength: 1, maxLength: 2048},
     inputRevisions: {type: 'array', maxItems: 100, items: {type: 'object', properties: {
       path: {type: 'string', minLength: 1, maxLength: 4096}, observed: OBSERVED_FILE,
@@ -138,7 +139,7 @@ const MANAGE_TOOL = Object.freeze({
     }, required: ['path', 'observed', 'reason'], additionalProperties: false}},
     unresolved: {type: 'array',
       items: {type: 'string', minLength: 1, maxLength: 2048},
-      description: 'Omit to inherit. Up to 32 items, or the saved count for retained interruption items within the shared size limit. On a long input, reduce items only after the same receipt is verified and bound. At most 32 meets the older item limit. Verify older input recovery separately.'},
+      description: 'Omit to inherit. Allow 32 items or the saved interruption count within the same size limit. For long inputs, verify and bind the same receipt before reducing items. Older builds allow 32. Check their input recovery separately.'},
     resumeReason: {type: 'string', minLength: 1, maxLength: 2048},
     reason: {type: 'string', minLength: 1, maxLength: 2048,
       description: 'Required for pause, unbound receipt retirement and user-cancelled retirement.'},
@@ -711,7 +712,9 @@ function manageTaskState(params, recover = null) {
         || own(args, 'unresolved') && (!Array.isArray(args.unresolved)
           || args.unresolved.some(value => !boundedText(value, 2048))
           || args.unresolved.reduce((size, value) => size + value.length + 3, 0) > 32 * (2048 + 3))) {
-      return rejected('invalid-task-state-binding');
+      const error = rejected('invalid-task-state-binding');
+      if (Array.isArray(args.outputs) && !args.outputs.length) error.value.recoveryHint = FILE_OUTPUT_HINT;
+      return error;
     }
   } else if (args.action === 'pause') {
     if (!own(args, 'reason') || !boundedText(args.reason, 2048)) return rejected('invalid-task-state-pause');

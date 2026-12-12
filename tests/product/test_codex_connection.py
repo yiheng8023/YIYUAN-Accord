@@ -637,6 +637,7 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual(fields['action']['enum'], ['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin'])
         self.assertIn('Bind requires result, inputs, outputs, nextAction and canContinue', manage_tool['description'])
         self.assertIn('adoptedReview.sha256 as reviewedAdoptedHistorySha256', manage_tool['description'])
+        self.assertIn('Pause needs a checkpoint', manage_tool['description'])
         for field in ('result', 'inputs', 'outputs', 'nextAction', 'canContinue'):
             self.assertIn('Required for bind', fields[field]['description'])
         feasibility = fields['canContinue']['description']

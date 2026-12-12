@@ -16,6 +16,10 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 ## 调用前：取得可用的最新观察
 
+先判断任务是否有文件交付。新任务只需要在对话里给出结论时，直接在原生对话中保留暂停条件、未完事项和下一步。不要编造文件路径，也不要为此创建空文件。已有检查点时，先核对原合同，保留仍有效的输出要求和暂停条件。
+
+`bind` 至少需要一个约定的交付文件路径。文件可以稍后创建。没有受保护输入时可传 `inputs: []`。在 `3.3.21-dev.4` 中，其他参数有效但传入 `outputs: []` 时，MCP 返回 `invalid-task-state-binding` 和 `effect: "not-requested"`，并在 `recoveryHint` 中说明文件要求。原样重试无法补齐条件。`pause` 只适用于已绑定的检查点。
+
 先通过宿主已获授权的原生 MCP 路径调用 `inspect_task_state`，参数为 `{cwd: absoluteWorkspace}`。确认返回 `checkpoint.state === "observed"`，读取 `checkpoint.snapshot` 的当前 `epoch`、`revision`、完整合同、pause 与恢复标志。每次管理调用都取同一次最新观察的 epoch/revision；更新后的 revision 再 inspect 取得。旧 `checkpoint.epoch` 是上次绑定依据，不可替代 snapshot.epoch。缺失或不可用观察保持未决。[读取实现](../runtime/native-state-mcp.cjs)、[snapshot](../runtime/task-checkpoint.cjs)。
 
 `cwd` 是调用者选择的绝对工作区；inputs 路径与每个 outputs.path 均相对该工作区。管理共同必填字段是 cwd、action、epoch、expectedRevision。当前 root/session/turn 身份由原生调用元数据提供；调用者 arguments 不填 session_id、threadId、nativeTurnId 或伪造 metadata。后代共享 session 的身份差异会被拒绝。[参数与身份 guard](../runtime/native-state-mcp.cjs)、[相对路径](../runtime/task-checkpoint.cjs)。
