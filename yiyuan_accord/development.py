@@ -987,6 +987,9 @@ def _release_relations(contract, admission, readback):
         nodes[node_id] = {"id": node_id, "kind": kind, "key": key, "labels": labels,
                           "properties": properties,
                           "sourceRefs": [{"source": "development", "pointer": pointer}, *evidence]}
+        if kind in ("scope", "case"):
+            for i, scenario in enumerate(row.get("scenarios", [])):
+                edge(node_id, "selects-scenario", f"scenario:{scenario}", f"{pointer}/scenarios/{i}")
         return node_id
 
     def edge(source, relation, target, pointer, properties=None, evidence=None):
@@ -1029,6 +1032,14 @@ def _release_relations(contract, admission, readback):
         fields = ("name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle")
         node("duty", duty["id"], {"duties": [duty["id"]]}, f"/acceptance/duties/{index}",
              {"state": "declared", **{field: duty[field] for field in fields}})
+
+    for index, scenario in enumerate(contract.get("environmentControl", {}).get("adaptationScenarios", [])):
+        pointer = f"/environmentControl/adaptationScenarios/{index}"
+        fields = ("trigger", "requiredEffect", "failureOracle")
+        key = node("scenario", scenario["id"], scenario, pointer,
+                   {"state": "declared", **{k: scenario[k] for k in fields}})
+        for offset, duty in enumerate(scenario["duties"]):
+            edge(key, "scenario-maps-to-duty", f"duty:{duty}", f"{pointer}/duties/{offset}")
 
     # The capability map is a dated design review. Only the admission sources
     # below may attach acceptance observations to this maintenance view.
@@ -1247,7 +1258,8 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                 raw = _git(root, "cat-file", "blob", locator)
                 sources["focusedFile"] = {"locator": locator, "sha256": sha256(raw).hexdigest()}
                 nodes[focal]["sourceRefs"].append({"source": "focusedFile", "pointer": ""})
-            else:
+            elif nodes[focal]["kind"] != "scenario":
+                # Other cases in a selected scope may exercise different conditions.
                 scope_ids = {key for key in selected if nodes[key]["kind"] == "scope"}
                 selected.update(rel["from"] for rel in edges
                                 if rel["type"] == "case-in-scope" and rel["to"] in scope_ids)

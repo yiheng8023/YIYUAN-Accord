@@ -1209,14 +1209,33 @@ class DevelopmentContractTests(unittest.TestCase):
 
 
 class ReleaseGraphTests(unittest.TestCase):
+    def _contract(self, revision="HEAD"):
+        return json.loads(subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"{revision}:{DEVELOPMENT_FILE}"], env=owned_git_environment()))
+
+    def test_scenario_focus_shows_only_direct_selections(self):
+        for key in ("mid-task-user-steering", "conflicting-extension"):
+            focus = "scenario:" + key
+            view = query_release_graph(ROOT, focus=focus)
+            self.assertTrue(view["valid"], view.get("error"))
+            self.assertIsNone(view["acceptance"])
+            contract = self._contract(view["subject"]["revision"])
+            policy = contract["acceptance"]["admission"]
+            nodes = {n["id"]: n["properties"] for n in view["nodes"]}
+            scenario = next(r for r in contract["environmentControl"]["adaptationScenarios"] if r["id"] == key)
+            self.assertEqual(nodes[focus]["failureOracle"], scenario["failureOracle"])
+            expected = {kind + ":" + r["id"] for kind in ("scope", "case")
+                        for r in policy[kind + "s"] if key in r["scenarios"]}
+            self.assertEqual(set(nodes), expected | {focus} | {"duty:" + d for d in scenario["duties"]})
+            self.assertEqual({e["from"] for e in view["edges"] if e["to"] == focus}, expected)
+
     def test_duty_focus_traces_design_host_interfaces_and_declared_cases(self):
         view = query_release_graph(ROOT, focus="duty:research-learning-and-reuse")
         self.assertTrue(view["valid"], view.get("error"))
         self.assertEqual((view["domain"], view["state"], view["acceptance"]), ("maintenance", "declared", None))
         nodes = {node["id"]: node for node in view["nodes"]}
         duty = nodes["duty:research-learning-and-reuse"]
-        policy = json.loads(subprocess.check_output(
-            ["git", "-C", str(ROOT), "show", view["subject"]["revision"] + ":" + DEVELOPMENT_FILE]))
+        policy = self._contract(view["subject"]["revision"])
         definition = next(row for row in policy["acceptance"]["duties"] if row["id"] == duty["key"])
         mapping = next(row for row in policy["capabilityMap"]["accord"] if row["dutyId"] == duty["key"])
         self.assertEqual(duty["properties"]["failureOracle"], definition["failureOracle"])
@@ -1242,8 +1261,7 @@ class ReleaseGraphTests(unittest.TestCase):
         raw = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{source}"])
         self.assertEqual(view["sources"]["focusedFile"], {
             "locator": f"{revision}:{source}", "sha256": hashlib.sha256(raw).hexdigest()})
-        policy = json.loads(subprocess.check_output(
-            ["git", "-C", str(ROOT), "show", f"{revision}:{DEVELOPMENT_FILE}"]))["acceptance"]["admission"]
+        policy = self._contract(revision)["acceptance"]["admission"]
         declared = {row["id"] for row in policy["cases"] if source in row.get("packageFiles", [])}
         direct = [edge for edge in view["edges"]
                   if edge["to"] == "file:" + source and edge["from"].startswith("case:")]
@@ -1265,9 +1283,7 @@ class ReleaseGraphTests(unittest.TestCase):
                          {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
 
     def test_host_focus_traces_runtime_and_bundled_guidance_to_their_sources(self):
-        development = json.loads(subprocess.check_output(
-            ["git", "-C", str(ROOT), "show", f"HEAD:{DEVELOPMENT_FILE}"]))
-        projection, = development["delivery"]["hostProjections"]
+        projection, = self._contract()["delivery"]["hostProjections"]
         host_id = "host-projection:" + projection["id"]
         view = query_release_graph(ROOT, focus=host_id)
         self.assertTrue(view["valid"], view.get("error"))

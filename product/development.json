@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6303744,
+      "maxProductCodeAndTestBytes": 6305792,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 4 KiB more for Pi prompt coexistence, package reference tracing and regression tests covering missing dependencies and mixed loads. Keep the five percent reserve, tracked file count and primary instruction limits. Reassess measured cost and retained value at freeze."
+      "rationale": "Allow 4 KiB for Pi coexistence and package dependency checks, then 2 KiB for direct scenario queries and their regression test. Derive relations from existing declarations to avoid a second inventory or runtime instructions. Keep the five percent reserve, tracked file count and primary instruction limits. Reassess measured cost and retained value at freeze."
     }
   },
   "source": {
@@ -6538,7 +6538,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r244",
+    "revision": "r245",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

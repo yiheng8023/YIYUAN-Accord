@@ -37,6 +37,10 @@
 
 **机器可追到哪里。** [开发声明](../../product/development.json)中的 13 项职责在 19 个案例里都有引用，覆盖 17 个范围。A01–A08 合计 52 项结果义务，当前案例均绑定 Codex。用 `python -B -m yiyuan_accord release-graph --revision <commit> --focus A04` 查已提交定义。验收观察另附 `--run`、`--report-sha256` 和 `--readback-sha256`。职责关联不能代替结果证据。例如 A04 的四项义务侧重纠偏，要主张后续复用还得核实下一次采用。其他宿主按各自入口补证，不能继承 Codex 资格。
 
+**环境变化由哪项案例检查？** 先用 `--label kind=scenario` 查看环境条件。用 `--focus scenario:mid-task-user-steering` 查任务中途补充或改口会影响哪些职责。沿 `selects-scenario` 分别看明确选择该条件的范围和案例。同一范围下，普通故障恢复案例没有检查中途改口，不能从另一个案例借用这个结论。
+
+遇到没有直接关联的情形，先看它会不会改变当前交付或对外承诺。会改变时核对实测原件，缺证据就补测或收窄声明。沿用原生能力已经满足的工作。只在需要时补案例，保留尚无结论的条件。[当前差距](PLAN-v3.3.md#scenario-coverage-3321)
+
 <a id="capability-reassessment"></a>
 
 ### 如何判断是否漏选了更合适的能力

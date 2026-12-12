@@ -1059,6 +1059,13 @@ two endpoints remain in the view. Query results can include isolated nodes.
   the mapped host interfaces and their source references. The design review
   records its proposed probe. Task-time availability and candidate acceptance
   need observations from their respective owners.
+  For a change in working conditions, try `--focus scenario:conflicting-extension`.
+  Each scenario names its trigger, expected effect and failure criterion.
+  Follow `scenario-maps-to-duty` to the responsibilities it may affect.
+  Each scope and case that explicitly names this scenario has its own
+  `selects-scenario` edge. A case can cover just part of its scope.
+  An empty case selection leaves behavior under this condition open.
+  Scenarios remain declarations even when a related case has passed.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
