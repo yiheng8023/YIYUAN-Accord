@@ -28,13 +28,19 @@ Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配�
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请 agent 核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。适配器 `3.3.19-claude-dev.5` 在 CLI 2.1.332 新开和恢复会话时均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[构建](docs/architecture.md#local-claude-code-candidate) · [CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[构建](docs/architecture.md#local-pi-extension) · [Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。拿到试用文件后，可以请你电脑上的 agent 先查 Pi 是否已加载 Accord，再帮你试用一次，保留现有设置。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[试用与构建](docs/architecture.md#local-pi-extension) · [Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。在一次实模任务中，随附的无头运行时 0.2.2-rc.5 在用户未指定 Skill 时读取了两份共享 Skill。启停两组均通过该任务的八项检查。[配对实测](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
 | <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[构建](docs/architecture.md#local-antigravity-preview) · [版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 ## 开始使用
 
-先在[宿主表](#我的-agent-能用-accord-吗)中找到你使用的应用。试用源码预览时，请按对应行的链接查看构建和使用说明。DeepSeek Harness 用户可查看项目级 Skill 的首用指引。
+直接告诉 agent 你想做什么、哪些事先别做。例如，“把这些记录整理成给小林的待办。先给我看草稿，发不发由我决定。”
+
+想试用 Accord，可以在你平时用的应用里问 agent。
+
+> 帮我查一下，在我用的应用里能不能用 GitHub 上的 yiheng8023/YIYUAN-Accord。保留我原来的设置。需要安装或启用什么，先告诉我会有什么变化，等我同意。
+
+agent 可以从[宿主表](#我的-agent-能用-accord-吗)查到使用方法，分清哪些已发布、哪些可试用、哪些还在验证。
 
 ### 安装 ChatGPT/Codex 正式版插件 3.3.20
 

@@ -28,13 +28,19 @@ Version 3.3.20 adds a relation graph for people and agents. In a Codex task, it 
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the agent to check your build. With Remote, the plugin runs on the connected computer. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** With adapter `3.3.19-claude-dev.5`, CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [Build](docs/architecture.md#local-claude-code-candidate) · [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Load the extension for a local session. Pi 1.8.0 listed Skills from trusted project roots. With a local mock server, `/skill:name` sent the original instructions in the request. [Build](docs/architecture.md#local-pi-extension) · [Skill discovery and use](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** For a one-time trial, ask your local agent to check whether Accord is already active and help you try the file without changing your settings. Pi 1.8.0 listed Skills from trusted project roots. With a local mock server, `/skill:name` sent the original instructions in the request. [Try or build](docs/architecture.md#local-pi-extension) · [Skill discovery and use](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** In one task with a live model, the bundled headless runtime 0.2.2-rc.5 read two shared Skills without being asked to use them. Both groups passed all eight task checks. [Paired task](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [First-use guide](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
 | <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **Source preview.** CLI 1.5.24 validated one rule and five Skills. ACP 1.5.19 honored write approvals and denials. In a project-scoped test, Desktop 2.36.0 remembered a pause after interruption and stopped on a denied write. [Build](docs/architecture.md#local-antigravity-preview) · [Version recheck](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP and Desktop results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 ## Get started
 
-Find your application in the [host table](#where-can-i-use-accord). For a source preview, follow the build and usage notes in its row. The DeepSeek Harness guide covers project Skills.
+Tell your agent what you want done and what to leave alone. For example, “Turn these notes into a checklist for Lin. Show me the draft first. I'll decide whether to send it.”
+
+To try Accord, you can ask the agent in the app you already use.
+
+> Check what I can use here from yiheng8023/YIYUAN-Accord on GitHub. Keep my settings. If anything needs installing or enabling, tell me what would change and ask me first.
+
+The [host table](#where-can-i-use-accord) gives the agent setup instructions and shows which options are released, in preview or still being evaluated.
 
 ### Install the 3.3.20 release for ChatGPT/Codex
 

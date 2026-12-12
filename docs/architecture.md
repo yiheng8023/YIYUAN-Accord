@@ -243,28 +243,43 @@ creates a parent directory containing the plugin and build records.
 
 ### Local Pi extension
 
-Use **one Accord version per session**. Before adding `-e`, check `pi list`
-and the extensions loaded by this profile and project. Reuse a matching copy.
-If another version is active, try the new file in an isolated profile or make
-an authorized switch. Keep the previous file and its digest for rollback.
-[Pi loads local packages by path](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
-A second path can supply [both versions of the guidance](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321).
+**Trying a file someone prepared.** With Pi installed, you need only the
+verified `.mjs` file. You can ask your local agent to handle the details.
 
-Build a self-contained extension from the same English foundation and the scope,
-action and verification sections of the ordinary-task guidance. Choose a new
-output file. Skip this example if you want to keep Accord off. Check the
-extensions your project and profile load. Run the example only if neither
-loads Accord. Start at the repository root in a POSIX shell or PowerShell 7+.
+> Help me try the attached Accord file in Pi once. Keep my settings and
+> check whether Accord is already running before you load it.
+
+**For the agent on the receiving computer.** Check the source and the user's
+choice to run the file. Use **one Accord version per session**. Check
+`pi list`, profile and project extensions, and explicit startup paths.
+Reuse a matching copy. If another copy might load, keep it intact and offer
+an isolated trial. Respect an explicit opt-out. An authorized switch should
+preserve the old file and digest for rollback.
+
+If Accord is absent, start a fresh Pi process in the intended project with
+`-e` and the verified file's quoted absolute path.
+For a standalone trial in the folder containing `accord-trial.mjs`, the
+equivalent command is `pi -e "./accord-trial.mjs"`. The flag applies to that
+process only. Verify what loaded. Project Skill discovery and trust are separate.
+
+**Preparing a file for someone else.** From the source root, build to a new
+filename. This bundles the English foundation and the scope, action and
+verification sections of the ordinary-task guidance.
 
 ```sh
-python -B scripts/build_pi_extension.py --output ../accord-pi.mjs &&
-pi -e ../accord-pi.mjs
+python -B scripts/build_pi_extension.py --output ../accord-trial.mjs
 ```
 
-When resuming in another process, reuse an active matching copy. If a
-different version is active, try the new one in an isolated profile and
-project. If Accord is absent, use `pi -e` with the absolute path to the
-verified file. Project Skill discovery and trust are separate.
+The builder reads the file back and returns its filename, SHA-256 and a
+short `recipient` note. Give the sender the file and a forwardable version
+of the note in their language. Address the colleague directly and refer to
+the agent on their computer. The attachment travels alone, so omit the
+sender's paths. Keep the digest in the build record for the agents to compare
+when needed. Neither person needs to calculate or store it. Building a file
+grants no permission to send or run it.
+
+[Pi loads local packages by path](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
+A second path can supply [both versions of the guidance](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321).
 
 At [`before_agent_start`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#before_agent_start)
 the extension adds missing guidance in its own prompt section so later
@@ -274,8 +289,7 @@ skips the addition and warns once. A later legacy copy can still append
 its text. Check `pi list`, project settings and `-e`, then start a fresh
 session with one verified copy. Resuming can retain historical text.
 Pi owns its tools, permissions, session and cancellation.
-The generated file is self-contained. `-e` adds it for this process and
-leaves other enabled extensions active. Use the flag on a later run only
+`-e` leaves other enabled extensions active. Use the flag on a later run only
 if Accord would otherwise be absent. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 records which instructions reached the model and what each arm delivered.
 

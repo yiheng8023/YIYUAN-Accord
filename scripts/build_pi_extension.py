@@ -1,7 +1,9 @@
 """Build a self-contained, session-scoped Pi extension for ordinary tasks."""
 
 import argparse
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 
 if __package__:
@@ -41,7 +43,15 @@ def build(output):
         raise ValueError("Expected one guidance slot in the Pi extension")
     if output.suffix != ".mjs":
         raise ValueError("Use a new .mjs file for the native Pi extension")
-    write_new_projection(output, template.replace(slot, json.dumps(parts)).encode("utf-8"))
+    data = template.replace(slot, json.dumps(parts)).encode("utf-8")
+    write_new_projection(output, data)
+    try:
+        with output.open("rb") as file:
+            if file.read(len(data) + 1) != data:
+                raise ValueError(f"Created {output} but its contents changed. Do not share it.")
+    except OSError as error:
+        raise OSError(f"Created {output} but could not verify it: {error}") from error
+    return sha256(data).hexdigest()
 
 
 if __name__ == "__main__":
@@ -49,6 +59,19 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path, help="A new .mjs file for pi -e")
     args = parser.parse_args()
     try:
-        build(args.output)
+        digest = build(args.output)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+    receipt = json.dumps({
+        "file": args.output.name,
+        "sha256": digest,
+        "recipient": ("Ask your local agent to check for an existing copy of Accord in Pi "
+                      "and help you try this attachment once without changing your settings."),
+    }).encode("ascii") + b"\n"
+    # Report a lost receipt here, before buffered stdout can fail at shutdown.
+    try:
+        if os.write(1, receipt) != len(receipt):
+            raise OSError("Incomplete receipt")
+    except OSError as error:
+        parser.exit(1, f"Created and verified {args.output} (SHA-256 {digest}). "
+                       f"Check the file before retrying. Receipt failed: {error}\n")

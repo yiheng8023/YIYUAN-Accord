@@ -59,9 +59,11 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 先给 agent 材料，再说清你想拿到什么。例如：“请把这两份记录整理成待办，标明哪些已完成、哪些现在能做、哪些要等。每条注明依据。”也可以直接交代要修改什么，或请 agent 核对进度后继续未完工作。你无需先选 Skill、工具或检查点格式。
 
-要把待办交给同事，可以让 agent 从收件人的角度再读一遍。例如，原本由你发报价，后来只改了期限，同事读完不应以为自己可以代发。有歧义时，让 agent 先从原话核实谁负责、哪些事还在暂停，再修改草稿，保留你明确转交的工作。[待办与交接对照](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
+交给同事的待办，agent 应在交付前核对谁负责、哪些事还在暂停。例如，你只改了发报价的日期，草稿就应保留你是发送人。你可以直接指出“我只改了日期”。agent 应按原话修正受影响的内容，保留你明确转交的工作。[待办与交接对照](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
 
-初装只需宿主和 Accord。已启用的 Matt Skills 等工作流会和宿主能力一起按实际任务选择。先考虑哪种方法能让成品更可靠或少返工。你用日常语言表达目标即可，agent 核对并采用适合的工作流，把方法用在成品上。CC Switch 等管理工具按需使用。有实际缺口或可预见的改进时，agent 会比较宿主市场或公开来源。新增安装、启用或信任由你确认。替换或退出已用扩展前，先核接替效果、现有使用方和恢复办法。
+工具、设置和集成交给 agent 按需处理。应用已有的能力够用，就可以直接做。已启用的 Matt Skills 等工作流能提高质量或减少返工时，agent 会按作者允许的方式使用。CC Switch 等管理工具可选。遇到能力缺口或有更好的办法时，agent 应按需比较宿主市场或公开来源中的方案。
+
+例如，你想临时试用一个扩展，又想保留原配置。agent 应先查有无可复用的版本。需要新安装、启用或信任时，它应说明会改变什么、如何恢复，请你决定。由你亲自确认的步骤完成后，agent 应接着核实效果。替换或移除扩展前，还要查清谁在用它、替代方案是否有效、能否恢复。
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
@@ -223,9 +225,11 @@ An inactive or untrusted Accord cannot perform its own missing prerequisites. Th
 
 Give the agent your material and say what you want back. For example, “Turn these two notes into a checklist. Mark what is done, what I can do now, and what has to wait. Name the source for each item.” You can also ask for a change or ask the agent to verify progress and continue. You need not choose the Skills, tools or checkpoint format.
 
-When sharing a checklist, you can ask the agent to reread it from your colleague’s perspective. If you agreed to send a quote and only changed the deadline, the wording should still make it clear that you will send it. If a draft is ambiguous, have the agent check the original instructions for responsibilities and holds before revising it, keeping any work you explicitly reassigned. [Checklist and handoff comparison](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
+Before handing a checklist to a colleague, the agent should check who owns each action and what remains on hold. If you changed only the date for sending a quote, the draft should still name you as the sender. A correction can be as simple as “I only changed the date.” The agent should revise the affected wording against your instructions and keep any work you explicitly reassigned. [Checklist and handoff comparison](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
 
-A fresh installation can use just the host and Accord. If you have enabled workflows such as Matt Skills, the agent considers them alongside host capabilities and selects the ones that improve the result or reduce rework. Describe the goal in your own words. The agent checks how the author allows the workflow to be used and applies it to the work. Managers such as CC Switch are optional. For a material gap or a worthwhile improvement, the agent compares tools from the host marketplace or public sources. You confirm new installation, enablement or trust. Before replacing or removing an extension, check that the alternative works and account for existing users and recovery.
+The agent handles tools, settings and integrations as needed. It can work directly with what the app provides. If enabled workflows such as Matt Skills improve quality or reduce rework, the agent uses them as their authors permit. Managers such as CC Switch are optional. When a capability is missing or a better route looks promising, the agent should compare options from the host marketplace or public sources as needed.
+
+For example, you want to try an extension and keep your settings. The agent should first check for a copy it can reuse. If a new installation, activation or trust decision is needed, it should explain what would change and how to undo it, then ask you to decide. Once you complete a personal approval, the agent should continue and check the result. Before replacing or removing an extension, it should also check who depends on it, whether the alternative works and how to restore the original.
 
 Sometimes the agent can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 

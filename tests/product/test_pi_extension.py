@@ -1,9 +1,12 @@
 """Check that the isolated Pi candidate supplies the portable ordinary-task duties."""
 
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +15,37 @@ from scripts import build_pi_extension as builder
 
 
 class PiExtensionTests(unittest.TestCase):
+    def test_handoff_describes_only_the_verified_attachment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "trial copy.mjs"
+            cmd = [sys.executable, "-B", builder.__file__, "--output", str(file)]
+            receipt = json.loads(subprocess.check_output(cmd))
+            self.assertEqual(receipt["file"], file.name)
+            self.assertEqual(receipt["sha256"], sha256(file.read_bytes()).hexdigest())
+            self.assertNotIn(tmp, receipt["recipient"])
+            self.assertIn("your local agent", receipt["recipient"])
+            self.assertNotIn("pi -e", receipt["recipient"])
+            file.write_bytes(b"keep")
+            retry = subprocess.run(cmd, capture_output=True)
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertEqual((retry.stdout, file.read_bytes()), (b"", b"keep"))
+
+            second = file.with_name("second.mjs")
+            reader, writer = os.pipe()
+            os.close(reader)
+            with os.fdopen(writer, "wb") as closed:
+                result = subprocess.run([*cmd[:-1], str(second)], stdout=closed, stderr=subprocess.PIPE)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Created and verified", result.stderr)
+            self.assertEqual(sha256(second.read_bytes()).hexdigest(), receipt["sha256"])
+
+    def test_changed_output_fails_readback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "trial.mjs"
+            with patch.object(builder, "write_new_projection", lambda p, data: p.write_bytes(data + b"!")):
+                with self.assertRaisesRegex(ValueError, "contents changed"):
+                    builder.build(file)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is required to load a Pi extension")
     def test_native_event_preserves_existing_guidance_and_does_not_duplicate_it(self):
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes()
