@@ -5,10 +5,10 @@
 [The v3.3 consensus and plan](operations/PLAN-v3.3.md) owns current decisions,
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
-is the machine validation projection. The published 3.3.19 baseline and the 3.3.20
-candidate distribute the applicable ChatGPT/Codex adaptation. The
-[host table](../README.md#where-can-i-use-accord) lists source previews and
-observations for other hosts. The separate Claude Code candidate is built locally.
+is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
+distinguishes the 3.3.20 ChatGPT/Codex release from previews and observations.
+Each adapter implements the shared responsibilities through its host's own interfaces.
+[Qualification](operations/ACCEPTANCE-v3.3.md#host-qualification) applies separately to each host.
 
 <a id="design-to-host"></a>
 
@@ -17,7 +17,7 @@ observations for other hosts. The separate Claude Code candidate is built locall
 ```mermaid
 flowchart TD
     D["Accord's design<br/>Coordination, continuity, verification"]
-    A["ChatGPT/Codex adapter<br/>Skills, Hooks, state tools"]
+    A["Host adapter<br/>Supported guidance, tools and events"]
     H["Host<br/>Model or agent"]
     U["User<br/>Goal, limits, permission"]
     E["Relevant capabilities<br/>Host tools, plugins and external services"]
@@ -37,7 +37,7 @@ See the [reader-facing example](../README.md#how-it-works) and the [detailed sys
 
 In Codex, events such as task startup give Accord an opportunity to supply
 guidance. The host model interprets the user's goal and decides whether a
-workflow would help. The development adapter can search the host's installed
+workflow would help. The 3.3.20 Codex adapter can search the host's installed
 catalog by words in workflow names and descriptions, including workflows omitted
 from the model's initial list. It can also show enabled descriptions for
 semantic comparison across languages. For an explicit-only workflow, the

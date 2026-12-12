@@ -16,27 +16,31 @@
 
 **让工具适应人，而非人适应工具。**
 
-YIYUAN Accord 是开源的人与 AI 协作系统。你可以直接说想完成什么。AI agent 会与宿主一起理解需求、选择能力、推进任务并核对结果。你不必先研究宿主的设置、选项、模型、工具和工作流程，再亲自把它们组织起来。
+YIYUAN Accord 是开源的人与 AI agent 协作系统。你只需说清想要的结果，agent 就能结合你所用应用里的工具，安排工作、执行任务并核对结果。
 
-Accord 同时服务人和机器。你可以用自然语言表达目标，查看结果及其依据。在受支持的宿主中，agents 和宿主组件可以读取结构化的任务目标、相关输入和未决责任，用于协调和接续工作。
+Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配方式工作。你可以用自然语言查看结果和依据。在支持的宿主中，agent 还能读取结构化的目标、输入和未完事项，接续工作。
 
-3.3.20 加入人与 agent 都能查询的关系图。执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
 
 ## 我的 agent 能用 Accord 吗？
 
-| 图&NoBreak;标 | 你使用的应用 | 当前可以怎么用 |
+| 图&NoBreak;标 | 你使用的应用 | 分发状态与实测范围 |
 | :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Codex 插件 3.3.20**。可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请 agent 核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请 agent 核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。可单独构建适配器。CLI 2.1.332 新开和恢复会话均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[构建](docs/architecture.md#local-claude-code-candidate) · [CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。可为一次本地会话加载扩展。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[构建](docs/architecture.md#local-pi-extension) · [Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。在一次实模任务中，随附的无头运行时 0.2.2-rc.5 在用户未指定 Skill 时读取了两份共享 Skill。启停两组均通过该任务的八项检查。[配对实测](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[构建](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter) · [版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 ## 开始使用
 
-第一次用，可以先下载并打开 ChatGPT 桌面应用，选择 Codex，把下面这句话发给 agent。已有 Codex CLI 的用户也可以直接在其中发送。[桌面应用与下载](https://learn.chatgpt.com/docs/app)
+先在[宿主表](#我的-agent-能用-accord-吗)中找到你使用的应用。试用源码预览时，请按对应行的链接查看构建和使用说明。DeepSeek Harness 用户可查看项目级 Skill 的首用指引。
 
-> 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用当前正式版。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自点允许时，告诉我在哪里点，再帮我核实新任务实际加载了哪个版本。
+### 安装 ChatGPT/Codex 正式版插件 3.3.20
+
+在 [ChatGPT 桌面应用](https://learn.chatgpt.com/docs/app)中选择 Codex，或打开 Codex CLI。使用你平时的配置，把下面这段话发给 agent。
+
+> 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用 YIYUAN Accord 的 Codex 正式版插件。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自点允许时，告诉我在哪里点，再帮我核实新任务实际加载了哪个版本。
 
 首次安装或更新后，点击桌面对话输入框旁的钩子（Hook）提示，或打开「设置 → 钩子 → YIYUAN Accord」。逐项审阅，对你同意的项点击界面显示的「允许」或「信任」。在 CLI 中输入 `/hooks` 即可审阅。钩子让宿主能在任务开始等时机加载 Accord。
 
@@ -47,7 +51,7 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
 
-正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。通过 Codex CLI 或 ChatGPT 桌面端安装。本版公开分发 Codex 插件。Claude Code、Antigravity、Pi 和 DeepSeek Harness 的源码预览或宿主实测见上表。待实际本机编排与执行可核验后，再正式验收 Work Local。见[入口说明](docs/user-guide.md#当前入口与运行条件)。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。Work Local 待核实本机执行。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
 1. **登记插件来源。** 用下方命令登记 v3.3.20。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
@@ -62,7 +66,7 @@ Accord 同时服务人和机器。你可以用自然语言表达目标，查看�
 
 </details>
 
-### 可选推荐
+## 可选推荐
 
 想给 agent 添加现成的工作流或工具时，再按需选择下面两项。
 
@@ -86,7 +90,7 @@ flowchart TD
 
 你只需把目标告诉 agent。它可按任务需要组合宿主工具、已启用的 Skill、集成和可靠来源。第三方 Skill 和管理工具按需安装。
 
-你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
 
 ## 它要解决什么问题
 
@@ -112,13 +116,13 @@ flowchart TD
 ## 使用前需要知道
 
 - 你的模型、推理强度和使用限制继续有效；Accord 不能越过宿主权限、替你启用已关闭的功能，也不要求先重置现有环境。你可以自行决定是否启用 subagent。
-- Accord 使用宿主已有的模型和上下文窗口。源对话的长程运行由你选择的宿主能力控制。经授权的交接可以在接收方发起原生回合。
-- 启用输入 Hook 后，根任务输入会保留在本机用于恢复，可能包含敏感文字；退出会话不一定立即删除。见[隐私与保存](docs/user-guide.md#输入保存与隐私)。
+- 模型、上下文窗口和长任务的运行方式由宿主控制。在 Codex 中，经授权的交接可以让接收方在另一条对话中继续执行。
+- 启用 Codex 输入 Hook 后，根任务输入会保留在本机用于恢复，可能包含敏感文字；退出会话不一定立即删除。见[隐私与保存](docs/user-guide.md#输入保存与隐私)。
 - 额外协调可能增加上下文、耗时和计算开销。已有验收和 CI 各有适用范围，不能替代普通使用中的收益对照。见[版本与证据](docs/user-guide.md#版本与证据)。
 
 ## 进一步了解与参与
 
-[用户指南](docs/user-guide.md#中文使用指南) · [设计与当前计划](docs/operations/PLAN-v3.3.md) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md) · [接续与历史导航](docs/operations/CONTINUATION.md) · [公开宿主证据与 PR 索引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [更新日志](CHANGELOG.md)
+[用户指南](docs/user-guide.md#中文使用指南) · [设计与当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md) · [接续与历史导航](docs/operations/CONTINUATION.md) · [公开宿主证据与 PR 索引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [更新日志](CHANGELOG.md)
 
 开发、评估和维护检查见[贡献指南](CONTRIBUTING.md)；遇到问题可以先用自己的话说明期望和实际结果，见[支持说明](SUPPORT.md#支持说明)。请勿公开凭据或私密会话原文，安全问题按[安全政策](SECURITY.md)报告。
 

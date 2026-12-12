@@ -22,7 +22,7 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 若细节标为 `omitted-bounded-result`，先读 `checkpointSource.path` 的完整字节，对实际解析的同一份字节计算 SHA-256 并比对 checkpointSource.sha256，取得完整合同。保存文件只有基线/谓词；当前业务文件观察需另行检查。依赖动作前再次 inspect 并核对当前输入、epoch、revision、digest、pause 与恢复标志；变化或未知仍未决，不能把省略字段当空值。[超长返回](../runtime/native-state-mcp.cjs)、[架构：完整状态与有界返回](architecture.md#current-candidate-and-scoped-connections)。
 
-在工具列出 `applicationGraph` 的 3.3.20 开发包中，可用
+在 Codex 3.3.20 插件中，若工具列出 `applicationGraph`，可用
 `{cwd: absoluteWorkspace, applicationGraph: true}` 查看当前任务的目标、未决及接续关系。
 工具同时列出 `applicationGraphFocus` 时，可加入检查点中登记的准确工作区相对路径，
 例如 `{cwd: absoluteWorkspace, applicationGraph: true, applicationGraphFocus: "docs/requirements.md"}`。

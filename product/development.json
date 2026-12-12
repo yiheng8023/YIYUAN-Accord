@@ -44,7 +44,7 @@
     },
     "rule": "Follow PLAN current-work. The maintainer authorized loading the candidate for development on their own Codex entry. Public installation uses the published source. Other distribution and persistent installations require their own authority."
   },
-  "baselineRole": "Released 3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62 is the public baseline. PLAN records the exact branch and tag CI, local qualification and public marketplace checkout. Earlier entry and comparison observations retain their original versions.",
+  "baselineRole": "The public baseline is v3.3.20 at dec97f94060b9903b6a81778e18ff91bdf1f478e. PLAN links the release, CI and host-specific evidence.",
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
     "targetVersion": "3.3.20",
@@ -54,7 +54,7 @@
     ],
     "additionalHostAdaptation": "deferred",
     "scopeRule": "The 3.3.20 release covers the selected Codex execution and control paths: CLI, Desktop, VS Code, the Remote channel between a phone and its authorized Codex host, and bounded SDK duties. On 2026-11-26 the maintainer chose to defer formal acceptance of local Work until its actual local orchestration and execution can be verified. Independent ordinary Chat research/content modes, web Chat and JetBrains/Xcode integrations remain deferred for this release. Actual loading, interaction, authority, continuity, recovery, verification and exit remain required for selected paths. Shared Linux/macOS CLI and standard hosted CI remain. The current local Claude Code development candidate is tracked separately in PLAN. The futureAdaptationCandidates list identifies possible hosts. PLAN r134 begins parallel development investigations for Pi, DeepSeek Harness and Google Antigravity alongside common-source, ChatGPT/Codex and Claude Code maintenance. For Google Antigravity, consider the CLI, standalone desktop agent and shared-core entry points, starting with the official VS Code extension. Reuse qualified core behavior and check entry-specific loading and user controls. Other IDE extensions depend on their actual agent integration. The first-party Antigravity IDE and Cursor IDE are not separately selected. Future adaptation keeps no preset release version or schedule. Public-directory listing is optional and does not block product iteration or value evaluation.",
-    "sourceDecision": "The verified public baseline is v3.3.19 at f9eae894ca87f188cf39dff250a0e2b100070f62. The v3.3.20 installation examples apply after the matching release tag exists. A matching Skill exposes its permitted use and partial-delivery paths. R155 follows an observed tool failure across the same turn's reasoning or progress, with a bounded read of the persistent native record. Verify whether the requested work was delivered, who first chose each capability, what happened after failure and whether any shared effects remain. Retain the existing delegated Skill, child settings, takeover and cold-start requirements. Claude, Pi, DeepSeek and Antigravity keep their separate scopes.",
+    "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -132,8 +132,8 @@
   },
   "delivery": {
     "version": "3.3.20",
-    "publicInstallationSource": "f9eae894ca87f188cf39dff250a0e2b100070f62",
-    "rule": "Use the recorded tag for verified public installation. The 3.3.20 candidate examples depend on publication of their matching tag. Verify installed bytes, actual Hook and MCP generations, unprompted selection and consequential task progress on the relevant entry.",
+    "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
+    "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
@@ -1403,7 +1403,7 @@
           "package-lifecycle",
           "native-replacement-and-retirement"
         ],
-        "procedure": "当前3.3只绑定适用OpenAI入口。区分源码、注册、启用、缓存、任务实际加载及已有未完责任；以执行前的新鲜来源核对为准。早前Codex和Claude停用的观察仅保留历史效力，不作为当前安装状态。开发候选可在已有授权内隔离验证；共享安装、更新及发布后部署分别核对实际权限、精确包、宿主差异和恢复者。旧单次安装例外不授予新权限。 安装前按身份/来源、适用版本、执行位置和作用域查询现有盘点；健康匹配复用，停用/失联、升级/修复及异环境部署分别判断，库存未知不当作缺失，相关条件变化后在副作用前复核。普通查重行为另验，不由有意重试的隔离生命周期案例代替。",
+        "procedure": "按当前计划核对每个宿主的适用入口和分发状态。区分源码、注册、启用、缓存、任务实际加载及已有未完责任；以执行前的新鲜来源核对为准。早前Codex和Claude停用的观察仅保留历史效力，不作为当前安装状态。开发候选可在已有授权内隔离验证；共享安装、更新及发布后部署分别核对实际权限、精确包、宿主差异和恢复者。旧单次安装例外不授予新权限。 安装前按身份/来源、适用版本、执行位置和作用域查询现有盘点；健康匹配复用，停用/失联、升级/修复及异环境部署分别判断，库存未知不当作缺失，相关条件变化后在副作用前复核。普通查重行为另验，不由有意重试的隔离生命周期案例代替。",
         "exit": "用户所需生命周期与失败后态成立，且变更/卸载后仍有可用执行者完成必要恢复与核验。安装登记、实际激活、市场缓存和受影响配置分别取证；未更新而旧包不变不能证明保护。该项未通过只约束依赖它的工作与整版资格。",
         "qualityAxes": [
           "functional-coverage",
@@ -6498,7 +6498,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Advance 3.3.20 toward publication under the existing conditional authorization. Close the agreed functions through the applicable ordinary entries, prioritizing effects and evidence that can change the release decision. Keep the maintenance and application graphs, standards, machine contract and user guidance aligned with the owning sources. Accord's real development and maintenance supply work and evidence. Verify the changed effects and consequential recovery paths. Reuse applicable original evidence with its original identity. Freeze the exact candidate after the required functions are available, then conduct the independent final-candidate review and current qualification, hosted and publication checks. Ask for the user's participation only when a decision or personal operation requires it. Pi, DeepSeek, Antigravity and shared-source work retain the scopes and open questions in PLAN.",
+    "work": "Develop 3.3.21 from published 3.3.20. P0 covers Codex continuity, host changes, native replacement and reversible packaging, starting with Antigravity. P1 includes parallel Claude Code, Pi and DeepSeek Harness qualification, on-demand explanations, comparisons, video and opt-in experiments. Follow PLAN current-work for scope and evidence. Qualify each host separately. The frozen 3.3.20 delivery projection grants no later publication authority.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. Use the same-host Accord enabled/disabled comparisons for long-term incremental value as usable compositions become available. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6527,7 +6527,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r233",
+    "revision": "r237",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
