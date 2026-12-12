@@ -35,15 +35,15 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。已经安装的用户可直接看[更新步骤](#排查更新与退出)。
 
-1. 核对当前宿主、运行时、已有配置和插件，以及正式发行的精确 tag。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 先看目标入口是否已登记所需版本的来源。尚未登记时，你或已获授权的 agent 可通过宿主支持的插件管理入口登记来源。终端可用下方命令。如需旧版，请参阅 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+1. 先确认你希望启用 Accord，且宿主和组织允许使用插件。若希望保持停用或当前不允许使用，到此即可。核对目标入口、运行时和配置目录，再对照正式发行的 tag 检查已有来源和插件版本。同名来源或已装版本不符时，先看[更新步骤](#排查更新与退出)。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
+2. 已登记目标来源就跳过这条命令。缺少来源时，你或已获授权的 agent 可用宿主的插件管理入口登记。若用终端，先确认它和目标入口使用同一 Codex 配置目录，包括自定义的 `CODEX_HOME`。如需旧版，请参阅 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
-   这条命令将来源登记到当前终端进程实际使用的 Codex 配置目录。如果目标入口使用自定义配置目录（例如通过 `CODEX_HOME` 指定），安装执行者应使用同一配置目录登记来源，并确认目标入口能看到 `yiyuan-accord`。CLI 在 `/plugins` 中切到该来源，查看 YIYUAN Accord，未安装时再安装；桌面使用实际可用的插件目录与来源入口。本项目来源不等于已被官方公共目录收录。
-3. 确认宿主或组织允许使用插件，核对目标范围内 Accord 的当前状态。CLI 的 [`/plugins`](https://learn.chatgpt.com/docs/plugins) 中，`Space` 会切换已安装项的状态。只有当前停用且你希望启用时，才按一次。桌面端分别核对全局插件开关和 Accord 的开关。如果想保持停用，就到此为止。
+   确认目标入口能看到 `yiyuan-accord`。仅在缺少 YIYUAN Accord 时，从 CLI 的 `/plugins` 中选择该来源安装，或在桌面插件目录中安装。登记仓库来源不代表已进入官方公共目录。
+3. 核对目标范围内 Accord 的当前状态。CLI 的 [`/plugins`](https://learn.chatgpt.com/docs/plugins) 中，`Space` 会切换已安装项的状态。只有当前停用且你希望启用时，才按一次。桌面端分别核对全局插件开关和 Accord 的开关。
 4. **首次安装和每次更新后，手动允许 Hook。** 当前桌面实机使用中，用户均需审阅 Accord 的当前 Hook。按界面显示点击“允许”或“信任”，即可确认该 Hook。可在 **设置 → 钩子 → YIYUAN Accord** 管理，也可点击对话输入区的钩子提示进行允许；存在未信任 Hook 时会出现该提示，允许后消失。CLI 输入 `/hooks` 审阅并信任；其他版本、入口和回退流程由安装执行者核对实际支持的确认方式。没有可用路径时明确报告限制，不据安装成功声称已生效，也不把另一 CLI 的信任状态直接外推到桌面。安装、启用或声明字节相同都不能替代用户确认。不要用手工修改信任摘要或全量放行代替审阅。当前[官方信任规则](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)说明未获信任的插件 Hook 会被跳过，CLI 操作见[审阅与信任](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)。
 5. 核对插件来源、版本、实际 Hook 参与和所需的 MCP 连接。首次安装按所用版本完成会话初始化。升级或回退时保留原任务的暂停与未完工作，完成宿主要求的确认后，先查原会话能否加载目标版本。原会话无法切换时，再按该入口支持的方式重载或接续任务。
 
@@ -197,15 +197,15 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient. If you already use Accord, see the [update steps](#troubleshooting-updates-and-exit).
 
-1. Check the host, runtime, existing configuration/plugins and exact official release tag. Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Check the marketplace in the target entry. If the intended release is missing, register it through a supported plugin manager or ask an authorized agent to do so. For a terminal, use the command below. For the previous release, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+1. Stop here if you want Accord to stay off or if the host or organization disallows plugins. Check the target entry, runtime and configuration directory. Compare the marketplace source and any installed version with the intended release tag. If a source with the same name points elsewhere or the installed version differs, follow the [update steps](#troubleshooting-updates-and-exit). Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
+2. Skip the command if the intended source is already registered. If it is missing, you or an authorized agent can add it through the plugin manager. Before using the terminal, make sure it uses the same Codex configuration directory as the target entry, including any custom `CODEX_HOME`. For the previous release, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
    ```
 
-   This registers the source in the Codex configuration directory used by the terminal process. If the target entry uses a custom directory, for example through `CODEX_HOME`, register the source using that same directory and verify that `yiyuan-accord` appears in the target entry. In CLI `/plugins`, select that source and install YIYUAN Accord if it is missing. On desktop use the actual plugin directory/source entry. A repository marketplace is not a listing in the official public directory.
-3. Confirm that the host or organization permits plugins and check Accord in the intended scope. In the CLI [`/plugins` menu](https://learn.chatgpt.com/docs/plugins), `Space` toggles an installed item. Press it once only if Accord is off and you want it on. On desktop, check global plugin access and Accord separately. Stop here if you want to keep Accord off.
+   Verify that `yiyuan-accord` appears in the target entry. If YIYUAN Accord is missing, install it from that source in CLI `/plugins` or the desktop plugin catalog. Adding a repository marketplace does not list it in the official directory.
+3. Check Accord in the intended scope. In the CLI [`/plugins` menu](https://learn.chatgpt.com/docs/plugins), `Space` toggles an installed item. Press it once only if Accord is off and you want it on. On desktop, check global plugin access and Accord separately.
 4. **Manually allow Hooks after the first installation and every update.** In the current desktop workflow, the user must review Accord's current Hooks and select the approval shown. **Allow** and **Trust** are localized labels for the same hook approval. Manage them in **Settings → Hooks → YIYUAN Accord**, or click the hook indicator near the chat input to allow them. The indicator appears while Hooks await trust and disappears after allowance. Use CLI `/hooks` to review and trust; the installation executor must verify the supported confirmation route for other versions, entries and rollback procedures. If none is available, report that limitation rather than treating installation as participation or extrapolating another CLI's trust state to desktop. Installation, enablement or unchanged declaration bytes do not replace user confirmation. Do not substitute manually edited trust hashes or blanket approval. The official [trust rule](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks) says untrusted plugin Hooks are skipped; see [review and trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) for CLI operations.
 5. Verify the plugin source and version, actual Hook execution, and any required MCP connections. Complete session initialization as required for a first installation. During an upgrade or rollback, preserve the task's pause and unfinished work. Once the host's required approvals are complete, check whether the existing session can load the intended version. If it cannot switch, use the entry's supported reload or continuation path.
 

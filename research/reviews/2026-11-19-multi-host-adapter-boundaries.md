@@ -39,11 +39,15 @@ check the supported alternatives in the active session and report any gap.
 native = """# dsh Native Capabilities (0.2.2-rc.5)
 
 Check `.dsh/skills/` (rank 100) and `.agents/skills/` (rank 200).
-Reuse the verified project Skills. For each independent trial, use fresh, separate
+Reuse the verified project Skills in this session. Do not start a second run
+of the current task. For an authorized independent trial, use fresh, separate
 `DSH_HOME`, `DSH_AGENTS_HOME` and a private temporary directory outside the
 workspace. Point `TEMP`, `TMP` and `TMPDIR` to that temporary directory.
 Restore the prior environment even on failure. Keep the paths for recovery.
-Use `dsh --profile headless --json --permission-mode workspace-write --approval-policy never "<task>"`.
+Check the model, endpoint and cost in the isolated profile before sending a task.
+A fresh home does not inherit a custom endpoint. If the route is unconfirmed,
+stop before launch. For the authorized trial, use
+`dsh --profile headless --json --permission-mode workspace-write --approval-policy never "<task>"`.
 If a capability is missing, fall back to the available host tools and Skill roots.
 Check actual file changes and the `final` event before closing headless work.
 
@@ -109,7 +113,9 @@ if ($LASTEXITCODE -ne 0) { throw 'dsh Skill assembly failed.' }
 
 在工作区外使用自己的私有临时根，避免链接指回工作区。Windows 的 ACL 沙箱会以 `SANDBOX_INVALID_TEMP_ROOT` 拒绝工作区内的临时根。示例分别隔离 `DSH_HOME` 和 `DSH_AGENTS_HOME`，防止个人 `~/.dsh` 配置与 `~/.agents` 下的 Skill 和指引混入。请勿把个人目录复制进仓库。
 
-**运行下段会向所配置的模型发送任务，可能产生费用。** 随附无头模板不使用 GUI 保存的登录凭据。DeepSeek 路由依次从启动环境、运行目录的 `.env` 和 `$DSH_HOME/.env` 查找 `DEEPSEEK_API_KEY`。确认使用获准的模型或本地固定响应端点后，在项目根目录将 `<任务>` 替换为实际任务并运行。
+**下段示例会发送任务，可能产生费用。** 仅在已确认并获准使用全新 `headless` 配置的默认模型和服务地址时运行。首次运行会创建空的 `DSH_HOME`，不会继承个人配置中的本地端点。随附无头模板不使用 GUI 保存的登录凭据，仍可能从启动环境、运行目录的 `.env` 或 `$DSH_HOME/.env` 取得 `DEEPSEEK_API_KEY`。
+
+如果要求使用本地固定响应或自定义端点，跳过下面的一键启动。先在隔离的配置目录里准备并核对实际路由，启动时沿用该目录。若要运行默认路由示例，在项目根目录将 `<任务>` 替换为实际任务。
 
 无头入口与沙箱配置边界参见 [DeepSeek Harness 仓库](https://github.com/deepseek-ai/deepseek-harness) 与 [CLI 说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)。
 
