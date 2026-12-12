@@ -42,6 +42,12 @@ on all three versions on Ubuntu. The native lifecycle jobs use 3.15. Ordinary
 plugin use needs Node.js and does not require Python. The [current plan](docs/operations/PLAN-v3.3.md#python-toolchain-follow-up)
 tracks verification of the development toolchain.
 
+For a handoff, `gh pr view <number> --json baseRefName,headRefOid,isDraft,changedFiles,files,statusCheckRollup`
+shows the target, changed paths and checks together. Check for missing paths
+against the file count. Distinguish missing evidence from a failed check.
+Check the workflow condition before retrying a skipped job. A shared commit
+does not determine either PR's target branch.
+
 A pull request tests the proposed merge. Keep that run even if the head SHA
 also appears on a branch run. A release tag can reuse a successful push of
 the exact commit to `main` or `validation/**` in the same workflow. The tag

@@ -54,7 +54,7 @@
     ],
     "additionalHostAdaptation": "qualification-only",
     "qualificationHosts": ["antigravity", "claude", "pi", "deepseek-harness"],
-    "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Independent release qualification is required for each additional host.",
+    "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Qualify each additional host independently. A preview or unavailable collaborator does not block other hosts. Shared defects block affected distributions. Keep independent review for the release scope.",
     "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
@@ -6528,7 +6528,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r238",
+    "revision": "r239",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
