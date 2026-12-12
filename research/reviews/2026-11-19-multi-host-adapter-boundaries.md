@@ -17,6 +17,10 @@
 
 以上覆盖 CLI 用户目录和包内容。真实会话中的加载、审批、暂停与恢复，以及桌面和 ACP 的差异仍需另核。
 
+<a id="antigravity-dev4-3321"></a>
+
+**升级后哪些结果可以沿用？** 2026-12-13 在 Windows 比较 [dev.2](https://github.com/yiheng8023/YIYUAN-Accord/commit/3eecc2f5fa80e2f71c73fc17daeb23b9e0d0ca12) 与 [dev.4](https://github.com/yiheng8023/YIYUAN-Accord/commit/ca71e923f4c3dd753d9b5eb23cefea1349d6de33) 的 Antigravity 构建。两次构建脚本相同。13 个文件中 11 个逐字节相同，只有 `plugin.json` 与 `README.md` 中的版本号变化。CLI 1.5.30 对 `3.3.21-dev.4.antigravity-dev.1` 执行 `agy plugin validate --strict --json` 通过，识别一项规则和五项 Skill，仅提示使用通用图标。可沿用规则与 Skill 的内容核对。1.5.29 的安装和恢复记录仍限于原入口。此次未安装，也未验证模型采用。
+
 <a id="claude-resume-3321"></a>
 
 ### Claude Code 停用后，为什么旧指引还在？
