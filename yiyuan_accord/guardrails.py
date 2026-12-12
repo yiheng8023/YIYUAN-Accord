@@ -927,11 +927,12 @@ def validate_host_projection(
             errors.append(f"{prefix} meta guidance reference is undeclared")
         expected = (expected_contract or {}).get("ordinaryInputParticipation", {}).get("metaGuidance", {})
         guidance_sources = [(foundation, "source", "English")]
-        if expected.get("originalSource"):
+        field = "translation" if expected.get("translation") else "originalSource"
+        if expected.get(field):
             chinese = foundation.removesuffix(".md") + ".zh-CN.md"
             if not isinstance(references, list) or chinese not in references:
                 errors.append(f"{prefix} Chinese meta guidance reference is undeclared")
-            guidance_sources.append((chinese, "originalSource", "Chinese source"))
+            guidance_sources.append((chinese, field, "Chinese translation" if field == "translation" else "Chinese source"))
         for locator, field, language in guidance_sources:
             source = repository_relative_path(root, locator)
             try:

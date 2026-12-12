@@ -17,7 +17,8 @@ class PiExtensionTests(unittest.TestCase):
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes()
         _, duties = builder.compose_entry(source)
         foundation = (builder.ROOT / builder.FOUNDATION_SOURCE).read_text(encoding="utf-8").strip()
-        inline = foundation.replace("[Chinese source](meta-guidance.zh-CN.md)", "Chinese source")
+        inline = foundation.replace("[Chinese translation](meta-guidance.zh-CN.md)", "Chinese translation")
+        self.assertIn("Canonical English guidance. Chinese translation.", inline)
         wanted = "\n\n".join([inline, *(duties[k] for k in ("scope", "action", "verification")),
                               builder.NATIVE_CAPABILITIES.strip()])
         with tempfile.TemporaryDirectory(prefix="accord-pi-test-") as tmp:
@@ -37,17 +38,18 @@ class PiExtensionTests(unittest.TestCase):
                 const base = "Host instructions.";
                 const full = before({systemPrompt: base}).systemPrompt;
                 const {readFileSync} = await import("node:fs");
-                const start = base + "\\n\\n" + JSON.parse(readFileSync(0, "utf8"));
+                const preloaded = JSON.parse(readFileSync(0, "utf8"));
                 console.log(JSON.stringify([full, before({systemPrompt: full}) ?? null,
-                                            before({systemPrompt: start}).systemPrompt]));
+                    preloaded.map(text => before({systemPrompt: base + "\\n\\n" + text}).systemPrompt)]));
             """
+            preloaded = [text.replace("\n", eol) for text in (foundation, inline) for eol in ("\n", "\r\n")]
             run = subprocess.run(["node", "--input-type=module", "-e", script, output.as_uri()],
-                                 input=json.dumps(foundation.replace("\n", "\r\n")), text=True, encoding="utf-8",
+                                 input=json.dumps(preloaded), text=True, encoding="utf-8",
                                  capture_output=True, check=True, timeout=10)
-            full, repeat, partial = json.loads(run.stdout)
+            full, repeat, partials = json.loads(run.stdout)
             self.assertEqual(full, "Host instructions.\n\n" + wanted)
             self.assertIsNone(repeat)
-            self.assertEqual(partial, full.replace(inline, foundation.replace("\n", "\r\n")))
+            self.assertEqual(partials, [full.replace(inline, text) for text in preloaded])
             self.assertNotIn("(meta-guidance.zh-CN.md)", full)
             with self.assertRaises(FileExistsError):
                 builder.build(output)

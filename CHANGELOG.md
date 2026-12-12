@@ -2,6 +2,9 @@
 
 ## 未发布
 
+- 从 3.3.21-dev.2 起，Accord 以[英文元指导](product/skill-sources/meta-guidance.md)为准，提供[中文译文](product/skill-sources/meta-guidance.zh-CN.md)。元指导的判断原则保持不变。
+- 修复 Codex 检索 Skill 时短描述命中却显示为空的问题。匹配结果超出预览时，提示如何缩小范围或浏览更多描述。共享指引加入原生能力、Skill、MCP 和获准联网来源的按需比较。
+
 - 修正 Claude Code 和 Antigravity 预览包的开发版本排序。Pi 单文件扩展保留元指导来源说明，移除指向未打包文件的链接。DeepSeek Harness 的[装配示例](research/reviews/2026-11-19-multi-host-adapter-boundaries.md)从实际加载的入口定位随附元指导。
 
 - 修复 Codex 在同一轮中刷新工作区 `AGENTS.md` 后，长聊天可能无法核对下一条用户输入的问题。读取器分别核实宿主刷新记录和用户输入回执，保留已有暂停与未决事项。[兼容性说明](docs/task-state-clients.md#同一轮中的工作区指引刷新)
@@ -31,7 +34,7 @@
 
 ### 原生能力、Skill 发现与交接
 
-- 校准 Codex Hook 投递的英文元指导，涵盖当前宿主的可用状态、结果与偏差核验、后续依赖结论时的状态保存和失败恢复。[中文原文](product/skill-sources/meta-guidance.zh-CN.md)
+- 校准 Codex Hook 投递的英文元指导，涵盖当前宿主的可用状态、结果与偏差核验、后续依赖结论时的状态保存和失败恢复。[中文原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/product/skill-sources/meta-guidance.zh-CN.md)
 - 普通软件工程任务可按用户的语言发现并采用已启用的 Skill。语义浏览优先展示本机已启用的独立工作流，有用的工作流进入选择范围后由宿主按实际任务判断。默认显式工作流核验后可在当前任务取得原文，委托时可提交原生 Skill 项。[当前功能与原件](docs/operations/PLAN-v3.3.md#r197-skill-adoption)
 - 修复启用新插件后按任务检索可能漏掉其 Skill 的问题。新的原生查询按自身启动情况核实插件发现，未核到的部分会明确提示。[复现与验证](docs/operations/PLAN-v3.3.md#r207-skill-catalog)
 - Codex 的原生 Skill 库存可以按任务词查询完整简介。协调器在准备委托调用时会核对所选 Skill 的来源策略，尊重保留给用户的调用。普通维护入口补充了何时比较外部能力、怎样核实接收方的第一项实际工作及未决效果。[实际观察与验收状态](docs/operations/PLAN-v3.3.md#r149-work)

@@ -197,13 +197,16 @@ function linuxCatalogOwner(cleanupMs, executable, args) {
   process.once('disconnect', () => { void release(); });
   process.on('message', message => { if (message === 'release') void release(); });
 }
+function skillDescription(row) {
+  return [row.description, row.shortDescription, row.interface?.shortDescription]
+    .find(value => text(value, 4096)) ?? null;
+}
 function semanticPage(skills, offset) {
   // Descriptions are catalog data for the caller's model, never Skill instructions.
   const described = [];
   for (const row of skills) {
     if (!row.enabled) continue;
-    const description = [row.description, row.shortDescription, row.interface?.shortDescription]
-      .find(value => text(value, 4096));
+    const description = skillDescription(row);
     if (description) described.push({row, description});
   }
   // Native scope can be "user" for a whole plugin catalog. Keep its many
@@ -244,7 +247,7 @@ function safeProjection(raw, cwd, phrases, offset) {
       skills.push(identity);
       continue;
     }
-    const description = text(row.description, 4096) ? row.description : null;
+    const description = skillDescription(row);
     const searchable = [row.name, description, row.shortDescription, row.interface?.displayName,
       row.interface?.shortDescription].filter(value => text(value, 4096)).join(' ').toLowerCase();
     if (!row.enabled) continue;
@@ -503,7 +506,10 @@ async function inventory(options, requested = null) {
     };
   }
   if (projection.semanticCandidates?.items.length) {
-    result.semanticGuidance = 'Match descriptions across languages. Check the exact name, source and policy. For more, pass nextOffset as semanticOffset.';
+    result.semanticGuidance = 'Match descriptions across languages. Check the exact name, source and policy.';
+    if (projection.semanticCandidates.nextOffset !== null) result.semanticGuidance += ' For more, pass nextOffset as semanticOffset.';
+  } else if (!projection.semanticCandidates && projection.totalMatches > projection.skills.length) {
+    result.semanticGuidance = 'Only some matches are shown. Narrow the query or pass semanticOffset: 0 to compare enabled Skill descriptions beyond literal matches.';
   }
   let coverage;
   if (projection.loadErrorCount) coverage = 'Coverage is incomplete. Check relevant load errors.';
@@ -516,7 +522,7 @@ async function inventory(options, requested = null) {
     const background = 'Background discovery completion is unconfirmed. Snapshot predates cleanup.';
     coverage = coverage ? coverage + ' ' + background : background;
   }
-  const nextStep = 'Choose by task fit and verify effects. Use host tools if needed. For a remaining gap or likely gain, try host marketplace search or permitted web search with public terms only. Check fit and authority before installation or trust.';
+  const nextStep = 'This search covers Skills only. Compare relevant host tools and MCP services when useful. Verify effects. For a remaining gap or likely gain, try host marketplace search or permitted web search with public terms only. Check fit and authority before installation or trust.';
   result.nextStep = coverage ? coverage + ' ' + nextStep : nextStep;
   return boundResult(result);
 }

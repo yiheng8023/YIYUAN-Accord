@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.1",
+    "version": "3.3.21-dev.2",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.1",
-        "packageSha256": "0673b3779822074ef24e755b36927afd9fb2741a834a9aad0178a358ad986521",
+        "packageVersion": "3.3.21-dev.2",
+        "packageSha256": "1c151f98711ddfc88544910a64c42cca999237837968f94843e399e242229bd4",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -167,7 +167,7 @@
           "plugins/yiyuan-accord-codex/runtime/external-handoff.cjs",
           "plugins/yiyuan-accord-codex/runtime/native-task-execution.cjs"
         ],
-        "activationContext": "SessionStart and SubagentStart supply the pinned English translation of the Chinese meta-guidance and task coordination body. SubagentStart does not access parent state. UserPromptSubmit captures input and supplies a bounded state reconciliation notice with an authorized guidance locator. it does not repeat full guidance or establish adoption. Missing or changed guidance requires authorized recovery before dependent actions. disabled components remain disabled. Four specialist Skills remain demand-driven. Supported enabled trusted host events are required. Injection does not prove behavior or all-entry coverage.",
+        "activationContext": "SessionStart and SubagentStart supply the pinned canonical English meta-guidance and task coordination body. SubagentStart does not access parent state. UserPromptSubmit captures input and supplies a bounded state reconciliation notice with an authorized guidance locator. it does not repeat full guidance or establish adoption. Missing or changed guidance requires authorized recovery before dependent actions. disabled components remain disabled. Four specialist Skills remain demand-driven. Supported enabled trusted host events are required. Injection does not prove behavior or all-entry coverage.",
         "interfaceDefaultPrompt": [
           "Help me achieve this outcome: [describe your goal]."
         ],
@@ -6528,7 +6528,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r237",
+    "revision": "r238",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

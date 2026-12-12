@@ -95,13 +95,22 @@ class AntigravityAdapterTests(unittest.TestCase):
         dsh = self.root / ".dsh/skills"
         subprocess.run([sys.executable, "-B", "-", str(dsh)], input=sample, encoding="utf-8",
                        cwd=builder.ROOT, check=True, timeout=20)
+        source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
+        action = source.split("<!-- accord:action -->\n", 1)[1].split("\n<!-- /accord -->", 1)[0]
+        self.assertNotIn(action, (self.package / builder.ENTRY_RULE).read_text(encoding="utf-8"))
         for root in (self.package / "skills", build(self.root / "market") / "skills", dsh):
             with self.subTest(root=root):
                 entry = root / builder.ENTRY
                 text = (entry / "SKILL.md").read_text(encoding="utf-8")
+                self.assertEqual(1, text.count(action))
+                self.assertIn("Reuse the [canonical English guidance](references/meta-guidance.md)", text)
+                self.assertIn("Otherwise read it before applying these duties.", text)
+                self.assertIn("Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.", text)
                 for name in ("meta-guidance.md", "meta-guidance.zh-CN.md"):
-                    self.assertIn(f"](references/{name})", text)
-                    self.assertTrue((entry / "references" / name).is_file())
+                    self.assertEqual(1, text.count(f"](references/{name})"))
+                    reference = (entry / "references" / name).read_bytes()
+                    self.assertEqual((builder.ROOT / "product/skill-sources" / name).read_bytes(), reference)
+                    self.assertNotIn(reference.decode("utf-8").replace("\r\n", "\n").strip(), text)
                 self.assertNotRegex(text, r"search_skill_catalog|inventoryRead|reviewedSkillRead|skillRequest|"
                                           r"spawn_agent|send_input|coordinate_task_execution|accord_request_handoff|"
                                           r"(?:inspect|manage)_task_state|read_task_input|\$name")

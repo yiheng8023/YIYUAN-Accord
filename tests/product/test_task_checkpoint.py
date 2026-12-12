@@ -751,18 +751,18 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertTrue((entry.parent / helper_ref).samefile(helper))
             self.assert_specialist_links(package, context)
 
-    def test_default_entry_includes_exact_translation_and_rejects_changed_foundation(self):
+    def test_default_entry_includes_exact_guidance_and_rejects_changed_foundation(self):
         package = shutil.copytree(CODEX_PACKAGE, self.root / 'meta-package')
         foundation = package / FOUNDATION
         original = foundation.read_bytes()
-        self.assertEqual(len(original), 5865)
+        self.assertEqual(len(original), 5871)
         self.assertEqual(hashlib.sha256(original).hexdigest(),
-                         'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234')
+                         'eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c')
         result = self.read_packaged_guidance(package)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count(original), 1)
         chinese = foundation.with_name('meta-guidance.zh-CN.md').read_bytes()
-        self.assertNotIn(chinese, result.stdout, 'Chinese source remains demand-driven')
+        self.assertNotIn(chinese, result.stdout, 'Chinese translation remains demand-driven')
         self.assertIn(b'Coordinate the current task', result.stdout)
         self.assertIn(b'host instruction priority', result.stdout)
         for changed in (original.replace(b'not a fact source', b'a fact source', 1),

@@ -166,25 +166,43 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
             .replace('LATE_MS', str(late_ms)).replace('LATE', json.dumps(late_skills)), encoding='utf-8')
         return fixture
 
-    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, cleanup_ms=5000, query=None, semantic_offset=None):
+    def call(self, op, request=None, *, fixture=None, timeout_ms=1800, cleanup_ms=5000,
+             query=None, semantic_offset=None, **fixture_options):
+        if fixture is None:
+            fixture = self.fixture(**fixture_options)
+        else:
+            self.assertFalse(fixture_options, 'Pass a fixture or options for a new one.')
         command = [shutil.which('node'), str(MODULE), op, '--cwd', str(self.root),
-                   '--codex', str(fixture or self.fixture()), '--deadline-ms', str(timeout_ms), '--cleanup-ms', str(cleanup_ms)]
+                   '--codex', str(fixture), '--deadline-ms', str(timeout_ms), '--cleanup-ms', str(cleanup_ms)]
         if query is not None:
             for phrase in query if isinstance(query, list) else [query]:
                 command.extend(['--skill-query', phrase])
         if semantic_offset is not None:
             command.extend(['--semantic-offset', str(semantic_offset)])
         result = owned_run(command, input='' if request is None else json.dumps(request),
-                                text=True, encoding='utf-8', timeout=25)
+                           text=True, encoding='utf-8', timeout=25)
         self.assertNotIn('secret-', result.stdout)
         self.assertEqual(result.stderr, '')
         self.last_fixture_resources = result.fixture_resources
         return result.returncode, json.loads(result.stdout)
 
-    def request(self):
+    def checked_call(self, op, *, error=None, **options):
+        code, result = self.call(op, **options)
+        self.assertEqual(code, 0 if error is None else 1, result)
+        if error is not None:
+            self.assertEqual(result['error']['code'], error, result)
+        return result
+
+    def inventory(self, query=None, **options):
+        return self.checked_call('inventory', query=query, **options)
+
+    def prepare(self, request=None, **options):
+        return self.checked_call('prepare', request=self.request() if request is None else request, **options)
+
+    def request(self, name='sample'):
         return {'originalRequest': 'Fix the current coordination defect and review the change.',
                 'delegation': {'sourceRef': 'current-user-input:3', 'scope': 'Read-only review of the current candidate.'},
-                'selection': {'name': 'sample', 'path': str(self.skill)}}
+                'selection': {'name': name, 'path': str(self.skill)}}
 
     def test_desktop_runtime_is_an_absolute_native_fallback(self):
         filename = 'codex.exe' if os.name == 'nt' else 'codex'
@@ -224,8 +242,7 @@ catch (error) { console.log(error.code); }"""
 
     def test_inventory_is_native_cwd_scoped_projected_and_closed(self):
         with patch.dict(os.environ, GIT_ALLOW_PROTOCOL='https'):
-            code, result = self.call('inventory', fixture=self.fixture(mode='transport'))
-        self.assertEqual(code, 0)
+            result = self.inventory(mode='transport')
         self.assertTrue(os.path.samefile(result['cwd'], self.root))
         self.assertEqual(result['skills'], [{'name': 'sample', 'path': str(self.skill), 'enabled': True, 'scope': 'user'}])
         self.assertEqual(result['errors'][0]['path'], str(self.root / 'broken' / 'SKILL.md'))
@@ -241,53 +258,55 @@ catch (error) { console.log(error.code); }"""
             self.assertEqual(result['process']['groupSample'], {'live': 0, 'zombies': 0})
             self.assertNotEqual(result['process']['processGroupId'], result['process']['pid'])
 
+    def catalog_row(self, name, directory=None, **metadata):
+        path = self.skill if directory is None else self.root / directory / 'SKILL.md'
+        return {'name': name, 'path': str(path), 'enabled': True, 'scope': 'user', **metadata}
+
     def test_task_words_recover_a_matching_native_description_without_loading_a_skill(self):
         description = 'Write documents for agents. Use when editing a Skill or AGENTS.md.'
-        fixture = self.fixture(extra_skills=[{'name': 'opaque', 'description': description, 'enabled': True,
-                                              'interface': {'displayName': '交付核验'},
-                                              'path': str(self.root / 'missing' / 'SKILL.md'), 'scope': 'user'}])
-        code, result = self.call('inventory', fixture=fixture, query='  EDITING   agents ')
-        self.assertEqual(code, 0, result)
+        row = self.catalog_row('opaque', 'missing', description=description, interface={'displayName': '交付核验'})
+        fixture = self.fixture(extra_skills=[row])
+        result = self.inventory('  EDITING   agents ', fixture=fixture)
         self.assertEqual([(row['name'], row['description']) for row in result['skills']], [('opaque', description)])
         for condition in ('remaining gap', 'host marketplace search', 'public terms only', 'installation or trust'):
             self.assertIn(condition, result.get('nextStep', ''), 'One matching description cannot establish task fit.')
         self.assertEqual(result['totalMatches'], 1)
         self.assertNotIn('sensitive-unused-description', json.dumps(result))
         self.assertTrue(result['process']['exitObserved'])
-        code, localized = self.call('inventory', fixture=fixture, query='交付核验')
-        self.assertEqual((code, localized['skills']), (0, result['skills']))
+        localized = self.inventory('交付核验', fixture=fixture)
+        self.assertEqual(localized['skills'], result['skills'])
+
+    def test_interface_only_match_returns_the_short_description(self):
+        description = 'Check invoice totals.'
+        row = self.catalog_row('opaque', 'missing', interface={'shortDescription': description})
+        result = self.inventory('invoice', extra_skills=[row])
+        self.assertEqual([(item['name'], item['description']) for item in result['skills']], [('opaque', description)])
 
     def test_broad_query_reports_omitted_matches_and_prefers_an_exact_name(self):
-        rows = [{'name': f'other-{index}', 'scope': 'user', 'enabled': True, 'description': 'review files',
-                 'path': str(self.root / str(index) / 'SKILL.md')} for index in range(9)]
+        rows = [self.catalog_row(f'other-{index}', str(index), description='review files') for index in range(9)]
         rows.append({**rows[0], 'name': 'review', 'description': 'Check a change'})
-        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows), query='review')
-        self.assertEqual(code, 0, result)
+        result = self.inventory('review', extra_skills=rows)
         self.assertEqual((result['skills'][0]['name'], len(result['skills']), result['totalMatches']),
                          ('review', 8, 10))
+        self.assertIn('semanticOffset', result['semanticGuidance'])
+        self.assertIn('MCP', result['nextStep'])
+        self.assertNotIn('semanticCandidates', result)
 
     def test_alternate_task_phrases_use_one_native_inventory(self):
-        row = {'name': 'continuity', 'enabled': True, 'scope': 'user',
-               'description': 'Preserve work for interruption, recovery and handoff.',
-               'path': str(self.skill)}
-        fixture = self.fixture(extra_skills=[row, {**row, 'name': 'disabled', 'enabled': False}])
-        code, result = self.call('inventory', fixture=fixture, query=['接续', 'handoff', 'preserve work'])
-        self.assertEqual(code, 0, result)
+        row = self.catalog_row('continuity', description='Preserve work for interruption, recovery and handoff.')
+        result = self.inventory(['接续', 'handoff', 'preserve work'],
+                                extra_skills=[row, {**row, 'name': 'disabled', 'enabled': False}])
         self.assertEqual((result['totalMatches'], [skill['name'] for skill in result['skills']]), (1, ['continuity']))
         for query in [['one', 'two', 'three', 'four'], ['valid', 'x' * 161]]:
-            code, result = self.call('inventory', query=query)
-            self.assertEqual((code, result['error']['code']), (1, 'INVALID_INPUT'))
+            self.inventory(query, error='INVALID_INPUT')
         self.assertEqual(self.native_methods().count('skills/list'), 1)
 
     def test_broad_matches_leave_room_for_specific_task_vocabulary(self):
-        rows = [{'name': f'generic-{index}', 'scope': 'user', 'enabled': True,
-                 'description': 'Review current work.', 'path': str(self.root / str(index) / 'SKILL.md')}
+        rows = [self.catalog_row(f'generic-{index}', str(index), description='Review current work.')
                 for index in range(12)]
-        rows.append({**rows[0], 'name': 'opaque', 'description': 'Review invoice reconciliation.',
-                     'path': str(self.root / 'unread' / 'SKILL.md')})
-        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows),
-                                 query=['review', 'invoice reconciliation'])
-        self.assertEqual((code, result['totalMatches'], len(result['skills'])), (0, 13, 8))
+        rows.append(self.catalog_row('opaque', 'unread', description='Review invoice reconciliation.'))
+        result = self.inventory(['review', 'invoice reconciliation'], extra_skills=rows)
+        self.assertEqual((result['totalMatches'], len(result['skills'])), (13, 8))
         self.assertIn('opaque', [entry['name'] for entry in result['skills']])
         self.assertEqual(self.native_methods().count('skills/list'), 1)
 
@@ -295,47 +314,43 @@ catch (error) { console.log(error.code); }"""
         for enabled, load_error, advice in [(True, False, 'one lookup'), (False, False, 'host tools'),
                                             (False, True, 'incomplete'), (True, True, 'incomplete')]:
             with self.subTest(enabled=enabled, load_error=load_error):
-                code, result = self.call('inventory', query='接续' if enabled else 'sample',
-                                         fixture=self.fixture(enabled=enabled, load_error=load_error))
-                self.assertEqual((code, result['skills'], result['totalMatches']), (0, [], 0))
+                result = self.inventory('接续' if enabled else 'sample', enabled=enabled, load_error=load_error)
+                self.assertEqual((result['skills'], result['totalMatches']), ([], 0))
                 self.assertEqual((result['enabledSkillCount'], result['loadErrorCount']),
                                  (int(enabled), int(load_error)))
                 self.assertIn(advice, result['nextStep'])
 
     def test_semantic_candidates_expose_enabled_descriptions_on_cross_language_miss(self):
         description = 'Ask which skill or flow fits your situation. A router over the skills in this repo.'
-        candidate = {'name': 'ask-matt', 'scope': 'user', 'enabled': True,
-                     'path': str(self.root / 'ask-matt' / 'SKILL.md'), 'description': description}
+        candidate = self.catalog_row('ask-matt', 'ask-matt', description=description)
         fixture = self.fixture(extra_skills=[candidate, {**candidate, 'name': 'disabled', 'enabled': False}])
-        code, value = self.call('inventory', fixture=fixture, query='任务该用哪种工作流')
-        self.assertEqual((code, value['skills'], value['totalMatches']), (0, [], 0))
+        value = self.inventory('任务该用哪种工作流', fixture=fixture)
+        self.assertEqual((value['skills'], value['totalMatches']), ([], 0))
         items = value['semanticCandidates']['items']
         self.assertEqual(next(row['description'] for row in items if row['name'] == 'ask-matt'), description)
         self.assertNotIn('disabled', [row['name'] for row in items])
         self.assertIsNone(value['semanticCandidates']['nextOffset'])
-        code, exact = self.call('inventory', fixture=fixture, query='ask-matt')
-        self.assertEqual((code, exact['totalMatches'], exact['skills'][0]['name']), (0, 1, 'ask-matt'))
+        exact = self.inventory('ask-matt', fixture=fixture)
+        self.assertEqual((exact['totalMatches'], exact['skills'][0]['name']), (1, 'ask-matt'))
         self.assertNotIn('semanticCandidates', exact)
-        code, browse = self.call('inventory', fixture=fixture, query='sample', semantic_offset=0)
-        self.assertEqual((code, [row['name'] for row in browse['skills']]), (0, ['sample']))
+        browse = self.inventory('sample', fixture=fixture, semantic_offset=0)
+        self.assertEqual([row['name'] for row in browse['skills']], ['sample'])
         self.assertIn('ask-matt', [row['name'] for row in browse['semanticCandidates']['items']])
 
     def test_semantic_page_continues_through_large_catalog_and_bounds_descriptions(self):
-        rows = [{'name': f'catalog:workflow-{index:02}', 'scope': 'user', 'enabled': True,
-                 'path': str(self.root / f'workflow-{index}' / 'SKILL.md'), 'description': 'x' * 500}
+        rows = [self.catalog_row(f'catalog:workflow-{index:02}', f'workflow-{index}', description='x' * 500)
                 for index in reversed(range(30))]
-        rows.append({'name': 'base-workflow', 'scope': 'system', 'enabled': True,
-                     'path': str(self.root / 'base-workflow' / 'SKILL.md'), 'description': 'Base workflow'})
+        rows.append(self.catalog_row('base-workflow', 'base-workflow', scope='system', description='Base workflow'))
         fixture = self.fixture(extra_skills=rows, load_error=False)
-        code, first = self.call('inventory', fixture=fixture, query='任务拆分')
-        self.assertEqual(code, 0, first)
+        first = self.inventory('任务拆分', fixture=fixture)
         page = first['semanticCandidates']
         self.assertEqual((len(page['items']), page['totalCandidates'], page['nextOffset']), (24, 32, 24))
         self.assertEqual(page['items'][0]['name'], 'sample')
-        code, last = self.call('inventory', fixture=fixture, query='任务拆分', semantic_offset=page['nextOffset'])
-        self.assertEqual(code, 0, last)
+        last = self.inventory('任务拆分', fixture=fixture, semantic_offset=page['nextOffset'])
         rest = last['semanticCandidates']
         self.assertIsNone(rest['nextOffset'])
+        self.assertIn('nextOffset', first['semanticGuidance'])
+        self.assertNotIn('nextOffset', last['semanticGuidance'])
         items = page['items'] + rest['items']
         self.assertEqual(len({row['name'] for row in items}), 32)
         self.assertEqual(items[-1]['name'], 'base-workflow')
@@ -345,17 +360,20 @@ catch (error) { console.log(error.code); }"""
         self.assertEqual(invalid['error']['code'], 'INVALID_INPUT')
 
     def installed_skill(self):
-        return {'name': 'catalog:installed', 'scope': 'user', 'enabled': True, 'path': str(self.skill),
-                'description': 'Review installed workflow evidence'}
+        return self.catalog_row('catalog:installed', description='Review installed workflow evidence')
 
     def native_methods(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def run_probe(self, script, fixture, *args):
+        command = [shutil.which('node'), '-e', script, str(MODULE), str(self.root), str(fixture), *args]
+        result = owned_run(command, text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
     def test_exact_plugin_skill_is_rechecked_in_the_same_native_connection(self):
-        remote = self.installed_skill()
-        fixture = self.fixture(mode='cold-list', load_error=False, late_skills=[remote])
-        code, value = self.call('inventory', fixture=fixture, query='catalog:installed')
-        self.assertEqual(code, 0, value)
+        value = self.inventory('catalog:installed', mode='cold-list', load_error=False,
+                               late_skills=[self.installed_skill()])
         self.assertEqual([row['name'] for row in value['skills']], ['catalog:installed'])
         self.assertEqual(value['catalogCoverage'], {'state': 'native-snapshot', 'reads': 2,
             'requestedExactUnconfirmed': [], 'priorNamespacesMissing': 0, 'firstGeneralLookup': False})
@@ -372,10 +390,7 @@ const options={cwd,codexPath,skillQuery:'workflow evidence'};
   await inventory({...options,cwd:require('node:path').dirname(cwd),skillQuery:'sample'})])))()
   .catch(e=>{console.error(e);process.exitCode=1;});
 """
-        result = owned_run([shutil.which('node'), '-e', script, str(MODULE), str(self.root), str(fixture)],
-                           text=True, encoding='utf-8')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        first, second, other = json.loads(result.stdout)
+        first, second, other = self.run_probe(script, fixture)
         self.assertTrue(first['catalogCoverage']['firstGeneralLookup'])
         self.assertTrue(second['catalogCoverage']['firstGeneralLookup'])
         self.assertGreaterEqual(second['catalogCoverage']['reads'], 2)
@@ -404,10 +419,7 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                                (['sample', 'workflow evidence'], ['sample'])]:
             with self.subTest(query=query):
                 stage.unlink(missing_ok=True)
-                result = owned_run([shutil.which('node'), '-e', script, str(MODULE), str(self.root),
-                                    str(fixture), str(stage), json.dumps(query)], text=True, encoding='utf-8')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                before, first, second = json.loads(result.stdout)
+                before, first, second = self.run_probe(script, fixture, str(stage), json.dumps(query))
                 self.assertEqual([row['name'] for row in before['skills']], initial)
                 for value in (first, second):
                     self.assertCountEqual([row['name'] for row in value['skills']],
@@ -418,9 +430,8 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         late = self.installed_skill()
         for start in ([], [{**late, 'name': 'local-review'}]):
             with self.subTest(initial_candidates=len(start)):
-                fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=start, late_skills=[late])
-                code, result = self.call('inventory', fixture=fixture, query='workflow evidence')
-                self.assertEqual(code, 0, result)
+                result = self.inventory('workflow evidence', mode='cold-list', load_error=False,
+                                        extra_skills=start, late_skills=[late])
                 self.assertEqual(result['totalMatches'], len(start) + 1)
                 self.assertIn('catalog:installed', [row['name'] for row in result['skills']])
                 self.assertTrue(result['catalogCoverage']['firstGeneralLookup'])
@@ -429,11 +440,8 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
     def test_prepare_rechecks_the_exact_source_and_retains_same_name_ambiguity(self):
         target = self.installed_skill()
         alternate = {**target, 'path': str(self.root/'another'/'SKILL.md')}
-        request = self.request()
-        request['selection']['name'] = target['name']
-        fixture = self.fixture(mode='cold-list', load_error=False, extra_skills=[alternate], late_skills=[target])
-        code, result = self.call('prepare', request, fixture=fixture)
-        self.assertEqual(code, 0, result)
+        result = self.prepare(self.request(target['name']), mode='cold-list', load_error=False,
+                              extra_skills=[alternate], late_skills=[target])
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': target['name'], 'path': target['path']})
         self.assertEqual((result['cli']['available'], result['cli']['reason']), (False, 'ambiguous-enabled-name'))
         self.assertEqual(result['catalogCoverage']['reads'], 2)
@@ -441,26 +449,20 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
 
     def test_only_hash_bound_selected_sources_use_the_late_preparation_window(self):
         selected = self.installed_skill()
-        request = self.request()
-        request['selection']['name'] = selected['name']
+        request = self.request(selected['name'])
         fixture = self.fixture(mode='timed-late', load_error=False, late_skills=[selected], late_ms=1400)
-        code, value = self.call('prepare', request, fixture=fixture, timeout_ms=2500)
-        self.assertEqual((code, value['error']['code']), (1, 'SKILL_CATALOG_UNCONFIRMED'), value)
+        self.prepare(request, fixture=fixture, timeout_ms=2500, error='SKILL_CATALOG_UNCONFIRMED')
         request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
-        code, value = self.call('prepare', request, fixture=fixture, timeout_ms=2500)
-        self.assertEqual(code, 0, value)
+        value = self.prepare(request, fixture=fixture, timeout_ms=2500)
         self.assertEqual(value['catalogCoverage']['latePreparationReads'], 1)
         self.assertEqual(value['nativeInput'][1]['path'], selected['path'])
-        fixture = self.fixture(load_error=False, extra_skills=[selected])
-        code, value = self.call('prepare', request, fixture=fixture)
-        self.assertEqual(code, 0, value)
+        value = self.prepare(request, load_error=False, extra_skills=[selected])
         self.assertEqual(value['catalogCoverage']['reads'], 1)
         self.assertNotIn('latePreparationReads', value['catalogCoverage'])
 
     def test_recheck_timeout_preserves_the_prior_valid_native_snapshot_with_a_gap(self):
-        fixture = self.fixture(mode='recheck-timeout', load_error=False)
-        code, result = self.call('inventory', fixture=fixture, query=['unused description', 'catalog:late'], timeout_ms=900)
-        self.assertEqual(code, 0, result)
+        result = self.inventory(['unused description', 'catalog:late'], mode='recheck-timeout',
+                                load_error=False, timeout_ms=900)
         self.assertEqual([row['name'] for row in result['skills']], ['sample'])
         self.assertTrue(result['catalogCoverage']['recheckFailed'])
         self.assertEqual(result['catalogCoverage']['requestedExactUnconfirmed'], ['catalog:late'])
@@ -472,9 +474,7 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         for rows, load_error, missing in [([disabled], False, []), ([], True, ['catalog:installed']),
                                           ([], False, ['catalog:installed'])]:
             with self.subTest(disabled=bool(rows), load_error=load_error):
-                code, value = self.call('inventory', fixture=self.fixture(load_error=load_error, extra_skills=rows),
-                                        query='catalog:installed', timeout_ms=500)
-                self.assertEqual(code, 0, value)
+                value = self.inventory('catalog:installed', load_error=load_error, extra_skills=rows, timeout_ms=500)
                 self.assertEqual(value['totalMatches'], 0)
                 self.assertEqual(value['catalogCoverage']['requestedExactUnconfirmed'], missing)
                 self.assertEqual(value['loadErrorCount'], int(load_error))
@@ -486,17 +486,13 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
     def test_filtered_inventory_holds_an_oversize_result_after_closing_its_peer(self):
         rows = [{'name': f'sample-{index}', 'enabled': True, 'scope': 'user',
                  'path': str(self.root / str(index) / ('x' * 15000) / 'SKILL.md')} for index in range(8)]
-        code, result = self.call('inventory', fixture=self.fixture(extra_skills=rows), query='sample')
-        self.assertEqual((code, result['error']['code']), (1, 'bounded-capability-result-exceeded'))
+        result = self.inventory('sample', extra_skills=rows, error='bounded-capability-result-exceeded')
         self.assertTrue(result['process']['closeObserved'])
 
     def check_invocation(self, failure=None):
-        code, result = self.call('prepare', self.request())
+        result = self.prepare(error=failure)
         if failure:
-            self.assertEqual((code, result['error']['code']), (1, failure))
             self.assertNotIn('nativeInput', result)
-        else:
-            self.assertEqual(code, 0, result)
         return result
 
     def test_coordinator_checks_a_deliberate_invocation_before_preparing_it(self):
@@ -515,16 +511,14 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         review = {'disposition': 'delegated-explicit', 'basis': 'Authorized read-only review.', 'sourceRef': 'fixture:source-review'}
         req['selection'].update(expectedSha256=hashlib.sha256(self.skill.read_bytes()).hexdigest(),
                                 expectedPolicySha256=None, invocationReview=review)
-        code, result = self.call('prepare', req)
-        self.assertEqual(code, 0, result)
+        result = self.prepare(req)
         self.assertNotIn('sample', req['originalRequest'])
         self.assertEqual(result['origin']['selection'], 'coordinator-dispatched')
         self.assertEqual(result['origin']['originalRequest'], req['originalRequest'])
         self.assertEqual(result['origin']['invocationReview'], review)
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
         review['disposition'] = 'personal-action-required'
-        code, result = self.call('prepare', req)
-        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_RESTRICTED'))
+        self.prepare(req, error='SKILL_INVOCATION_RESTRICTED')
 
     def test_explicit_dispatch_preserves_the_observed_first_selection(self):
         for origin, prompt, expected in (
@@ -537,8 +531,7 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 req = self.request()
                 req['originalRequest'] = prompt
                 req['selection']['firstSelection'] = {'origin': origin, 'sourceRef': 'fixture:first-choice'}
-                code, result = self.call('prepare', req)
-                self.assertEqual(code, 0, result)
+                result = self.prepare(req)
                 self.assertEqual(result['origin']['firstSelection'], {'origin': expected, 'sourceRef': 'fixture:first-choice'})
                 self.assertEqual(result['origin']['originalRequest'], prompt)
                 self.assertIn('skill', [part['type'] for part in result['nativeInput']])
@@ -603,22 +596,19 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
             alias.symlink_to(self.root, target_is_directory=True)
         self.addCleanup(alias.rmdir if os.name == 'nt' else alias.unlink)
         self.root = alias
-        code, result = self.call('inventory')
-        self.assertEqual(code, 0, result)
+        result = self.inventory()
         self.assertTrue(os.path.samefile(result['cwd'], alias))
         self.assertNotEqual(result['cwd'], str(alias))
         self.assertEqual(result['process']['queryPhase'], 'complete')
 
     def test_native_inventory_rejects_a_foreign_cwd(self):
         (self.root / 'foreign').mkdir()
-        code, result = self.call('inventory', fixture=self.fixture(mode='foreign-cwd'))
-        self.assertEqual((code, result['error']['code']), (1, 'NATIVE_QUERY_FAILED'))
+        result = self.inventory(mode='foreign-cwd', error='NATIVE_QUERY_FAILED')
         self.assertTrue(result['process']['exitObserved'])
 
     def test_prepare_retains_delegated_origin_and_exact_source_without_executing(self):
         request = self.request()
-        code, result = self.call('prepare', request)
-        self.assertEqual(code, 0)
+        result = self.prepare(request)
         self.assertEqual(result['origin'], {'selection': 'coordinator-dispatched', **request['delegation'],
                                            'firstSelection': {'origin': 'unknown', 'sourceRef': None}, 'originalMentionsSkill': False,
                                            'originalRequest': request['originalRequest']})
@@ -631,29 +621,23 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         self.assertEqual(len(self.native_methods()), 3)
 
     def test_disabled_selection_is_rejected(self):
-        code, result = self.call('prepare', self.request(), fixture=self.fixture(enabled=False))
-        self.assertEqual(code, 1)
-        self.assertEqual(result['error']['code'], 'SKILL_DISABLED')
+        result = self.prepare(enabled=False, error='SKILL_DISABLED')
         self.assertTrue(result['process']['exitObserved'])
 
     def test_duplicate_name_preserves_native_path_but_withholds_cli_input(self):
-        code, result = self.call('prepare', self.request(), fixture=self.fixture(duplicate=True))
-        self.assertEqual(code, 0)
+        result = self.prepare(duplicate=True)
         self.assertEqual(result['nativeInput'][1]['path'], str(self.skill))
         self.assertFalse(result['cli']['available'])
         self.assertEqual(result['cli']['reason'], 'ambiguous-enabled-name')
         self.assertIsNone(result['cli']['stdin'])
 
     def test_plugin_skill_uses_its_complete_native_name_and_author_policy(self):
-        request = self.request()
-        request['selection']['name'] = 'review-tools:sample'
+        request = self.request('review-tools:sample')
         peer = self.fixture(extra_skills=[{**request['selection'], 'scope': 'user', 'enabled': True}])
-        code, result = self.call('prepare', request, fixture=peer)
-        self.assertEqual(code, 0, result)
+        result = self.prepare(request, fixture=peer)
         self.assertEqual(result['nativeInput'][1], {'type': 'skill', **request['selection']})
         self.skill.write_text('---\nname: sample\ndisable-model-invocation: true\n---\n', encoding='utf-8')
-        code, result = self.call('prepare', request, fixture=peer)
-        self.assertEqual((code, result['error']['code']), (1, 'SKILL_INVOCATION_REVIEW_REQUIRED'))
+        self.prepare(request, fixture=peer, error='SKILL_INVOCATION_REVIEW_REQUIRED')
 
     def test_previously_reviewed_source_and_policy_drift_are_rejected(self):
         for field, expected in [('expectedSha256', '0' * 64), ('expectedPolicySha256', '1' * 64)]:
@@ -661,19 +645,15 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 request = self.request()
                 request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
                 request['selection'][field] = expected
-                code, result = self.call('prepare', request)
-                self.assertEqual(code, 1)
-                self.assertEqual(result['error']['code'], 'SOURCE_CHANGED')
+                self.prepare(request, error='SOURCE_CHANGED')
 
     def test_policy_review_requires_skill_hash_and_source_byte_limit_is_real(self):
         request = self.request()
         request['selection']['expectedPolicySha256'] = '0' * 64
-        code, result = self.call('prepare', request)
-        self.assertEqual((code, result['error']['code']), (1, 'INVALID_INPUT'))
+        self.prepare(request, error='INVALID_INPUT')
         self.assertFalse(self.log.exists())
         self.skill.write_bytes(b'x' * 262145)
-        code, result = self.call('prepare', self.request())
-        self.assertEqual((code, result['error']['code']), (1, 'INVALID_SOURCE'))
+        self.prepare(error='INVALID_SOURCE')
 
     def test_same_source_alias_is_not_a_false_name_conflict(self):
         alias = self.root / 'alias'
@@ -685,24 +665,20 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         text = fixture.read_text(encoding='utf-8').replace(json.dumps(str(self.root / 'other' / 'SKILL.md')),
                                                         json.dumps(str(alias / 'SKILL.md')))
         fixture.write_text(text, encoding='utf-8')
-        code, result = self.call('prepare', self.request(), fixture=fixture)
-        self.assertEqual(code, 0)
+        result = self.prepare(fixture=fixture)
         self.assertTrue(result['cli']['available'])
 
     def test_windows_selected_path_case_does_not_change_native_identity(self):
         request = self.request()
         request['selection']['path'] = str(self.skill).upper()
-        code, result = self.call('prepare', request)
-        self.assertEqual(code, 0)
+        result = self.prepare(request)
         self.assertEqual(result['nativeInput'][1]['path'], str(self.skill))
 
     def test_invalid_origin_or_oversized_input_starts_no_query(self):
         for request in [{'selection': self.request()['selection']},
                         {**self.request(), 'originalRequest': 'x' * 70000}]:
             with self.subTest(size=len(json.dumps(request))):
-                code, result = self.call('prepare', request)
-                self.assertEqual(code, 1)
-                self.assertEqual(result['error']['code'], 'INVALID_INPUT')
+                self.prepare(request, error='INVALID_INPUT')
                 self.assertFalse(self.log.exists())
 
     def test_unfinished_piped_input_has_a_deadline_before_launch(self):
@@ -728,16 +704,12 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
     def test_rpc_and_protocol_failures_close_the_owned_process(self):
         for mode in ['rpc-error', 'invalid', 'missing-skills']:
             with self.subTest(mode=mode):
-                code, result = self.call('inventory', fixture=self.fixture(mode=mode))
-                self.assertEqual(code, 1)
-                self.assertEqual(result['error']['code'], 'NATIVE_QUERY_FAILED')
+                result = self.inventory(mode=mode, error='NATIVE_QUERY_FAILED')
                 self.assertTrue(result['process']['stdinClosed'])
                 self.assertTrue(result['process']['exitObserved'])
 
     def test_deadline_escalates_only_owned_process_and_reports_exit(self):
-        code, result = self.call('inventory', fixture=self.fixture(mode='hang'), timeout_ms=250)
-        self.assertEqual(code, 1)
-        self.assertEqual(result['error']['code'], 'NATIVE_QUERY_FAILED', result)
+        result = self.inventory(mode='hang', timeout_ms=250, error='NATIVE_QUERY_FAILED')
         self.assertTrue(result['process']['stdinClosed'], result)
         self.assertTrue(result['process']['forced'], result)
         self.assertTrue(result['process']['exitObserved'], result)
@@ -765,11 +737,7 @@ require(process.argv[1]).inventory({cwd:process.argv[2],codexPath:process.argv[3
  .then(()=>{throw Error('fixture should time out')},error=>console.log(JSON.stringify({code:error.code,
   process:error.processState,observation,asynchronousStop})));
 '''
-        completed = owned_run([shutil.which('node'), '-e', script, str(MODULE),
-            str(self.root), str(self.fixture(mode='hang'))], text=True, encoding='utf-8',
-            timeout=25)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        value = json.loads(completed.stdout)
+        value = self.run_probe(script, self.fixture(mode='hang'))
         self.assertEqual(value['code'], 'NATIVE_QUERY_FAILED', value)
         self.assertFalse(value['asynchronousStop'])
         self.assertEqual(value['observation'], {'before': True, 'after': True, 'pidMatched': True})
@@ -874,7 +842,7 @@ setTimeout(()=>process.exit(2),5000).unref();
                             os.close(handle)
 
     def test_timeout_reclaims_an_actual_owned_descendant(self):
-        code, result = self.call('inventory', fixture=self.fixture(mode='tree'), timeout_ms=250)
+        code, result = self.call('inventory', mode='tree', timeout_ms=250)
         self.assertEqual(code, 1)
         self.assertTrue(Path(str(self.log) + '.child').is_file(), result)
         self.assertTrue(result['process']['exitObserved'], result)
@@ -883,17 +851,14 @@ setTimeout(()=>process.exit(2),5000).unref();
                          (result, self.last_fixture_resources))
 
     def test_linux_detached_group_waits_for_a_no_pipe_grandchild_to_exit(self):
-        fixture = self.fixture(mode='group-tail-natural')
-        code, result = self.call('inventory', fixture=fixture)
-        self.assertEqual(code, 0, result)
+        result = self.inventory(mode='group-tail-natural')
         self.assertTrue(Path(str(self.log) + '.grandchild').is_file())
         self.assertEqual(result['process']['processGroupState'], 'absent', result)
         self.assertFalse(result['process']['forced'], result)
 
     def test_completed_linux_query_retains_snapshot_after_owned_tail_cleanup(self):
         fixture = self.fixture(mode='group-tail-stuck', load_error=False)
-        code, result = self.call('inventory', fixture=fixture, query='sample', cleanup_ms=700)
-        self.assertEqual(code, 0, result)
+        result = self.inventory('sample', fixture=fixture, cleanup_ms=700)
         self.assertEqual(result['skills'][0]['name'], 'sample')
         self.assertIn('Background discovery completion is unconfirmed.', result['nextStep'])
         self.assertEqual(result['catalogCoverage']['backgroundCompletion'], 'unconfirmed-after-owned-group-stop')
@@ -907,17 +872,14 @@ setTimeout(()=>process.exit(2),5000).unref();
 
         request = self.request()
         request['selection']['expectedSha256'] = hashlib.sha256(self.skill.read_bytes()).hexdigest()
-        code, prepared = self.call('prepare', request, fixture=fixture, cleanup_ms=700)
-        self.assertEqual(code, 0, prepared)
+        prepared = self.prepare(request, fixture=fixture, cleanup_ms=700)
         self.assertEqual(prepared['nativeInput'][1], {'type': 'skill', 'name': 'sample', 'path': str(self.skill)})
         self.assertEqual(prepared['source']['sha256'], request['selection']['expectedSha256'])
         self.assertFalse(prepared['cli']['available'], prepared)
 
     def test_completed_response_is_held_when_native_peer_exits_zero_only_after_signal(self):
-        code, result = self.call('inventory', fixture=self.fixture(mode='group-exit-on-signal'), cleanup_ms=700)
-        self.assertEqual(code, 1, result)
+        result = self.inventory(mode='group-exit-on-signal', cleanup_ms=700, error='NATIVE_QUERY_FAILED')
         self.assertNotIn('skills', result)
-        self.assertEqual(result['error']['code'], 'NATIVE_QUERY_FAILED', result)
         process = result['process']
         self.assertEqual(process['exitCode'], 0, result)
         self.assertEqual(process['queryPhase'], 'complete', result)

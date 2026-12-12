@@ -35,11 +35,11 @@ SHARED_MEMBERS = {
     **{name: f"product/skill-sources/{Path(name).name}" for name in FOUNDATION},
 }
 
-CLAUDE_ENTRY = """Claude Code's native Hook supplies brief coordination guidance. Reuse the
-meta-guidance already present in this task. When it is missing, read the bundled
-[English translation](references/meta-guidance.md) before applying these duties.
-The [Chinese source](references/meta-guidance.zh-CN.md) travels with it. Use this
-foundation within the host's instruction hierarchy and the user's authority."""
+CLAUDE_ENTRY = """Claude Code's native Hook supplies brief coordination guidance.
+Reuse the [canonical English guidance](references/meta-guidance.md) if
+already present in this task. Otherwise read it before applying these duties.
+Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
+Apply the guidance within the host's instruction hierarchy and the user's authority."""
 
 SESSION_NOTES = {
     "startup": "",
@@ -122,7 +122,7 @@ def split_guidance(data, heading):
 def compile_entry_hook(template, skill, sections):
     """Bind the short Claude context to the full Skill before exposing the package."""
     context = "\n\n".join((
-        "Use yiyuan-accord:deliver-demand-driven-outcome when needed. Reuse loaded meta-guidance.",
+        "Use yiyuan-accord:deliver-demand-driven-outcome when needed. Reuse loaded English meta-guidance.",
         sections["scope"],
         sections["action"],
         "Keep goals, authority, pauses, verified results and open work. Verify effects and the writer before retry, recovery or handoff.",

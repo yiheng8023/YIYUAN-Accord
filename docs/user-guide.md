@@ -144,7 +144,7 @@ Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 
 
 agents 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
 
-当前包通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口采用[英文元指导](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)，以[中文原文](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md)为语义基准；它不改变宿主优先级，也不要求用户创建或替换 `AGENTS.md`。
+3.3.20 通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口加载英文元指导，该版以中文原文为准。从 3.3.21-dev.2 起，Accord 以[英文原文](../product/skill-sources/meta-guidance.md)为准，按需查阅[中文译文](../product/skill-sources/meta-guidance.zh-CN.md)。你可以用自己的语言或混合语种描述目标。元指导不改变宿主指令的优先级，也不要求你创建或替换 `AGENTS.md`。
 
 状态工具读取已存根任务状态和输入，评估有界工作段，并管理 Accord 自有检查点；它们不重放输入、不写业务文件、不改变宿主模式、不派发交接。共享处理器在已有所属执行来源失效时可能保护性停止该执行并留证。单独的 `coordinate_task_execution` 提供能力库存、受托 Skill 准备及受当前根任务约束的有限目标，默认只读；范围写入另需实际原生限制、来源静止、写者归属及独立核验。它不控制已有 GUI 线程或自动替换根 agent。详见[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)和[交接接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)。
 
@@ -311,7 +311,7 @@ Current guidance asks the agent to retrieve relevant authorized host memory or t
 
 Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities through supported MCP interfaces. See the [task state client guide](task-state-clients.md) for scope, identity checks and recovery.
 
-The current package combines one coordination entry Skill, four specialist Skills, native event Hooks and optional state mechanisms. Entry uses the [English meta-guidance](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md), with the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md) as the semantic basis. It does not change host instruction priority or require creating/replacing your `AGENTS.md`.
+Version 3.3.20 combines one coordination Skill, four specialist Skills, native Hooks and optional state mechanisms. It loads the English translation of the Chinese original. Starting with 3.3.21-dev.2, Accord uses the [English original](../product/skill-sources/meta-guidance.md) and offers a [Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md) on demand. You can describe your goal in your own language or mix languages. The guidance preserves host instruction priority. You can leave your `AGENTS.md` as it is.
 
 State tools read saved root state/input, assess a bounded work span and manage Accord checkpoints. They do not replay input, write business files, change host modes or dispatch handoff. Their shared handler may protectively stop owned execution when its source becomes invalid and retain evidence. The separate `coordinate_task_execution` provides inventory, delegated Skill preparation and bounded targets under the current root task. It defaults to read-only; scoped writes additionally need verified effective native restrictions, source quiescence, writer ownership and independent checks. It does not control existing GUI threads or automatically replace the root agent. See the [capability](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) and [handoff](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) interfaces.
 

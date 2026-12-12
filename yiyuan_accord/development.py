@@ -291,7 +291,11 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
             }
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
                 build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
-                if package_version == "3.3.20" or package_baseline == "3.3.21":
+                canonical = package_baseline == "3.3.21" and package_version.partition("+")[0] != "3.3.21-dev.1"
+                if canonical:
+                    en = "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c", 5871
+                    zh = "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64", 4369
+                elif package_version == "3.3.20" or package_baseline == "3.3.21":
                     en = "c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234", 5865
                     zh = "41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f", 4157
                 elif build and int(build[1]) >= 78:
@@ -300,11 +304,13 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                 else:
                     en = "14f33a094f14cbbe5c721808a2070058f70728c4b0d365ade3cfc7c66b89f026", 4656
                     zh = "9f9019523491d9e41f7d3e41ee5bd3c783b0a1049fb280242959198fb88a439a", 3418
+                secondary = "translation" if canonical else "originalSource"
                 contract["ordinaryInputParticipation"]["metaGuidance"].update({
                     "sourceSha256": en[0], "sourceBytes": en[1], "sourceLanguage": "en",
-                    "originalSource": "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
-                    "originalSourceSha256": zh[0], "originalSourceBytes": zh[1], "originalSourceLanguage": "zh-CN",
-                    "effect": "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand",
+                    secondary: "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
+                    secondary + "Sha256": zh[0], secondary + "Bytes": zh[1], secondary + "Language": "zh-CN",
+                    "effect": ("canonical-english-plus-task-coordination-at-supported-entry-events; Chinese-translation-on-demand"
+                               if canonical else "full-english-translation-plus-task-coordination-at-supported-entry-events; Chinese-source-on-demand"),
                 })
     if adapter_id == "codex" and native_onboarding:
         contract["nativeOnboarding"] = {

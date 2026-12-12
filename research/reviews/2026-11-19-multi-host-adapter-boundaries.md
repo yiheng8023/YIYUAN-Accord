@@ -2,6 +2,21 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="recheck-3321"></a>
+
+## 2026-12-12 复查能力选择与退出路径
+
+**查 CI 时，成功返回的空结果能说明什么？** 核对 [PR #34](https://github.com/yiheng8023/YIYUAN-Accord/pull/34) 同一提交 `723819c3` 时，GitHub MCP 的 `get_status` 返回 `pending` 和 0 条提交状态。改查 `get_check_runs` 得到 10 条检查。经 GitHub CLI 按[运行编号](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/48896203928)查询，十个作业的标识和当时状态逐一相符，含五项成功、四项运行中、一项跳过。两种接口记录的对象不同。检查是否在跑要看检查记录。判断能否发布还要核对提交和必需作业。这里只检验信息覆盖，未比较速度或成本。
+
+**同一目录里为什么会漏选？** 在 Windows 的一次 Codex 目录快照中，349 项已启用，加载错误为 0。用开发版查询「代码审查」，字面命中为 0，仍可浏览首批 24 条描述。换用 `code review` 命中 17 项，预览 8 项。按用户意图和作者用语组合查询「改进代码架构」与 `improve codebase architecture`，找到 `improve-codebase-architecture`。跨语言复查依靠宿主理解任务。目录命中不能证明已调用、已比较或有增益。
+
+**Antigravity CLI 1.5.29 能否保留停用选择并恢复？** Windows 普通进程使用独立临时用户目录和空工作区，通过旁置测试插件核对作用域。用 `agy plugin validate --strict --json` 核对 3.3.21-dev.2 预览包，识别 1 项规则和 5 项 Skill。宿主提示缺少专用图标，显示通用图标。随后用原生命令完成以下操作，每步另开进程用 `plugin list --json` 回读并比较安装文件。
+
+1. 安装[开发版一](https://github.com/yiheng8023/YIYUAN-Accord/commit/7294c07ef03081120fda64d6588a9c7a69f7aeea)，停用后原位升级到 `3.3.21-dev.2.antigravity-dev.1`，仍停用。显式启用后状态恢复。
+2. 卸载后安装旧包，核对回退。再次卸载，重装新包，核对后卸载。每次已安装的 13 个文件与对应构建逐字节一致。卸载后注册和安装目录均消失，旁置插件的状态与内容保持不变，临时目录已清理。
+
+以上覆盖 CLI 用户目录和包内容。真实会话中的加载、审批、暂停与恢复，以及桌面和 ACP 的差异仍需另核。
+
 <a id="r229-deepseek-first-use"></a>
 
 ## 2026-12-03 DeepSeek CLI（dsh 0.2.2-rc.5）首用边界
@@ -16,9 +31,9 @@
 
 <a id="dsh-3321"></a>
 
-**2026-12-12 开发版复验。** 在独立目录从下方示例装配，使用 dsh 0.2.2-rc.5 随附的 FileSystemSkillProvider、SkillRegistry 和 renderSkillContent，关闭网络和模型调用。空目录发现 0 项。项目的 `.dsh`、`.agents` 和用户的 `.dsh`、`.agents` 四个根分别发现并加载 5 项 Skill，优先级依次为 100、200、400、500。项目与用户的 `.dsh` 同名时五项均选项目副本。按渲染结果的 `resourceBase.path` 定位入口随附的两份元指导，两份摘要均与源码一致。实际任务中模型是否读取并采用这些指引，仍需另验。
+**2026-12-12 复验 3.3.21-dev.1。** 在独立目录按[当时的示例](https://github.com/yiheng8023/YIYUAN-Accord/blob/7294c07ef03081120fda64d6588a9c7a69f7aeea/research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)装配，使用 dsh 0.2.2-rc.5 随附的 FileSystemSkillProvider、SkillRegistry 和 renderSkillContent，关闭网络和模型调用。空目录发现 0 项。项目的 `.dsh`、`.agents` 和用户的 `.dsh`、`.agents` 四个根分别发现并加载 5 项 Skill，优先级依次为 100、200、400、500。项目与用户的 `.dsh` 同名时五项均选项目副本。按渲染结果的 `resourceBase.path` 定位入口随附的两份元指导，两份摘要均与源码一致。实际任务中模型是否读取并采用这些指引，仍需另验。
 
-在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、两份元指导和一份宿主能力指引。入口采用 `dsh` 的原生指引。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
+在独立检出或单写者的临时项目中，从仓库根运行下面的 PowerShell 示例。它从 `product/skill-sources/` 装配五项 Skill、英文元指导、中文译文和一份宿主能力指引。英文是唯一规范文本。入口复用会话中已有的英文元指导，缺失时再读取，中文译文仅供按需对照。`--session-id` 用于续接原会话，独立接管需要另核身份、权限和实际效果。八个文件在首次写入前统一检查冲突，发现已存在的目标或冲突路径时即退出。验证 `.agents/skills/` 时，在新的隔离副本中将 `$skillRoot` 指向该目录。
 
 ```powershell
 $skillRoot = '.dsh/skills'
@@ -36,10 +51,10 @@ foundation = ("meta-guidance.md", "meta-guidance.zh-CN.md")
 
 intro = """# dsh Entry (0.2.2-rc.5)
 
-Reuse the meta-guidance already supplied in this session. If missing, read the
-[English translation](references/meta-guidance.md) of the
-[Chinese source](references/meta-guidance.zh-CN.md) relative to this SKILL.md.
-Respect host instructions and the user's authority.
+Reuse the [canonical English guidance](references/meta-guidance.md) if
+already present in this session. Otherwise read it before applying these duties.
+Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
+Resolve links relative to this SKILL.md. Respect host instructions and the user's authority.
 Use the active dsh tools and the Skill roots the host actually loaded.
 Use `--session-id <id>` to resume an existing session. For a missing capability,
 check the supported alternatives in the active session and report any gap.

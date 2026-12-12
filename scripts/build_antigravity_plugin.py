@@ -34,9 +34,10 @@ SHARED_MEMBERS = {
 }
 
 ANTIGRAVITY_ENTRY = """Antigravity discovers workspace and user plugins from `.agents/plugins/` and `~/.gemini/config/plugins/`.
-Reuse the meta-guidance already present in your rules or load the bundled
-[English translation](references/meta-guidance.md) and [Chinese source](references/meta-guidance.zh-CN.md)
-within Antigravity's instruction hierarchy and the user's effective permission preset.
+Reuse the [canonical English guidance](references/meta-guidance.md) if
+already present in your rules. Otherwise read it before applying these duties.
+Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
+Apply the guidance within Antigravity's instruction hierarchy and the user's effective permission preset.
 Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`, Orchestrator)
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 

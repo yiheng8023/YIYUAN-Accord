@@ -2182,8 +2182,8 @@ function entryGuidance(eventContext = '', entryFile = __filename) {
     return value;
   };
   const original = readGuidance(foundation, 8000);
-  // Pin the approved English translation for this build, including its CRLFs.
-  if (sha(Buffer.from(original, 'utf8')) !== 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234') fail('entry-guidance-unavailable');
+  // Pin the canonical English guidance for this build, including its CRLFs.
+  if (sha(Buffer.from(original, 'utf8')) !== 'eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c') fail('entry-guidance-unavailable');
   if (!/^# Idea-Driven Long-Term Evolution Meta-Guidance Framework\r?\n/.test(original) ||
       !original.includes('Authority: Execution guidance only; not a fact source, release authority, or') ||
       !original.trimEnd().endsWith('refinement.')) fail('entry-guidance-unavailable');
@@ -2194,7 +2194,7 @@ function entryGuidance(eventContext = '', entryFile = __filename) {
   const resolved = body.replace(/\]\((\.\.?\/[^)]+)\)/g,
     (_, target) => '](' + path.resolve(path.dirname(skill), target) + ')');
   const intro = 'Accord task entry: current coordination Skill body supplied by the native Hook. ' +
-    'The bundled English translation of the Chinese meta-guidance is the value and judgment foundation; it does not change host instruction priority or grant authority. ' +
+    'The canonical English guidance below respects host instruction priority and grants no authority. ' +
     'Reuse these duties without a separate Skill selection.\n\n' + original + '\n';
   const footer = (helper) => `\n\nEntry source: "${skill}". Runtime helper: node "${helper}" --help. ` +
     'State operations require the actual current native input receipt and compatible runtime; ' +

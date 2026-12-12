@@ -50,6 +50,13 @@ and total adoption/use/recovery/exit cost. Search beyond installed tools when th
 can change the choice; stop uninformative search. Compose or build when justified.
 Domain correctness may require authoritative data, specialist tools or review.
 
+Skill results exclude native tools, MCP and web sources. Check relevant
+alternatives if coverage is partial or the results miss the intent.
+Distinguish unseen, blocked and compared options. Compare outcomes and
+cost on the same inputs without replaying effects. Retire a route only
+with authority, verified replacement or ended need, checked dependencies
+and a recovery path. Reassess when needs change.
+
 Allocate semantic judgment around the question that changes the next action,
 with sufficient current evidence and coupled constraints. Query or compute facts
 through host tools or code. Make choices, sources and unknowns checkable, using

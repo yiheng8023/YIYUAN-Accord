@@ -6,14 +6,15 @@ plan. Include an exact revision, safe log, screenshot or patch when available.
 
 ## Current development
 
-Use English as the source for Accord product copy, plugin metadata and Skill
-descriptions. Keep localized reader copy aligned with the English source and
-current product facts. Review language by audience and file role. Preserve
+Use English as the source for Accord product copy, plugin metadata, Skills
+and [meta-guidance](product/skill-sources/meta-guidance.md). Update the
+[Chinese translation](product/skill-sources/meta-guidance.zh-CN.md) in the
+same change. Preserve meaning across languages and check the built entries. Review language by audience and file role. Preserve
 machine identifiers and the intended language of executable guidance.
 Use `agent` or `agents` for the acting role in both English and Chinese. Keep
 terms such as `subagent` and protocol values such as `assistant` distinct.
 Name installation Skills, readers and helper processes by their function.
-Chinese source guidance, explicitly bilingual sections, historical quotations,
+Localized guidance, bilingual sections, historical quotations,
 test inputs and link anchors are intentional where their consumers require them.
 Check context before translating: a character scan is an inventory, not proof of
 misplaced prose. Preserve contributor recognition, badges and sponsorship content.

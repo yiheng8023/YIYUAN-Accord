@@ -148,8 +148,8 @@ Claude-specific capability, continuity and lifecycle guidance, then records the
 source and package hashes in `build.json`.
 Claude's native `SessionStart` and `SubagentStart` Hooks deliver three duties
 selected when the plugin is built. The Claude Skill directs the agent to
-reuse the meta-guidance present in the session or read the bundled translation
-when needed. The translation links to the packaged Chinese text when the bundle
+reuse the meta-guidance present in the session or read the bundled English source
+when needed. It links to the packaged Chinese translation when the bundle
 moves to a different machine or directory. Claude handles execution,
 interruption and restoration through its native task history.
 
@@ -300,13 +300,17 @@ old/new state formats, removal during unfinished work and shared-library changes
 Bind each verdict to its host, entry, version and conditions. This direction
 does not prebuild empty candidate interfaces or schedule another adaptation.
 
-The current 3.3 foundation is the [English translation](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.md)
-of the [Chinese source](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md).
-Both follow the [reviewed bilingual editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance).
-The Chinese text is the semantic basis. Its translation and source are pinned
-separately. In the ChatGPT/Codex adapter, the entry reader supplies the English
+Starting with 3.3.21-dev.2, maintain Accord's
+[English original](../product/skill-sources/meta-guidance.md) and its
+[Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md).
+Use English to resolve differences and correct any drift in the translation.
+The earlier [reviewed editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance)
+retain their provenance. Version 3.3.20 and 3.3.21-dev.1 used the Chinese
+original. Each package contract pins both texts separately.
+
+In the ChatGPT/Codex adapter, the entry reader supplies the English
 foundation and task coordination guidance at supported `SessionStart` and
-`SubagentStart` events. The Chinese source is available on demand. The
+`SubagentStart` events. The Chinese translation is available on demand. The
 `SubagentStart` handler leaves parent state untouched.
 The Codex `UserPromptSubmit` hook captures the current input and supplies a bounded reconciliation
 notice with an authorized guidance locator; it does not repeat the full bodies
@@ -512,7 +516,7 @@ and a progress-change reminder in binding results.
 
 The package exposes one brief coordinator and four independently discoverable specialist
 Skills for capabilities, continuity, verification and plugin lifecycle. Native
-SessionStart and SubagentStart supply the English meta-guidance translation and the same
+SessionStart and SubagentStart supply the English meta-guidance and the same
 brief Skill body with package-local pointers. UserPromptSubmit captures input
 and provides a bounded state reconciliation notice, without repeating that body
 or depending on its readability. The notice reuses applicable guidance and

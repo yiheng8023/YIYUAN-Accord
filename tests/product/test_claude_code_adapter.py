@@ -63,9 +63,11 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 self.assertEqual((self.current / name).read_bytes(), (self.package / name).read_bytes())
                 source = builder.SHARED_MEMBERS[name]
                 self.assertEqual(sha256((self.current / name).read_bytes()).hexdigest(), record["sources"][source])
-        translation, original = (self.package / name for name in builder.FOUNDATION)
-        self.assertIn(f"[Chinese source]({original.name})", translation.read_text(encoding="utf-8"))
-        self.assertEqual(translation.parent, original.parent)
+        canonical, translation = (self.package / name for name in builder.FOUNDATION)
+        self.assertIn(f"Canonical English guidance. [Chinese translation]({translation.name}).",
+                      canonical.read_text(encoding="utf-8"))
+        self.assertIn(f"]({canonical.name})", translation.read_text(encoding="utf-8"))
+        self.assertEqual(canonical.parent, translation.parent)
         continuity = (self.package / "skills/maintain-task-continuity/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Claude Code’s native history", continuity)
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
@@ -82,8 +84,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(1, codex.count(intro))
         self.assertEqual(codex.replace(intro, builder.CLAUDE_ENTRY), claude)
         self.assertNotIn("<!-- accord:", claude)
-        self.assertIn("meta-guidance already present in this task. When it is missing, read the bundled\n"
-                      "[English translation](references/meta-guidance.md) before applying these duties.", claude)
+        self.assertIn("already present in this task. Otherwise read it before applying these duties.", claude)
 
     def test_codex_coordination_projection_matches_the_packaged_skill(self):
         output = self.market.parent / "codex coordination.md"
@@ -435,7 +436,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual({"SessionStart", "SubagentStart"}, set(hooks))
         self.assertEqual("node", hooks["SessionStart"][0]["hooks"][0]["command"].split()[0])
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
-        foundation = (self.current / builder.FOUNDATION[0]).read_bytes().decode("utf-8").strip()
+        references = [(self.package / name).read_text(encoding="utf-8").strip() for name in builder.FOUNDATION]
         expected_duties = [source.split(f"<!-- accord:{role} -->\n", 1)[1].split("\n<!-- /accord -->", 1)[0]
                            for role in ("scope", "action", "verification")]
         sources = hooks["SessionStart"][0]["matcher"].split("|")
@@ -455,7 +456,9 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 for paragraph in expected_duties:
                     self.assertIn(paragraph, context)
                 self.assertIn(f"{builder.PACKAGE}:{builder.ENTRY}", context)
-                self.assertNotIn(foundation, context)
+                self.assertIn("Reuse loaded English meta-guidance.", context)
+                for guidance in references:
+                    self.assertNotIn(guidance, context)
                 self.assertNotIn("never-forward-this", context)
                 self.assertNotIn("synthetic-id", context)
 

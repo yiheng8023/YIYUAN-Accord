@@ -338,6 +338,11 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(foundation('3.3.20-dev.77+r223'), translated)
         final = foundation('3.3.20')
         self.assertEqual(foundation('3.3.21-dev.1'), final)
+        self.assertEqual(foundation('3.3.21-dev.1+fixture'), final)
+        current = foundation('3.3.21-dev.2+fixture')
+        self.assertEqual(current, foundation('3.3.21'))
+        self.assertNotIn('originalSource', current)
+        self.assertEqual((current['sourceLanguage'], current['translationLanguage']), ('en', 'zh-CN'))
         self.assertEqual(final['sourceSha256'], 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234')
         self.assertEqual(final['originalSourceSha256'], '41024df22f72f82bb11783388275637c401fff97f7f3d0abac3c7295100ba35f')
         self.assertEqual(foundation('3.3.20-dev.78+guidance.31cb607')['sourceSha256'],
@@ -2196,7 +2201,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         with self.changed(chinese, source.replace('尊重规律'.encode(), '尊重现实'.encode(), 1)):
             altered_source = self.report()
         self.assertFalse(altered_source['valid'])
-        self.assertTrue(any('Chinese source meta guidance bytes differ' in x for x in altered_source['errors']))
+        self.assertTrue(any('Chinese translation meta guidance bytes differ' in x for x in altered_source['errors']))
         altered = copy.deepcopy(self.contract)
         altered['delivery']['hostProjections'][0]['referenceFiles'].remove(locator)
         for case in altered['acceptance']['admission']['cases']:
@@ -2206,12 +2211,12 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             undeclared = self.report()
         self.assertFalse(undeclared['valid'])
         self.assertTrue(any('meta guidance reference is undeclared' in x for x in undeclared['errors']))
-        # Only the loaded English translation contributes to primary exposure.
+        # Only the loaded English guidance contributes to primary exposure.
         without = copy.deepcopy(self.contract)
         without['delivery']['hostProjections'][0]['metaGuidance'] = False
         with self.changed(DEVELOPMENT_FILE, json.dumps(without).encode()):
             baseline_cost = self.report()['complexity']['primaryInstructionBytes']
-        self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost, 5865)
+        self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost, 5871)
 
     def test_current_cost_includes_runtime_copies_and_node_test_fixtures(self):
         report = self.report()
