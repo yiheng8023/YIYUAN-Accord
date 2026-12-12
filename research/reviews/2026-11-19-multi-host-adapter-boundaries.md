@@ -59,9 +59,9 @@
 
 ## 2026-12-03 DeepSeek CLI（dsh 0.2.2-rc.5）首用边界
 
-本节说明在本仓库 Windows 工作区首次使用 DeepSeek Harness 入口的实测条件和顺序。它是宿主观察说明，不把该宿主列入正式发行适配，也不把一次无头会话的结果外推为普通模型采用、Web 入口或其它版本的行为。
+以下示例用于 Windows 上的 dsh 无头入口。用 `dsh --version` 核对版本。实测限于 `0.2.2-rc.5`，其他版本和 Web 入口另验。这里提供项目级试用方法，尚未正式分发适配包。
 
-先核对实际入口版本：`dsh --version` 应输出 `0.2.2-rc.5`；版本不符时，下面的观察边界不适用。
+先在独立检出中用 `git status --porcelain=v1 --untracked-files=all` 和 `git diff` 记录基线。第一段只装配项目 Skill，不调用模型。已核对来源和内容的同一份装配可直接复用。第二段为每次独立试用新建两个主目录和一个临时目录，退出时恢复终端环境。续接原会话时保留原目录和会话编号。
 
 ### 项目级 Skill 的发现根
 
@@ -105,22 +105,34 @@ Before resuming with `--session-id <id>` or transferring work, check the
 native = """# dsh Native Capabilities (0.2.2-rc.5)
 
 Check `.dsh/skills/` (rank 100) and `.agents/skills/` (rank 200).
-Set an isolated `DSH_HOME`, `DSH_AGENTS_HOME` and temporary directory for trials.
-Use `dsh --profile headless --json --permission-mode workspace-write --approval-policy never`.
+Reuse the verified project Skills in this session. Do not start a second run
+of the current task. For an authorized independent trial, use fresh, separate
+`DSH_HOME`, `DSH_AGENTS_HOME` and a private temporary directory outside the
+workspace. Point `TEMP`, `TMP` and `TMPDIR` to that temporary directory.
+Restore the prior environment even on failure. Keep the paths for recovery.
+Check the model, endpoint and cost in the isolated profile before sending a task.
+A fresh home does not inherit a custom endpoint. If the route is unconfirmed,
+stop before launch. For the authorized trial, use
+`dsh --profile headless --json --permission-mode workspace-write --approval-policy never "<task>"`.
 If a capability is missing, fall back to the available host tools and Skill roots.
 Check actual file changes and the `final` event before closing headless work.
 
 ## Transfer responsibility
 
-Use `--session-id <id>` to resume the existing session. For an independent successor,
+Resume in the same workspace with the original trial directories, permission
+and approval options and `--session-id <id>`. For an independent successor,
 confirm the receiving identity and scope, preserve pauses and unsettled effects, and
 verify the current writer and actual changes before releasing responsibility.
 """
 lifecycle = (sources / "manage-plugin-lifecycle.md").read_text(encoding="utf-8")
-lifecycle = lifecycle.replace(
-    "{{setup_mechanism}}",
-    "manual project Skill assembly under `.dsh/skills/` or `.agents/skills/` and isolated `DSH_HOME` setup",
-)
+lifecycle = lifecycle.replace("{{setup_mechanism}}", "a preinstalled Accord plugin")
+lifecycle += """
+## dsh project trials
+
+Assemble the project Skills once under `.dsh/skills/` or `.agents/skills/`.
+Reuse a verified copy. Follow the [isolation and recovery guidance](../coordinate-capabilities/references/native-capabilities.md)
+for fresh trials and for resuming an existing session.
+"""
 contents = {f"{name}/SKILL.md": (sources / f"{name}.md").read_bytes() for name in shared}
 contents.update({f"{ENTRY}/references/{name}": (sources / name).read_bytes() for name in foundation})
 contents[f"{ENTRY}/SKILL.md"] = compose_entry(Path(ENTRY_SOURCE).read_bytes(), host_intro=intro + recovery)[0]
@@ -162,35 +174,65 @@ if ($LASTEXITCODE -ne 0) { throw 'dsh Skill assembly failed.' }
 
 发现顺序与结构参见 [DeepSeek Harness 架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) 与上游仓库中的 skills 说明文档。
 
-`.dsh/` 与临时装配出的 `.agents/skills/` 均属宿主本地未追踪内容，会出现在 `git status` 中。`python -B -m yiyuan_accord verify --root . --json` 的干净检出检查依赖 `git status --porcelain=v1 --untracked-files=all`，因此只要这些未追踪目录还在工作区内，`checkoutClean` 就会记为 false，`repositoryCandidateReady` 也不能成立。该检查属于候选仓库验证口径，不应与“带项目 Skill 运行无头任务”混同：建议在装配前另用独立干净检出（或单独工作树）运行 `verify`，或等无头会话及并发作业全部结束后再清理并运行 `verify`。收尾清理时只移除本次自建的 `.dsh/` 或 `.agents/` 成员，保留用户原有的项目 Skill、配置和其它未提交工作；切勿在启动任务前把刚装配的项目 Skill 删空。
+启动时保留已装配的文件。它们会出现在 `git status` 中，导致维护者的 `verify` 检查报告 `checkoutClean: false`。需要验证候选仓库时另用干净检出。收尾只清理本次创建的成员，保留原有 Skill、配置和未提交工作。
 
 ### Windows 无头会话的隔离前提
 
-Windows 的 ACL 沙箱在命令启动前检查主机临时根。临时根位于工作区内时，宿主以 `SANDBOX_INVALID_TEMP_ROOT` 拒绝，命令不会运行；至少把 `TEMP` 和 `TMP` 指向工作区之外的同一私有目录，并把 `TMPDIR` 一并指向该目录，避免子工具回落到别处。`DSH_HOME` 也应指向独立的空目录：`0.2.2-rc.5` 会按随附无头模板在该目录下生成配置档，而不读取或改写个人的 `~/.dsh`。个人目录通常含凭据、配置覆盖、会话和日志，不应复制进仓库。随附无头模板也不使用 GUI 保存的登录凭据；API key 路由依次读取启动环境、运行目录的 `.env` 和 `$DSH_HOME/.env`，DeepSeek 路由使用 `DEEPSEEK_API_KEY`。隔离主目录后若要调用真实模型，需在这三处之一显式提供，或改用本地固定响应端点。若本机还有用户级 `~/.agents` 源，可同时设置 `DSH_AGENTS_HOME`，避免用户级 Skill 或 `AGENTS.md` 混入。
+在工作区外使用自己的私有临时根，避免链接指回工作区。Windows 的 ACL 沙箱会以 `SANDBOX_INVALID_TEMP_ROOT` 拒绝工作区内的临时根。示例分别隔离 `DSH_HOME` 和 `DSH_AGENTS_HOME`，防止个人 `~/.dsh` 配置与 `~/.agents` 下的 Skill 和指引混入。请勿把个人目录复制进仓库。
+
+**下段示例会发送任务，可能产生费用。** 仅在已确认并获准使用全新 `headless` 配置的默认模型和服务地址时运行。首次运行会创建空的 `DSH_HOME`，不会继承个人配置中的本地端点。随附无头模板不使用 GUI 保存的登录凭据，仍可能从启动环境、运行目录的 `.env` 或 `$DSH_HOME/.env` 取得 `DEEPSEEK_API_KEY`。
+
+如果要求使用本地固定响应或自定义端点，跳过下面的一键启动。先在隔离的配置目录里准备并核对实际路由，启动时沿用该目录。若要运行默认路由示例，在项目根目录将 `<任务>` 替换为实际任务。
 
 无头入口与沙箱配置边界参见 [DeepSeek Harness 仓库](https://github.com/deepseek-ai/deepseek-harness) 与 [CLI 说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)。
 
-在装配项目 Skill 前先记录一次干净基线（用 `git status --porcelain=v1 --untracked-files=all` 和 `git diff` 核对没有意外修改或上次运行残留），再按上节命令把五项共享 Skill 装配到 `.dsh/skills/`（或按需放到 `.agents/skills/`），并保持这些文件在启动时仍在位。若在另一次试运行前刚做过干净检出清理，启动前务必确认项目 Skill 已重新装配到位，再于该工作区根启动一次无头任务：
-
 ```powershell
-$root = Join-Path $env:USERPROFILE 'dsh-first-use'
-New-Item -ItemType Directory -Force -Path (Join-Path $root 'home'), (Join-Path $root 'tmp') | Out-Null
-$env:DSH_HOME = Join-Path $root 'home'
-$env:TEMP = Join-Path $root 'tmp'
-$env:TMP = $env:TEMP
-$env:TMPDIR = $env:TEMP
-dsh --profile headless --json --permission-mode workspace-write --approval-policy never "<任务>"
+& {
+    param($Task, $TrialPath, $SessionId)
+    $ErrorActionPreference = 'Stop'
+    if ([bool]$TrialPath -ne [bool]$SessionId) { throw 'Resume requires both the trial directory and session ID.' }
+    $resume = @()
+    if ($SessionId) {
+        $TrialPath = (Get-Item -LiteralPath $TrialPath).FullName
+        $resume = '--session-id', $SessionId
+    } else {
+        $TrialPath = Join-Path ([IO.Path]::GetTempPath()) ('dsh-trial-' + [guid]::NewGuid())
+    }
+    $workspace = (Get-Location).ProviderPath.TrimEnd('\') + '\'
+    if (($TrialPath + '\').StartsWith($workspace, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Choose a private temporary root outside the workspace.'
+    }
+    if (-not $SessionId) {
+        $trial = New-Item -ItemType Directory -Path $TrialPath
+        foreach ($part in 'home', 'agents', 'tmp') { $null = $trial.CreateSubdirectory($part) }
+    }
+    Write-Host "dsh trial directory: $TrialPath"
+    $saved = @{}
+    foreach ($name in 'DSH_HOME', 'DSH_AGENTS_HOME', 'TEMP', 'TMP', 'TMPDIR') {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+    try {
+        $env:DSH_HOME = (Get-Item -LiteralPath (Join-Path $TrialPath 'home')).FullName
+        $env:DSH_AGENTS_HOME = (Get-Item -LiteralPath (Join-Path $TrialPath 'agents')).FullName
+        $env:TEMP = (Get-Item -LiteralPath (Join-Path $TrialPath 'tmp')).FullName
+        $env:TMP = $env:TMPDIR = $env:TEMP
+        dsh --profile headless --json --permission-mode workspace-write --approval-policy never @resume $Task
+        if ($LASTEXITCODE -ne 0) { throw "dsh exited with code $LASTEXITCODE" }
+    } finally {
+        foreach ($name in $saved.Keys) {
+            Set-Item -LiteralPath "Env:$name" -Value $saved[$name]
+        }
+    }
+} '<任务>'
 ```
 
-`--json` 输出以 `session` 开始、以 `final` 结束的事件流；`--permission-mode workspace-write` 选择工作区写入预设；`--approval-policy never` 让需要人工审批的调用被拒绝，而不是等待无人可答的输入。位置参数是要执行的任务，含空白的任务作为一个参数传入；以 `-` 代替任务文本时从 stdin 读取。恢复同一会话时传入 `--session-id <id>`，并重复 `--permission-mode` 与 `--approval-policy`。
+`--permission-mode workspace-write` 选择工作区写入预设。`--approval-policy never` 会拒绝需要人工审批的调用。`--json` 事件流以 `session` 开始，以 `final` 结束。保留打印的试用目录路径和首个事件中的 `sessionId`，核对任务产物后再决定是否清理。
 
 ### 超时后的核对顺序
 
 命令或无头会话超时后，不要先删除工作区或直接重跑。宿主超时只说明等待结束，不能证明没有写入。先确认原进程已退出且没有仍能写同一目标的后台作业，再检查 `git status --porcelain=v1 --untracked-files=all`、`git diff` 和任务点名的输出文件；把实际内容与运行前基线对照，区分完整结果、部分写入和未产生效果。`--json` 事件流若没有收到 `final`，不能当作完成回执；进程退出码也不是任务结果的替代品。
 
-只有确认没有并发写者、且残留确属本次任务后，才清理任务自有的临时目录或半成品。需要续接时，用事件流开头报告的 `sessionId` 作为 `--session-id` 恢复；先读实际产物与 diff，再决定补写还是结束。无法确认写者终态或产出归属时，保留现场和恢复路径，等获得更多证据后再处理。
-
-首用顺序可压成四步：核对 `dsh --version`；隔离 `DSH_HOME` 与临时根，记录干净基线后再把项目 Skill 装配到位（勿在启动前删除）；用上述参数在工作区根运行无头任务；超时或异常后先核对产物与 diff，确认收尾后再仅清理本次自建目录或续接。
+续接时，在原工作区只改上段最后一行，写成 `} '<续接任务>' '<原试用目录的完整路径>' '<原会话编号>'`。脚本复用原目录，以 `--session-id` 续接，并保留原权限和审批参数。只有在所有写者已退出、无需恢复且归属明确时，才清理本次试用的目录。
 
 <a id="public-evidence-index"></a>
 

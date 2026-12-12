@@ -163,12 +163,20 @@ The strict checks validate the local plugin and marketplace manifests and
 structure. Use the observed sessions below for runtime evidence.
 [Earlier build and retry evidence](../research/reviews/2026-09-28-plugin-eval-and-accord-comparison.md#claude-candidate-publish-rollback)
 
+From the repository root in a POSIX shell or PowerShell 7+, run the chain
+below to try the plugin in this checkout. Each step requires the previous
+one to succeed.
+
 ```sh
-python -B scripts/build_claude_plugin.py --output ../accord-claude-dev
-claude plugin validate --strict ../accord-claude-dev/plugins/yiyuan-accord
-claude plugin validate --strict ../accord-claude-dev
+python -B scripts/build_claude_plugin.py --output ../accord-claude-dev &&
+claude plugin validate --strict ../accord-claude-dev/plugins/yiyuan-accord &&
+claude plugin validate --strict ../accord-claude-dev &&
 claude --plugin-dir ../accord-claude-dev/plugins/yiyuan-accord
 ```
+
+For another project, build and validate once, then run only the last
+command from that project with the absolute path to the validated plugin.
+If a build fails, check the existing output before reusing it.
 
 Edit the [shared coordination Skill](../product/skill-sources/deliver-demand-driven-outcome.md)
 to change an entry duty. Its source markers identify the host introduction and the
@@ -219,6 +227,20 @@ Squirrel as the Windows local Code reference for the current adapter. If a user
 report or host change points to a packaging difference, check the affected MSIX
 session's engine, effective configuration, Hook behavior and observed result.
 
+### Local Antigravity preview
+
+From the repository root, use a new directory for a standalone plugin.
+This example needs a POSIX shell or PowerShell 7+ and the Antigravity CLI.
+
+```sh
+python -B scripts/build_antigravity_plugin.py --plugin-dir ../accord-antigravity &&
+agy plugin validate --strict ../accord-antigravity
+```
+
+Validation leaves the preview uninstalled. The builder's `--output` option
+creates a parent directory containing the plugin and build records.
+[Loading and scope observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter)
+
 ### Local Pi extension
 
 Use **one Accord version per session**. Before adding `-e`, check `pi list`
@@ -230,12 +252,19 @@ A second path can supply [both versions of the guidance](../research/reviews/202
 
 Build a self-contained extension from the same English foundation and the scope,
 action and verification sections of the ordinary-task guidance. Choose a new
-output file. Load it for a single Pi session with the native extension flag.
+output file. Skip this example if you want to keep Accord off. Check the
+extensions your project and profile load. Run the example only if neither
+loads Accord. Start at the repository root in a POSIX shell or PowerShell 7+.
 
 ```sh
-python -B scripts/build_pi_extension.py --output ../accord-pi.mjs
+python -B scripts/build_pi_extension.py --output ../accord-pi.mjs &&
 pi -e ../accord-pi.mjs
 ```
+
+When resuming in another process, reuse an active matching copy. If a
+different version is active, try the new one in an isolated profile and
+project. If Accord is absent, use `pi -e` with the absolute path to the
+verified file. Project Skill discovery and trust are separate.
 
 The extension appends missing guidance to Pi's existing system prompt at
 `before_agent_start`. Pi owns its tools, permissions, session and cancellation.
