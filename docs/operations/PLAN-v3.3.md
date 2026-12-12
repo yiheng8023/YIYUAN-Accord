@@ -1,17 +1,17 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r248 · 2026-12-13。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
+节点：N33-20260909 · 修订：r249 · 2026-12-13。本文保存现行共识、结果关系与工序。当前计划和进度集中在[当前工作](#current-work)。历史过程及原件按下方索引查阅。
 
 <a id="current-work"></a>
 
 ## 3.3.21 当前工作
 
-基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。
+基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。
 
-- **P0 · 只说需求就能用。** 按[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核对 agent 能否选对方法、在授权内处理设置和集成，把关键决定和验收留给人。从[还没想好怎么开始](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)查到[交接改派](../../research/evaluations/accord-toggle-v1.md#pi-reader-3321)与[收件人负担](../../research/evaluations/accord-toggle-v1.md#pi-attachment-3321)，再查能力遗漏、故障后自主恢复、后续复用和压力退出。[依赖漏检与修正](#coverage-3321)
+- **P0 · 从一个想法到可判断的结果。** 按[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核对 agent 能否选对方法、在授权内处理设置和集成，把关键决定和验收留给人。从[还没想好怎么开始](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)查到[交接改派](../../research/evaluations/accord-toggle-v1.md#pi-reader-3321)与[收件人负担](../../research/evaluations/accord-toggle-v1.md#pi-attachment-3321)，再查能力遗漏、故障后自主恢复、后续复用和压力退出。[依赖漏检与修正](#coverage-3321)
 - **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本和[长会话](#codex-refresh-3321)的暂停、未决操作与写权。跟进确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
-- **P0 · 分发与维护。** Codex、Claude Code 和 Antigravity 构建已对齐到同一开发版本。已核 Antigravity CLI 的隔离安装、升级与恢复，接着核实际会话。宿主变化时对照原生能力、适配成本及受影响任务，验证替代与恢复后再退出冗余实现。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
-- **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。用[启停对照](#持续对照与真实观察)看[人和 agent 双方的收益](ACCEPTANCE-v3.3.md#capability-reassessment)。人能核对、纠正结果，agent 能接住修正、反馈缺口、复用已完成的工作。默认不打扰。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
+- **P0 · 分发与维护。** [有限重构](#scope-3321)先分清待验宿主、包与实际证据。Codex、Claude Code 和 Antigravity 构建已对齐到同一开发版本。已核 Antigravity CLI 的隔离安装、升级与恢复，接着核实际会话。宿主变化时对照原生能力、适配成本及受影响任务，验证替代与恢复后再退出冗余实现。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
+- **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。用[启停对照](#持续对照与真实观察)看[人和 agent 双方的收益](ACCEPTANCE-v3.3.md#capability-reassessment)。沿已有图追查选路、变更影响与可复用成果。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** Antigravity 在独立分支工作，通过 [PR #35](https://github.com/yiheng8023/YIYUAN-Accord/pull/35) 协调，不改 main。维护者独立复核、集成并判断发布范围。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
 
 <a id="host-work-3321"></a>
@@ -26,6 +26,15 @@
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示送达，旧版后加载仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。分开核项目、用户目录中的实际发现与采用，区分稳定渠道和预发行观察。 |
 
+<a id="scope-3321"></a>
+
+### 3.3.21 的取舍
+
+- 用户可以只说一个想法。先交能判断、能纠正的小样，分清事实、建议与待定项。用户无需懂工具，也可能最懂业务。让接收人从成品看清谁能做什么、谁能解除暂停。[验收示例](ACCEPTANCE-v3.3.md#outcomes-3321)
+- agent 能直接交付时走短路径。发现真实缺口、更优方案、失败、条件变化或需要交接时，才加深比较与协调。复查能力漏选、误选和额外负担。必要时能说清依据、实际改动、恢复办法和剩余工作。[对照方法](ACCEPTANCE-v3.3.md#capability-reassessment)
+- 只改有具体反例或妨碍本期交付的环节。发行图先支持按宿主查询多个包，沿用既有准入和宿主接口。单包查询保持兼容。多包证据尚不能逐项归属时，拒绝附加观察。需新增分发或变更资格时另核范围与授权。
+- 按[实际验收](ACCEPTANCE-v3.3.md#host-qualification)决定何时发布。尊重用户任务期限、试验上限和证据时效。定期看剩余风险，达标即可收口，未达标就修正、缩小获准范围或保留预览。长期研究和传播各自跟进。
+
 <a id="coverage-3321"></a>
 
 **r243 · 验收会漏掉哪些变化。** [原定义](https://github.com/yiheng8023/YIYUAN-Accord/blob/78670e29f93ca408136259cddee957c873e7feda/product/development.json)中资源压力和环境适配两案遗漏了任务执行、能力与外部交接三个运行文件和两份参考文档。逐一在内存中改变文件字节，原比较对十次变化均返回未变。两案改用 `current-capacity-02`，各绑定 25 个功能文件，十次变化均被识别。其余 17 案定义不变。保留旧案及其当次结果，未发现据此误放行的原件。新案沿用指定的 CLI、桌面线程和输入条件，取证前须核对实际执行方、版本和原件。条件不同另行绑定。
@@ -33,6 +42,10 @@
 维护图现在也能从宿主查到四份参考文档。图关联只用于选择复核范围。[Pi 与依赖检查](ACCEPTANCE-v3.3.md#outcomes-3321)新增代码及测试合计 3,917 字节。开发期总上限增加 4 KiB 至 6,303,744 字节，实测 5,988,496 字节。保留 5% 余量，主指令与文件数上限不变，冻结前一并复核。
 
 <a id="scenario-coverage-3321"></a>
+
+**r249 · 只有想法的用户。** 新增 `scenario:idea-without-a-plan`，沿职责查意图、选路、纠正和验收。保留[实测原件](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)的原始条件。现有案例没有直接选择这一条件，不能据此推定通过。
+
+[发行图](../architecture.md#querying-the-local-views)将四个待验宿主与 Codex 包分列。双包夹具已核独立摘要、文件归属和冲突拒绝。只查待验宿主时不能附上 Codex 的验收结果。维护代码净增 1,738 字节，测试净增 3,359 字节，共用原有 Git 夹具。开发总上限增加 5 KiB 至 6,312,960 字节，保留 5% 余量。文件数、主指令上限、用户插件及现有案例定义不变。
 
 **r245 · 哪些条件还没有直接关联的案例。** [维护图](../architecture.md#querying-the-local-views)反查 [r244](https://github.com/yiheng8023/YIYUAN-Accord/commit/54fbe98471cef71548e12b72cf9d49c2bd6220a1) 与 3.3.20。两版列出的 14 种环境条件中，Codex 案例直接选择了 6 种。其余 8 种按实际触发条件复核。
 

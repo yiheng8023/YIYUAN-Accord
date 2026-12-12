@@ -1089,6 +1089,8 @@ two endpoints remain in the view. Query results can include isolated nodes.
   `selects-scenario` edge. A case can cover just part of its scope.
   An empty case selection leaves behavior under this condition open.
   Scenarios remain declarations even when a related case has passed.
+  Try `--focus scenario:idea-without-a-plan` to trace the duties involved
+  when someone can describe an idea but has no implementation plan.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
@@ -1101,12 +1103,25 @@ two endpoints remain in the view. Query results can include isolated nodes.
   and document anchor. Case duties and obligations in the same declared
   scope supply further review context. An absent file mapping leaves its
   behavioral impact unknown.
-  The command reads committed definitions and package bytes. Omit the focus
-  to see all nodes. Repeat `--label DIMENSION=VALUE` to match all the given
-  labels on each selected node. To add an acceptance observation, provide
+  Use `--label kind=qualification-host` to list hosts under evaluation.
+  Each points to its own entry in `cycle.qualificationHosts`. A target
+  carries no package or verdict. Use `--focus host-projection:codex` for
+  the declared Codex package. The graph verifies every declared package
+  against the same Git revision before filtering, with a shared read budget.
+  A single package retains `subject.packageSha256`. Multiple disjoint
+  packages use `subject.packageSha256ByHost` keyed by host ID.
+  This view reads committed files. Generated previews stay outside it.
+  Omit the focus to see all nodes. Repeat `--label DIMENSION=VALUE`
+  to require all specified labels on each selected node. To attach
+  an acceptance observation, provide
   `--run`, `--report-sha256` and `--readback-sha256` from the owning review.
-  The command matches the Git subject and package against the pinned report
-  and its initial and repeat readback.
+  For a single package the command matches the Git subject and package
+  against the pinned report and its initial and repeat readback. With
+  multiple packages, the graph rejects `--run` until observations can be
+  bound to individual hosts. `acceptance.host` identifies the package
+  covered by the summary. An empty selection or one containing only
+  qualification targets rejects `--run`. Assess release eligibility
+  separately.
   Older readbacks may leave individual obligation verdicts attributable
   only to the report.
   A declaration-only query leaves acceptance unobserved.

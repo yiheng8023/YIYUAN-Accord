@@ -1151,20 +1151,28 @@ def _release_relations(contract, admission, readback):
         for dependency in verdict.get("blockedBy", []):
             edge(requirement, "blocked-by", f"requirement:{dependency}", None, evidence=evidence)
     # Package declarations add provenance without implying case or obligation links.
-    projection, = contract["delivery"]["hostProjections"]
-    pointer = "/delivery/hostProjections/0"
-    host = projection["id"]
-    host_projection = node("host-projection", host, {"host": host}, pointer, {
-        "state": "declared", "packageVersion": projection["packageVersion"],
-        "packageSha256": projection["packageSha256"],
-    })
-    ref = pointer + "/manifest"
-    edge(host_projection, "declares-package-manifest",
-         file_ref(projection["manifest"], ref, package_only=True), ref)
-    for field, relation in _PACKAGE_LINKS.items():
-        for index, filename in enumerate(projection.get(field, [])):
-            ref = f"{pointer}/{field}/{index}"
-            edge(host_projection, relation, file_ref(filename, ref, package_only=True), ref)
+    targets = contract.get("cycle", {}).get("qualificationHosts", [])
+    if not _strings(targets, empty=True):
+        raise ValueError("invalid qualification hosts")
+    for index, host in enumerate(targets):
+        node("qualification-host", host, {"host": host}, f"/cycle/qualificationHosts/{index}",
+             {"state": "qualification-only"})
+    for offset, projection in enumerate(contract["delivery"]["hostProjections"]):
+        pointer = f"/delivery/hostProjections/{offset}"
+        host = projection["id"]
+        if host in targets:
+            raise ValueError("qualification-only host also declares a delivery package")
+        host_projection = node("host-projection", host, {"host": host}, pointer, {
+            "state": "declared", "packageVersion": projection["packageVersion"],
+            "packageSha256": projection["packageSha256"],
+        })
+        ref = pointer + "/manifest"
+        edge(host_projection, "declares-package-manifest",
+             file_ref(projection["manifest"], ref, package_only=True), ref)
+        for field, relation in _PACKAGE_LINKS.items():
+            for index, filename in enumerate(projection.get(field, [])):
+                ref = f"{pointer}/{field}/{index}"
+                edge(host_projection, relation, file_ref(filename, ref, package_only=True), ref)
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
         raise ValueError("graph refers to an undeclared node")
     if admission:
@@ -1177,6 +1185,34 @@ def _release_relations(contract, admission, readback):
                 or admission["functionalCompletion"] is not True or admission["errors"]):
             raise ValueError("candidate eligibility conflicts with recorded acceptance gaps")
     return nodes, edges
+
+
+def _graph_packages(root, revision, delivery):
+    """Verify every declared package under one read budget, before narrowing the view."""
+    projections = delivery["hostProjections"]
+    if not isinstance(projections, list) or not _strings([p["id"] for p in projections]):
+        raise ValueError("expected one package per distinct host")
+    budget = {"calls": 0, "files": 0, "bytes": 0}
+    packages, paths = {}, set()
+    for projection in projections:
+        directory = Path(projection["manifest"]).parent
+        package = directory.parent if directory.name.startswith(".") else directory
+        snapshot = _revision_package_snapshot(root, revision, package.as_posix(), budget)
+        if not paths.isdisjoint(snapshot["files"]):
+            raise ValueError("host package trees overlap")
+        paths.update(snapshot["files"])
+        manifest = _strict_json_object(snapshot["files"][projection["manifest"]].decode("utf-8"))
+        if (snapshot["sha256"] != projection["packageSha256"]
+                or projection["packageVersion"] != manifest["version"]
+                or projection["packageVersion"] != delivery["version"]):
+            raise ValueError("Git package contents or version disagree with the development declaration")
+        for field in _PACKAGE_LINKS:
+            members = projection.get(field, [])
+            if (not isinstance(members, list)
+                    or any(not isinstance(path, str) or path not in snapshot["files"] for path in members)):
+                raise ValueError(f"host projection member in {field} is absent from the Git package")
+        packages[projection["id"]] = snapshot["sha256"]
+    return packages
 
 
 def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
@@ -1204,25 +1240,15 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         contract = _strict_json_object(raw.decode("utf-8"))
         if contract["schema"] != V5_SCHEMA or contract["acceptance"]["admission"]["schema"] != CURRENT_SCHEMA:
             raise ValueError("the Git subject uses an unsupported development or acceptance format")
-        projection, = contract["delivery"]["hostProjections"]
-        package = Path(projection["manifest"]).parent.parent.as_posix()
-        snapshot = _revision_package_snapshot(root, subject["revision"], package,
-                                              {"calls": 0, "files": 0, "bytes": 0})
-        manifest = _strict_json_object(snapshot["files"][projection["manifest"]].decode("utf-8"))
-        if (snapshot["sha256"] != projection["packageSha256"]
-                or projection["packageVersion"] != manifest["version"]
-                or projection["packageVersion"] != contract["delivery"]["version"]):
-            raise ValueError("Git package contents or version disagree with the development declaration")
-        for field in _PACKAGE_LINKS:
-            members = projection.get(field, [])
-            if (not isinstance(members, list)
-                    or any(not isinstance(path, str) or path not in snapshot["files"] for path in members)):
-                raise ValueError(f"host projection member in {field} is absent from the Git package")
+        delivery = contract["delivery"]
+        packages = _graph_packages(root, subject["revision"], delivery)
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         admission = readback = None
         if run is not None:
             run = Path(run).absolute()
-            admission, readback = _graph_run(run, pins, subject, contract, projection)
+            if len(packages) != 1:
+                raise ValueError("multi-host observations require host-specific admission evidence")
+            admission, readback = _graph_run(run, pins, subject, contract, delivery["hostProjections"][0])
             for name, digest in pins.items():
                 sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
         nodes, edges = _release_relations(contract, admission, readback)
@@ -1266,16 +1292,20 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         selected = {key for key in selected if all(
             value in nodes[key]["labels"].get(dimension, ()) for dimension, value in selections)}
         if run is not None:
+            if all(nodes[k]["kind"] == "qualification-host" for k in selected):
+                raise ValueError("selection has no applicable delivery evidence")
             for name, digest in pins.items():
                 _graph_evidence(run / f"{name}.json", digest)
         if revision == "HEAD" and evidence_subject(root) != subject:
             raise ValueError("HEAD changed during graph derivation")
+        identity = ({"packageSha256": next(iter(packages.values()))} if len(packages) == 1
+                    else {"packageSha256ByHost": packages})
         graph.update(valid=True, state="observed" if admission else "declared",
-                     subject={**subject, "version": projection["packageVersion"],
-                              "packageSha256": snapshot["sha256"]}, sources=sources,
+                     subject={**subject, "version": delivery["version"], **identity}, sources=sources,
                      nodes=[node for key, node in nodes.items() if key in selected],
                      edges=[rel for rel in edges if rel["from"] in selected and rel["to"] in selected],
-                     acceptance=({**{key: admission[key] for key in ("progress", "candidateEligible")},
+                     acceptance=({"host": next(iter(packages)),
+                                  **{key: admission[key] for key in ("progress", "candidateEligible")},
                                   "obligationsRechecked": readback is not None} if admission else None))
     except ValueError as error:
         graph["error"] = str(error)

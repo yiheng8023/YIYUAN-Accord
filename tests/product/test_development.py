@@ -1282,25 +1282,38 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertEqual({edge["from"] for edge in docs["edges"] if edge["type"] == "uses-oracle-file"},
                          {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
 
-    def test_host_focus_traces_runtime_and_bundled_guidance_to_their_sources(self):
-        projection, = self._contract()["delivery"]["hostProjections"]
-        host_id = "host-projection:" + projection["id"]
-        view = query_release_graph(ROOT, focus=host_id)
+    def test_qualification_targets_do_not_inherit_packages_or_observations(self):
+        view = query_release_graph(ROOT)
         self.assertTrue(view["valid"], view.get("error"))
-        self.assertIsNone(view["acceptance"])
-        nodes = {n["id"]: n["properties"] for n in view["nodes"]}
-        self.assertEqual(nodes[host_id]["packageSha256"], projection["packageSha256"])
-        for kind in ("mechanism", "reference"):
-            field = kind + "Files"
-            for index, path in enumerate(projection[field]):
-                self.assertIn({
-                    "from": host_id, "to": "file:" + path, "properties": {},
-                    "type": f"declares-package-{kind}-file",
-                    "sourceRefs": [{"source": "development", "pointer": f"/delivery/hostProjections/0/{field}/{index}"}],
-                }, view["edges"])
+        hosts = self._contract(view["subject"]["revision"])["cycle"]["qualificationHosts"]
+        targets = [n for n in view["nodes"] if n["kind"] == "qualification-host"]
+        self.assertEqual([n["key"] for n in targets], hosts)
+        linked = {e[k] for e in view["edges"] for k in ("from", "to")}
+        for node in targets:
+            self.assertNotIn(node["id"], linked)
+            self.assertEqual(node["properties"], {"state": "qualification-only"})
 
-    def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
+    def test_host_focus_traces_runtime_and_bundled_guidance_to_their_sources(self):
+        projections = self._contract()["delivery"]["hostProjections"]
+        self.assertTrue(projections)
+        for offset, projection in enumerate(projections):
+            host_id = "host-projection:" + projection["id"]
+            view = query_release_graph(ROOT, focus=host_id)
+            self.assertTrue(view["valid"], view.get("error"))
+            self.assertIsNone(view["acceptance"])
+            nodes = {n["id"]: n["properties"] for n in view["nodes"]}
+            self.assertEqual(nodes[host_id]["packageSha256"], projection["packageSha256"])
+            for kind in ("mechanism", "reference"):
+                field = kind + "Files"
+                for index, path in enumerate(projection.get(field, [])):
+                    self.assertIn({
+                        "from": host_id, "to": "file:" + path, "properties": {},
+                        "type": f"declares-package-{kind}-file",
+                        "sourceRefs": [{"source": "development", "pointer": f"/delivery/hostProjections/{offset}/{field}/{index}"}],
+                    }, view["edges"])
 
+    @contextmanager
+    def _graph_repository(self):
         with tempfile.TemporaryDirectory(prefix="accord-release-graph-") as temporary:
             root = Path(temporary).resolve()
             env = owned_git_environment()
@@ -1327,14 +1340,56 @@ class ReleaseGraphTests(unittest.TestCase):
                 "requiredCoverage": {"function": ["ordinary"]},
                 "acceptanceRequirements": [{"id": "A01", "requiredCoverage": {"function": ["ordinary"]},
                     "outcomeObligations": [{"id": "result", "scope": "ordinary", "claim": "function"}]}]}
-            write(root / DEVELOPMENT_FILE, {"schema": development.V5_SCHEMA, "productId": "test-accord",
+            contract = {"schema": development.V5_SCHEMA, "productId": "test-accord",
                 "acceptance": {"admission": declaration}, "delivery": {"version": version,
                     "hostProjections": [{"id": "codex", "manifest": manifest,
-                                         "packageSha256": package_sha, "packageVersion": version}]}})
-            git("add", ".")
-            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                "commit", "--quiet", "-m", "Declare graph sources")
-            subject = {"revision": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}")}
+                                         "packageSha256": package_sha, "packageVersion": version}]}}
+
+            def commit():
+                write(root / DEVELOPMENT_FILE, contract)
+                git("add", DEVELOPMENT_FILE, "plugins")
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "--quiet", "-m", "Declare graph sources")
+                return {"revision": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}")}
+
+            yield root, contract, write, commit
+
+    def test_release_graph_pins_each_package_before_filtering(self):
+        with self._graph_repository() as (root, contract, write, commit):
+            hosts = contract["delivery"]["hostProjections"]
+            manifest = "plugins/second/plugin.json"
+            digest = write(root / manifest, {"version": contract["delivery"]["version"]})
+            second_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(digest)).hexdigest()
+            hosts.append({**hosts[0], "id": "second", "manifest": manifest, "packageSha256": second_sha})
+            commit()
+            view = query_release_graph(root, focus="host-projection:second")
+            self.assertTrue(view["valid"], view.get("error"))
+            self.assertIsNone(view["acceptance"])
+            self.assertNotIn("packageSha256", view["subject"])
+            self.assertEqual(view["subject"]["packageSha256ByHost"],
+                             {"codex": hosts[0]["packageSha256"], "second": second_sha})
+            edge, = view["edges"]
+            self.assertEqual(edge["to"], "file:" + manifest)
+            self.assertEqual(edge["sourceRefs"][0]["pointer"], "/delivery/hostProjections/1/manifest")
+            unbound = query_release_graph(root, run=root, report_sha256="a" * 64, readback_sha256="b" * 64)
+            self.assertIn("host-specific admission", unbound["error"])
+            second = hosts[1]
+            for change in ({"packageSha256": hosts[0]["packageSha256"]}, {"id": "codex"},
+                           {"referenceFiles": [hosts[0]["manifest"]]}, {**hosts[0], "id": "second"}):
+                hosts[1] = {**second, **change}
+                commit()
+                self.assertFalse(query_release_graph(root, labels=["host=codex"])["valid"])
+            hosts[1] = second
+            contract["cycle"] = {"qualificationHosts": ["second"]}
+            commit()
+            self.assertFalse(query_release_graph(root)["valid"])
+
+    def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
+        with self._graph_repository() as (root, contract, write, commit):
+            contract["cycle"] = {"qualificationHosts": ["pi"]}
+            subject = commit()
+            host, = contract["delivery"]["hostProjections"]
+            version, package_sha, manifest = host["packageVersion"], host["packageSha256"], host["manifest"]
             (root / DEVELOPMENT_FILE).write_text("Changed working tree", encoding="utf-8")
             declared = query_release_graph(root, focus="scope:isolated", labels=["claim=function", "claim=lifecycle"])
             self.assertEqual((declared["state"], declared["acceptance"], declared["edges"]), ("declared", None, []))
@@ -1368,10 +1423,16 @@ class ReleaseGraphTests(unittest.TestCase):
             observed = query_release_graph(root, run=run, focus="A01", **pins)
             self.assertTrue(observed["valid"], observed)
             self.assertEqual(observed["state"], "observed")
+            self.assertEqual(observed["subject"]["packageSha256"], package_sha)
             self.assertEqual({node["id"] for node in observed["nodes"]},
                 {"requirement:A01", "scope:ordinary", "case:example", "obligation:result"})
             self.assertTrue(observed["acceptance"]["candidateEligible"])
             self.assertTrue(observed["acceptance"]["obligationsRechecked"])
+            for selection in ({"focus": "qualification-host:pi"}, {"labels": ["host=pi"]},
+                              {"labels": ["kind=qualification-host"]}):
+                preview = query_release_graph(root, run=run, **selection, **pins)
+                self.assertIn("no applicable", preview.get("error", ""))
+            self.assertEqual(observed["acceptance"]["host"], "codex")
 
             altered = write(readback_path, {**readback, "subject": {"threadId": "an-application-task"}})
             foreign = query_release_graph(root, run=run, **{**pins, "readback_sha256": altered})
@@ -1394,14 +1455,9 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertEqual((raced["state"], raced["nodes"]), ("unavailable", []))
             self.assertIn("differs from its pin", raced["error"])
 
-            false_projection = json.loads(git("show", f"HEAD:{DEVELOPMENT_FILE}"))
-            host, = false_projection["delivery"]["hostProjections"]
             for field in ("mechanismFiles", "referenceFiles"):
                 host[field] = [DEVELOPMENT_FILE]
-                write(root / DEVELOPMENT_FILE, false_projection)
-                git("add", DEVELOPMENT_FILE)
-                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                    "commit", "--quiet", "-m", f"Invalid {field}")
+                commit()
                 invalid = query_release_graph(root, focus=DEVELOPMENT_FILE)
                 self.assertEqual((invalid["state"], invalid["nodes"]), ("unavailable", []))
                 self.assertIn("absent from the Git package", invalid["error"])
