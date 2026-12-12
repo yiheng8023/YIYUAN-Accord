@@ -22,7 +22,7 @@
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。再核项目与用户范围、规则与 Skill 采用、真实写入审批及中断后暂停。按差异核桌面、CLI 和 ACP。 |
 | Claude Code | 从可安装产物核对新开和恢复会话的指导、首次有效交付及更新退出。桌面按入口差异补证。 |
-| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语安装说明修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)均未见稳定增益。先减少首次编辑前的重复读取，核对初稿及修订是否保留原要求。另核项目授权后 Skill 发现与采用、长期安装、版本固定和卸载。 |
+| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语安装说明修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)均未见稳定增益。先减少首次编辑前的重复读取，核对初稿及修订是否保留原要求。[本地文件换版与卸载](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核，双版本混载会重复注入。再核项目授权后 Skill 采用、版本固定与混载防护。 |
 | DeepSeek Harness | 分别核项目目录、用户目录能否找到英文元指导和中文译文，验证选择与成品贡献。区分稳定渠道和预发行观察。 |
 
 <a id="codex-refresh-3321"></a>

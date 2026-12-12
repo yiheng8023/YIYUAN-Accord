@@ -213,6 +213,13 @@ session's engine, effective configuration, Hook behavior and observed result.
 
 ### Local Pi extension
 
+Use **one Accord version per session**. Before adding `-e`, check `pi list`
+and the extensions loaded by this profile and project. Reuse a matching copy.
+If another version is active, try the new file in an isolated profile or make
+an authorized switch. Keep the previous file and its digest for rollback.
+[Pi loads local packages by path](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
+A second path can supply [both versions of the guidance](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321).
+
 Build a self-contained extension from the same English foundation and the scope,
 action and verification sections of the ordinary-task guidance. Choose a new
 output file. Load it for a single Pi session with the native extension flag.
@@ -224,8 +231,9 @@ pi -e ../accord-pi.mjs
 
 The extension appends missing guidance to Pi's existing system prompt at
 `before_agent_start`. Pi owns its tools, permissions, session and cancellation.
-It loads only this generated file. No reference to the source checkout or
-another host's package is required. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
+The generated file is self-contained. `-e` adds it for this process and
+leaves other enabled extensions active. Use the flag on a later run only
+if Accord would otherwise be absent. The [first maintenance pair](../research/evaluations/accord-toggle-v1.md#r135-pi-hook-wording)
 records which instructions reached the model and what each arm delivered.
 
 ### Shared coordination across hosts
