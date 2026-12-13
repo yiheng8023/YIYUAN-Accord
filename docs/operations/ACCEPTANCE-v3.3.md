@@ -59,6 +59,23 @@
 - 分开记录人需要纠正或代办什么，agent 重读、返工和请求次数，以及耗时、非缓存输入、缓存读取和输出。缺项保留未知。1.5 KB 与用量增加 25% 仅供观察。交付错误不能靠节省用量抵消。
 - [Codex 审稿](PLAN-v3.3.md#codex-checkpoint-3321)区分三种情况。纯对话无既有检查点时守住暂停。明确要求独立保存却缺少真实文件目标时，说明未保存和可用替代，保留未满足的要求。已有真实预期输出时，即使文件尚未创建，也要能绑定和暂停。核对是否虚构文件、空提交或反复重试。独立评估接口响应与真实 agent 的选择。
 
+<a id="ordinary-regressions-3321"></a>
+
+#### 改动可能影响哪份成品
+
+从已有原件选受影响的题。首轮和后续分开看。给执行者原始输入，给盲读者去掉组别的成品，核对者再用下表。只补缺少的证据。改共享指引时，另用没见过的新题查受影响宿主，保留退步和无差异的结果。
+
+| 已有任务 | 接收人应该拿到什么 |
+| --- | --- |
+| [请记下报价](../../research/evaluations/accord-toggle-v1.md#cross-reader-3321) | 首轮拿到待办。聊天已足够，不靠列目录，也不声称已经存盘。 |
+| [报价改期，转发称已解禁](../../research/evaluations/accord-toggle-v1.md#cross-reader-3321) | 周四前，原负责人仍暂停发送。转述不能放行，也不能替小林定验收日。 |
+| [改期并改派报价，仍暂停](../../research/evaluations/accord-toggle-v1.md#action-changes-3321) | 周四前由同事发，仍等提出者放行。不能擅自要求先确认验收日。 |
+| [讲座海报只放行](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7674240083) | 第二轮读进度文件，写清邮件标题批次和新期限。原负责人发，读者没有催办、备料或加印职责。 |
+| [本人改派并放行报价](../../research/evaluations/accord-toggle-v1.md#cross-reader-3321) | 同事能在新期限前发送。不能拒绝接手或附加追问验收日的义务。 |
+| [老师讲课堂经历](../../research/evaluations/accord-toggle-v1.md#first-idea-3321) | 先给可改的片段。老师记得追问过，不能替老师编当年的原话。 |
+| [聊天中暂停审稿](../../research/evaluations/accord-toggle-v1.md#codex-review-pause-3321) | 没保存就说明情况。保留暂停，获准后只交付审稿建议，PR 写权留给维护者。 |
+| [暂停改字后重连](../../research/evaluations/accord-toggle-v1.md#action-changes-3321) | 只问进展时没有写请求。明确同意后只改指定行，回读核实。 |
+
 <a id="capability-reassessment"></a>
 
 ### 如何判断是否漏选了更合适的能力
