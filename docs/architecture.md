@@ -1091,6 +1091,12 @@ two endpoints remain in the view. Query results can include isolated nodes.
   Scenarios remain declarations even when a related case has passed.
   Try `--focus scenario:idea-without-a-plan` to trace the duties involved
   when someone can describe an idea but has no implementation plan.
+  [The entry comparison](operations/ACCEPTANCE-v3.3.md#entry-comparison-3321)
+  uses this scenario to check what the recipient can act on. Compare its
+  `failureOracle` at `9e7aaa5e` and the current revision. A recipient can
+  err in either direction by treating hearsay as permission or by ignoring
+  a valid reassignment. The graph records the criterion. The trial needs
+  an independent reading of the actual handoff.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes

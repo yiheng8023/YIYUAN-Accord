@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r250 · 2026-12-13。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r251 · 2026-12-13。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,11 +8,11 @@
 
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
-- **P0 · 从一个想法到可判断的结果。** 按[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核对 agent 能否选对方法、在授权内处理设置和集成，把关键决定和验收留给人。从[还没想好怎么开始](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)查到[交接改派](../../research/evaluations/accord-toggle-v1.md#pi-reader-3321)与[收件人负担](../../research/evaluations/accord-toggle-v1.md#pi-attachment-3321)，再查能力遗漏、故障后自主恢复、后续复用和压力退出。[依赖漏检与修正](#coverage-3321)
+- **P0 · 用户能直接判断和纠正结果。** 先按[隔离对照](#entry-trial-3321)核对[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)、[交接改派](../../research/evaluations/accord-toggle-v1.md#pi-reader-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
 - **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本和[长会话](#codex-refresh-3321)的暂停、未决操作与写权。跟进确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
-- **P0 · 分发与维护。** [有限重构](#scope-3321)先分清待验宿主、包与实际证据。Codex、Claude Code 和 Antigravity 构建已对齐到同一开发版本。已核 Antigravity CLI 的隔离安装、升级与恢复，接着核实际会话。宿主变化时对照原生能力、适配成本及受影响任务，验证替代与恢复后再退出冗余实现。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
-- **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。用[启停对照](#持续对照与真实观察)看[人和 agent 双方的收益](ACCEPTANCE-v3.3.md#capability-reassessment)。沿已有图追查选路、变更影响与可复用成果。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
-- **协作。** Antigravity 在独立分支工作，通过 [PR #35](https://github.com/yiheng8023/YIYUAN-Accord/pull/35) 协调，不改 main。维护者独立复核、集成并判断发布范围。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
+- **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
+- **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。沿已有图追查选路、变更影响与可复用成果。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
+- **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
 
 <a id="host-work-3321"></a>
 
@@ -44,8 +44,16 @@
 
 - 用户可以只说一个想法。先交能判断、能纠正的小样，分清事实、建议与待定项。用户无需懂工具，也可能最懂业务。让接收人从成品看清谁能做什么、谁能解除暂停。[验收示例](ACCEPTANCE-v3.3.md#outcomes-3321)
 - agent 能直接交付时走短路径。发现真实缺口、更优方案、失败、条件变化或需要交接时，才加深比较与协调。复查能力漏选、误选和额外负担。必要时能说清依据、实际改动、恢复办法和剩余工作。[对照方法](ACCEPTANCE-v3.3.md#capability-reassessment)
-- 只改有具体反例或妨碍本期交付的环节。发行图先支持按宿主查询多个包，沿用既有准入和宿主接口。单包查询保持兼容。多包证据尚不能逐项归属时，拒绝附加观察。需新增分发或变更资格时另核范围与授权。
+- 依[已有反例](#entry-trial-3321)做有限重构。保留宿主擅长的能力。共享层约定意图、授权和交付，适配层处理入口与限制。先查可删减的重复实现和可复用的测试材料。保留独立判据，确需增加预算时单独说明收益、成本和替代。沿[已有图](../architecture.md#querying-the-local-views)定位影响，新增关系须能回答实际问题。
 - 按[实际验收](ACCEPTANCE-v3.3.md#host-qualification)决定何时发布。尊重用户任务期限、试验上限和证据时效。定期看剩余风险，达标即可收口，未达标就修正、缩小获准范围或保留预览。长期研究和传播各自跟进。
+
+<a id="entry-trial-3321"></a>
+
+### r251 · 先减少返工，再决定怎样改入口
+
+r250 已分开待验宿主与发布包。[两轮复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7669850988)发现普通任务仍有职责误判、反复读取和漏交付。此前的样本混有模型、任务和缓存差异，尚不能归因于指引长度。保留英文元指导真源和正式安装源，按[同宿主对照](ACCEPTANCE-v3.3.md#entry-comparison-3321)比较停用、现行与精简入口。只对仍出错的情形单独加核对步骤。收益不稳或丢失关键约束时保留原入口。沿 `scenario:idea-without-a-plan` 查四项职责和更新后的反例，实际采用另核。
+
+[交接执行器](../../plugins/yiyuan-accord-codex/runtime/external-handoff.cjs)等待接收方时也会独立复查。先在源端不再发 MCP 请求的条件下，区分启动、执行与等候复核，核实失效后能否停止、是否误停及残留效果。另查只读请求的实际审批来源。控制副作用仍在时保留准确标注。[同文件长会话](#codex-refresh-3321)维持现有读取范围、暂停、未决效果和写权保护。
 
 <a id="coverage-3321"></a>
 
