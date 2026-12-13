@@ -741,6 +741,23 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
         ], check=True, capture_output=True, text=True, timeout=10)
 
 
+# Keep the legacy schema independent of the recorder under test.
+LEGACY_V1_DB = r"""
+const createV1 = (filePath) => {
+  const db = new DatabaseSync(filePath);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
+  `);
+  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
+  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+  return db;
+};
+"""
+
+
 class ExternalTargetSettlementTests(unittest.TestCase):
     def test_typed_target_settlement_is_atomic_fenced_and_preserves_history(self):
         script = r'''
@@ -1154,7 +1171,7 @@ console.log(JSON.stringify({scopesBefore, indepCreated: indepBegun.created, coun
             self.assertEqual(checked['counts'], {'scopes': 2, 'transfers': 2, 'reserved': 2})
 
     def test_clean_source_hold_vs_unclean_hold_and_v1_readonly_compatibility(self):
-        script = r'''
+        script = LEGACY_V1_DB + r'''
 const {openCarrierRecorder} = require(process.argv[1]);
 const {DatabaseSync} = require('node:sqlite');
 const crypto = require('node:crypto');
@@ -1220,15 +1237,7 @@ const summaryAfterSettle = rw.summarizeOwnership({sourceThreadId: 'source', cwd:
 rw.close();
 
 // 2. Construct legacy schema v1 DB directly and verify readOnly summary works cleanly without writes.
-const v1Db = new DatabaseSync(process.argv[3]);
-v1Db.exec(`
-  PRAGMA journal_mode=WAL;
-  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
-`);
-v1Db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
-v1Db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+const v1Db = createV1(process.argv[3]);
 const pV1 = {scopeRef: 'v1-scope', cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: 'v1', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'legacy.json', expectedSha256: null, expectedEffect: 'Legacy'}]}};
 const pdV1 = hash({plan: pV1, source: src, basis});
 const sV1 = {kind: 'external-source-handoff/v1', transferId: 't-v1', scopeRef: 'v1-scope', plan: pV1, source: src, basis, planDigest: pdV1, writer: 'target', writerThreadId: 'target-v1', phase: 'external-completed'};
@@ -1354,7 +1363,7 @@ console.log(JSON.stringify({afterFail, afterDiff, target2Blocked, finalSummary, 
                              {'a.json': 'target1', 'b.json': 'target2', 'm-settled.json': 'target-mix'})
 
     def test_legacy_v1_preserves_settled_outputs_and_reports_ambiguous_ordering(self):
-        script = r'''
+        script = LEGACY_V1_DB + r'''
 const {openCarrierRecorder} = require(process.argv[1]);
 const {DatabaseSync} = require('node:sqlite');
 const crypto = require('node:crypto');
@@ -1364,18 +1373,6 @@ const makePlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadline
 const mkState = (tid, sid, srcId, writer, outPath, phase) => {
   const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch: 'e'};
   return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: writer === srcId ? 'source' : 'target', writerThreadId: writer, phase};
-};
-const createV1 = (filePath) => {
-  const db = new DatabaseSync(filePath);
-  db.exec(`
-    PRAGMA journal_mode=WAL;
-    CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
-  `);
-  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
-  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
-  return db;
 };
 
 // 1. Disjoint settled T1(a.json->target1) + active follow-up T2(b.json->target1) must NOT hide a.json.
@@ -1485,7 +1482,7 @@ console.log(JSON.stringify({roSummary, rwErr, roNullErr, rwNullErr}));
                              ('delegated', ['f-59.json'], 'CORRUPT_RECORD', 'CORRUPT_RECORD', 'CORRUPT_RECORD'))
 
     def test_legacy_v1_unambiguous_on_write_upgrade_preserves_chain_and_per_output_owners(self):
-        script = r'''
+        script = LEGACY_V1_DB + r'''
 const {openCarrierRecorder} = require(process.argv[1]);
 const {DatabaseSync} = require('node:sqlite');
 const crypto = require('node:crypto');
@@ -1496,18 +1493,6 @@ const mkPlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs
 const mkInit = (tid, sid, srcId, outPath, epoch) => {
   const plan = mkPlan(sid, outPath), source = src(srcId), basis = {epoch};
   return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
-};
-const createV1 = (filePath) => {
-  const db = new DatabaseSync(filePath);
-  db.exec(`
-    PRAGMA journal_mode=WAL;
-    CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
-  `);
-  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
-  db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
-  return db;
 };
 const settledVer = (p) => { const d = new DatabaseSync(p, {readOnly: true}); const v = d.prepare("SELECT value FROM metadata WHERE key = 'schema_version'").get().value; d.close(); return v; };
 
@@ -1675,7 +1660,7 @@ console.log(JSON.stringify({
             self.assertEqual((s_move['writerThreadId'], s_move['writeOutputs']), ('D', ['out1.json']))
 
     def test_stopped_readonly_intake_and_same_owner_v1_provenance(self):
-        script = r'''
+        script = LEGACY_V1_DB + r'''
 const {openCarrierRecorder} = require(process.argv[1]);
 const {DatabaseSync} = require('node:sqlite');
 const crypto = require('node:crypto');
@@ -1752,15 +1737,7 @@ const rowsA = dbA.prepare('SELECT output_path, writer_thread_id, record_seq, pro
 dbA.close();
 
 // Part B: Blocker 2 - Legacy V1 same-owner multi-settlement provenance & upgrading legacy intake reconciliation.
-const dbV1 = new DatabaseSync(process.argv[3]);
-dbV1.exec(`
-  PRAGMA journal_mode=WAL;
-  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
-`);
-dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
-dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+const dbV1 = createV1(process.argv[3]);
 
 const svSame = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-same'});
 const stA = mkInit('t-aaa', svSame, 'A', 'same.json', 'es1');
@@ -1867,7 +1844,7 @@ console.log(JSON.stringify({
                              ('delegated', True, 'C'))
 
     def test_readonly_v1_and_v2_provenance_parity_and_historical_query_budget(self):
-        script = r'''
+        script = LEGACY_V1_DB + r'''
 const {openCarrierRecorder} = require(process.argv[1]);
 const {DatabaseSync} = require('node:sqlite');
 const crypto = require('node:crypto');
@@ -1889,15 +1866,7 @@ const mkExtDone = (initObj, targetId) => ({
 });
 
 // 1. V1 vs V2 exact-output-set provenance parity across 6 queries:
-const dbV1 = new DatabaseSync(process.argv[2]);
-dbV1.exec(`
-  PRAGMA journal_mode=WAL;
-  CREATE TABLE metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE scopes (scope_ref TEXT PRIMARY KEY NOT NULL, writer_thread_id TEXT NOT NULL, active_transfer_id TEXT, fence_token TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE transfers (transfer_id TEXT PRIMARY KEY NOT NULL, scope_ref TEXT NOT NULL, plan_digest TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0), state_json TEXT NOT NULL, settled INTEGER NOT NULL CHECK(settled IN (0, 1))) WITHOUT ROWID;
-`);
-dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('module_id', 'yiyuan-accord/carrier-recorder');
-dbV1.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
+const dbV1 = createV1(process.argv[2]);
 
 // 1a. s-multi: two settled transfers on distinct outputs (m1.json -> T1, m2.json -> T2)
 const tm1 = mkInit('tm1', 's-multi', 'A', 'm1.json', 'em1');
