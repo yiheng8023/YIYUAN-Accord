@@ -24,14 +24,16 @@ export default function accord(pi) {
     const missing = parts.filter((part) => !prompt.includes(part));
     if (!missing.length) return;
     const options = event.systemPromptOptions;
+    // Two releases can share the same foundation but disagree on a task duty.
     if (options?.sections?.yiyuan_accord !== undefined ||
-        (prompt.includes(title) && prompt.includes(parts.at(-1)) && prompt.includes("English translation of the Chinese source."))) {
+        (prompt.includes(title) && prompt.includes(parts.at(-1)))) {
       return warn(ctx);
     }
-    // Replacing a structured prompt would hide later extensions' sections.
-    if (options?.sections && options.forceSystemPrompt === undefined) {
+    // Even with a fixed prompt, a later copy checks this slot before
+    // appending its own revision. Keep all neighboring sections intact.
+    if (options?.sections) {
       options.sections.yiyuan_accord = missing.join("\n\n");
-      return;
+      if (options.forceSystemPrompt === undefined) return;
     }
     return { systemPrompt: [event.systemPrompt, ...missing].join("\n\n") };
   });

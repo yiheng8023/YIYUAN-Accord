@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r252 · 2026-12-13。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r253 · 2026-12-13。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -21,9 +21,9 @@
 | 宿主 | 优先核对的变化与实际任务 |
 | --- | --- |
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
-| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](#first-reply-3321)已核拒写后的恢复与获准编辑。再核可选探查受阻后的交付、改派与主动暂停。桌面、CLI 和 ACP 按差异补验。 |
+| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](#first-reply-3321)已核拒写、主动暂停和获准编辑。对照两句提示的实测包复核候选。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
-| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示送达，旧版后加载仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
+| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
 
 <a id="plan-timeline"></a>
@@ -48,6 +48,15 @@
 - 按[实际验收](ACCEPTANCE-v3.3.md#host-qualification)决定何时发布。尊重用户任务期限、试验上限和证据时效。定期看剩余风险，达标即可收口，未达标就修正、缩小获准范围或保留预览。长期研究和传播各自跟进。
 
 <a id="first-reply-3321"></a>
+
+### r253 · 在首轮选工具前判断交付物，在交接前核对原分工
+
+r252 把首轮和接手分开验。[两轮 ACP 实测与 Pi 反例](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)又分清了两件事。宿主可能在拒绝可选命令后直接结束当轮，要在发起探查前判断对话是否已足够。接收人读到“已经同意”，可能误以为自己要执行。交接时从原话保留负责人、期限和暂停，只更新用户实际改动的部分。另列未决事实。接收人、负责人和放行人各按原话确定。
+
+- **Antigravity** 已核主动暂停、恢复问进度和获准后单行编辑。两句提示在新题中也保留了必要读取。[已请其提适配器草稿](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7674096791)。对照实测包复核差异，沿用无变化的原件。
+- **Codex** 负责独审和集成。Pi 同样两句仍有误派。共享入口保留原样。用[独立读者与逐项对照](ACCEPTANCE-v3.3.md#entry-comparison-3321)查 agent 提取的原始分工是否可信，读者能否只看成品就照办。若纠错成本转嫁给用户或工具选择受损，保留在实验中。接手业务与转移会话写权分开验。
+
+<a id="first-reply-history-3321"></a>
 
 ### r252 · 先看第一轮拿到了什么，再看谁接了哪件事
 

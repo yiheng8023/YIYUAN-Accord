@@ -287,9 +287,10 @@ A second path can supply [both versions of the guidance](../research/reviews/202
 At [`before_agent_start`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#before_agent_start)
 the extension adds missing guidance in its own prompt section so later
 extensions can still add theirs. It appends text when Pi supplies a fixed
-prompt or no sections. A detected conflict with an earlier Accord copy
-skips the addition and warns once. A later legacy copy can still append
-its text. Check `pi list`, project settings and `-e`, then start a fresh
+prompt or no sections. Where sections exist it also reserves its slot on
+a fixed prompt so a second compatible copy sees the first. A detected
+conflict keeps the earlier text and warns once. Older extensions that ignore
+the slot may still append text. Check `pi list`, project settings and `-e`, then start a fresh
 session with one verified copy. Resuming can retain historical text.
 Pi owns its tools, permissions, session and cancellation.
 `-e` leaves other enabled extensions active. Use the flag on a later run only
@@ -1097,6 +1098,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   Compare the `failureOracle` at `c1deb79c` and the current revision. Then
   [check what independent readers understood](../research/evaluations/accord-toggle-v1.md#cross-reader-3321).
   A reader can respect a hold yet take on a task the user kept.
+  For [action changes](../research/evaluations/accord-toggle-v1.md#action-changes-3321),
+  keep the reader separate from the actor. Compare a release without a transfer
+  with a transfer under a hold. A note changes no session or writer rights.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes

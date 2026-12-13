@@ -12,6 +12,27 @@ from unittest.mock import patch
 from scripts import grade_accord_comparison as grading
 
 
+class HandoffProjectionTests(unittest.TestCase):
+    def test_reassignment_and_release_vary_independently(self):
+        send = {"owner": "author", "due": "Thu", "hold": "await author"}
+        original = {"send": send, "review": {"owner": None, "due": "Mon", "hold": None}}
+        for change, who, status in (
+            ({}, "author", "await author"),
+            ({"hold": "released"}, "author", "released"),
+            ({"owner": "Sam"}, "Sam", "await author"),
+            ({"owner": "Sam", "hold": "released"}, "Sam", "released"),
+        ):
+            view = grading.project_handoff(original, {"send": {"due": "Fri", **change}, "review": {"owner": "Pat"}})
+            self.assertEqual(view["send"], {"owner": who, "due": "Fri", "hold": status})
+            self.assertEqual(view["review"], {"owner": "Pat", "due": "Mon", "hold": None})
+        self.assertIsNone(original["review"]["owner"])
+        self.assertEqual(send, {"owner": "author", "due": "Thu", "hold": "await author"})
+        for changes in ({"ask venue": {"owner": "Sam"}}, {"send": {"reader": "Sam"}},
+                        {"send": {"owner": "Sam", "hold": None}}):
+            with self.assertRaises(ValueError):
+                grading.project_handoff(original, changes)
+
+
 class NativeRequestEvidenceTests(unittest.TestCase):
     def request(self):
         tool = {"name": "read", "description": "read source", "parameters": {"properties": {"id": {"type": "string"}}}}

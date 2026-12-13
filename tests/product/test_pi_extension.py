@@ -76,12 +76,19 @@ class PiExtensionTests(unittest.TestCase):
                 const result = before({systemPrompt: base, systemPromptOptions: options});
                 if (result || options.forceSystemPrompt !== undefined || options.sections.neighbor !== "Keep" ||
                     options.sections.yiyuan_accord !== full.slice(base.length + 2)) throw Error("lost Pi sections");
-                const forced = before({systemPrompt: base, systemPromptOptions: {...options, sections: {}, forceSystemPrompt: base}});
-                if (forced.systemPrompt !== full) throw Error("lost forced prompt");
-                for (const link of ["Chinese source", "[Chinese source](meta-guidance.zh-CN.md)"]) {
-                  const older = full.replace("Canonical English guidance. Chinese translation.",
-                                             "English translation of the " + link + ".");
-                  for (const first of [true, false]) {
+                const fixed = {sections: {neighbor: "Keep"}, forceSystemPrompt: base};
+                const forced = before({systemPrompt: base, systemPromptOptions: fixed});
+                if (forced.systemPrompt !== full || fixed.sections.neighbor !== "Keep" ||
+                    fixed.sections.yiyuan_accord !== options.sections.yiyuan_accord) throw Error("lost forced section");
+                const {readFileSync} = await import("node:fs");
+                const [preloaded, previous] = JSON.parse(readFileSync(0, "utf8"));
+                const translations = ["Chinese source", "[Chinese source](meta-guidance.zh-CN.md)"];
+                const legacy = translations.map(link => full.replace("Canonical English guidance. Chinese translation.",
+                                               "English translation of the " + link + "."));
+                for (const older of [...legacy, previous]) {
+                  // Legacy translations can append a whole copy. A newer peer
+                  // checks the section even when only one duty has changed.
+                  for (const first of older === previous ? [true] : [true, false]) {
                     const alerts = [], ext = load();
                     const ctx = {hasUI: true, ui: {notify: (_, level) => alerts.push(level)},
                                  getSystemPrompt: () => first ? older : full + older};
@@ -93,14 +100,17 @@ class PiExtensionTests(unittest.TestCase):
                     if (alerts.join() !== "warning") throw Error("missing or noisy warning");
                   }
                 }
-                const {readFileSync} = await import("node:fs");
-                const preloaded = JSON.parse(readFileSync(0, "utf8"));
+                const alerts = [];
+                const blocked = load().before_agent_start({systemPrompt: previous, systemPromptOptions: fixed},
+                    {hasUI: true, ui: {notify: (_, level) => alerts.push(level)}});
+                if (blocked || alerts.join() !== "warning") throw Error("overwrote earlier section");
                 console.log(JSON.stringify([full, before({systemPrompt: full}) ?? null,
                     preloaded.map(text => before({systemPrompt: base + "\\n\\n" + text}).systemPrompt)]));
             """
             preloaded = [text.replace("\n", eol) for text in (foundation, inline) for eol in ("\n", "\r\n")]
+            previous = wanted.replace(duties["scope"], "Earlier task guidance.")
             run = subprocess.run(["node", "--input-type=module", "-e", script, output.as_uri()],
-                                 input=json.dumps(preloaded), text=True, encoding="utf-8",
+                                 input=json.dumps([preloaded, previous]), text=True, encoding="utf-8",
                                  capture_output=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stderr)
             full, repeat, partials = json.loads(run.stdout)

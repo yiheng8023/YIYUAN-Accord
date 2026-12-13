@@ -41,6 +41,35 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def project_handoff(original, reviewed_changes):
+    """Prepare the expected action lines for a handoff comparison.
+
+    The reviewer binds each change to the user's correction before calling.
+    None marks an unknown in the original. Omit unchanged fields from a
+    correction and record a release explicitly, never as an empty value.
+    The reader, pending facts and the proposed answer stay out of both inputs.
+    This narrow comparison keeps the same actions and grants no authority.
+    """
+    fields = {"owner", "due", "hold"}
+    if not isinstance(original, dict) or not original or not isinstance(reviewed_changes, dict):
+        raise ValueError("expected actions and a map of reviewed changes")
+    if reviewed_changes.keys() - original.keys():
+        raise ValueError("review added work separately")
+    result = {}
+    for action, row in original.items():
+        change = reviewed_changes.get(action, {})
+        if (not isinstance(action, str) or not action.strip() or not isinstance(row, dict)
+                or row.keys() != fields or not isinstance(change, dict) or change.keys() - fields):
+            raise ValueError("expected owner, due and hold for each named action")
+        if None in change.values():
+            raise ValueError("an unknown change cannot clear a prior assignment, deadline or hold")
+        for value in (*row.values(), *change.values()):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError("use nonempty text for each stated field")
+        result[action] = {**row, **change}
+    return result
+
+
 def native_request_evidence(request, key, *, turn_id):
     """Fingerprint an observed initial Codex request with a key shared by both arms.
 
