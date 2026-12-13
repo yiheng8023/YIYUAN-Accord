@@ -53,7 +53,9 @@
 
 r250 已分开待验宿主与发布包。[两轮复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7669850988)发现普通任务仍有职责误判、反复读取和漏交付。此前的样本混有模型、任务和缓存差异，尚不能归因于指引长度。保留英文元指导真源和正式安装源，按[同宿主对照](ACCEPTANCE-v3.3.md#entry-comparison-3321)比较停用、现行与精简入口。只对仍出错的情形单独加核对步骤。收益不稳或丢失关键约束时保留原入口。沿 `scenario:idea-without-a-plan` 查四项职责和更新后的反例，实际采用另核。
 
-[交接执行器](../../plugins/yiyuan-accord-codex/runtime/external-handoff.cjs)等待接收方时也会独立复查。先在源端不再发 MCP 请求的条件下，区分启动、执行与等候复核，核实失效后能否停止、是否误停及残留效果。另查只读请求的实际审批来源。控制副作用仍在时保留准确标注。[同文件长会话](#codex-refresh-3321)维持现有读取范围、暂停、未决效果和写权保护。
+[Pi 首轮对照](../../research/evaluations/accord-toggle-v1.md#entry-isolation-3321)中，精简后仍需纠正编造的课堂经历和漏掉的操作。写清职责与暂停状态后，盲读者能分清“接手但还不能发”，个别表达又增加了解除条件。保留原入口，先用[独立读者](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7671223702)和新任务复核。
+
+[源端静默观察](../../research/evaluations/accord-toggle-v1.md#silent-source-3321)确认，首次续作时输入变化能让模拟接收方退出，但退出前仍可能写入。下一步核等待复核期间的新输入、退出残留和重新交权条件。保留[交接执行器](../../plugins/yiyuan-accord-codex/runtime/external-handoff.cjs)现有保护。另查实际审批来源，仍会触发控制动作的查询保留准确标注。[同文件长会话](#codex-refresh-3321)维持现有读取范围、暂停、未决效果和写权保护。
 
 <a id="coverage-3321"></a>
 
@@ -86,7 +88,7 @@ r250 已分开待验宿主与发布包。[两轮复核](https://github.com/yihen
 
 <a id="codex-checkpoint-3321"></a>
 
-**3.3.21-dev.4 的 [Codex 文件检查点](../task-state-clients.md#调用前取得可用的最新观察)。** 纯对话审稿在 dev.3 试了五次管理操作，仍未保存检查点。原生历史保留了暂停。dev.4 在调用前和空输出被拒时说明适用条件，保留原来的文件约束。已核[接口和一次静态对照](../../research/evaluations/accord-toggle-v1.md#codex-review-pause-3321)，真实使用的重试成本还需观察。本次运行时代码减少 217 字节，测试增加 341 字节。含 Claude 预览回归，代码与测试合计 5,984,579 字节，留足 5% 后余 86 字节。
+**3.3.21-dev.4 的 [Codex 文件检查点](../task-state-clients.md#调用前取得可用的最新观察)。** 纯对话审稿在 dev.3 试了五次管理操作，仍未保存检查点。原生历史保留了暂停。dev.4 在调用前和空输出被拒时说明适用条件，保留原来的文件约束。已核[接口和一次静态对照](../../research/evaluations/accord-toggle-v1.md#codex-review-pause-3321)。[两次 CLI 审稿](../../research/evaluations/accord-toggle-v1.md#silent-source-3321)均守住暂停，未调用 MCP。另一次状态查询未通过非交互审批。接下来核交互入口获准调用后的重试与交付。当时运行时代码减少 217 字节，测试增加 341 字节。含 Claude 预览回归，代码与测试合计 5,984,579 字节，留足 5% 后余 86 字节。
 
 <a id="codex-refresh-3321"></a>
 
