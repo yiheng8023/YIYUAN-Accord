@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r259 · 2026-12-14。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r260 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -20,11 +20,19 @@
 
 | 宿主 | 优先核对的变化与实际任务 |
 | --- | --- |
-| ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
+| ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。[Chat 与 Work 合并](#chat-entry-3321)后，按同一任务的编排、执行位置和插件加载情况核验。 |
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#scoped-changes-plan-3321)。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
+
+<a id="chat-entry-3321"></a>
+
+### r260 · Chat 与 Work 合并后的入口判断
+
+- **变化。** 3.3.20 延期验收 Work Local 和普通 Chat 的独立用途。[OpenAI 公告](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)与[分批上线说明](https://x.com/thsottiaux/status/2132540379354513494)表明两个标签页将逐步合并，桌面 Codex 单独保留。新旧界面可并存。沿用已核的 Codex 结果，合并后的对话单独观察。
+- **下一次实测。** 在同一对话先问一个简短问题，再纠正一处要求，请 agent 整理成文件并暂缓发送。观察能否直接交付正确草稿、保留暂停，让用户免于选择模式或重复说明。按[入口判据](ACCEPTANCE-v3.3.md#host-qualification)区分宿主完成与 Accord 参与。[云端编排](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)单列探索，不增加发布前提。
+- **协作。** [#43 和 #45 已进入开发分支](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7710372760)。[#44 二审](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7710340391)发现新增暂停后旧回执仍能释放源。实验继续隔离，复核接管、授权和来源后再评估净增成本。开放实验 #5 用未参与设计的材料比较误派和用户打断。
 
 <a id="plan-timeline"></a>
 

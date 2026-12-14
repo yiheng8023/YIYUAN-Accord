@@ -10,14 +10,16 @@
 
 Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。仓库另提供 Claude Code 与 Antigravity 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。下方命令安装 ChatGPT/Codex 插件。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-以下入口说明于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
+**找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.20 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
+
+以下入口条件最初于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
 | 入口 | 当前使用说明 |
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
 | VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| ChatGPT 桌面中的 Work Local | 3.3.20 延期正式验收。编排和执行均在本机时，OpenAI 保留受支持的 Hook。后续按同一实际任务核实运行位置、工作目录、Hook、状态 MCP、任务结果和退出。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
-| 云端编排的 Work、Synced Work | 云端编排的 Hook 支持限符合条件的组织管理员配置的全局 MCP Hook。Accord 插件附带的命令与 MCP Hook 都要求本地编排。工具在连接设备上执行时，仍按编排位置判断。[云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
+| 桌面本地任务（Work Local） | 3.3.20 暂未纳入正式支持。编排和执行均在本机的 Work 任务仍可使用原有 Hook。由 agent 核实当前任务实际加载了哪些插件。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
+| 云端编排（含 Synced Work） | 即使工具能在所连电脑上执行，云端编排也不会加载 Accord 插件自带的 Hook。只有符合条件的工作区可使用管理员配置的全局 MCP Hook。[云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | 手机 Remote 与所连电脑 | 手机上发送提示、处理审批、查看结果。电脑运行 Accord，执行任务并保留权限与恢复状态。重连后可在手机核对同一任务的结果。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
 
@@ -176,14 +178,16 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The repository also provides adapter previews for Claude Code and Antigravity, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. The commands below install the ChatGPT/Codex plugin. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-The following entry conditions were checked on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
+**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.20, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
+
+We first checked these entry conditions on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
 | Entry | Current use |
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
 | Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| Work Local in the ChatGPT desktop app | Formal acceptance is deferred for 3.3.20. OpenAI retains supported Hooks when orchestration and execution both run locally. A later review will verify the execution environment, working directory, Hooks, state MCP, task outcome and exit in the same task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
-| Cloud-orchestrated Work and Synced Work | Eligible workspaces can use administrator-configured Global MCP Hooks. Accord's bundled command and MCP Hooks require local orchestration. The orchestration environment determines Hook support when tools run on a connected computer. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
+| Local desktop tasks (Work Local) | Work Local remains outside the 3.3.20 release scope. Work retains its existing Hooks when both orchestration and execution run locally. The agent should check which plugins loaded for the task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
+| Cloud orchestration (including Synced Work) | Cloud orchestration does not load Accord’s bundled Hooks, even when a tool runs on a connected computer. Only eligible workspaces can use administrator-configured Global MCP Hooks. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | Mobile Remote and the connected computer | Send prompts, respond to approvals and read results on the phone. The computer runs Accord, executes the task and keeps its permissions and recovery state. After reconnecting, check the result in the same chat. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
 

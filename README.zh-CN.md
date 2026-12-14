@@ -57,7 +57,7 @@ agent 可以从[宿主表](#我的-agent-能用-accord-吗)查到使用方法，
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
 
-安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。Work Local 待核实本机执行。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。Chat 与 Work 合并后的入口仍待实测。使用 Codex 无需切换到 Work。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
 1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.20 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
@@ -68,7 +68,7 @@ agent 可以从[宿主表](#我的-agent-能用-accord-吗)查到使用方法，
 2. **按需安装。** 若未安装 **YIYUAN Accord**，在 CLI 的 `/plugins` 中选择来源安装，或从桌面端插件目录安装。已启用时无需切换。在 CLI 中，`Space` 会切换所选插件的状态。仅在 Accord 已停用且想启用时按一次。在桌面端，分别核对全局插件开关和目标范围内的 Accord 开关。
 3. **首次安装及更新后，手动允许 Hook。** Hook 让宿主能在特定事件发生时调用插件，例如在任务开始时调用它。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[安装与核验说明](docs/user-guide.md)
 
-**安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、Work 与 Remote 的加载路线分别见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
+**安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、ChatGPT 与 Remote 的使用范围见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
 
 </details>
 
