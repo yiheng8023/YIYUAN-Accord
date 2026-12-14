@@ -1104,6 +1104,11 @@ two endpoints remain in the view. Query results can include isolated nodes.
   For [action changes](../research/evaluations/accord-toggle-v1.md#action-changes-3321),
   keep the reader separate from the actor. Compare a release without a transfer
   with a transfer under a hold. A note changes no session or writer rights.
+  For [partial approval](../research/evaluations/accord-toggle-v1.md#scoped-changes-3321),
+  hold the later message fixed and vary the original conditions. Check what
+  survives extraction, what the note says and what the reader intends to do.
+  The agent reconciles these differences with the sources. A single approval
+  can leave both another person's decision and a physical condition open.
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes
