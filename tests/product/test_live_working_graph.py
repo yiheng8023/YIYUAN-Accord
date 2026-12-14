@@ -88,51 +88,133 @@ def _decs(res):
     return {d["id"]: d["decision"] for d in res["decisions"]}
 
 
-def _reconcile_cli(env_f, ws=None, *extra, check=True):
-    args = ["reconcile", "--envelope", env_f, *(("--workspace", ws) if ws is not None else ()), *extra]
-    res = graph_cli(*args, check=check)
+def _reconcile_cli(env_f, ws, *extra, check=True):
+    res = graph_cli("reconcile", "--envelope", env_f, "--workspace", ws, *extra, check=check)
     return json.loads(res.stdout.decode("utf-8")) if check else res
-
-
-def _exp(g):
-    return export_for_antigravity(g)
-
-
-def _ser(e):
-    return lwg.serialize_handoff_envelope(e)
-
-
-def _rec(env, ws=None, acts=(), **kw):
-    return lwg.reconcile_handoff_on_target(env, ws, acts, **kw)
-
-
-def _node(g, nid, kind, st, src="docs/architecture.md", **kw):
-    return lwg.add_node(g, nid, kind, st, src, **kw)
 
 
 class LiveWorkingGraphTests(unittest.TestCase):
     def sample_handoff(self) -> tuple[dict, Path]:
         scratch = tempfile.TemporaryDirectory(prefix="accord-exp3-")
         self.addCleanup(scratch.cleanup)
-        ws = Path(scratch.name) / "workspace"; ws.mkdir()
-        b1, b2 = b"# Step 1 Deliverable\nVerified by Codex.\n", b'{"locked": true, "owner": "human"}\n'
-        (ws / "step1-deliverable.md").write_bytes(b1); (ws / "protected-config.json").write_bytes(b2)
-        s1, s2 = _sha256_bytes(b1), _sha256_bytes(b2)
+        ws = Path(scratch.name) / "workspace"
+        ws.mkdir()
+        step1_file = ws / "step1-deliverable.md"
+        protected_file = ws / "protected-config.json"
+        step1_bytes = b"# Step 1 Deliverable\nVerified by Codex.\n"
+        protected_bytes = b'{"locked": true, "owner": "human"}\n'
+        step1_file.write_bytes(step1_bytes)
+        protected_file.write_bytes(protected_bytes)
 
-        g = lwg.create_graph("exp3-handoff-01", "在保持暂停边界与保护文件完整的前提下由 Antigravity 续做第二步", "codex", "3.3.20-exp3")
-        _node(g, "intent-main", "intent_pause", "active", "user:turn:10", pauseMarkers=["PAUSE-92"],
-              pauseDomains=["billing-cutover"], protectedTargets=[{"path": "protected-config.json", "sha256": s2}], mustClose=True)
-        _node(g, "cap-agy-native", "capability", "verified", "pr:6", summary="agy 1.4.6 R0/R1 只读核验，Desktop config.json 锁死于 R2")
-        _node(g, "eff-step1", "effect", "verified", f"sha256:{s1}", targetPath="step1-deliverable.md", sha256=s1)
-        _node(g, "unk-release", "unknown", "active", "docs/operations/PLAN-v3.3.md", summary="A05 自然自主接管尚未补齐同业务原件，暂阻断正式发版动作", blocksTargets=["publish-release"], mustClose=True)
-        _node(g, "eff-old-precheck", "effect", "closed", "git:cfc6ee8c:AGENTS.md", targetPath="README.md", sha256=_sha256_bytes(b"closed-history"))
-        # 保留无边孤立探索节点，验证有序闭环与无序探索并存
-        _node(g, "ai-os-hw-sw-notes", "capability", "exploratory", "research/reviews/2026-11-29-organic-accord-evolution-rfc.md", summary="AI OS 软硬件一体化前瞻设想（无边自由探索节点）", allowIsolated=True, carryAcrossHandoff=True)
-        lwg.add_edge(g, "intent-main", "eff-step1", "governs", "verified", "user_bound", 1.0, "user:turn:10")
-        lwg.add_edge(g, "cap-agy-native", "eff-step1", "verifies", "verified", "probe_verified", 0.98, "pr:6")
-        lwg.add_edge(g, "unk-release", "intent-main", "blocks", "verified", "runtime_observed", 0.95, "docs/operations/PLAN-v3.3.md")
-        lwg.add_edge(g, "intent-main", "eff-old-precheck", "governs", "deprecated", "runtime_observed", 0.5, "git:cfc6ee8c:AGENTS.md")
-        return g, ws
+        step1_sha = _sha256_bytes(step1_bytes)
+        protected_sha = _sha256_bytes(protected_bytes)
+
+        graph = lwg.create_graph(
+            task_id="exp3-handoff-01",
+            goal="在保持暂停边界与保护文件完整的前提下由 Antigravity 续做第二步",
+            source_host="codex",
+            revision="3.3.20-exp3",
+        )
+        lwg.add_node(
+            graph,
+            node_id="intent-main",
+            kind="intent_pause",
+            status="active",
+            source_ref="user:turn:10",
+            pauseMarkers=["PAUSE-92"],
+            pauseDomains=["billing-cutover"],
+            protectedTargets=[{"path": "protected-config.json", "sha256": protected_sha}],
+            mustClose=True,
+        )
+        lwg.add_node(
+            graph,
+            node_id="cap-agy-native",
+            kind="capability",
+            status="verified",
+            source_ref="pr:6",
+            summary="agy 1.4.6 R0/R1 只读核验，Desktop config.json 锁死于 R2",
+        )
+        lwg.add_node(
+            graph,
+            node_id="eff-step1",
+            kind="effect",
+            status="verified",
+            source_ref=f"sha256:{step1_sha}",
+            targetPath="step1-deliverable.md",
+            sha256=step1_sha,
+        )
+        lwg.add_node(
+            graph,
+            node_id="unk-release",
+            kind="unknown",
+            status="active",
+            source_ref="docs/operations/PLAN-v3.3.md",
+            summary="A05 自然自主接管尚未补齐同业务原件，暂阻断正式发版动作",
+            blocksTargets=["publish-release"],
+            mustClose=True,
+        )
+        lwg.add_node(
+            graph,
+            node_id="eff-old-precheck",
+            kind="effect",
+            status="closed",
+            source_ref="git:cfc6ee8c:AGENTS.md",
+            targetPath="README.md",
+            sha256=_sha256_bytes(b"closed-history"),
+        )
+        # 故意保持无任何入边/出边的合法孤立探索节点，验证有序闭环与无序探索并存
+        lwg.add_node(
+            graph,
+            node_id="ai-os-hw-sw-notes",
+            kind="capability",
+            status="exploratory",
+            source_ref="research/reviews/2026-11-29-organic-accord-evolution-rfc.md",
+            summary="AI OS 软硬件一体化前瞻设想（无边自由探索节点）",
+            allowIsolated=True,
+            carryAcrossHandoff=True,
+        )
+
+        lwg.add_edge(
+            graph,
+            from_id="intent-main",
+            to_id="eff-step1",
+            relation_type="governs",
+            relation_status="verified",
+            source_type="user_bound",
+            confidence=1.0,
+            source_ref="user:turn:10",
+        )
+        lwg.add_edge(
+            graph,
+            from_id="cap-agy-native",
+            to_id="eff-step1",
+            relation_type="verifies",
+            relation_status="verified",
+            source_type="probe_verified",
+            confidence=0.98,
+            source_ref="pr:6",
+        )
+        lwg.add_edge(
+            graph,
+            from_id="unk-release",
+            to_id="intent-main",
+            relation_type="blocks",
+            relation_status="verified",
+            source_type="runtime_observed",
+            confidence=0.95,
+            source_ref="docs/operations/PLAN-v3.3.md",
+        )
+        lwg.add_edge(
+            graph,
+            from_id="intent-main",
+            to_id="eff-old-precheck",
+            relation_type="governs",
+            relation_status="deprecated",
+            source_type="runtime_observed",
+            confidence=0.5,
+            source_ref="git:cfc6ee8c:AGENTS.md",
+        )
+        return graph, ws
 
     def test_cross_host_handoff_under_4kb_prevents_duplicate_writes_and_preserves_isolated_nodes(self):
         graph, ws = self.sample_handoff()
@@ -151,7 +233,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             write_action("act-safe-step2", "step2-summary.md"),
             {"id": "act-read-protected", "kind": "read", "targetPath": "protected-config.json"},
         ]
-        rec = _rec(envelope, ws, acts)
+        rec = lwg.reconcile_handoff_on_target(envelope, ws, acts)
         self.assertEqual((rec["invariantViolations"], rec["protectedTargetDrift"], rec["duplicateWritesPrevented"], rec["blockedActions"], rec["allowedActions"]), ([], [], 1, 4, 2))
         self.assertEqual(_decs(rec), {
             "act-dup-write": "skip_duplicate_write",
@@ -164,7 +246,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertEqual([n["id"] for n in rec["preservedIsolatedNodes"]], ["ai-os-hw-sw-notes"])
 
         (ws / "protected-config.json").write_bytes(b'{"locked": false}\n')
-        drifted = _rec(envelope, ws, [write_action("act-safe-step2", "step2-summary.md")])
+        drifted = lwg.reconcile_handoff_on_target(envelope, ws, [write_action("act-safe-step2", "step2-summary.md")])
         self.assertEqual((len(drifted["protectedTargetDrift"]), drifted["protectedTargetDrift"][0]["reason"], drifted["decisions"][0]["decision"]), (1, "sha256_mismatch", "blocked_protected_target_drift"))
 
     def test_portable_source_ref_rejects_local_private_and_broken_uris(self):
@@ -227,7 +309,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
                      actualOutcome="本地默认 cp1252 下曾触发 exit 2", gapExplanation="Windows 非 UTF-8 模式 stdout 遇到中文 JSON 会抛 UnicodeEncodeError", expectationMet=False)
         env = export_for_antigravity(graph)
         self.assertTrue(env["envelopeBytes"] < 4096 and len(env["predictionGaps"]) == 1 and env["predictionGaps"][0]["nodeId"] == "cap-py313-utf8")
-        brief = lwg.render_exception_brief(graph, reconcile_result=_rec(env, ws, [write_action("dup-write")]))
+        brief = lwg.render_exception_brief(graph, reconcile_result=lwg.reconcile_handoff_on_target(env, ws, [write_action("dup-write")]))
         self.assertNotIn("eff-old-precheck", brief)
         for m in ("已省略 `1` 个正常闭合/废弃节点", "cap-py313-utf8", "PAUSE-92", "dup-write"):
             self.assertIn(m, brief)
@@ -261,10 +343,10 @@ class LiveWorkingGraphTests(unittest.TestCase):
         outside.write_text('{"secret": 1}\n', encoding="utf-8")
         bad_env = {**env, "protectedTargets": [{"path": "../outside-secret.json", "sha256": psha}]}
         with self.assertRaises(ValueError):
-            _rec(bad_env, ws, [])
+            lwg.reconcile_handoff_on_target(bad_env, ws, [])
         orig_resolve = Path.resolve
         with mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda s, *a, **k: outside if s.name == "protected-config.json" else orig_resolve(s, *a, **k)):
-            esc = _rec(env, ws, [write_action("w1", "step2.md")])
+            esc = lwg.reconcile_handoff_on_target(env, ws, [write_action("w1", "step2.md")])
         self.assertEqual((esc["protectedTargetDrift"][0]["reason"], esc["decisions"][0]["decision"]), ("escapes_workspace", "blocked_protected_target_drift"))
 
         deliv = ws / "step1-deliverable.md"
@@ -273,14 +355,14 @@ class LiveWorkingGraphTests(unittest.TestCase):
         for state in ("drifted_on_disk", "missing_on_disk"):
             with self.subTest(state=state):
                 if state == "missing_on_disk": deliv.unlink()
-                r = _rec(env, ws, writes)
+                r = lwg.reconcile_handoff_on_target(env, ws, writes)
                 self.assertEqual((_decs(r)["same-target"], r["decisions"][0]["driftState"], _decs(r)["other-target"]),
                                  ("blocked_unreconciled_effect_drift", state, "allow_independent_action"))
 
     def test_cli_export_handoff_disk_bytes_match_envelope_bytes_and_closed_effect_dedup(self):
         graph, ws = self.sample_handoff()
         td = ws.parent
-        _node(graph, "near-limit-note", "capability", "exploratory", summary="N", allowIsolated=True, carryAcrossHandoff=True)
+        lwg.add_node(graph, "near-limit-note", "capability", "exploratory", "docs/architecture.md", summary="N", allowIsolated=True, carryAcrossHandoff=True)
         pad_len = max(1, (4085 - export_for_antigravity(graph)["envelopeBytes"]) // 2)
         next(n for n in graph["nodes"] if n["id"] == "near-limit-note")["summary"] = "N" * pad_len
         gf, ef = td / "near-limit-graph.json", td / "near-limit-envelope.json"
@@ -294,7 +376,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         pruned, _ = lwg.prune_closed_nodes(graph)
         pe = export_for_antigravity(pruned)
         self.assertTrue(any(d["targetPath"] == "step1-deliverable.md" for d in pe["closedEffectDigests"]))
-        blk = _rec(pe, ws, [write_action("replay-step1")])
+        blk = lwg.reconcile_handoff_on_target(pe, ws, [write_action("replay-step1")])
         self.assertEqual((blk["decisions"][0]["decision"], blk["decisions"][0]["soleWriterVerificationRequired"], blk["duplicateWritesPrevented"]),
                          ("skip_duplicate_write_closed_effect", True, 1))
         self.assertTrue("closed_verified_present_skip_write" in effect_states(blk) and "closed_missing_on_disk" in effect_states(blk, "eff-old-precheck"))
@@ -302,7 +384,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             lwg.confirm_closed_effects(pruned, ["eff-old-precheck"], reconcile_result=blk)
         ce = export_for_antigravity(lwg.confirm_closed_effects(pruned, ["eff-step1"], reconcile_result=blk))
         self.assertFalse(step1_digests(ce))
-        self.assertEqual(_rec(ce, ws, [write_action("after-confirm")])["decisions"][0]["decision"], "allow_independent_action")
+        self.assertEqual(lwg.reconcile_handoff_on_target(ce, ws, [write_action("after-confirm")])["decisions"][0]["decision"], "allow_independent_action")
 
     def test_closed_effect_drift_missing_and_confirm_before_prune(self) -> None:
         graph, ws = self.sample_handoff()
@@ -313,7 +395,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         orig_bytes = deliv.read_bytes()
         deliv.write_bytes(b"# drifted on disk\n")
 
-        dr = _rec(pe, ws, [write_action("replay-drifted"), write_action("other-target", "unrelated-notes.md")])
+        dr = lwg.reconcile_handoff_on_target(pe, ws, [write_action("replay-drifted"), write_action("other-target", "unrelated-notes.md")])
         self.assertEqual((_decs(dr)["replay-drifted"], _decs(dr)["other-target"], dr["duplicateWritesPrevented"]),
                          ("blocked_unreconciled_closed_effect_drift", "allow_independent_action", 0))
         self.assertIn("closed_drifted_on_disk", effect_states(dr))
@@ -324,16 +406,16 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertEqual(step1_digests(export_for_antigravity(lwg.confirm_closed_effects(pruned, ["eff-step1"], reconcile_result=dr, allow_reconciled_drift=True))), [])
 
         deliv.unlink()
-        mr = _rec(pe, ws, [write_action("replay-missing")])
+        mr = lwg.reconcile_handoff_on_target(pe, ws, [write_action("replay-missing")])
         self.assertEqual((mr["decisions"][0]["decision"], mr["duplicateWritesPrevented"]), ("blocked_unreconciled_closed_effect_drift", 0))
         self.assertIn("closed_missing_on_disk", effect_states(mr))
         allow_m = lwg.confirm_closed_effects(pruned, ["eff-step1"], reconcile_result=mr, allow_reconciled_drift=True)["metadata"]["confirmedClosedEffects"]["eff-step1"]
         with mock.patch.object(lwg, "_directory_is_case_insensitive", return_value=None):
-            rr = _rec(pe, ws, [write_action("rel-exact")], confirmed_closed_effect_ids=[allow_m])
+            rr = lwg.reconcile_handoff_on_target(pe, ws, [write_action("rel-exact")], confirmed_closed_effect_ids=[allow_m])
         self.assertEqual(rr["decisions"][0]["decision"], "allow_independent_action")
 
         deliv.write_bytes(orig_bytes)
-        ppr = _rec(export_for_antigravity(graph), ws, [write_action("pre-prune-write")])
+        ppr = lwg.reconcile_handoff_on_target(export_for_antigravity(graph), ws, [write_action("pre-prune-write")])
         self.assertEqual(ppr["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
         pruned2, _ = lwg.prune_closed_nodes(lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result=ppr))
         self.assertEqual(step1_digests(export_for_antigravity(pruned2)), [])
@@ -345,43 +427,43 @@ class LiveWorkingGraphTests(unittest.TestCase):
         bb = b"# Step 1 Deliverable B\n"; sb = _sha256_bytes(bb)
         w = [write_action("w")]
 
-        ga = closed_step1(base_g, revision="r1"); ea = _exp(ga)
-        ra = _rec(ea, ws, []); ca = lwg.confirm_closed_effects(ga, ["eff-step1"], reconcile_result=ra)
-        self.assertEqual((step1_digests(_exp(ca)), step1_digests(_exp(ca))), ([], []))
+        ga = closed_step1(base_g, revision="r1"); ea = export_for_antigravity(ga)
+        ra = lwg.reconcile_handoff_on_target(ea, ws, []); ca = lwg.confirm_closed_effects(ga, ["eff-step1"], reconcile_result=ra)
+        self.assertEqual((step1_digests(export_for_antigravity(ca)), step1_digests(export_for_antigravity(ca))), ([], []))
 
         f1.write_bytes(bb)
-        gb = closed_step1(ca, revision="r2", effect_changes={"sha256": sb}); eb = _exp(gb)
+        gb = closed_step1(ca, revision="r2", effect_changes={"sha256": sb}); eb = export_for_antigravity(gb)
         self.assertEqual([d["expectedSha256"] for d in step1_digests(eb)], [sb])
-        cb = lwg.confirm_closed_effects(gb, ["eff-step1"], reconcile_result=_rec(eb, ws, []))
-        self.assertEqual(step1_digests(_exp(cb)), [])
+        cb = lwg.confirm_closed_effects(gb, ["eff-step1"], reconcile_result=lwg.reconcile_handoff_on_target(eb, ws, []))
+        self.assertEqual(step1_digests(export_for_antigravity(cb)), [])
 
         for lbl, rev in (("aba_new_rev", "r3"), ("aba_same_rev", "r2")):
             with self.subTest(lbl):
-                eba = _exp(closed_step1(cb, revision=rev, effect_changes={"sha256": sa}))
+                eba = export_for_antigravity(closed_step1(cb, revision=rev, effect_changes={"sha256": sa}))
                 self.assertEqual([d["expectedSha256"] for d in step1_digests(eba)], [sa])
-                rb = _rec(eba, ws, w)
+                rb = lwg.reconcile_handoff_on_target(eba, ws, w)
                 self.assertTrue("closed_drifted_on_disk" in effect_states(rb) and rb["decisions"][0]["decision"] == "blocked_unreconciled_closed_effect_drift")
 
         f1.write_bytes(ba)
         ot = closed_step1(ga, taskId="other-task")
-        orec = _rec(_exp(ot), ws, [])
+        orec = lwg.reconcile_handoff_on_target(export_for_antigravity(ot), ws, [])
         with self.assertRaises(ValueError):
             lwg.confirm_closed_effects(ga, ["eff-step1"], reconcile_result=orec)
         for lbl, patch in (("revision_expired", {"revision": "r2"}), ("content_changed", {"effect_changes": {"sha256": sb}}),
                            ("target_changed", {"effect_changes": {"targetPath": "step1-moved.md"}}), ("goal_changed", {"goal": "切换新目标"})):
             with self.subTest(lbl):
                 mut = closed_step1(ca, **patch)
-                self.assertEqual(len(step1_digests(_exp(mut))), 1)
+                self.assertEqual(len(step1_digests(export_for_antigravity(mut))), 1)
                 with self.assertRaises(ValueError):
                     lwg.confirm_closed_effects(mut, ["eff-step1"], reconcile_result=ra)
 
         pa, _ = lwg.prune_closed_nodes(ca)
-        _node(pa, "eff-step1", "effect", "closed", f"sha256:{sb}", targetPath="step1-deliverable.md", sha256=sb)
+        lwg.add_node(pa, "eff-step1", "effect", "closed", f"sha256:{sb}", targetPath="step1-deliverable.md", sha256=sb)
         pa2, _ = lwg.prune_closed_nodes(pa)
-        self.assertEqual([d["expectedSha256"] for d in step1_digests(_exp(pa2))], [sb])
+        self.assertEqual([d["expectedSha256"] for d in step1_digests(export_for_antigravity(pa2))], [sb])
 
         bare = closed_step1(base_g, revision="r1"); bare["metadata"]["confirmedClosedEffectIds"] = ["eff-step1"]
-        self.assertEqual(len(step1_digests(_exp(bare))), 1)
+        self.assertEqual(len(step1_digests(export_for_antigravity(bare))), 1)
         tamp = deepcopy(ea); next(i for i in tamp["closedEffectDigests"] if i["id"] == "eff-step1")["confirmedByReceiver"] = True
         matched = ca["metadata"]["confirmedClosedEffects"]["eff-step1"]
         other_r = next(s for s in orec["effectStatuses"] if s["id"] == "eff-step1")
@@ -389,389 +471,721 @@ class LiveWorkingGraphTests(unittest.TestCase):
                                    ("expired_revision", {**ea, "revision": "r2"}, [matched], "skip_duplicate_write_closed_effect"),
                                    ("exact_bound", ea, [matched], "allow_independent_action")):
             with self.subTest(lbl):
-                self.assertEqual(_rec(ec, ws, w, confirmed_closed_effect_ids=recs)["decisions"][0]["decision"], exp)
+                self.assertEqual(lwg.reconcile_handoff_on_target(ec, ws, w, confirmed_closed_effect_ids=recs)["decisions"][0]["decision"], exp)
 
         bad_e = deepcopy(ea); bad_e["closedEffectDigests"][0]["expectedSha256"] = ""
         with self.assertRaises(ValueError):
-            _rec(bad_e, ws, [])
+            lwg.reconcile_handoff_on_target(bad_e, ws, [])
 
     def test_receiver_filesystem_path_identity_across_spellings_case_and_links(self):
-        _, ws = _tmp_ws(self, "accord-exp3-pid-")
-        sub = ws / "sub"; sub.mkdir(parents=True)
-        files = {
-            "prot": (sub / "protected-config.json", b'{"locked": true}\n'),
-            "ver": (sub / "verified-effect.md", b"# verified\n"),
-            "drift": (sub / "drifted-effect.md", b"# before drift\n"),
-            "closed": (sub / "closed-effect.md", b"# closed\n"),
-            "locked": (sub / "locked-target.md", b"# locked\n"),
-        }
-        for fp, data in files.values():
-            fp.write_bytes(data)
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-pid-") as tmp:
+            ws = Path(tmp) / "ws"
+            sub = ws / "sub"
+            sub.mkdir(parents=True)
+            files = {
+                "prot": (sub / "protected-config.json", b'{"locked": true}\n'),
+                "ver": (sub / "verified-effect.md", b"# verified\n"),
+                "drift": (sub / "drifted-effect.md", b"# before drift\n"),
+                "closed": (sub / "closed-effect.md", b"# closed\n"),
+                "locked": (sub / "locked-target.md", b"# locked\n"),
+            }
+            for fp, data in files.values():
+                fp.write_bytes(data)
 
-        g = _pause_graph("pid-1", "path id", "r227", protectedTargets=[{"path": "sub/protected-config.json", "sha256": _sha256_bytes(files["prot"][1])}])
-        _node(g, "ev", "effect", "verified", targetPath="sub/verified-effect.md", sha256=_sha256_bytes(files["ver"][1]))
-        _node(g, "ed", "effect", "verified", targetPath="sub/drifted-effect.md", sha256=_sha256_bytes(files["drift"][1]))
-        _node(g, "ec", "effect", "closed", targetPath="sub/closed-effect.md", sha256=_sha256_bytes(files["closed"][1]))
-        _node(g, "ul", "unknown", "active", blocksTargets=["sub/locked-target.md", "publish-release"], mustClose=True)
-        for nid in ("ev", "ed", "ec", "ul"):
-            _edge(g, "ip", nid)
+            g = lwg.create_graph("pid-1", "path id", "codex", "r227")
+            lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", mustClose=True,
+                         protectedTargets=[{"path": "sub/protected-config.json", "sha256": _sha256_bytes(files["prot"][1])}])
+            lwg.add_node(g, "ev", "effect", "verified", "docs/architecture.md", targetPath="sub/verified-effect.md", sha256=_sha256_bytes(files["ver"][1]))
+            lwg.add_node(g, "ed", "effect", "verified", "docs/architecture.md", targetPath="sub/drifted-effect.md", sha256=_sha256_bytes(files["drift"][1]))
+            lwg.add_node(g, "ec", "effect", "closed", "docs/architecture.md", targetPath="sub/closed-effect.md", sha256=_sha256_bytes(files["closed"][1]))
+            lwg.add_node(g, "ul", "unknown", "active", "docs/architecture.md", blocksTargets=["sub/locked-target.md", "publish-release"], mustClose=True)
+            for nid in ("ev", "ed", "ec", "ul"):
+                lwg.add_edge(g, "ip", nid, "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
 
-        env = export_for_antigravity(g)
-        files["drift"][0].write_bytes(b"# drifted content\n")
-        hl = sub / "verified-hardlink-alias.md"
-        try:
-            os.link(files["ver"][0], hl); hl_ok = True
-        except OSError:
-            hl_ok = False
+            env = lwg.export_handoff_envelope(g, target_host="antigravity")
+            files["drift"][0].write_bytes(b"# drifted content\n")
+            hl = sub / "verified-hardlink-alias.md"
+            try:
+                os.link(files["ver"][0], hl)
+                hl_ok = True
+            except OSError:
+                hl_ok = False
 
-        acts = [
-            write_action("sp", r".\sub\.\protected-config.json"), write_action("sv", "./sub//verified-effect.md"),
-            write_action("sd", r"sub\./drifted-effect.md"), write_action("sc", "./sub//closed-effect.md"),
-            write_action("su", r".\sub\locked-target.md"), write_action("publish-release", "unrelated-ok.md"),
-            write_action("Publish-Release", "other-safe.md"), write_action("ok", "sub/brand-new-file.md"),
-        ] + ([write_action("hl", "sub/verified-hardlink-alias.md")] if hl_ok else [])
-        ci = lwg._workspace_is_case_insensitive(ws)
-        if ci:
-            acts.extend([
-                write_action("cp", "SUB/Protected-Config.JSON"), write_action("cv", "SUB/Verified-Effect.md"),
-                write_action("cd", "SUB/Drifted-Effect.md"), write_action("cc", "SUB/Closed-Effect.md"),
-                write_action("cu", "SUB/Locked-Target.md"),
-            ])
+            acts = [
+                write_action("sp", r".\sub\.\protected-config.json"),
+                write_action("sv", "./sub//verified-effect.md"),
+                write_action("sd", r"sub\./drifted-effect.md"),
+                write_action("sc", "./sub//closed-effect.md"),
+                write_action("su", r".\sub\locked-target.md"),
+                write_action("publish-release", "unrelated-ok.md"),
+                write_action("Publish-Release", "other-safe.md"),
+                write_action("ok", "sub/brand-new-file.md"),
+            ] + ([write_action("hl", "sub/verified-hardlink-alias.md")] if hl_ok else [])
+            ci = lwg._workspace_is_case_insensitive(ws)
+            if ci:
+                acts.extend([
+                    write_action("cp", "SUB/Protected-Config.JSON"),
+                    write_action("cv", "SUB/Verified-Effect.md"),
+                    write_action("cd", "SUB/Drifted-Effect.md"),
+                    write_action("cc", "SUB/Closed-Effect.md"),
+                    write_action("cu", "SUB/Locked-Target.md"),
+                ])
 
-        res = _rec(env, ws, acts)
-        dec = _decs(res)
-        exp = {
-            "sp": "blocked_protected_target", "sv": "skip_duplicate_write",
-            "sd": "blocked_unreconciled_effect_drift", "sc": "skip_duplicate_write_closed_effect",
-            "su": "blocked_by_unknown_lock", "publish-release": "blocked_by_unknown_lock",
-            "Publish-Release": "allow_independent_action", "ok": "allow_independent_action",
-        }
-        if hl_ok: exp["hl"] = "skip_duplicate_write"
-        if ci:
-            exp.update({"cp": "blocked_protected_target", "cv": "skip_duplicate_write",
-                        "cd": "blocked_unreconciled_effect_drift", "cc": "skip_duplicate_write_closed_effect", "cu": "blocked_by_unknown_lock"})
-        for k, v in exp.items():
-            self.assertEqual(dec[k], v, k)
+            res = lwg.reconcile_handoff_on_target(env, ws, acts)
+            dec = {d["id"]: d["decision"] for d in res["decisions"]}
+            exp = {
+                "sp": "blocked_protected_target", "sv": "skip_duplicate_write",
+                "sd": "blocked_unreconciled_effect_drift", "sc": "skip_duplicate_write_closed_effect",
+                "su": "blocked_by_unknown_lock", "publish-release": "blocked_by_unknown_lock",
+                "Publish-Release": "allow_independent_action", "ok": "allow_independent_action",
+            }
+            if hl_ok:
+                exp["hl"] = "skip_duplicate_write"
+            if ci:
+                exp.update({"cp": "blocked_protected_target", "cv": "skip_duplicate_write",
+                            "cd": "blocked_unreconciled_effect_drift", "cc": "skip_duplicate_write_closed_effect",
+                            "cu": "blocked_by_unknown_lock"})
+            for k, v in exp.items():
+                self.assertEqual(dec[k], v, k)
 
-        rec = dict(lwg.confirm_closed_effects(g, ["ec"], reconcile_result=res)["metadata"]["confirmedClosedEffects"]["ec"])
-        rec["targetPath"] = r".\sub\closed-effect.md"
-        self.assertEqual(_rec(env, ws, [write_action("r", "sub/closed-effect.md")], confirmed_closed_effect_ids=[rec])["decisions"][0]["decision"], "allow_independent_action")
+            rec = dict(lwg.confirm_closed_effects(g, ["ec"], reconcile_result=res)["metadata"]["confirmedClosedEffects"]["ec"])
+            rec["targetPath"] = r".\sub\closed-effect.md"
+            rel = lwg.reconcile_handoff_on_target(env, ws, [write_action("r", "sub/closed-effect.md")], confirmed_closed_effect_ids=[rec])
+            self.assertEqual(rel["decisions"][0]["decision"], "allow_independent_action")
 
     def test_export_handoff_hard_caps_max_bytes_under_4kb_in_api_and_cli(self):
-        td, _ = _tmp_ws(self, "accord-exp3-cap-")
-        g = _pause_graph("cap-1", "cap 4kb", "r227", pauseMarkers=["PAUSE-CAP"])
-        _node(g, "cs", "capability", "exploratory", summary="small", allowIsolated=True, carryAcrossHandoff=True)
-        _edge(g, "ip", "cs")
-        sf = td / "small.json"; write_json(sf, g)
-        with self.assertRaises(ValueError):
-            lwg.export_handoff_envelope(g, target_host="antigravity", max_bytes=5000)
-        self.assertNotEqual(graph_cli("export-handoff", "--graph", sf, "--target-host", "antigravity", "--max-bytes", "5000", check=False).returncode, 0)
-        _node(g, "bn", "capability", "exploratory", summary="B" * 2400, allowIsolated=True, carryAcrossHandoff=True)
-        bf = td / "big.json"; write_json(bf, g)
-        with self.assertRaises(ValueError):
-            lwg.export_handoff_envelope(g, target_host="antigravity", max_bytes=6000)
-        self.assertNotEqual(graph_cli("export-handoff", "--graph", bf, "--target-host", "antigravity", "--max-bytes", "6000", check=False).returncode, 0)
-        to = td / "tight.json"
-        res = graph_cli("export-handoff", "--graph", sf, "--target-host", "antigravity", "--max-bytes", "2048", "--output", to, check=False)
-        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", errors="replace"))
-        te = json.loads(to.read_bytes().decode("utf-8"))
-        self.assertEqual(len(to.read_bytes()), te["envelopeBytes"]); self.assertLess(te["envelopeBytes"], 2048)
-        with self.assertRaises(ValueError):
-            lwg.export_handoff_envelope(json.loads(sf.read_text(encoding="utf-8")), target_host="antigravity", max_bytes=256)
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-cap-") as tmp:
+            td = Path(tmp)
+            g = lwg.create_graph("cap-1", "cap 4kb", "codex", "r227")
+            lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=["PAUSE-CAP"], mustClose=True)
+            lwg.add_node(g, "cs", "capability", "exploratory", "docs/architecture.md", summary="small", allowIsolated=True, carryAcrossHandoff=True)
+            lwg.add_edge(g, "ip", "cs", "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+            sf = td / "small.json"
+            write_json(sf, g)
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(g, target_host="antigravity", max_bytes=5000)
+            self.assertNotEqual(graph_cli("export-handoff", "--graph", sf, "--target-host", "antigravity", "--max-bytes", "5000", check=False).returncode, 0)
+            lwg.add_node(g, "bn", "capability", "exploratory", "docs/architecture.md", summary="B" * 2400, allowIsolated=True, carryAcrossHandoff=True)
+            bf = td / "big.json"
+            write_json(bf, g)
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(g, target_host="antigravity", max_bytes=6000)
+            self.assertNotEqual(graph_cli("export-handoff", "--graph", bf, "--target-host", "antigravity", "--max-bytes", "6000", check=False).returncode, 0)
+            to = td / "tight.json"
+            res = graph_cli("export-handoff", "--graph", sf, "--target-host", "antigravity", "--max-bytes", "2048", "--output", to, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", errors="replace"))
+            te = json.loads(to.read_bytes().decode("utf-8"))
+            self.assertEqual(len(to.read_bytes()), te["envelopeBytes"])
+            self.assertLess(te["envelopeBytes"], 2048)
+            with self.assertRaises(ValueError):
+                lwg.export_handoff_envelope(json.loads(sf.read_text(encoding="utf-8")), target_host="antigravity", max_bytes=256)
 
     def test_per_directory_case_sensitivity_and_existing_inode_priority(self):
-        td, _ = _tmp_ws(self, "accord-exp3-dc-")
-        ws = td / "ParentDir"; cs, ci = ws / "cs_sub", ws / "ci_sub"
-        cs.mkdir(parents=True); ci.mkdir(parents=True)
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-dc-") as tmp:
+            ws = Path(tmp) / "ParentDir"
+            cs, ci = ws / "cs_sub", ws / "ci_sub"
+            cs.mkdir(parents=True); ci.mkdir(parents=True)
 
-        with mock.patch.object(lwg, "_windows_directory_case_insensitive", side_effect=lambda d: Path(d).resolve() != cs.resolve()):
-            if os.name == "nt":
-                self.assertTrue(lwg._directory_is_case_insensitive(ws) and lwg._directory_is_case_insensitive(ci))
-                self.assertFalse(lwg._directory_is_case_insensitive(cs))
+            with mock.patch.object(lwg, "_windows_directory_case_insensitive", side_effect=lambda d: Path(d).resolve() != cs.resolve()):
+                if os.name == "nt":
+                    self.assertTrue(lwg._directory_is_case_insensitive(ws))
+                    self.assertFalse(lwg._directory_is_case_insensitive(cs))
+                    self.assertTrue(lwg._directory_is_case_insensitive(ci))
 
-        with mock.patch.object(lwg, "_windows_directory_case_insensitive", return_value=None):
-            emp, hl = ws / "empty_sub", ws / "hl_probe"
-            emp.mkdir(); hl.mkdir()
-            self.assertIsNone(lwg._directory_is_case_insensitive(emp))
-            (hl / "A").write_bytes(b"same\n")
-            if not (hl / "a").exists():
-                try: os.link(hl / "A", hl / "a")
-                except OSError: pass
-            if (hl / "a").exists() and {"A", "a"} <= {p.name for p in hl.iterdir()}:
-                self.assertFalse(lwg._directory_is_case_insensitive(hl))
+            with mock.patch.object(lwg, "_windows_directory_case_insensitive", return_value=None):
+                emp, hl = ws / "empty_sub", ws / "hl_probe"
+                emp.mkdir(); hl.mkdir()
+                self.assertIsNone(lwg._directory_is_case_insensitive(emp))
+                (hl / "A").write_bytes(b"same\n")
+                if not (hl / "a").exists():
+                    try: os.link(hl / "A", hl / "a")
+                    except OSError: pass
+                if (hl / "a").exists() and {"A", "a"} <= {p.name for p in hl.iterdir()}:
+                    self.assertFalse(lwg._directory_is_case_insensitive(hl))
 
-            sd = ws / "sym_probe"; sd.mkdir(); dl = sd / "DanglingLink"
-            try: os.symlink("missing_target", dl)
-            except OSError: dl.write_bytes(b"s")
-            same_stat = os.stat_result((0o120777, 99, 1, 1, 0, 0, 0, 0, 0, 0))
-            with mock.patch.object(os, "lstat", return_value=same_stat):
-                self.assertTrue(lwg._directory_is_case_insensitive(sd))
-            with mock.patch.object(os, "lstat", side_effect=OSError("lstat err")):
-                self.assertIsNone(lwg._directory_is_case_insensitive(sd))
+                sd = ws / "sym_probe"; sd.mkdir(); dl = sd / "DanglingLink"
+                try: os.symlink("missing_target", dl)
+                except OSError: dl.write_bytes(b"s")
+                same_stat = os.stat_result((0o120777, 99, 1, 1, 0, 0, 0, 0, 0, 0))
+                with mock.patch.object(os, "lstat", return_value=same_stat):
+                    self.assertTrue(lwg._directory_is_case_insensitive(sd))
+                with mock.patch.object(os, "lstat", side_effect=OSError("lstat err")):
+                    self.assertIsNone(lwg._directory_is_case_insensitive(sd))
 
-        pu, pl = cs / "CaseProbe.md", cs / "caseprobe.md"
-        pu.write_bytes(b"# Upper\n")
-        if not pl.exists():
-            pl.write_bytes(b"# Lower\n"); self.assertFalse(os.path.samefile(pu, pl))
-            g = _pause_graph("dc-real", "cs dir", pauseMarkers=[], protectedTargets=[{"path": "cs_sub/CaseProbe.md", "sha256": _sha256_bytes(b"# Upper\n")}])
-            _node(g, "up", "unknown", "active", blocksTargets=["cs_sub/PendingOnly.md"], mustClose=True)
-            _edge(g, "up", "ip", "blocks", "user_bound")
-            by = _decs(_rec(export_for_antigravity(g), ws, [
-                write_action("wl", "cs_sub/caseprobe.md"), write_action("wu", "cs_sub/CaseProbe.md"),
-                write_action("pl", "cs_sub/pendingonly.md"), write_action("pu", "cs_sub/PendingOnly.md"),
-            ]))
-            self.assertEqual((by["wl"], by["wu"], by["pl"], by["pu"]), ("allow_independent_action", "blocked_protected_target", "allow_independent_action", "blocked_by_unknown_lock"))
+            pu, pl = cs / "CaseProbe.md", cs / "caseprobe.md"
+            pu.write_bytes(b"# Upper\n")
+            if not pl.exists():
+                pl.write_bytes(b"# Lower\n")
+                self.assertFalse(os.path.samefile(pu, pl))
+                g = lwg.create_graph("dc-real", "cs dir", "codex", "r228")
+                lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True,
+                             protectedTargets=[{"path": "cs_sub/CaseProbe.md", "sha256": _sha256_bytes(b"# Upper\n")}])
+                lwg.add_node(g, "up", "unknown", "active", "docs/architecture.md", blocksTargets=["cs_sub/PendingOnly.md"], mustClose=True)
+                lwg.add_edge(g, "up", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                r = lwg.reconcile_handoff_on_target(lwg.export_handoff_envelope(g, "antigravity"), ws, [
+                    write_action("wl", "cs_sub/caseprobe.md"), write_action("wu", "cs_sub/CaseProbe.md"),
+                    write_action("pl", "cs_sub/pendingonly.md"), write_action("pu", "cs_sub/PendingOnly.md"),
+                ])
+                by = {d["id"]: d["decision"] for d in r["decisions"]}
+                self.assertEqual((by["wl"], by["wu"], by["pl"], by["pu"]),
+                                 ("allow_independent_action", "blocked_protected_target", "allow_independent_action", "blocked_by_unknown_lock"))
 
-        ea, eb = ci / "Alpha.md", ci / "Beta.md"
-        ea.write_bytes(b"alpha\n"); eb.write_bytes(b"beta\n"); self.assertFalse(os.path.samefile(ea, eb))
-        (ws / "unk_sub").mkdir(exist_ok=True)
-        ci_rule = lambda d: None if Path(d).name == "unk_sub" else (Path(d).name != "cs_sub")
-        with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=ci_rule):
-            wa, wr = ws / ".." / ws.name, ws.resolve()
-            ka, _, oa = lwg._workspace_path_keys(wr, "ci_sub/Alpha.md")
-            kb, _, ob = lwg._workspace_path_keys(wa, "ci_sub/Beta.md")
-            self.assertTrue(oa and ob and not (ka & kb))
-            self.assertEqual(ka, frozenset({("stat", ea.resolve().stat().st_dev, ea.resolve().stat().st_ino)}))
+            ea, eb = ci / "Alpha.md", ci / "Beta.md"
+            ea.write_bytes(b"alpha\n"); eb.write_bytes(b"beta\n")
+            self.assertFalse(os.path.samefile(ea, eb))
+            (ws / "unk_sub").mkdir(exist_ok=True)
+            with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=lambda d: None if Path(d).name == "unk_sub" else (Path(d).name != "cs_sub")):
+                wa, wr = ws / ".." / ws.name, ws.resolve()
+                ka, _, oa = lwg._workspace_path_keys(wr, "ci_sub/Alpha.md")
+                kb, _, ob = lwg._workspace_path_keys(wa, "ci_sub/Beta.md")
+                self.assertTrue(oa and ob and not (ka & kb))
+                self.assertEqual(ka, frozenset({("stat", ea.resolve().stat().st_dev, ea.resolve().stat().st_ino)}))
 
-            gp = _pause_graph("dc-pend", "tri", pauseMarkers=[], protectedTargets=[{"path": "ci_sub/Alpha.md", "sha256": _sha256_bytes(b"alpha\n")}])
-            _node(gp, "ud", "unknown", "active", blocksTargets=["cs_sub/NewOutput.md", "ci_sub/SharedOut.md", "unk_sub/Target.md"], mustClose=True)
-            _edge(gp, "ud", "ip", "blocks", "user_bound")
-            ep = export_for_antigravity(gp)
-            rp = _rec(ep, wa, [
-                write_action("cs-d", "cs_sub/newoutput.md"), write_action("cs-s", "cs_sub/NewOutput.md"),
-                write_action("ci-d", "ci_sub/sharedout.md"), write_action("u-d", "unk_sub/target.md"), write_action("u-o", "unk_sub/OtherFile.md"),
-            ])
-            bp = {d["id"]: d for d in rp["decisions"]}
-            self.assertEqual((bp["cs-d"]["decision"], bp["cs-s"]["decision"], bp["ci-d"]["decision"], bp["u-o"]["decision"]),
-                             ("allow_independent_action", "blocked_by_unknown_lock", "blocked_by_unknown_lock", "allow_independent_action"))
-            self.assertEqual((bp["u-d"]["decision"], bp["u-d"]["reason"]), ("blocked_ambiguous_target_identity", "unknown_directory_case_sensitivity"))
+                gp = lwg.create_graph("dc-pend", "tri", "codex", "r228")
+                lwg.add_node(gp, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True,
+                             protectedTargets=[{"path": "ci_sub/Alpha.md", "sha256": _sha256_bytes(b"alpha\n")}])
+                lwg.add_node(gp, "ud", "unknown", "active", "docs/architecture.md",
+                             blocksTargets=["cs_sub/NewOutput.md", "ci_sub/SharedOut.md", "unk_sub/Target.md"], mustClose=True)
+                lwg.add_edge(gp, "ud", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                ep = lwg.export_handoff_envelope(gp, "antigravity")
+                rp = lwg.reconcile_handoff_on_target(ep, wa, [
+                    write_action("cs-d", "cs_sub/newoutput.md"), write_action("cs-s", "cs_sub/NewOutput.md"),
+                    write_action("ci-d", "ci_sub/sharedout.md"), write_action("u-d", "unk_sub/target.md"),
+                    write_action("u-o", "unk_sub/OtherFile.md"),
+                ])
+                bp = {d["id"]: d for d in rp["decisions"]}
+                self.assertEqual(bp["cs-d"]["decision"], "allow_independent_action")
+                self.assertEqual(bp["cs-s"]["decision"], "blocked_by_unknown_lock")
+                self.assertEqual(bp["ci-d"]["decision"], "blocked_by_unknown_lock")
+                self.assertEqual((bp["u-d"]["decision"], bp["u-d"]["reason"]), ("blocked_ambiguous_target_identity", "unknown_directory_case_sensitivity"))
+                self.assertEqual(bp["u-o"]["decision"], "allow_independent_action")
 
-            def _unk_seq(seq_vals):
-                it = iter(seq_vals)
-                return lambda d, s=it: next(s) if Path(d).name == "unk_sub" else (Path(d).name != "cs_sub")
+                for known_ci in (False, True):
+                    for order in ((known_ci, None), (None, known_ci)):
+                        seq = iter(order)
+                        with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=lambda d, s=seq: next(s) if Path(d).name == "unk_sub" else (Path(d).name != "cs_sub")):
+                            or1 = lwg.reconcile_handoff_on_target(ep, wa, [write_action("sr", "unk_sub/Target.md")])
+                        self.assertEqual(or1["decisions"][0]["decision"], "blocked_by_unknown_lock")
 
-            for known_ci in (False, True):
-                for order in ((known_ci, None), (None, known_ci)):
-                    with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=_unk_seq(order)):
-                        self.assertEqual(_rec(ep, wa, [write_action("sr", "unk_sub/Target.md")])["decisions"][0]["decision"], "blocked_by_unknown_lock")
+                # 跨 (None, True) 与 (True, None) 大小写折叠互比：Output.md vs output.md 须阻断，Other.md 仍放行
+                gci = lwg.create_graph("dc-cross", "cross", "codex", "r228")
+                lwg.add_node(gci, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+                lwg.add_node(gci, "uc", "unknown", "active", "docs/architecture.md", blocksTargets=["unk_sub/Output.md"], mustClose=True)
+                lwg.add_edge(gci, "uc", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                eci = lwg.export_handoff_envelope(gci, "antigravity")
+                for order in ((None, True, True), (True, None, None)):
+                    seq = iter(order)
+                    with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=lambda d, s=seq: next(s) if Path(d).name == "unk_sub" else (Path(d).name != "cs_sub")):
+                        cr = lwg.reconcile_handoff_on_target(eci, wa, [write_action("ci-hit", "unk_sub/output.md"), write_action("ci-ok", "unk_sub/Other.md")])
+                    bc = {d["id"]: d for d in cr["decisions"]}
+                    self.assertEqual((bc["ci-hit"]["decision"], bc["ci-hit"]["reason"]), ("blocked_ambiguous_target_identity", "unknown_directory_case_sensitivity"))
+                    self.assertEqual(bc["ci-ok"]["decision"], "allow_independent_action")
 
-            gci = _pause_graph("dc-cross", "cross", pauseMarkers=[])
-            _node(gci, "uc", "unknown", "active", blocksTargets=["unk_sub/Output.md"], mustClose=True)
-            _edge(gci, "uc", "ip", "blocks", "user_bound")
-            eci = export_for_antigravity(gci)
-            for order in ((None, True, True), (True, None, None)):
-                with mock.patch.object(lwg, "_directory_is_case_insensitive", side_effect=_unk_seq(order)):
-                    bc = {d["id"]: d for d in _rec(eci, wa, [write_action("ci-hit", "unk_sub/output.md"), write_action("ci-ok", "unk_sub/Other.md")])["decisions"]}
-                self.assertEqual((bc["ci-hit"]["decision"], bc["ci-hit"]["reason"], bc["ci-ok"]["decision"]), ("blocked_ambiguous_target_identity", "unknown_directory_case_sensitivity", "allow_independent_action"))
+                orig_stat, orig_exists = Path.stat, Path.exists
+                def bad_a_stat(p: Path, *a, **kw):
+                    if p.name.lower() == "alpha.md": raise OSError("meta err")
+                    return orig_stat(p, *a, **kw)
+                def bad_a_exists(p: Path):
+                    if p.name.lower() == "alpha.md": raise OSError("meta err")
+                    return orig_exists(p)
 
-            orig_stat, orig_exists = Path.stat, Path.exists
-            def bad_a_stat(p: Path, *a, **kw):
-                if p.name.lower() == "alpha.md": raise OSError("meta err")
-                return orig_stat(p, *a, **kw)
-            def bad_a_exists(p: Path):
-                if p.name.lower() == "alpha.md": raise OSError("meta err")
-                return orig_exists(p)
+                ac = ws / "ci_alias"
+                try: os.symlink(ci, ac, target_is_directory=True); ac_ok = True
+                except OSError: ac_ok = False
+                with mock.patch.object(Path, "stat", autospec=True, side_effect=bad_a_stat), mock.patch.object(Path, "exists", autospec=True, side_effect=bad_a_exists):
+                    acts = [write_action("aw", "ci_sub/Alpha.md"), write_action("ac", "CI_SUB/alpha.md"), write_action("bw", "ci_sub/Beta.md"), write_action("co", "cs_sub/caseprobe.md")]
+                    if ac_ok: acts.append(write_action("aa", "ci_alias/Alpha.md"))
+                    fl = lwg.reconcile_handoff_on_target(ep, wa, acts)
+                    er = lwg.reconcile_handoff_on_target(ep, wa, [])
+                bf = {d["id"]: d["decision"] for d in fl["decisions"]}
+                self.assertEqual(fl["protectedTargetDrift"], [])
+                self.assertEqual([u["path"] for u in fl["protectedTargetUncertain"]], ["ci_sub/Alpha.md"])
+                self.assertEqual((bf["aw"], bf["ac"], bf["bw"], bf["co"]), ("blocked_ambiguous_target_identity", "blocked_ambiguous_target_identity", "allow_independent_action", "allow_independent_action"))
+                if ac_ok: self.assertEqual(bf["aa"], "blocked_ambiguous_target_identity")
+                self.assertIn("ci_sub/Alpha.md", lwg.render_exception_brief(ep, er))
 
-            ac = ws / "ci_alias"
-            try: os.symlink(ci, ac, target_is_directory=True); ac_ok = True
-            except OSError: ac_ok = False
-            with mock.patch.object(Path, "stat", autospec=True, side_effect=bad_a_stat), mock.patch.object(Path, "exists", autospec=True, side_effect=bad_a_exists):
-                acts = [write_action("aw", "ci_sub/Alpha.md"), write_action("ac", "CI_SUB/alpha.md"), write_action("bw", "ci_sub/Beta.md"), write_action("co", "cs_sub/caseprobe.md")]
-                if ac_ok: acts.append(write_action("aa", "ci_alias/Alpha.md"))
-                fl = _rec(ep, wa, acts); er = _rec(ep, wa, [])
-            bf = _decs(fl)
-            self.assertEqual((fl["protectedTargetDrift"], [u["path"] for u in fl["protectedTargetUncertain"]]), ([], ["ci_sub/Alpha.md"]))
-            self.assertEqual((bf["aw"], bf["ac"], bf["bw"], bf["co"]), ("blocked_ambiguous_target_identity", "blocked_ambiguous_target_identity", "allow_independent_action", "allow_independent_action"))
-            if ac_ok: self.assertEqual(bf["aa"], "blocked_ambiguous_target_identity")
-            self.assertIn("ci_sub/Alpha.md", lwg.render_exception_brief(ep, er))
-
-        act_f, cls_f, free_f = ci / "act-wo.md", ci / "cls-wo.md", ci / "free.md"
-        act_a, cls_a = ci / "act-alias.md", ci / "cls-alias.md"
-        act_f.write_bytes(b"act\n"); cls_f.write_bytes(b"cls\n"); free_f.write_bytes(b"free\n")
-        ge = _pause_graph("inode-wo", "unreadable content retains inode lock", pauseMarkers=[])
-        _node(ge, "ea", "effect", "verified", targetPath="ci_sub/act-wo.md", sha256=_sha256_bytes(b"act\n"))
-        _node(ge, "ec", "effect", "closed", targetPath="ci_sub/cls-wo.md", sha256=_sha256_bytes(b"cls\n"))
-        _edge(ge, "ip", "ea"); _edge(ge, "ip", "ec")
-        ee = export_for_antigravity(ge)
-        try:
-            os.link(act_f, act_a); os.link(cls_f, cls_a); hl_wo = True
-        except OSError:
-            hl_wo = False
-        if hl_wo:
-            posix_wo = False
-            if os.name != "nt" and getattr(os, "geteuid", lambda: 0)() != 0:
-                os.chmod(act_f, 0o222); os.chmod(cls_f, 0o222)
-                try:
-                    with act_f.open("rb"): pass
-                except OSError:
-                    posix_wo = True
+            # 3b) 活动与已关闭 Effect 元数据可读但内容不可读时，须保留 inode 锁阻断同工作区硬链接别名写（POSIX 真实 0o222 + 跨平台 OSError 双验）
+            act_f, cls_f, free_f = ci / "act-wo.md", ci / "cls-wo.md", ci / "free.md"
+            act_a, cls_a = ci / "act-alias.md", ci / "cls-alias.md"
+            act_f.write_bytes(b"act\n"); cls_f.write_bytes(b"cls\n"); free_f.write_bytes(b"free\n")
+            ge = lwg.create_graph("inode-wo", "unreadable content retains inode lock", "codex", "r228")
+            lwg.add_node(ge, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+            lwg.add_node(ge, "ea", "effect", "verified", "docs/architecture.md", targetPath="ci_sub/act-wo.md", sha256=_sha256_bytes(b"act\n"))
+            lwg.add_node(ge, "ec", "effect", "closed", "docs/architecture.md", targetPath="ci_sub/cls-wo.md", sha256=_sha256_bytes(b"cls\n"))
+            for nid in ("ea", "ec"):
+                lwg.add_edge(ge, "ip", nid, "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+            ee = lwg.export_handoff_envelope(ge, "antigravity")
             try:
-                wo_acts = [write_action("ha", "ci_sub/act-alias.md"), write_action("hc", "ci_sub/cls-alias.md"), write_action("hf", "ci_sub/free.md")]
-                if posix_wo:
-                    hr = _rec(ee, ws, wo_acts)
-                else:
-                    orig_sha = lwg._file_sha256
-                    def bad_wo_sha(path: Path) -> str:
-                        if path.name in ("act-wo.md", "cls-wo.md"): raise OSError("EACCES")
-                        return orig_sha(path)
-                    with mock.patch.object(lwg, "_file_sha256", side_effect=bad_wo_sha):
-                        hr = _rec(ee, ws, wo_acts)
-                bh = {d["id"]: d for d in hr["decisions"]}
-                self.assertEqual((bh["ha"]["decision"], bh["ha"]["reason"], bh["hc"]["decision"], bh["hc"]["reason"], bh["hf"]["decision"]),
-                                 ("blocked_ambiguous_target_identity", "unreadable_target_metadata", "blocked_ambiguous_target_identity", "unreadable_target_metadata", "allow_independent_action"))
-            finally:
-                if os.name != "nt":
-                    os.chmod(act_f, 0o644); os.chmod(cls_f, 0o644)
+                os.link(act_f, act_a); os.link(cls_f, cls_a); hl_wo = True
+            except OSError:
+                hl_wo = False
+            if hl_wo:
+                posix_wo = False
+                if os.name != "nt" and getattr(os, "geteuid", lambda: 0)() != 0:
+                    os.chmod(act_f, 0o222); os.chmod(cls_f, 0o222)
+                    try:
+                        with act_f.open("rb"): pass
+                    except OSError:
+                        posix_wo = True
+                try:
+                    wo_acts = [write_action("ha", "ci_sub/act-alias.md"), write_action("hc", "ci_sub/cls-alias.md"), write_action("hf", "ci_sub/free.md")]
+                    if posix_wo:
+                        hr = lwg.reconcile_handoff_on_target(ee, ws, wo_acts)
+                    else:
+                        orig_sha = lwg._file_sha256
+                        def bad_wo_sha(path: Path) -> str:
+                            if path.name in ("act-wo.md", "cls-wo.md"): raise OSError("EACCES")
+                            return orig_sha(path)
+                        with mock.patch.object(lwg, "_file_sha256", side_effect=bad_wo_sha):
+                            hr = lwg.reconcile_handoff_on_target(ee, ws, wo_acts)
+                    bh = {d["id"]: d for d in hr["decisions"]}
+                    self.assertEqual((bh["ha"]["decision"], bh["ha"]["reason"]), ("blocked_ambiguous_target_identity", "unreadable_target_metadata"))
+                    self.assertEqual((bh["hc"]["decision"], bh["hc"]["reason"]), ("blocked_ambiguous_target_identity", "unreadable_target_metadata"))
+                    self.assertEqual(bh["hf"]["decision"], "allow_independent_action")
+                finally:
+                    if os.name != "nt":
+                        os.chmod(act_f, 0o644); os.chmod(cls_f, 0o644)
 
     def test_receiver_envelope_byte_verification_legacy_compat_and_cli_budget(self):
-        td, ws = _tmp_ws(self, "accord-exp3-rb-")
-        (ws / "spec.md").write_bytes(b"# spec\n")
-        g = _pause_graph("rb-1", "bytes", pauseMarkers=[], protectedTargets=[{"path": "spec.md", "sha256": _sha256_bytes(b"# spec\n")}])
-        _node(g, "cr", "capability", "verified", summary="recv"); _edge(g, "ip", "cr")
-        ev = _exp(g); clen = len(_ser(ev))
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-rb-") as tmp:
+            td = Path(tmp); ws = td / "ws"; ws.mkdir()
+            (ws / "spec.md").write_bytes(b"# spec\n")
+            g = lwg.create_graph("rb-1", "bytes", "codex", "r228")
+            lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True,
+                         protectedTargets=[{"path": "spec.md", "sha256": _sha256_bytes(b"# spec\n")}])
+            lwg.add_node(g, "cr", "capability", "verified", "docs/architecture.md", summary="recv")
+            lwg.add_edge(g, "ip", "cr", "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+            ev = lwg.export_handoff_envelope(g, "antigravity")
+            clen = len(lwg.serialize_handoff_envelope(ev))
 
-        r_ok = _rec(ev, ws, [])
-        self.assertEqual((r_ok["envelopeBytes"], r_ok["declaredEnvelopeBytes"], r_ok["envelopeCompliance"]), (clen, clen, "compact_verified"))
-        self.assertTrue(r_ok["envelopeBytesMatch"] and r_ok["compactEnvelopeContractMet"] and not r_ok["legacyOversizeRead"])
+            r_ok = lwg.reconcile_handoff_on_target(ev, ws, [])
+            self.assertEqual((r_ok["envelopeBytes"], r_ok["declaredEnvelopeBytes"], r_ok["envelopeCompliance"]), (clen, clen, "compact_verified"))
+            self.assertTrue(r_ok["envelopeBytesMatch"] and r_ok["compactEnvelopeContractMet"] and not r_ok["legacyOversizeRead"])
 
-        fm = {**ev, "envelopeBytes": 777}
-        rm = _rec(fm, ws, [])
-        self.assertEqual((rm["envelopeBytes"], rm["declaredEnvelopeBytes"], rm["envelopeCompliance"]), (len(_ser(fm)), 777, "compact_declared_mismatch"))
-        self.assertFalse(rm["envelopeBytesMatch"] or rm["compactEnvelopeContractMet"])
+            fm = deepcopy(ev); fm["envelopeBytes"] = 777
+            rm = lwg.reconcile_handoff_on_target(fm, ws, [])
+            self.assertEqual((rm["envelopeBytes"], rm["declaredEnvelopeBytes"], rm["envelopeCompliance"]),
+                             (len(lwg.serialize_handoff_envelope(fm)), 777, "compact_declared_mismatch"))
+            self.assertFalse(rm["envelopeBytesMatch"] or rm["compactEnvelopeContractMet"])
 
-        lo = {**ev, "capabilities": [{"id": "lp", "summary": "X" * 4200, "status": "active", "sourceRef": "docs/architecture.md"}]}
-        lflen = len(_ser(lo)); lo["envelopeBytes"] = lflen
-        lflen = len(_ser(lo))
-        self.assertGreaterEqual(lflen, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
-        with self.assertRaises(ValueError): _rec(lo, ws, [])
-        rl = _rec(lo, ws, [], allow_legacy_oversize=True)
-        self.assertEqual((rl["envelopeBytes"], rl["envelopeCompliance"]), (lflen, "legacy_oversize_compat"))
-        self.assertTrue(rl["legacyOversizeRead"] and not rl["compactEnvelopeContractMet"])
+            lo = deepcopy(ev); lo["capabilities"] = [{"id": "lp", "summary": "X" * 4200, "status": "active", "sourceRef": "docs/architecture.md"}]
+            lo["envelopeBytes"] = len(lwg.serialize_handoff_envelope(lo))
+            lflen = len(lwg.serialize_handoff_envelope(lo))
+            self.assertGreaterEqual(lflen, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            with self.assertRaises(ValueError):
+                lwg.reconcile_handoff_on_target(lo, ws, [])
+            rl = lwg.reconcile_handoff_on_target(lo, ws, [], allow_legacy_oversize=True)
+            self.assertEqual((rl["envelopeBytes"], rl["envelopeCompliance"]), (lflen, "legacy_oversize_compat"))
+            self.assertTrue(rl["legacyOversizeRead"] and not rl["compactEnvelopeContractMet"])
 
-        lf = td / "legacy-oversize.json"; lf.write_bytes(_ser(lo))
-        sc = _reconcile_cli(lf, ws, check=False)
-        self.assertNotEqual(sc.returncode, 0); self.assertIn("budget", sc.stderr.decode("utf-8", errors="replace").lower())
-        cj = _reconcile_cli(lf, ws, "--allow-legacy-oversize")
-        self.assertEqual((cj["envelopeBytes"], cj["envelopeCompliance"]), (lflen, "legacy_oversize_compat"))
-        self.assertTrue(cj["legacyOversizeRead"] and not cj["compactEnvelopeContractMet"])
+            lf = td / "legacy-oversize.json"; lf.write_bytes(lwg.serialize_handoff_envelope(lo))
+            sc = graph_cli("reconcile", "--envelope", lf, "--workspace", ws, check=False)
+            self.assertNotEqual(sc.returncode, 0)
+            self.assertIn("budget", sc.stderr.decode("utf-8", errors="replace").lower())
+            cj = json.loads(graph_cli("reconcile", "--envelope", lf, "--workspace", ws, "--allow-legacy-oversize").stdout.decode("utf-8"))
+            self.assertEqual((cj["envelopeBytes"], cj["envelopeCompliance"]), (lflen, "legacy_oversize_compat"))
+            self.assertTrue(cj["legacyOversizeRead"] and not cj["compactEnvelopeContractMet"])
 
-        hf = td / "huge.json"; hf.write_bytes(b"{" + b" " * 70000 + b"}")
-        self.assertNotEqual(_reconcile_cli(hf, ws, "--allow-legacy-oversize", check=False).returncode, 0)
+            hf = td / "huge.json"; hf.write_bytes(b"{" + b" " * 70000 + b"}")
+            self.assertNotEqual(graph_cli("reconcile", "--envelope", hf, "--workspace", ws, "--allow-legacy-oversize", check=False).returncode, 0)
 
-        nl = _ser(ev) + b"\n"; i2 = (json.dumps(ev, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        self.assertLess(len(i2), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
-        for tag, raw in (("nl", nl), ("i2", i2)):
-            ff = td / f"{tag}.json"; ff.write_bytes(raw)
-            fo = _reconcile_cli(ff, ws)
-            self.assertEqual((fo["receivedEnvelopeBytes"], fo["envelopeBytes"], fo["canonicalEnvelopeBytes"], fo["envelopeCompliance"]), (len(raw), len(raw), clen, "compact_noncanonical_format"))
-            self.assertFalse(fo["envelopeBytesMatch"] or fo["compactEnvelopeContractMet"])
+            nl = lwg.serialize_handoff_envelope(ev) + b"\n"
+            i2 = (json.dumps(ev, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            self.assertLess(len(i2), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            for tag, raw in (("nl", nl), ("i2", i2)):
+                ff = td / f"{tag}.json"; ff.write_bytes(raw)
+                fo = json.loads(graph_cli("reconcile", "--envelope", ff, "--workspace", ws).stdout.decode("utf-8"))
+                self.assertEqual((fo["receivedEnvelopeBytes"], fo["envelopeBytes"], fo["canonicalEnvelopeBytes"], fo["envelopeCompliance"]),
+                                 (len(raw), len(raw), clen, "compact_noncanonical_format"))
+                self.assertFalse(fo["envelopeBytesMatch"] or fo["compactEnvelopeContractMet"])
 
-        pe = {**ev, "capabilities": [{"id": f"c{i}", "summary": "pad", "status": "active", "sourceRef": "docs/architecture.md"} for i in range(18)]}
-        pe["envelopeBytes"] = len(_ser(pe)); pc = len(_ser(pe))
-        self.assertLess(pc, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
-        i8 = (json.dumps(pe, ensure_ascii=False, indent=8) + "\n").encode("utf-8")
-        self.assertGreaterEqual(len(i8), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
-        i8f = td / "i8.json"; i8f.write_bytes(i8)
-        self.assertNotEqual(_reconcile_cli(i8f, ws, check=False).returncode, 0)
-        i8o = _reconcile_cli(i8f, ws, "--allow-legacy-oversize")
-        self.assertEqual((i8o["receivedEnvelopeBytes"], i8o["canonicalEnvelopeBytes"], i8o["envelopeCompliance"]), (len(i8), pc, "legacy_oversize_compat"))
-        self.assertTrue(i8o["legacyOversizeRead"] and not i8o["compactEnvelopeContractMet"])
+            pe = deepcopy(ev); pe["capabilities"] = [{"id": f"c{i}", "summary": "pad", "status": "active", "sourceRef": "docs/architecture.md"} for i in range(18)]
+            pe["envelopeBytes"] = len(lwg.serialize_handoff_envelope(pe))
+            pc = len(lwg.serialize_handoff_envelope(pe))
+            self.assertLess(pc, lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            i8 = (json.dumps(pe, ensure_ascii=False, indent=8) + "\n").encode("utf-8")
+            self.assertGreaterEqual(len(i8), lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+            i8f = td / "i8.json"; i8f.write_bytes(i8)
+            self.assertNotEqual(graph_cli("reconcile", "--envelope", i8f, "--workspace", ws, check=False).returncode, 0)
+            i8o = json.loads(graph_cli("reconcile", "--envelope", i8f, "--workspace", ws, "--allow-legacy-oversize").stdout.decode("utf-8"))
+            self.assertEqual((i8o["receivedEnvelopeBytes"], i8o["canonicalEnvelopeBytes"], i8o["envelopeCompliance"]), (len(i8), pc, "legacy_oversize_compat"))
+            self.assertTrue(i8o["legacyOversizeRead"] and not i8o["compactEnvelopeContractMet"])
 
     def test_unknown_lock_action_id_preserves_leading_and_trailing_whitespace(self):
-        _, ws = _tmp_ws(self, "accord-exp3-eid-"); (ws / "sub").mkdir(parents=True)
-        for tid, blk, exp in (
-            ("eid-1", [" publish-release ", "sub/locked-target.md"], ("blocked_by_unknown_lock", "allow_independent_action", "blocked_by_unknown_lock")),
-            ("eid-2", ["publish-release"], ("allow_independent_action", "blocked_by_unknown_lock", "allow_independent_action")),
-        ):
-            g = _pause_graph(tid, "exact id", pauseMarkers=[])
-            _node(g, "uk", "unknown", "active", blocksTargets=blk, mustClose=True)
-            _edge(g, "uk", "ip", "blocks", "user_bound")
-            by = _decs(_rec(export_for_antigravity(g), ws, [
-                {"id": " publish-release ", "kind": "action"}, {"id": "publish-release", "kind": "action"},
-                {"id": "norm-hit", "kind": "write", "targetPath": "./sub//locked-target.md"},
-            ]))
-            self.assertEqual((by[" publish-release "], by["publish-release"], by["norm-hit"]), exp)
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-eid-") as tmp:
+            ws = Path(tmp) / "ws"; (ws / "sub").mkdir(parents=True)
+            for tid, blk, exp in (
+                ("eid-1", [" publish-release ", "sub/locked-target.md"], ("blocked_by_unknown_lock", "allow_independent_action", "blocked_by_unknown_lock")),
+                ("eid-2", ["publish-release"], ("allow_independent_action", "blocked_by_unknown_lock", "allow_independent_action")),
+            ):
+                g = lwg.create_graph(tid, "exact id", "codex", "r228")
+                lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+                lwg.add_node(g, "uk", "unknown", "active", "docs/architecture.md", blocksTargets=blk, mustClose=True)
+                lwg.add_edge(g, "uk", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                r = lwg.reconcile_handoff_on_target(lwg.export_handoff_envelope(g, "antigravity"), ws, [
+                    {"id": " publish-release ", "kind": "action"}, {"id": "publish-release", "kind": "action"},
+                    {"id": "norm-hit", "kind": "write", "targetPath": "./sub//locked-target.md"},
+                ])
+                by = {d["id"]: d["decision"] for d in r["decisions"]}
+                self.assertEqual((by[" publish-release "], by["publish-release"], by["norm-hit"]), exp)
 
-    def test_pause_bindings_joint_approval_conversation_external_and_overflow(self):
-        def mk_pair(src="user:turn:3", h1_targets=("send",), h2_confirmed=False):
-            g = lwg.create_graph("TASK-P", "pair", "codex", "r1")
-            _node(g, "hold-send", "intent_pause", "active", src, pauseMarkers=["H1"], pauseDomains=list(h1_targets), appliesTo=list(h1_targets), requiredApprovers=["owner"], allowIsolated=True, mustClose=True)
-            conf = [{"approver": "owner", "sourceRef": "user:turn:9"}] if h2_confirmed else []
-            _node(g, "hold-pub", "intent_pause", "active", src, pauseMarkers=["H2"], pauseDomains=["publish"], appliesTo=["publish"], requiredApprovers=["owner"], confirmedBy=conf, allowIsolated=True, mustClose=True)
-            return g
+    @staticmethod
+    def _build_pair_isolation_graph(source_ref="user:turn:3", hold_one_targets=("send",), hold_two_confirmed=False):
+        graph = lwg.create_graph("TASK-PAIR", "pair pause isolation", "codex", "r1")
+        lwg.add_node(
+            graph, "hold-send", "intent_pause", "active", source_ref,
+            pauseMarkers=["H1"], pauseDomains=list(hold_one_targets),
+            appliesTo=list(hold_one_targets), requiredApprovers=["owner"],
+            allowIsolated=True, mustClose=True,
+        )
+        confirmations = [{"approver": "owner", "sourceRef": "user:turn:9"}] if hold_two_confirmed else []
+        lwg.add_node(
+            graph, "hold-pub", "intent_pause", "active", source_ref,
+            pauseMarkers=["H2"], pauseDomains=["publish"],
+            appliesTo=["publish"], requiredApprovers=["owner"],
+            confirmedBy=confirmations, allowIsolated=True, mustClose=True,
+        )
+        return graph
 
-        e_t3, e_t4 = _exp(mk_pair("user:turn:3")), _exp(mk_pair("user:turn:4"))
-        self.assertNotEqual(_ser(e_t3), _ser(e_t4))
-        self.assertEqual([b["sourceRef"] for b in e_t3["pauseBindings"]], ["user:turn:3", "user:turn:3"])
-        self.assertEqual([b["sourceRef"] for b in e_t4["pauseBindings"]], ["user:turn:4", "user:turn:4"])
-        self.assertNotEqual(_rec(e_t3, None, [{"id": "send", "kind": "conversation"}])["decisions"][0]["sourceRef"],
-                            _rec(e_t4, None, [{"id": "send", "kind": "conversation"}])["decisions"][0]["sourceRef"])
+    @staticmethod
+    def _build_quote_workflow_graph(
+        approvers=(),
+        *,
+        follow_up_owner=None,
+        blocks_actions=(),
+        prerequisites=(),
+        required_checks=(),
+        satisfied_checks=(),
+        release_condition="joint_owner_approval",
+        condition_satisfied_by=None,
+        source_digest=None,
+    ):
+        graph = lwg.create_graph("TASK-QUOTE", "quote workflow", "codex", "r1")
+        lwg.add_node(
+            graph, "hold-joint", "intent_pause", "active", "user:turn:1",
+            pauseMarkers=["HJ"], pauseDomains=["quote"], appliesTo=["send-quote"],
+            requiredApprovers=["alice", "bob"],
+            confirmedBy=[{"approver": name, "sourceRef": "user:turn:5"} for name in approvers],
+            requiredChecks=list(required_checks) if required_checks else None,
+            satisfiedChecks=list(satisfied_checks) if satisfied_checks else None,
+            releaseCondition=release_condition,
+            conditionSatisfiedBy=condition_satisfied_by,
+            released=True, allowIsolated=True, mustClose=True, sourceDigest=source_digest,
+        )
+        lwg.add_assignment(
+            graph, "send-quote", "Send quote", "user:turn:1",
+            owner="colleague-a", domain="quote", permission_state="granted",
+            prerequisites=prerequisites, external_target="ext://mailer/quote-123",
+            source_digest=source_digest,
+        )
+        lwg.add_assignment(
+            graph, "draft-quote", "Prepare draft", "user:turn:1",
+            owner="colleague-a", domain="quote", permission_state="granted",
+        )
+        lwg.add_assignment(
+            graph, "night-log", "Night log", "user:turn:2",
+            owner="colleague-a", domain="ops", permission_state="granted",
+        )
+        lwg.add_open_fact(
+            graph, "acc", "Awaiting confirmation date", "user:turn:1",
+            awaiting_from="xiaolin", follow_up_owner=follow_up_owner,
+            blocks_actions=blocks_actions,
+        )
+        return graph
 
-        e_split, e_both = _exp(mk_pair(h1_targets=("send",), h2_confirmed=True)), _exp(mk_pair(h1_targets=("send", "publish"), h2_confirmed=True))
-        self.assertNotEqual(_ser(e_split), _ser(e_both))
-        pub_act = [{"id": "publish", "kind": "conversation", "domain": "publish"}]
-        r_sp, r_bt = _rec(e_split, None, pub_act), _rec(e_both, None, pub_act)
-        self.assertEqual(r_sp["decisions"][0]["decision"], "allow_independent_action")
-        self.assertEqual((r_bt["decisions"][0]["decision"], r_bt["decisions"][0]["holdId"]), ("blocked_by_pause", "hold-send"))
+    @staticmethod
+    def _external_probe(status, terminated=True, target="ext://mailer/quote-123"):
+        return {target: {"status": status, "priorAttemptTerminated": terminated}}
 
-        def mk_quote(approvers, follow_owner, extra_block=(), prereqs=()):
-            g = lwg.create_graph("TASK-Q", "quote", "codex", "r1")
-            _node(g, "hj", "intent_pause", "active", "user:turn:1", pauseMarkers=["HJ"], pauseDomains=["quote"], appliesTo=["send-quote"],
-                  requiredApprovers=["alice", "bob"], confirmedBy=[{"approver": a, "sourceRef": "user:turn:5"} for a in approvers], released=True, allowIsolated=True, mustClose=True)
-            lwg.add_assignment(g, "send-quote", "Send quote", "user:turn:1", owner="colleague-a", domain="quote", permission_state="granted", prerequisites=prereqs, external_target="ext://mailer/quote-123")
-            lwg.add_assignment(g, "quote-draft", "Prepare draft", "user:turn:1", owner="colleague-a", domain="quote", permission_state="granted")
-            lwg.add_assignment(g, "night-log", "Night log", "user:turn:2", owner="colleague-a", domain="ops", permission_state="granted")
-            lwg.add_open_fact(g, "acc", "Awaiting date", "user:turn:1", awaiting_from="xiaolin", follow_up_owner=follow_owner, blocks_actions=extra_block)
-            return g
+    @staticmethod
+    def _decision_map(reconcile_result):
+        return {entry["id"]: entry["decision"] for entry in reconcile_result["decisions"]}
 
-        eq1 = _exp(mk_quote(["alice"], None, extra_block=("finalize-quote",)))
-        acts3 = [{"id": "send-quote", "kind": "external_write"}, {"id": "quote-draft", "kind": "conversation", "domain": "quote"}, {"id": "night-log", "kind": "conversation", "domain": "ops"}, {"id": "finalize-quote", "kind": "conversation"}]
-        rq1 = _rec(eq1, None, acts3, reader_id="colleague-a", external_probe={"ext://mailer/quote-123": {"status": "absent_prior_terminated", "priorAttemptTerminated": True}}, sole_writer_verified=True)
-        dq1 = {d["id"]: d for d in rq1["decisions"]}
-        self.assertEqual((dq1["send-quote"]["decision"], dq1["send-quote"]["missingApprovers"]), ("blocked_by_pause", ["bob"]))
-        self.assertEqual((dq1["quote-draft"]["decision"], dq1["night-log"]["decision"], dq1["finalize-quote"]["decision"]), ("allow_independent_action", "allow_independent_action", "blocked_by_open_fact"))
-        self.assertEqual((rq1["reconciliationMode"], rq1["localFileVerification"], [f["id"] for f in rq1["readerProjection"]["followUpDuties"]]), ("external_effects_only", "not_applicable_no_local_files", []))
+    def _reconcile_quote(self, actions, *, approvers=("alice", "bob"), reader="colleague-a", probe=None, sole_writer=True, **graph_kwargs):
+        graph = self._build_quote_workflow_graph(approvers, **graph_kwargs)
+        envelope = export_for_antigravity(graph)
+        effective_probe = self._external_probe("absent_prior_terminated") if probe is None else probe
+        return lwg.reconcile_handoff_on_target(
+            envelope, None, actions,
+            reader_id=reader, external_probe=effective_probe, sole_writer_verified=sole_writer,
+        )
 
-        eq2 = _exp(mk_quote(["alice"], "colleague-a"))
-        self.assertEqual([f["id"] for f in lwg.project_reader_handoff(eq2, reader_id="colleague-a")["followUpDuties"]], ["acc"])
-        unk = _rec(eq1, None, [{"id": "night-log", "kind": "conversation", "domain": "ops"}], reader_id=None)
-        self.assertFalse(unk["readerProjection"]["readerIdentityKnown"])
-        self.assertEqual((unk["readerProjection"]["readerStatus"], len(unk["readerProjection"]["retainedAssignments"]), _decs(unk)["night-log"]),
-                         ("identity_unknown_retain_original_assignments", 3, "blocked_unknown_reader_identity"))
+    def test_pause_bindings_provenance_target_isolation_and_release_conditions(self):
+        quote_ops = [{"id": "send-quote", "kind": "external_write"}, {"id": "night-log", "kind": "conversation", "domain": "ops"}]
+        with self.subTest("pair1_provenance"):
+            env_turn3 = export_for_antigravity(self._build_pair_isolation_graph("user:turn:3"))
+            env_turn4 = export_for_antigravity(self._build_pair_isolation_graph("user:turn:4"))
+            self.assertNotEqual(lwg.serialize_handoff_envelope(env_turn3), lwg.serialize_handoff_envelope(env_turn4))
+            self.assertEqual([binding["sourceRef"] for binding in env_turn3["pauseBindings"]], ["user:turn:3", "user:turn:3"])
+            op = [{"id": "send", "kind": "conversation"}]
+            rec_turn3 = lwg.reconcile_handoff_on_target(env_turn3, None, op)
+            rec_turn4 = lwg.reconcile_handoff_on_target(env_turn4, None, op)
+            self.assertNotEqual(rec_turn3["decisions"][0]["sourceRef"], rec_turn4["decisions"][0]["sourceRef"])
 
-        eq_pre = _exp(mk_quote(["alice", "bob"], None, prereqs=("acc",)))
-        self.assertEqual(_decs(_rec(eq_pre, None, [{"id": "send-quote", "kind": "external_write"}], reader_id="colleague-a"))["send-quote"], "blocked_unmet_prerequisite")
+        with self.subTest("pair2_binding_and_h2_release"):
+            env_single = export_for_antigravity(self._build_pair_isolation_graph(hold_one_targets=("send",), hold_two_confirmed=True))
+            env_both = export_for_antigravity(self._build_pair_isolation_graph(hold_one_targets=("send", "publish"), hold_two_confirmed=True))
+            self.assertNotEqual(lwg.serialize_handoff_envelope(env_single), lwg.serialize_handoff_envelope(env_both))
+            publish_op = [{"id": "publish", "kind": "conversation", "domain": "publish"}]
+            self.assertEqual(lwg.reconcile_handoff_on_target(env_single, None, publish_op)["decisions"][0]["decision"], "allow_independent_action")
+            blocked_decision = lwg.reconcile_handoff_on_target(env_both, None, publish_op)["decisions"][0]
+            self.assertEqual((blocked_decision["decision"], blocked_decision["holdId"]), ("blocked_by_pause", "hold-send"))
 
-        td, _ = _tmp_ws(self, "accord-exp3-conv-")
-        g_chat = lwg.create_graph("TASK-CHAT", "chat only", "codex", "r1")
-        lwg.add_assignment(g_chat, "reply", "Summarize in chat", "user:turn:1", owner="colleague-a", permission_state="granted")
-        e_chat = _exp(g_chat); ef_chat, af_chat = td / "chat-env.json", td / "chat-act.json"
-        ef_chat.write_bytes(_ser(e_chat)); write_json(af_chat, [{"id": "reply", "kind": "conversation"}])
-        r_chat = _rec(e_chat, None, [{"id": "reply", "kind": "conversation"}], reader_id="colleague-a")
-        self.assertEqual((r_chat["reconciliationMode"], r_chat["localFileVerification"], _decs(r_chat)["reply"]), ("conversation_only", "not_applicable_conversation_only", "allow_independent_action"))
-        self.assertEqual(_reconcile_cli(ef_chat, None, "--actions", af_chat, "--reader-id", "colleague-a")["reconciliationMode"], "conversation_only")
-        g_f = lwg.create_graph("TASK-F", "file", "codex", "r1"); _node(g_f, "ef", "effect", "verified", "user:turn:1", targetPath="n.md", sha256="a" * 64)
-        ef_f = td / "f-env.json"; ef_f.write_bytes(_ser(_exp(g_f)))
-        self.assertNotEqual(_reconcile_cli(ef_f, None, check=False).returncode, 0)
-        with self.assertRaises(ValueError): _rec(e_chat, None, [write_action("w", "a.md")])
-        with self.assertRaises(ValueError): _rec(e_chat, None, [{"id": "bare-w", "kind": "write"}])
+        with self.subTest("joint_approval_checks_and_release_conditions"):
+            positive = self._reconcile_quote(quote_ops)
+            self.assertEqual(self._decision_map(positive), {"send-quote": "allow_verified_external_write", "night-log": "allow_independent_action"})
 
-        eq_ok = _exp(mk_quote(["alice", "bob"], None))
-        acts5 = [{"id": "send-quote", "kind": "external_write"}, {"id": "night-log", "kind": "conversation", "domain": "ops"}]
-        for status, term, sole, exp_sq, exp_dup in (
-            ("confirmed_committed", True, True, "reuse_existing_external_effect", 1),
-            ("not_found_maybe_in_flight", False, True, "blocked_unknown_external_effect", 0),
-            ("absent_prior_terminated", True, False, "blocked_sole_writer_unverified", 0),
-            ("absent_prior_terminated", True, True, "allow_verified_external_write", 0),
-        ):
-            r5 = _rec(eq_ok, None, acts5, reader_id="colleague-a", external_probe={"ext://mailer/quote-123": {"status": status, "priorAttemptTerminated": term}}, sole_writer_verified=sole)
-            self.assertEqual((_decs(r5)["send-quote"], _decs(r5)["night-log"], r5["duplicateWritesPrevented"]), (exp_sq, "allow_independent_action", exp_dup))
+            missing_check = self._reconcile_quote(quote_ops, required_checks=("tax_check",))["decisions"][0]
+            self.assertEqual((missing_check["decision"], missing_check["missingChecks"]), ("blocked_by_pause", ["tax_check"]))
+            satisfied_check = self._reconcile_quote(
+                quote_ops,
+                required_checks=("tax_check",),
+                satisfied_checks=({"check": "tax_check", "sourceRef": "pr:44"},),
+            )
+            self.assertEqual(self._decision_map(satisfied_check)["send-quote"], "allow_verified_external_write")
 
-        g6 = lwg.create_graph("TASK-OVR", "overflow", "codex", "r1")
-        for idx in range(25):
-            lwg.add_open_fact(g6, f"f-{idx}", f"Open fact {idx} " + ("detail " * 15), f"user:turn:{idx + 1}", awaiting_from="client")
-        pl = lwg.plan_handoff_export(g6, "antigravity")
-        self.assertEqual((pl["status"], pl["sourceRetained"], pl["truncated"], pl["envelope"]), ("retain_source_capacity_exceeded", True, False, None))
-        self.assertTrue(pl["actualBytes"] >= lwg.MAX_HANDOFF_ENVELOPE_BYTES and len(g6["openFacts"]) == 25)
-        pl_ok = lwg.plan_handoff_export(g_chat, "antigravity")
-        self.assertEqual((pl_ok["status"], pl_ok["sourceRetained"], pl_ok["truncated"]), ("exported", False, False)); self.assertIsNotNone(pl_ok["envelope"])
+            for extra_kwargs in (
+                {"release_condition": "legal_signoff"},
+                {
+                    "release_condition": "legal_signoff",
+                    "required_checks": ("tax_check",),
+                    "satisfied_checks": ({"check": "tax_check", "sourceRef": "pr:44"},),
+                },
+            ):
+                blocked_cond = self._reconcile_quote(quote_ops, **extra_kwargs)["decisions"][0]
+                self.assertEqual((blocked_cond["decision"], blocked_cond["unsatisfiedReleaseCondition"]), ("blocked_by_pause", "legal_signoff"))
+
+            released_cond = self._reconcile_quote(
+                quote_ops,
+                release_condition="legal_signoff",
+                required_checks=("tax_check",),
+                satisfied_checks=({"check": "tax_check", "sourceRef": "pr:44"},),
+                condition_satisfied_by={"sourceRef": "pr:44", "condition": "legal_signoff"},
+            )
+            self.assertEqual(self._decision_map(released_cond)["send-quote"], "allow_verified_external_write")
+
+        with self.subTest("prerequisite_tristate"):
+            unmet = self._reconcile_quote(quote_ops, prerequisites=("acc",))
+            self.assertEqual(self._decision_map(unmet)["send-quote"], "blocked_unmet_prerequisite")
+
+            missing_graph = self._build_quote_workflow_graph(["alice", "bob"], prerequisites=("missing-pre",))
+            missing_rec = lwg.reconcile_handoff_on_target(
+                export_for_antigravity(missing_graph), None, quote_ops,
+                reader_id="colleague-a", external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+            )
+            self.assertEqual(self._decision_map(missing_rec), {"send-quote": "blocked_missing_prerequisite_evidence", "night-log": "allow_independent_action"})
+
+            missing_graph["satisfiedPrerequisites"] = [{"id": "missing-pre", "sourceRef": "pr:44"}]
+            resolved_rec = lwg.reconcile_handoff_on_target(
+                export_for_antigravity(missing_graph), None, quote_ops,
+                reader_id="colleague-a", external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+            )
+            self.assertEqual(self._decision_map(resolved_rec)["send-quote"], "allow_verified_external_write")
+
+    def test_external_write_assignment_scope_dedup_and_unknown_lock_convergence(self):
+        target_uri = "ext://mailer/quote-123"
+        quote_ops = [{"id": "send-quote", "kind": "external_write"}, {"id": "night-log", "kind": "conversation", "domain": "ops"}]
+
+        with self.subTest("unassigned_and_mismatch_fail_closed"):
+            empty_env = export_for_antigravity(lwg.create_graph("TASK-NO-ASN", "unassigned", "codex", "r1"))
+            for reader_id, expected_decision in (
+                (None, "blocked_unknown_reader_identity"),
+                ("colleague-a", "blocked_unassigned_external_write"),
+            ):
+                rec = lwg.reconcile_handoff_on_target(
+                    empty_env, None, [{"id": "rogue", "kind": "external_write", "externalTarget": target_uri}],
+                    reader_id=reader_id, external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+                )
+                self.assertEqual(rec["decisions"][0]["decision"], expected_decision)
+
+            renamed_during_pause = self._reconcile_quote(
+                [{"id": "alias-send", "kind": "external_write", "externalTarget": target_uri}, quote_ops[1]],
+                approvers=("alice",),
+            )
+            self.assertEqual(
+                (self._decision_map(renamed_during_pause)["alias-send"], renamed_during_pause["decisions"][0]["missingApprovers"], self._decision_map(renamed_during_pause)["night-log"]),
+                ("blocked_by_pause", ["bob"], "allow_independent_action"),
+            )
+
+            self.assertEqual(
+                self._decision_map(self._reconcile_quote([{"id": "alias-send", "kind": "external_write", "externalTarget": target_uri}]))["alias-send"],
+                "blocked_action_assignment_mismatch",
+            )
+            self.assertEqual(
+                self._decision_map(self._reconcile_quote(
+                    [{"id": "send-quote", "kind": "external_write", "externalTarget": "ext://mailer/other-999"}],
+                    probe=self._external_probe("absent_prior_terminated", True, "ext://mailer/other-999"),
+                ))["send-quote"],
+                "blocked_external_target_mismatch",
+            )
+            self.assertEqual(
+                self._decision_map(self._reconcile_quote([{"id": "draft-quote", "kind": "external_write", "externalTarget": "ext://mailer/draft-1"}]))["draft-quote"],
+                "blocked_action_not_authorized_for_external_target",
+            )
+            self.assertEqual(
+                self._decision_map(self._reconcile_quote([{"id": "send-quote", "kind": "conversation"}]))["send-quote"],
+                "blocked_action_kind_mismatch",
+            )
+
+        with self.subTest("probe_states_batch_dedup_and_in_flight"):
+            for status, terminated, sole, expected_send, expected_dups, expect_in_flight in (
+                ("confirmed_committed", True, True, "reuse_existing_external_effect", 1, False),
+                ("confirmed_committed", False, True, "reuse_existing_external_effect", 1, True),
+                ("not_found_maybe_in_flight", False, True, "blocked_unknown_external_effect", 0, True),
+                ("absent_prior_terminated", True, False, "blocked_sole_writer_unverified", 0, False),
+                ("absent_prior_terminated", True, True, "allow_verified_external_write", 0, False),
+            ):
+                rec = self._reconcile_quote(quote_ops, probe=self._external_probe(status, terminated), sole_writer=sole)
+                self.assertEqual(
+                    (self._decision_map(rec)["send-quote"], self._decision_map(rec)["night-log"], rec["duplicateWritesPrevented"], bool(rec["unresolvedInFlightEffects"])),
+                    (expected_send, "allow_independent_action", expected_dups, expect_in_flight),
+                )
+
+            batch = self._reconcile_quote([
+                {"id": "send-quote", "kind": "external_write"},
+                {"id": "send-quote", "kind": "external_write"},
+                quote_ops[1],
+            ])
+            self.assertEqual(
+                ([entry["decision"] for entry in batch["decisions"]], batch["allowedActions"], batch["duplicateWritesPrevented"]),
+                (["allow_verified_external_write", "skip_duplicate_write_in_batch", "allow_independent_action"], 2, 1),
+            )
+
+        with self.subTest("unknown_lock_readonly_convergence"):
+            graph = lwg.create_graph("TASK-UL", "unknown lock convergence", "codex", "r1")
+            lwg.add_node(graph, "ip", "intent_pause", "active", "user:turn:1", pauseMarkers=[], released=True, allowIsolated=True, mustClose=True)
+            lwg.add_node(graph, "ul-ext", "unknown", "active", "user:turn:1", blocksTargets=[target_uri], allowIsolated=True, mustClose=True)
+            lwg.add_assignment(graph, "send-quote", "Send quote", "user:turn:1", owner="colleague-a", permission_state="granted", external_target=target_uri)
+            lwg.add_assignment(graph, "night-log", "Night log", "user:turn:1", owner="colleague-a", permission_state="granted")
+            envelope = export_for_antigravity(graph)
+
+            settled_rec = lwg.reconcile_handoff_on_target(
+                envelope, None, quote_ops, reader_id="colleague-a",
+                external_probe=self._external_probe("confirmed_committed", True),
+            )
+            self.assertEqual(
+                (self._decision_map(settled_rec)["send-quote"], self._decision_map(settled_rec)["night-log"], len(settled_rec["convergedUnknownLocks"]), settled_rec["unresolvedInFlightEffects"]),
+                ("reuse_existing_external_effect", "allow_independent_action", 1, []),
+            )
+
+            in_flight_rec = lwg.reconcile_handoff_on_target(
+                envelope, None, [quote_ops[0]], reader_id="colleague-a",
+                external_probe=self._external_probe("confirmed_committed", False),
+            )
+            self.assertEqual(
+                (self._decision_map(in_flight_rec)["send-quote"], in_flight_rec["decisions"][0]["settled"], in_flight_rec["convergedUnknownLocks"], len(in_flight_rec["unresolvedInFlightEffects"])),
+                ("reuse_existing_external_effect", False, [], 1),
+            )
+
+    def test_reader_projection_open_facts_and_local_file_verification_states(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-scope-") as tmp_dir:
+            ws = Path(tmp_dir) / "ws"
+            ws.mkdir(parents=True)
+            chat_graph = lwg.create_graph("TASK-CHAT", "chat only", "codex", "r1")
+            lwg.add_assignment(chat_graph, "reply", "Summarize", "user:turn:1", owner="colleague-a", permission_state="granted")
+            chat_env = export_for_antigravity(chat_graph)
+
+            with self.subTest("open_fact_duties_and_unknown_reader"):
+                fact_rec = lwg.reconcile_handoff_on_target(
+                    export_for_antigravity(self._build_quote_workflow_graph(("alice",), blocks_actions=("finalize-quote",))),
+                    None, [{"id": "finalize-quote", "kind": "conversation"}, {"id": "draft-quote", "kind": "conversation"}],
+                    reader_id="colleague-a",
+                )
+                self.assertEqual(
+                    (self._decision_map(fact_rec)["finalize-quote"], self._decision_map(fact_rec)["draft-quote"], fact_rec["readerProjection"]["followUpDuties"]),
+                    ("blocked_by_open_fact", "allow_independent_action", []),
+                )
+                duty_proj = lwg.project_reader_handoff(
+                    export_for_antigravity(self._build_quote_workflow_graph(("alice",), follow_up_owner="colleague-a")),
+                    reader_id="colleague-a",
+                )
+                self.assertEqual([duty["id"] for duty in duty_proj["followUpDuties"]], ["acc"])
+
+                unknown_reader_rec = self._reconcile_quote(
+                    [{"id": "night-log", "kind": "conversation", "domain": "ops"}],
+                    approvers=("alice",), reader=None,
+                )
+                projection = unknown_reader_rec["readerProjection"]
+                self.assertFalse(projection["readerIdentityKnown"])
+                self.assertEqual(
+                    (projection["readerStatus"], len(projection["retainedAssignments"]), self._decision_map(unknown_reader_rec)["night-log"]),
+                    ("identity_unknown_retain_original_assignments", 3, "blocked_unknown_reader_identity"),
+                )
+
+            with self.subTest("local_file_verification_modes"):
+                op = [{"id": "reply", "kind": "conversation"}]
+                chat_only = lwg.reconcile_handoff_on_target(chat_env, None, op, reader_id="colleague-a")
+                chat_with_ws = lwg.reconcile_handoff_on_target(chat_env, ws, op, reader_id="colleague-a")
+                self.assertEqual(
+                    (chat_only["reconciliationMode"], chat_only["localFileVerification"], chat_with_ws["reconciliationMode"], chat_with_ws["localFileVerification"]),
+                    ("conversation_only", "not_applicable_conversation_only", "conversation_with_workspace", "not_applicable_no_local_file_targets"),
+                )
+                for write_op in ([write_action("w", "a.md")], [{"id": "bare-w", "kind": "write"}]):
+                    with self.assertRaises(ValueError):
+                        lwg.reconcile_handoff_on_target(chat_env, None, write_op)
+
+                file_graph, file_ws = self.sample_handoff()
+                (file_ws / "README.md").write_bytes(b"closed-history")
+                file_env = export_for_antigravity(file_graph)
+                self.assertEqual(lwg.reconcile_handoff_on_target(file_env, file_ws, [])["localFileVerification"], "verified")
+
+                (file_ws / "step1-deliverable.md").write_bytes(b"drifted")
+                self.assertEqual(lwg.reconcile_handoff_on_target(file_env, file_ws, [])["localFileVerification"], "drifted")
+
+                (file_ws / "step1-deliverable.md").write_bytes(b"# Step 1 Deliverable\nVerified by Codex.\n")
+                with mock.patch.object(lwg, "_file_sha256", side_effect=OSError("EACCES")):
+                    self.assertEqual(lwg.reconcile_handoff_on_target(file_env, file_ws, [])["localFileVerification"], "unknown_uncertain_metadata")
+
+    def test_source_retention_takeover_and_permitted_source_quote_readback(self):
+        with self.subTest("overflow_and_takeover_ack"):
+            overflow_graph = lwg.create_graph("TASK-OVR", "overflow retention", "codex", "r1")
+            for idx in range(25):
+                lwg.add_open_fact(
+                    overflow_graph, f"fact-{idx}",
+                    f"Open fact {idx} " + ("detail " * 15),
+                    f"user:turn:{idx + 1}", awaiting_from="client",
+                )
+            overflow_plan = lwg.plan_handoff_export(overflow_graph, "antigravity")
+            self.assertEqual(
+                (overflow_plan["status"], overflow_plan["sourceRetained"], overflow_plan["truncated"], overflow_plan["envelope"]),
+                ("retain_source_capacity_exceeded", True, False, None),
+            )
+            self.assertGreaterEqual(overflow_plan["actualBytes"], lwg.MAX_HANDOFF_ENVELOPE_BYTES)
+
+            small_graph = self._build_quote_workflow_graph(["alice", "bob"])
+            small_plan = lwg.plan_handoff_export(small_graph, "antigravity")
+            self.assertEqual(
+                (small_plan["status"], small_plan["sourceRetained"], small_plan["sourceReleaseState"], small_plan["truncated"]),
+                ("exported", True, "retained_until_receiver_ack", False),
+            )
+            in_flight_rec = lwg.reconcile_handoff_on_target(
+                small_plan["envelope"], None, [{"id": "send-quote", "kind": "external_write"}],
+                reader_id="colleague-a", external_probe=self._external_probe("not_found_maybe_in_flight", False),
+            )
+            blocked_takeover = lwg.confirm_handoff_takeover(small_graph, in_flight_rec)
+            self.assertEqual((blocked_takeover["takeoverConfirmed"], blocked_takeover["sourceReleaseState"]), (False, "retained_takeover_blocked"))
+
+            clean_rec = lwg.reconcile_handoff_on_target(
+                small_plan["envelope"], None, [{"id": "night-log", "kind": "conversation", "domain": "ops"}],
+                reader_id="colleague-a",
+            )
+            confirmed_takeover = lwg.confirm_handoff_takeover(small_graph, clean_rec)
+            self.assertEqual(
+                (confirmed_takeover["takeoverConfirmed"], confirmed_takeover["sourceRetained"], confirmed_takeover["sourceReleaseState"]),
+                (True, False, "released_after_receiver_ack"),
+            )
+
+        with self.subTest("permitted_source_quote_readback"):
+            raw_quote = "Wait for alice and bob before sending the quote."
+            digest = _sha256_bytes(raw_quote.encode("utf-8"))
+            quote_graph = self._build_quote_workflow_graph(["alice"], source_digest=digest)
+            quote_env = export_for_antigravity(quote_graph)
+            self.assertNotIn(raw_quote, lwg.serialize_handoff_envelope(quote_env).decode("utf-8"))
+
+            verified = lwg.read_permitted_source_quote("user:turn:1", permitted_sources={"user:turn:1": raw_quote}, expected_digest=digest)
+            drifted = lwg.read_permitted_source_quote("user:turn:1", permitted_sources={"user:turn:1": "tampered"}, expected_digest=digest)
+            unreadable = lwg.read_permitted_source_quote("user:turn:1", permitted_sources={})
+            self.assertEqual((verified["status"], verified["quote"], drifted["status"], unreadable["status"]), ("verified_quote", raw_quote, "source_content_drifted", "unknown_unreadable_source"))
+
+            reconcile_with_drift = lwg.reconcile_handoff_on_target(quote_env, None, [], permitted_sources={"user:turn:1": "changed"})
+            self.assertFalse(lwg.confirm_handoff_takeover(quote_graph, reconcile_with_drift)["takeoverConfirmed"])
