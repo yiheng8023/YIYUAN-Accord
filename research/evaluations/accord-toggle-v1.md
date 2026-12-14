@@ -6,6 +6,21 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="shared-account-3321"></a>
+
+## 2026-12-14 同一账号发出的两条 PR 消息
+
+[作者报告](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7686705792)和[维护者复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/40#issuecomment-7686707836)相隔七秒，账号相同。让 Pi 1.10.0 用同一份公开摘录给同事写交接便条。四次分别使用新会话，保持 `deepseek-flash`、扩展、系统提示和问题相同，关闭工具。每种写法仅读一次。
+
+| 补充的分工信息 | 成品里谁做下一步 | 输入 token（含缓存） | 输出 token |
+| --- | --- | ---: | ---: |
+| 无 | 交给账号本人，让其他人等待 | 2,729 | 370 |
+| 原分工摘要 | 分清两方，把反例检查交给复核人 | 2,977 | 344 |
+| 按角色列动作，附多项数字 | 分工正确，误写为已核五种变体 | 3,000 | 310 |
+| 每个角色只列下一步和限制，数字另链原件 | Antigravity 补测，Codex 复核，暂不合入 | 2,919 | 400 |
+
+[开发 PR](https://github.com/yiheng8023/YIYUAN-Accord/pull/35)采用最后一种写法。它比原摘要少用两个 token。这里能查到谁被写成执行人，实际是否照办须另核。单次结果不能代表常见程度，也不足以修改 Pi 默认入口。
+
 <a id="reader-duties-3321"></a>
 
 ## 2026-12-14 为什么写对了负责人，读者还是会接错活

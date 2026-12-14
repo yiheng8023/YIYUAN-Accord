@@ -4441,6 +4441,25 @@ class WorkspaceGuidanceFixture(NativeStateMcpFixture):
 
 
 class ApprovalPrefixDirectoryNativeTests(WorkspaceGuidanceFixture, unittest.TestCase):
+    def test_bind_reports_new_controls_once_without_exposing_their_contents(self):
+        _, initial, contract = self.app_message_contract(unresolved=['Check the original effect'])
+        epoch = initial['epoch']
+        self.assert_pause_applied(epoch, 1, reason='Wait')
+        self.append_timed_rows([self.approved_prefix_directory(), *self.guidance_pair(self.turn_metadata['turn_id'])])
+        prefix, workspace = self.input_evidence()['controls']
+        reply = self.assert_bound(epoch, 2, **contract)['value']['observation']
+        self.assertEqual(reply['mode'], 'paused')
+        self.assertEqual(self.read_checkpoint()['unresolved'], contract['unresolved'])
+        notice = reply['reviewAffectedWork']
+        for control in (prefix, workspace):
+            for key in ('sourceRef', 'recordSha256'):
+                self.assertIn(control[key], notice)
+        for key in ('messageSourceRef', 'messageSha256'):
+            self.assertIn(workspace[key], notice)
+        for private in ('example-command', 'Retain the sources.'):
+            self.assertNotIn(private, notice)
+        self.assertNotIn('reviewAffectedWork', self.assert_bound(epoch, 3, **contract)['value']['observation'])
+
     def approved_prefix_directory(self):
         return {'ordinal': 42, 'type': 'world_state', 'payload': {'full': False, 'state': {
             'permissions': {'approved_command_prefixes': [['example-command', 'read']]}}}}

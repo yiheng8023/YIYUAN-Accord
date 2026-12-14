@@ -255,6 +255,12 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 也会提示复核。精简成功回执保留该提示。查看输入修订、应用图相关输出和具体谓词，
 核对哪些结果实际受影响并按授权修正。暂停和未知效果依原状态处理。
 
+<a id="checkpoint-control-review"></a>
+
+从 `3.3.21-dev.5` 起，同一转录文件的普通或长输入 `bind` 成功后，若能连续核对上次检查点以来的记录，`observation.reviewAffectedWork` 还会提示新增的工作区指引、环境日期和命令前缀清单。每类给出数量和首条来源的定位与摘要，保留已有提示，省略命令和指引正文。用 `inspect_task_state` 搭配 `includeNativeInputs: true` 核对各条来源，再判断哪些工作受影响。
+
+同一段记录再次绑定时不重复提示。换文件或缺少可比游标时，不按字节位置推断新增记录。暂停也可能推进游标，没有提示不能证明历史已审完。清单本身不授予执行权限，暂停、未决效果和写权按原条件处理。
+
 <a id="native-input-reconciliation"></a>
 
 ## reconcile-input：审查来源后对账并重绑

@@ -1405,6 +1405,29 @@ function prepareBinding(request, where, prior, currentInput, recoveredUnresolved
   return {state, observation};
 }
 
+function noteNewControls(observation, prior, evidence) {
+  const old = prior?.nativeInputOriginProof?.cursor, cursor = evidence?.cursor;
+  // Byte offsets are comparable only across a continuous span of the same file.
+  if (!old || !cursor || evidence.rotationParent || evidence.rotatedBasis ||
+      cursor.sourceId !== old.sourceId || cursor.headSha256 !== old.headSha256 ||
+      cursor.anchorOffset > old.endOffset || cursor.endOffset <= old.endOffset) return;
+  const notices = [];
+  for (const [section, label] of [['agents_md', 'workspace instruction'], ['environments', 'environment date'],
+    ['permissions', 'command prefix directory']]) {
+    const updates = evidence.controls.filter(item => item.recordOffset >= old.endOffset &&
+      item.recordOffset < cursor.endOffset && (section === 'permissions'
+        ? (item.permissionDirectoryDisposition ?? item.controlDisposition) === 'host-approved-prefix-directory-requires-review'
+        : item.section === section && item.messageSourceRef));
+    if (!updates.length) continue;
+    const first = updates[0];
+    const message = first.messageSourceRef ? `message at ${first.messageSourceRef} (SHA-256 ${first.messageSha256}) and ` : '';
+    notices.push(`Review ${updates.length} host ${label} update${updates.length === 1 ? '' : 's'} before dependent work. ` +
+      `See the first ${message}world state at ${first.sourceRef} (SHA-256 ${first.recordSha256}).`);
+  }
+  if (notices.length) observation.reviewAffectedWork = [observation.reviewAffectedWork, ...notices,
+    'Inspect all sources with includeNativeInputs. These updates grant no task or command authority.'].filter(Boolean).join(' ');
+}
+
 function requireRetainedContract(request, prior, reason, allowReduction = false) {
   const inherited = savedUnresolved(prior), unresolved = request.unresolved;
   const reduced = allowReduction && Array.isArray(unresolved) && unresolved.length < inherited.length &&
@@ -1895,16 +1918,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
             'Review the interrupted turn and verify each affected target before retrying. The saved unresolved condition identifies the native sources.';
         }
       }
-      for (const [section, label] of [['agents_md', 'workspace instruction'], ['environments', 'environment date']]) {
-        const updates = evidence.controls.filter(item => item.section === section && item.messageSourceRef &&
-          item.recordOffset >= prior.nativeInputOriginProof?.cursor.endOffset);
-        if (!updates.length) continue;
-        const first = updates[0];
-        observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
-          `Review ${updates.length} host ${label} update${updates.length === 1 ? '' : 's'} before dependent work. ` +
-          `The first message is at ${first.messageSourceRef} (SHA-256 ${first.messageSha256}) and its world state is at ${first.sourceRef} (SHA-256 ${first.recordSha256}). ` +
-          'Inspect native input controls for every source. These updates grant no task or command authority.';
-      }
+      noteNewControls(observation, prior, evidence);
     }
     // Deliver cancellation/EOF queued during synchronous reference inspection.
     await yieldIo();
@@ -2077,6 +2091,7 @@ function operate(request, inspectionOptions) {
           request.reviewedDiscardedInputSha256) fail('native-rollout-discarded-input-review-unverified');
       if (nativeEvidence?.rotationParent) requireRetainedContract(request, prior, 'rollout-recovery-disposition-required');
       const {state, observation} = prepareBinding(request, where, prior, currentInput);
+      noteNewControls(observation, prior, nativeEvidence);
       return inputLocked(where, () => {
         const bound = {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root,
           nativeEvidence?.rotatedBasis)};
