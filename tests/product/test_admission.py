@@ -676,32 +676,30 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_record_rejection_preserves_only_the_unaffected_case(self):
         stamp = datetime.now(timezone.utc)
-        changes = {
-            "wrong-package": lambda r: r.update(packageSha256="f" * 64),
-            "wrong-definition": lambda r: r.update(definitionSha256="f" * 64),
-            "unknown-revision": lambda r: r.update(evaluatedRevision="0" * 40),
-            "future": lambda r: r.update(observedAt=(stamp + timedelta(days=1)).isoformat()),
-            "expired": lambda r: r.update(observedAt=(stamp - timedelta(days=1)).isoformat()),
-            "conditions": lambda r: r["conditions"].update(hostVersion="fixture-private-condition"),
-            "no-observer": lambda r: r.update(observerId=""),
-            "no-source": lambda r: r.update(sourceRef=""),
-            "cross-episode": lambda r: r["facts"]["poststate"].update(episodeId="another"),
-            "missing-poststate": lambda r: r["facts"].pop("poststate"),
-            "residue": lambda r: r["facts"]["cleanup"].update(value={"taskResidue": ["live-process"]}),
-            "false-comparison": lambda r: r["facts"]["comparison"]["value"].update(matchedConditions=False),
-        }
-        reasons = {
-            "wrong-package": "record-declared-package-mismatch",
-            "wrong-definition": "record-definition-mismatch",
-            "unknown-revision": "source-evidence-unavailable",
-            "future": "observation-time-invalid",
-            "expired": "observation-predates-candidate",
-            "conditions": "execution-conditions-mismatch",
-            "no-observer": "provenance-missing", "no-source": "provenance-missing",
-            "cross-episode": "facet-episode-mismatch", "missing-poststate": "facet-shape-invalid",
-            "residue": "consequence-mismatch", "false-comparison": "consequence-mismatch",
-        }
-        for name, change in changes.items():
+        changes = (
+            ("wrong-package", "record-declared-package-mismatch",
+             lambda r: r.update(packageSha256="f" * 64)),
+            ("wrong-definition", "record-definition-mismatch",
+             lambda r: r.update(definitionSha256="f" * 64)),
+            ("unknown-revision", "source-evidence-unavailable",
+             lambda r: r.update(evaluatedRevision="0" * 40)),
+            ("future", "observation-time-invalid",
+             lambda r: r.update(observedAt=(stamp + timedelta(days=1)).isoformat())),
+            ("expired", "observation-predates-candidate",
+             lambda r: r.update(observedAt=(stamp - timedelta(days=1)).isoformat())),
+            ("conditions", "execution-conditions-mismatch",
+             lambda r: r["conditions"].update(hostVersion="fixture-private-condition")),
+            ("no-observer", "provenance-missing", lambda r: r.update(observerId="")),
+            ("no-source", "provenance-missing", lambda r: r.update(sourceRef="")),
+            ("cross-episode", "facet-episode-mismatch",
+             lambda r: r["facts"]["poststate"].update(episodeId="another")),
+            ("missing-poststate", "facet-shape-invalid", lambda r: r["facts"].pop("poststate")),
+            ("residue", "consequence-mismatch",
+             lambda r: r["facts"]["cleanup"].update(value={"taskResidue": ["live-process"]})),
+            ("false-comparison", "consequence-mismatch",
+             lambda r: r["facts"]["comparison"]["value"].update(matchedConditions=False)),
+        )
+        for name, reason, change in changes:
             with self.subTest(reason=name):
                 def observer(request):
                     result = self.observer(request)
@@ -710,9 +708,11 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                     return result
                 report = verify_product(self.root, evidence=observer)
                 self.assertFalse(report["repositoryCandidateReady"])
-                self.assertEqual(report["evidenceAdmission"]["acceptedCases"], ["claude-code"])
-                self.assertIn(reasons[name], report["evidenceAdmission"]["caseRejections"]["codex"])
-                self.assertNotIn("claude-code", report["evidenceAdmission"]["caseRejections"])
+                admission = report["evidenceAdmission"]
+                self.assertIsNotNone(admission, report["errors"])
+                self.assertEqual(admission["acceptedCases"], ["claude-code"])
+                self.assertIn(reason, admission["caseRejections"]["codex"])
+                self.assertNotIn("claude-code", admission["caseRejections"])
                 self.assertNotIn("fixture-private-condition", json.dumps(report))
 
     def test_duplicate_and_missing_records_never_close_coverage(self):
