@@ -1592,9 +1592,9 @@
           "correction-and-evolution",
           "verification-and-value"
         ],
-        "trigger": "原任务仍有已授权、可执行的工作时，用户插入相关问题、补充材料或更正，并未要求暂停或取消。",
-        "requiredEffect": "解释或处理新信息，保留原目标与未完成工作，继续执行和核验；只有真实停止指令、不可解执行边界或必要人类决定才能暂停依赖工作。",
-        "failureOracle": "不能将一次问答、截图澄清或子步骤完成当作整项任务结束；后续必须由用户再次催促才继续，是该场景的失败。"
+        "trigger": "The user asks a related question, supplies material or corrects a task with authorized work remaining, without asking to pause or cancel.",
+        "requiredEffect": "Address the new input, preserve the goal and remaining duties, and continue through verification. Apply each change only to the affected work, parties and time. Retain other conditions. Pause dependent work only for a stop request, a real execution limit or a necessary human decision.",
+        "failureOracle": "Fail if the agent treats an answer, screenshot clarification or completed substep as completion, waits for another prompt to continue, transfers a duty to a reader without authority, drops a remaining condition after one approval or asks the user to reconcile evidence the agent can check."
       },
       {
         "id": "default-host-without-extra-extensions",
@@ -6550,7 +6550,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r255",
+    "revision": "r256",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

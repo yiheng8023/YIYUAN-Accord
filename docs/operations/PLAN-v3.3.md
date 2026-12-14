@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r255 · 2026-12-14。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r256 · 2026-12-14。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -21,7 +21,7 @@
 | 宿主 | 优先核对的变化与实际任务 |
 | --- | --- |
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
-| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](#first-reply-3321)已核拒写、主动暂停和获准编辑。对照两句提示的实测包复核候选。桌面、CLI 和 ACP 按差异补验。 |
+| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#first-reply-3321)。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
@@ -48,6 +48,16 @@
 - 按[实际验收](ACCEPTANCE-v3.3.md#host-qualification)决定何时发布。尊重用户任务期限、试验上限和证据时效。定期看剩余风险，达标即可收口，未达标就修正、缩小获准范围或保留预览。长期研究和传播各自跟进。
 
 <a id="first-reply-3321"></a>
+
+### r256 · 收到同意后，哪些条件仍然有效
+
+[r255](#role-history-3321) 区分同一账号里的角色。后来发现，即使负责人没变，写便条时也会把一人的同意扩大到所有条件。让 agent 对照原委托和补充材料，核清这次改变了谁的哪项职责、何时生效、还有什么条件。只改有依据的部分。由 agent 处理提取和复核分歧，用户只需做原材料不能代替的决定。[交接验收](ACCEPTANCE-v3.3.md#entry-comparison-3321)
+
+- **Pi** 的[隔离对照](../../research/evaluations/accord-toggle-v1.md#scoped-changes-3321)中，只读修订会漏掉共同确认。保留原条件后，读者能区分需要谁确认和还要等什么。默认入口不变。下一步核正常会话里谁能发现并纠正同名误派、尚未生效的改派和无依据的承诺。比较收件人实际理解、返工和总用量。
+- **Antigravity** 的 [#40 修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/40#issuecomment-7692468572)已通过独立复核。原规则通过，六处改变原意的变体均被拒绝。与 [#41](https://github.com/yiheng8023/YIYUAN-Accord/pull/41) 组合后，13 份文件仅清单与 README 中的预览版本标注有变化。保留跨入口实测和分发审查。
+- **Codex** 的[同文件长会话](#codex-refresh-3321)已从原检查点核至一次混合更新后的完整权限快照。继续用正式读取器逐段核对来源和顺序。保留暂停、未决项、原写权和 96 MiB 上限。
+
+<a id="role-history-3321"></a>
 
 ### r255 · 同一账号下，谁改、谁审、谁决定
 
@@ -132,6 +142,8 @@ r250 已分开待验宿主与发布包。[两轮复核](https://github.com/yihen
 <a id="codex-refresh-3321"></a>
 
 [同文件续绑的限制](../task-state-clients.md#same-file-renewal)。新增量已达 96 MiB 时，保留旧检查点和写权，停止重复续绑。用开发候选的 stdio MCP 和合成文件核了 14 次。超过上限一字节时，提前退出能把读取量从 35,734,834 降到 1,114,112 字节，却把旧段变化和记录损坏都报成超限。保持原校验顺序。该组只读检查读取 131,072 字节。下一步核完整回合分段时的来源变化，保留暂停与未决效果。
+
+**混合更新的局部复核。** 从已核封存区间的权限基准出发，三次压缩重建沿用同一摘要。合并的命令前缀通知和工具目录更新在 dev.5 返回 `native-input-current-turn-conflict`。隔离原型用旧说明和新前缀表重算的权限摘要与下一份完整快照相符，五条输入均匹配回执，两项图片复核仍保留。缺少旧基准时不能据当前配置补写历史。原型比原读取器多 6,762 字节，尚未纳入候选。下一步核跨段衔接和图片内容复核能否沿用已有证据，保留旧段错误诊断。未执行正式续绑。
 
 **同一文件的长会话。** 旧检查点落在回合内部，封存后的新增内容已超过 96 MiB。只读试验按完整回合切成四段，36 条输入逐项匹配原生回执，含封存后 24 条。原生读取器能单独核实当前回合的三条输入。跨段还须核对工作区指引刷新、命令许可清单与工具目录的共同变化，再核暂停和历史操作效果。保留原检查点和写权。分段读通尚不足以正式续绑。
 
