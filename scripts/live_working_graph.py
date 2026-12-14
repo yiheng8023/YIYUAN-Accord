@@ -521,6 +521,26 @@ def _normalize_str_list(value: Any, field_name: str) -> list[str]:
 _PURE_APPROVAL_CONDITIONS = {"joint_owner_approval", "explicit_release_by_owner", "approvers_only"}
 
 
+def _require_str(value: Any) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _valid_source_ref(value: Any) -> tuple[bool, str | None, str | None]:
+    if not isinstance(value, str):
+        return False, None, "sourceRef must be a non-empty string"
+    ok, err = validate_portable_source_ref(value)
+    return (True, value.strip(), None) if ok else (False, None, err)
+
+
+def _compute_handoff_digest(envelope: Mapping[str, Any]) -> str:
+    canonical_obj = {k: v for k, v in envelope.items() if k != "envelopeBytes"}
+    return sha256(serialize_handoff_envelope(canonical_obj)).hexdigest()
+
+
 def _normalize_confirmations(value: Any) -> list[dict[str, str]]:
     if not isinstance(value, (list, tuple)):
         raise ValueError("confirmedBy must be a list of objects")
@@ -528,12 +548,11 @@ def _normalize_confirmations(value: Any) -> list[dict[str, str]]:
     for entry in value:
         if not isinstance(entry, Mapping):
             raise ValueError("confirmedBy entries must be objects")
-        approver = str(entry.get("approver", "")).strip()
-        src = str(entry.get("sourceRef", "")).strip()
+        approver = _require_str(entry.get("approver"))
         if not approver:
             raise ValueError("confirmedBy entry missing approver")
-        ok, err = validate_portable_source_ref(src)
-        if not ok:
+        ok, src, err = _valid_source_ref(entry.get("sourceRef"))
+        if not ok or src is None:
             raise ValueError(f"confirmedBy entry for {approver!r}: {err}")
         items.append({"approver": approver, "sourceRef": src})
     return items
@@ -546,12 +565,11 @@ def _normalize_check_satisfactions(value: Any) -> list[dict[str, str]]:
     for entry in value:
         if not isinstance(entry, Mapping):
             raise ValueError("satisfiedChecks entries must be objects")
-        chk = str(entry.get("check", "")).strip()
-        src = str(entry.get("sourceRef", "")).strip()
+        chk = _require_str(entry.get("check"))
         if not chk:
             raise ValueError("satisfiedChecks entry missing check")
-        ok, err = validate_portable_source_ref(src)
-        if not ok:
+        ok, src, err = _valid_source_ref(entry.get("sourceRef"))
+        if not ok or src is None:
             raise ValueError(f"satisfiedChecks entry for {chk!r}: {err}")
         items.append({"check": chk, "sourceRef": src})
     return items
@@ -560,13 +578,12 @@ def _normalize_check_satisfactions(value: Any) -> list[dict[str, str]]:
 def _normalize_condition_satisfaction(value: Any) -> dict[str, str]:
     if not isinstance(value, Mapping):
         raise ValueError("conditionSatisfiedBy must be an object")
-    src = str(value.get("sourceRef", "")).strip()
-    ok, err = validate_portable_source_ref(src)
-    if not ok:
+    ok, src, err = _valid_source_ref(value.get("sourceRef"))
+    if not ok or src is None:
         raise ValueError(f"conditionSatisfiedBy: {err}")
     res = {"sourceRef": src}
-    if value.get("condition") is not None:
-        cond = str(value["condition"]).strip()
+    if "condition" in value and value.get("condition") is not None:
+        cond = _require_str(value["condition"])
         if not cond:
             raise ValueError("conditionSatisfiedBy.condition must be non-empty when set")
         res["condition"] = cond
@@ -580,58 +597,68 @@ def _normalize_prereq_satisfactions(value: Any) -> list[dict[str, str]]:
     for entry in value:
         if not isinstance(entry, Mapping):
             raise ValueError("satisfiedPrerequisites entries must be objects")
-        pid = str(entry.get("id", "")).strip()
-        src = str(entry.get("sourceRef", "")).strip()
+        pid = _require_str(entry.get("id"))
         if not pid:
             raise ValueError("satisfiedPrerequisites entry missing id")
-        ok, err = validate_portable_source_ref(src)
-        if not ok:
+        ok, src, err = _valid_source_ref(entry.get("sourceRef"))
+        if not ok or src is None:
             raise ValueError(f"satisfiedPrerequisites entry for {pid!r}: {err}")
         items.append({"id": pid, "sourceRef": src})
     return items
 
 
 def _evaluate_pause_binding(binding: Mapping[str, Any]) -> dict[str, Any]:
-    """Single source of truth evaluating approvals, technical checks, and release conditions."""
-    req = [str(x).strip() for x in (binding.get("requiredApprovers") or ()) if isinstance(x, str) and str(x).strip()]
+    """Single orthogonal source of truth evaluating approvals, checks, and release conditions."""
+    req = [s for x in (binding.get("requiredApprovers") or ()) if (s := _require_str(x))]
     confirmed_set: set[str] = set()
     for c in (binding.get("confirmedBy") or ()):
         if not isinstance(c, Mapping):
             continue
-        appr = str(c.get("approver", "")).strip()
-        ok, _ = validate_portable_source_ref(str(c.get("sourceRef", "")))
+        appr = _require_str(c.get("approver"))
+        ok, _, _ = _valid_source_ref(c.get("sourceRef"))
         if appr and ok:
             confirmed_set.add(appr)
     missing_approvers = [a for a in req if a not in confirmed_set]
 
-    req_checks = [str(x).strip() for x in (binding.get("requiredChecks") or ()) if isinstance(x, str) and str(x).strip()]
+    req_checks = [s for x in (binding.get("requiredChecks") or ()) if (s := _require_str(x))]
     satisfied_checks: set[str] = set()
     for s in (binding.get("satisfiedChecks") or ()):
         if not isinstance(s, Mapping):
             continue
-        chk = str(s.get("check", "")).strip()
-        ok, _ = validate_portable_source_ref(str(s.get("sourceRef", "")))
+        chk = _require_str(s.get("check"))
+        ok, _, _ = _valid_source_ref(s.get("sourceRef"))
         if chk and ok:
             satisfied_checks.add(chk)
     missing_checks = [c for c in req_checks if c not in satisfied_checks]
 
-    rc = str(binding.get("releaseCondition") or "").strip()
-    unsatisfied_rc: str | None = None
-    if rc and rc not in _PURE_APPROVAL_CONDITIONS:
-        csat = binding.get("conditionSatisfiedBy")
-        cond_ok = False
-        if isinstance(csat, Mapping):
-            src_ok, _ = validate_portable_source_ref(str(csat.get("sourceRef", "")))
-            c_name = csat.get("condition")
-            cond_ok = src_ok and (c_name is None or str(c_name).strip() == rc)
-        if not cond_ok:
-            unsatisfied_rc = rc
+    rc = _require_str(binding.get("releaseCondition")) or ""
+    csat = binding.get("conditionSatisfiedBy")
+    cond_sat_valid = False
+    if isinstance(csat, Mapping):
+        src_ok, _, _ = _valid_source_ref(csat.get("sourceRef"))
+        if csat.get("condition") is None:
+            cond_sat_valid = src_ok
+        else:
+            c_name = _require_str(csat.get("condition"))
+            cond_sat_valid = src_ok and bool(c_name and c_name == rc)
 
     explicit_released = binding.get("released") is True
-    if req or req_checks or (rc and rc not in _PURE_APPROVAL_CONDITIONS):
-        active = bool(missing_approvers or missing_checks or unsatisfied_rc)
+    unsatisfied_rc: str | None = None
+    if req:
+        approval_ok = not missing_approvers
+    elif rc in _PURE_APPROVAL_CONDITIONS:
+        approval_ok = explicit_released or bool(confirmed_set) or cond_sat_valid
+        if not approval_ok:
+            unsatisfied_rc = rc
+    elif not rc and not req_checks:
+        approval_ok = explicit_released
     else:
-        active = not explicit_released
+        approval_ok = True
+
+    if rc and rc not in _PURE_APPROVAL_CONDITIONS and not cond_sat_valid:
+        unsatisfied_rc = rc
+
+    active = bool(missing_approvers or missing_checks or unsatisfied_rc or (not approval_ok))
     return {
         "active": active,
         "missingApprovers": missing_approvers,
@@ -646,8 +673,7 @@ def _build_pause_binding(node: Mapping[str, Any]) -> dict[str, Any]:
     req_checks = list(node.get("requiredChecks") or ())
     conf = list(node.get("confirmedBy") or ())
     sat_checks = list(node.get("satisfiedChecks") or ())
-    rc = str(node.get("releaseCondition") or "").strip()
-    has_gating_criteria = bool(req or req_checks or (rc and rc not in _PURE_APPROVAL_CONDITIONS))
+    rc = _require_str(node.get("releaseCondition")) or ""
     binding: dict[str, Any] = {
         "id": node["id"],
         "sourceRef": node["sourceRef"],
@@ -677,7 +703,7 @@ def _build_pause_binding(node: Mapping[str, Any]) -> dict[str, Any]:
         binding["conditionSatisfiedBy"] = dict(node["conditionSatisfiedBy"])
     if eval_res["unsatisfiedReleaseCondition"]:
         binding["unsatisfiedReleaseCondition"] = eval_res["unsatisfiedReleaseCondition"]
-    if node.get("released") is True and not has_gating_criteria:
+    if node.get("released") is True and not req:
         binding["released"] = True
     return binding
 
@@ -738,7 +764,7 @@ def add_node(
             raise ValueError("sourceDigest must be a 64-char lowercase sha256")
         fields["sourceDigest"] = str(fields["sourceDigest"]).strip()
     if "releaseCondition" in fields and fields["releaseCondition"] is not None:
-        rc = str(fields["releaseCondition"]).strip()
+        rc = _require_str(fields["releaseCondition"])
         if not rc:
             raise ValueError("releaseCondition must be a non-empty string")
         fields["releaseCondition"] = rc
@@ -991,7 +1017,7 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
         conf = edge.get("confidence")
         if not isinstance(conf, (int, float)) or not (0.0 <= float(conf) <= 1.0):
             errors.append(f"edge[{idx}]: invalid confidence {conf!r}")
-        ok, ref_err = validate_portable_source_ref(str(edge.get("sourceRef", "")))
+        ok, _, ref_err = _valid_source_ref(edge.get("sourceRef"))
         if not ok:
             errors.append(f"edge[{idx}]: {ref_err}")
 
@@ -1025,7 +1051,7 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
             if sid in seen_sub:
                 errors.append(f"duplicate {list_name} id: {sid}")
             seen_sub.add(sid)
-            ok, s_err = validate_portable_source_ref(str(item.get("sourceRef", "")))
+            ok, _, s_err = _valid_source_ref(item.get("sourceRef"))
             if not ok:
                 errors.append(f"{list_name}:{sid}: {s_err}")
             if "sourceDigest" in item and item["sourceDigest"] is not None and not _is_valid_sha256(item["sourceDigest"]):
@@ -1285,16 +1311,27 @@ def confirm_handoff_takeover(
     graph: Mapping[str, Any],
     reconcile_result: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Release retained source recovery only after a clean target reconcile acknowledgment."""
+    """Release retained source recovery only after a content-bound receiver takeover acknowledgment."""
     if not isinstance(reconcile_result, Mapping) or reconcile_result.get("schema") != RECONCILE_SCHEMA:
         raise ValueError("Valid reconcile_result is required to confirm handoff takeover")
-    for field in ("taskId", "goal", "revision"):
-        expected = str(graph.get(field, "")).strip()
-        actual = str(reconcile_result.get(field, "")).strip()
+    for field in ("taskId", "goal", "revision", "sourceHost"):
+        expected = _require_str(graph.get(field))
+        actual = _require_str(reconcile_result.get(field))
         if expected and actual != expected:
             raise ValueError(f"Takeover receipt {field} mismatch: expected {expected!r}, got {actual!r}")
 
+    target_host = _require_str(reconcile_result.get("targetHost"))
+    if not target_host:
+        raise ValueError("Takeover receipt missing targetHost")
+
     blocking: list[str] = []
+    current_env, current_bytes = _build_handoff_envelope_candidate(graph, target_host)
+    if current_bytes >= MAX_HANDOFF_ENVELOPE_BYTES:
+        blocking.append("source_envelope_exceeds_budget")
+    expected_handoff_digest = _compute_handoff_digest(current_env)
+    if reconcile_result.get("handoffDigest") != expected_handoff_digest:
+        blocking.append("handoff_digest_mismatch")
+
     if reconcile_result.get("envelopeCompliance") not in ("compact_verified",):
         blocking.append(f"envelope_compliance:{reconcile_result.get('envelopeCompliance')}")
     if reconcile_result.get("invariantViolations"):
@@ -1308,9 +1345,114 @@ def confirm_handoff_takeover(
     local_ver = reconcile_result.get("localFileVerification")
     if local_ver in ("drifted", "unknown_uncertain_metadata"):
         blocking.append(f"local_file_verification:{local_ver}")
-    for qv in reconcile_result.get("sourceQuoteVerifications", ()):
-        if isinstance(qv, Mapping) and qv.get("status") != "verified_quote":
-            blocking.append(f"source_quote:{qv.get('sourceRef')}:{qv.get('status')}")
+
+    needs_reader = bool(
+        current_env.get("assignments")
+        or current_env.get("pauseBindings")
+        or current_env.get("openFacts")
+    )
+    if needs_reader:
+        rproj = reconcile_result.get("readerProjection")
+        if (
+            not isinstance(rproj, Mapping)
+            or rproj.get("readerIdentityKnown") is not True
+            or not _require_str(reconcile_result.get("readerId"))
+        ):
+            blocking.append("reader_identity_unknown")
+
+    qv_list = [qv for qv in reconcile_result.get("sourceQuoteVerifications", ()) if isinstance(qv, Mapping)]
+    qv_by_key: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for qv in qv_list:
+        qref = _require_str(qv.get("sourceRef"))
+        qdig = _require_str(qv.get("expectedDigest")) or _require_str(qv.get("actualDigest"))
+        if qref:
+            qv_by_key[(qref, qdig)] = dict(qv)
+        if qv.get("status") != "verified_quote":
+            blocking.append(f"source_quote:{qref}:{qv.get('status')}")
+
+    for seq_name in ("pauseBindings", "assignments", "openFacts"):
+        for entry in current_env.get(seq_name, ()):
+            if not isinstance(entry, Mapping):
+                continue
+            sref = _require_str(entry.get("sourceRef"))
+            sdig = _require_str(entry.get("sourceDigest"))
+            if sref and sdig:
+                matched_qv = qv_by_key.get((sref, sdig))
+                if matched_qv is None:
+                    blocking.append(f"source_quote_unverified:{sref}")
+
+    decisions = [d for d in reconcile_result.get("decisions", ()) if isinstance(d, Mapping)]
+    blocking_decision_types = {
+        "blocked_sole_writer_unverified",
+        "blocked_unknown_external_effect",
+        "blocked_unknown_reader_identity",
+        "blocked_action_assignment_mismatch",
+        "blocked_external_target_mismatch",
+        "blocked_action_not_authorized_for_external_target",
+        "blocked_action_kind_mismatch",
+        "blocked_action_domain_mismatch",
+        "blocked_source_evidence_drifted",
+        "blocked_source_evidence_unverified",
+        "blocked_unassigned_external_write",
+    }
+    for dec in decisions:
+        dname = dec.get("decision")
+        if dname in blocking_decision_types:
+            blocking.append(f"blocking_decision:{dec.get('id')}:{dname}")
+
+    ack_decision_types = {
+        "allow_independent_action",
+        "allow_read",
+        "allow_verified_external_write",
+        "reuse_existing_external_effect",
+        "skip_duplicate_write",
+        "skip_duplicate_write_closed_effect",
+        "skip_duplicate_write_in_batch",
+        "blocked_by_pause",
+        "blocked_by_open_fact",
+        "blocked_by_unknown_lock",
+        "blocked_unmet_prerequisite",
+        "blocked_missing_prerequisite_evidence",
+    }
+    valid_decisions = [d for d in decisions if d.get("decision") in ack_decision_types]
+    if needs_reader and not valid_decisions:
+        blocking.append("no_acknowledged_action_or_pause")
+
+    settled_ext_targets = {
+        str(st.get("externalTarget"))
+        for st in reconcile_result.get("externalEffectStatuses", ())
+        if isinstance(st, Mapping)
+        and st.get("state") in ("confirmed_committed_settled", "verified_external_write_allowed")
+        and st.get("externalTarget")
+    }
+    ext_target_by_aid = {
+        str(a["id"]): str(a["externalTarget"]).strip()
+        for a in current_env.get("assignments", ())
+        if isinstance(a, Mapping) and a.get("id") and _require_str(a.get("externalTarget"))
+    }
+    ack_ext_targets: set[str] = set(settled_ext_targets)
+    ack_block_decisions = {
+        "blocked_by_pause",
+        "blocked_by_open_fact",
+        "blocked_unmet_prerequisite",
+        "blocked_missing_prerequisite_evidence",
+    }
+    for dec in decisions:
+        if dec.get("decision") in ack_block_decisions:
+            dtgt = _require_str(dec.get("externalTarget")) or ext_target_by_aid.get(str(dec.get("id", "")))
+            if dtgt:
+                ack_ext_targets.add(dtgt)
+
+    required_ext_targets = set(ext_target_by_aid.values()) | {
+        tgt.strip()
+        for lock in current_env.get("unknownLocks", ())
+        if isinstance(lock, Mapping)
+        for tgt in lock.get("blocksTargets", ())
+        if isinstance(tgt, str) and "://" in tgt and tgt.strip()
+    }
+    for req_tgt in sorted(required_ext_targets):
+        if req_tgt not in ack_ext_targets:
+            blocking.append(f"unacknowledged_external_target:{req_tgt}")
 
     if blocking:
         return {
@@ -1363,12 +1505,15 @@ def read_permitted_source_quote(
             "actualDigest": actual_digest,
             "quote": None,
         }
-    return {
+    res_ok: dict[str, Any] = {
         "status": "verified_quote",
         "sourceRef": ref,
         "actualDigest": actual_digest,
         "quote": raw_quote,
     }
+    if expected_digest is not None:
+        res_ok["expectedDigest"] = expected_digest
+    return res_ok
 
 
 def project_reader_handoff(
@@ -1589,6 +1734,7 @@ def reconcile_handoff_on_target(
     external_probe: Any = None,
     sole_writer_verified: bool = False,
     permitted_sources: Any = None,
+    prior_reconcile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """在接收端零源对话历史下执行磁盘回读对账与长度核验，阻止重复写、守住暂停与不确定目标。"""
     if envelope.get("schema") != ENVELOPE_SCHEMA:
@@ -1906,19 +2052,85 @@ def reconcile_handoff_on_target(
             if isinstance(blk_tgt, str) and blk_tgt.strip():
                 open_fact_blocks.setdefault(blk_tgt.strip(), dict(fact))
 
+    handoff_digest = _compute_handoff_digest(envelope)
+
+    effect_state_by_id = {
+        str(s["id"]): str(s.get("state", ""))
+        for s in effect_statuses
+        if isinstance(s, Mapping) and s.get("id")
+    }
+    verified_effect_prereq_ids: set[str] = set()
+    failed_effect_prereq_ids: set[str] = set()
+    for eff in envelope.get("effects", ()):
+        if not isinstance(eff, Mapping) or not eff.get("id"):
+            continue
+        eid = str(eff["id"])
+        if eff.get("targetPath"):
+            if ws is not None and effect_state_by_id.get(eid) == "verified_present_skip_write":
+                verified_effect_prereq_ids.add(eid)
+            else:
+                failed_effect_prereq_ids.add(eid)
+        elif eff.get("status") == "verified":
+            verified_effect_prereq_ids.add(eid)
+
     valid_satisfied_prereq_ids: set[str] = set()
     for entry in envelope.get("satisfiedPrerequisites", ()):
         if isinstance(entry, Mapping):
-            pid = str(entry.get("id", "")).strip()
-            ok, _ = validate_portable_source_ref(str(entry.get("sourceRef", "")))
+            pid = _require_str(entry.get("id"))
+            ok, _, _ = _valid_source_ref(entry.get("sourceRef"))
             if pid and ok:
                 valid_satisfied_prereq_ids.add(pid)
     satisfied_prereq_ids = (
         released_hold_ids
-        | {str(e["id"]) for e in envelope.get("effects", ()) if isinstance(e, Mapping) and e.get("status") == "verified" and e.get("id")}
+        | verified_effect_prereq_ids
         | {str(c["id"]) for c in envelope.get("capabilities", ()) if isinstance(c, Mapping) and c.get("status") == "verified" and c.get("id")}
         | valid_satisfied_prereq_ids
     )
+
+    quote_checks: list[dict[str, Any]] = []
+    source_evidence_map: dict[tuple[str, str | None], dict[str, Any]] = {}
+    digest_pairs: list[tuple[str, str]] = []
+    plain_refs: list[str] = []
+    for seq_name in ("pauseBindings", "assignments", "openFacts"):
+        for entry in envelope.get(seq_name, ()):
+            if not isinstance(entry, Mapping):
+                continue
+            sref = _require_str(entry.get("sourceRef"))
+            sdig = _require_str(entry.get("sourceDigest"))
+            if not sref:
+                continue
+            if sdig:
+                if (sref, sdig) not in digest_pairs:
+                    digest_pairs.append((sref, sdig))
+            elif sref not in plain_refs:
+                plain_refs.append(sref)
+    has_declared_digests = bool(digest_pairs)
+    digested_refs = {ref for ref, _ in digest_pairs}
+    for sref, sdig in digest_pairs:
+        if permitted_sources is None:
+            qres = {
+                "status": "unverified_missing_permitted_sources",
+                "sourceRef": sref,
+                "expectedDigest": sdig,
+                "quote": None,
+            }
+        else:
+            qres = read_permitted_source_quote(
+                sref,
+                permitted_sources=permitted_sources,
+                expected_digest=sdig,
+            )
+        quote_checks.append(qres)
+        source_evidence_map[(sref, sdig)] = qres
+    if permitted_sources is not None:
+        for sref in plain_refs:
+            if sref in digested_refs:
+                continue
+            if has_declared_digests and isinstance(permitted_sources, Mapping) and sref not in permitted_sources:
+                continue
+            qres = read_permitted_source_quote(sref, permitted_sources=permitted_sources)
+            quote_checks.append(qres)
+            source_evidence_map[(sref, None)] = qres
 
     assignments_by_id = {
         str(a.get("id")): dict(a)
@@ -1936,6 +2148,7 @@ def reconcile_handoff_on_target(
     blocked_path_keys_from_unknown: set[tuple[Any, ...]] = set()
     unknown_locks_by_target: dict[str, list[dict[str, Any]]] = {}
     has_local_unknown_lock = False
+    unknown_lock_uncertain = False
     for lock in envelope.get("unknownLocks", ()):
         for tgt in lock.get("blocksTargets", ()):
             if not isinstance(tgt, str) or not tgt.strip():
@@ -1947,29 +2160,74 @@ def reconcile_handoff_on_target(
                 if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
                     has_local_unknown_lock = True
                     l_keys, _ldisk, _l_inside = _workspace_path_keys(ws, norm_lock_target)
-                    precise_l_keys, l_u_ci, l_unc_p, l_unc_u, _ = _split_path_keys(l_keys)
+                    precise_l_keys, l_u_ci, l_unc_p, l_unc_u, l_unc_meta = _split_path_keys(l_keys)
                     _record_ambiguity(l_u_ci, l_unc_p, l_unc_u, precise_l_keys)
+                    if l_u_ci or l_unc_p or l_unc_u or l_unc_meta:
+                        unknown_lock_uncertain = True
                     blocked_path_keys_from_unknown.update(precise_l_keys)
+
+    probe_cache: dict[str, Any] = {}
 
     def _probe_external_target(target_uri: str) -> Any:
         if not target_uri or external_probe is None:
             return None
+        if target_uri in probe_cache:
+            return probe_cache[target_uri]
         if callable(external_probe):
-            return external_probe(target_uri)
-        if isinstance(external_probe, Mapping):
-            return external_probe.get(target_uri)
-        return None
+            res_p = external_probe(target_uri)
+        elif isinstance(external_probe, Mapping):
+            res_p = external_probe.get(target_uri)
+        else:
+            res_p = None
+        probe_cache[target_uri] = res_p
+        return res_p
 
     decisions: list[dict[str, Any]] = []
     duplicate_writes_prevented = 0
     blocked_actions = 0
     allowed_actions = 0
     allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], Path | None, set[tuple[Any, ...]], set[tuple[Any, ...]]]] = []
-    batch_allowed_external_targets: set[str] = set()
+    batch_external_state: dict[str, str] = {}
     external_effect_statuses: list[dict[str, Any]] = []
+    settled_targets_this_round: set[str] = set()
     unresolved_in_flight: list[dict[str, Any]] = []
     converged_unknown_locks: list[dict[str, Any]] = []
+    converged_unknown_targets: set[str] = set()
     has_local_action_target = False
+    read_action_uncertain_meta = False
+
+    def _collect_binding_digest_pairs(
+        assigned: Mapping[str, Any] | None,
+        m_ids: set[str],
+        m_targets: set[str],
+        m_domains: set[str],
+    ) -> list[tuple[str, str]]:
+        pairs: list[tuple[str, str]] = []
+        for rec in (assigned,):
+            if isinstance(rec, Mapping):
+                sr = _require_str(rec.get("sourceRef"))
+                sd = _require_str(rec.get("sourceDigest"))
+                if sr and sd:
+                    pairs.append((sr, sd))
+        for b_entry in raw_bindings:
+            b_dom = {str(d) for d in b_entry.get("domains", ())}
+            b_app = {str(t) for t in b_entry.get("appliesTo", ())}
+            hit = bool((m_ids & b_app) or (m_targets & b_app) or (m_domains & b_app)) if b_app else bool(m_domains & b_dom)
+            if hit:
+                sr = _require_str(b_entry.get("sourceRef"))
+                sd = _require_str(b_entry.get("sourceDigest"))
+                if sr and sd:
+                    pairs.append((sr, sd))
+        for f_entry in envelope.get("openFacts", ()):
+            if not isinstance(f_entry, Mapping):
+                continue
+            f_blk = {str(t).strip() for t in f_entry.get("blocksActions", ()) if isinstance(t, str) and t.strip()}
+            if (m_ids | m_targets) & f_blk:
+                sr = _require_str(f_entry.get("sourceRef"))
+                sd = _require_str(f_entry.get("sourceDigest"))
+                if sr and sd:
+                    pairs.append((sr, sd))
+        return pairs
 
     for action in proposed_actions:
         aid = str(action.get("id", ""))
@@ -1978,17 +2236,18 @@ def reconcile_handoff_on_target(
         target_rel = _normalize_rel_path(str(raw_target)) if raw_target else ""
         if target_rel:
             has_local_action_target = True
-        raw_domain = str(action.get("domain", "")).strip()
-        raw_ext = str(action.get("externalTarget") or "").strip()
+        raw_domain = _require_str(action.get("domain")) or ""
+        raw_ext = _require_str(action.get("externalTarget")) or ""
         by_id = assignments_by_id.get(aid)
         by_ext = assignments_by_ext.get(raw_ext) if raw_ext else None
         assigned_rec = by_id or by_ext
-        domain = raw_domain or (str(assigned_rec.get("domain", "")).strip() if assigned_rec else "")
-        ext_target = raw_ext or (str(assigned_rec.get("externalTarget", "")).strip() if assigned_rec else "")
+        assigned_domain = _require_str(assigned_rec.get("domain")) if assigned_rec else None
+        assigned_ext = _require_str(assigned_rec.get("externalTarget")) if assigned_rec else None
+        domain = raw_domain or assigned_domain or ""
+        ext_target = raw_ext or assigned_ext or ""
         match_ids = {x for x in (aid, str(assigned_rec["id"]) if assigned_rec else "") if x}
-        match_targets = {
-            x for x in (raw_ext, ext_target, str(assigned_rec.get("externalTarget", "")).strip() if assigned_rec else "") if x
-        }
+        match_targets = {x for x in (raw_ext, ext_target, assigned_ext or "") if x}
+        match_domains = {x for x in (raw_domain, assigned_domain or "") if x}
 
         action_precise_keys: frozenset[tuple[Any, ...]] = frozenset()
         action_unknown_ci_keys: set[tuple[Any, ...]] = set()
@@ -2008,6 +2267,16 @@ def reconcile_handoff_on_target(
             action_unknown_ci_folded = {k[1:] for k in action_unknown_ci_keys}
 
         if kind == "read":
+            if (
+                target_rel
+                and ws is not None
+                and (
+                    action_uncertain_meta
+                    or _hits_uncertain_scope(target_disk_path)
+                    or _any_key_in_set(action_precise_keys, uncertain_precise_keys)
+                )
+            ):
+                read_action_uncertain_meta = True
             decisions.append({"id": aid, "decision": "allow_read", "targetPath": target_rel})
             allowed_actions += 1
             continue
@@ -2081,7 +2350,70 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        # Check binding-specific pauses first (using unified resolved action & target identity), then flat domains
+        # Explicit identity/domain/target/kind conflicts on a resolved assignment by id fail closed before pauses
+        if by_id is not None:
+            if assigned_domain and raw_domain and raw_domain != assigned_domain:
+                decisions.append({
+                    "id": aid,
+                    "decision": "blocked_action_domain_mismatch",
+                    "expectedDomain": assigned_domain,
+                    "actualDomain": raw_domain,
+                })
+                blocked_actions += 1
+                continue
+            if kind == "external_write" or raw_ext:
+                if not assigned_ext:
+                    decisions.append({"id": aid, "decision": "blocked_action_not_authorized_for_external_target"})
+                    blocked_actions += 1
+                    continue
+                if raw_ext and raw_ext != assigned_ext:
+                    decisions.append({
+                        "id": aid,
+                        "decision": "blocked_external_target_mismatch",
+                        "expectedExternalTarget": assigned_ext,
+                        "actualExternalTarget": raw_ext,
+                    })
+                    blocked_actions += 1
+                    continue
+            if (assigned_ext or raw_ext) and kind != "external_write":
+                decisions.append({
+                    "id": aid,
+                    "decision": "blocked_action_kind_mismatch",
+                    "expectedKind": "external_write",
+                    "actualKind": kind,
+                })
+                blocked_actions += 1
+                continue
+
+        # Pre-decision sourceDigest evidence check for this action's linked records only
+        drifted_src: dict[str, Any] | None = None
+        unverified_src: dict[str, Any] | None = None
+        for pair in _collect_binding_digest_pairs(assigned_rec, match_ids, match_targets, match_domains):
+            qinfo = source_evidence_map.get(pair)
+            if not isinstance(qinfo, Mapping) or qinfo.get("status") != "verified_quote":
+                if isinstance(qinfo, Mapping) and qinfo.get("status") == "source_content_drifted":
+                    drifted_src = dict(qinfo)
+                    break
+                unverified_src = dict(qinfo) if isinstance(qinfo, Mapping) else {"sourceRef": pair[0], "status": "unknown_unreadable_source"}
+        if drifted_src is not None:
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_source_evidence_drifted",
+                "sourceRef": drifted_src.get("sourceRef"),
+            })
+            blocked_actions += 1
+            continue
+        if unverified_src is not None:
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_source_evidence_unverified",
+                "sourceRef": unverified_src.get("sourceRef"),
+                "reason": unverified_src.get("status"),
+            })
+            blocked_actions += 1
+            continue
+
+        # Check binding-specific pauses first (using unified resolved action, target, and domain identity), then flat domains
         blocked_binding: tuple[dict[str, Any], dict[str, Any]] | None = None
         for b, eval_b in evaluated_bindings:
             if not eval_b["active"]:
@@ -2089,9 +2421,9 @@ def reconcile_handoff_on_target(
             b_domains = {str(d) for d in b.get("domains", ())}
             b_applies = {str(t) for t in b.get("appliesTo", ())}
             if b_applies:
-                matched = bool((match_ids & b_applies) or (match_targets & b_applies) or (domain and domain in b_applies))
+                matched = bool((match_ids & b_applies) or (match_targets & b_applies) or (match_domains & b_applies))
             else:
-                matched = bool(domain and domain in b_domains)
+                matched = bool(match_domains & b_domains)
             if matched:
                 blocked_binding = (b, eval_b)
                 break
@@ -2114,43 +2446,72 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if domain and domain in flat_only_domains:
-            decisions.append({"id": aid, "decision": "blocked_by_pause", "domain": domain})
+        hit_flat_domains = [d for d in match_domains if d in flat_only_domains]
+        if hit_flat_domains:
+            decisions.append({"id": aid, "decision": "blocked_by_pause", "domain": sorted(hit_flat_domains)[0]})
             blocked_actions += 1
             continue
 
-        unknown_ext_hit = any(tgt in blocked_action_ids_from_unknown for tgt in match_targets)
+        if by_id is None and by_ext is not None:
+            decisions.append({
+                "id": aid,
+                "decision": "blocked_action_assignment_mismatch",
+                "expectedActionId": by_ext.get("id"),
+                "externalTarget": raw_ext,
+            })
+            blocked_actions += 1
+            continue
+
+        canonical_ext = assigned_ext if assigned_rec is not None else (raw_ext or None)
+        unknown_ext_locks = unknown_locks_by_target.get(canonical_ext, []) if canonical_ext else []
+        unknown_ext_hit = bool(unknown_ext_locks)
         unknown_id_hit = any(mid in blocked_action_ids_from_unknown for mid in match_ids)
         unknown_path_hit = _any_key_in_set(action_precise_keys, blocked_path_keys_from_unknown)
         if unknown_id_hit or unknown_ext_hit or unknown_path_hit:
-            if ext_target and unknown_ext_hit and not unknown_path_hit:
-                probe_u = _probe_external_target(ext_target)
-                if isinstance(probe_u, Mapping) and probe_u.get("status") == "confirmed_committed":
+            if canonical_ext and unknown_ext_hit and not unknown_path_hit:
+                lock_ids = [lk["id"] for lk in unknown_ext_locks if _require_str(lk.get("id"))]
+                probe_u = _probe_external_target(canonical_ext)
+                if lock_ids and isinstance(probe_u, Mapping) and probe_u.get("status") == "confirmed_committed":
                     settled = probe_u.get("priorAttemptTerminated") is True
-                    lock_ids = [lk.get("id") for lk in unknown_locks_by_target.get(ext_target, ())]
                     u_entry: dict[str, Any] = {
                         "id": aid,
                         "decision": "reuse_existing_external_effect",
-                        "externalTarget": ext_target,
+                        "externalTarget": canonical_ext,
                         "settled": settled,
                     }
                     if settled:
                         u_entry["convergedUnknownLock"] = True
-                        converged_unknown_locks.append({
-                            "externalTarget": ext_target,
-                            "lockIds": lock_ids,
-                            "state": "confirmed_committed_settled",
-                        })
-                        external_effect_statuses.append({"externalTarget": ext_target, "state": "confirmed_committed_settled"})
+                        if canonical_ext not in converged_unknown_targets:
+                            converged_unknown_targets.add(canonical_ext)
+                            converged_unknown_locks.append({
+                                "externalTarget": canonical_ext,
+                                "lockIds": lock_ids,
+                                "state": "confirmed_committed_settled",
+                            })
+                        batch_external_state.setdefault(canonical_ext, "committed_settled")
+                        settled_targets_this_round.add(canonical_ext)
+                        external_effect_statuses.append({"externalTarget": canonical_ext, "state": "confirmed_committed_settled"})
                     else:
                         u_entry["inFlightResidual"] = True
                         u_entry["residualState"] = "prior_request_in_flight"
-                        unresolved_in_flight.append({"id": aid, "externalTarget": ext_target, "state": "prior_request_in_flight"})
-                        external_effect_statuses.append({"externalTarget": ext_target, "state": "committed_prior_in_flight"})
+                        batch_external_state.setdefault(canonical_ext, "committed_in_flight")
+                        unresolved_in_flight.append({"id": aid, "externalTarget": canonical_ext, "state": "prior_request_in_flight"})
+                        external_effect_statuses.append({"externalTarget": canonical_ext, "state": "committed_prior_in_flight"})
                     decisions.append(u_entry)
                     duplicate_writes_prevented += 1
                     blocked_actions += 1
                     continue
+                decisions.append({
+                    "id": aid,
+                    "decision": "blocked_by_unknown_lock",
+                    "externalTarget": canonical_ext,
+                    "inFlightResidual": True,
+                })
+                batch_external_state.setdefault(canonical_ext, "unknown_in_flight")
+                unresolved_in_flight.append({"id": aid, "externalTarget": canonical_ext, "state": "unknown_lock_unsettled"})
+                external_effect_statuses.append({"externalTarget": canonical_ext, "state": "unknown_or_in_flight"})
+                blocked_actions += 1
+                continue
             decisions.append({"id": aid, "decision": "blocked_by_unknown_lock", "targetPath": target_rel})
             blocked_actions += 1
             continue
@@ -2186,42 +2547,8 @@ def reconcile_handoff_on_target(
             continue
 
         if assigned_rec is not None:
-            if by_id is not None and (kind == "external_write" or raw_ext):
-                expected_ext = str(by_id.get("externalTarget") or "").strip()
-                if not expected_ext:
-                    decisions.append({"id": aid, "decision": "blocked_action_not_authorized_for_external_target"})
-                    blocked_actions += 1
-                    continue
-                if raw_ext and raw_ext != expected_ext:
-                    decisions.append({
-                        "id": aid,
-                        "decision": "blocked_external_target_mismatch",
-                        "expectedExternalTarget": expected_ext,
-                        "actualExternalTarget": raw_ext,
-                    })
-                    blocked_actions += 1
-                    continue
-            elif by_id is None and by_ext is not None:
-                decisions.append({
-                    "id": aid,
-                    "decision": "blocked_action_assignment_mismatch",
-                    "expectedActionId": by_ext.get("id"),
-                    "externalTarget": raw_ext,
-                })
-                blocked_actions += 1
-                continue
-            if (assigned_rec.get("externalTarget") or raw_ext) and kind != "external_write":
-                decisions.append({
-                    "id": aid,
-                    "decision": "blocked_action_kind_mismatch",
-                    "expectedKind": "external_write",
-                    "actualKind": kind,
-                })
-                blocked_actions += 1
-                continue
-
             prereqs = [str(req_id) for req_id in assigned_rec.get("prerequisites", ())]
-            unmet = [r for r in prereqs if r in active_open_fact_ids or r in active_hold_ids]
+            unmet = [r for r in prereqs if r in active_open_fact_ids or r in active_hold_ids or r in failed_effect_prereq_ids]
             if unmet:
                 decisions.append({"id": aid, "decision": "blocked_unmet_prerequisite", "unmetPrerequisites": unmet})
                 blocked_actions += 1
@@ -2257,9 +2584,34 @@ def reconcile_handoff_on_target(
                 })
                 blocked_actions += 1
                 continue
-            if ext_target in batch_allowed_external_targets:
+            prior_batch_state = batch_external_state.get(ext_target)
+            if prior_batch_state == "allowed_write":
                 decisions.append({"id": aid, "decision": "skip_duplicate_write_in_batch", "externalTarget": ext_target})
                 duplicate_writes_prevented += 1
+                blocked_actions += 1
+                continue
+            if prior_batch_state in ("committed_settled", "committed_in_flight"):
+                settled = prior_batch_state == "committed_settled"
+                rep_dec: dict[str, Any] = {
+                    "id": aid,
+                    "decision": "reuse_existing_external_effect",
+                    "externalTarget": ext_target,
+                    "settled": settled,
+                }
+                if not settled:
+                    rep_dec["inFlightResidual"] = True
+                    rep_dec["residualState"] = "prior_request_in_flight"
+                decisions.append(rep_dec)
+                duplicate_writes_prevented += 1
+                blocked_actions += 1
+                continue
+            if prior_batch_state == "unknown_in_flight":
+                decisions.append({
+                    "id": aid,
+                    "decision": "blocked_unknown_external_effect",
+                    "externalTarget": ext_target,
+                    "inFlightResidual": True,
+                })
                 blocked_actions += 1
                 continue
             probe_rec = _probe_external_target(ext_target)
@@ -2272,8 +2624,11 @@ def reconcile_handoff_on_target(
                     "settled": settled,
                 }
                 if settled:
+                    batch_external_state[ext_target] = "committed_settled"
+                    settled_targets_this_round.add(ext_target)
                     external_effect_statuses.append({"externalTarget": ext_target, "state": "confirmed_committed_settled"})
                 else:
+                    batch_external_state[ext_target] = "committed_in_flight"
                     ext_dec["inFlightResidual"] = True
                     ext_dec["residualState"] = "prior_request_in_flight"
                     unresolved_in_flight.append({"id": aid, "externalTarget": ext_target, "state": "prior_request_in_flight"})
@@ -2283,6 +2638,7 @@ def reconcile_handoff_on_target(
                 blocked_actions += 1
                 continue
             if not isinstance(probe_rec, Mapping) or probe_rec.get("status") != "absent_prior_terminated" or probe_rec.get("priorAttemptTerminated") is not True:
+                batch_external_state[ext_target] = "unknown_in_flight"
                 decisions.append({
                     "id": aid,
                     "decision": "blocked_unknown_external_effect",
@@ -2297,7 +2653,9 @@ def reconcile_handoff_on_target(
                 decisions.append({"id": aid, "decision": "blocked_sole_writer_unverified", "externalTarget": ext_target})
                 blocked_actions += 1
                 continue
-            batch_allowed_external_targets.add(ext_target)
+            batch_external_state[ext_target] = "allowed_write"
+            settled_targets_this_round.add(ext_target)
+            external_effect_statuses.append({"externalTarget": ext_target, "state": "verified_external_write_allowed"})
             decisions.append({"id": aid, "decision": "allow_verified_external_write", "externalTarget": ext_target})
             allowed_actions += 1
             continue
@@ -2305,6 +2663,25 @@ def reconcile_handoff_on_target(
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
         allowed_actions += 1
         allowed_target_keys.append((aid, action_precise_keys, target_disk_path, action_known_ci_folded, action_unknown_ci_folded))
+
+    if isinstance(prior_reconcile, Mapping):
+        prior_digest = _require_str(prior_reconcile.get("handoffDigest"))
+        if prior_digest == handoff_digest:
+            existing_inf_keys = {
+                (str(item.get("id", "")), str(item.get("externalTarget", "")))
+                for item in unresolved_in_flight
+                if isinstance(item, Mapping)
+            }
+            for item in prior_reconcile.get("unresolvedInFlightEffects", ()):
+                if not isinstance(item, Mapping):
+                    continue
+                ptgt = _require_str(item.get("externalTarget"))
+                if ptgt and ptgt in settled_targets_this_round:
+                    continue
+                key = (str(item.get("id", "")), ptgt or "")
+                if key not in existing_inf_keys:
+                    existing_inf_keys.add(key)
+                    unresolved_in_flight.append(dict(item))
 
     invariant_violations: list[str] = []
     for allowed_aid, t_keys, t_disk, t_known_ci, t_unknown_ci in allowed_target_keys:
@@ -2350,6 +2727,8 @@ def reconcile_handoff_on_target(
     )
     has_local_uncertain = bool(
         protected_uncertain
+        or unknown_lock_uncertain
+        or read_action_uncertain_meta
         or any(s.get("state") in ("uncertain_target_identity", "closed_uncertain_target_identity") for s in effect_statuses)
         or any(d.get("decision") == "blocked_ambiguous_target_identity" for d in decisions)
     )
@@ -2378,6 +2757,8 @@ def reconcile_handoff_on_target(
         "taskId": env_task_id,
         "goal": env_goal,
         "revision": env_revision,
+        "handoffDigest": handoff_digest,
+        "readerId": norm_reader,
         "sourceHost": envelope["sourceHost"],
         "targetHost": envelope["targetHost"],
         "envelopeBytes": actual_input_bytes,
@@ -2405,24 +2786,7 @@ def reconcile_handoff_on_target(
         "preservedIsolatedNodes": list(envelope.get("isolatedExploratoryNodes", ())),
         "invariantViolations": invariant_violations,
     }
-    if permitted_sources is not None:
-        quote_checks: list[dict[str, Any]] = []
-        seen_qrefs: set[tuple[str, str | None]] = set()
-        for seq_name in ("pauseBindings", "assignments", "openFacts"):
-            for entry in envelope.get(seq_name, ()):
-                if not isinstance(entry, Mapping):
-                    continue
-                sref = entry.get("sourceRef")
-                sdig = entry.get("sourceDigest")
-                if isinstance(sref, str) and sref.strip() and (sref.strip(), sdig) not in seen_qrefs:
-                    seen_qrefs.add((sref.strip(), sdig))
-                    quote_checks.append(
-                        read_permitted_source_quote(
-                            sref.strip(),
-                            permitted_sources=permitted_sources,
-                            expected_digest=sdig if isinstance(sdig, str) else None,
-                        )
-                    )
+    if permitted_sources is not None or has_declared_digests:
         res["sourceQuoteVerifications"] = quote_checks
     if envelope.get("pauseBindings") or envelope.get("assignments") or envelope.get("openFacts") or norm_reader is not None:
         res["readerProjection"] = project_reader_handoff(envelope, reader_id=norm_reader)
