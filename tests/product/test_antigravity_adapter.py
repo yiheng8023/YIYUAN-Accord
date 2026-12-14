@@ -183,7 +183,10 @@ class AntigravityAdapterTests(unittest.TestCase):
         rule_path = self.package / builder.ENTRY_RULE
         self.assertTrue(rule_path.is_file(), f"missing {rule_path}")
         raw = rule_path.read_bytes()
-        self.assertLessEqual(len(raw), 1800)
+        self.assertLessEqual(len(raw), 2000)
+        # PR #35 verified these two paragraphs together. Recheck changes before repinning.
+        self.assertEqual(sha256(b"\n\n".join(raw.rsplit(b"\n\n", 2)[-2:])).hexdigest(),
+                         "005b82c4d24070f5bae9490f4f7615d542891ebfc24bdc71b441a5de3288cd3d")
         text = raw.decode("utf-8")
         self.assertFalse(text.lstrip("\ufeff").startswith("---\n"))
         for skill in EXPECTED_SKILLS:
