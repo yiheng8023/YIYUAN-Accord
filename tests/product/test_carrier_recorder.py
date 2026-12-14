@@ -743,6 +743,10 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
 
 # Keep the legacy schema independent of the recorder under test.
 LEGACY_V1_DB = r"""
+const {openCarrierRecorder} = require(process.argv[1]);
+const {DatabaseSync} = require('node:sqlite');
+const crypto = require('node:crypto');
+const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const createV1 = (filePath) => {
   const db = new DatabaseSync(filePath);
   db.exec(`
@@ -755,6 +759,26 @@ const createV1 = (filePath) => {
   db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
   return db;
 };
+"""
+
+
+def legacy_v1_transfers(pid):
+    return LEGACY_V1_DB + f"const fixturePid = {pid};\n" + r"""
+const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
+const makePlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: Date.now() + 60000, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
+const mkInit = (tid, sid, srcId, outPath, epoch) => {
+  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch};
+  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
+};
+const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: fixturePid, recoveryRequired: false, terminationAttempt: null};
+const mkExtDone = (initObj, targetId) => ({
+  ...initObj, phase: 'external-completed', writer: 'target', writerThreadId: targetId, target: {threadId: targetId},
+  connection: {connectionId: 'conn-e', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null,
+  release: {kind: 'cooperative-duty-release', sourceThreadId: initObj.source.threadId, callId: initObj.source.callId, epoch: initObj.basis.epoch},
+  firstContinuation: {threadId: targetId, turnId: 'tc', terminal: 'completed'},
+  postReleaseTurn: {threadId: targetId, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
+  verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed,
+});
 """
 
 
@@ -1172,10 +1196,6 @@ console.log(JSON.stringify({scopesBefore, indepCreated: indepBegun.created, coun
 
     def test_clean_source_hold_vs_unclean_hold_and_v1_readonly_compatibility(self):
         script = LEGACY_V1_DB + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
 // 1. Clean source hold allows overlapping takeover and settling the old hold does not clear the winner's reservation.
 const rw = openCarrierRecorder({path: process.argv[2], create: true});
@@ -1364,10 +1384,6 @@ console.log(JSON.stringify({afterFail, afterDiff, target2Blocked, finalSummary, 
 
     def test_legacy_v1_preserves_settled_outputs_and_reports_ambiguous_ordering(self):
         script = LEGACY_V1_DB + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
 const makePlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
 const mkState = (tid, sid, srcId, writer, outPath, phase) => {
@@ -1483,10 +1499,6 @@ console.log(JSON.stringify({roSummary, rwErr, roNullErr, rwNullErr}));
 
     def test_legacy_v1_unambiguous_on_write_upgrade_preserves_chain_and_per_output_owners(self):
         script = LEGACY_V1_DB + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 1001, recoveryRequired: false, terminationAttempt: null};
 const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't0', callId: 'c0'});
 const mkPlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: 1000, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
@@ -1660,18 +1672,7 @@ console.log(JSON.stringify({
             self.assertEqual((s_move['writerThreadId'], s_move['writeOutputs']), ('D', ['out1.json']))
 
     def test_stopped_readonly_intake_and_same_owner_v1_provenance(self):
-        script = LEGACY_V1_DB + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
-const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
-const makePlan = (sid, outPath, sandbox = 'workspace-write') => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: Date.now() + 60000, sandbox, intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
-const mkInit = (tid, sid, srcId, outPath, epoch) => {
-  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch};
-  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
-};
-const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 5555, recoveryRequired: false, terminationAttempt: null};
+        script = legacy_v1_transfers(5555) + r'''
 const mkRec = (stateObj, leaseObj, srcId, reqScope, disp = 'source-current') => ({
   kind: 'external-known-stopped-target', recordRevision: stateObj._rev ?? 2, recordSha256: hash(stateObj.s), leaseSha256: hash(leaseObj),
   originalStateEvidence: hash(stateObj.s), recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: stateObj.s.plan.deadlineMs,
@@ -1691,14 +1692,6 @@ const mkIntakeStopped = (initObj) => {
     lastNativeReceipt: {method: 'turn/start', request: {method: 'turn/start', params: {threadId: 'T-intake', sandboxPolicy: {type: 'readOnly'}}, requestRef: rec.requestRef}, response: {turn: {id: 'ti'}}},
   };
 };
-const mkExtDone = (initObj, targetId) => ({
-  ...initObj, phase: 'external-completed', writer: 'target', writerThreadId: targetId, target: {threadId: targetId},
-  connection: {connectionId: 'conn-e', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null,
-  release: {kind: 'cooperative-duty-release', sourceThreadId: initObj.source.threadId, callId: initObj.source.callId, epoch: initObj.basis.epoch},
-  firstContinuation: {threadId: targetId, turnId: 'tc', terminal: 'completed'},
-  postReleaseTurn: {threadId: targetId, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
-  verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed,
-});
 
 // Part A: Blocker 1 - Stopped read-only intake closed after a newer settled transfer must NOT clobber newer owner.
 const rw = openCarrierRecorder({path: process.argv[2], create: true});
@@ -1844,26 +1837,7 @@ console.log(JSON.stringify({
                              ('delegated', True, 'C'))
 
     def test_readonly_v1_and_v2_provenance_parity_and_historical_query_budget(self):
-        script = LEGACY_V1_DB + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
-const src = (id) => ({kind: 'codex-mcp-request-metadata', threadId: id, sessionTreeId: id, turnId: 't', callId: 'c'});
-const makePlan = (sid, outPath) => ({scopeRef: sid, cwd: process.cwd(), deadlineMs: Date.now() + 60000, sandbox: 'workspace-write', intake: sid, writeScope: {authoritySourceRef: 'd', outputs: [{path: outPath, expectedSha256: null, expectedEffect: 'W'}]}});
-const mkInit = (tid, sid, srcId, outPath, epoch) => {
-  const plan = makePlan(sid, outPath), source = src(srcId), basis = {epoch};
-  return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
-};
-const closed = {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, pid: 6666, recoveryRequired: false, terminationAttempt: null};
-const mkExtDone = (initObj, targetId) => ({
-  ...initObj, phase: 'external-completed', writer: 'target', writerThreadId: targetId, target: {threadId: targetId},
-  connection: {connectionId: 'conn-e', hostVersion: 'f'}, turnStarts: 3, sourceRecovery: 'controller-owned', pendingEffect: null,
-  release: {kind: 'cooperative-duty-release', sourceThreadId: initObj.source.threadId, callId: initObj.source.callId, epoch: initObj.basis.epoch},
-  firstContinuation: {threadId: targetId, turnId: 'tc', terminal: 'completed'},
-  postReleaseTurn: {threadId: targetId, turnId: 'tp', terminal: 'completed', observedAfterRelease: true, events: [{method: 'item/completed'}]},
-  verification: {prepare: 'p', targetCreated: 'tc', commit: 'cm', release: 'rl', result: 'rs', closed: 'cl'}, nativeClosed: closed,
-});
+        script = legacy_v1_transfers(6666) + r'''
 
 // 1. V1 vs V2 exact-output-set provenance parity across 6 queries:
 const dbV1 = createV1(process.argv[2]);
