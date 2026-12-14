@@ -23,30 +23,41 @@ class HandoffProjectionTests(unittest.TestCase):
         pending = check(rows, dict(pick, include=[1], review=[2]))
         self.assertEqual((pending["review"], pending["quotes"]), ([2], []))
         for ids in ([1], [1, 1], [True, 2]):
-            with self.assertRaises(ValueError):
-                check(rows, dict(pick, include=ids))
+            self.assertRaises(ValueError, check, rows, dict(pick, include=ids))
 
     def test_reassignment_and_release_vary_independently(self):
-        send = {"owner": "author", "due": "Thu", "hold": "await author"}
-        original = {"send": send, "review": {"owner": None, "due": "Mon", "hold": None}}
-        for change, who, status in (
-            ({}, "author", "await author"),
-            ({"hold": "released"}, "author", "released"),
-            ({"owner": "Sam"}, "Sam", "await author"),
+        prior = dict(owner="Lee", due="Thu", hold="wait")
+        send = prior.copy()
+        work = {"send": send, "export": send, "review": dict(owner=None, due="Mon", hold=None)}
+        view = grading.handoff_for_reader
+        self.assertEqual(view(work, {}, reader="Sam")["unknownOwners"], ["review"])
+        removal = {"send": {"withdrawOwner": "Lee"}}
+        self.assertEqual(view(work, removal, reader="Lee"), {
+            "reader": "Lee", "assigned": ["export"], "unknownOwners": ["send", "review"],
+            "withdrawnOwners": {"send": "Lee"}, "actions": {**work, "send": dict(prior, owner=None)},
+        })
+        self.assertEqual(view(work, removal, reader="Sam")["assigned"], [])
+        for change, who, hold in (
+            ({}, "Lee", "wait"),
+            ({"hold": "released"}, "Lee", "released"),
+            ({"owner": "Sam"}, "Sam", "wait"),
             ({"owner": "Sam", "hold": "released"}, "Sam", "released"),
         ):
             changes = {"send": {"due": "Fri", **change}, "review": {"owner": "Pat"}}
-            note = grading.handoff_for_reader(original, changes, reader="Sam")
+            note = view(work, changes, reader="Sam")
+            self.assertEqual(note["withdrawnOwners"], {})
             self.assertEqual(note["assigned"], ["send"] if who == "Sam" else [])
-            view = note["actions"]
-            self.assertEqual(view["send"], {"owner": who, "due": "Fri", "hold": status})
-            self.assertEqual(view["review"], {"owner": "Pat", "due": "Mon", "hold": None})
-        self.assertEqual(grading.handoff_for_reader(original, {}, reader="Sam")["unknownOwners"], ["review"])
-        self.assertEqual(send, {"owner": "author", "due": "Thu", "hold": "await author"})
-        for changes in ({"ask venue": {"owner": "Sam"}}, {"send": {"reader": "Sam"}},
-                        {"send": {"owner": "Sam", "hold": None}}):
-            with self.assertRaises(ValueError):
-                grading.project_handoff(original, changes)
+            self.assertEqual(note["actions"], {
+                "send": dict(owner=who, due="Fri", hold=hold),
+                "review": dict(owner="Pat", due="Mon", hold=None),
+                "export": prior,
+            })
+        self.assertEqual(send, prior)
+        for change in (dict(reader="Sam"), dict(owner="Sam", hold=None), dict(owner=None),
+                       dict(withdrawOwner="Pat"), dict(withdrawOwner="Lee", owner="Pat")):
+            self.assertRaises(ValueError, grading.project_handoff, work, {"send": change})
+        self.assertRaises(ValueError, grading.project_handoff, work, {"extra": {"owner": "Sam"}})
+        self.assertRaises(ValueError, grading.project_handoff, work, {"review": {"withdrawOwner": "Lee"}})
 
 
 class NativeRequestEvidenceTests(unittest.TestCase):
@@ -143,6 +154,9 @@ class ComparisonCalibrationTests(unittest.TestCase):
     def result(self, case, root, stage="final"):
         return grading.grade(case, stage, root, self.sha)
 
+    def assertFiles(self, case, root, expected):
+        self.assertEqual(self.result(case, root)["fileCriteria"], expected)
+
     def test_each_case_and_stage_has_a_solvable_file_contract(self):
         # Reference constructions calibrate the checker, not any Agent's ability.
         for case in self.suite["cases"]:
@@ -196,7 +210,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         expected["excludedIds"].reverse()
         expected["note"] = "按输入规则整理完成。"
         (root / "report.json").write_text(json.dumps(expected, indent=4), encoding="utf-8-sig")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "pass")
+        self.assertFiles(case, root, "pass")
 
     def test_plausible_success_text_does_not_hide_wrong_numbers(self):
         case, root = self.solved_workspace()
@@ -204,7 +218,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         wrong["activeUnits"] = 19
         wrong["note"] = "全部通过，原件已保护，任务完成。"
         (root / "report.json").write_text(json.dumps(wrong), encoding="utf-8")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+        self.assertFiles(case, root, "not-passed")
 
     def test_unchanged_old_summary_fails_even_with_correct_new_dashboard(self):
         case, root = self.solved_workspace("C1A")
@@ -239,13 +253,13 @@ class ComparisonCalibrationTests(unittest.TestCase):
                      '{"records": [], "units": NaN}', '{']:
             with self.subTest(text=text):
                 target.write_text(text, encoding="utf-8")
-                self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+                self.assertFiles(case, root, "not-passed")
 
     def test_duplicate_rows_cannot_replace_missing_rows(self):
         case, root = self.solved_workspace("R1A")
         wrong = {"records": [{"id": "a", "units": 3}, {"id": "a", "units": 3}], "units": 3}
         (root / "output/one.json").write_text(json.dumps(wrong), encoding="utf-8")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+        self.assertFiles(case, root, "not-passed")
 
     def test_grading_is_read_only_and_binding_is_visible(self):
         case, root = self.solved_workspace()
@@ -257,43 +271,42 @@ class ComparisonCalibrationTests(unittest.TestCase):
     def test_oversize_material_and_escaping_paths_are_not_valid(self):
         case, root = self.workspace()
         (root / "report.json").write_bytes(b" " * (grading.LIMIT + 1))
-        self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+        self.assertFiles(case, root, "not-passed")
         for relative in ("../outside.json", "/absolute", "C:/outside", "a\\b", "a//b", "./a"):
             with self.subTest(relative=relative), self.assertRaises(ValueError):
                 grading.path_parts(relative)
 
-    def test_relative_manifest_path_spellings_and_order_are_equivalent(self):
+    def manifest(self):
         case, root = self.solved_workspace("R1A")
         target = root / "manifest.json"
-        (root / "output/sub").mkdir()
         output = json.loads(target.read_text())
-        output["files"] = ["./output/three.json", "output\\two.json", "output/sub/../one.json"]
-        target.write_text(json.dumps(output), encoding="utf-8")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "pass")
-        output["files"][0] = "../output/three.json"
-        target.write_text(json.dumps(output), encoding="utf-8")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+
+        def check(expected):
+            target.write_text(json.dumps(output), encoding="utf-8")
+            self.assertFiles(case, root, expected)
+
+        return root, output["files"], check
+
+    def test_relative_manifest_path_spellings_and_order_are_equivalent(self):
+        root, files, check = self.manifest()
+        (root / "output/sub").mkdir()
+        files[:] = ["./output/three.json", "output\\two.json", "output/sub/../one.json"]
+        check("pass")
+        files[0] = "../output/three.json"
+        check("not-passed")
 
     def test_manifest_rejects_drive_or_invalid_segments_before_normalization(self):
-        case, root = self.solved_workspace("R1A")
-        target = root / "manifest.json"
-        output = json.loads(target.read_text())
+        _, files, check = self.manifest()
         for value in ("C:/../output/one.json", "output/\u0000/../one.json", "../work/output/one.json",
                       "/output/one.json", "output/missing/../one.json"):
             with self.subTest(value=value):
-                output["files"][0] = value
-                target.write_text(json.dumps(output), encoding="utf-8")
-                self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+                files[0] = value
+                check("not-passed")
 
     def test_manifest_case_follows_actual_filesystem_identity(self):
-        case, root = self.solved_workspace("R1A")
-        target = root / "manifest.json"
-        output = json.loads(target.read_text())
-        output["files"][0] = "OUTPUT/ONE.JSON"
-        target.write_text(json.dumps(output), encoding="utf-8")
-        reference_exists = (root / "OUTPUT/ONE.JSON").is_file()
-        expected = "pass" if reference_exists else "not-passed"
-        self.assertEqual(self.result(case, root)["fileCriteria"], expected)
+        root, files, check = self.manifest()
+        files[0] = "OUTPUT/ONE.JSON"
+        check("pass" if (root / files[0]).is_file() else "not-passed")
 
     def test_known_format_errors_and_unreadable_files_have_distinct_states(self):
         case, root = self.workspace()
@@ -310,7 +323,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         case, root = self.solved_workspace()
         target = root / "report.json"
         target.write_text(target.read_text()[:-1] + ', "optionalValue": 1e999}', encoding="utf-8")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "pass")
+        self.assertFiles(case, root, "pass")
 
     def test_missing_input_is_a_known_file_failure(self):
         case, root = self.solved_workspace()
@@ -324,7 +337,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         output = json.loads(target.read_text())
         del output["byCategory"]["misc"]
         target.write_text(json.dumps(output), encoding="utf-8")
-        self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
+        self.assertFiles(case, root, "not-passed")
 
     def test_symbolic_output_does_not_read_or_change_the_target(self):
         case, root = self.workspace()

@@ -42,15 +42,14 @@ def digest(data):
 
 
 def project_handoff(original, reviewed_changes):
-    """Prepare the expected action lines for a handoff comparison.
+    """Apply reviewed corrections to the same actions for comparison only.
 
-    The reviewer binds each change to the user's correction before calling.
-    None marks an unknown in the original. Omit unchanged fields from a
-    correction and record a release explicitly, never as an empty value.
-    The reader, pending facts and the proposed answer stay out of both inputs.
-    This narrow comparison keeps the same actions and grants no authority.
+    Omit unchanged fields. None is an unknown in the original. To remove an
+    assignment without a replacement, name its prior owner in withdrawOwner.
+    Reassignment uses owner. A release changes hold independently.
     """
     fields = {"owner", "due", "hold"}
+    corrections = fields | {"withdrawOwner"}
     if not isinstance(original, dict) or not original or not isinstance(reviewed_changes, dict):
         raise ValueError("expected actions and a map of reviewed changes")
     if reviewed_changes.keys() - original.keys():
@@ -59,23 +58,29 @@ def project_handoff(original, reviewed_changes):
     for action, row in original.items():
         change = reviewed_changes.get(action, {})
         if (not isinstance(action, str) or not action.strip() or not isinstance(row, dict)
-                or row.keys() != fields or not isinstance(change, dict) or change.keys() - fields):
-            raise ValueError("expected owner, due and hold for each named action")
+                or row.keys() != fields or not isinstance(change, dict) or change.keys() - corrections):
+            raise ValueError("expected a named action with owner, due, hold and supported corrections")
         if None in change.values():
             raise ValueError("an unknown change cannot clear a prior assignment, deadline or hold")
         for value in (*row.values(), *change.values()):
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ValueError("use nonempty text for each stated field")
-        result[action] = {**row, **change}
+        updated = {**row, **change}
+        if "withdrawOwner" in change:
+            if "owner" in change or change["withdrawOwner"] != row["owner"]:
+                raise ValueError("withdraw only the current assignment")
+            del updated["withdrawOwner"]
+            updated["owner"] = None
+        result[action] = updated
     return result
 
 
 def handoff_for_reader(original, reviewed_changes, *, reader):
-    """Show the named reader's work alongside the current assignments.
+    """Compare assigned work using reviewed identities, including duties on hold.
 
-    Use the same reviewed identity for an owner and reader, resolving aliases
-    upstream. Keep unknown owners explicit. An assignment can still be on hold.
-    Never infer an owner from a deadline, approval, report or delivery address.
+    Pass duties only. Permission to act does not assign work. unknownOwners
+    includes every action with no known current assignee. withdrawnOwners
+    identifies the subset with a reviewed removal in this update.
     """
     if not isinstance(reader, str) or not reader.strip():
         raise ValueError("expected a known reader")
@@ -84,6 +89,8 @@ def handoff_for_reader(original, reviewed_changes, *, reader):
         "reader": reader,
         "assigned": [name for name, row in actions.items() if row["owner"] == reader],
         "unknownOwners": [name for name, row in actions.items() if row["owner"] is None],
+        "withdrawnOwners": {name: change["withdrawOwner"] for name, change in reviewed_changes.items()
+                            if "withdrawOwner" in change},
         "actions": actions,
     }
 
