@@ -184,12 +184,11 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertTrue(rule_path.is_file(), f"missing {rule_path}")
         raw = rule_path.read_bytes()
         self.assertLessEqual(len(raw), 2000)
+        # PR #35 verified these two paragraphs together. Recheck changes before repinning.
+        self.assertEqual(sha256(b"\n\n".join(raw.rsplit(b"\n\n", 2)[-2:])).hexdigest(),
+                         "005b82c4d24070f5bae9490f4f7615d542891ebfc24bdc71b441a5de3288cd3d")
         text = raw.decode("utf-8")
         self.assertFalse(text.lstrip("\ufeff").startswith("---\n"))
-        for s in ("give it in the reply", "Use storage only when requested or needed",
-                  "stated owner unless the user reassigns it", "permission to act as a separate question",
-                  "new duties or prerequisites"):
-            self.assertIn(s, text)
         for skill in EXPECTED_SKILLS:
             rel = f"skills/{skill}/SKILL.md"
             self.assertIn(rel, text)
