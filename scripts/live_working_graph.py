@@ -505,6 +505,67 @@ def create_graph(
     }
 
 
+def _normalize_str_list(value: Any, field_name: str) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{field_name} must be a list of non-empty strings")
+    items: list[str] = []
+    for raw in value:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(f"{field_name} entries must be non-empty strings")
+        s = raw.strip()
+        if s not in items:
+            items.append(s)
+    return items
+
+
+def _normalize_confirmations(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("confirmedBy must be a list of objects")
+    items: list[dict[str, str]] = []
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            raise ValueError("confirmedBy entries must be objects")
+        approver = str(entry.get("approver", "")).strip()
+        src = str(entry.get("sourceRef", "")).strip()
+        if not approver:
+            raise ValueError("confirmedBy entry missing approver")
+        ok, err = validate_portable_source_ref(src)
+        if not ok:
+            raise ValueError(f"confirmedBy entry for {approver!r}: {err}")
+        items.append({"approver": approver, "sourceRef": src})
+    return items
+
+
+def _build_pause_binding(node: Mapping[str, Any]) -> dict[str, Any]:
+    req = list(node.get("requiredApprovers", ()))
+    conf = list(node.get("confirmedBy", ()))
+    confirmed_set = {c["approver"] for c in conf}
+    missing = [a for a in req if a not in confirmed_set]
+    explicit_released = node.get("released") is True
+    active = bool(missing) if req else (not explicit_released)
+    binding: dict[str, Any] = {
+        "id": node["id"],
+        "sourceRef": node["sourceRef"],
+        "active": active,
+    }
+    if node.get("pauseMarkers"):
+        binding["markers"] = list(node["pauseMarkers"])
+    if node.get("pauseDomains"):
+        binding["domains"] = list(node["pauseDomains"])
+    if node.get("appliesTo"):
+        binding["appliesTo"] = list(node["appliesTo"])
+    if node.get("releaseCondition"):
+        binding["releaseCondition"] = node["releaseCondition"]
+    if req:
+        binding["requiredApprovers"] = req
+        binding["missingApprovers"] = missing
+    if conf:
+        binding["confirmedBy"] = conf
+    if explicit_released and not req:
+        binding["released"] = True
+    return binding
+
+
 def add_node(
     graph: dict[str, Any],
     node_id: str,
@@ -547,6 +608,16 @@ def add_node(
                 "sha256": str(item["sha256"]),
             })
         fields["protectedTargets"] = normalized_protected
+    for list_field in ("appliesTo", "requiredApprovers"):
+        if list_field in fields and fields[list_field] is not None:
+            fields[list_field] = _normalize_str_list(fields[list_field], list_field)
+    if "confirmedBy" in fields and fields["confirmedBy"] is not None:
+        fields["confirmedBy"] = _normalize_confirmations(fields["confirmedBy"])
+    if "releaseCondition" in fields and fields["releaseCondition"] is not None:
+        rc = str(fields["releaseCondition"]).strip()
+        if not rc:
+            raise ValueError("releaseCondition must be a non-empty string")
+        fields["releaseCondition"] = rc
     for text_field in ("expectedOutcome", "actualOutcome", "gapExplanation"):
         if text_field in fields and fields[text_field] is not None:
             val = fields[text_field]
@@ -561,6 +632,86 @@ def add_node(
     node.update(fields)
     graph["nodes"].append(node)
     return node
+
+
+def add_assignment(
+    graph: dict[str, Any],
+    assignment_id: str,
+    action: str,
+    source_ref: str,
+    *,
+    owner: str | None = None,
+    due: str | None = None,
+    domain: str | None = None,
+    permission_state: str = "unknown",
+    prerequisites: Sequence[str] = (),
+    external_target: str | None = None,
+) -> dict[str, Any]:
+    """Record a task assignment separately from pauses and open facts."""
+    aid = str(assignment_id or "").strip()
+    act = str(action or "").strip()
+    if not aid or not act:
+        raise ValueError("assignment_id and action must be non-empty")
+    ok, err = validate_portable_source_ref(source_ref)
+    if not ok:
+        raise ValueError(err)
+    if permission_state not in ("held", "granted", "unknown"):
+        raise ValueError(f"Invalid permission_state: {permission_state!r}")
+    items = graph.setdefault("assignments", [])
+    if any(existing.get("id") == aid for existing in items):
+        raise ValueError(f"Duplicate assignment id: {aid!r}")
+    record: dict[str, Any] = {
+        "id": aid,
+        "action": act,
+        "owner": owner.strip() if isinstance(owner, str) and owner.strip() else None,
+        "permissionState": permission_state,
+        "sourceRef": source_ref.strip(),
+    }
+    if due is not None and str(due).strip():
+        record["due"] = str(due).strip()
+    if domain is not None and str(domain).strip():
+        record["domain"] = str(domain).strip()
+    if prerequisites:
+        record["prerequisites"] = _normalize_str_list(list(prerequisites), "prerequisites")
+    if external_target is not None and str(external_target).strip():
+        record["externalTarget"] = str(external_target).strip()
+    items.append(record)
+    return record
+
+
+def add_open_fact(
+    graph: dict[str, Any],
+    fact_id: str,
+    summary: str,
+    source_ref: str,
+    *,
+    awaiting_from: str | None = None,
+    follow_up_owner: str | None = None,
+    blocks_actions: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Record an unconfirmed fact without turning it into an implied follow-up duty."""
+    fid = str(fact_id or "").strip()
+    sm = str(summary or "").strip()
+    if not fid or not sm:
+        raise ValueError("fact_id and summary must be non-empty")
+    ok, err = validate_portable_source_ref(source_ref)
+    if not ok:
+        raise ValueError(err)
+    items = graph.setdefault("openFacts", [])
+    if any(existing.get("id") == fid for existing in items):
+        raise ValueError(f"Duplicate open fact id: {fid!r}")
+    record: dict[str, Any] = {
+        "id": fid,
+        "summary": sm,
+        "followUpOwner": follow_up_owner.strip() if isinstance(follow_up_owner, str) and follow_up_owner.strip() else None,
+        "sourceRef": source_ref.strip(),
+    }
+    if awaiting_from is not None and str(awaiting_from).strip():
+        record["awaitingFrom"] = str(awaiting_from).strip()
+    if blocks_actions:
+        record["blocksActions"] = _normalize_str_list(list(blocks_actions), "blocksActions")
+    items.append(record)
+    return record
 
 
 def add_edge(
@@ -665,6 +816,17 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
                 gap = node.get("gapExplanation")
                 if not isinstance(gap, str) or not gap.strip():
                     errors.append(f"{nid}: expectationMet=False requires non-empty gapExplanation")
+        for lf in ("appliesTo", "requiredApprovers"):
+            if lf in node and node[lf] is not None:
+                try:
+                    _normalize_str_list(node[lf], lf)
+                except ValueError as exc:
+                    errors.append(f"{nid}: {exc}")
+        if "confirmedBy" in node and node["confirmedBy"] is not None:
+            try:
+                _normalize_confirmations(node["confirmedBy"])
+            except ValueError as exc:
+                errors.append(f"{nid}: {exc}")
 
     for idx, edge in enumerate(edges):
         if not isinstance(edge, Mapping):
@@ -698,6 +860,49 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
             if degrees.get(nid, 0) == 0:
                 errors.append(f"ungrounded_mandatory_node:{nid}")
 
+    for list_name in ("assignments", "openFacts"):
+        entries = graph.get(list_name)
+        if entries is None:
+            continue
+        if not isinstance(entries, list):
+            errors.append(f"{list_name} must be a list")
+            continue
+        seen_sub: set[str] = set()
+        for item in entries:
+            if not isinstance(item, Mapping):
+                errors.append(f"{list_name} entry must be an object")
+                continue
+            sid = str(item.get("id", "")).strip()
+            if not sid:
+                errors.append(f"{list_name} entry missing id")
+                continue
+            if sid in seen_sub:
+                errors.append(f"duplicate {list_name} id: {sid}")
+            seen_sub.add(sid)
+            ok, s_err = validate_portable_source_ref(str(item.get("sourceRef", "")))
+            if not ok:
+                errors.append(f"{list_name}:{sid}: {s_err}")
+            if list_name == "assignments":
+                act_val = item.get("action")
+                if not isinstance(act_val, str) or not act_val.strip():
+                    errors.append(f"assignments:{sid}: action must be a non-empty string")
+                if item.get("permissionState") not in ("held", "granted", "unknown"):
+                    errors.append(f"assignments:{sid}: invalid permissionState {item.get('permissionState')!r}")
+                if "prerequisites" in item and item["prerequisites"] is not None:
+                    try:
+                        _normalize_str_list(item["prerequisites"], "prerequisites")
+                    except ValueError as exc:
+                        errors.append(f"assignments:{sid}: {exc}")
+            elif list_name == "openFacts":
+                sm_val = item.get("summary")
+                if not isinstance(sm_val, str) or not sm_val.strip():
+                    errors.append(f"openFacts:{sid}: summary must be a non-empty string")
+                if "blocksActions" in item and item["blocksActions"] is not None:
+                    try:
+                        _normalize_str_list(item["blocksActions"], "blocksActions")
+                    except ValueError as exc:
+                        errors.append(f"openFacts:{sid}: {exc}")
+
     return errors
 
 
@@ -726,20 +931,10 @@ def _compact_node_view(node: Mapping[str, Any]) -> dict[str, Any]:
     return view
 
 
-def export_handoff_envelope(
+def _build_handoff_envelope_candidate(
     graph: Mapping[str, Any],
     target_host: str,
-    max_bytes: int = MAX_HANDOFF_ENVELOPE_BYTES,
-) -> dict[str, Any]:
-    """导出严格小于 4 KB 的跨宿主最小因果交接信封，剔除已关闭节点与冗余上下文。"""
-    if not target_host or not isinstance(target_host, str):
-        raise ValueError("target_host must be a non-empty string")
-    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
-        raise ValueError(f"max_bytes must be a positive integer: {max_bytes!r}")
-    if max_bytes > MAX_HANDOFF_ENVELOPE_BYTES:
-        raise ValueError(
-            f"max_bytes ({max_bytes}) cannot exceed hard limit ({MAX_HANDOFF_ENVELOPE_BYTES} bytes)"
-        )
+) -> tuple[dict[str, Any], int]:
     graph_errors = validate_graph(graph)
     if graph_errors:
         raise ValueError(f"Cannot export invalid graph: {'; '.join(graph_errors)}")
@@ -756,6 +951,7 @@ def export_handoff_envelope(
 
     pause_markers: list[str] = []
     pause_domains: list[str] = []
+    pause_bindings: list[dict[str, Any]] = []
     protected_targets: list[dict[str, str]] = []
     effects: list[dict[str, Any]] = []
     unknown_locks: list[dict[str, Any]] = []
@@ -786,6 +982,7 @@ def export_handoff_envelope(
                     pause_domains.append(domain)
             for target in node.get("protectedTargets", ()):
                 protected_targets.append({"path": _normalize_rel_path(target["path"]), "sha256": target["sha256"]})
+            pause_bindings.append(_build_pause_binding(node))
         elif kind == "effect":
             effects.append({
                 "id": node["id"],
@@ -809,7 +1006,6 @@ def export_handoff_envelope(
                 "sourceRef": node["sourceRef"],
             })
 
-        # 单独明示需要随任务保留的孤立/探索节点，体现有界闭环与自由探索并存
         if is_isolated and node.get("carryAcrossHandoff", True) and node.get("status") == "exploratory":
             isolated_nodes.append(_compact_node_view(node))
 
@@ -825,7 +1021,6 @@ def export_handoff_envelope(
         if edge["from"] in active_ids and edge["to"] in active_ids and edge["relationStatus"] != "deprecated"
     ]
 
-    # 汇总尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要，防止闭节点后重复写
     closed_digests_by_version = {
         (eid, rel_path, digest): {
             "id": eid,
@@ -856,8 +1051,13 @@ def export_handoff_envelope(
         "activeEdges": active_edges,
         "envelopeBytes": 0,
     }
+    if pause_bindings:
+        envelope["pauseBindings"] = pause_bindings
+    if graph.get("assignments"):
+        envelope["assignments"] = [dict(item) for item in graph["assignments"]]
+    if graph.get("openFacts"):
+        envelope["openFacts"] = [dict(item) for item in graph["openFacts"]]
 
-    # 精确计算插入真实字节数后的紧凑 JSON 长度，并与 serialize_handoff_envelope 保持逐字节一致
     preliminary_len = len(serialize_handoff_envelope(envelope))
     envelope["envelopeBytes"] = preliminary_len
     actual_len = len(serialize_handoff_envelope(envelope))
@@ -865,11 +1065,137 @@ def export_handoff_envelope(
         envelope["envelopeBytes"] = actual_len
         actual_len = len(serialize_handoff_envelope(envelope))
         envelope["envelopeBytes"] = actual_len
+    return envelope, actual_len
 
+
+def export_handoff_envelope(
+    graph: Mapping[str, Any],
+    target_host: str,
+    max_bytes: int = MAX_HANDOFF_ENVELOPE_BYTES,
+) -> dict[str, Any]:
+    """导出严格小于 4 KB 的跨宿主最小因果交接信封，剔除已关闭节点与冗余上下文。"""
+    if not target_host or not isinstance(target_host, str):
+        raise ValueError("target_host must be a non-empty string")
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError(f"max_bytes must be a positive integer: {max_bytes!r}")
+    if max_bytes > MAX_HANDOFF_ENVELOPE_BYTES:
+        raise ValueError(
+            f"max_bytes ({max_bytes}) cannot exceed hard limit ({MAX_HANDOFF_ENVELOPE_BYTES} bytes)"
+        )
+    envelope, actual_len = _build_handoff_envelope_candidate(graph, target_host)
     if actual_len >= max_bytes:
         raise ValueError(f"Handoff envelope exceeds limit ({actual_len} >= {max_bytes} bytes)")
 
     return envelope
+
+
+def plan_handoff_export(
+    graph: Mapping[str, Any],
+    target_host: str,
+    max_bytes: int = MAX_HANDOFF_ENVELOPE_BYTES,
+) -> dict[str, Any]:
+    """Plan compact export without dropping unresolved items: retain source if limit exceeded."""
+    if not target_host or not isinstance(target_host, str):
+        raise ValueError("target_host must be a non-empty string")
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError(f"max_bytes must be a positive integer: {max_bytes!r}")
+    if max_bytes > MAX_HANDOFF_ENVELOPE_BYTES:
+        raise ValueError(
+            f"max_bytes ({max_bytes}) cannot exceed hard limit ({MAX_HANDOFF_ENVELOPE_BYTES} bytes)"
+        )
+    envelope, actual_len = _build_handoff_envelope_candidate(graph, target_host)
+    if actual_len >= max_bytes:
+        return {
+            "status": "retain_source_capacity_exceeded",
+            "sourceRetained": True,
+            "truncated": False,
+            "envelope": None,
+            "actualBytes": actual_len,
+            "maxBytes": max_bytes,
+        }
+    return {
+        "status": "exported",
+        "sourceRetained": False,
+        "truncated": False,
+        "envelope": envelope,
+        "actualBytes": actual_len,
+        "maxBytes": max_bytes,
+    }
+
+
+def _evaluate_pause_binding(binding: Mapping[str, Any]) -> tuple[bool, list[str]]:
+    req = list(binding.get("requiredApprovers", ()))
+    conf = list(binding.get("confirmedBy", ()))
+    confirmed_set: set[str] = set()
+    for c in conf:
+        if not isinstance(c, Mapping):
+            continue
+        appr = str(c.get("approver", "")).strip()
+        ok, _ = validate_portable_source_ref(str(c.get("sourceRef", "")))
+        if appr and ok:
+            confirmed_set.add(appr)
+    missing = [a for a in req if a not in confirmed_set]
+    explicit_released = binding.get("released") is True
+    active = bool(missing) if req else (not explicit_released)
+    return active, missing
+
+
+def project_reader_handoff(
+    envelope: Mapping[str, Any],
+    reader_id: str | None = None,
+) -> dict[str, Any]:
+    """Compile reader-scoped assignments and open-fact follow-ups separately from permissions."""
+    rid = reader_id.strip() if isinstance(reader_id, str) and reader_id.strip() else None
+    raw_assignments = [dict(a) for a in envelope.get("assignments", ())]
+    raw_facts = [dict(f) for f in envelope.get("openFacts", ())]
+    raw_bindings = [dict(b) for b in envelope.get("pauseBindings", ())]
+
+    missing_confirmations: list[dict[str, Any]] = []
+    evaluated_bindings: list[dict[str, Any]] = []
+    for b in raw_bindings:
+        active, missing = _evaluate_pause_binding(b)
+        entry = {**b, "active": active}
+        if missing:
+            entry["missingApprovers"] = missing
+            missing_confirmations.append({
+                "holdId": b.get("id"),
+                "sourceRef": b.get("sourceRef"),
+                "missingApprovers": missing,
+                "appliesTo": list(b.get("appliesTo", ())),
+            })
+        evaluated_bindings.append(entry)
+
+    if rid is None:
+        return {
+            "readerIdentityKnown": False,
+            "readerStatus": "identity_unknown_retain_original_assignments",
+            "assignedActions": [],
+            "followUpDuties": [],
+            "retainedAssignments": raw_assignments,
+            "unassignedActions": [a for a in raw_assignments if not a.get("owner")],
+            "openFacts": raw_facts,
+            "unassignedOpenFacts": [{**f, "assignedToReader": False} for f in raw_facts],
+            "missingConfirmations": missing_confirmations,
+            "pauseBindings": evaluated_bindings,
+        }
+
+    assigned = [a for a in raw_assignments if a.get("owner") == rid]
+    unassigned = [a for a in raw_assignments if not a.get("owner")]
+    other_owner = [a for a in raw_assignments if a.get("owner") not in (None, rid)]
+    follow_up = [f for f in raw_facts if f.get("followUpOwner") == rid]
+    unassigned_facts = [{**f, "assignedToReader": False} for f in raw_facts if f.get("followUpOwner") != rid]
+    return {
+        "readerIdentityKnown": True,
+        "readerId": rid,
+        "readerStatus": "identity_verified",
+        "assignedActions": assigned,
+        "unassignedActions": unassigned,
+        "otherOwnerActions": other_owner,
+        "followUpDuties": follow_up,
+        "unassignedOpenFacts": unassigned_facts,
+        "missingConfirmations": missing_confirmations,
+        "pauseBindings": evaluated_bindings,
+    }
 
 
 def serialize_handoff_envelope(envelope: Mapping[str, Any]) -> bytes:
@@ -1015,12 +1341,15 @@ def _split_path_keys(
 
 def reconcile_handoff_on_target(
     envelope: Mapping[str, Any],
-    workspace_root: str | Path,
+    workspace_root: str | Path | None = None,
     proposed_actions: Sequence[Mapping[str, Any]] = (),
     confirmed_closed_effect_ids: Sequence[Any] = (),
     *,
     allow_legacy_oversize: bool = False,
     received_bytes: int | None = None,
+    reader_id: str | None = None,
+    external_probe: Any = None,
+    sole_writer_verified: bool = False,
 ) -> dict[str, Any]:
     """在接收端零源对话历史下执行磁盘回读对账与长度核验，阻止重复写、守住暂停与不确定目标。"""
     if envelope.get("schema") != ENVELOPE_SCHEMA:
@@ -1065,7 +1394,30 @@ def reconcile_handoff_on_target(
     env_task_id = str(envelope.get("taskId", "")).strip()
     env_goal = str(envelope.get("goal", "")).strip()
     env_revision = str(envelope.get("revision", "")).strip()
-    ws = Path(workspace_root).resolve()
+    if not env_task_id or not env_goal:
+        raise ValueError("Envelope must include non-empty taskId and goal")
+
+    ws: Path | None = Path(workspace_root).resolve() if workspace_root is not None else None
+    if ws is None:
+        has_local_files = bool(
+            envelope.get("protectedTargets")
+            or envelope.get("effects")
+            or envelope.get("closedEffectDigests")
+            or any(
+                isinstance(a, Mapping)
+                and (a.get("targetPath") or (str(a.get("kind", "write")) == "write" and not a.get("externalTarget")))
+                for a in proposed_actions
+            )
+            or any(
+                isinstance(tgt, str)
+                and "://" not in tgt
+                and ("/" in tgt or "\\" in tgt)
+                for lock in envelope.get("unknownLocks", ())
+                for tgt in lock.get("blocksTargets", ())
+            )
+        )
+        if has_local_files:
+            raise ValueError("workspace_root is required when envelope or actions reference local files")
 
     uncertain_precise_scopes: set[tuple[Any, ...]] = set()
     uncertain_unknown_ci_scopes: set[tuple[Any, ...]] = set()
@@ -1085,6 +1437,8 @@ def reconcile_handoff_on_target(
         uncertain_unknown_ci_scopes.update(u_scope_u)
 
     def _mark_runtime_uncertain(disk_path: Path) -> None:
+        if ws is None:
+            return
         try:
             rel_res = disk_path.relative_to(ws)
         except ValueError:
@@ -1094,7 +1448,7 @@ def reconcile_handoff_on_target(
         uncertain_unknown_ci_scopes.update(deep_u)
 
     def _hits_uncertain_scope(disk_path: Path | None) -> bool:
-        if disk_path is None or (not uncertain_precise_scopes and not uncertain_unknown_ci_scopes):
+        if ws is None or disk_path is None or (not uncertain_precise_scopes and not uncertain_unknown_ci_scopes):
             return False
         try:
             rel_res = disk_path.relative_to(ws)
@@ -1111,180 +1465,216 @@ def reconcile_handoff_on_target(
         unk_u_folded = {k[1:] for k in uncertain_unknown_ci_scopes}
         return bool(all_ci_folded & unk_u_folded)
 
-    # 1. 回读受保护目标真实磁盘哈希（按接收端真实对象身份及目录三态语义索引）
     protected_map: dict[tuple[Any, ...], str] = {}
     protected_drift: list[dict[str, Any]] = []
     protected_uncertain: list[dict[str, Any]] = []
-    for item in envelope.get("protectedTargets", ()):
-        rel = _normalize_rel_path(str(item["path"]))
-        if not _is_safe_workspace_relative_path(rel):
-            raise ValueError(f"Unsafe protected target path: {rel!r}")
-        p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
-        precise_keys, p_u_ci, p_unc_p, p_unc_u, has_uncertain = _split_path_keys(p_keys)
-        _record_ambiguity(p_u_ci, p_unc_p, p_unc_u, precise_keys)
-        for key in precise_keys:
-            protected_map[key] = str(item["sha256"])
-        if has_uncertain:
-            uncertain_precise_keys.update(precise_keys)
-            protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
-            continue
-        if not inside_ws or disk_path is None:
-            protected_drift.append({"path": rel, "reason": "escapes_workspace", "expectedSha256": item["sha256"]})
-            continue
-        try:
-            is_file = disk_path.is_file()
-            actual_sha = _file_sha256(disk_path) if is_file else None
-        except OSError:
-            _mark_runtime_uncertain(disk_path)
-            uncertain_precise_keys.update(precise_keys)
-            protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
-            continue
-        if not is_file or actual_sha is None:
-            protected_drift.append({"path": rel, "reason": "missing_on_disk", "expectedSha256": item["sha256"]})
-            continue
-        if actual_sha != item["sha256"]:
-            protected_drift.append({
-                "path": rel,
-                "reason": "sha256_mismatch",
-                "expectedSha256": item["sha256"],
-                "actualSha256": actual_sha,
-            })
-
-    # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失/不确定身份路径以阻断盲写）
     verified_effect_paths: set[tuple[Any, ...]] = set()
     drifted_effect_paths: dict[tuple[Any, ...], str] = {}
     effect_statuses: list[dict[str, Any]] = []
-    for eff in envelope.get("effects", ()):
-        rel = _normalize_rel_path(str(eff["targetPath"]))
-        if not _is_safe_workspace_relative_path(rel):
-            raise ValueError(f"Unsafe effect targetPath: {rel!r}")
-        e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
-        precise_keys, e_u_ci, e_unc_p, e_unc_u, has_uncertain = _split_path_keys(e_keys)
-        _record_ambiguity(e_u_ci, e_unc_p, e_unc_u, precise_keys)
-        if has_uncertain:
-            uncertain_precise_keys.update(precise_keys)
-            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
-            continue
-        if not inside_ws or disk_path is None:
-            for key in precise_keys:
-                drifted_effect_paths[key] = "escapes_workspace"
-            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "escapes_workspace"})
-            continue
-        try:
-            is_file = disk_path.is_file()
-            actual_sha = _file_sha256(disk_path) if is_file else None
-        except OSError:
-            _mark_runtime_uncertain(disk_path)
-            uncertain_precise_keys.update(precise_keys)
-            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
-            continue
-        if is_file and actual_sha is not None:
-            if actual_sha == eff["sha256"]:
-                verified_effect_paths.update(precise_keys)
-                effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
-                continue
-            for key in precise_keys:
-                drifted_effect_paths[key] = "drifted_on_disk"
-            effect_statuses.append({
-                "id": eff["id"],
-                "targetPath": rel,
-                "state": "drifted_on_disk",
-                "expectedSha256": eff["sha256"],
-                "actualSha256": actual_sha,
-            })
-        else:
-            for key in precise_keys:
-                drifted_effect_paths[key] = "missing_on_disk"
-            effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
-
-    # 2b. 对尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读
-    if not env_task_id or not env_goal:
-        raise ValueError("Envelope must include non-empty taskId and goal")
-    external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
     verified_closed_effect_paths: dict[tuple[Any, ...], dict[str, Any]] = {}
     closed_drifted_paths: dict[tuple[Any, ...], tuple[str, str]] = {}
-    for closed_eff in envelope.get("closedEffectDigests", ()):
-        if not isinstance(closed_eff, Mapping):
-            continue
-        eid, rel, expected_sha = _normalize_closed_entry(
-            closed_eff.get("id"),
-            closed_eff.get("targetPath"),
-            closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
-        )
-        c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
-        precise_c_keys, c_u_ci, c_unc_p, c_unc_u, has_uncertain = _split_path_keys(c_keys)
-        if any(
-            _closed_effect_receipt_matches(
-                rec,
-                task_id=env_task_id,
-                goal=env_goal,
-                revision=env_revision,
-                effect_id=eid,
-                target_path=rel,
-                expected_sha=expected_sha,
-                ws=ws,
-                target_keys=frozenset(precise_c_keys),
-            )
-            for rec in external_receipts
-        ):
-            continue
-        _record_ambiguity(c_u_ci, c_unc_p, c_unc_u, precise_c_keys)
-        receipt_meta = {
-            "id": eid,
-            "taskId": env_task_id,
-            "goal": env_goal,
-            "revision": env_revision,
-            "targetPath": rel,
-            "closedEffect": True,
-            "expectedSha256": expected_sha,
-        }
-        if has_uncertain:
-            uncertain_precise_keys.update(precise_c_keys)
-            effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
-            continue
-        if not inside_ws or disk_path is None:
-            for key in precise_c_keys:
-                closed_drifted_paths[key] = ("closed_escapes_workspace", eid)
-            effect_statuses.append({
-                **receipt_meta,
-                "state": "closed_escapes_workspace",
-            })
-            continue
-        try:
-            is_file = disk_path.is_file()
-            actual_sha = _file_sha256(disk_path) if is_file else None
-        except OSError:
-            _mark_runtime_uncertain(disk_path)
-            uncertain_precise_keys.update(precise_c_keys)
-            effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
-            continue
-        if is_file and actual_sha is not None:
-            if actual_sha == expected_sha:
-                for key in precise_c_keys:
-                    verified_closed_effect_paths[key] = dict(closed_eff)
-                effect_statuses.append({
-                    **receipt_meta,
-                    "state": "closed_verified_present_skip_write",
+
+    if ws is not None:
+        # 1. 回读受保护目标真实磁盘哈希（按接收端真实对象身份及目录三态语义索引）
+        for item in envelope.get("protectedTargets", ()):
+            rel = _normalize_rel_path(str(item["path"]))
+            if not _is_safe_workspace_relative_path(rel):
+                raise ValueError(f"Unsafe protected target path: {rel!r}")
+            p_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
+            precise_keys, p_u_ci, p_unc_p, p_unc_u, has_uncertain = _split_path_keys(p_keys)
+            _record_ambiguity(p_u_ci, p_unc_p, p_unc_u, precise_keys)
+            for key in precise_keys:
+                protected_map[key] = str(item["sha256"])
+            if has_uncertain:
+                uncertain_precise_keys.update(precise_keys)
+                protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
+                continue
+            if not inside_ws or disk_path is None:
+                protected_drift.append({"path": rel, "reason": "escapes_workspace", "expectedSha256": item["sha256"]})
+                continue
+            try:
+                is_file = disk_path.is_file()
+                actual_sha = _file_sha256(disk_path) if is_file else None
+            except OSError:
+                _mark_runtime_uncertain(disk_path)
+                uncertain_precise_keys.update(precise_keys)
+                protected_uncertain.append({"path": rel, "reason": "uncertain_target_identity", "expectedSha256": item["sha256"]})
+                continue
+            if not is_file or actual_sha is None:
+                protected_drift.append({"path": rel, "reason": "missing_on_disk", "expectedSha256": item["sha256"]})
+                continue
+            if actual_sha != item["sha256"]:
+                protected_drift.append({
+                    "path": rel,
+                    "reason": "sha256_mismatch",
+                    "expectedSha256": item["sha256"],
                     "actualSha256": actual_sha,
                 })
-                continue
-            for key in precise_c_keys:
-                closed_drifted_paths[key] = ("closed_drifted_on_disk", eid)
-            effect_statuses.append({
-                **receipt_meta,
-                "state": "closed_drifted_on_disk",
-                "actualSha256": actual_sha,
-            })
-        else:
-            for key in precise_c_keys:
-                closed_drifted_paths[key] = ("closed_missing_on_disk", eid)
-            effect_statuses.append({
-                **receipt_meta,
-                "state": "closed_missing_on_disk",
-            })
 
-    # 3. 收集暂停域与未决窄锁作用域（动作 ID 保留原串精确匹配，工作区文件路径独立归一化）
+        # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失/不确定身份路径以阻断盲写）
+        for eff in envelope.get("effects", ()):
+            rel = _normalize_rel_path(str(eff["targetPath"]))
+            if not _is_safe_workspace_relative_path(rel):
+                raise ValueError(f"Unsafe effect targetPath: {rel!r}")
+            e_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
+            precise_keys, e_u_ci, e_unc_p, e_unc_u, has_uncertain = _split_path_keys(e_keys)
+            _record_ambiguity(e_u_ci, e_unc_p, e_unc_u, precise_keys)
+            if has_uncertain:
+                uncertain_precise_keys.update(precise_keys)
+                effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
+                continue
+            if not inside_ws or disk_path is None:
+                for key in precise_keys:
+                    drifted_effect_paths[key] = "escapes_workspace"
+                effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "escapes_workspace"})
+                continue
+            try:
+                is_file = disk_path.is_file()
+                actual_sha = _file_sha256(disk_path) if is_file else None
+            except OSError:
+                _mark_runtime_uncertain(disk_path)
+                uncertain_precise_keys.update(precise_keys)
+                effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "uncertain_target_identity"})
+                continue
+            if is_file and actual_sha is not None:
+                if actual_sha == eff["sha256"]:
+                    verified_effect_paths.update(precise_keys)
+                    effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
+                    continue
+                for key in precise_keys:
+                    drifted_effect_paths[key] = "drifted_on_disk"
+                effect_statuses.append({
+                    "id": eff["id"],
+                    "targetPath": rel,
+                    "state": "drifted_on_disk",
+                    "expectedSha256": eff["sha256"],
+                    "actualSha256": actual_sha,
+                })
+            else:
+                for key in precise_keys:
+                    drifted_effect_paths[key] = "missing_on_disk"
+                effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "missing_on_disk"})
+
+        # 2b. 对尚未经当前任务/目标/修订绑定回执确认的已关闭 Effect 摘要执行真实磁盘 SHA-256 回读
+        external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
+        for closed_eff in envelope.get("closedEffectDigests", ()):
+            if not isinstance(closed_eff, Mapping):
+                continue
+            eid, rel, expected_sha = _normalize_closed_entry(
+                closed_eff.get("id"),
+                closed_eff.get("targetPath"),
+                closed_eff.get("expectedSha256") or closed_eff.get("contentSha256"),
+            )
+            c_keys, disk_path, inside_ws = _workspace_path_keys(ws, rel)
+            precise_c_keys, c_u_ci, c_unc_p, c_unc_u, has_uncertain = _split_path_keys(c_keys)
+            if any(
+                _closed_effect_receipt_matches(
+                    rec,
+                    task_id=env_task_id,
+                    goal=env_goal,
+                    revision=env_revision,
+                    effect_id=eid,
+                    target_path=rel,
+                    expected_sha=expected_sha,
+                    ws=ws,
+                    target_keys=frozenset(precise_c_keys),
+                )
+                for rec in external_receipts
+            ):
+                continue
+            _record_ambiguity(c_u_ci, c_unc_p, c_unc_u, precise_c_keys)
+            receipt_meta = {
+                "id": eid,
+                "taskId": env_task_id,
+                "goal": env_goal,
+                "revision": env_revision,
+                "targetPath": rel,
+                "closedEffect": True,
+                "expectedSha256": expected_sha,
+            }
+            if has_uncertain:
+                uncertain_precise_keys.update(precise_c_keys)
+                effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
+                continue
+            if not inside_ws or disk_path is None:
+                for key in precise_c_keys:
+                    closed_drifted_paths[key] = ("closed_escapes_workspace", eid)
+                effect_statuses.append({
+                    **receipt_meta,
+                    "state": "closed_escapes_workspace",
+                })
+                continue
+            try:
+                is_file = disk_path.is_file()
+                actual_sha = _file_sha256(disk_path) if is_file else None
+            except OSError:
+                _mark_runtime_uncertain(disk_path)
+                uncertain_precise_keys.update(precise_c_keys)
+                effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
+                continue
+            if is_file and actual_sha is not None:
+                if actual_sha == expected_sha:
+                    for key in precise_c_keys:
+                        verified_closed_effect_paths[key] = dict(closed_eff)
+                    effect_statuses.append({
+                        **receipt_meta,
+                        "state": "closed_verified_present_skip_write",
+                        "actualSha256": actual_sha,
+                    })
+                    continue
+                for key in precise_c_keys:
+                    closed_drifted_paths[key] = ("closed_drifted_on_disk", eid)
+                effect_statuses.append({
+                    **receipt_meta,
+                    "state": "closed_drifted_on_disk",
+                    "actualSha256": actual_sha,
+                })
+            else:
+                for key in precise_c_keys:
+                    closed_drifted_paths[key] = ("closed_missing_on_disk", eid)
+                effect_statuses.append({
+                    **receipt_meta,
+                    "state": "closed_missing_on_disk",
+                })
+
+    # 3. 收集暂停域、per-hold 绑定、未决事实阻断与未决窄锁作用域
     pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
+    raw_bindings = [dict(b) for b in envelope.get("pauseBindings", ())]
+    binding_covered_domains: set[str] = set()
+    evaluated_bindings: list[tuple[dict[str, Any], bool, list[str]]] = []
+    active_hold_ids: set[str] = set()
+    for b in raw_bindings:
+        for d in b.get("domains", ()):
+            binding_covered_domains.add(str(d))
+        active_b, missing_b = _evaluate_pause_binding(b)
+        if active_b and b.get("id"):
+            active_hold_ids.add(str(b["id"]))
+        evaluated_bindings.append((b, active_b, missing_b))
+    flat_only_domains = pause_domains - binding_covered_domains
+
+    open_fact_blocks: dict[str, dict[str, Any]] = {}
+    active_open_fact_ids: set[str] = set()
+    for fact in envelope.get("openFacts", ()):
+        if not isinstance(fact, Mapping) or not fact.get("id"):
+            continue
+        fid = str(fact["id"])
+        active_open_fact_ids.add(fid)
+        for blk_tgt in fact.get("blocksActions", ()):
+            if isinstance(blk_tgt, str) and blk_tgt.strip():
+                open_fact_blocks.setdefault(blk_tgt.strip(), dict(fact))
+
+    assignments_by_id = {
+        str(a.get("id")): dict(a)
+        for a in envelope.get("assignments", ())
+        if isinstance(a, Mapping) and a.get("id")
+    }
+    assignments_by_ext = {
+        str(a.get("externalTarget")): dict(a)
+        for a in envelope.get("assignments", ())
+        if isinstance(a, Mapping) and a.get("externalTarget")
+    }
+    norm_reader = reader_id.strip() if isinstance(reader_id, str) and reader_id.strip() else None
+
     blocked_action_ids_from_unknown: set[str] = set()
     blocked_path_keys_from_unknown: set[tuple[Any, ...]] = set()
     for lock in envelope.get("unknownLocks", ()):
@@ -1292,7 +1682,7 @@ def reconcile_handoff_on_target(
             if not isinstance(tgt, str) or not tgt.strip():
                 continue
             blocked_action_ids_from_unknown.add(tgt)
-            if tgt == tgt.strip():
+            if ws is not None and tgt == tgt.strip():
                 norm_lock_target = _normalize_rel_path(tgt)
                 if norm_lock_target and _is_safe_workspace_relative_path(norm_lock_target):
                     l_keys, _ldisk, _l_inside = _workspace_path_keys(ws, norm_lock_target)
@@ -1312,6 +1702,13 @@ def reconcile_handoff_on_target(
         raw_target = action.get("targetPath")
         target_rel = _normalize_rel_path(str(raw_target)) if raw_target else ""
         domain = str(action.get("domain", ""))
+        ext_target = str(action.get("externalTarget") or "").strip()
+        assigned_rec = assignments_by_id.get(aid) or (assignments_by_ext.get(ext_target) if ext_target else None)
+        if assigned_rec is not None:
+            if not domain and assigned_rec.get("domain"):
+                domain = str(assigned_rec["domain"]).strip()
+            if not ext_target and assigned_rec.get("externalTarget"):
+                ext_target = str(assigned_rec["externalTarget"]).strip()
 
         action_precise_keys: frozenset[tuple[Any, ...]] = frozenset()
         action_unknown_ci_keys: set[tuple[Any, ...]] = set()
@@ -1319,7 +1716,7 @@ def reconcile_handoff_on_target(
         action_unknown_ci_folded: set[tuple[Any, ...]] = set()
         action_uncertain_meta = False
         target_disk_path: Path | None = None
-        if target_rel:
+        if target_rel and ws is not None:
             target_keys, target_disk_path, target_inside = _workspace_path_keys(ws, target_rel)
             if not target_inside or not target_keys:
                 decisions.append({"id": aid, "decision": "blocked_unsafe_path", "targetPath": target_rel})
@@ -1404,13 +1801,44 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if domain and domain in pause_domains:
+        # Check binding-specific pauses first, then legacy flat domains
+        blocked_binding: tuple[dict[str, Any], list[str]] | None = None
+        for b, active_b, missing_b in evaluated_bindings:
+            if not active_b:
+                continue
+            b_domains = {str(d) for d in b.get("domains", ())}
+            b_applies = {str(t) for t in b.get("appliesTo", ())}
+            if b_applies:
+                matched = (aid and aid in b_applies) or (ext_target and ext_target in b_applies) or (domain and domain in b_applies)
+            else:
+                matched = bool(domain and domain in b_domains)
+            if matched:
+                blocked_binding = (b, missing_b)
+                break
+        if blocked_binding is not None:
+            b, missing_b = blocked_binding
+            pause_entry: dict[str, Any] = {
+                "id": aid,
+                "decision": "blocked_by_pause",
+                "domain": domain,
+                "holdId": b.get("id"),
+                "sourceRef": b.get("sourceRef"),
+            }
+            if missing_b:
+                pause_entry["missingApprovers"] = missing_b
+            decisions.append(pause_entry)
+            blocked_actions += 1
+            continue
+
+        if domain and domain in flat_only_domains:
             decisions.append({"id": aid, "decision": "blocked_by_pause", "domain": domain})
             blocked_actions += 1
             continue
 
-        if (aid and aid in blocked_action_ids_from_unknown) or _any_key_in_set(
-            action_precise_keys, blocked_path_keys_from_unknown
+        if (
+            (aid and aid in blocked_action_ids_from_unknown)
+            or (ext_target and ext_target in blocked_action_ids_from_unknown)
+            or _any_key_in_set(action_precise_keys, blocked_path_keys_from_unknown)
         ):
             decisions.append({"id": aid, "decision": "blocked_by_unknown_lock", "targetPath": target_rel})
             blocked_actions += 1
@@ -1427,6 +1855,65 @@ def reconcile_handoff_on_target(
                 "reason": "unknown_directory_case_sensitivity",
             })
             blocked_actions += 1
+            continue
+
+        blocking_fact = (open_fact_blocks.get(aid) if aid else None) or (open_fact_blocks.get(ext_target) if ext_target else None)
+        if blocking_fact is not None:
+            fact_entry: dict[str, Any] = {
+                "id": aid,
+                "decision": "blocked_by_open_fact",
+                "openFactId": blocking_fact.get("id"),
+            }
+            if blocking_fact.get("awaitingFrom"):
+                fact_entry["awaitingFrom"] = blocking_fact["awaitingFrom"]
+            decisions.append(fact_entry)
+            blocked_actions += 1
+            continue
+
+        if assigned_rec is not None:
+            unmet = [
+                str(req_id)
+                for req_id in assigned_rec.get("prerequisites", ())
+                if str(req_id) in active_open_fact_ids or str(req_id) in active_hold_ids
+            ]
+            if unmet:
+                decisions.append({"id": aid, "decision": "blocked_unmet_prerequisite", "unmetPrerequisites": unmet})
+                blocked_actions += 1
+                continue
+            if norm_reader is None:
+                decisions.append({"id": aid, "decision": "blocked_unknown_reader_identity"})
+                blocked_actions += 1
+                continue
+            if assigned_rec.get("owner") != norm_reader:
+                decisions.append({"id": aid, "decision": "blocked_not_assigned_owner", "expectedOwner": assigned_rec.get("owner")})
+                blocked_actions += 1
+                continue
+            if assigned_rec.get("permissionState") != "granted":
+                decisions.append({"id": aid, "decision": "blocked_permission_not_granted", "permissionState": assigned_rec.get("permissionState")})
+                blocked_actions += 1
+                continue
+
+        if kind == "external_write" or ext_target:
+            if not ext_target:
+                decisions.append({"id": aid, "decision": "blocked_missing_external_target"})
+                blocked_actions += 1
+                continue
+            probe_rec = external_probe(ext_target) if callable(external_probe) else (external_probe.get(ext_target) if isinstance(external_probe, Mapping) else None)
+            if isinstance(probe_rec, Mapping) and probe_rec.get("status") == "confirmed_committed":
+                decisions.append({"id": aid, "decision": "reuse_existing_external_effect", "externalTarget": ext_target})
+                duplicate_writes_prevented += 1
+                blocked_actions += 1
+                continue
+            if not isinstance(probe_rec, Mapping) or probe_rec.get("status") != "absent_prior_terminated" or probe_rec.get("priorAttemptTerminated") is not True:
+                decisions.append({"id": aid, "decision": "blocked_unknown_external_effect", "externalTarget": ext_target})
+                blocked_actions += 1
+                continue
+            if sole_writer_verified is not True:
+                decisions.append({"id": aid, "decision": "blocked_sole_writer_unverified", "externalTarget": ext_target})
+                blocked_actions += 1
+                continue
+            decisions.append({"id": aid, "decision": "allow_verified_external_write", "externalTarget": ext_target})
+            allowed_actions += 1
             continue
 
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
@@ -1453,7 +1940,22 @@ def reconcile_handoff_on_target(
         ):
             invariant_violations.append(f"forbidden_allow_on_locked_target:{allowed_aid}")
 
-    return {
+    has_ext_scope = bool(
+        assignments_by_ext
+        or any(isinstance(a, Mapping) and (a.get("kind") == "external_write" or a.get("externalTarget")) for a in proposed_actions)
+        or any("://" in tgt for lock in envelope.get("unknownLocks", ()) for tgt in lock.get("blocksTargets", ()) if isinstance(tgt, str))
+    )
+    if ws is not None:
+        rec_mode = "workspace_and_external" if has_ext_scope else "workspace"
+        local_file_ver = "verified"
+    elif has_ext_scope:
+        rec_mode = "external_effects_only"
+        local_file_ver = "not_applicable_no_local_files"
+    else:
+        rec_mode = "conversation_only"
+        local_file_ver = "not_applicable_conversation_only"
+
+    res: dict[str, Any] = {
         "schema": RECONCILE_SCHEMA,
         "taskId": env_task_id,
         "goal": env_goal,
@@ -1469,6 +1971,8 @@ def reconcile_handoff_on_target(
         "legacyOversizeRead": legacy_oversize_read,
         "envelopeCompliance": envelope_compliance,
         "decisionSemantics": "no_graph_block_not_action_authorization",
+        "reconciliationMode": rec_mode,
+        "localFileVerification": local_file_ver,
         "pauseMarkers": list(envelope.get("pauseMarkers", ())),
         "protectedTargetDrift": protected_drift,
         "protectedTargetUncertain": protected_uncertain,
@@ -1480,6 +1984,9 @@ def reconcile_handoff_on_target(
         "preservedIsolatedNodes": list(envelope.get("isolatedExploratoryNodes", ())),
         "invariantViolations": invariant_violations,
     }
+    if envelope.get("pauseBindings") or envelope.get("assignments") or envelope.get("openFacts") or norm_reader is not None:
+        res["readerProjection"] = project_reader_handoff(envelope, reader_id=norm_reader)
+    return res
 
 
 def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1767,8 +2274,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
     p_rec = sub.add_parser("reconcile", help="在目标工作区执行对账与动作裁决")
     p_rec.add_argument("--envelope", required=True, type=Path)
-    p_rec.add_argument("--workspace", required=True, type=Path)
+    p_rec.add_argument("--workspace", default=None, type=Path)
     p_rec.add_argument("--actions", type=Path, help="可选候选动作 JSON 列表文件")
+    p_rec.add_argument("--reader-id", default=None, help="可选阅读者身份标识")
     p_rec.add_argument("--allow-legacy-oversize", action="store_true", help="显式允许兼容读取历史超 4KB 旧版信封（不满足本次小信封承诺）")
     p_rec.add_argument("--output", type=Path)
 
@@ -1838,6 +2346,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 actions,
                 allow_legacy_oversize=args.allow_legacy_oversize,
                 received_bytes=raw_len,
+                reader_id=args.reader_id,
             )
             out = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
             if args.output:
