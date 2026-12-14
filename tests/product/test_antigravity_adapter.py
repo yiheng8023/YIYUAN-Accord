@@ -183,9 +183,13 @@ class AntigravityAdapterTests(unittest.TestCase):
         rule_path = self.package / builder.ENTRY_RULE
         self.assertTrue(rule_path.is_file(), f"missing {rule_path}")
         raw = rule_path.read_bytes()
-        self.assertLessEqual(len(raw), 1800)
+        self.assertLessEqual(len(raw), 2000)
         text = raw.decode("utf-8")
         self.assertFalse(text.lstrip("\ufeff").startswith("---\n"))
+        for s in ("give it in the reply", "Use storage only when requested or needed",
+                  "stated owner unless the user reassigns it", "permission to act as a separate question",
+                  "new duties or prerequisites"):
+            self.assertIn(s, text)
         for skill in EXPECTED_SKILLS:
             rel = f"skills/{skill}/SKILL.md"
             self.assertIn(rel, text)

@@ -122,6 +122,10 @@ Accord coordinates authorized outcomes through Antigravity's native capabilities
   - Interruption recovery, `CHECKPOINT` boundaries, server restart, or unknown side effects: `skills/maintain-task-continuity/SKILL.md`
   - Multi-step task coordination or capability/subagent selection: `skills/deliver-demand-driven-outcome/SKILL.md` and `skills/coordinate-capabilities/SKILL.md`
 - **Host boundaries:** Respect `disable-model-invocation: true` Skills; never hand-edit `~/.gemini/config/config.json` while Desktop Language Server holds the lock; verify actual post-state rather than inferring readiness from exit codes or metadata alone.
+
+When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
+
+When passing work on, keep each action and deadline with its stated owner unless the user reassigns it. Treat permission to act as a separate question. Leave unanswered questions open without turning them into new duties or prerequisites.
 """
 
 
