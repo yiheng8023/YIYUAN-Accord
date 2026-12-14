@@ -1109,6 +1109,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   survives extraction, what the note says and what the reader intends to do.
   The agent reconciles these differences with the sources. A single approval
   can leave both another person's decision and a physical condition open.
+  [Check each action](../research/evaluations/accord-toggle-v1.md#duty-check-3321)
+  in the structured result and the note. Permission to move equipment after
+  a test leaves two questions open. Who must move it? Who runs the test?
   To review a changed file, pass its exact repository-relative path to
   `--focus`, for example `plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs`
   or `docs/operations/ACCEPTANCE-v3.3.md`. The result pins the file bytes

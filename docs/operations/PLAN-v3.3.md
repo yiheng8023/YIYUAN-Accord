@@ -53,7 +53,7 @@
 
 [r255](#role-history-3321) 区分同一账号里的角色。后来发现，即使负责人没变，写便条时也会把一人的同意扩大到所有条件。让 agent 对照原委托和补充材料，核清这次改变了谁的哪项职责、何时生效、还有什么条件。只改有依据的部分。由 agent 处理提取和复核分歧，用户只需做原材料不能代替的决定。[交接验收](ACCEPTANCE-v3.3.md#entry-comparison-3321) · [维护图](../architecture.md#querying-the-local-views)沿用已有的 `scenario:idea-without-a-plan`，本次修订后，19 个准入案例的定义摘要均与 [#40 和 #41 的组合](https://github.com/yiheng8023/YIYUAN-Accord/commit/c14c650493f8a5a1a5bd8c2afbb64f02cee4a6c3)一致。
 
-- **Pi** 的[隔离对照](../../research/evaluations/accord-toggle-v1.md#scoped-changes-3321)中，只给修订者看补充内容会漏掉原来的共同确认要求。保留原条件后，读者能区分需要谁确认和还要等什么。默认入口不变。下一步核正常会话里谁能发现并纠正同名误派、尚未生效的改派和无依据的承诺。比较收件人实际理解、返工和总用量。
+- **Pi** 的[隔离对照](../../research/evaluations/accord-toggle-v1.md#scoped-changes-3321)中，只给修订者看补充内容会漏掉原来的共同确认要求。保留原条件后，读者能区分需要谁确认和还要等什么。[盲审](../../research/evaluations/accord-toggle-v1.md#duty-check-3321)能改正同名误派，也会凭空增加检查任务。下一步在 Pi 普通会话里让 agent 自行找出动作，分清许可、分工和前提，再核成品和接收人的理解。比较漏项、返工和总用量，暂保留默认入口。
 - **Antigravity** 的 [#40 修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/40#issuecomment-7692468572)已通过独立复核。原规则通过，六处改变原意的变体均被拒绝。与 [#41](https://github.com/yiheng8023/YIYUAN-Accord/pull/41) 组合后，13 份文件仅清单与 README 中的预览版本标注有变化。保留跨入口实测和分发审查。
 - **Codex** 的[同文件长会话](#codex-refresh-3321)已从原检查点分段核对权限摘要，直至一次混合更新后的完整快照。继续用正式读取器逐段核对来源和顺序。保留暂停、未决项、原写权和 96 MiB 上限。
 
