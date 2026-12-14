@@ -70,6 +70,57 @@ def project_handoff(original, reviewed_changes):
     return result
 
 
+def handoff_for_reader(original, reviewed_changes, *, reader):
+    """Show the named reader's work alongside the current assignments.
+
+    Use the same reviewed identity for an owner and reader, resolving aliases
+    upstream. Keep unknown owners explicit. An assignment can still be on hold.
+    Never infer an owner from a deadline, approval, report or delivery address.
+    """
+    if not isinstance(reader, str) or not reader.strip():
+        raise ValueError("expected a known reader")
+    actions = project_handoff(original, reviewed_changes)
+    return {
+        "reader": reader,
+        "assigned": [name for name, row in actions.items() if row["owner"] == reader],
+        "unknownOwners": [name for name, row in actions.items() if row["owner"] is None],
+        "actions": actions,
+    }
+
+
+def check_handoff_excerpts(reviewed_rows, selection):
+    """Compare a proposed partition with independent decisions on the same input.
+
+    The caller fixes source order, attribution, excerpt boundaries and review
+    decisions before scoring. Only identifiers may come from the tested agent.
+    Disagreement returns positions for diagnosis, never a partial draft. This
+    does not confer permission to share text or act on it.
+    """
+    rows = list(reviewed_rows)
+    expected = set()
+    for i, (phase, text, keep) in enumerate(rows, 1):
+        if (phase not in ("start", "next", "source") or not isinstance(text, str)
+                or not text.strip() or type(keep) is not bool):
+            raise ValueError("expected original, update or report text with a reviewed decision")
+        if keep:
+            expected.add(i)
+    if not expected:
+        raise ValueError("no reviewed excerpts to compare")
+    if (not isinstance(selection, dict) or selection.keys() != {"include", "omit", "review"}
+            or not all(isinstance(group, list) for group in selection.values())):
+        raise ValueError("expected include, omit and review lists")
+    ids = [i for group in selection.values() for i in group]
+    if any(type(i) is not int for i in ids) or sorted(ids) != list(range(1, len(rows) + 1)):
+        raise ValueError("classify every source position exactly once")
+    chosen = set(selection["include"])
+    pending = sorted(selection["review"])
+    quotes = []
+    if not pending and chosen == expected:
+        quotes = [(phase, text) for phase, text, keep in rows if keep]
+    return {"missing": sorted(expected.intersection(selection["omit"])),
+            "extra": sorted(chosen - expected), "review": pending, "quotes": quotes}
+
+
 def native_request_evidence(request, key, *, turn_id):
     """Fingerprint an observed initial Codex request with a key shared by both arms.
 

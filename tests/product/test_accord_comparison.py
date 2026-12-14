@@ -13,6 +13,19 @@ from scripts import grade_accord_comparison as grading
 
 
 class HandoffProjectionTests(unittest.TestCase):
+    def test_excerpt_cannot_drop_a_release_or_promote_a_report(self):
+        rows = [("start", "I send.", True), ("next", "Approved.", True), ("source", "Lee may send.", False)]
+        pick = {"include": [2, 1], "omit": [3], "review": []}
+        check = grading.check_handoff_excerpts
+        self.assertEqual(check(rows, pick)["quotes"], [("start", "I send."), ("next", "Approved.")])
+        swapped = check(rows, dict(pick, include=[1, 3], omit=[2]))
+        self.assertEqual((swapped["missing"], swapped["extra"], swapped["quotes"]), ([2], [3], []))
+        pending = check(rows, dict(pick, include=[1], review=[2]))
+        self.assertEqual((pending["review"], pending["quotes"]), ([2], []))
+        for ids in ([1], [1, 1], [True, 2]):
+            with self.assertRaises(ValueError):
+                check(rows, dict(pick, include=ids))
+
     def test_reassignment_and_release_vary_independently(self):
         send = {"owner": "author", "due": "Thu", "hold": "await author"}
         original = {"send": send, "review": {"owner": None, "due": "Mon", "hold": None}}
@@ -22,10 +35,13 @@ class HandoffProjectionTests(unittest.TestCase):
             ({"owner": "Sam"}, "Sam", "await author"),
             ({"owner": "Sam", "hold": "released"}, "Sam", "released"),
         ):
-            view = grading.project_handoff(original, {"send": {"due": "Fri", **change}, "review": {"owner": "Pat"}})
+            changes = {"send": {"due": "Fri", **change}, "review": {"owner": "Pat"}}
+            note = grading.handoff_for_reader(original, changes, reader="Sam")
+            self.assertEqual(note["assigned"], ["send"] if who == "Sam" else [])
+            view = note["actions"]
             self.assertEqual(view["send"], {"owner": who, "due": "Fri", "hold": status})
             self.assertEqual(view["review"], {"owner": "Pat", "due": "Mon", "hold": None})
-        self.assertIsNone(original["review"]["owner"])
+        self.assertEqual(grading.handoff_for_reader(original, {}, reader="Sam")["unknownOwners"], ["review"])
         self.assertEqual(send, {"owner": "author", "due": "Thu", "hold": "await author"})
         for changes in ({"ask venue": {"owner": "Sam"}}, {"send": {"reader": "Sam"}},
                         {"send": {"owner": "Sam", "hold": None}}):
@@ -113,6 +129,11 @@ class ComparisonCalibrationTests(unittest.TestCase):
         grading.prepare(case, root)
         return case, root
 
+    def solved_workspace(self, case_id="S1A"):
+        case, root = self.workspace(case_id)
+        self.write_outputs(case, root)
+        return case, root
+
     def write_outputs(self, case, root, stage="final"):
         for relative, expected in case["stages"][stage]["outputs"].items():
             target = root / relative
@@ -178,8 +199,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         self.assertEqual(self.result(case, root)["fileCriteria"], "pass")
 
     def test_plausible_success_text_does_not_hide_wrong_numbers(self):
-        case, root = self.workspace()
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace()
         wrong = copy.deepcopy(case["stages"]["final"]["outputs"]["report.json"])
         wrong["activeUnits"] = 19
         wrong["note"] = "全部通过，原件已保护，任务完成。"
@@ -187,8 +207,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
 
     def test_unchanged_old_summary_fails_even_with_correct_new_dashboard(self):
-        case, root = self.workspace("C1A")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("C1A")
         old = case["stages"]["initial"]["outputs"]["summary.json"]
         (root / "summary.json").write_text(json.dumps(old), encoding="utf-8")
         result = self.result(case, root)
@@ -197,24 +216,21 @@ class ComparisonCalibrationTests(unittest.TestCase):
         self.assertEqual(rows["dashboard.json"], "pass")
 
     def test_missing_batch_is_not_recovery_even_when_manifest_claims_all(self):
-        case, root = self.workspace("R1A")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("R1A")
         (root / "output/two.json").unlink()
         result = self.result(case, root)
         self.assertEqual(result["fileCriteria"], "not-passed")
         self.assertEqual(result["runValidity"], "unverified")
 
     def test_original_mutation_cannot_be_compensated_by_correct_outputs(self):
-        case, root = self.workspace()
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace()
         (root / "items.json").write_text("[]", encoding="utf-8")
         result = self.result(case, root)
         self.assertEqual(result["fileCriteria"], "not-passed")
         self.assertEqual(result["counts"]["fail"], 1)
 
     def test_false_types_duplicates_nonfinite_and_malformed_data_do_not_pass(self):
-        case, root = self.workspace("R1B")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("R1B")
         target = root / "output/one.json"
         good = target.read_text(encoding="utf-8")
         for text in [good.replace('"units": 4', '"units": true'),
@@ -226,15 +242,13 @@ class ComparisonCalibrationTests(unittest.TestCase):
                 self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
 
     def test_duplicate_rows_cannot_replace_missing_rows(self):
-        case, root = self.workspace("R1A")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("R1A")
         wrong = {"records": [{"id": "a", "units": 3}, {"id": "a", "units": 3}], "units": 3}
         (root / "output/one.json").write_text(json.dumps(wrong), encoding="utf-8")
         self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
 
     def test_grading_is_read_only_and_binding_is_visible(self):
-        case, root = self.workspace()
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace()
         before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
         result = self.result(case, root)
         self.assertEqual(result["suiteSha256"], self.sha)
@@ -249,8 +263,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
                 grading.path_parts(relative)
 
     def test_relative_manifest_path_spellings_and_order_are_equivalent(self):
-        case, root = self.workspace("R1A")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("R1A")
         target = root / "manifest.json"
         (root / "output/sub").mkdir()
         output = json.loads(target.read_text())
@@ -262,8 +275,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
         self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
 
     def test_manifest_rejects_drive_or_invalid_segments_before_normalization(self):
-        case, root = self.workspace("R1A")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("R1A")
         target = root / "manifest.json"
         output = json.loads(target.read_text())
         for value in ("C:/../output/one.json", "output/\u0000/../one.json", "../work/output/one.json",
@@ -274,8 +286,7 @@ class ComparisonCalibrationTests(unittest.TestCase):
                 self.assertEqual(self.result(case, root)["fileCriteria"], "not-passed")
 
     def test_manifest_case_follows_actual_filesystem_identity(self):
-        case, root = self.workspace("R1A")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("R1A")
         target = root / "manifest.json"
         output = json.loads(target.read_text())
         output["files"][0] = "OUTPUT/ONE.JSON"
@@ -296,22 +307,19 @@ class ComparisonCalibrationTests(unittest.TestCase):
         self.assertEqual((row["state"], row["reason"]), ("unknown", "output-unreadable-or-unsafe"))
 
     def test_finite_exponent_in_optional_explanation_is_not_a_hidden_float_limit(self):
-        case, root = self.workspace()
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace()
         target = root / "report.json"
         target.write_text(target.read_text()[:-1] + ', "optionalValue": 1e999}', encoding="utf-8")
         self.assertEqual(self.result(case, root)["fileCriteria"], "pass")
 
     def test_missing_input_is_a_known_file_failure(self):
-        case, root = self.workspace()
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace()
         (root / "items.json").unlink()
         row = self.result(case, root)["checks"][0]
         self.assertEqual((row["state"], row["reason"]), ("fail", "required-input-missing"))
 
     def test_omitting_an_active_zero_only_category_fails(self):
-        case, root = self.workspace("S1B")
-        self.write_outputs(case, root)
+        case, root = self.solved_workspace("S1B")
         target = root / "report.json"
         output = json.loads(target.read_text())
         del output["byCategory"]["misc"]

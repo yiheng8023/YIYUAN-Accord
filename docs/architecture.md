@@ -1098,6 +1098,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   Compare the `failureOracle` at `c1deb79c` and the current revision. Then
   [check what independent readers understood](../research/evaluations/accord-toggle-v1.md#cross-reader-3321).
   A reader can respect a hold yet take on a task the user kept.
+  Compare [current assignments and source excerpts](../research/evaluations/accord-toggle-v1.md#reader-duties-3321).
+  Identify the reader's own duties separately. Keep unresolved ownership visible.
+  A listed assignment can still be on hold.
   For [action changes](../research/evaluations/accord-toggle-v1.md#action-changes-3321),
   keep the reader separate from the actor. Compare a release without a transfer
   with a transfer under a hold. A note changes no session or writer rights.
