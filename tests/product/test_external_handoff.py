@@ -130,10 +130,17 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   if(mode==='inflight')basis.quiescence.noInFlightEffects=false;
   if(mode==='stale-lease'){
    const s=recorder.read('transfer-1','review-scope');recorder.compareAndSet('transfer-1',s.revision,s.state,s.lease);}
-  if(mode==='cancel-idle'){await operation.cancel('root cancelled');throw Object.assign(Error('cancelled'),{code:'CANCELLED'});}
-  await operation.commit({evidenceRef:'root-reviewed-intake'});
-  if(mode==='paused')basis.paused=true;
-  await operation.release({evidenceRef:'root-reviewed-first-continuation'});
+  if(mode==='cancel-idle'){
+    const next=operation.inspect().revision+1;
+    const stops=await Promise.all([operation.cancel('pause'),operation.cancel('EOF')]);
+    stops.push(await operation.cancel('late'));
+    for(const stop of stops)
+      require('node:assert/strict').deepEqual([stop.failure.cancelReason,stop.revision],['pause',next]);
+  }else{
+    await operation.commit({evidenceRef:'root-reviewed-intake'});
+    if(mode==='paused')basis.paused=true;
+    await operation.release({evidenceRef:'root-reviewed-first-continuation'});
+  }
  }catch(e){error={code:e.code,message:e.message};}
   if(cancellation)await cancellation;
   let retry=null;
@@ -317,13 +324,14 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertTrue(result['closed'])
 
     def test_cancel_during_intake_and_while_idle_closes_only_owned_target(self):
-        for mode in ["cancel-intake", "cancel-idle"]:
+        for mode, expected in [("cancel-intake", "CANCELLED"), ("cancel-idle", None)]:
             with self.subTest(mode=mode):
                 result = self.run_scenario(mode)
-                self.assertEqual(result["error"]["code"], "CANCELLED")
+                error = result["error"]
+                self.assertEqual(error and error["code"], expected, error)
                 self.assertEqual(result["state"]["phase"], "cancelled-held")
                 self.assertEqual(result["state"]["writer"], "source")
-                self.assertTrue(result["closed"])
+                self.assertEqual((result["closed"], result["closeCount"]), (True, 1))
 
     def test_cancel_during_old_peer_close_does_not_start_replacement(self):
         result = self.run_scenario('cancel-write-transition')

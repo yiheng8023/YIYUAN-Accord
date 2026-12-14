@@ -321,6 +321,8 @@ function createExternalHandoff(options) {
     clearTimeout(deadlineTimer);
     let closure = null, closureError = null;
     try { closure = await closeNative(); } catch (e) { closureError = e.code || 'NATIVE_CLOSE_UNVERIFIED'; }
+    // Concurrent stops can resume from the same close.
+    if (state.phase === 'cancelled-held') return;
     const failed = {phase: cancelled ? 'cancelled-held' : 'held',
       failure: state.failure || {code: error.code || 'EXTERNAL_HANDOFF_FAILED', cancelReason, closureError,
         priorPhase: state.phase}, nativeClosed: closure};
@@ -470,7 +472,7 @@ function createExternalHandoff(options) {
   async function cancel(reason) {
     if (!text(reason)) reject('CANCEL_REASON_REQUIRED');
     if (state.phase === 'completed') return inspect();
-    cancelled = true; cancelReason = reason;
+    cancelled = true; cancelReason ??= reason;
     startCancellation.abort(Object.assign(new Error('CANCELLED'), {code: 'CANCELLED'}));
     clearTimeout(deadlineTimer);
     // Only this executor's process is closed; no source, daemon or foreign PID.

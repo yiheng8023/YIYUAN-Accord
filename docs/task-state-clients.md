@@ -16,6 +16,8 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 ## 调用前：取得可用的最新观察
 
+从 `3.3.21-dev.6` 起，执行器收到重叠的取消请求时保留首次取消原因。例如，来源输入变化已触发取消，随后关闭 MCP 连接，`failure.cancelReason` 仍指向输入或权限变化。用 `stateEvidence` 回查实际原因，分别核对接收进程是否退出、写权和待查效果。相同的取消记录不能证明任务没有写出文件。[受控复核](../research/evaluations/accord-toggle-v1.md#overlapping-stops-3321)
+
 先判断任务是否有文件交付。新任务只需要在对话里给出结论时，直接在原生对话中保留暂停条件、未完事项和下一步。不要编造文件路径，也不要为此创建空文件。已有检查点时，先核对原合同，保留仍有效的输出要求和暂停条件。
 
 `bind` 至少需要一个约定的交付文件路径。文件可以稍后创建。没有受保护输入时可传 `inputs: []`。在 `3.3.21-dev.4` 中，其他参数有效但传入 `outputs: []` 时，MCP 返回 `invalid-task-state-binding` 和 `effect: "not-requested"`，并在 `recoveryHint` 中说明文件要求。原样重试无法补齐条件。`pause` 只适用于已绑定的检查点。

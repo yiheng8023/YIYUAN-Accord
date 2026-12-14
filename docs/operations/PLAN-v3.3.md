@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r256 · 2026-12-14。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r257 · 2026-12-14。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -21,7 +21,7 @@
 | 宿主 | 优先核对的变化与实际任务 |
 | --- | --- |
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。Work Local 待可核实本地执行。 |
-| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#first-reply-3321)。桌面、CLI 和 ACP 按差异补验。 |
+| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#scoped-changes-plan-3321)。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
@@ -48,6 +48,14 @@
 - 按[实际验收](ACCEPTANCE-v3.3.md#host-qualification)决定何时发布。尊重用户任务期限、试验上限和证据时效。定期看剩余风险，达标即可收口，未达标就修正、缩小获准范围或保留预览。长期研究和传播各自跟进。
 
 <a id="first-reply-3321"></a>
+
+### r257 · 交班条给谁看，谁接到了工作
+
+- **交班。** [独立提取与盲读](../../research/evaluations/accord-toggle-v1.md#recipient-scope-3321)发现，便条保留了行动前提，读者仍可能以为自己得去核实。先核收件人因这次交班承担的具体动作，再单独核原有分工和前提。未说清的部分由 agent 回查原话。下一步在 Pi 普通会话核保留旧分工、撤回部分任务和同人兼任的情况。此次用 Codex 做隔离对照，沿用 Pi 原件，未改默认入口。
+- **暂停。** [停止原因复核](../../research/evaluations/accord-toggle-v1.md#overlapping-stops-3321)发现输入变动与后续断开可能争写记录。`3.3.21-dev.6` 保留先触发的取消原因。继续验证无查询时能否及时停下、如何处理已发生的效果。隔离的定时检查未接入发行包。
+- **协作。** 复核范围包括分工以外的 PR、草稿和讨论。按实际影响决定本期修复或独立试验，沿原 PR 反馈。云端 [#13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13#issuecomment-7695208711) 仍须解决中断后文件归属等问题，保留为独立实验。
+
+<a id="scoped-changes-plan-3321"></a>
 
 ### r256 · 收到同意后，哪些条件仍然有效
 
