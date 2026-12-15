@@ -48,7 +48,8 @@ const nativeInputReaderReasons = new Set((
   'native-adopted-history-review-required native-adopted-parent-inputs-incomplete ' +
   'native-adopted-successor-inputs-incomplete native-adopted-review-unavailable ' +
   'native-adopted-page-missing native-adopted-page-ambiguous native-adopted-chain-invalid ' +
-  'native-adopted-chain-limit-exceeded native-adopted-parent-range-exceeded native-adopted-permission-delta-unverified ' +
+  'native-adopted-chain-limit-exceeded native-adopted-parent-range-exceeded native-adopted-parent-step-required ' +
+  'native-adopted-parent-row-limit-exceeded native-adopted-permission-delta-unverified ' +
   'noncanonical-rollout-path observation-time-invalid rollout-thread-identity-mismatch session-cwd-mismatch ' +
   'session-meta-mismatch session-meta-unavailable token-count-expired token-count-from-future transcript-changed-before-read ' +
   'transcript-changed-during-read transcript-empty-or-too-large transcript-not-regular-file transcript-outside-sessions-root ' +
@@ -1694,8 +1695,13 @@ async function renewAdoptedChain(request, where, {input, state, inputHash, state
     adoptedProof,
     async (nextProof, verifyAllSnapshots, unchanged) => {
       const done = nextProof.hops.filter(h => h.status === 'done').length;
+      const parent = nextProof.parent, anchor = nextProof.retainedCursor?.anchorOffset;
       const summary = {revision: state.revision, mode: state.mode,
         state: nextProof.complete ? 'adopted-chain-verified' : 'adopted-chain-step-verified',
+        ...(nextProof.receiptLocatedOnly ? {receiptLocatedOnly: true} : {}),
+        ...(parent?.segments ? {parentProgress: {verifiedSegments: parent.segments.length,
+          verifiedBytes: parent.ancestorSummary.cursor.endOffset - anchor, totalBytes: parent.cutEnd - anchor,
+          verifiedInputs: parent.restFrom, complete: Boolean(parent.tailOut)}} : {}),
         complete: nextProof.complete, pageCount: nextProof.totalPages,
         verifiedPages: done, remainingPages: nextProof.totalPages - done, currentInputBound: false};
       if (unchanged) {
@@ -1747,8 +1753,8 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
     fail('native-input-recovery-basis-required');
   }
-  const basis = selectedInputOrigin(input, request, prior).basis,
-    currentSource = input.nativeContextSource;
+  const {basis, proof: boundOrigin} = selectedInputOrigin(input, request, prior);
+  const currentSource = input.nativeContextSource;
   if (renewing) {
     const hist = historicalOriginProof(input, request, prior);
     if (hist && currentSource && !sameTranscript(currentSource.transcriptPath, hist.inputBasis.source.transcriptPath)) {
@@ -1810,8 +1816,10 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         anchorOffset: origin.cursor.anchorOffset, sealedEnd: origin.cursor.endOffset, currentInputBound: false};
     }, false, false)));
   }
+  // A freshly bound turn can already exceed the ordinary inspection range.
+  // Re-read from its matching origin under the same long-read limits as bind.
   if (inspecting && (request.checkpointSha256 !== stateHash || !basis ||
-      (!watchExecutionSource && basis.source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
+      (!watchExecutionSource && !boundOrigin && basis.source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
   if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
   if (!watchExecutionSource && (inspecting || reading && (request.sourcePart || request.reviewPage)) && basis && currentSource &&
       !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath)) {

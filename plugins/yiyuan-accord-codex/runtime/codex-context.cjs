@@ -20,6 +20,7 @@ const MAX_ROLLOUT_PAGES = 16;
 const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
 const MAX_STEP_BYTES = 64 * TAIL_BYTES;
 const MAX_ADOPTED_PAGE_ROWS = 250000;
+const MAX_INPUT_SIGNALS = 16384, MAX_INPUT_CONTROLS = 2048;
 const MAX_UNANSWERED_EFFECT_CALLS = 64;
 const MAX_RETAINED_EFFECT_CALL_BYTES = 128 * 1024;
 const EFFECT_REVIEW_OVER_LIMIT = 'native-adopted-effect-review-over-limit';
@@ -183,11 +184,12 @@ function readSlice(fd, position, length, chunkBytes = length) {
 }
 
 // 分块读取并在块间让出事件循环、检查取消与期限；每块读前按真实读取量计费，并按换行数流式限制行数，超限即停读。
-async function readSliceYielding(fd, position, length, recover, rowLimit = null) {
+async function readSliceYielding(fd, position, length, recover, rowLimit = null, destination = null,
+    rowError = 'native-adopted-successor-inputs-incomplete') {
   if (!integer(position) || position < 0 || !integer(length) || length < 0 || length > MAX_LONG_BYTES) {
     throw new Error('native-adopted-successor-inputs-incomplete');
   }
-  const buffer = Buffer.alloc(length);
+  const buffer = destination ?? Buffer.alloc(length);
   let rows = 0;
   for (let offset = 0; offset < length; offset += TAIL_BYTES) {
     const bytes = Math.min(TAIL_BYTES, length - offset);
@@ -196,7 +198,7 @@ async function readSliceYielding(fd, position, length, recover, rowLimit = null)
     if (rowLimit !== null) {
       const chunk = buffer.subarray(offset, offset + bytes);
       for (let at = chunk.indexOf(0x0a); at !== -1; at = chunk.indexOf(0x0a, at + 1)) {
-        if (++rows > rowLimit) throw new Error('native-adopted-successor-inputs-incomplete');
+        if (++rows > rowLimit) throw new Error(rowError);
       }
     }
     recover?.();
@@ -866,6 +868,9 @@ function hostInstructionMessage(line, turnId, kinds, updated = false, toolRecove
     canonical(metadata.content_item_kinds) === canonical(kinds) &&
     Array.isArray(origins) && origins.length === kinds.length && origins.every((origin, index) => {
       const kind = kinds[index], type = {'host_skills.instructions': 'skills', 'agents_md.instructions': 'agents_md'}[kind];
+      if (updated && kind === 'multi_agent.model_catalog_change') {
+        return canonical(origin) === canonical({provenance: {type: 'tool', namespace: 'functions'}});
+      }
       if (updated && ['tools.deferred_namespaces', 'tools.incremental_update', 'tools.removed_definition'].includes(kind)) {
         return canonical(origin) === canonical({provenance: {type: 'tool', namespace: 'tool_search'}}) ||
           kind !== 'tools.deferred_namespaces' && isNonHookHostAttribution([origin]);
@@ -921,6 +926,14 @@ function composerEnvironmentDate(line, turnId) {
       line.metadata?.client_authored !== false || !typedAmbient(line, turnId, null)) return null;
   const dates = [...line.payload.content[0].text.matchAll(/<current_date>(\d{4}-\d{2}-\d{2})<\/current_date>/gu)];
   return dates.length === 1 ? dates[0][1] : null;
+}
+
+// Carry a comparison across a turn cut without copying the workspace listing.
+function environmentSnapshot({timezone, filesystem, subagents}, sourceRef, digest) {
+  const suffix = [timezone, filesystem, subagents].every(text) ? sha256(
+    `  <timezone>${timezone}</timezone>\n  ${filesystem}\n  <subagents>\n` +
+    `    ${subagents.replaceAll('\n', '\n    ')}\n  </subagents>\n</environment_context>`) : null;
+  return {sourceRef, digest, suffix};
 }
 
 // An AGENTS.md refresh has a user-role carrier. Require the native producer,
@@ -1044,6 +1057,19 @@ function checkpointRootContext(edge, line, binding, previous) {
       (!edge.settings || composerCollaborationMatches(edge.settings.collaboration_mode, edge.mode, edge.candidateModel)));
 }
 
+// On an unchanged model, a single host message can announce both the saved
+// prefix directory and deferred tools. Only its adjacent catalogue is evidence.
+function prefixToolDelta(line) {
+  const p = line?.payload, state = p?.state;
+  if (!producerKeys(p, ['full', 'state']) || p.full !== false ||
+      !producerKeys(state, ['environments', 'host_skills', 'model_catalog_change', 'permissions', 'tools', 'top_level_tools']) ||
+      !producerKeys(state.environments, ['subagents']) || typeof state.environments.subagents !== 'string' ||
+      !instructionDigest(state.model_catalog_change)) return false;
+  const {permissions, model_catalog_change, ...directory} = state;
+  return approvedPrefixDirectoryDelta({...line, payload: {full: false, state: {permissions}}}) &&
+    directoryDelta({...line, payload: {full: false, state: directory}});
+}
+
 // Each new ordinary root must start between the last covered Hook and the
 // next expected Hook. Neither a context nor a receipt alone proves the edge.
 function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previousTurn, suffix,
@@ -1054,13 +1080,30 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
       ['task_started', 'thread_settings_applied', 'model_rerouted'].includes(event) ? false : null;
   }
   const at = rolloutUtcTime(line.timestamp);
+  if (edge?.queued && !edge.directory) {
+    if (!at || at < edge.at || line.ordinal !== edge.ordinal + 1) return false;
+    const next = {...edge, ordinal: line.ordinal, at};
+    if (!edge.refresh) return hostInstructionMessage(line, edge.turnId, ['model.instructions'], true) &&
+      /^<model_instructions>[\s\S]+<\/model_instructions>$/u.test(line.payload.content[0].text) &&
+      {...next, refresh: true};
+    if (!edge.skills) return hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) &&
+      {...next, skills: true};
+    const state = line.payload?.state;
+    return producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) &&
+      producerKeys(state, ['model', 'cloud_skills', 'host_skills']) && cloudBudget(state.cloud_skills) &&
+      directoryDelta(line, true) && {...next, directory: true};
+  }
   const directoryOpen = edge?.turnId && !edge.direct && !edge.directory && !edge.usageHash;
   const date = multipleRoots && directoryOpen && !edge.currentDate && composerEnvironmentDate(line, edge.turnId);
   const refresh = directoryOpen && edge.catalogOrdinal == null && !edge.currentDate && !edge.commandSessions &&
     edge.candidateModel === edge.fromModel && hostInstructionMessage(line, edge.turnId, ['model.instructions'], true) &&
     /^<model_instructions>[\s\S]+<\/model_instructions>$/u.test(line.payload.content[0].text);
-  const catalog = directoryOpen && (refresh ? 'model' : toolDirectoryFrame(line, edge.turnId) ? 'tools' :
-    hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) && 'host_skills');
+  const prefixNotice = directoryOpen && multipleRoots && !edge.currentDate && edge.candidateModel === edge.fromModel &&
+    hostInstructionMessage(line, edge.turnId, ['permissions.approved_command_prefix_saved', 'tools.deferred_namespaces'], true);
+  const catalog = directoryOpen && (refresh ? ['model'] : prefixNotice || toolDirectoryFrame(line, edge.turnId) ? ['tools'] :
+    hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) ? ['host_skills'] :
+    multipleRoots && hostInstructionMessage(line, edge.turnId, ['host_skills.instructions','tools.deferred_namespaces'], true)
+      && ['host_skills','tools']);
   const kinds = line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
   const commandSessions = multipleRoots && directoryOpen && !edge.commandSessions &&
     Array.isArray(kinds) && kinds.length === 1 && kinds[0] === 'exec.command_sessions' &&
@@ -1100,15 +1143,22 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     return checkpointRootContext(edge, line, binding, previousContext) &&
       {...edge, complete: true, context: line.payload};
   }
+  if (edge.prefixNotice && !edge.directory) {
+    return prefixToolDelta(line) && {...edge, directory: true, ordinal: line.ordinal, at};
+  }
   if (date) return {...edge, ordinal: line.ordinal, at, currentDate: date, dateOrdinal: line.ordinal};
   if (commandSessions) return {...edge, commandSessions: true, ordinal: line.ordinal, at};
   if (catalog) {
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
     return line.ordinal - first < 16 && composerCollaborationMatches(settings?.collaboration_mode, edge.mode, settings?.model) &&
       checkpointPermissionsMatch(previousContext, settings, 'settings') &&
-      {...edge, refresh, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), catalog], ordinal: line.ordinal, at};
+      {...edge, refresh, prefixNotice, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), ...catalog], ordinal: line.ordinal, at};
   }
-  if (!edge.direct && !edge.directory && directoryDelta(line) &&
+  const env = line.payload?.state?.environments;
+  const environmentPatch = multipleRoots && environmentDelta(line) &&
+    (edge.currentDate ? producerKeys(env, ['current_date']) :
+      edge.commandSessions && producerKeys(env, ['subagents']) && typeof env.subagents === 'string');
+  if (!edge.direct && !edge.directory && (environmentPatch || directoryDelta(line)) &&
       (edge.catalogs || []).every(key => Object.hasOwn(line.payload.state, key)) &&
       (!edge.currentDate || line.payload.state.environments?.current_date === edge.currentDate)) {
     return {...edge, directory: true, ordinal: line.ordinal, at};
@@ -1971,6 +2021,39 @@ function parseTerminalError(error) {
   }};
 }
 
+// A yielded exec call can send named progress after the initial, unnamed reply.
+// Keep that first receipt. A notice neither answers another call nor proves a write.
+function execProgress(streams, line, turn, firstReply = false) {
+  const p = line.payload, meta = line.metadata, id = p.call_id;
+  const call = p.type === 'custom_tool_call', prior = streams.get(id);
+  if (call || firstReply) streams.delete(id);
+  if (!boundedText(id, 200) || !boundedText(p.id, 200) ||
+      !producerKeys(line, ['ordinal','timestamp','type','payload','metadata']) ||
+      !producerKeys(p, ['type','id','call_id','internal_chat_message_metadata_passthrough',
+        ...(call ? ['name','status','input'] : firstReply ? ['output'] : ['name','output'])]) ||
+      !producerKeys(p.internal_chat_message_metadata_passthrough, ['turn_id','create_time']) ||
+      p.internal_chat_message_metadata_passthrough.turn_id !== turn ||
+      !Number.isFinite(p.internal_chat_message_metadata_passthrough.create_time) ||
+      !validHostMetadata(meta, ['fallback_token_limit_override'], false) ||
+      !integer(meta.history_sequence) || !integer(meta.sampled_through_sequence) ||
+      meta.sampled_through_sequence >= meta.history_sequence) return false;
+  if (call) {
+    if (p.name === 'exec' && p.status === 'completed' && typeof p.input === 'string') {
+      streams.set(id, {turn, seq: meta.history_sequence, ids: new Set([p.id]), pending: true});
+    }
+    return false;
+  }
+  if (!prior || prior.turn !== turn || prior.pending !== firstReply || prior.ids.has(p.id) ||
+      meta.history_sequence <= prior.seq || typeof p.output !== 'string' ||
+      (firstReply ? !/^Script running with cell ID (?:g\d+:)?\d+\r?\nWall time \d+(?:\.\d+)? seconds\r?\nOutput:\r?\n/.test(p.output)
+        : p.name !== 'exec')) return false;
+  prior.ids.add(p.id);
+  prior.seq = meta.history_sequence;
+  prior.pending = false;
+  if (firstReply) streams.set(id, prior);
+  return !firstReply;
+}
+
 function parseAdoptedTermination(line, binding, turn, expectedStartedAt = null) {
   if (line?.type !== 'event_msg' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'])) return null;
   const p = line.payload, at = rolloutUtcTime(line.timestamp);
@@ -2270,6 +2353,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let previousOrdinal = null, lastOrdinalGap = -1, sealedPreviousTurn = extension?.previousTurn ?? null;
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = null;
   let previousContext = null, permissionsChanged = false, guidance = null, environment = null;
+  let permissionBody = null, pendingDirectory = null;
   const sameTurnFrom = ancestor ? null : extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
@@ -2292,6 +2376,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let unsealedTriplet = null, optionalTriplet = null, unsealedUnpaired = false;
   if (!ancestor && scan.adoptedReceipts && scan.expectedPermissionsHash) permissionsHash = scan.expectedPermissionsHash;
   const adoptedCalls = [], adoptedSeenCalls = new Set(), adoptedUnanswered = new Map();
+  const execStreams = new Map();
   let adoptedCallBytes = 1;
   const rememberAdoptedCall = (entry) => {
     adoptedSeenCalls.add(entry.id);
@@ -2319,6 +2404,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const resetAdoptedTurnTracking = (startOff = null) => {
     adoptedTurnStartOffset = startOff;
     adoptedCalls.length = 0; adoptedSeenCalls.clear(); adoptedUnanswered.clear();
+    execStreams.clear();
     adoptedCallBytes = 1;
     adoptedHadWork = false; adoptedAmbiguousCalls = false;
   };
@@ -2359,18 +2445,40 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     interrupted = null;
   };
-  const seenTurnContexts = new Set([turn]);
+  // A retained-page continuation starts immediately after a checked closure.
+  // Keep the original seal for classifying inputs, but never reseal new bytes.
+  const prior = stream?.parent;
+  if (prior) {
+    adoptedBoundary = prior.boundary;
+    const {context, permissionsHash: fingerprint, permissionBodyHash, environmentSnapshot, ...edge} = adoptedBoundary;
+    environment = environmentSnapshot ?? null;
+    permissionBody = permissionBodyHash ?? null;
+    composerBoundary = edge;
+    previousContext = context;
+    permissionsHash = fingerprint;
+    previousOrdinal = edge.ordinal;
+    turn = lastComposerClosure = edge.closedTurn;
+    model = edge.fromModel;
+    turnMode = edge.mode;
+    contextAt = Date.parse(edge.at + 'Z');
+    controlAt = edge.at;
+  }
+  const seenTurnContexts = new Set(prior?.seenTurns ?? [turn]);
   let index = stream ? start - 1 : -1;
-  let processed = 0;
+  let processed = 0, lastDeveloper = null;
   for (const row of stream ? stream.rows() : rows) {
     if (scan.yieldEvery && ++processed % scan.yieldEvery === 0) yield;
     if (row === null) { yield; continue; } // Yield to native cancellation between bounded reads.
     if (++index < start) continue;
-    if (stream && (index >= 250000 || signals.length > 16384 || controls.length > 2048)) {
+    if (stream && (index + (prior?.rowsCount ?? 0) >= MAX_ADOPTED_PAGE_ROWS ||
+        signals.length + (prior?.signalCount ?? 0) > MAX_INPUT_SIGNALS ||
+        controls.length + (prior?.controlCount ?? 0) > MAX_INPUT_CONTROLS)) {
       return empty('native-input-recovery-range-exceeded');
     }
     const line = parseRow(row), payload = line?.payload;
     if (!line) return empty('invalid-complete-tail-record');
+    const precedingDeveloper = lastDeveloper;
+    lastDeveloper = line.type === 'response_item' && payload?.role === 'developer' ? line : null;
     if (renewalCandidate) {
       const matched = renewalCandidate.match(row, line);
       if (matched === true) {
@@ -2382,8 +2490,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const freshRoot = crossExtension && row.offset >= sameTurnFrom;
     // A second close or another control cannot discard a partially matched pair.
     const pending = freshRoot ? rootEdge : composerBoundary;
-    if (pending?.refresh && !pending.complete &&
-        line.type !== (pending.directory ? 'turn_context' : 'world_state')) return empty('native-input-control-unrecognized');
+    if ((pending?.queued || pending?.refresh || pending?.prefixNotice) && !pending.complete) {
+      const expected = pending.queued && !pending.skills ? 'response_item' :
+        pending.directory ? 'turn_context' : 'world_state';
+      if (line.type !== expected) return empty('native-input-control-unrecognized');
+    }
     const orderedSuffix = freshRoot && extension.multipleRoots;
     const gap = !integer(line.ordinal) || previousOrdinal !== null && line.ordinal !== previousOrdinal + 1;
     if (gap) lastOrdinalGap = row.offset;
@@ -2454,7 +2565,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const origin = matchOrigin?.(row, line);
     // A later turn can include a previously reconciled human record.
     if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
-    if (stream && index === start) {
+    if (stream && index === start && !prior) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
       matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
     }
@@ -2523,6 +2634,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           const entry = {id, kind: payload.type, name: boundedText(payload.name, 200) ? payload.name : null,
             requestOffset: row.offset, requestSha256: digest, replyOffset: null, replySha256: null};
           rememberAdoptedCall(entry);
+          if (payload.type === 'custom_tool_call') execProgress(execStreams, line, turn);
           adoptedUnanswered.set(id, entry);
           adoptedHadWork = true;
         }
@@ -2531,7 +2643,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         const prefix = stream && !ambiguousCalls && callTurn === turn && !adoptedSeenCalls.has(id) ? unanswered.get(id) : null;
         const sealedCall = prefix && prefix.requestOffset < scan.retainedCursor.endOffset ? prefix : null;
         const request = boundedText(id, 200) ? adoptedUnanswered.get(id) ?? sealedCall : null;
-        if (!request || payload.type !== request.kind + '_output' || wrongTurn) {
+        if (payload.type === 'custom_tool_call_output' && execProgress(execStreams, line, turn, Boolean(request))) {
+          // A stream can start before the checkpoint and report progress
+          // after it. Carry the pair once for interruption review.
+          const pair = execStreams.get(id).sealedPair;
+          if (pair && !adoptedSeenCalls.has(id)) rememberAdoptedCall(pair);
+          adoptedHadWork = true;
+        } else if (!request || payload.type !== request.kind + '_output' || wrongTurn) {
           adoptedAmbiguousCalls = true;
         } else {
           if (request === sealedCall) {
@@ -2589,12 +2707,21 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         } else {
           lastCall = {id, kind: payload.type, requestOffset: row.offset, requestSha256: digest};
           unanswered.set(id, lastCall);
+          if (checkUnsealed && sealed && payload.type === 'custom_tool_call') execProgress(execStreams, line, turn);
         }
       } else if (id) {
         const request = unanswered.get(id);
         if (request && payload.type === request.kind + '_output' && payload.internal_chat_message_metadata_passthrough?.turn_id === turn) {
           request.replyOffset = row.offset; request.replySha256 = digest;
           unanswered.delete(id);
+          if (checkUnsealed && sealed && payload.type === 'custom_tool_call_output') {
+            execProgress(execStreams, line, turn, true);
+            const progress = execStreams.get(id);
+            if (progress) progress.sealedPair = {...request, name: 'exec'};
+          }
+        } else if (checkUnsealed && sealed && execStreams.has(id) &&
+                   !(payload.type === 'custom_tool_call_output' && execProgress(execStreams, line, turn))) {
+          execStreams.delete(id);
         }
       }
     }
@@ -2697,6 +2824,46 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         continue;
       }
     }
+    // A new root can replace AGENTS.md and refresh its Skill directory before
+    // turn_context. Check both producers and the exact workspace copy. The
+    // following context still has to reproduce the applied settings.
+    if (workspaceRefresh && checkUnsealed && !sealed && !guidance && composerBoundary?.turnId &&
+        composerBoundary.turnId !== turn && composerBoundary.settings && !composerBoundary.directory &&
+        !composerBoundary.direct && composerBoundary.catalogOrdinal == null && !composerBoundary.currentDate &&
+        !composerBoundary.commandSessions && !chain && !update && !interrupted && !pendingResume && !rebuild) {
+      const id = composerBoundary.turnId, at = rolloutUtcTime(line.timestamp);
+      const body = workspaceGuidanceText(line, binding, id);
+      if (!body || !at || at < composerBoundary.at || line.ordinal !== composerBoundary.ordinal + 1 ||
+          hooks[inputIndex]?.turnId !== id || sourced.some(record => record.sourceRef === location)) {
+        return empty('native-input-control-unrecognized');
+      }
+      guidance = {root: id, section: 'agents_md', state: {agents_md: {text: body}}, at, index, ordinal: line.ordinal,
+        digest, sourceRef: location, disposition: 'host-workspace-instructions-require-review'};
+      signals.push([row.offset, digest]);
+      continue;
+    }
+    if (guidance?.root) {
+      const at = rolloutUtcTime(line.timestamp);
+      if (!at || at < guidance.at || index !== guidance.index + 1 || line.ordinal !== guidance.ordinal + 1 ||
+          composerBoundary?.turnId !== guidance.root) return empty('native-input-control-unrecognized');
+      if (!guidance.skills) {
+        if (!hostInstructionMessage(line, guidance.root, ['host_skills.instructions'], true)) {
+          return empty('native-input-control-unrecognized');
+        }
+        Object.assign(guidance, {at, index, ordinal: line.ordinal, skills: true});
+        signals.push([row.offset, digest]);
+        continue;
+      }
+      const state = payload?.state;
+      if (!producerKeys(state, ['agents_md','environments','host_skills']) ||
+          !producerKeys(state.environments, ['subagents']) || typeof state.environments.subagents !== 'string' ||
+          !directoryDelta({...line, payload: {...payload, state: {
+            environments: state.environments, host_skills: state.host_skills}}})) {
+        return empty('native-input-control-unrecognized');
+      }
+      guidance.state = {...state, ...guidance.state};
+      composerBoundary = {...composerBoundary, at, ordinal: line.ordinal, directory: true, catalogOrdinal: guidance.ordinal};
+    }
     if (guidance) {
       if (line.type !== 'world_state' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
           !producerKeys(payload, ['full', 'state']) || payload.full !== false ||
@@ -2707,7 +2874,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         refreshed = true;
       }
       signals.push([row.offset, digest]);
-      controls.push({turnId: turn, sourceRef: location, recordOffset: row.offset,
+      controls.push({turnId: guidance.root ?? turn, sourceRef: location, recordOffset: row.offset,
         recordSha256: digest, type: 'world_state', section: guidance.section, messageSourceRef: guidance.sourceRef,
         messageSha256: guidance.digest, ...guidance.snapshot, controlDisposition: guidance.disposition});
       guidance = null;
@@ -2731,11 +2898,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         kind === 'environments.environment_context' &&
         !sourced.some(record => record.sourceRef === location) &&
         hostInstructionMessage(line, turn, [kind], line.metadata?.model_search_state === undefined)) {
-      const date = composerEnvironmentDate(line, turn), {timezone, filesystem, subagents} = environment;
+      const date = composerEnvironmentDate(line, turn);
+      const prefix = `<environment_context>\n  <current_date>${date}</current_date>\n`;
+      const body = payload.content[0].text;
       if (!rolloutUtcTime(date + 'T00:00:00Z') || rolloutUtcTime(line.timestamp) < hookAt ||
-          ![timezone, filesystem, subagents].every(text) || payload.content[0].text !==
-          `<environment_context>\n  <current_date>${date}</current_date>\n  <timezone>${timezone}</timezone>\n  ${filesystem}\n` +
-          `  <subagents>\n    ${subagents.replaceAll('\n', '\n    ')}\n  </subagents>\n</environment_context>`) {
+          !body.startsWith(prefix) || sha256(body.slice(prefix.length)) !== environment.suffix) {
         return empty('native-input-control-unrecognized');
       }
       guidance = {section: 'environments', state: {environments: {current_date: date}}, disposition: 'host-environment-date-requires-review',
@@ -2751,7 +2918,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     if (stream && line.type === 'world_state' && (payload?.full || payload?.state?.environments)) {
       environment = payload.full === true && payload.state?.environments ?
-        {...payload.state.environments, sourceRef: location, digest} : null;
+        environmentSnapshot(payload.state.environments, location, digest) : null;
     }
     if ((crossExtension || sealed || ancestor || scan.adoptedReceipts) && line.type === 'world_state' && (payload?.full || Object.hasOwn(payload?.state ?? {}, 'permissions'))) {
       // A checked old prefix supplies the permission baseline. A later delta or
@@ -2761,15 +2928,32 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         Array.isArray(permission.approved_command_prefixes) &&
         permission.approved_command_prefixes.every(item => Array.isArray(item) && item.length > 0 && item.every(text))
         ? sha(permission) : null;
-      if (!freshRoot && !rebuild && (!ancestor || sealed) && (ancestor || !scan.adoptedReceipts)) permissionsHash = fingerprint;
+      // An approved-prefix announcement never grants access. Verify the exact
+      // catalogue against a later full snapshot with the original instructions.
+      const body = fingerprint && producerKeys(permission, ['instructions', 'approved_command_prefixes'])
+        ? sha(permission.instructions) : null;
+      if (!freshRoot && !rebuild && (!ancestor || sealed) && (ancestor || !scan.adoptedReceipts)) {
+        permissionsHash = fingerprint;
+        permissionBody = body;
+      }
       else if (ancestor && scan.adoptedReceipts && !sealed) {
-        if (payload.full !== true) {
+        if (pendingDirectory) {
+          if (!body || body !== permissionBody || sha(permission.approved_command_prefixes) !== pendingDirectory) {
+            return empty('native-adopted-permission-delta-unverified');
+          }
+          pendingDirectory = null;
+          permissionsHash = fingerprint;
+        } else if (composerBoundary?.prefixNotice && !composerBoundary.directory && permissionBody &&
+            permissionsHash && !permissionsChanged && prefixToolDelta(line)) {
+          pendingDirectory = sha(permission.approved_command_prefixes);
+        } else if (payload.full !== true) {
           permissionsChanged = true; permissionsHash = null;
         } else if (Object.hasOwn(payload?.state ?? {}, 'permissions')) {
           if (fingerprint === null || permissionsHash !== null && fingerprint !== permissionsHash) {
             permissionsChanged = true; permissionsHash = null;
           } else if (permissionsHash === null && !permissionsChanged) {
             permissionsHash = fingerprint;
+            permissionBody = body;
           }
         } else if (permissionsHash !== null) {
           permissionsChanged = true; permissionsHash = null;
@@ -2953,10 +3137,23 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       return empty('native-input-current-turn-conflict');
     }
     if ((rootEdge?.direct || rootEdge?.catalogOrdinal != null || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
-    if (composerBoundary?.currentDate && composerBoundary.usageHash) {
+    if (composerBoundary?.usageHash) {
+      const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, composerBoundary, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-control-unrecognized');
+      if (context) authorizedNewTurn = composerBoundary.turnId;
       if (!rebuild) composerBoundary = null;
+    } else if (ancestor && checkUnsealed && !sealed && composerBoundary?.turnId && composerBoundary.settings &&
+        composerBoundary.candidateModel !== model && composerBoundary.instructions === 0 && !composerBoundary.overloaded &&
+        nativeRootUsage(line, binding, composerBoundary.turnId, composerBoundary.candidateModel)) {
+      const prior = composerBoundary, at = rolloutUtcTime(line.timestamp);
+      if (!at || at < prior.at || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
+          line.ordinal !== prior.ordinal + 1 || hooks[inputIndex]?.turnId !== prior.turnId ||
+          taskStart?.payload.turn_id !== prior.turnId || !checkpointPermissionsMatch(previousContext, prior.settings, 'settings')) {
+        return empty('native-input-control-unrecognized');
+      }
+      composerBoundary = {...prior, at, ordinal: line.ordinal, multipleRoots: true,
+        attribution: taskStart.payload.turn_attribution, usageHash: sha(payload)};
     } else if (composerBoundary?.overloaded && composerBoundary.turnId) {
       if (line.type === 'turn_context') {
         const retry = composerBoundary;
@@ -2981,13 +3178,23 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else if (composerBoundary?.updated) {
       composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
       if (!composerBoundary) return empty('native-input-control-unrecognized');
+    } else if (checkUnsealed && !sealed && trigger === 'queue' && composerBoundary?.closedTurn === turn &&
+        !composerBoundary.turnId && !composerBoundary.settings) {
+      const prior = composerBoundary, at = rolloutUtcTime(line.timestamp);
+      if (!at || at < prior.at || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
+          line.ordinal !== prior.ordinal + 1 || hooks[inputIndex]?.turnId !== payload.turn_id ||
+          seenTurnContexts.has(payload.turn_id) || !ordinaryRootStart(payload, binding, prior, trigger)) {
+        return empty('native-input-control-unrecognized');
+      }
+      composerBoundary = {...prior, at, ordinal: line.ordinal, turnId: payload.turn_id,
+        direct: true, queued: true, multipleRoots: true, candidateModel: model};
     } else if (!freshRoot && composerBoundary && composerBoundary.candidateModel === model &&
         event !== 'task_complete' &&
         (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger))) {
       // Retained roots also need to reproduce their original date and directory signals.
       const prior = composerBoundary, snapAt = rolloutUtcTime(line.timestamp);
       const localCwd = payload?.state?.environments?.environments?.local?.cwd;
-      if (prior.turnId && !prior.refresh && checkUnsealed && !sealed && line.type === 'world_state' && payload?.full === true &&
+      if (prior.turnId && !prior.queued && !prior.refresh && !prior.prefixNotice && checkUnsealed && !sealed && line.type === 'world_state' && payload?.full === true &&
           producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) && line.ordinal === prior.ordinal + 1 &&
           snapAt && snapAt >= prior.at &&
           (localCwd === undefined || text(localCwd) && path.isAbsolute(localCwd) && samePath(localCwd, binding.cwd))) {
@@ -3154,7 +3361,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
       const edge = freshRoot ? rootEdge : composerBoundary;
       const refresh = edge?.refresh && edge.directory && !edge.complete;
-      if (!approvedPrefixes && !adoptedHostFrameTurn && !refresh && !directoryDelta(line, composerBoundary?.overloaded === true)) {
+      const prefixUpdate = edge?.prefixNotice && edge.directory && !edge.complete && edge.ordinal === line.ordinal;
+      const modelCatalog = index > 0 && !noActiveTurn && lastComposerClosure !== turn && hookAt !== null &&
+        producerKeys(line, ['timestamp','ordinal','type','payload']) && producerKeys(payload, ['full','state']) &&
+        payload.full === false && producerKeys(payload.state, ['model_catalog_change']) &&
+        instructionDigest(payload.state.model_catalog_change) &&
+        precedingDeveloper && hostInstructionMessage(precedingDeveloper, turn, ['multi_agent.model_catalog_change'], true);
+      if (!approvedPrefixes && !adoptedHostFrameTurn && !refresh && !prefixUpdate && !modelCatalog && !directoryDelta(line, composerBoundary?.overloaded === true)) {
         const localCwd = payload?.state?.environments?.environments?.local?.cwd;
         if (!environmentDelta(line) || checkUnsealed && !sealed && localCwd !== undefined &&
             (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, binding.cwd))) {
@@ -3177,8 +3390,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       signals.push([row.offset, digest]);
       const sections = Object.keys(payload.state);
       const section = sections.length === 1 ? sections[0] : 'directories';
-      const directoryTurn = (freshRoot || refresh) && edge?.directory && !edge.complete ? edge.turnId : turn;
+      const directoryTurn = (freshRoot || refresh || prefixUpdate) && edge?.directory && !edge.complete ? edge.turnId : turn;
       controls.push({turnId: adoptedHostFrameTurn ?? directoryTurn,
+        ...(prefixUpdate ? {permissionDirectoryDisposition: APPROVED_PREFIX_REVIEW} : {}),
         sourceRef: location, recordOffset: row.offset, recordSha256: digest, type: 'world_state', section, controlDisposition: {
           permissions: APPROVED_PREFIX_REVIEW,
           tools: 'host-tool-directory-not-permission-or-invocation',
@@ -3461,7 +3675,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     prefixSha256: stream ? stream.hashAt(tailOffset + tail.length) : sha256(tail.subarray(offset - tailOffset)),
     signalsSha256: sha(scoped)});
   const cursor = cursorAt(anchorOffset, signals);
-  for (const expected of [scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
+  for (const expected of [prior ? null : scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
     const prefix = stream ? null : tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
     const retained = expected !== scan.expectedCursor;
     const scoped = retained ? signals.filter(([offset]) => offset < expected.endOffset) : signals;
@@ -3491,9 +3705,15 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   // The future reader starts at this context and cannot use older attribution.
   const nextOffset = nextIndex > start && retryOrigin(rows.slice(nextIndex), next.source, next.promptSha256) === 0
     ? rows[nextIndex].offset : null;
+  if (pendingDirectory) return empty('native-adopted-permission-delta-unverified');
+  if (ancestor?.segmented && adoptedBoundary) {
+    if (permissionBody) adoptedBoundary.permissionBodyHash = permissionBody;
+    if (environment) adoptedBoundary.environmentSnapshot = environment;
+  }
   if (checkUnsealed && (unsealedTriplet !== null || optionalTriplet?.rows.length === 2)) unsealedUnpaired = true;
   return {state: 'observed', reason: 'bound-native-input-prefix', cursor, pendingInputs, records, enrichments, controls,
     ...(checkUnsealed ? {unsealedInputsVerified: !unsealedUnpaired, adoptedTurns: [...seenTurnContexts]} : {}),
+    ...(ancestor?.segmented ? {signalCount: signals.length} : {}),
     ...(scan.adoptedReceipts ? {adoptedBoundary: (!(ancestor && permissionsChanged) && adoptedBoundary?.closedTurn === turn) ? adoptedBoundary : null} : {}),
     ...(scan.adoptedReceipts && adoptedTerminations.length ? {adoptedTerminations} : {}),
     ...(scan.renewOrigin ? {independentOrigin: {...independentOrigin,
@@ -3636,10 +3856,10 @@ function inspectNativeInputs(binding, scan) {
   return observeNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan: scan});
 }
 
-function validateAdoptedParentReceipts(ancestor, discarded, receipts) {
+function validateAdoptedParentReceipts(ancestor, discarded, receipts, partial = false) {
   const {records, adoptedBoundary: boundary} = ancestor;
   if (ancestor.unsealedInputsVerified === false || !boundary?.at || !boundary.mode || !boundary.context ||
-      ancestor.pendingInputs.length || records.some(row => !row.captured || !row.supported) || !discarded ||
+      ancestor.pendingInputs.length || records.some(row => !row.captured || !row.supported) || !partial && !discarded ||
       receipts.length <= records.length) {
     throw new Error('native-adopted-parent-inputs-incomplete');
   }
@@ -3798,6 +4018,30 @@ function settingsInEffect(context, boundary) {
     checkpointPermissionsMatch(boundary.context, context, 'context');
 }
 
+// Thread settings can announce a mode for the next turn while the active
+// context (including a rebuild) still uses its original effort. Compare the
+// whole settings object, changing only the two mirrored effort fields.
+function pendingPersistentSettings(previous, applied) {
+  const mode = previous?.collaboration_mode;
+  return mode?.settings && applied.reasoning_effort === 'persistent' &&
+    canonical(applied) === canonical({...previous, reasoning_effort: 'persistent',
+      collaboration_mode: {...mode, settings: {...mode.settings, reasoning_effort: 'persistent'}}});
+}
+
+function persistentDirectory(rows, index, turn, settings) {
+  if (index < 2 || index >= rows.length || settings?.reasoning_effort !== 'persistent') return false;
+  const first = parseRow(rows[index - 2]), second = parseRow(rows[index - 1]);
+  const frame = parseRow(rows[index]), payload = frame?.payload, state = payload?.state;
+  return frame?.type === 'world_state' && hostInstructionMessage(first, turn, ['persistent_mode.instructions'], true) &&
+    hostInstructionMessage(second, turn, ['persistent_mode.turn_budget'], true) &&
+    producerKeys(payload, ['full', 'state']) && payload.full === false &&
+    producerKeys(state, ['persistent_mode', 'persistent_turn_budget']) &&
+    producerKeys(state.persistent_mode, ['instructions']) &&
+    producerKeys(state.persistent_turn_budget, ['instructions','deadline']) &&
+    instructionDigest(state.persistent_mode.instructions) && instructionDigest(state.persistent_turn_budget.instructions) &&
+    instructionDigest(state.persistent_turn_budget.deadline);
+}
+
 function appliedContext(context, applied) {
   const next = {...context, model: applied.model, cwd: applied.cwd}, effort = applied.reasoning_effort;
   for (const key of ['approval_policy', 'approvals_reviewer', 'permission_profile', 'sandbox_policy']) {
@@ -3817,6 +4061,7 @@ function appliedContext(context, applied) {
 
 // Settings-only pages and final segments leave the receipts for the next turn.
 function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, head, span, discarded, identity, fail, segment) {
+  if (boundary.pendingEffort) fail();
   const start = segment ? 0 : 1;
   if (rows.length <= start || rows.length - start > 64) fail();
   const firstOrdinal = segment?.ordinal ?? base.end_ordinal_exclusive;
@@ -3977,6 +4222,42 @@ async function verifyLivePageGrowth(spec, cached, binding, recover) {
   }
 }
 
+// The aggregate is a commitment to ordered byte and signal ranges, never a
+// replacement for the original checkpoint cursor or a new input origin.
+function parentCursor(cursor, segments) {
+  return {...cursor, endOffset: segments.at(-1).endOffset,
+    prefixSha256: sha(segments.map(({offset, endOffset, sha256}) => ({offset, endOffset, sha256}))),
+    signalsSha256: sha(segments.map(segment => segment.signalsSha256))};
+}
+
+// Generate and verify the published review from the same ordered sources.
+function adoptedChainReview(parentInfo, verifiedHops) {
+  const hop0 = verifiedHops[0], finalHop = verifiedHops.at(-1);
+  const firstPreAbort = hop0.preInputAbort ? (() => {
+    const {sourceRef: _omitPath, ...restSummary} = hop0.preInputAbort;
+    return restSummary;
+  })() : null;
+  const allEffects = verifiedHops.flatMap(h => h.effects);
+  const allTerminations = [...parentInfo.adoptedTerminations, ...verifiedHops.flatMap(h => h.terminatedTurns)];
+  const totalInputs = verifiedHops.reduce((sum, h) => sum + h.page.inputCount, 0);
+  const mediaSources = verifiedHops.flatMap(hop => (hop.media || []).map(frame =>
+    ({cursor: frame.cursor, recordCount: frame.records.length, sha256: sha(frame.records)})));
+  const firstInput = verifiedHops.map(h => h.role === 'intermediate' ? h.page.firstInput : h.firstInput).find(Boolean) ?? null;
+  const reviewPages = verifiedHops.length > 1 ? verifiedHops.map(h => h.role === 'intermediate'
+    ? {role: 'intermediate', ...h.page, ...h.preceding}
+    : {role: 'current', sourceId: h.prefix.sourceId, headSha256: h.prefix.headSha256, inputCount: h.page.inputCount, ...h.preceding}) : null;
+  return {
+    prefix: finalHop.prefix, discardedSha256: parentInfo.discardedSha256,
+    discardedInput: hop0.cleanDiscarded ?? null, firstInput, latestInput: finalHop.latestInput,
+    successorInputCount: totalInputs, cursor: finalHop.cursor,
+    ...(reviewPages ? {pages: reviewPages} : {}),
+    ...(mediaSources.length ? {mediaSources} : {}),
+    ...(firstPreAbort ? {discardedPreInputAbort: firstPreAbort} : {}),
+    ...(allEffects.length ? {discardedEffects: allEffects} : {}),
+    ...(allTerminations.length ? {terminatedTurns: allTerminations} : {}),
+  };
+}
+
 function validAdoptedProofShape(proof) {
   const obj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
   const hex64 = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
@@ -3984,6 +4265,10 @@ function validAdoptedProofShape(proof) {
     integer(c.anchorOffset) && c.anchorOffset >= 0 && integer(c.endOffset) && c.endOffset > c.anchorOffset &&
     hex64(c.headSha256) && hex64(c.prefixSha256) && hex64(c.signalsSha256));
   const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context) &&
+    (b.pendingEffort === undefined || hex64(b.pendingEffort)) &&
+    (b.environmentSnapshot === undefined || obj(b.environmentSnapshot) && text(b.environmentSnapshot.sourceRef) &&
+      hex64(b.environmentSnapshot.digest) && (b.environmentSnapshot.suffix === null || hex64(b.environmentSnapshot.suffix))) &&
+    (b.permissionBodyHash === undefined || hex64(b.permissionBodyHash)) &&
     (b.interruption === undefined || obj(b.interruption) && integer(b.interruption.offset) &&
       b.interruption.offset >= 0 && hex64(b.interruption.sha256)) &&
     (b.previousUsage === undefined || obj(b.previousUsage) && integer(b.previousUsage.offset) &&
@@ -4009,9 +4294,12 @@ function validAdoptedProofShape(proof) {
       Array.isArray(record.parts));
   const validHop = (h, idx) => {
     if (!obj(h) || !(h.status === 'done' || h.status === 'partial' && !proof.complete && idx === proof.hops.length - 1) ||
-        !(h.role === 'intermediate' || h.role === 'current') || !text(h.transcriptPath) ||
-        !hex64(h.headSha256) || !obj(h.identity) || !Array.isArray(h.turns) || !Array.isArray(h.terminatedTurns) ||
+        h.role !== (idx === proof.totalPages - 1 ? 'current' : 'intermediate') || !text(h.transcriptPath) ||
+        !hex64(h.headSha256) || !obj(h.identity) || !Array.isArray(h.turns) ||
+        !Array.isArray(h.terminatedTurns) || !h.terminatedTurns.every(validEff) ||
         !obj(h.preceding) || h.media !== undefined && (!Array.isArray(h.media) || !h.media.every(frame => validMedia(frame, h)))) return false;
+    const effects = h.status === 'partial' ? h.hopEffects : h.effects;
+    if (!Array.isArray(effects) || !effects.every(validEff)) return false;
     if (h.status === 'partial') {
       return (h.cut === null || obj(h.cut)) && integer(h.nextOffset) && h.nextOffset > 0 &&
         integer(h.nextOrdinal) && h.nextOrdinal > 0 && text(h.headerAt) &&
@@ -4021,7 +4309,7 @@ function validAdoptedProofShape(proof) {
     if (h.role === 'intermediate') {
       return obj(h.cut) && text(h.sourceRef) && obj(h.page) && text(h.page.sourceId) &&
         hex64(h.page.headSha256) && integer(h.page.inputCount) && validBoundary(h.boundaryOut) &&
-        validTail(h.tailOut) && integer(h.restOut) && h.restOut >= 0 && Array.isArray(h.effects);
+        validTail(h.tailOut) && integer(h.restOut) && h.restOut >= 0;
     }
     return h.cut === null && obj(h.prefix) && text(h.prefix.sourceId) && hex64(h.prefix.headSha256) &&
       hex64(h.prefix.prefixSha256) && integer(h.prefix.endOffset) && validCursor(h.cursor) &&
@@ -4029,19 +4317,55 @@ function validAdoptedProofShape(proof) {
       (h.seal === undefined || validSeal(h.seal));
   };
   const p = proof?.parent, a = p?.ancestorSummary, r = proof?.review;
+  // A cold locator is only a hint. It cannot supply a parent, review or cursor.
+  if (proof?.receiptLocatedOnly) {
+    const w = proof.recentCapturedInput;
+    return producerKeys(proof, ['schema','receiptLocatedOnly','totalPages','recentCapturedInput','complete','hops']) &&
+      proof.schema === ADOPTABLE_PROOF_SCHEMA && proof.receiptLocatedOnly === true && proof.complete === false &&
+      Array.isArray(proof.hops) && !proof.hops.length && integer(proof.totalPages) && proof.totalPages > 0 &&
+      proof.totalPages <= MAX_ROLLOUT_PAGES + 1 && obj(w) && text(w.sourceRef) && hex64(w.recordSha256) &&
+      text(w.receiptEpoch) && text(w.turnId) && w.sourceReleaseAllowed === false;
+  }
+  const validParent = () => {
+    const sealed = proof.retainedCursor, cursor = a.cursor, {segments, parentSha256, ...body} = p;
+    const complete = cursor.endOffset === p.cutEnd;
+    if (complete) {
+      if (!validTail(p.tailOut) || p.tailOut.cutEnd !== p.cutEnd || p.tailOut.sha256 !== p.discardedSha256 ||
+          p.tailOut.transcriptPath !== p.transcriptPath || canonical(p.tailOut.identity) !== canonical(p.identity) ||
+          p.cutEnd + p.tailOut.length !== Number(p.identity.size)) return false;
+    } else if (proof.complete || proof.hops.length || p.tailOut || p.discardedSha256) return false;
+    if (!Array.isArray(p.adoptedTerminations) || !p.adoptedTerminations.every(validEff)) return false;
+    if (segments === undefined) return complete && !parentSha256 && p.cutEnd - sealed.anchorOffset <= MAX_LONG_BYTES;
+    if (!validSegments(segments) || parentSha256 !== sha({...body, segments}) ||
+        !integer(p.signalCount) || p.signalCount > MAX_INPUT_SIGNALS ||
+        !integer(p.controlCount) || p.controlCount > MAX_INPUT_CONTROLS ||
+        cursor.endOffset > p.cutEnd || cursor.endOffset < sealed.endOffset ||
+        canonical(cursor) !== canonical(parentCursor(sealed, segments)) ||
+        p.restFrom !== a.recordCount || a.pendingCount || !p.seenTurns.includes(p.boundary.closedTurn) ||
+        a.media.length && !validMedia({cursor, records: a.media}, p)) return false;
+    let offset = sealed.anchorOffset, ordinal = null, rows = 0, inputs = 0;
+    for (const s of segments) {
+      if (s.offset !== offset || s.endOffset - offset > MAX_LONG_BYTES || !hex64(s.signalsSha256) ||
+          !integer(s.endOrdinal) || !integer(s.rows) || !s.rows || !integer(s.inputs) ||
+          (ordinal !== null && ordinal + s.rows !== s.endOrdinal)) return false;
+      offset = s.endOffset; ordinal = s.endOrdinal; rows += s.rows; inputs += s.inputs;
+    }
+    return rows === p.rowsCount && rows <= MAX_ADOPTED_PAGE_ROWS && inputs === p.restFrom &&
+      (complete ? ordinal === p.cutOrdinal : ordinal === p.boundary.ordinal + 1 && ordinal < p.cutOrdinal);
+  };
   return Boolean(obj(proof) && proof.schema === ADOPTABLE_PROOF_SCHEMA &&
     hex64(proof.stateHash) && hex64(proof.receiptsHash) && hex64(proof.hostHash) && hex64(proof.anchorHash) &&
     typeof proof.complete === 'boolean' && Array.isArray(proof.hops) &&
     integer(proof.totalPages) && proof.totalPages >= 1 && proof.totalPages <= MAX_ROLLOUT_PAGES + 1 &&
     proof.hops.length <= proof.totalPages && proof.hops.every(validHop) &&
-    obj(p) && text(p.transcriptPath) && hex64(p.headSha256) && text(p.sourceRef) && hex64(p.discardedSha256) &&
-    obj(p.identity) && validBoundary(p.boundary) && validTail(p.tailOut) &&
+    obj(p) && text(p.transcriptPath) && hex64(p.headSha256) && text(p.sourceRef) &&
+    obj(p.identity) && validBoundary(p.boundary) &&
     integer(p.cutEnd) && p.cutEnd > 0 && integer(p.cutOrdinal) && p.cutOrdinal > 0 &&
     integer(p.restFrom) && p.restFrom >= 0 && Array.isArray(p.seenTurns) &&
     obj(a) && text(a.sourceRef) && validCursor(a.cursor) &&
     integer(a.recordCount) && a.recordCount >= 0 && integer(a.pendingCount) && a.pendingCount >= 0 &&
     Array.isArray(a.controls) && Array.isArray(a.media) &&
-    validCursor(proof.retainedCursor) && obj(proof.successorSource) && obj(proof.recentCapturedInput) &&
+    validCursor(proof.retainedCursor) && validParent() && obj(proof.successorSource) && obj(proof.recentCapturedInput) &&
     (!proof.complete || proof.hops.length === proof.totalPages && obj(r) && obj(r.prefix) &&
       hex64(r.discardedSha256) && integer(r.successorInputCount) && r.successorInputCount >= 0 &&
       obj(r.latestInput) && hex64(r.latestInput.recordSha256) && validCursor(r.cursor) &&
@@ -4049,8 +4373,7 @@ function validAdoptedProofShape(proof) {
       (r.pages === undefined || Array.isArray(r.pages) && r.pages.every(pg => obj(pg) &&
         (pg.role === 'intermediate' || pg.role === 'current') && text(pg.sourceId) &&
         hex64(pg.headSha256) && integer(pg.inputCount) && hex64(pg.precedingDiscardedSha256))) &&
-      (r.discardedEffects === undefined || Array.isArray(r.discardedEffects) && r.discardedEffects.every(validEff)) &&
-      (r.terminatedTurns === undefined || Array.isArray(r.terminatedTurns) && r.terminatedTurns.every(validEff))));
+      canonical(r) === canonical(adoptedChainReview(p, proof.hops))));
 }
 
 // Split only right after a completed/aborted turn so pre-turn prologues remain
@@ -4210,6 +4533,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   let currentTurnTrigger = null;
   let preAt = from === 0 ? headerAt : boundary.at, prevTurnContext = boundary.context, activeSettings = from === 0 ? boundary.settings ?? null : null;
   let turnPreSettings = null, turnPreContext = boundary.context;
+  let currentSettings = null, pendingEffort = boundary.pendingEffort ?? null;
   let preSettingsCount = 0, preDeveloperCount = 0, trailingSettingsCount = 0;
   let effectivePermissionsHash = boundary.permissionsHash ?? null;
   let turnPreWorldStates = [], turnEdge = {currentDate: null, toolCatalog: false};
@@ -4291,6 +4615,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       const term = parseAdoptedTermination(line, current, turns[completed], turnStartedAt);
       if (started !== completed + 1 || turnContext === null || !term) fail();
       lastClosedTurnId = turns[completed];
+      if (pendingEffort && (term.type !== 'task_complete' || term.terminalError)) fail();
       lastClosedOverloaded = term.type === 'task_complete' && provedCapacityFailure(payload, current, lastClosedTurnId);
       lastClosedInterrupted = resumableInterruption(term);
       previousUsage = term.type === 'task_complete' && !term.terminalError ? latestUsage?.payload ?? null : null;
@@ -4321,6 +4646,9 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         if (payload.effort !== payload.collaboration_mode.settings.reasoning_effort ||
             payload.effort !== undefined && !boundedText(payload.effort, 100)) fail();
         const expectedSettings = turnPreSettings ?? activeSettings;
+        if (pendingEffort && (!turnEdge.persistent || !expectedSettings || pendingEffort !== sha(expectedSettings))) fail();
+        currentSettings = expectedSettings;
+        pendingEffort = null;
         if (expectedSettings) {
           if (!settingsInEffect(payload, {...boundary, settings: expectedSettings})) fail();
           // Model changes still require a host change record.
@@ -4353,6 +4681,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         if (afterLastTurn && ++trailingSettingsCount > 64) fail();
         const expectedTurnId = turns[started];
         const applied = validateSettingsApplied(line, payload, expectedTurnId);
+        if (pendingEffort && pendingEffort !== sha(applied)) fail();
         if (started === 0 && !priorTurns && activeSettings) {
           if (applied.model !== activeSettings.model || !samePath(applied.cwd, activeSettings.cwd) ||
               applied.reasoning_effort !== activeSettings.reasoning_effort) fail();
@@ -4374,6 +4703,10 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           if (deltaModel !== null && deltaModel === expectedModel) {
             turnModelDelta = deltaModel;
             if (declaredModel) adoptedHostFrames.set(rows[index].offset, currentTurnId);
+          } else if (started === completed + 1 && !turnEdge.persistent &&
+              persistentDirectory(rows, index, currentTurnId, turnPreSettings ?? activeSettings)) {
+            turnEdge.persistent = true;
+            adoptedHostFrames.set(rows[index].offset, currentTurnId);
           } else if (environmentDelta(line) || directoryDelta(line, retry)) {
             const {model: _instructions, ...directory} = payload.state;
             validateWorldState(directory, turnPreContext);
@@ -4387,7 +4720,11 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         if (++preDeveloperCount > 64 || started !== completed + 1 || isSessionInputHook(line, current.sessionId)) fail();
         const retry = CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger);
         const date = composerEnvironmentDate(line, currentTurnId);
-        if (date) {
+        const kinds = payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+        if (Array.isArray(kinds) && kinds.some(k => k === 'persistent_mode.instructions' || k === 'persistent_mode.turn_budget')) {
+          const next = index + (kinds[0] === 'persistent_mode.instructions' ? 2 : 1);
+          if (turnEdge.persistent || !persistentDirectory(rows, next, currentTurnId, turnPreSettings ?? activeSettings)) fail();
+        } else if (date) {
           turnEdge.currentDate = date;
           adoptedHostFrames.set(rows[index].offset, currentTurnId);
         } else if (hostInstructionMessage(line, currentTurnId, ['tools.deferred_namespaces'], true)) {
@@ -4418,7 +4755,11 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         ? {payload, locator: {offset: row.offset, endOffset: contentEnd + newlineLength, sha256: sha256(row.bytes)}} : null;
     } else if (line.type === 'event_msg' && payload?.type === 'thread_settings_applied') {
       const applied = validateSettingsApplied(line, payload, currentTurnId);
-      if (applied.model !== turnContext.model || applied.reasoning_effort !== turnContext.effort) fail();
+      if (applied.model !== turnContext.model) fail();
+      if (applied.reasoning_effort !== turnContext.effort) {
+        if (payload.turn_id != null || !pendingPersistentSettings(currentSettings, applied)) fail();
+        pendingEffort = sha(applied);
+      } else if (pendingEffort) fail();
     } else if (line.type === 'world_state' && payload?.full === true) {
       validateWorldState(validateFullWorldState(line, payload), turnContext);
     } else if (line.type === 'response_item' && hasHooksAdditionalContext(line) &&
@@ -4428,6 +4769,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     }
   }
   recover?.();
+  if (pendingEffort && !openPage) fail();
   if (!firstContext || firstContextIndex < rowStart || started !== turns.length || completed !== (openPage ? turns.length : turns.length - 1) ||
       (openPage ? turnContext !== null : turnContext === null)) fail();
   const first = {...current, turnId: turns[0], model: firstContext.model};
@@ -4484,6 +4826,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     recover?.();
     return {partial: true, nextOffset, nextOrdinal: startOrdinal + rows.length, headerAt,
       boundary: {...closing, closedTurn: closing.closedTurn ?? lastClosedTurnId,
+        ...(pendingEffort ? {pendingEffort} : {}),
         overloaded: closing.overloaded ?? lastClosedOverloaded,
         ...(lastClosedInterrupted ? {interruption: {offset: rows.at(-1).offset, sha256: sha256(rows.at(-1).bytes)}} : {}),
         ...(usageLocator ? {previousUsage: usageLocator} : {}),
@@ -4507,6 +4850,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     return {page: {sourceId: evidence.cursor.sourceId, headSha256, endOffset: span.end, endOrdinal: span.endOrdinal,
         prefixSha256, inputCount: witnesses.length, firstInput: witnesses[0] ?? null, latestInput: latest ?? null},
       boundary: {...closing, closedTurn: closing.closedTurn ?? lastClosedTurnId,
+        ...(pendingEffort ? {pendingEffort} : {}),
         overloaded: closing.overloaded ?? lastClosedOverloaded,
         ...(turnPreSettings ? {at: preAt, context: turnPreContext, settings: turnPreSettings} : {}),
         permissionsHash: closing.permissionsHash ?? effectivePermissionsHash},
@@ -4612,14 +4956,10 @@ async function rolloutPageChain(previous, current, next, head, parent, scan, ste
     if (child.base.thread_id.toLowerCase() === previousThread.toLowerCase()) {
       const cursor = scan.retainedCursor;
       if (child.base.end_byte_offset < cursor.endOffset) throw new Error('native-input-evidence-changed');
-      // Only successor pages support segmented reads.
-      if (child.base.end_byte_offset - cursor.anchorOffset > MAX_LONG_BYTES) {
-        const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, child.base);
-        if (!ok || cursor.headSha256 !== oldHeadSha || cursor.sourceId !== `${oldSnap.identity.dev}:${oldSnap.identity.ino}`) {
-          throw new Error('native-input-evidence-changed');
-        }
+      if (!stepwise && child.base.end_byte_offset - cursor.anchorOffset > MAX_LONG_BYTES) {
+        const {oldSnap} = readOldSnapshotHead(previous, next, pages, child.base, cursor);
         verifySnapshotsUnchanged(oldSnap, next, pages);
-        throw new Error('native-adopted-parent-range-exceeded');
+        throw new Error('native-adopted-parent-step-required');
       }
       break;
     }
@@ -4664,7 +5004,7 @@ function checkUncachedChainBounds(pages, next, scan) {
 }
 
 // Look for the recent receipt from the current page's tail.
-async function locateRecentReceiptYielding(current, scan, snapshot) {
+async function locateRecentReceiptYielding(current, scan, snapshot, hint) {
   if (!scan.recentReceipt || !currentHost(current, {currentHost: scan.host}).host) return null;
   const page = readNativeTranscript(current, {now: Date.now(), maxAgeMs: 1, pageSnapshot: true}, snapshot);
   if (!page?.pageSnapshot) return null;
@@ -4676,8 +5016,22 @@ async function locateRecentReceiptYielding(current, scan, snapshot) {
     if (canonical(fdIdentity) !== canonical(snapshot.identity)) return null;
     const size = snapshot.size;
     const floor = Math.max(0, size - MAX_LONG_BYTES);
+    // A previous step can point at one occurrence. Read its three original
+    // records again, including the leading line break. No surrounding input,
+    // permission or completion can be inferred from the locator.
+    const ref = hint?.sourceRef, prefix = snapshot.sourceRef + '#byte=';
+    const offset = typeof ref === 'string' && ref.startsWith(prefix) ? Number(ref.slice(prefix.length)) : NaN;
+    if (Number.isSafeInteger(offset) && offset > 0 && offset < size - TAIL_BYTES &&
+        hint.receiptEpoch === scan.recentReceipt.epoch && hint.turnId === current.turnId) {
+      const bytes = await readSliceYielding(fd, offset - 1, HEAD_BYTES, scan.recover);
+      if (bytes[0] === 10) {
+        const rows = completeLines(bytes, offset - 1, true).slice(0, 3);
+        const actual = recentCapturedInput(rows, current, scan, marker, snapshot.sourceRef);
+        if (actual && canonical(actual) === canonical(hint)) found = actual;
+      }
+    }
     let next;
-    for (let end = size; end > floor;) {
+    for (let end = size; !found && end > floor;) {
       if (end < size) scan.recover?.();
       const start = Math.max(floor, end - TAIL_BYTES);
       const count = end - start;
@@ -4721,7 +5075,7 @@ function verifySnapshotsUnchanged(oldSnap, next, pages) {
   }
 }
 
-function readOldSnapshotHead(previous, next, pages, base) {
+function readOldSnapshotHead(previous, next, pages, base, cursor) {
   const oldSnap = {};
   const oldHeadRead = readNativeTranscript(previous, {now: Date.now(), maxAgeMs: 1, pageSnapshot: true}, oldSnap);
   const oldFirst = oldHeadRead?.pageSnapshot ? completeLines(oldSnap.head, 0, false)[0] : null;
@@ -4729,16 +5083,18 @@ function readOldSnapshotHead(previous, next, pages, base) {
   const ok = Boolean(oldHeadRead?.pageSnapshot && oldHead?.payload?.history_mode === 'paginated' &&
     base.end_ordinal_exclusive > oldHead.ordinal && base.end_byte_offset <= oldSnap.size &&
     ![next, ...pages.map(p => p.snapshot)].some(s => oldSnap.identity.dev === s.identity.dev && oldSnap.identity.ino === s.identity.ino));
-  return {ok, oldSnap, oldHeadSha: oldFirst ? sha256(oldFirst.bytes) : null};
+  if (!ok || cursor.headSha256 !== sha256(oldFirst.bytes) ||
+      cursor.sourceId !== `${oldSnap.identity.dev}:${oldSnap.identity.ino}`) throw new Error('native-input-evidence-changed');
+  return {oldSnap, oldHeadSha: cursor.headSha256};
 }
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 8});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 9});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
-  return Boolean(cached && validAdoptedProofShape(cached) &&
+  return Boolean(cached && !cached.receiptLocatedOnly && validAdoptedProofShape(cached) &&
     (!cached.complete || cached.hops.at(-1)?.seal?.rowCount > 0) &&
     cached.stateHash === scan.stateHash && cached.receiptsHash === receiptsHash &&
     cached.hostHash === hostHash && cached.anchorHash === scan.anchorHash &&
@@ -4749,8 +5105,8 @@ function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash
     cached.parent.cutEnd === base.end_byte_offset && cached.parent.cutOrdinal === base.end_ordinal_exclusive);
 }
 
-async function initAdoptedChain(previous, current, scan, nextScan, stepwise) {
-  const next = {}, nextWitness = await locateRecentReceiptYielding(current, {...nextScan, recover: scan.recover}, next);
+async function initAdoptedChain(previous, current, scan, nextScan, stepwise, hint) {
+  const next = {}, nextWitness = await locateRecentReceiptYielding(current, {...nextScan, recover: scan.recover}, next, hint);
   if (!nextWitness) throw new Error('native-input-evidence-changed');
   const first = completeLines(next.head, 0, false)[0], head = parseRow(first);
   const parentMatch = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
@@ -4793,18 +5149,23 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
   const historicalMedia = validCache && scan.expectedCursor ? cached.hops.flatMap((hop, index) =>
     (hop.media || []).map(frame => ({index, frame}))).find(({frame}) =>
       canonical(frame.cursor) === canonical(scan.expectedCursor)) : null;
-  const allowCache = Boolean(validCache && (historicalMedia || !scan.readPart && !scan.expectedCursor));
+  const parentMedia = validCache && scan.expectedCursor && cached.parent.segments &&
+    canonical(cached.parent.ancestorSummary.cursor) === canonical(scan.expectedCursor);
+  if (validCache && cached.parent.segments && scan.expectedCursor && !historicalMedia && !parentMedia) {
+    throw new Error('native-input-evidence-changed');
+  }
+  const allowCache = Boolean(validCache && (historicalMedia || parentMedia || !scan.readPart && !scan.expectedCursor));
   const {next, nextWitness, pages, base, nextHeadSha, successorSource} =
     await initAdoptedChain(previous, current, scan, nextScan, allowCache);
   if (allowCache) {
-    const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base);
+    const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base, scan.retainedCursor);
     const specs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, cut: p.cut})),
       {snapshot: next, headSha256: nextHeadSha, cut: null}];
-    if (ok && cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, sha(scan.adoptedReceipts), adoptedHostHash(nextScan.host)) &&
+    if (cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, sha(scan.adoptedReceipts), adoptedHostHash(nextScan.host)) &&
         canonical(cached.recentCapturedInput) === canonical(nextWitness) && cached.hops.length === specs.length &&
         specs.slice(0, -1).every((spec, i) => pageSnapshotMatches(spec, cached.hops[i])) &&
         (pageSnapshotMatches(specs.at(-1), cached.hops.at(-1)) ||
-          (historicalMedia ? livePageGrew(specs.at(-1), cached.hops.at(-1))
+          (historicalMedia || parentMedia ? livePageGrew(specs.at(-1), cached.hops.at(-1))
             : await verifyLivePageGrowth(specs.at(-1), cached.hops.at(-1), current, scan.recover)))) {
       const a = cached.parent.ancestorSummary;
       const evidence = {sourceRef: a.sourceRef, cursor: a.cursor, records: {length: a.recordCount},
@@ -4815,10 +5176,16 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
         if (scan.readPart) {
           evidence.selectedPart = await readAdoptedMediaPart(specs[index].snapshot, current, frame, scan.readPart, scan.recover);
         }
+      } else if (parentMedia && scan.readPart) {
+        evidence.selectedPart = await readAdoptedMediaPart(oldSnap, previous, {records: a.media}, scan.readPart, scan.recover);
       }
       const verifyCached = () => verifySnapshotsUnchanged(oldSnap, next, pages);
       verifyCached();
       return ioMeter.exit(() => publish(evidence, verifyCached, nextWitness, successorSource, cached.review, undefined));
+    }
+    if (base.end_byte_offset - scan.retainedCursor.anchorOffset > MAX_LONG_BYTES) {
+      verifySnapshotsUnchanged(oldSnap, next, pages);
+      throw new Error('native-adopted-parent-step-required');
     }
     checkUncachedChainBounds(pages, next, scan);
   }
@@ -4867,13 +5234,119 @@ function advanceAdoptedChainProof(...args) {
   return ioMeter.run({used: 0, limit: MAX_LONG_BYTES}, () => advanceAdoptedChainProofMetered(...args));
 }
 
+// The first window must cover the entire saved prefix, even if it contains
+// earlier closures. Look ahead only until a complete turn fits the step.
+async function parentWindow(snapshot, base, scan, prior) {
+  const {recover, retainedCursor: sealed} = scan, meter = ioMeter.getStore();
+  const from = prior?.ancestorSummary.cursor.endOffset ?? sealed.anchorOffset;
+  const limit = base.end_byte_offset, tail = snapshot.size - limit;
+  if (tail > TAIL_BYTES) throw new Error('native-adopted-parent-inputs-incomplete');
+  const remaining = meter.limit - meter.used;
+  const capacity = Math.min(limit - from, remaining - (limit - from <= remaining ? tail : 0));
+  if (capacity <= 0 || from + capacity < sealed.endOffset) throw new Error('native-adopted-parent-range-exceeded');
+  const bytes = Buffer.alloc(capacity), rows = [];
+  let loaded = 0, parsed = 0, cut = 0, count = 0, discarded = null;
+  const fd = fs.openSync(snapshot.transcriptPath, 'r');
+  const check = () => {
+    if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(snapshot.identity) ||
+        !snapshot.sourceUnchanged()) throw new Error('native-input-evidence-changed');
+  };
+  try {
+    check();
+    while (loaded < capacity) {
+      const length = Math.min(TAIL_BYTES, capacity - loaded);
+      const chunk = await readSliceYielding(fd, from + loaded, length, recover,
+        MAX_ADOPTED_PAGE_ROWS - (prior?.rowsCount ?? 0) - rows.length, bytes.subarray(loaded, loaded + length),
+        'native-adopted-parent-row-limit-exceeded');
+      const newline = chunk.lastIndexOf(10);
+      if (newline >= 0) {
+        const end = loaded + newline + 1;
+        for (const row of await completeLinesYielding(bytes.subarray(parsed, end), from + parsed, false, recover)) {
+          if (row.bytes.length > MAX_TAIL_BYTES) throw new Error('native-input-recovery-record-too-large');
+          rows.push(row);
+          if (!row.bytes.includes('task_complete') && !row.bytes.includes('turn_aborted')) continue;
+          const line = parseRow(row);
+          if (line?.type !== 'event_msg' || !['task_complete', 'turn_aborted'].includes(line.payload?.type)) continue;
+          // A host interruption can still feed resume_interrupted_task. Its
+          // original calls, notice and settings must stay in the same scan.
+          if (line.payload.type === 'turn_aborted' && rows.length > 1 &&
+              parseRow(rows.at(-2))?.payload?.internal_chat_message_metadata_passthrough
+                ?.content_item_kinds?.includes('generic.turn_aborted')) continue;
+          const stop = row.offset - from + row.bytes.length;
+          const after = stop + (bytes[stop] === 13 ? 2 : 1);
+          if (from + after >= sealed.endOffset) { cut = after; count = rows.length; }
+        }
+        parsed = end;
+      }
+      loaded += chunk.length;
+      if (loaded - parsed > MAX_TAIL_BYTES) throw new Error('native-input-recovery-record-too-large');
+      if (cut && loaded >= MAX_STEP_BYTES) break;
+    }
+    if (from + loaded === limit) {
+      if (parsed !== loaded) throw new Error('native-input-evidence-changed');
+      cut = loaded; count = rows.length;
+      discarded = await readSliceYielding(fd, limit, tail, recover);
+    }
+    check();
+  } finally { fs.closeSync(fd); }
+  if (!cut || !count) throw new Error('native-adopted-parent-range-exceeded');
+  rows.length = count;
+  const endOffset = from + cut, last = parseRow(rows.at(-1));
+  if (!integer(last?.ordinal) || (discarded ? last.ordinal + 1 !== base.end_ordinal_exclusive
+      : last.ordinal + 1 >= base.end_ordinal_exclusive)) throw new Error('native-input-evidence-changed');
+  const hashes = new Map();
+  if (!prior) hashes.set(sealed.endOffset, await sha256Yielding(bytes.subarray(0, sealed.endOffset - from), recover));
+  if (!hashes.has(endOffset)) hashes.set(endOffset, await sha256Yielding(bytes.subarray(0, cut), recover));
+  return {rows, from, endOffset, endOrdinal: last.ordinal + 1, discarded, hashAt: end => hashes.get(end)};
+}
+
+function parentControls(evidence) {
+  return evidence.controls.filter(i => i.messageSourceRef || i.permissionDirectoryDisposition ||
+    i.controlDisposition === 'host-approved-prefix-directory-requires-review');
+}
+
+function parentMediaRecords(evidence) {
+  return evidence.enrichments.filter(i => i.captured && i.supported && i.parts.some(p => p.type === 'image'));
+}
+
+async function advanceParent(previous, snapshot, headSha256, base, scan, prior) {
+  const {rows, from, endOffset, endOrdinal, discarded, hashAt} = await parentWindow(snapshot, base, scan, prior);
+  const {transcriptPath, identity, sourceRef} = snapshot, sealed = scan.retainedCursor;
+  const receipts = scan.adoptedReceipts.slice(prior?.restFrom ?? 0);
+  const evidence = await scanNativeInputsYielding(scan.recover, null, {length: endOffset - from}, from, previous,
+    {...scan, captured: receipts, yieldEvery: 256,
+      coverage: discarded ? scan.coverage : scan.coverage?.filter(row => row.recordOffset < endOffset),
+      adoptedAncestor: {endOrdinalExclusive: endOrdinal, segmented: true}},
+    identity, headSha256, sourceRef, {rows: () => rows, hashAt, parent: prior});
+  if (evidence.state !== 'observed') throw new Error(evidence.reason);
+  const {records, boundary} = validateAdoptedParentReceipts(evidence, discarded, receipts, !discarded);
+  if (!discarded && boundary.ordinal !== endOrdinal - 1) throw new Error('native-adopted-parent-inputs-incomplete');
+  const segments = [...(prior?.segments ?? []), {offset: from, endOffset, endOrdinal, rows: rows.length,
+    inputs: records.length, sha256: hashAt(endOffset), signalsSha256: evidence.cursor.signalsSha256}];
+  const summary = prior?.ancestorSummary, restFrom = (prior?.restFrom ?? 0) + records.length;
+  const signalCount = (prior?.signalCount ?? 0) + evidence.signalCount;
+  const controlCount = (prior?.controlCount ?? 0) + evidence.controls.length;
+  if (signalCount > MAX_INPUT_SIGNALS || controlCount > MAX_INPUT_CONTROLS) throw new Error('native-input-recovery-range-exceeded');
+  const media = parentMediaRecords(evidence)
+    .map(i => ({...i, byteLength: rows[i.physicalOrderWithinAnchor].bytes.length,
+      physicalOrderWithinAnchor: (prior?.rowsCount ?? 0) + i.physicalOrderWithinAnchor}));
+  const parent = {transcriptPath, identity, headSha256, sourceRef, cutEnd: base.end_byte_offset,
+    cutOrdinal: base.end_ordinal_exclusive, segments, rowsCount: (prior?.rowsCount ?? 0) + rows.length,
+    ...(discarded ? {discardedSha256: sha256(discarded),
+      tailOut: tailDescriptor(transcriptPath, identity, endOffset, discarded)} : {}),
+    seenTurns: evidence.adoptedTurns, boundary, restFrom, signalCount, controlCount,
+    adoptedTerminations: [...(prior?.adoptedTerminations ?? []), ...(evidence.adoptedTerminations ?? [])],
+    ancestorSummary: {sourceRef, cursor: parentCursor(sealed, segments), recordCount: restFrom, pendingCount: 0,
+      controls: [...(summary?.controls ?? []), ...parentControls(evidence)], media: [...(summary?.media ?? []), ...media]}};
+  return {...parent, parentSha256: sha(parent)};
+}
+
 async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan, cachedProof, publish) {
   const meter = ioMeter.getStore();
   const read = (binding, inputScan, snapshot) => readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
   const {next, nextWitness, head, pages, base: base0, nextHeadSha, successorSource} =
-    await initAdoptedChain(previous, current, scan, nextScan, true);
-  const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base0);
-  if (!ok) throw new Error('native-input-evidence-changed');
+    await initAdoptedChain(previous, current, scan, nextScan, true, cachedProof?.recentCapturedInput);
+  const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base0, scan.retainedCursor);
   const chainSpecs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, base: p.base, cut: p.cut, final: false})),
     {snapshot: next, headSha256: nextHeadSha, base: head.payload.history_base, cut: null, final: true}];
   const receiptsHash = sha(scan.adoptedReceipts), hostHash = adoptedHostHash(nextScan.host);
@@ -4888,7 +5361,22 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
       if (entry.status === 'done') verifiedHops.push(entry);
       else { if (entry.status === 'partial') partialState = entry; break; }
     }
-  } else {
+  }
+  const parentRead = oldSnap.size - scan.retainedCursor.anchorOffset + 2 * HEAD_BYTES;
+  const verifyAllSnapshots = () => verifySnapshotsUnchanged(oldSnap, next, pages);
+  if (!parentInfo?.tailOut && (parentInfo || cachedProof?.receiptLocatedOnly || parentRead > meter.limit - meter.used)) {
+    const cold = !parentInfo && meter.used > 2 * TAIL_BYTES &&
+      (!cachedProof?.recentCapturedInput || canonical(cachedProof.recentCapturedInput) !== canonical(nextWitness));
+    try {
+      parentInfo = await advanceParent(previous, oldSnap, oldHeadSha, base0, scan, parentInfo);
+    } catch (error) {
+      if (!cold || error.message !== 'native-adopted-parent-range-exceeded') throw error;
+      verifyAllSnapshots();
+      return ioMeter.exit(() => publish({schema: ADOPTABLE_PROOF_SCHEMA, receiptLocatedOnly: true,
+        totalPages: chainSpecs.length, recentCapturedInput: nextWitness, complete: false, hops: []}, verifyAllSnapshots, false));
+    }
+    madeProgress = true;
+  } else if (!parentInfo) {
     const old = {}, oldProof = read(previous, {...scan, rolloutEnd: base0.end_byte_offset, adoptedAncestor: {endOrdinalExclusive: base0.end_ordinal_exclusive}, stepwiseAncestor: true}, old);
     if (!oldProof.verify) throw new Error(oldProof.reason);
     parentInfo = await oldProof.verify((evidence, verifyPrefix) => {
@@ -4901,12 +5389,10 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
         adoptedTerminations: evidence.adoptedTerminations || [], boundary, restFrom: records.length,
         ancestorSummary: {sourceRef: evidence.sourceRef, cursor: evidence.cursor, recordCount: records.length,
           pendingCount: evidence.pendingInputs.length,
-          controls: evidence.controls.filter(i => i.messageSourceRef || i.permissionDirectoryDisposition || i.controlDisposition === 'host-approved-prefix-directory-requires-review'),
-          media: evidence.enrichments.filter(i => i.captured && i.supported && i.parts.some(p => p.type === 'image'))}};
+          controls: parentControls(evidence), media: parentMediaRecords(evidence)}};
     });
     madeProgress = true;
   }
-  const verifyAllSnapshots = () => verifySnapshotsUnchanged(oldSnap, next, pages);
   if (cachedProof?.complete && !partialState && verifiedHops.length === chainSpecs.length &&
       canonical(cachedProof.recentCapturedInput) === canonical(nextWitness)) {
     verifyAllSnapshots();
@@ -4919,7 +5405,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
   let restFrom = partialState ? partialState.restOut : verifiedHops.length ? verifiedHops.at(-1).restOut : parentInfo.restFrom;
   let tailDesc = verifiedHops.length ? verifiedHops.at(-1).tailOut : parentInfo.tailOut;
   let tailRef = verifiedHops.length ? verifiedHops.at(-1).sourceRef : parentInfo.sourceRef;
-  while (verifiedHops.length < chainSpecs.length) {
+  while (parentInfo.tailOut && verifiedHops.length < chainSpecs.length) {
     scan.recover?.();
     const hopIndex = verifiedHops.length, spec = chainSpecs[hopIndex];
     const spare = meter.limit - meter.used - 8 * TAIL_BYTES;
@@ -5017,33 +5503,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
     }
   }
   const complete = !partialState && verifiedHops.length === chainSpecs.length;
-  let review = null;
-  if (complete) {
-    const hop0 = verifiedHops[0], finalHop = verifiedHops.at(-1);
-    const firstPreAbort = hop0.preInputAbort ? (() => {
-      const {sourceRef: _omitPath, ...restSummary} = hop0.preInputAbort;
-      return restSummary;
-    })() : null;
-    const allEffects = verifiedHops.flatMap(h => h.effects || []);
-    const allTerminations = [...(parentInfo.adoptedTerminations || []), ...verifiedHops.flatMap(h => h.terminatedTurns || [])];
-    const totalInputs = verifiedHops.reduce((sum, h) => sum + h.page.inputCount, 0);
-    const mediaSources = verifiedHops.flatMap(hop => (hop.media || []).map(frame =>
-      ({cursor: frame.cursor, recordCount: frame.records.length, sha256: sha(frame.records)})));
-    const firstInput = verifiedHops.map(h => h.role === 'intermediate' ? h.page.firstInput : h.firstInput).find(Boolean) ?? null;
-    const reviewPages = pages.length ? verifiedHops.map(h => h.role === 'intermediate'
-      ? {role: 'intermediate', ...h.page, ...h.preceding}
-      : {role: 'current', sourceId: h.prefix.sourceId, headSha256: h.prefix.headSha256, inputCount: h.page.inputCount, ...h.preceding}) : null;
-    review = {
-      prefix: finalHop.prefix, discardedSha256: parentInfo.discardedSha256,
-      discardedInput: hop0.cleanDiscarded ?? null, firstInput, latestInput: finalHop.latestInput,
-      successorInputCount: totalInputs, cursor: finalHop.cursor,
-      ...(reviewPages ? {pages: reviewPages} : {}),
-      ...(mediaSources.length ? {mediaSources} : {}),
-      ...(firstPreAbort ? {discardedPreInputAbort: firstPreAbort} : {}),
-      ...(allEffects.length ? {discardedEffects: allEffects} : {}),
-      ...(allTerminations.length ? {terminatedTurns: allTerminations} : {}),
-    };
-  }
+  const review = complete ? adoptedChainReview(parentInfo, verifiedHops) : null;
   const nextProof = {
     schema: ADOPTABLE_PROOF_SCHEMA, stateHash: scan.stateHash, receiptsHash, hostHash,
     anchorHash: scan.anchorHash, retainedCursor: scan.retainedCursor, successorSource,
@@ -5241,6 +5701,7 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
   const human = rows.findIndex(row => `${sourceRef}#byte=${row.offset}` === witness?.sourceRef);
   if (human <= contextIndex || human + 2 >= lines.length - 1) return false;
   const calls = [], seenCalls = new Set(), unanswered = new Map();
+  const execStreams = new Map();
   let callBytes = 1;
   let hadWork = false, abortNoticeIndex = null, pendingBrowserContext = null;
   const contextAt = rolloutUtcTime(context.timestamp);
@@ -5288,12 +5749,14 @@ function discardedRolloutTail(bytes, offset, ordinal, previous, receipt, edge, p
       if (callBytes > MAX_RETAINED_EFFECT_CALL_BYTES) throw new Error(EFFECT_REVIEW_OVER_LIMIT);
       calls.push(entry);
       seenCalls.add(p.call_id);
+      if (p.type === 'custom_tool_call') execProgress(execStreams, line, turn);
       unanswered.set(p.call_id, entry);
       hadWork = true;
       continue;
     }
     if (line.type === 'response_item' && ['function_call_output', 'custom_tool_call_output'].includes(p?.type)) {
       const entry = boundedText(p.call_id, 200) ? unanswered.get(p.call_id) : null;
+      if (p.type === 'custom_tool_call_output' && execProgress(execStreams, line, turn, Boolean(entry))) continue;
       if (!entry || p.type !== entry.kind + '_output' || meta?.turn_id != null && meta.turn_id !== turn) return false;
       entry.replyOffset = rows[index].offset;
       entry.replySha256 = sha256(rows[index].bytes);

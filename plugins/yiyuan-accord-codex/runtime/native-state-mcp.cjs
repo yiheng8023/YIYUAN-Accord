@@ -185,10 +185,14 @@ function unavailable(reason) {
 }
 
 function adoptedRecoveryHint(reason) {
+  if (reason === 'native-adopted-parent-row-limit-exceeded') return {recoveryHint:
+    'The checkpoint page exceeds the 250000-row limit. Preserve the checkpoint, pauses and pending effects. Do not retry unchanged inputs.'};
+  if (reason === 'native-adopted-parent-step-required') return {recoveryHint:
+    'Use renew-input-origin to verify the checkpoint page in steps. After receiptLocatedOnly, continue to parentProgress. Stop on failure or no progress. Preserve pauses and pending effects.'};
   if (reason === 'native-adopted-permission-delta-unverified') return {recoveryHint:
     'Mixed permission update. Verify permissions separately. Keep pauses and pending effects. Do not retry unchanged inputs.'};
   return reason === 'native-adopted-parent-range-exceeded' ? {recoveryHint:
-    'Checkpoint range exceeds 96 MiB. Do not repeat renew-input-origin. Preserve the checkpoint, pauses and pending effects. Continue only independent verified work.'} : {};
+    'No complete turn boundary fits the remaining 96 MiB read budget. Do not repeat renew-input-origin. Preserve the checkpoint, pauses and pending effects.'} : {};
 }
 
 function inspectionReason(error) {

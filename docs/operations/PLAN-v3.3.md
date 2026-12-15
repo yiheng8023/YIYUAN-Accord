@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r272 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r273 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -9,7 +9,7 @@
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
 - **P0 · 用户能直接判断和纠正结果。** 从[第一次读 README](#readme-first-use-3321)跟到第一份能判断的结果。按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#visible-reply-3321)、[换班后的分工](#assignment-source-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
-- **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本。先查[长会话恢复卡在哪一页](#parent-range-3321)，再核暂停、未决操作、确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
+- **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本。[长会话分段恢复](#parent-range-3321)已通过隔离复核，下一步核实实际入口恢复后的首次动作、暂停、未决操作及确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。[从共用职责追到实际入口](#guidance-impact-3321)，查来源变化与交接中可单独使用的片段。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
@@ -74,7 +74,12 @@
 
 沿用既有页头核验和分步测试准备。代码与测试增加 3,814 字节至 6,015,681 字节，上限增加 4 KiB 至 6,332,416 字节。保留 5% 余量、文件数和主指令上限。冻结时按实际组合复核。
 
-- **本期先核恢复。** Codex 在隔离副本验证原页分段、跨段收据和控制变更。保留原暂停、未决效果和唯一写者。用未改条件复核能否避免重复失败，用新增证据复核能否继续。Antigravity 复用恢复任务，独立核对相同职责在其宿主上靠什么实现。[协作题](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7738753021) · [交班盲读，待核原题](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7738705622)
+**r273 · 中途停下，仍能从原件接续。** Codex 开发包 `3.3.21-dev.9` 按完整回合核对超长原页。[真实记录的隔离副本](../../research/evaluations/accord-toggle-v1.md#segmented-parent-3321)在第六段重启，续核两张后续页，保留全部旧未决项并新增一项待查效果。绑定后重启仍能核对最新输入。日期、指引或命令目录的变化会提示复核，工具进度不能证明业务已经完成。原有暂停另用配对用例验证。个人入口尚待实载，恢复后的首次实际工作和交权仍分别验收。
+
+复用原生分步接口、回执和暂停合同。代码与测试增加 72,118 字节至 6,087,799 字节，上限增加 75 KiB 至 6,409,216 字节。保持单次读取限制、5% 预留、文件数和主指令上限。冻结时按合并后的实际范围复核。
+
+- **人和 agent 各自少做了什么。** 用同一任务核对用户是否还要枚举文件、重述历史或排查工具，agent 是否少了无效尝试且仍能准确交付。能由宿主完成的步骤优先复用。对照[Antigravity 的目录核对](https://github.com/yiheng8023/YIYUAN-Accord/pull/61#issuecomment-7747739455)和 Codex 分段恢复，分别查授权范围、原件、未完职责和交付。各宿主用自己的入口举证。
+- **本期继续核恢复。** 沿用原暂停、未决效果和唯一写者。核对重试时有无新证据，能否独立推进无关工作。Antigravity 复用恢复任务，独立核对相同职责在其宿主上靠什么实现。[协作题](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7738753021) · [交班盲读，待核原题](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7738705622)
 - **难题共同判断。** 用户参与目标、风险和取舍，Codex 与 Antigravity 各自提出办法和能推翻办法的例子。沿同一件工作核对意图、能力选用、交接、纠正和复用。把已核经验放到另一件适用任务和一个不适用的场景里，检查能否减少人的重复说明和 agent 的返工。有分歧时保留依据和未决影响，能独立验证的工作继续。
 
 <a id="assignment-source-3321"></a>

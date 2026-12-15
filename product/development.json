@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.8",
+    "version": "3.3.21-dev.9",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.8",
-        "packageSha256": "d01c352c02201088331c7077fd7469685eb68d3b0aaf7ff6c567a43d79bbce6d",
+        "packageVersion": "3.3.21-dev.9",
+        "packageSha256": "a05875587a064620c0e476a367165591feafd5689846966dee71eccf36ed9b9c",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6332416,
+      "maxProductCodeAndTestBytes": 6409216,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add 4 KiB for distinct recovery decisions on oversized original pages and mixed permission updates. Reuse page checks and the stepwise test helper. Keep the five percent reserve and existing file and instruction limits. Review combined cost at freeze."
+      "rationale": "Add 75 KiB for segmented checkpoint recovery and regression cases covering receipts, controls, interrupted work and reinspection. Raising the per-read limit would still lose these checks. Reuse the existing reader, private progress file and client operations. Preserve the five percent reserve and file and instruction limits. Review combined cost at freeze."
     }
   },
   "source": {
@@ -6616,7 +6616,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r272",
+    "revision": "r273",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

@@ -1127,7 +1127,11 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         parent_bytes = prior.read_bytes(); inconsistent = deepcopy(parent_rows)
         inconsistent[4]['payload']['thread_settings']['collaboration_mode']['settings']['reasoning_effort'] = 'low'
         prior.write_bytes(parent_bytes[:checkpoint['nativeInputOriginProof']['cursor']['endOffset']]); append(prior, len(original), inconsistent)
-        held = self._snap(call)['nativeInputEvidence']; self.assertNotIn('adoptedAncestor', held); self.assertEqual(held['adoptedAncestorUnavailableReason'], 'native-input-control-unrecognized')
+        held = self._snap(call)['nativeInputEvidence']
+        self.assertNotIn('adoptedAncestor', held)
+        self.assertNotIn('adoptedReview', held)
+        self.assertEqual(held['adoptedAncestorUnavailableReason'], 'native-adopted-permission-delta-unverified')
+        self.assertEqual(self.state_snapshot(), stored)
         prior.write_bytes(parent_bytes)
 
         source = reply['structuredContent']['source']
@@ -1266,7 +1270,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
     def _snap(call):
         return call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
 
-    def _init_bound_old(self, contract, *, reason='Preserve the original pause', calls=(('manage_task_state', 'call-bind'),), close_old=True, with_perm=True, crossing=False, old_effort=None):
+    def _init_bound_old(self, contract, *, reason='Preserve the original pause', calls=(('manage_task_state', 'call-bind'),), close_old=True, with_perm=True, crossing=False, old_effort=None, prefix=None):
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
         session, old_turn = meta['session_id'], meta['turn_id']
@@ -1285,6 +1289,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             internal_chat_message_metadata_passthrough={'turn_id': old_turn}) for n, c in calls)])
         if crossing:
             old_rows.append(rollout_item('custom_tool_call', name='read_file', input='{}', call_id='crossing-call', internal_chat_message_metadata_passthrough={'turn_id': old_turn}))
+        if prefix:
+            old_rows.extend(prefix(old_turn))
         self.write_rollout(old, rows_at(old_rows))
         self.assert_bound_and_paused(self.native_input_preview()['epoch'], contract, reason=reason)
         proof = self.read_checkpoint()['nativeInputOriginProof']
@@ -1297,15 +1303,24 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.append_rollout(old, row)
         return meta, old, session, old_turn, stamp, rows_at, settings, applied, perm, old_rows, close_ev, len(old_rows) + len(res), proof
 
+    def attach_user_png(self, rows, png):
+        user, completion = (row['payload'] for row in rows[-2:])
+        parts = self.wrapped_png(png, user['content'][0]['text'])['content']
+        user['content'] = parts
+        user['internal_chat_message_metadata_passthrough'].update(
+            content_item_kinds=['user.text', 'user.text', 'user.image', 'user.text'],
+            content_item_metadata=[{'provenance': {'type': 'user'}} for _ in parts])
+        completion['item']['content'].append({'type': 'local_image', 'path': 'fixture.png'})
+
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, bulk_lines=0, meter=False,
                             old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None, sealed_calls=1,
-                            mid_media=None):
+                            mid_media=None, prefix=None):
         """Build three rollout pages and capture their Hook receipts."""
         contract = output_contract('Continue the approved work', 'Keep the output contract', unresolved=['Verify the earlier effect'])
         meta, old, session, old_turn, _, rows_at, settings, applied, perm, old_rows, close, next_old_ordinal, _ = self._init_bound_old(
             contract, calls=(('manage_task_state', 'call-bind'), *(
                 ('inspect_task_state', 'call-read' if i == 0 else f'call-read-{i}') for i in range(sealed_calls))), close_old=False,
-            crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort)
+            crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort, prefix=prefix)
         permission_snapshot = lambda: deepcopy(perm)
         if old_unsealed in ('extra-turn', 'late-then-extra', 'overload-then-extra'):
             old_t2, old_v2 = 'old-unsealed-root', 'Verify the retained baseline before paging.'
@@ -1396,13 +1411,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         turn_a, text_a = 'mid-root-a', 'Read the pending deliverable.'
         mid_rows = [base_row(parent, ordinal0, cut0), applied, *root_rows(turn_a, text_a)]
         if mid_media is not None:
-            user, completion = (row['payload'] for row in mid_rows[-2:])
-            parts = self.wrapped_png(mid_media, text_a)['content']
-            user['content'] = parts
-            user['internal_chat_message_metadata_passthrough'].update(
-                content_item_kinds=['user.text', 'user.text', 'user.image', 'user.text'],
-                content_item_metadata=[{'provenance': {'type': 'user'}} for _ in parts])
-            completion['item']['content'].append({'type': 'local_image', 'path': 'fixture.png'})
+            self.attach_user_png(mid_rows, mid_media)
             environment = self.host_notice_row(turn_a, '<environment_context>Fixture</environment_context>',
                                                'environments.environment_context')
             environment['payload']['role'] = 'user'
@@ -1616,12 +1625,15 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         root = 'old-unsealed-root'
         context_at = next(i for i, row in enumerate(rows)
                           if row['type'] == 'turn_context' and row['payload']['turn_id'] == root)
-        for turn in (root, 'foreign-root'):
-            with self.subTest(turn=turn):
+        for turn, patch in ((root, None), (root, {'subagents': 'updated'}), ('foreign-root', None),
+                            (root, {'subagents': {'unknown': True}}), (root, {'current_date': '2026-12-01'})):
+            with self.subTest(turn=turn, patch=patch):
                 record = self.host_notice_row(turn, '<command_sessions/>', 'exec.command_sessions')
-                self.write_ancestor(ctx, [*rows[:context_at], record, *rows[context_at:]])
+                extra = [rollout_record('world_state', {'full': False, 'state': {'environments': patch}})] if patch else []
+                self.write_ancestor(ctx, [*rows[:context_at], record, *extra, *rows[context_at:]])
                 evidence = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in evidence, turn == root,
+                self.assertEqual('adoptedReview' in evidence, turn == root and
+                                 (patch is None or isinstance(patch.get('subagents'), str)),
                                  evidence.get('adoptedAncestorUnavailableReason'))
                 self.assertEqual(self.state_snapshot(), saved)
 
@@ -1629,6 +1641,182 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return rollout_record('world_state', {'full': False, 'state': {
             'model_catalog_change': 'b' * 40, 'environments': {'subagents': 'new directory'},
             'permissions': {'approved_command_prefixes': [['fixture-read']]}}})
+
+    def test_adopted_catalogue_pair_needs_unchanged_permissions_and_review(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        msg = self.host_notice_row(turn, 'Saved', 'permissions.approved_command_prefix_saved')
+        p = msg['payload']
+        p['content'].append({'type': 'input_text', 'text': 'Tool list'})
+        meta = p['internal_chat_message_metadata_passthrough']
+        meta['content_item_kinds'].append('tools.deferred_namespaces')
+        meta['content_item_metadata'].append({'provenance': {'type': 'tool', 'namespace': 'tool_search'}})
+        delta = self.mixed_directories()
+        delta['payload']['state'].update(tools={'sample': 'available'}, top_level_tools={'sample': None},
+                                         host_skills={'entries': {}, 'omitDescriptions': False})
+        for listing in (ctx['mid_rows'], ctx['last_rows']):
+            for row in listing:
+                if row['type'] == 'world_state' and row['payload'].get('full'):
+                    row['payload']['state']['permissions'].update(delta['payload']['state']['permissions'])
+        for change in ('missing', 'source', 'extra', 'policy', 'no-proof', 'different', 'other-prefix', 'ok'):
+            with self.subTest(change=change):
+                m, d, c = deepcopy([msg, delta, rows[i]])
+                if change == 'source': m['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'other'
+                if change == 'extra': d['payload']['state']['permissions']['other'] = True
+                if change == 'policy': c['payload']['approval_policy'] = 'never'
+                pair = [d] if change == 'missing' else [m, d]
+                full = self._perm_snap()
+                perm = full['payload']['state']['permissions']
+                if change != 'other-prefix': perm.update(delta['payload']['state']['permissions'])
+                if change == 'different': perm['instructions'] += ' changed'
+                proof = [] if change == 'no-proof' else [full]
+                self.write_ancestor(ctx, [*rows[:i], *pair, c, *rows[i+1:-1], *proof, rows[-1]])
+                ev = ctx['preview']()['nativeInputEvidence']
+                self.assertEqual('adoptedReview' in ev, change == 'ok', ev.get('adoptedAncestorUnavailableReason'))
+                self.assertEqual(self.state_snapshot(), saved)
+        control, = ev['adoptedAncestor']['permissionControls']
+        self.assertEqual(control['permissionDirectoryDisposition'], 'host-approved-prefix-directory-requires-review')
+        self.assertEqual(control['turnId'], turn)
+        self.assertIn('command prefix directory', ev['adoptedReview']['reviewAffectedWork'])
+
+    def test_adopted_queued_input_requires_matching_refresh_and_settings(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        model = self.host_notice_row(turn, '<model_instructions>Updated</model_instructions>', 'model.instructions')
+        skills = self.host_notice_row(turn, '<skills_instructions>Update</skills_instructions>',
+                                      'host_skills.instructions', {'provenance': {'type': 'skills'}}, 3)
+        delta = rollout_record('world_state', {'full': False, 'state': {
+            'model': {'instructions': 'a' * 40}, 'host_skills': {'entries': {}},
+            'cloud_skills': {'allocation': {'totalBudget': {'tokens': 640}, 'cloudLimit': 400}}}})
+        for change in ('trigger', 'order', 'policy', 'source', 'allocation', 'ok'):
+            with self.subTest(change=change):
+                q, a, h, d, c = deepcopy([started_root(turn, 'queue', 11), model, skills, delta, rows[i]])
+                if change == 'trigger': q['payload']['turn_attribution']['turn_trigger'] = 'composer'
+                if change == 'order': a, h = h, a
+                if change == 'policy': c['payload']['approval_policy'] = 'never'
+                if change == 'source': h['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'foreign'
+                if change == 'allocation': del d['payload']['state']['cloud_skills']
+                self.write_ancestor(ctx, [*rows[:i-2], q, a, h, d, c, *rows[i+1:]])
+                ev = ctx['preview']()['nativeInputEvidence']
+                self.assertEqual('adoptedReview' in ev, change == 'ok', ev.get('adoptedAncestorUnavailableReason'))
+                self.assertEqual(self.state_snapshot(), saved)
+
+    def test_adopted_model_catalog_needs_a_same_turn_native_notice(self):
+        ctx = self.build_rollout_chain()
+        for case in ('foreign', 'origin', 'digest', 'alone', 'mixed', 'pair'):
+            sender = {'provenance': {'type':'tool', 'namespace': 'other' if case == 'origin' else 'functions'}}
+            note = self.host_notice_row('old' if case == 'foreign' else 'last-root',
+                                        'Catalog changed', 'multi_agent.model_catalog_change', sender)
+            state = {'model_catalog_change': 'x' if case == 'digest' else 'c'*40}
+            if case == 'mixed': state['permissions'] = {'approved_command_prefixes': []}
+            delta = rollout_record('world_state', {'full':False, 'state':state})
+            pre = [] if case == 'alone' else [note]
+            self.write_rollout(ctx['last'], ctx['rows_at']([*ctx['last_rows'], *pre, delta], ctx['ordinal2']))
+            ev = ctx['preview']()['nativeInputEvidence']
+            self.assertEqual('adoptedReview' in ev, case == 'pair', (case, ev.get('adoptedAncestorUnavailableReason')))
+
+    def test_adopted_parent_stream_checks_catalogue_pair_at_the_original(self):
+        def catalogue(index, turn, rows, completion):
+            sender = {'provenance': {'type': 'tool', 'namespace': 'functions'}}
+            return [self.host_notice_row(turn, 'Catalog changed', 'multi_agent.model_catalog_change', sender),
+                    rollout_record('world_state', {'full': False, 'state': {'model_catalog_change': 'c' * 40}})]
+
+        ctx = self._build_stepwise_chain([], old_pads=[610, 1050], edit_parent=catalogue)
+        call = self.direct_state_caller(timeout=30)
+        self.renew_adopted_chain(call, self.read_receipt()['epoch'])
+        current = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        self.assertIn('adoptedReview', current['nativeInputEvidence'])
+
+    def test_adopted_change_to_persistent_effort_needs_the_next_turn(self):
+        ctx = self.build_rollout_chain()
+        old = self.read_rollout(ctx['old'])
+        mid, last = deepcopy(ctx['mid_rows']), deepcopy(ctx['last_rows'])
+
+        def settings(rows, effort):
+            setting = rows[1]['payload']['thread_settings']
+            context = next(row['payload'] for row in rows if row['type'] == 'turn_context')
+            setting['reasoning_effort'] = context['effort'] = effort
+            for src in setting, context:
+                src['collaboration_mode']['settings']['reasoning_effort'] = effort
+
+        settings(mid, 'xhigh')
+        settings(last, 'persistent')
+        i = next(i for i, row in enumerate(last) if row['type'] == 'turn_context')
+        block = [self.host_notice_row('last-root', '<persistent_mode>Mode</persistent_mode>',
+                                      'persistent_mode.instructions'),
+                 self.host_notice_row('last-root', '<developer_instructions>Time</developer_instructions>',
+                                      'persistent_mode.turn_budget', seq=3),
+                 rollout_record('world_state', {'full':False, 'state':{
+                     'persistent_mode': {'instructions':'a'*40},
+                     'persistent_turn_budget': {'instructions':'b'*40, 'deadline':'c'*40}}})]
+        for case in ('turn', 'permission', 'extra', 'missing', 'unpaired', 'foreign', 'bad', 'orphan', 'valid'):
+            with self.subTest(case=case):
+                announcement, pre, final = deepcopy(last[1]), deepcopy(block), deepcopy(last)
+                if case == 'turn': announcement['payload']['turn_id'] = 'mid-root-a'
+                if case == 'permission': announcement['payload']['thread_settings']['approval_policy'] = 'never'
+                if case == 'extra': announcement['payload']['thread_settings']['another'] = 'change'
+                if case == 'missing': pre.clear()
+                if case == 'unpaired': pre.pop(1)
+                if case == 'foreign': pre[0]['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'another'
+                if case == 'bad': pre[-1]['payload']['state']['permissions'] = {}
+                ctx['mid_rows'] = [*mid[:-1], announcement, announcement, mid[-1]]
+                if case == 'orphan':
+                    ctx['mid_rows'] = mid
+                    pre = pre[:1]
+                ctx['last_rows'] = [*final[:i], *pre, *final[i:]]
+                self.write_ancestor(ctx, old)
+                ev = ctx['preview']()['nativeInputEvidence']
+                self.assertEqual('adoptedReview' in ev, case == 'valid', ev.get('adoptedAncestorUnavailableReason'))
+        current, review = self.preview_chain(ctx)
+        self.assert_chain_bound(ctx, current, review)
+
+    def test_adopted_parent_matches_joint_skill_and_tool_refresh(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        rows, turn = self.read_rollout(ctx['old']), 'old-unsealed-root'
+        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        row = self.host_notice_row(turn, 'Skill directory', 'host_skills.instructions',
+                                   {'provenance': {'type': 'skills'}}, 6)
+        row['payload']['content'].append(input_text('Deferred tool directory'))
+        meta = row['payload']['internal_chat_message_metadata_passthrough']
+        meta['content_item_kinds'].append('tools.deferred_namespaces')
+        meta['content_item_metadata'].append({'provenance': {'type':'tool', 'namespace':'tool_search'}})
+        for missing in ('tools', 'host_skills', 'foreign', None):
+            catalog = deepcopy(row)
+            state = {'host_skills': {'body':'directory'}, 'tools': {'new':'listed'},
+                     'environments': {'subagents': 'updated'}, 'top_level_tools': {}}
+            state.pop(missing, None)
+            if missing == 'foreign':
+                catalog['payload']['internal_chat_message_metadata_passthrough']['content_item_metadata'][1] = host_input_provenance()
+            delta = rollout_record('world_state', {'full':False, 'state':state})
+            self.write_ancestor(ctx, [*rows[:i], catalog, delta, *rows[i:]])
+            ev = ctx['preview']()['nativeInputEvidence']
+            self.assertEqual('adoptedReview' in ev, missing is None, ev.get('adoptedAncestorUnavailableReason'))
+
+    def test_adopted_parent_checks_workspace_before_a_new_context(self):
+        from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        rows = self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        notice, world = WorkspaceGuidanceFixture.guidance_pair(self, turn)
+        skills = self.host_notice_row(turn, 'Skill directory', 'host_skills.instructions',
+                                      {'provenance': {'type': 'skills'}}, 6)
+        world['payload']['state'].update(environments={'subagents':'updated'}, host_skills={'body':'directory'})
+        for change in ('missing', 'different', 'other', 'permission', 'wrong-settings', 'valid'):
+            note, skill, state, context = deepcopy((notice, skills, world, rows[i]))
+            if change == 'different': state['payload']['state']['agents_md']['text'] += '!'
+            if change == 'permission': state['payload']['state']['permissions'] = {}
+            if change == 'other': skill['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'foreign'
+            if change == 'wrong-settings': context['payload']['approval_policy'] = 'changed'
+            pre = [note, state] if change == 'missing' else [note, skill, state]
+            self.write_ancestor(ctx, [*rows[:i], *pre, context, *rows[i+1:]])
+            ev = ctx['preview']()['nativeInputEvidence']
+            self.assertEqual('adoptedReview' in ev, change == 'valid', (change, ev.get('adoptedAncestorUnavailableReason')))
+        self.assertIn('1 host workspace instruction update', ev['adoptedReview']['reviewAffectedWork'])
 
     def test_adopted_ancestor_workspace_guidance_pair(self):
         from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
@@ -1752,6 +1940,67 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                          ('late-native-tool-completion', 0, 'unverified'))
         self.assert_chain_bound(ctx, current, review)
         self.assertIn('late-native-tool-completion', self.read_checkpoint()['unresolved'][-1])
+
+    @staticmethod
+    def exec_items(turn, cell='cell-request'):
+        def item(n, **extra):
+            request = n == 1
+            row = rollout_item('custom_tool_call' if request else 'custom_tool_call_output',
+                call_id=cell, id=f'{cell}-{n}', **extra,
+                internal_chat_message_metadata_passthrough={'turn_id': turn, 'create_time': 11.1})
+            row['metadata'] = dict(client_authored=False, history_sequence=n, sampled_through_sequence=n-1)
+            return row
+        call = item(1, name='exec', status='completed', input='work()')
+        ack = item(2, output='Script running with cell ID 12\nWall time 0.5 seconds\nOutput:\n')
+        notice = item(3, name='exec', output='intermediate data')
+        more = item(4, name='exec', output='more data')
+        return item, call, ack, notice, more
+
+    def test_adopted_exec_progress_can_follow_a_sealed_call_or_ack(self):
+        def prefix(turn):
+            self.first = self.exec_items(turn, 'first')
+            self.second = self.exec_items(turn, 'second')
+            return [*self.first[1:3], self.second[1]]
+
+        ctx = self.build_rollout_chain(prefix=prefix)
+        old = self.read_rollout(ctx['old'])
+        turn = old[-1]['payload']['turn_id']
+        progress = [self.second[2], self.first[3], self.second[3], self.first[4]]
+        self.write_ancestor(ctx, [*old[:-1], *progress, old[-1]])
+        self.assertFalse(self.preview_chain(ctx)[1].get('terminatedTurns'))
+        abort = rollout_event('turn_aborted', turn_id=turn, root_turn_id=turn, reason='interrupted', completed_at=10)
+        self.write_ancestor(ctx, [*old[:-1], *progress, abort])
+        effect, = self.preview_chain(ctx)[1]['terminatedTurns']
+        self.assertEqual(effect['businessEffects'], 'unverified')
+        self.assertEqual(effect['callCount'], 4)
+        self.write_ancestor(ctx, [*old[:-1], *progress, self.first[3], old[-1]])
+        self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
+
+    def test_adopted_exec_progress_belongs_to_one_call_and_never_resolves_an_abort(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        rows = self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        stop = rollout_event('turn_aborted', turn_id=turn, root_turn_id=turn,
+                             reason='interrupted', started_at=11, completed_at=12)
+        item, call, ack, notice, more = self.exec_items(turn)
+        for bad in [item(4, name='other', output='?'), item(4, output='?'), notice,
+                    {**more, 'metadata': {**more['metadata'], 'client_authored': True}},
+                    {**more, 'payload': {**more['payload'], 'id': ack['payload']['id']}},
+                    {**more, 'payload': {**more['payload'], 'internal_chat_message_metadata_passthrough':
+                                         {'turn_id': 'other', 'create_time': 11.1}}}]:
+            self.write_ancestor(ctx, [*rows[:-1], call, ack, notice, bad, rows[-1]])
+            self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
+        for text in ('finished', 'Script running with cell ID user:1\nWall time 1 seconds\nOutput:\n'):
+            self.write_ancestor(ctx, [*rows[:-1], call, item(2, output=text), notice, rows[-1]])
+            self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
+        cell = item(2, output=ack['payload']['output'].replace('ID 12', 'ID g2:12'))
+        self.write_ancestor(ctx, [*rows[:-1], call, cell, notice, more, rows[-1]])
+        self.assertFalse(self.preview_chain(ctx)[1].get('terminatedTurns'))
+        self.write_ancestor(ctx, [*rows[:-1], call, ack, notice, more, stop])
+        current, review = self.preview_chain(ctx)
+        effect, = review['terminatedTurns']
+        self.assertEqual((effect['callCount'], effect['businessEffects']), (1, 'unverified'))
+        self.assert_chain_bound(ctx, current, review)
 
     def test_adopted_multi_page_chain_retains_unanswered_completed_turn(self):
         ctx = self.build_rollout_chain(old_unsealed='unanswered-completion')
@@ -2384,7 +2633,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual(self.chain_reason(ctx), self.INCOMPLETE_SUCCESSOR)
         self.assertEqual(self.state_snapshot(), before)
 
-    def test_adopted_parent_limit_stops_blind_renewals(self):
+    def test_adopted_parent_checks_identity_and_cut_before_segmentation(self):
         ctx = self.build_rollout_chain()
         before = self.state_snapshot()
         ctx['cut1'] = 270 * 1024 * 1024
@@ -2393,15 +2642,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         with ctx['old'].open('r+b') as old:
             old.truncate(ctx['cut1'])
         evidence = ctx['preview']()['nativeInputEvidence']
-        reason = 'native-adopted-parent-range-exceeded'
-        self.assertEqual(evidence.get('adoptedAncestorUnavailableReason'), reason)
+        self.assertEqual(evidence.get('adoptedAncestorUnavailableReason'), 'native-adopted-parent-step-required')
         self.assertNotIn('adoptedReview', evidence)
+        self.assertIn('parentProgress', evidence['recoveryHint'])
         result = ctx['call']('manage_task_state', action='renew-input-origin',
                              epoch=self.read_receipt()['epoch'], expectedRevision=2)
         self.assertTrue(result['isError'])
-        self.assertEqual(result['structuredContent']['reason'], reason)
-        self.assertIn('Do not repeat', evidence['recoveryHint'])
-        self.assertEqual(result['structuredContent']['recoveryHint'], evidence['recoveryHint'])
+        self.assertEqual(result['structuredContent']['reason'], 'native-input-recovery-record-too-large')
         self.assertFalse(self._adopted_proof_path().exists())
         with ctx['old'].open('r+b') as old:
             old.write(b' ' + ctx['old_bytes'].splitlines()[0] + b'\n')
@@ -3327,9 +3574,14 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
 
 
     def append_checkpoint_rebuild(self, change, context, settings_event, start):
+        stamp = dt.datetime.now(dt.timezone.utc)
+        rows = self.checkpoint_rebuild_rows(change, context, settings_event, start, stamp)
+        self.append_timed_rows([{**row, 'ordinal': ordinal, 'timestamp': stamp.isoformat()}
+                                for ordinal, row in enumerate(rows, 300)])
+
+    def checkpoint_rebuild_rows(self, change, context, settings_event, start, stamp):
         turn, model, thread = context['turn_id'], context['model'], self.turn_metadata['thread_id']
         usage = self.response_usage_record(turn)['payload']
-        stamp = dt.datetime.now(dt.timezone.utc)
         millis = int(stamp.timestamp() * 1000)
         rebuilt = dict(context)
         settings = dict(settings_event['payload']['thread_settings'])
@@ -3358,8 +3610,28 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                               completed_at_ms=millis, item={'type': 'ContextCompaction', 'id': 'rebuild'})]
         if change == 'rebuild-incomplete':
             rows.pop()
-        self.append_timed_rows([{**row, 'ordinal': ordinal, 'timestamp': stamp.isoformat()}
-                                for ordinal, row in enumerate(rows, 300)])
+        return rows
+
+    def test_adopted_parent_rebuild_on_model_change_before_context(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        new = self._base_settings('candidate-after-switch')
+        context = dict(new, turn_id=turn, root_turn_id=turn)
+        settings = applied_settings(self.turn_metadata['thread_id'], new)
+        stamp = dt.datetime.fromisoformat(rows[i]['timestamp'])
+        for change in ('rebuild-root', 'rebuild-permissions', 'rebuild-settings', 'prior', 'usage', 'ok'):
+            with self.subTest(change=change):
+                sequence = self.checkpoint_rebuild_rows(change, context, settings, rows[i-1], stamp)
+                meta = sequence[0]['payload']['resume_metadata']
+                if change != 'prior': meta['previous_turn_settings']['model'] = ctx['settings']['model']
+                usage = self.response_usage_record(turn, 2 if change == 'usage' else 1)
+                self.write_ancestor(ctx, [*rows[:i-2], settings, settings, rows[i-1], usage, *sequence, *rows[i+1:]])
+                ev = ctx['preview']()['nativeInputEvidence']
+                self.assertEqual('adoptedReview' in ev, change == 'ok',
+                                 ev.get('adoptedAncestorUnavailableReason') or ev.get('adoptedReviewUnavailableReason'))
+                self.assertEqual(self.state_snapshot(), saved)
 
     def _adopted_proof_path(self):
         cp = self.checkpoint_path()
@@ -3380,21 +3652,22 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             stream.write(b''.join(parts))
         return o
 
-    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pad=0,
-                              resume_first=False):
+    def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pads=(),
+                              resume_first=False, edit_parent=None):
         """Build a customizable multi-page chain for stepwise renew-input-origin tests."""
         contract = output_contract('Continue multi-page stepwise work', 'Keep output contract', unresolved=['Keep existing unresolved'])
         meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(contract, reason='Preserve original pause')
-        if old_pad:
-            ot, ov = 'old-unsealed-root', 'Retained baseline work before paging.'
+        for index, pad in enumerate(old_pads):
+            ot, ov = f'old-root-{index}', f'Retained baseline work {index} before paging.'
             meta['turn_id'] = ot
             orows = [deepcopy(applied), started_root(ot, 'composer', 11),
                 rollout_record('turn_context', {**settings, 'turn_id': ot, 'root_turn_id': ot}),
-                *self.user_msg_rows(session, ot, 'u-old-2', ov)]
-            ord_cur = self._write_bulk_rows(old, ord_cur, stamp, orows, append=True)
-            hook = self.hook_msg_row(ot, 'h-old-2', self.submit_native_prompt(ov, old, meta)['hookSpecificOutput']['additionalContext'])
+                *self.user_msg_rows(session, ot, f'u-old-{index}', ov)]
             completion = rollout_event('task_complete', turn_id=ot, root_turn_id=ot, completed_at=14)
-            ord_cur = self._write_bulk_rows(old, ord_cur, stamp, [hook, completion], [(1, old_pad)], append=True)
+            extra = edit_parent(index, ot, orows, completion) if edit_parent else []
+            ord_cur = self._write_bulk_rows(old, ord_cur, stamp, orows, append=True)
+            hook = self.hook_msg_row(ot, f'h-old-{index}', self.submit_native_prompt(ov, old, meta)['hookSpecificOutput']['additionalContext'])
+            ord_cur = self._write_bulk_rows(old, ord_cur, stamp, [hook, *extra, completion], [(1, pad)], append=True)
         base_row = lambda p, o, c: {**deepcopy(old_rows[0]), 'payload': {**deepcopy(old_rows[0]['payload']), 'history_base': {'thread_id': p, 'end_ordinal_exclusive': o, 'end_byte_offset': c}}}
         pages, parent, parent_cut, cut_ord = [], self.OLD_PAGE, old.stat().st_size, ord_cur
         ovl_err = {'codex_error_info': 'server_overloaded', 'message': 'Selected model is at capacity. Please try a different model.'}
@@ -3447,6 +3720,320 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         lrows.append(self.hook_msg_row(lt, 'h-last', self.submit_native_prompt(lv, last, meta)['hookSpecificOutput']['additionalContext']))
         self._write_bulk_rows(last, cut_ord, stamp, lrows)
         return dict(contract=contract, old=old, pages=pages, last=last, lrows=lrows, cut_ord=cut_ord, stamp=stamp, base_row=base_row, meta=meta, session=session, settings=settings, applied=applied, perm=perm)
+
+    def test_adopted_stepwise_parent_preserves_pause(self):
+        from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
+        png = self.png_fixture(red=34)
+        def edit(index, turn, rows, end):
+            if index == 1:
+                self.attach_user_png(rows, png)
+            if index == 2:
+                end['payload'].update(type='turn_aborted', reason='interrupted')
+                return [rollout_item('function_call', name='write_file', arguments='{}', call_id='pending-parent',
+                                     internal_chat_message_metadata_passthrough={'turn_id': turn})]
+            return WorkspaceGuidanceFixture.guidance_pair(self, turn)
+        ctx = self._build_stepwise_chain([[0]] * 8, old_pads=[650] * 3, edit_parent=edit)
+        old, proof = ctx['old'], self._adopted_proof_path()
+        saved = self.checkpoint_path().read_bytes()
+        anchor = json.loads(saved)['nativeInputOriginProof']['cursor']['anchorOffset']
+        self.assertGreater(old.stat().st_size - anchor, 96 * 1024 * 1024)
+        epoch = self.read_receipt()['epoch']
+        previous = 0
+        for step in range(1, 4):
+            metrics = self.enable_io_meter(f'io-parent-{step}.json')
+            call = self.direct_state_caller(timeout=30)
+            checked = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(checked['isError'], checked)
+            obs = checked['structuredContent']['observation']
+            progress = obs['parentProgress']
+            self.assertEqual((progress['verifiedSegments'], progress['verifiedInputs'], progress['complete']),
+                             (step, step + 1, step == 3))
+            self.assertGreater(progress['verifiedBytes'], previous)
+            previous = progress['verifiedBytes']
+            self.assertEqual(progress['totalBytes'], old.stat().st_size - anchor)
+            reads = json.loads(metrics.read_bytes())
+            self.assertLessEqual(sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            self.assertLess(reads[old.name]['bytes'], 65 * 1024 * 1024)
+            self.assertEqual(self.checkpoint_path().read_bytes(), saved)
+            if step < 3:
+                self.assertFalse(obs['complete'])
+                self.assertNotIn('adoptedReview', self._snap(call)['nativeInputEvidence'])
+        if not obs['complete']:
+            self.renew_adopted_chain(call, epoch)
+        metrics = self.enable_io_meter('io-parent-review.json')
+        call = self.direct_state_caller(timeout=30)
+        evidence = self._snap(call)['nativeInputEvidence']
+        review, ancestor = evidence['adoptedReview'], evidence['adoptedAncestor']
+        self.assertEqual((ancestor['recordCount'], review['successorInputCount'], review['pageCount']), (4, 9, 9))
+        self.assertEqual((ancestor['cursor']['anchorOffset'], ancestor['cursor']['endOffset']), (anchor, old.stat().st_size))
+        self.assertIn('2 host workspace instruction', review['reviewAffectedWork'])
+        self.assertEqual(review['terminatedTurns'][0]['unansweredCount'], 1)
+        media = ancestor['mediaReview']
+        stale = {**media['cursor'], 'prefixSha256': 'f' * 64}
+        held = call('read_task_input', expectedReceiptEpoch=epoch, reviewPage={'evidenceCursor': stale, 'recordIndex': 0})
+        self.assertTrue(held['isError'], held)
+        self.assertEqual(held['structuredContent']['reason'], 'native-input-evidence-changed')
+        page = call('read_task_input', expectedReceiptEpoch=epoch, reviewPage={'evidenceCursor': media['cursor'], 'recordIndex': 0})
+        self.assertFalse(page['isError'], page)
+        self.assertEqual(page['structuredContent']['input']['mediaReview'], media)
+        page = call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=source_part(media, media['enrichments'][0], 2))
+        self.assertFalse(page['isError'], page)
+        image, = [block for block in page['content'] if block['type'] == 'image']
+        self.assertEqual(base64.b64decode(image['data']), png)
+        before = self.state_snapshot()
+        held = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                    reviewedAdoptedHistorySha256='f' * 64, **ctx['contract'])
+        self.assertTrue(held['isError'], held)
+        self.assertEqual(self.state_snapshot(), before)
+        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+        self.assertFalse(bound['isError'], bound)
+        self.assertLess(json.loads(metrics.read_bytes())[old.name]['bytes'], 1024 * 1024)
+        self.assertFalse(proof.exists())
+        state = self.read_checkpoint()
+        self.assertEqual((state['revision'], state['mode'], state['reason']), (3, 'paused', 'Preserve original pause'))
+        self.assertEqual(state['unresolved'][:-1], ctx['contract']['unresolved'])
+        self.assertIn('old-root-2', state['unresolved'][-1])
+
+    def test_adopted_parent_retains_environment_review_across_the_cut(self):
+        def update(index, turn, rows, completion):
+            if not index:
+                frame = self._perm_snap()
+                frame['payload']['state']['environments'] = dict(timezone='UTC', filesystem='local', subagents='observer')
+                return [frame]
+            text = ('<environment_context>\n  <current_date>2026-12-12</current_date>\n  <timezone>UTC</timezone>\n'
+                    '  local\n  <subagents>\n    observer\n  </subagents>\n</environment_context>')
+            notice = self.host_notice_row(turn, text, 'environments.environment_context')
+            notice['payload']['role'] = 'user'
+            return [notice, rollout_record('world_state', {'full': False, 'state': {
+                'environments': {'current_date': '2026-12-12'}}})]
+
+        ctx = self._build_stepwise_chain([], old_pads=[610, 1050], edit_parent=update)
+        call = self.direct_state_caller(timeout=30)
+        epoch = self.read_receipt()['epoch']
+        self.renew_adopted_chain(call, epoch)
+        review = self._snap(call)['nativeInputEvidence']['adoptedReview']
+        self.assertIn('1 host environment date', review.get('reviewAffectedWork', ''))
+        result = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                      reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+        self.assertFalse(result['isError'], result)
+        self.assertIn('1 host environment date', result['structuredContent']['observation']['reviewAffectedWork'])
+
+    def test_adopted_parent_keeps_interruption_and_resume_together(self):
+        def edit(index, turn, rows, end):
+            if index == 1:
+                end['payload'].update(type='turn_aborted', reason='interrupted', started_at=11, duration_ms=3)
+                return [rollout_item('function_call', name='write_file', arguments='{}', call_id='open-write',
+                                     internal_chat_message_metadata_passthrough={'turn_id': turn}),
+                        self.host_notice_row(turn, 'Previous turn interrupted.', 'generic.turn_aborted')]
+            if index == 2:
+                rows[1] = started_root(turn, 'resume_interrupted_task', 15)
+                rows.insert(2, rollout_record('world_state', {'full': False, 'state': {'tools': {}}}))
+                rows[-1]['payload'].update(started_at_ms=16, completed_at_ms=17)
+                end['payload']['completed_at'] = 18
+            return []
+        ctx = self._build_stepwise_chain([], old_pads=[770, 0, 430, 430], edit_parent=edit)
+        call, epoch = self.direct_state_caller(timeout=30), self.read_receipt()['epoch']
+        self.renew_adopted_chain(call, epoch)
+        evidence = self._snap(call)['nativeInputEvidence']
+        review = evidence['adoptedReview']
+        effect, = review['terminatedTurns']
+        self.assertEqual((effect['turnId'], effect['unansweredCount'], effect['calls'][0]['id']),
+                         ('old-root-1', 1, 'open-write'))
+        self.assertEqual(evidence['adoptedAncestor']['recordCount'], 5)
+        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+        self.assertFalse(bound['isError'], bound)
+        self.assertIn('old-root-1', self.read_checkpoint()['unresolved'][-1])
+
+    def test_adopted_cached_review_must_retain_parent_and_successor_terminations(self):
+        def pending(index, turn, rows, end):
+            return [rollout_item('function_call', name='write_file', arguments='{}', call_id='open-write',
+                                 internal_chat_message_metadata_passthrough={'turn_id': turn})]
+        ctx = self._build_stepwise_chain([[0]], old_pads=[0], edit_parent=pending, overload_first=True, tail_last_mid=True)
+        call, epoch = self.direct_state_caller(timeout=30), self.read_receipt()['epoch']
+        self.renew_adopted_chain(call, epoch)
+        review = self._snap(call)['nativeInputEvidence']['adoptedReview']
+        self.assertEqual([term['turnId'] for term in review['terminatedTurns']], ['old-root-0', 'p0-t0'])
+        self.assertEqual([effect['turnId'] for effect in review['discardedTailEffects']], ['p9-tail'])
+        proof = self._adopted_proof_path()
+        original = proof.read_bytes()
+        for edit in (lambda r: r.pop('discardedEffects'), lambda r: r.pop('terminatedTurns'),
+                     lambda r: r['terminatedTurns'].pop(0), lambda r: r['terminatedTurns'].reverse(),
+                     lambda r: r['terminatedTurns'][1].update(callCount=0), lambda r: r.update(discardedSha256='f' * 64)):
+            bad = json.loads(original)
+            edit(bad['review'])
+            proof.write_text(json.dumps(bad), encoding='utf-8')
+            before = self.state_snapshot()
+            held = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']
+            self.assertEqual(held, {'state': 'unavailable', 'reason': 'invalid-adopted-chain-proof'})
+            bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                         reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+            self.assertTrue(bound['isError'], bound)
+            self.assertEqual(bound['structuredContent']['reason'], 'invalid-adopted-chain-proof')
+            self.assertEqual(self.state_snapshot(), before)
+        proof.write_bytes(original)
+        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+        self.assertFalse(bound['isError'], bound)
+        unresolved = '\n'.join(self.read_checkpoint()['unresolved'])
+        for turn in ('old-root-0', 'p0-t0', 'p9-tail'):
+            self.assertIn(turn, unresolved)
+
+    def test_adopted_parent_reports_its_own_row_limit(self):
+        ctx = self._build_stepwise_chain([])
+        old, stamp = ctx['old'], ctx['stamp']
+        rows = self.read_rollout(old)
+        close = rows.pop()
+        self.write_rollout(old, rows)
+        event = rollout_event('agent_message', message='Working')
+        suffix = json.dumps({'timestamp': stamp, **event}, separators=(',', ':'))[1:] + '\n'
+        with old.open('a', encoding='utf-8', newline='\n') as stream:
+            stream.writelines(f'{{"ordinal":{n},{suffix}' for n in range(len(rows), 250001))
+        ordinal = self._write_bulk_rows(old, 250001, stamp, [event, close], [(1, 1200)], append=True)
+        ctx['lrows'][0] = ctx['base_row'](self.OLD_PAGE, ordinal, old.stat().st_size)
+        self._write_bulk_rows(ctx['last'], ordinal, stamp, ctx['lrows'])
+        call, before = self.direct_state_caller(timeout=30), self.state_snapshot()
+        answer = call('manage_task_state', action='renew-input-origin', epoch=self.read_receipt()['epoch'], expectedRevision=2)
+        self.assertTrue(answer['isError'], answer)
+        self.assertEqual(answer['structuredContent']['reason'], 'native-adopted-parent-row-limit-exceeded')
+        self.assertIn('250000', answer['structuredContent']['recoveryHint'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_parent_cold_lookup_does_not_starve_the_first_turn(self):
+        ctx = self._build_stepwise_chain([])
+        old, path, stamp = ctx['old'], ctx['last'], ctx['stamp']
+        rows = self.read_rollout(old)
+        close = rows.pop()
+        self.write_rollout(old, rows)
+        event = rollout_event('agent_message', message='Working')
+        ordinal = self._write_bulk_rows(old, len(rows), stamp, [event, close], [(1, 1400)], append=True)
+        ctx['lrows'][0] = ctx['base_row'](self.OLD_PAGE, ordinal, old.stat().st_size)
+        self._write_bulk_rows(path, ordinal, stamp, ctx['lrows'])
+        self._write_bulk_rows(path, ordinal + len(ctx['lrows']), stamp,
+                              [rollout_item('message', role='assistant', content=[])], [(1, 360)], append=True)
+        epoch = self.read_receipt()['epoch']
+        for i in range(2):
+            metrics = self.enable_io_meter(f'first-lookup-{i}.json')
+            call = self.direct_state_caller(timeout=30)
+            result = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(result['isError'], result)
+            seen = result['structuredContent']['observation']
+            reads = json.loads(metrics.read_bytes())
+            self.assertLessEqual(sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            self.assertFalse(seen['currentInputBound'])
+            if not i:
+                self.assertTrue(seen['receiptLocatedOnly'])
+                self.assertEqual(seen['verifiedPages'], 0)
+                self.assertFalse(seen['complete'])
+            else:
+                self.assertTrue(seen['parentProgress']['complete'])
+                self.assertLess(reads[path.name]['bytes'], 1024 * 1024)
+
+    def test_adopted_root_after_long_same_turn_can_be_rechecked(self):
+        ctx = self._build_stepwise_chain([[0]])
+        path = ctx['last']
+        self._write_bulk_rows(path, ctx['cut_ord'] + len(ctx['lrows']), ctx['stamp'],
+                              [rollout_item('message', role='assistant', content=[])], [(1, 540)], append=True)
+        epoch = self.read_receipt()['epoch']
+        call = self.direct_state_caller(timeout=30)
+        self.renew_adopted_chain(call, epoch)
+        current = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        review = current['nativeInputEvidence']['adoptedReview']
+        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+        self.assertFalse(bound['isError'], bound)
+        before = self.state_snapshot()
+        inspect = self.direct_state_caller(timeout=30)
+        def read():
+            return inspect('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        after = read()
+        self.assertEqual((after['mode'], after['revision']), ('paused', 3))
+        ev = after['nativeInputEvidence']
+        self.assertEqual(ev['reason'], 'bound-native-input-prefix')
+        self.assertTrue(ev['latestNativeInputsComplete'])
+        original = path.read_bytes()
+        self.assertIn(epoch.encode(), original)
+        path.write_bytes(original.replace(epoch.encode(), b'x' * len(epoch)))
+        self.assertNotEqual(read()['nativeInputEvidence']['state'], 'observed')
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_parent_revalidates_distant_receipt_without_losing_turn_budget(self):
+        ctx = self._build_stepwise_chain([], old_pads=[700, 1530])
+        path = ctx['last']
+        self._write_bulk_rows(path, ctx['cut_ord'] + len(ctx['lrows']), ctx['stamp'],
+                              [rollout_item('message', role='assistant', content=[])], [(1, 175)], append=True)
+        epoch = self.read_receipt()['epoch']
+        for i in range(2):
+            metrics = self.enable_io_meter(f'near-cap-{i}.json')
+            call = self.direct_state_caller(timeout=30)
+            result = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            self.assertFalse(result['isError'], result)
+            progress = result['structuredContent']['observation']['parentProgress']
+            self.assertEqual(progress['complete'], i == 1)
+            reads = json.loads(metrics.read_bytes())
+            self.assertLessEqual(sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            if i:
+                self.assertLess(reads[path.name]['bytes'], 1024 * 1024)
+        before = self.state_snapshot()
+        original = path.read_bytes()
+        path.write_bytes(original.replace(epoch.encode(), b'X' * len(epoch)))
+        refused = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+        self.assertTrue(refused['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_parent_does_not_split_an_oversized_turn(self):
+        self._build_stepwise_chain([], old_pads=[1650])
+        call = self.direct_state_caller(timeout=30)
+        epoch = self.read_receipt()['epoch']
+        def step():
+            return call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+        first = step()
+        self.assertFalse(first['isError'], first)
+        self.assertEqual(first['structuredContent']['observation']['parentProgress']['verifiedInputs'], 1)
+        before = self.state_snapshot()
+        result = step()
+        self.assertTrue(result['isError'], result)
+        self.assertEqual(result['structuredContent']['reason'], 'native-adopted-parent-range-exceeded')
+        self.assertIn('Do not repeat', result['structuredContent']['recoveryHint'])
+        self.assertNotIn('adoptedReview', self._snap(call)['nativeInputEvidence'])
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_parent_rechecks_segment_basis_and_rejects_mixed_permissions(self):
+        ctx = self._build_stepwise_chain([], old_pads=[810, 810],
+            edit_parent=lambda i, *_: [self.mixed_directories()] if i else [])
+        old, proof = ctx['old'], self._adopted_proof_path()
+        call, epoch = self.direct_state_caller(timeout=30), self.read_receipt()['epoch']
+        def step(cancel=False):
+            return call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2, cancel=cancel)
+        def rejected(reason, cancel=False):
+            saved = self.state_snapshot()
+            answer = step(cancel)
+            self.assertTrue(answer['isError'], answer)
+            self.assertEqual(answer['structuredContent']['reason'], reason)
+            self.assertEqual(self.state_snapshot(), saved)
+        self.assertEqual(step()['structuredContent']['observation']['parentProgress']['verifiedSegments'], 1)
+        saved = proof.read_bytes()
+        for key, value in [('endOffset', 1), ('sha256', 'f' * 64), ('endOrdinal', 7)]:
+            bad = json.loads(saved)
+            bad['parent']['segments'][0][key] = value
+            proof.write_text(json.dumps(bad), encoding='utf-8')
+            rejected('invalid-adopted-chain-proof')
+        proof.write_bytes(saved)
+        rejected('native-input-recovery-cancelled', cancel=True)
+        rejected('native-adopted-permission-delta-unverified')
+        # The child names a different cut on the same parent. Start over at
+        # the saved anchor, then reject the missing newline at that new cut.
+        ctx['lrows'][0]['payload']['history_base']['end_byte_offset'] -= 1
+        self._write_bulk_rows(ctx['last'], ctx['cut_ord'], ctx['stamp'], ctx['lrows'])
+        first = step()['structuredContent']['observation']['parentProgress']
+        self.assertEqual(first['verifiedSegments'], 1)
+        self.assertEqual(first['totalBytes'], old.stat().st_size - 1 -
+                         self.read_checkpoint()['nativeInputOriginProof']['cursor']['anchorOffset'])
+        rejected('native-input-evidence-changed')
+        with old.open('r+b') as source:
+            source.truncate(old.stat().st_size - 2)
+        rejected('native-input-evidence-changed')
 
     def test_adopted_stepwise_resume_retains_late_user_input_and_original_host_denial(self):
         self._build_stepwise_chain([[0, 1050]], resume_first=True)
@@ -3660,7 +4247,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertFalse(proof_path.exists())
 
     def test_adopted_multi_page_stepwise_invalidation_tamper_and_retire_cleanup(self):
-        c = self._build_stepwise_chain([[860, 840], [720, 720], [580, 580]], old_pad=840)  # old ~54 MiB (> 48 MiB), chain ~322 MiB > 256 MiB
+        c = self._build_stepwise_chain([[860, 840], [720, 720], [580, 580]], old_pads=[840])  # old ~54 MiB (> 48 MiB), chain ~322 MiB > 256 MiB
         proof_path, epoch = self._adopted_proof_path(), self.native_input_preview()['epoch']
 
         def advance():
