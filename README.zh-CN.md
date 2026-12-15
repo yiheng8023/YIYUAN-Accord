@@ -28,17 +28,18 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 > 我用的这个应用能用 Accord 吗？帮我查查 GitHub 上的 yiheng8023/YIYUAN-Accord，不要改动现有设置。查不到的地方请告诉我。要安装或启用什么，先说清楚有何影响，等我同意。
 
-目前的正式插件适用于 ChatGPT 桌面端中的 Codex 和 Codex CLI。其他入口的条件和试用范围见下表。
+目前可在 ChatGPT 桌面端的 Codex 或 Codex CLI 中[安装正式版插件](#install-codex)。日常使用这款插件无需配置 Python，其他运行条件可以请 agent 核对。
 
 ## 我的 agent 能用 Accord 吗？
 
+源码预览供开发者试用。实测记录只说明当时验证过的版本和使用条件。
 | 图&NoBreak;标 | 你使用的应用 | 现在能做什么 |
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[构建本地插件](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。拿到试用文件后，请 agent 先查是否已加载，再按需[试用一个会话](docs/architecture.md#local-pi-extension)。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。请 agent [从源码生成试用文件，或核对已有文件](docs/architecture.md#local-pi-extension)（英文说明）。先查有无已加载的副本，再按需试用一个会话。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。[构建本地插件](docs/architecture.md#local-antigravity-preview) · [CLI 版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面端审批实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-antigravity-preview) · [CLI 版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面端审批实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 <a id="install-codex"></a>
 
@@ -73,13 +74,6 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 **安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、ChatGPT 与 Remote 的使用范围见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
 
 </details>
-
-## 可选推荐
-
-想给 agent 添加现成的工作流或工具时，再按需选择下面两项。
-
-- **CC Switch** 把扩展管理集中在一个桌面应用里。「Skills」可以添加技能，「MCP」可以添加让 agent 连接其他工具或数据的服务。从「插件」页可为支持的宿主添加插件。选定你使用的宿主，再启用需要的项目。[CC Switch 仓库](https://github.com/farion1231/cc-switch)
-- **Matt Pocock 的 Skills** 提供需求梳理、设计、故障诊断、测试和代码审查等工作流。使用 CC Switch 时，在「Skills」的仓库管理中添加 `mattpocock/skills`，再到「发现」中挑选并安装所需技能。其他兼容的技能仓库也可以用同一方法添加。[Matt 的 Skills 仓库](https://github.com/mattpocock/skills) · [CC Switch 技能管理指南](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/zh/3-extensions/3.3-skills.md)
 
 ## 如何工作
 
@@ -132,11 +126,18 @@ Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配�
 - 启用 Codex 输入 Hook 后，根任务输入会保留在本机用于恢复，可能包含敏感文字；退出会话不一定立即删除。见[隐私与保存](docs/user-guide.md#输入保存与隐私)。
 - 额外协调可能增加上下文、耗时和计算开销。已有验收和 CI 各有适用范围，不能替代普通使用中的收益对照。见[版本与证据](docs/user-guide.md#版本与证据)。
 
+## 可选推荐
+
+使用 Accord 无需安装以下工具。想给 agent 增加工作流或集成时，可以按需选用。
+
+- **CC Switch** 把扩展管理集中在一个桌面应用里。「Skills」可以添加技能，「MCP」可以添加让 agent 连接其他工具或数据的服务。从「插件」页可为支持的宿主添加插件。选定你使用的宿主，再启用需要的项目。[CC Switch 仓库](https://github.com/farion1231/cc-switch)
+- **Matt Pocock 的 Skills** 提供需求梳理、设计、故障诊断、测试和代码审查等工作流。使用 CC Switch 时，在「Skills」的仓库管理中添加 `mattpocock/skills`，再到「发现」中挑选并安装所需技能。其他兼容的技能仓库也可以用同一方法添加。[Matt 的 Skills 仓库](https://github.com/mattpocock/skills) · [CC Switch 技能管理指南](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/zh/3-extensions/3.3-skills.md)
+
 ## 进一步了解与参与
 
-[贡献指南](CONTRIBUTING.md) · [架构图](docs/architecture.md#design-to-host) · [试用与复现记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index)
+[贡献指南](CONTRIBUTING.md) · [仓库协作规范（AGENTS.md）](AGENTS.md) · [架构图](docs/architecture.md#design-to-host) · [试用与复现记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index)
 
-- **使用时遇到困难**，说说你想做什么、实际发生了什么。[怎样反馈](SUPPORT.md#先说明你需要什么) · [私下报告安全问题](SECURITY.md#report-a-vulnerability)。请勿公开凭据或私密对话。
+- **使用时遇到困难**，说说你想做什么、实际发生了什么。[怎样反馈](SUPPORT.md#先说明你需要什么) · [查找或提交公开 Issue](https://github.com/yiheng8023/YIYUAN-Accord/issues) · [私下报告安全问题](SECURITY.md#report-a-vulnerability)。请勿公开凭据或私密对话。
 - **想复现一个问题**，请对照实测记录中的版本和条件。只用过一个应用也能帮忙。比如，更新后原对话仍显示旧版本，新对话却已生效。分享时请隐去私人信息。
 - **想改进适配**，先看[哪些职责共用，哪些由宿主实现](docs/architecture.md#future-host-adaptation-isolation-and-reuse)。欢迎提交观察、文档修订或代码。
 
