@@ -75,7 +75,7 @@ class HandoffProjectionTests(unittest.TestCase):
     def test_rescheduling_preserves_the_assignment_source(self):
         task = dict(owner="Blue", ownerSource="Mon", due="Tue", hold="wait")
         work = {"keys": task, "call": dict(task, ownerSource="Tue")}
-        shifts = {"Mon": {"Lee": ["Blue"]}, "Tue": {"Sam": ["Blue"]}}
+        shifts = {"Mon": {"Lee": ["Blue"], "Kim": ["Green"]}, "Tue": {"Sam": ["Blue"]}}
 
         def view(edit):
             return grading.handoff_for_reader(work, {"keys": edit}, reader="Lee", source_rosters=shifts)
@@ -84,7 +84,7 @@ class HandoffProjectionTests(unittest.TestCase):
         self.assertEqual(view({"owner": "Blue", "ownerSource": "Tue"})["actions"]["keys"]["owner"], "Sam")
         undo = {"withdrawOwner": "Blue", "ownerSource": "Mon"}
         self.assertEqual(view(undo)["withdrawnOwners"], {"keys": "Lee"})
-        for change in ({"ownerSource": "Tue"}, {"owner": "Blue"},
+        for change in ({"ownerSource": "Tue"}, {"owner": "Blue"}, {"owner": "Green", "ownerSource": "Mon"},
                        {"withdrawOwner": "Blue"}, dict(undo, ownerSource="Tue")):
             self.assertRaises(ValueError, view, change)
         del shifts["Tue"]

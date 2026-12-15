@@ -99,7 +99,7 @@ def project_handoff(original, reviewed_changes):
     """Compare reviewed edits. Omit unchanged fields. None means unknown.
 
     withdrawOwner names the prior owner. Holds are independent.
-    ownerSource identifies the roster for an assignment, never its due date.
+    Each scoped assignment needs its own source key, even with the same roster.
     A new route needs a new reviewed action.
     """
     fields = {"owner", "due", "hold"}
@@ -122,7 +122,8 @@ def project_handoff(original, reviewed_changes):
             _single_line(change["ownerSource"])
             if "owner" not in change and "withdrawOwner" not in change:
                 raise ValueError("changing an assignment source requires an explicit assignment")
-        elif "owner" in change and "ownerSource" in row:
+        if ("owner" in change and "ownerSource" in row
+                and change.get("ownerSource", row["ownerSource"]) == row["ownerSource"]):
             raise ValueError("bind the new assignment to its own source")
         if "origin" in row:
             _single_line(row["origin"])
