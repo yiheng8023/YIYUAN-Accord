@@ -48,7 +48,7 @@ const nativeInputReaderReasons = new Set((
   'native-adopted-history-review-required native-adopted-parent-inputs-incomplete ' +
   'native-adopted-successor-inputs-incomplete native-adopted-review-unavailable ' +
   'native-adopted-page-missing native-adopted-page-ambiguous native-adopted-chain-invalid ' +
-  'native-adopted-chain-limit-exceeded ' +
+  'native-adopted-chain-limit-exceeded native-adopted-parent-range-exceeded native-adopted-permission-delta-unverified ' +
   'noncanonical-rollout-path observation-time-invalid rollout-thread-identity-mismatch session-cwd-mismatch ' +
   'session-meta-mismatch session-meta-unavailable token-count-expired token-count-from-future transcript-changed-before-read ' +
   'transcript-changed-during-read transcript-empty-or-too-large transcript-not-regular-file transcript-outside-sessions-root ' +

@@ -109,7 +109,7 @@ const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
 const FILE_OUTPUT_HINT = 'Bind needs at least one intended output path. The file need not exist yet. Never invent a path. For chat-only tasks without a checkpoint, keep pauses and next steps in chat.';
 const MANAGE_TOOL = Object.freeze({
   name: 'manage_task_state',
-  description: `Manage the root checkpoint for this native caller. Bind requires result, inputs, outputs, nextAction and canContinue. ${FILE_OUTPUT_HINT} Pause needs a checkpoint. Preserve pauses, recovery flags and pending effects. Verified completion requires output checks. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts via read_task_input, reconcile-input with evidenceCursor and rebind at the new epoch. Same-turn bind supports a larger cancellable read. Use renew-input-origin to relocate a sealed origin or verify an adopted chain. For adopted chains only, continue until observation.complete, inspect with includeNativeInputs, verify sources and effects, then bind with current epoch, revision and adoptedReview.sha256 as reviewedAdoptedHistorySha256. Check reviewAffectedWork.`,
+  description: `Manage the root checkpoint for this native caller. Bind requires result, inputs, outputs, nextAction and canContinue. ${FILE_OUTPUT_HINT} Pause needs a checkpoint. Preserve pauses, recovery flags and pending effects. Verified completion requires output checks. On native-input-reconciliation-required, inspect with includeNativeInputs, review pending parts via read_task_input, reconcile-input with evidenceCursor and rebind at the new epoch. Same-turn bind supports a larger cancellable read. Use renew-input-origin to relocate a sealed origin or verify an adopted chain. For adopted chains, continue only while steps advance. Stop on failure or no progress. When observation.complete is true, inspect with includeNativeInputs, verify sources and effects, then bind with current epoch, revision and adoptedReview.sha256 as reviewedAdoptedHistorySha256. Check reviewAffectedWork.`,
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin']},
@@ -182,6 +182,13 @@ function unavailableAssessment(reason, decision = 'unknown') {
 
 function unavailable(reason) {
   return {schema: 'yiyuan-accord-native-state/v1', state: 'unavailable', reason, claimLimit: CLAIM_LIMIT};
+}
+
+function adoptedRecoveryHint(reason) {
+  if (reason === 'native-adopted-permission-delta-unverified') return {recoveryHint:
+    'Mixed permission update. Verify permissions separately. Keep pauses and pending effects. Do not retry unchanged inputs.'};
+  return reason === 'native-adopted-parent-range-exceeded' ? {recoveryHint:
+    'Checkpoint range exceeds 96 MiB. Do not repeat renew-input-origin. Preserve the checkpoint, pauses and pending effects. Continue only independent verified work.'} : {};
 }
 
 function inspectionReason(error) {
@@ -461,6 +468,7 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
     return recover({...statusRequest,
       nativeTurnId: source.turnId, epoch: snapshot.epoch, expectedRevision: snapshot.revision,
       checkpointSha256: snapshot.checkpointSource.sha256}).then(evidence => {
+      Object.assign(evidence, adoptedRecoveryHint(evidence.adoptedReviewUnavailableReason));
       snapshot.nativeInputEvidence = evidence;
       if (wantsGraph) {
         try {
@@ -485,6 +493,7 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
       } else if (reason !== snapshot.nativeInputEvidence.reason) {
         snapshot.nativeInputEvidence = {state: 'unknown', reason, sourceReleaseAllowed: false};
       }
+      Object.assign(snapshot.nativeInputEvidence, adoptedRecoveryHint(reason));
       return project();
     });
   }
@@ -570,7 +579,7 @@ function projectNativeInspection(value, currentHost, recovered = false) {
 
 function readTaskInput(params, recover = null) {
   const rejected = reason => ({isError: true, value: {
-    schema: 'yiyuan-accord-native-input/v1', state: 'unavailable', reason, claimLimit: INPUT_CLAIM_LIMIT}});
+    schema: 'yiyuan-accord-native-input/v1', state: 'unavailable', reason, ...adoptedRecoveryHint(reason), claimLimit: INPUT_CLAIM_LIMIT}});
   if (!record(params) || params.name !== INPUT_TOOL.name || !record(params.arguments)
       || Object.keys(params.arguments).some(key => !own(INPUT_TOOL.inputSchema.properties, key))
       || !own(params.arguments, 'cwd') || !text(params.arguments.cwd, 4096)
@@ -738,6 +747,7 @@ function manageTaskState(params, recover = null) {
     const response = rejected(inspectionReason(error), effect);
     const diagnostic = nativeInputDiagnostic(error);
     if (diagnostic) response.value.nativeInputDiagnostic = diagnostic;
+    Object.assign(response.value, adoptedRecoveryHint(diagnostic?.readerReason ?? response.value.reason));
     if (diagnostic?.readerReason === 'native-rollout-discarded-input-review-required') {
       response.value.recoveryHint = 'Inspect with includeNativeInputs. Read both originals by rotationReview inputIndex. Keep prior authority and obligations. Bind with the reviewed discarded record digest only after resolving any difference that matters.';
     } else if (diagnostic?.readerReason === 'native-adopted-history-review-required') {

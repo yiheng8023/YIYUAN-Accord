@@ -733,6 +733,13 @@ function environmentDelta(line) {
 // Only the observed prefix catalogue shape. It proves no effective permission.
 const APPROVED_PREFIX_REVIEW = 'host-approved-prefix-directory-requires-review';
 
+// Only classify rejected updates. Never infer permission.
+function mixedPermissionReason(payload) {
+  const state = payload?.state;
+  return payload?.full === false && Object.hasOwn(state?.permissions ?? {}, 'approved_command_prefixes') &&
+    Object.keys(state).length > 1 ? 'native-adopted-permission-delta-unverified' : null;
+}
+
 function approvedPrefixDirectoryDelta(line) {
   const p = line?.payload, state = p?.state, permissions = state?.permissions;
   if (line?.type !== 'world_state' || !Number.isSafeInteger(line.ordinal) || line.ordinal < 0 ||
@@ -2768,7 +2775,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           permissionsChanged = true; permissionsHash = null;
         }
       } else if (!ancestor && scan.adoptedReceipts) {
-        if (payload.full !== true) return empty('native-input-evidence-changed');
+        if (payload.full !== true) return empty(mixedPermissionReason(payload) ?? 'native-input-evidence-changed');
         if (Object.hasOwn(payload?.state ?? {}, 'permissions') && fingerprint === null) return empty('native-input-evidence-changed');
         if (permissionsHash !== null) {
           if (fingerprint === null || fingerprint !== permissionsHash) return empty('native-input-evidence-changed');
@@ -3151,7 +3158,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         const localCwd = payload?.state?.environments?.environments?.local?.cwd;
         if (!environmentDelta(line) || checkUnsealed && !sealed && localCwd !== undefined &&
             (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, binding.cwd))) {
-          return empty('native-input-control-unrecognized');
+          const reason = ancestor && scan.adoptedReceipts && mixedPermissionReason(payload);
+          return empty(reason || 'native-input-control-unrecognized');
         }
         continue;
       }
@@ -4356,6 +4364,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         if (payload?.full === true) {
           turnPreWorldStates.push(validateFullWorldState(line, payload));
         } else if (payload?.full === false) {
+          const reason = mixedPermissionReason(payload);
+          if (reason) throw new Error(reason);
           if (Object.hasOwn(payload?.state ?? {}, 'permissions')) fail();
           const expectedModel = turnPreSettings?.model ?? activeSettings?.model ?? prevTurnContext.model;
           const retry = started === completed + 1 && CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger);
@@ -4600,7 +4610,17 @@ async function rolloutPageChain(previous, current, next, head, parent, scan, ste
     if (pages.length) scan.recover?.();
     if (!linked(child.header, child.base)) throw new Error('native-input-evidence-changed');
     if (child.base.thread_id.toLowerCase() === previousThread.toLowerCase()) {
-      if (child.base.end_byte_offset < scan.retainedCursor.endOffset) throw new Error('native-input-evidence-changed');
+      const cursor = scan.retainedCursor;
+      if (child.base.end_byte_offset < cursor.endOffset) throw new Error('native-input-evidence-changed');
+      // Only successor pages support segmented reads.
+      if (child.base.end_byte_offset - cursor.anchorOffset > MAX_LONG_BYTES) {
+        const {ok, oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, child.base);
+        if (!ok || cursor.headSha256 !== oldHeadSha || cursor.sourceId !== `${oldSnap.identity.dev}:${oldSnap.identity.ino}`) {
+          throw new Error('native-input-evidence-changed');
+        }
+        verifySnapshotsUnchanged(oldSnap, next, pages);
+        throw new Error('native-adopted-parent-range-exceeded');
+      }
       break;
     }
     if (pages.length + 1 >= MAX_ROLLOUT_PAGES) throw new Error('native-adopted-chain-limit-exceeded');
@@ -4619,7 +4639,6 @@ async function rolloutPageChain(previous, current, next, head, parent, scan, ste
         child.base.end_byte_offset <= first.bytes.length || child.base.end_byte_offset > snapshot.size) {
       throw new Error('native-adopted-chain-invalid');
     }
-    if (!stepwise && child.base.end_byte_offset > MAX_LONG_BYTES) throw new Error('native-adopted-chain-limit-exceeded');
     pages.unshift({snapshot, header, base, headSha256: sha256(first.bytes),
       cut: {end: child.base.end_byte_offset, endOrdinal: child.base.end_ordinal_exclusive}});
     child = {header, base};

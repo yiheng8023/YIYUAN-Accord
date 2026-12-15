@@ -1625,6 +1625,11 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                                  evidence.get('adoptedAncestorUnavailableReason'))
                 self.assertEqual(self.state_snapshot(), saved)
 
+    def mixed_directories(self):
+        return rollout_record('world_state', {'full': False, 'state': {
+            'model_catalog_change': 'b' * 40, 'environments': {'subagents': 'new directory'},
+            'permissions': {'approved_command_prefixes': [['fixture-read']]}}})
+
     def test_adopted_ancestor_workspace_guidance_pair(self):
         from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
         ctx = self.build_rollout_chain(old_unsealed='extra-turn')
@@ -1635,6 +1640,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         bad[1]['payload']['state']['agents_md']['text'] += '!'
         self.write_ancestor(ctx, [*rows[:-1], *bad, rows[-1]])
         self.assertNotIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+        mixed = self.mixed_directories()
+        self.write_ancestor(ctx, [*rows[:-1], *pair, mixed, rows[-1]])
+        ev = ctx['preview']()['nativeInputEvidence']
+        self.assertEqual(ev.get('adoptedAncestorUnavailableReason'), 'native-adopted-permission-delta-unverified')
+        self.assertNotIn('adoptedReview', ev)
+        self.assertIn('Verify permissions separately', ev['recoveryHint'])
+        self.assertEqual(self.state_snapshot(), before)
         self.write_ancestor(ctx, [*rows[:-1], *pair, rows[-1]])
         current, review = self.preview_chain(ctx)
         notice = review['reviewAffectedWork']
@@ -2013,14 +2025,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         tail[1:1] = [self.host_notice_row(turn, 'Active commands.', 'exec.command_sessions'), directory]
         tail[-2]['payload']['output'] += 'x' * (1024 * 1024)
         self.write_rollout(mid, rows[:retained] + ctx['rows_at'](tail, ctx['ordinal2']))
-        for _ in range(5):
-            step = ctx['call']('manage_task_state', action='renew-input-origin',
-                               epoch=self.read_receipt()['epoch'], expectedRevision=2)
-            self.assertFalse(step['isError'], step)
-            if step['structuredContent']['observation']['complete']:
-                break
-        else:
-            self.fail('Adopted tail verification did not complete')
+        self.renew_adopted_chain(ctx['call'], self.read_receipt()['epoch'])
         current, review = self.preview_chain(ctx)
         effect, = review['discardedTailEffects']
         self.assertEqual((effect['callCount'], effect['unansweredCount'], effect['businessEffects']), (1, 0, 'unverified'))
@@ -2379,6 +2384,30 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual(self.chain_reason(ctx), self.INCOMPLETE_SUCCESSOR)
         self.assertEqual(self.state_snapshot(), before)
 
+    def test_adopted_parent_limit_stops_blind_renewals(self):
+        ctx = self.build_rollout_chain()
+        before = self.state_snapshot()
+        ctx['cut1'] = 270 * 1024 * 1024
+        self.link_fake_pages(ctx, 1, pad=97 * 1024 * 1024)
+        self.assertEqual(self.chain_reason(ctx), 'native-input-evidence-changed')
+        with ctx['old'].open('r+b') as old:
+            old.truncate(ctx['cut1'])
+        evidence = ctx['preview']()['nativeInputEvidence']
+        reason = 'native-adopted-parent-range-exceeded'
+        self.assertEqual(evidence.get('adoptedAncestorUnavailableReason'), reason)
+        self.assertNotIn('adoptedReview', evidence)
+        result = ctx['call']('manage_task_state', action='renew-input-origin',
+                             epoch=self.read_receipt()['epoch'], expectedRevision=2)
+        self.assertTrue(result['isError'])
+        self.assertEqual(result['structuredContent']['reason'], reason)
+        self.assertIn('Do not repeat', evidence['recoveryHint'])
+        self.assertEqual(result['structuredContent']['recoveryHint'], evidence['recoveryHint'])
+        self.assertFalse(self._adopted_proof_path().exists())
+        with ctx['old'].open('r+b') as old:
+            old.write(b' ' + ctx['old_bytes'].splitlines()[0] + b'\n')
+        self.assertEqual(self.chain_reason(ctx), 'native-input-evidence-changed')
+        self.assertEqual(self.state_snapshot(), before)
+
     def test_adopted_multi_page_chain_enforces_the_cumulative_byte_limit(self):
         # 1) 链预估口径（3 x 88 MiB > 256 MiB）应在读入正文前直接拒绝
         ctx = self.build_rollout_chain()
@@ -2388,6 +2417,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         ev1 = self.direct_state_caller(timeout=20)('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
         self.assertNotIn('adoptedReview', ev1, ev1)
         self.assertEqual(ev1.get('adoptedReviewUnavailableReason') or ev1.get('adoptedAncestorUnavailableReason'), 'native-adopted-chain-limit-exceeded')
+        self.assertNotIn('recoveryHint', ev1)
         d1 = json.loads(m1.read_text(encoding='utf-8'))
         self.assertLess(sum(v['bytes'] for k, v in d1.items() if k.startswith('rollout-')), 4 * 1024 * 1024)
         self.assertEqual(self.state_snapshot(), before)
@@ -2557,13 +2587,16 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         ctx = self.build_rollout_chain(zero_pages=1); before = self.state_snapshot(); mid, last = ctx['mid'], ctx['last']
         original_mid, original_last = mid.read_bytes(), ctx['last_rows']
         self.preview_chain(ctx)
-        def deny_mid(label, mutator):
+        def deny_mid(label, mutator, reason=self.INCOMPLETE_SUCCESSOR):
             with self.subTest(fault=label):
                 rows = self.read_rollout(mid); mutator(rows); self.write_rollout(mid, ctx['rows_at'](rows, ctx['ordinal0']))
                 last_rows = deepcopy(original_last); last_rows[0] = ctx['base_row'](self.MID_PAGE, ctx['ordinal0'] + len(rows), mid.stat().st_size)
                 self.write_rollout(last, ctx['rows_at'](last_rows, ctx['ordinal0'] + len(rows)))
-                self.assertEqual((self.chain_reason(ctx), self.state_snapshot()), (self.INCOMPLETE_SUCCESSOR, before))
+                self.assertEqual((self.chain_reason(ctx), self.state_snapshot()), (reason, before))
             mid.write_bytes(original_mid); self.write_rollout(last, ctx['rows_at'](original_last, ctx['ordinal2']))
+        for pos in (3, -1):
+            deny_mid(f'mixed-permissions-{pos}', lambda r: r.insert(pos, self.mixed_directories()),
+                     'native-adopted-permission-delta-unverified')
         env = {'environments': {'local': {'cwd': str(self.work.parent)}}}
         for label, mut in (
             ('pre-settings-wrong-session', lambda r: r[1]['payload'].update(thread_id='deadbeef-0000-4000-8000-000000000000')),
@@ -3571,11 +3604,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertLess(cut, 64 * 1024 * 1024)
         self.assertGreater(page.stat().st_size, 64 * 1024 * 1024)
         call, epoch = self.direct_state_caller(timeout=60), self.read_receipt()['epoch']
-        for _ in range(5):
-            checked = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(checked['isError'], checked)
-            if checked['structuredContent']['observation']['complete']:
-                break
+        self.renew_adopted_chain(call, epoch)
         review = self._snap(call)['nativeInputEvidence']['adoptedReview']
         self.assertEqual((review['pageCount'], review['successorInputCount']), (2, 2))
 

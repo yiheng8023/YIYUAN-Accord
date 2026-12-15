@@ -301,7 +301,8 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 从 `3.3.21-dev.7` 起，若原页在检查点之后刷新了工作区指引，读取器会核对活动回合中的宿主消息与紧邻的状态记录。预览和附件回读使用同一组输入回执。按 `adoptedReview.reviewAffectedWork` 提示核对原记录和受影响的工作。刷新本身不授权新任务或命令。
 
-- **保存检查点的原页。** 从原锚点到下一页承接位置的范围须一次核完。超过 96 MiB 时，现有分步路径也可能返回 `native-input-recovery-range-exceeded`。后续页可以分段，无法据此推定原页也能分段。确认是这一限制后，相同条件下停止重试，不删除原件或让用户重述整段历史。[实测与限制](../research/evaluations/accord-toggle-v1.md#parent-range-3321)
+- **保存检查点的原页。** 从原锚点到下一页承接位置的范围须一次核完。从 `3.3.21-dev.8` 起，核对原页的文件身份、首条记录和承接位置后，若该范围超过 96 MiB，返回 `native-adopted-parent-range-exceeded`。此时分段核验后续页无助于推进。停止重复 `renew-input-origin`，保留原件，不要求用户重述历史。[实测与限制](../research/evaluations/accord-toggle-v1.md#parent-range-3321)
+- **权限和其他宿主信息一起更新。** 若原页或后续页遇到无法核实的混合命令前缀更新，`native-adopted-permission-delta-unverified` 提示先单独核实相关权限。没有新证据时停止重试。保留暂停和未决项。目录更新不授予新权限。
 - **中间页和当前页。** 冷读受单页和整链预算约束。遇到 `native-adopted-chain-limit-exceeded` 时，若原页已可核验，可尝试 `manage_task_state(action="renew-input-origin")`。从 64 MiB 起寻找已闭合的回合边界，单次扫描上限为 96 MiB。单个回合本身超限且不能切分时保留原状态。链长、日期跨度和来源一致性要求仍然适用。
 
 分步核验把进度保存在独立的私有缓存中，绑定文件身份、`headSha256`、收据摘要和检查点状态哈希。它不会替换正式检查点或结清未决项。只在进度推进时续查。遇到来源变化或停滞先查原因。缓存失效时，查询和 `bind` 回到冷读限制，分步核验从失配处重查。缓存损坏时返回 `invalid-adopted-chain-proof`。
