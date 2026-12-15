@@ -131,7 +131,7 @@ def project_handoff(original, reviewed_changes):
 
 def _handoff_lines(actions, conditions, labels):
     words = dict(owner="Owner", when="When", due="Due", hold="Hold", unknown="unknown",
-                 met="met", unmet="not met", unverified="not verified")
+                 met="met", unmet="not met", unverified="status unknown")
     if not isinstance(labels, dict) or labels.keys() - words.keys():
         raise ValueError("expected known display labels")
     words.update(labels)
@@ -146,6 +146,8 @@ def _handoff_lines(actions, conditions, labels):
         for value in (name, *row.values()):
             if value is not None:
                 _single_line(value)
+        if row["owner"] is not None and row["owner"].strip() == words["unknown"].strip():
+            raise ValueError("distinguish known owners from the unknown label")
         route = f" ({row['origin']} → {row['destination']})" if "origin" in row else ""
         parts = [name + route, words["owner"] + " " + (row["owner"] or words["unknown"])]
         if name in conditions:
@@ -157,17 +159,53 @@ def _handoff_lines(actions, conditions, labels):
     return lines
 
 
-def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=None):
+def _unique_names(roster):
+    if not isinstance(roster, dict):
+        raise ValueError("expected a reviewed roster")
+    names = {}
+    for owner, aliases in roster.items():
+        if not isinstance(aliases, (list, tuple)):
+            raise ValueError("expected a list of exact aliases")
+        for name in (owner, *aliases):
+            _single_line(name)
+            if name != name.strip() or any(c in name for c in "\u200b\ufeff\u2060"):
+                raise ValueError("review whitespace in roster names")
+            if names.setdefault(name, owner) != owner:
+                names[name] = None
+    if any(names[key] is None for key in roster):
+        raise ValueError("a roster key also names another owner")
+    return names
+
+
+def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=None, roster=None):
     """Compare duties, including held work. Assignment grants no permission.
 
     unknownOwners includes reviewed removals (withdrawnOwners). Supply fresh
     (when, bool) pairs per action. Missing evidence stays unknown.
     Pass labels={} or reviewed translations for optional single-line display.
-    Machines read actions and conditions directly.
+    Machines read actions and conditions directly. An optional reviewed roster
+    maps distinct owners to exact aliases within this task. Shared and missing
+    names remain unresolved. Withdrawal still requires the original wording.
     """
     if not isinstance(reader, str) or not reader.strip():
         raise ValueError("expected a known reader")
     actions = project_handoff(original, reviewed_changes)
+    withdrawn = {key: edit["withdrawOwner"] for key, edit in reviewed_changes.items()
+                 if "withdrawOwner" in edit}
+    unresolved = {}
+    if roster is not None:
+        names = _unique_names(roster)
+        reader = names.get(reader)
+        if reader is None or any(names.get(name) is None for name in withdrawn.values()):
+            raise ValueError("identify the reader and any withdrawn owner uniquely")
+        withdrawn = {key: names[name] for key, name in withdrawn.items()}
+        for key, row in actions.items():
+            name = row["owner"]
+            if name is not None:
+                _single_line(name)
+                row["owner"] = names.get(name)
+                if row["owner"] is None:
+                    unresolved[key] = name
     conditions = {key: None for key, row in actions.items() if "when" in row}
     if met is not None:
         if not isinstance(met, dict):
@@ -183,8 +221,8 @@ def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=N
         **({"conditions": conditions} if conditions else {}),
         "assigned": [name for name, row in actions.items() if row["owner"] == reader],
         "unknownOwners": [name for name, row in actions.items() if row["owner"] is None],
-        "withdrawnOwners": {name: change["withdrawOwner"] for name, change in reviewed_changes.items()
-                            if "withdrawOwner" in change},
+        "withdrawnOwners": withdrawn,
+        **({"unresolvedOwners": unresolved} if unresolved else {}),
         "actions": actions,
     }
 

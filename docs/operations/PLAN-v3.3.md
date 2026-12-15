@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r264 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r265 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,7 +8,7 @@
 
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
-- **P0 · 用户能直接判断和纠正结果。** 按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#duty-conditions-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
+- **P0 · 用户能直接判断和纠正结果。** 按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#duty-conditions-3321)、[同名班组的分工](#handoff-identity-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
 - **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本和[长会话](#codex-refresh-3321)的暂停、未决操作与写权。跟进确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。沿已有图追查选路、变更影响与可复用成果。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
@@ -25,6 +25,14 @@
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
+
+<a id="handoff-identity-3321"></a>
+
+### r265 · 两组同名时，这通电话谁打
+
+- [上轮](#handoff-direction-3321)核了方向。即使方向对，接收人也可能把同一个称呼当成自己的职责。[站点与演出交班](../../research/evaluations/accord-toggle-v1.md#handoff-identity-3321)暴露出两类偏差，擅自选一组，或另派人补决定。按原件核清身份也要检查是否给人增加了工作。
+- [对照工具](ACCEPTANCE-v3.3.md#entry-comparison-3321)按本次任务的已核名单识别别名。缺少唯一指向时只搁置关联的指派，继续交付其余工作。下一步在换班或同一代号跨日期复用时，核 agent 能否自己找到当时有效的记录，兼顾首轮交付和接收人返工。共享入口维持现状。
+- 已把 #50、#51 的成果纳入 #35。[#44 第四轮复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7736096525)仍见旧方案可能重新生效、[不同目标的效果被错误结清](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7736107859)，继续隔离。合并对照测试的重复准备步骤，保留两种编码路径，预算和预留比例不变。
 
 <a id="handoff-direction-3321"></a>
 

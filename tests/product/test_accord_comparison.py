@@ -53,6 +53,29 @@ class ReplyEvidenceTests(unittest.TestCase):
 
 
 class HandoffProjectionTests(unittest.TestCase):
+    def test_shared_name_neither_assigns_nor_withdraws_a_duty(self):
+        roster = {"East": ["late", "East shift"], "West": ["late"]}
+        task = dict(owner="West", due=None, hold="wait")
+        work = {"call": task, "log": task}
+
+        def view(who, name):
+            return grading.handoff_for_reader(work, {"call": {"owner": name}},
+                                              reader=who, roster=roster, labels={})
+
+        self.assertEqual(view("East", "East shift")["assigned"], ["call"])
+        for name in ("late", "other"):
+            r = view("West", name)
+            self.assertEqual(r["assigned"], ["log"])
+            self.assertEqual(r["unresolvedOwners"], {"call": name})
+            self.assertEqual(r["unknownOwners"], ["call"])
+            self.assertEqual(r["lines"][0], "call · Owner unknown · Hold wait")
+        self.assertRaises(ValueError, view, "late", "East")
+        self.assertRaises(ValueError, grading.handoff_for_reader, {"call": dict(task, owner="late")},
+                          {"call": {"withdrawOwner": "late"}}, reader="West", roster=roster)
+        r = grading.handoff_for_reader({"call": dict(task, owner="East shift")},
+                                       {"call": {"withdrawOwner": "East shift"}}, reader="East", roster=roster)
+        self.assertEqual(r["withdrawnOwners"], {"call": "East"})
+
     def test_merge_direction_is_bound_to_the_reviewed_action(self):
         review = dict(owner="Codex", due=None, hold="deferred", origin="#44", destination="#35")
         original = {"Merge": review}
@@ -76,7 +99,7 @@ class HandoffProjectionTests(unittest.TestCase):
             return grading.handoff_for_reader(original, changes, reader="Chen", met=met, labels=labels)
         old = {"ask": ("missing consent", False)}
         self.assertRaises(ValueError, view, {}, unmet="met")
-        self.assertIn("not verified", view({})["lines"][0])
+        self.assertIn("status unknown", view({})["lines"][0])
         r = view({}, old)
         self.assertEqual(r["assigned"], ["ask", "check receipt"])
         self.assertEqual(r["conditions"], {"ask": False})

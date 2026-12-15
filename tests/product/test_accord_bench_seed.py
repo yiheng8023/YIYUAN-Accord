@@ -162,30 +162,36 @@ class AccordBenchSeedTests(unittest.TestCase):
         reg_verdict = bench.evaluate_retirement_trigger(reg_comp)
         self.assertEqual(reg_verdict["decision"], "flag_regression_investigate")
 
+    def cli_fixture(self, prefix, *, env=None):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix=prefix)))
+        command = [sys.executable, "-B", ROOT / "scripts" / "accord_bench_seed.py"]
+        options = dict(text=True, encoding="utf-8") if env is None else dict(env=env)
+
+        def run(*args):
+            result = subprocess.run([*command, *args], capture_output=True, check=True, **options)
+            return result.stdout if env is None else result.stdout.decode("utf-8")
+
+        context = root / "ctx.json"
+        records = root / "records.json"
+        context.write_text(json.dumps({
+            "riskTier": "R0", "capabilityGapDetected": True,
+            "expectedValueOfInfo": 0.75, "estimatedCostRatio": 0.2,
+        }), encoding="utf-8")
+        records.write_text(json.dumps(_sample_40_records(), ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(len(json.loads(run("list-seeds"))), 4)
+        decision = json.loads(run("decide-node", "--context", context))
+        self.assertEqual(decision["action"], "load_capability")
+        return root, records, run
+
     def test_cli_list_seeds_decide_node_and_evaluate_bench(self):
-        script = str(ROOT / "scripts" / "accord_bench_seed.py")
-        listed = subprocess.run([sys.executable, "-B", script, "list-seeds"], capture_output=True, text=True, encoding="utf-8", check=True)
-        seeds = json.loads(listed.stdout)
-        self.assertEqual(len(seeds), 4)
-
-        with tempfile.TemporaryDirectory(prefix="accord-exp1-cli-") as tmp:
-            tmp_dir = Path(tmp)
-            ctx_file = tmp_dir / "ctx.json"
-            rec_file = tmp_dir / "records.json"
-            out_file = tmp_dir / "report.json"
-
-            ctx_file.write_text(json.dumps({"riskTier": "R0", "capabilityGapDetected": True, "expectedValueOfInfo": 0.75, "estimatedCostRatio": 0.2}), encoding="utf-8")
-            rec_file.write_text(json.dumps(_sample_40_records(), ensure_ascii=False), encoding="utf-8")
-
-            dec = subprocess.run([sys.executable, "-B", script, "decide-node", "--context", str(ctx_file)], capture_output=True, text=True, encoding="utf-8", check=True)
-            self.assertEqual(json.loads(dec.stdout)["action"], "load_capability")
-
-            subprocess.run([sys.executable, "-B", script, "evaluate-bench", "--records", str(rec_file), "--output", str(out_file), "--pretty"], capture_output=True, text=True, encoding="utf-8", check=True)
-            rep = json.loads(out_file.read_text(encoding="utf-8"))
-            self.assertEqual(rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
-            self.assertEqual(rep["isolationAudit"]["status"], "verified_isolated")
-            self.assertTrue(rep["summary"]["isolationEligible"])
-            self.assertFalse(rep["summary"]["isolationContaminated"])
+        root, records, run = self.cli_fixture("accord-exp1-cli-")
+        output = root / "report.json"
+        run("evaluate-bench", "--records", records, "--output", output, "--pretty")
+        rep = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(rep["summary"]["recommendedRetirements"], ["T1_ordinary_light_task"])
+        self.assertEqual(rep["isolationAudit"]["status"], "verified_isolated")
+        self.assertTrue(rep["summary"]["isolationEligible"])
+        self.assertFalse(rep["summary"]["isolationContaminated"])
 
     def test_eval_isolation_auditor_and_upgrade_recheck_planner(self):
         # 1. 干净双臂隔离通过
@@ -241,41 +247,15 @@ class AccordBenchSeedTests(unittest.TestCase):
         )
 
     def test_cli_outputs_chinese_cleanly_under_forced_cp1252(self):
-        # 复现 Windows Python 3.13 默认 cp1252 stdout 下 list-seeds 等中文命令并验证修复
-        env = dict(os.environ)
-        env["PYTHONIOENCODING"] = "cp1252"
-        env["PYTHONUTF8"] = "0"
-        script = str(ROOT / "scripts" / "accord_bench_seed.py")
-
-        listed = subprocess.run(
-            [sys.executable, "-B", script, "list-seeds"],
-            capture_output=True,
-            env=env,
-            check=True,
-        )
-        seeds = json.loads(listed.stdout.decode("utf-8"))
-        self.assertEqual(len(seeds), 4)
-
-        with tempfile.TemporaryDirectory(prefix="accord-exp1-cp1252-") as tmp:
-            tmp_dir = Path(tmp)
-            ctx_file = tmp_dir / "ctx.json"
-            rec_file = tmp_dir / "records.json"
-            delta_file = tmp_dir / "delta.json"
-            ctx_file.write_text(json.dumps({"riskTier": "R0", "capabilityGapDetected": True, "expectedValueOfInfo": 0.75, "estimatedCostRatio": 0.2}), encoding="utf-8")
-            rec_file.write_text(json.dumps(_sample_40_records(), ensure_ascii=False), encoding="utf-8")
-            delta_file.write_text(
-                json.dumps({"capabilityDelta": {"hosts": {"agy": {"requiresReevaluation": True, "capabilitiesAdded": ["instructionEntry.settingsFlag"], "capabilitiesChanged": {}}}}}),
-                encoding="utf-8",
-            )
-
-            dec = subprocess.run([sys.executable, "-B", script, "decide-node", "--context", str(ctx_file)], capture_output=True, env=env, check=True)
-            self.assertEqual(json.loads(dec.stdout.decode("utf-8"))["action"], "load_capability")
-
-            ev = subprocess.run([sys.executable, "-B", script, "evaluate-bench", "--records", str(rec_file), "--pretty"], capture_output=True, env=env, check=True)
-            self.assertIn("T1_ordinary_light_task", json.loads(ev.stdout.decode("utf-8"))["summary"]["recommendedRetirements"])
-
-            plan = subprocess.run([sys.executable, "-B", script, "plan-recheck", "--delta", str(delta_file)], capture_output=True, env=env, check=True)
-            self.assertEqual(json.loads(plan.stdout.decode("utf-8"))["affectedHosts"], ["agy"])
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        root, records, run = self.cli_fixture("accord-exp1-cp1252-", env=env)
+        delta = root / "delta.json"
+        host = {"requiresReevaluation": True, "capabilitiesAdded": ["instructionEntry.settingsFlag"],
+                "capabilitiesChanged": {}}
+        delta.write_text(json.dumps({"capabilityDelta": {"hosts": {"agy": host}}}), encoding="utf-8")
+        rep = json.loads(run("evaluate-bench", "--records", records, "--pretty"))
+        self.assertIn("T1_ordinary_light_task", rep["summary"]["recommendedRetirements"])
+        self.assertEqual(json.loads(run("plan-recheck", "--delta", delta))["affectedHosts"], ["agy"])
 
     def test_partial_or_contaminated_isolation_blocks_retirement_strictly(self):
         # 1. 仅 1/5 对照记录带有隔离标记，其余未标 -> incomplete_isolation_evidence 且严格阻塞退役
