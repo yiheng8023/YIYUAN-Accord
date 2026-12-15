@@ -1,12 +1,24 @@
-"""Read a complete caller-bound set of native process exit records.
+"""Check native reply text and caller-bound process exit records.
 
-This validates record completeness and basic types, not process ownership,
-filesystem-wide protection or a successful lifecycle. Callers still correlate
-each label with its captured invocation and judge exit/forced-cleanup evidence.
+Text presence alone cannot establish delivery. Callers still correlate each
+process label with its invocation and judge ownership, exit and cleanup.
 """
 import json
 from pathlib import Path
 import re
+
+
+# Unicode 17 DerivedCoreProperties.txt, Default_Ignorable_Code_Point members
+# that can pass str.isprintable(). Keep the original text for identity checks.
+_IGNORABLE = re.compile(
+    r"[\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180d\u180f\u3164"
+    r"\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+
+
+def has_visible_text(text):
+    """Check for at least one printable, non-space, non-ignorable character."""
+    return any(c.isprintable() and not c.isspace() and not _IGNORABLE.match(c) for c in text)
 
 
 def native_processes_released(after, controller="windows-job-object"):

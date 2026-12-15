@@ -85,6 +85,9 @@ class PiExtensionTests(unittest.TestCase):
                   return first;
                 }
                 const silent = {message:{role:"assistant",stopReason:"stop",content:[{type:"thinking"}]}};
+                const reply = text => recover({message:{role:"assistant",stopReason:"stop",content:[{type:"text",text}]}});
+                if (!reply("\\u034f\\u3164\\ufe0f\\u{e0100}")?.continue || reply("❤\\ufe0f"))
+                  throw Error("wrong variation selector decision");
                 if (!recover()?.continue || !recover(silent)?.continue || recover({},["write"]) ||
                     recover({},[],"once",true) || [true,false,"false"].some(v=>recover({},[],v)) ||
                     recover({context:{pendingMessages:[{}]}}) ||

@@ -2552,7 +2552,7 @@ def persistent_cli_turn_receipt(stream, last_message, *, expected_thread_id=None
         result["terminal"] = "completed"
         text = last.get("text")
         if (last.get("phase") not in (None, "final_answer")
-                or not isinstance(text, str) or not any(c.isprintable() and not c.isspace() for c in text)
+                or not isinstance(text, str) or not _resource_module.has_visible_text(text)
                 or not isinstance(last_message, str) or text.rstrip("\r\n") != last_message.rstrip("\r\n")):
             return result
         final_message = last_message.rstrip("\r\n")

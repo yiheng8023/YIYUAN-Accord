@@ -12,7 +12,16 @@ evidence separately; protocol completion is not semantic acceptance, authority,
 restoration or permission to release a source.
 """
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
+
+if __package__:
+    from .inspect_native_resources import has_visible_text
+else:
+    # Loading the script by filename or with -I need not put its directory on sys.path.
+    from runpy import run_path
+
+    has_visible_text = run_path(str(Path(__file__).resolve().with_name("inspect_native_resources.py")))["has_visible_text"]
 
 
 def _identity(value):
@@ -141,7 +150,7 @@ class NativeTurnWatch:
             text = item.get("text")
             if not isinstance(text, str):
                 raise ValueError("native final answer text required")
-            visible = any(c.isprintable() and not c.isspace() for c in text)
+            visible = has_visible_text(text)
             identity = _identity(item.get("id"))
             if terminal:
                 if self._terminal_final and self._terminal_final != (identity, visible):

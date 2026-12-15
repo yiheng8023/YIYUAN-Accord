@@ -16,6 +16,14 @@ import posixpath
 import stat
 import sys
 
+if __package__:
+    from .inspect_native_resources import has_visible_text
+else:
+    # Loading the script by filename or with -I need not put its directory on sys.path.
+    from runpy import run_path
+
+    has_visible_text = run_path(str(Path(__file__).resolve().with_name("inspect_native_resources.py")))["has_visible_text"]
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "evals/comparisons/accord-toggle-v1.json"
@@ -41,12 +49,8 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _visible(text):
-    return any(c.isprintable() and not c.isspace() for c in text)
-
-
 def reply_evidence(required_turns, messages):
-    """Check for printable final text on each requested turn of one attempt.
+    """Check for visible final text on each requested turn of one attempt.
 
     Supply the positive turn numbers from the task, even when a turn is missing.
     Bind the session, attempt and assistant role at the source. Map only those
@@ -75,7 +79,7 @@ def reply_evidence(required_turns, messages):
         if reason == "toolUse":
             requested.add(turn)
         if reason == "stop" and isinstance(answer, str):
-            states[turn] = "textTurns" if _visible(answer) else "emptyTurns"
+            states[turn] = "textTurns" if has_visible_text(answer) else "emptyTurns"
         elif reason in ("toolUse", "aborted", "error", "length"):
             states[turn] = "unfinishedTurns"
         else:
@@ -87,7 +91,7 @@ def reply_evidence(required_turns, messages):
 
 
 def _single_line(value):
-    if not isinstance(value, str) or value.splitlines() != [value] or not _visible(value):
+    if not isinstance(value, str) or value.splitlines() != [value] or not has_visible_text(value):
         raise ValueError("expected visible single-line text")
 
 
@@ -107,7 +111,7 @@ def project_handoff(original, reviewed_changes):
     result = {}
     for action, row in original.items():
         change = reviewed_changes.get(action, {})
-        if (not isinstance(action, str) or not action.strip() or not isinstance(row, dict)
+        if (not isinstance(action, str) or not has_visible_text(action) or not isinstance(row, dict)
                 or row.keys() - {"when", "ownerSource"} not in (fields, fields | {"origin", "destination"})
                 or ("when" in row and row["when"] is None)
                 or not isinstance(change, dict) or change.keys() - corrections):
@@ -126,8 +130,8 @@ def project_handoff(original, reviewed_changes):
         if None in change.values():
             raise ValueError("an unknown change cannot clear a prior assignment, deadline or hold")
         for value in (*row.values(), *change.values()):
-            if value is not None and (not isinstance(value, str) or not value.strip()):
-                raise ValueError("use nonempty text for each stated field")
+            if value is not None and (not isinstance(value, str) or not has_visible_text(value)):
+                raise ValueError("use visible text for each stated field")
         updated = {**row, **change}
         if "withdrawOwner" in change:
             if ("owner" in change or change["withdrawOwner"] != row["owner"]
@@ -137,6 +141,18 @@ def project_handoff(original, reviewed_changes):
             updated["owner"] = None
         result[action] = updated
     return result
+
+
+def _display_key(text):
+    # Detect possible ambiguity only. Always assign by the exact reviewed names.
+    return "".join(c for c in text if c.isspace() or has_visible_text(c)).strip()
+
+
+def _check_names(names):
+    seen = {}
+    for name in names:
+        if name is not None and seen.setdefault(_display_key(name), name) != name:
+            raise ValueError("distinct names need a visible difference")
 
 
 def _handoff_lines(actions, conditions, labels):
@@ -149,14 +165,14 @@ def _handoff_lines(actions, conditions, labels):
     for value in words.values():
         _single_line(value)
     states = {True: words["met"], False: words["unmet"], None: words["unverified"]}
-    if len({v.strip() for v in states.values()}) != 3:
+    if len({_display_key(v) for v in states.values()}) != 3:
         raise ValueError("condition labels must distinguish all three states")
     lines = []
     for name, row in actions.items():
         for value in (name, *row.values()):
             if value is not None:
                 _single_line(value)
-        if row["owner"] is not None and row["owner"].strip() == words["unknown"].strip():
+        if row["owner"] is not None and _display_key(row["owner"]) == _display_key(words["unknown"]):
             raise ValueError("distinguish known owners from the unknown label")
         route = f" ({row['origin']} → {row['destination']})" if "origin" in row else ""
         parts = [name + route, words["owner"] + " " + (row["owner"] or words["unknown"])]
@@ -182,6 +198,7 @@ def _unique_names(roster):
                 raise ValueError("review whitespace in roster names")
             if names.setdefault(name, owner) != owner:
                 names[name] = None
+    _check_names(names)
     if any(names[key] is None for key in roster):
         raise ValueError("a roster key also names another owner")
     return names
@@ -224,7 +241,7 @@ def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=N
     Keep originals and edits. Replay them in order when evidence changes.
     Never chain a pending withdrawal or use a reader view as source data.
     """
-    if not isinstance(reader, str) or not reader.strip():
+    if not isinstance(reader, str) or not has_visible_text(reader):
         raise ValueError("expected a known reader")
     actions = project_handoff(original, reviewed_changes)
     withdrawals = {key: edit["withdrawOwner"] for key, edit in reviewed_changes.items()
@@ -251,6 +268,7 @@ def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=N
                 pending[key] = withdrawals.pop(key)
             else:
                 raise ValueError("identify the withdrawn owner uniquely")
+    _check_names([reader, *withdrawals.values(), *(row["owner"] for row in actions.values())])
     conditions = {key: None for key, row in actions.items() if "when" in row}
     if met is not None:
         if not isinstance(met, dict):
@@ -285,7 +303,7 @@ def check_handoff_excerpts(reviewed_rows, selection):
     expected = set()
     for i, (phase, text, keep) in enumerate(rows, 1):
         if (phase not in ("start", "next", "source") or not isinstance(text, str)
-                or not text.strip() or type(keep) is not bool):
+                or not has_visible_text(text) or type(keep) is not bool):
             raise ValueError("expected original, update or report text with a reviewed decision")
         if keep:
             expected.add(i)

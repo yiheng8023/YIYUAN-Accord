@@ -6,6 +6,16 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="visible-reply-3321"></a>
+
+### 2026-12-16 · 看似空白的答复能算交稿吗
+
+**本地反例。** `U+FE0F`、`U+034F`、`U+3164` 单独出现时，旧版对照工具会记作正文，Codex CLI 的合成终态也可通过，Pi 可选实验不会请求补答。不可见别名还可能命中交接名单。按 [Unicode 17 的 Default_Ignorable_Code_Point](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt) 补上可打印判断遗漏的范围。对照工具和 Codex 两种观察入口共用[文本判定](../../scripts/inspect_native_resources.py)。原文和摘要保持原样。姓名或条件状态仅靠不可见字符区分时，对照工具会报告歧义，不能靠删去字符把任务分给某个人。准确显示和内容正确性仍须另核。
+
+**Pi 1.10.0 隔离实测。** Windows，扩展 12,810 字节，SHA-256 `691544f9dd7919a9e8998cc12ee582c9f08b816cb723b75e29cc1fba7a920fca`。三个独立进程，禁用工具和会话保存，服务只在本机返回固定文本。启用一次补答后，连续三个上述字符触发第二次请求，收到预设正文。首答为 ❤️ 时仅一次请求，原样交付。默认关闭时，单独的 `U+034F` 也只发一次请求。三次退出码均为零，临时目录已清理。这里只验证触发和退出。真实模型能否补出合用的答复仍待观察。
+
+**已交成果独立核对。** 在内存中让同一份 C1A 委托都以工具请求后空答结束，只改变两份成品的读取结果。摘要和看板可以同时有效、只缺看板、仅摘要过期，或摘要不可读而看板有效。四组均未证明完整业务成功。下次核对实际接续是否只补缺项，是否在无法回读时保留未知，是否避免重复写入。
+
 <a id="readme-first-use-3321"></a>
 
 ### 2026-12-15 · 首次读到这里，接下来能做什么

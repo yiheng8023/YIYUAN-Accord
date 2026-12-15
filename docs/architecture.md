@@ -266,7 +266,10 @@ process only. Verify what loaded. Project Skill discovery and trust are separate
 request that requires a reply, an agent with authority for one extra model
 request can add `--no-session --no-tools --accord-require-reply=once` to a
 fresh trial with no other extensions or queued work. The default is off.
-On an empty normal first stop, the extension can ask Pi to continue once
+A reply consisting only of whitespace, Unicode category C characters or
+default-ignorable code points counts as empty here. A variation selector
+alongside visible content stays intact. [Local checks](../research/evaluations/accord-toggle-v1.md#visible-reply-3321)
+document the limits. On an empty normal first stop, Pi can continue once
 with a custom message requesting the original answer. Never use this for
 intentional silence or to repeat an action. Preserve both attempts in the
 event record. Check the actual text even if Pi exits successfully.

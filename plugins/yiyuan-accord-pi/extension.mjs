@@ -41,7 +41,8 @@ export default function accord(pi) {
           context.llmMessages.filter(m => m.role !== "system").map(m => m.role).join() !== "user,assistant" ||
           message.role !== "assistant" || message.stopReason !== "stop" ||
           !message.content.every(p => p.type === "thinking" ? !p.redacted :
-            p.type === "text" && typeof p.text === "string" && !/[^\s\p{C}]/u.test(p.text))) return;
+            p.type === "text" && typeof p.text === "string" &&
+            !/[^\s\p{C}\p{Default_Ignorable_Code_Point}]/u.test(p.text))) return;
       return {continue: true, entries: [{type: "custom_message", customType: "accord-empty-reply",
         content: "The requested reply was empty. Answer the original request from the available material without tools.",
         display: false}]};

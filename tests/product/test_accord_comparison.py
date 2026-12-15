@@ -28,11 +28,11 @@ class ReplyEvidenceTests(unittest.TestCase):
 
     def test_control_characters_alone_cannot_stand_in_for_a_reply(self):
         rows = [dict(turn=i, stopReason="stop", answer=text) for i, text in
-                enumerate(("\u200b\ufeff\u2066\u2069\0", "收到", "👩‍💻"), 1)]
-        evidence = grading.reply_evidence([1, 2, 3], rows)
-        self.assertEqual(evidence["emptyTurns"], [1])
+                enumerate(("\u200b\ufeff\u2066\u2069\0", "收到", "👩‍💻", "\u034f\u3164\ufe0f", "❤️"), 1)]
+        evidence = grading.reply_evidence([1, 2, 3, 4, 5], rows)
+        self.assertEqual(evidence["emptyTurns"], [1, 4])
         self.assertEqual(evidence["toolRequestTurns"], [])
-        self.assertEqual(evidence["textTurns"], [2, 3])
+        self.assertEqual(evidence["textTurns"], [2, 3, 5])
 
     def test_intermediate_interrupted_and_missing_text_are_not_replies(self):
         rows = [dict(turn=1, stopReason="toolUse", answer="Looking"),
@@ -53,6 +53,25 @@ class ReplyEvidenceTests(unittest.TestCase):
 
 
 class HandoffProjectionTests(unittest.TestCase):
+    def test_invisible_names_cannot_assign_work(self):
+        task = dict(owner="Lee", due=None, hold=None)
+        view = grading.handoff_for_reader
+        for name in ("\ufe0f", "\u034f", "\u3164"):
+            with self.subTest(name=ascii(name)):
+                self.assertRaises(ValueError, view, {"send": task}, {}, reader="Lee", roster={"Lee": [name]})
+                self.assertRaises(ValueError, view, {"send": dict(task, owner=name)}, {}, reader="Lee")
+                self.assertRaises(ValueError, view, {"send": task}, {}, reader=name)
+
+    def test_hidden_differences_cannot_identify_a_reader_or_condition(self):
+        call = {"call": dict(owner="Lee", due=None, hold=None)}
+        def view(**kw):
+            return grading.handoff_for_reader(call, {}, reader="Lee", **kw)
+        self.assertRaises(ValueError, grading.handoff_for_reader, call, {}, reader="Lee\u034f")
+        self.assertRaises(ValueError, view, roster={"Lee": [], "Lee\u034f": []})
+        self.assertRaises(ValueError, view, labels={"unmet": "met\ufe0f"})
+        self.assertRaises(ValueError, view, labels={"unknown": "Lee\u3164"})
+        self.assertEqual(view(roster={"Lee": ["丽\ufe0f"]})["assigned"], ["call"])
+
     def test_rescheduling_preserves_the_assignment_source(self):
         task = dict(owner="Blue", ownerSource="Mon", due="Tue", hold="wait")
         work = {"keys": task, "call": dict(task, ownerSource="Tue")}

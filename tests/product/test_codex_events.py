@@ -70,6 +70,7 @@ class NativeTurnWatchTests(unittest.TestCase):
         watch = NativeTurnWatch.for_turn("thread", "turn")
         for text, phase, turn, thread in [("", "final_answer", "turn", "thread"),
                 (" \n", "final_answer", "turn", "thread"), ("\u200b", "final_answer", "turn", "thread"),
+                ("\u034f\u3164\ufe0f", "final_answer", "turn", "thread"),
                 ("still working", "commentary", "turn", "thread"),
                 ("earlier", "final_answer", "old", "thread"), ("other", "final_answer", "turn", "foreign")]:
             watch.observe(item("item/completed", "agentMessage", "answer", turn, thread, phase=phase, text=text))

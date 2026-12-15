@@ -2686,7 +2686,12 @@ class EntryTests(unittest.TestCase):
             {"type": "turn.completed", "usage": {"output_tokens": 4}},
         ]
         self.assertTrue(entry.persistent_cli_turn_receipt(json_lines(events), "done", expected_thread_id="native-thread")["valid"])
+        heart = "❤\ufe0f"
+        answered = [*events[:2], dict(events[2], item=dict(events[2]["item"], text=heart)), events[3]]
+        receipt = entry.persistent_cli_turn_receipt(json_lines(answered), heart)
+        self.assertEqual(receipt["finalMessageSha256"], hashlib.sha256(heart.encode()).hexdigest())
         for text, phase, final in [("", None, "done"), (None, None, "done"),
+                                   ("\ufe0f", "final_answer", "\ufe0f"),
                                    ("\u200b", "final_answer", "\u200b"), ("done", "commentary", "done")]:
             item = dict(events[2]["item"], text=text, phase=phase)
             stream = json_lines([*events[:3], dict(events[2], item=item), events[3]])
