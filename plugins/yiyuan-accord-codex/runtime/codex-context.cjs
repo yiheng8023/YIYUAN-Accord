@@ -2710,7 +2710,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const activeRoot = freshRoot
         ? rootEdge ? rootEdge.complete && turn === rootEdge.turnId : prefixTurnMatched && turn === sealedPreviousTurn
         : turn === suffix.turnId || turn === binding.turnId || activity?.epoch;
-      if (!sealed && (!activeRoot || rebuild || ancestor || pendingResume || chain || update || interrupted ||
+      // A retained page can start at the bound turn context, after task_started.
+      const active = ancestor ? checkUnsealed && seenTurnContexts.has(turn) &&
+        (taskStart ? activeRootOffset === startOffset && taskStart.payload.turn_id === turn : turn === binding.turnId) : activeRoot;
+      if (!sealed && (!active || rebuild || pendingResume || chain || update || interrupted ||
           noActiveTurn || lastComposerClosure === turn || taskStart && taskStart.payload.turn_id !== turn ||
           hookAt === null || rolloutUtcTime(line.timestamp) < hookAt ||
           sourced.some(record => record.sourceRef === location))) return empty('native-input-control-unrecognized');
@@ -4712,7 +4715,7 @@ function readOldSnapshotHead(previous, next, pages, base) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 7});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 8});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -4816,7 +4819,7 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
         old.identity.dev === snap.identity.dev && old.identity.ino === snap.identity.ino)) throw new Error('native-input-evidence-changed');
   return proof.verify(async (evidence, verifyPrefix) => {
     let review, reviewUnavailable;
-    if (scan.adoptedReceipts) {
+    if (scan.adoptedReceipts && !scan.expectedCursor && !scan.readPart) {
       try {
         review = {...await reviewAdoptedRollout(previous, current, next, evidence, old.discarded, scan.adoptedReceipts, nextScan.host, pages, scan.recover),
           discardedSha256: sha256(old.discarded)};
@@ -4879,7 +4882,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
         adoptedTerminations: evidence.adoptedTerminations || [], boundary, restFrom: records.length,
         ancestorSummary: {sourceRef: evidence.sourceRef, cursor: evidence.cursor, recordCount: records.length,
           pendingCount: evidence.pendingInputs.length,
-          controls: evidence.controls.filter(i => i.permissionDirectoryDisposition || i.controlDisposition === 'host-approved-prefix-directory-requires-review'),
+          controls: evidence.controls.filter(i => i.messageSourceRef || i.permissionDirectoryDisposition || i.controlDisposition === 'host-approved-prefix-directory-requires-review'),
           media: evidence.enrichments.filter(i => i.captured && i.supported && i.parts.some(p => p.type === 'image'))}};
     });
     madeProgress = true;
@@ -5671,7 +5674,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (!snapshot || !retained || verifiedLength > (ancestor ? MAX_LONG_BYTES : MAX_RETAINED_BYTES)) {
         return empty('native-input-recovery-range-exceeded');
       }
-      if (!ancestor || inputScan.adoptedReceipts && physicalSize - size <= TAIL_BYTES) {
+      if (!ancestor || inputScan.adoptedReceipts && !inputScan.expectedCursor && !inputScan.readPart && physicalSize - size <= TAIL_BYTES) {
         snapshot.discarded = readSlice(fd, size, physicalSize - size, TAIL_BYTES);
       }
     }

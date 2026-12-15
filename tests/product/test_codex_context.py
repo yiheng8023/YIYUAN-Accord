@@ -1096,6 +1096,8 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         parent_rows = [rollout_event('task_complete', turn_id=old_turn, root_turn_id=old_turn, completed_at=1), applied_settings(session, cfg('xhigh')),
             applied_settings(session, current), started_root(turn, 'composer', 2), first, bundled, delta, rollout_record('turn_context', context),
             rollout_record('response_item', self.wrapped_png(photo, 'Review the picture', 'inherited-photo')), rollout_event('task_complete', turn_id=turn, root_turn_id=turn, completed_at=3)]
+        from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
+        parent_rows[:0] = WorkspaceGuidanceFixture.guidance_pair(self, old_turn)
         append(prior, len(original), parent_rows); meta.update(turn_id=turn, model=model); self.submit_native_prompt('Review the picture', prior, meta)
         cut, ordinal = prior.stat().st_size, len(original) + len(parent_rows)
         child = prior.with_name(prior.name.replace('00-00-00', '00-00-01').replace(self.OLD_PAGE, self.MID_PAGE))
@@ -1123,7 +1125,7 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, review['cursor'])['isError'])
         self.assertEqual((self.state_snapshot(), self.read_checkpoint()), (stored, checkpoint))
         parent_bytes = prior.read_bytes(); inconsistent = deepcopy(parent_rows)
-        inconsistent[2]['payload']['thread_settings']['collaboration_mode']['settings']['reasoning_effort'] = 'low'
+        inconsistent[4]['payload']['thread_settings']['collaboration_mode']['settings']['reasoning_effort'] = 'low'
         prior.write_bytes(parent_bytes[:checkpoint['nativeInputOriginProof']['cursor']['endOffset']]); append(prior, len(original), inconsistent)
         held = self._snap(call)['nativeInputEvidence']; self.assertNotIn('adoptedAncestor', held); self.assertEqual(held['adoptedAncestorUnavailableReason'], 'native-input-control-unrecognized')
         prior.write_bytes(parent_bytes)
@@ -1622,6 +1624,32 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 self.assertEqual('adoptedReview' in evidence, turn == root,
                                  evidence.get('adoptedAncestorUnavailableReason'))
                 self.assertEqual(self.state_snapshot(), saved)
+
+    def test_adopted_ancestor_workspace_guidance_pair(self):
+        from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        before = self.state_snapshot()
+        rows = self.read_rollout(ctx['old'])
+        pair = WorkspaceGuidanceFixture.guidance_pair(self, 'old-unsealed-root')
+        bad = deepcopy(pair)
+        bad[1]['payload']['state']['agents_md']['text'] += '!'
+        self.write_ancestor(ctx, [*rows[:-1], *bad, rows[-1]])
+        self.assertNotIn('adoptedReview', ctx['preview']()['nativeInputEvidence'])
+        self.write_ancestor(ctx, [*rows[:-1], *pair, rows[-1]])
+        current, review = self.preview_chain(ctx)
+        notice = review['reviewAffectedWork']
+        self.assertIn('1 host workspace instruction update', notice)
+        self.assertNotIn('Retain the sources.', notice)
+        self.renew_adopted_chain(ctx['call'], current['epoch'])
+        cached, reviewed = self.preview_chain(ctx)
+        self.assertEqual(reviewed['reviewAffectedWork'], notice)
+        self.assertEqual(reviewed['sha256'], review['sha256'])
+        after = self.state_snapshot()
+        self.assertEqual({k: after[k] for k in before}, before)
+        result = self.review_chain(ctx, cached, reviewed['sha256'])
+        self.assertEqual(result['structuredContent']['observation']['reviewAffectedWork'], notice)
+        state = self.read_checkpoint()
+        self.assertEqual((state['mode'], state['unresolved']), ('paused', ctx['contract']['unresolved']))
 
     def browser_context_rows(self, turn):
         browser_id = 'fco_01234567-89ab-cdef-0123-456789abcdef'

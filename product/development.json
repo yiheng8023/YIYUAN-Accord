@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.6",
+    "version": "3.3.21-dev.7",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.6",
-        "packageSha256": "c850241d3dd1f34718f68ff7106fdcc175153616ddc4d15f6bf045573c3f92a7",
+        "packageVersion": "3.3.21-dev.7",
+        "packageSha256": "e572b837dddf6e8ebca62bf05369750fa3143573062e2ec8da525b5e5cb4d351",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6326272,
+      "maxProductCodeAndTestBytes": 6328320,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add 2 KiB for the Pi reply check and regressions across the native event, CLI and handoff consumers. Reuse the existing native inspector and host fixtures. Keep the five percent reserve and existing file and instruction limits. Reassess cost and benefit at freeze."
+      "rationale": "Add 2 KiB to check paired workspace guidance on inherited Codex pages and test preview, attachment reads and binding. Reuse the existing reader, source checks and fixtures. Keep the five percent reserve and existing file and instruction limits. Reassess cost and benefit at freeze."
     }
   },
   "source": {
@@ -6616,7 +6616,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r270",
+    "revision": "r271",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

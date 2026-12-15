@@ -299,6 +299,8 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 **跨页恢复先看受限的是哪一段。** 查询 `inspect_task_state(includeNativeInputs=true)` 不会提交新检查点。先看 `nativeInputEvidence`，若需核对前驱页，同时看 `adoptedAncestorUnavailableReason`。没有 `adoptedReview` 时保留原检查点、暂停、未决效果和写权。可独立核实的工作仍可继续。
 
+从 `3.3.21-dev.7` 起，若原页在检查点之后刷新了工作区指引，读取器会核对活动回合中的宿主消息与紧邻的状态记录。预览和附件回读使用同一组输入回执。按 `adoptedReview.reviewAffectedWork` 提示核对原记录和受影响的工作。刷新本身不授权新任务或命令。
+
 - **保存检查点的原页。** 从原锚点到下一页承接位置的范围须一次核完。超过 96 MiB 时，现有分步路径也可能返回 `native-input-recovery-range-exceeded`。后续页可以分段，无法据此推定原页也能分段。确认是这一限制后，相同条件下停止重试，不删除原件或让用户重述整段历史。[实测与限制](../research/evaluations/accord-toggle-v1.md#parent-range-3321)
 - **中间页和当前页。** 冷读受单页和整链预算约束。遇到 `native-adopted-chain-limit-exceeded` 时，若原页已可核验，可尝试 `manage_task_state(action="renew-input-origin")`。从 64 MiB 起寻找已闭合的回合边界，单次扫描上限为 96 MiB。单个回合本身超限且不能切分时保留原状态。链长、日期跨度和来源一致性要求仍然适用。
 
