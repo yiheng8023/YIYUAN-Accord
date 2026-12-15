@@ -1615,6 +1615,18 @@
     "driftRule": "Observe decision-relevant setup before and after an arm and at material changes; invalidate affected comparisons or evidence when a factor changes. Preserve unaffected evidence with its original composition. Unknown loaded state remains unknown.",
     "adaptationScenarios": [
       {
+        "id": "readme-first-use",
+        "duties": [
+          "goal-authority-correction",
+          "relations-routing-and-form",
+          "package-lifecycle",
+          "verification-and-value"
+        ],
+        "trigger": "A first-time reader wants to try Accord, report a problem or contribute. Revisit affected paths when copy, links or distribution changes.",
+        "requiredEffect": "Follow the reader's own goal from either README to an actionable next step. Check what the linked source supports, what needs a personal decision and what a collaborating agent can verify. Distinguish link checks, agent walkthroughs, human observations and delivery.",
+        "failureOracle": "The reader must learn setup mechanics, mistakes a preview for a release, grants a change while asking about availability, cannot safely share feedback or has to reconstruct history to begin contributing."
+      },
+      {
         "id": "guidance-source-change",
         "duties": [
           "environment-and-self-exposure",
@@ -6604,7 +6616,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r268",
+    "revision": "r269",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

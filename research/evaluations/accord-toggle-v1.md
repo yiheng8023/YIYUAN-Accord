@@ -6,6 +6,20 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="readme-first-use-3321"></a>
+
+### 2026-12-15 · 首次读到这里，接下来能做什么
+
+[首读判据](../../docs/operations/ACCEPTANCE-v3.3.md#readme-first-use-3321) · [英文原件](https://github.com/yiheng8023/YIYUAN-Accord/blob/7c6dbd5e48fc9cea932f1d576ddae8b5a1481353/README.md) · [中文原件](https://github.com/yiheng8023/YIYUAN-Accord/blob/7c6dbd5e48fc9cea932f1d576ddae8b5a1481353/README.zh-CN.md)
+
+两位独立的 agent 分别只读一种语言，从筹备社区活动和参与改进适配出发。先读源码前 25 行，再按需查全文和链接。这个切点只用于比较阅读顺序，实际可见内容随设备和排版变化。两次观察不计作真人反馈，也没有比较语言优劣。
+
+- 两边都能说出目标，却先读到图查询和五个宿主的实测。读书会的第一句话在第 37 行，先查条件、保留配置的请求在第 41 行。英文阅读者能区分随后第 49 行的安装委托。中文阅读者起初不确定要不要先安装。
+- 两人都在后段找到社区参与方式。中文阅读者从第 133 行进入支持说明，再返回第 147 行找公开 Issue。英文阅读者要穿过维护说明找适配入口。已了解宿主的读者也能从表格直接找构建说明。
+- 维护者另查两份 README，各有 50 处仓库相对链接或锚点，静态检查都能解析。第 69 行的安装核验都指向双语指南页首。Claude 桌面实测指向先介绍 Codex 的历史章节。DeepSeek 首用链接限于指定版本的 Windows 无头试用。上述范围和落点都会影响读者对下一步的判断。
+
+后续复查用未读过改稿的读者。先问他们会做什么，再观察是否能走到符合实际权限的结果。记录需要补充解释的地方。没有实际启动或加载证据时，不能认定安装或使用成功。
+
 <a id="parent-range-3321"></a>
 
 ### 超长会话换页后的恢复
