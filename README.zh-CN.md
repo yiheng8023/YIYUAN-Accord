@@ -16,39 +16,41 @@
 
 **让工具适应人，而非人适应工具。**
 
-YIYUAN Accord 是开源的人与 AI agent 协作系统。你只需说清想要的结果，agent 就能结合你所用应用里的工具，安排工作、执行任务并核对结果。
+YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初步想法，也可以先告诉你平时用的 agent。Accord 帮它选用合适的工具、跟进未完成的工作，和你一起核对结果。
 
-Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配方式工作。你可以用自然语言查看结果和依据。在支持的宿主中，agent 还能读取结构化的目标、输入和未完事项，接续工作。
-
-3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
-
-## 我的 agent 能用 Accord 吗？
-
-| 图&NoBreak;标 | 你使用的应用 | 分发状态与实测范围 |
-| :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。可从 ChatGPT 桌面端或 Codex CLI 安装。VS Code 的 Codex 扩展有特定版本的实测记录，使用前请 agent 核对当前版本。通过 Remote 使用时，插件在所连接的电脑上运行。[发行范围和入口条件](docs/user-guide.md#当前入口与运行条件) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。适配器 `3.3.19-claude-dev.5` 在 CLI 2.1.332 新开和恢复会话时均将完整指引送达本地受控服务。Windows 桌面 Code 有较早版本的启动实测。[构建](docs/architecture.md#local-claude-code-candidate) · [CLI 实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。拿到试用文件后，可以请你电脑上的 agent 先查 Pi 是否已加载 Accord，再帮你试用一次，保留现有设置。Pi 1.8.0 已核信任项目后的 Skill 发现。对接本地模拟服务端时，`/skill:name` 将原文送入请求。[试用与构建](docs/architecture.md#local-pi-extension) · [Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
-| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。在一次实模任务中，随附的无头运行时 0.2.2-rc.5 在用户未指定 Skill 时读取了两份共享 Skill。启停两组均通过该任务的八项检查。[配对实测](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [首用指引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。CLI 1.5.24 校验通过一项规则和五项 Skill。ACP 1.5.19 按审批结果放行或拒绝写入。Desktop 2.36.0 在项目级实测中，中断后仍记得暂停要求，写入被拒后停止。[构建](docs/architecture.md#local-antigravity-preview) · [版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+[开始使用](#开始使用) · [支持哪些应用](#我的-agent-能用-accord-吗) · [反馈问题](SUPPORT.md#先说明你需要什么) · [参与共建](#进一步了解与参与)
 
 ## 开始使用
 
-只有一个想法也可以开口。“我想在小区办个读书会，还不知道从哪开始。” agent 可以先写一段问邻居有没有兴趣的短消息。你看过就能说“再随意些”或“我想办的是亲子读书会”。什么时候发、发给谁，由你决定。
+“我想在小区办个读书会，还不知道从哪开始。” 你可以直接这样告诉 agent。它可以先拟一条消息，问问邻居有没有兴趣。你可以说“再随意些”或“我想办的是亲子读书会”。发不发、发给谁，由你决定。
 
-想试用 Accord，可以在你平时用的应用里问 agent。
+**想试试 Accord？** 在平时用的应用里问 agent 就行。
 
-> 帮我查一下，在我用的应用里能不能用 GitHub 上的 yiheng8023/YIYUAN-Accord。保留我原来的设置。需要安装或启用什么，先告诉我会有什么变化，等我同意。
+> 我用的这个应用能用 Accord 吗？帮我查查 GitHub 上的 yiheng8023/YIYUAN-Accord，不要改动现有设置。查不到的地方请告诉我。要安装或启用什么，先说清楚有何影响，等我同意。
 
-agent 可以从[宿主表](#我的-agent-能用-accord-吗)查到使用方法，分清哪些已发布、哪些可试用、哪些还在验证。
+目前的正式插件适用于 ChatGPT 桌面端中的 Codex 和 Codex CLI。其他入口的条件和试用范围见下表。
+
+## 我的 agent 能用 Accord 吗？
+
+| 图&NoBreak;标 | 你使用的应用 | 现在能做什么 |
+| :---: | --- | --- |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[构建本地插件](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。拿到试用文件后，请 agent 先查是否已加载，再按需[试用一个会话](docs/architecture.md#local-pi-extension)。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。[构建本地插件](docs/architecture.md#local-antigravity-preview) · [CLI 版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面端审批实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+
+<a id="install-codex"></a>
 
 ### 安装 ChatGPT/Codex 正式版插件 3.3.20
 
-在 [ChatGPT 桌面应用](https://learn.chatgpt.com/docs/app)中选择 Codex，或打开 Codex CLI。使用你平时的配置，把下面这段话发给 agent。
+启用输入 Hook 后，Accord 会在这台电脑上保留任务输入，方便恢复工作，其中可能包含敏感文字。请先了解[会话结束后会保留什么](docs/user-guide.md#输入保存与隐私)。
 
-> 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用 YIYUAN Accord 的 Codex 正式版插件。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自点允许时，告诉我在哪里点，再帮我核实新任务实际加载了哪个版本。
+在 [ChatGPT 桌面应用](https://learn.chatgpt.com/docs/app)中选择 Codex，或打开 Codex CLI。决定安装后，用你平时的配置把下面这段话发给 agent。
 
-首次安装或更新后，点击桌面对话输入框旁的钩子（Hook）提示，或打开「设置 → 钩子 → YIYUAN Accord」。逐项审阅，对你同意的项点击界面显示的「允许」或「信任」。在 CLI 中输入 `/hooks` 即可审阅。钩子让宿主能在任务开始等时机加载 Accord。
+> 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用 YIYUAN Accord 的 Codex 正式版插件。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自确认时，请告诉我在哪里操作。按这个入口的要求完成设置后，帮我核实实际加载的版本、Hook 是否执行、需要的工具能否连接。
+
+首次安装或更新后，点击桌面对话输入框旁的钩子（Hook）提示，或打开「设置 → 钩子 → YIYUAN Accord」。逐项审阅，对你同意的项点击界面显示的「允许」或「信任」。在 CLI 中输入 `/hooks`，审阅后确认信任。启用和信任是两件事。[核对当前入口的确认方式](docs/user-guide.md#首次安装与信任)
 
 如果界面提示新建任务，就在刚才安装 Accord 的 Codex 入口新建。agent 核实实际加载的版本和可用工具后，可以试一句“周五前我把报价发给小林，验收日期还等小林确认。请整理成待办。”看看结果是否保留了报价的截止时间，并把验收日期列为待确认。这件事用宿主原有工具和 Accord 就能完成。
 
@@ -66,7 +68,7 @@ agent 可以从[宿主表](#我的-agent-能用-accord-吗)查到使用方法，
    ```
 
 2. **按需安装。** 若未安装 **YIYUAN Accord**，在 CLI 的 `/plugins` 中选择来源安装，或从桌面端插件目录安装。已启用时无需切换。在 CLI 中，`Space` 会切换所选插件的状态。仅在 Accord 已停用且想启用时按一次。在桌面端，分别核对全局插件开关和目标范围内的 Accord 开关。
-3. **首次安装及更新后，手动允许 Hook。** Hook 让宿主能在特定事件发生时调用插件，例如在任务开始时调用它。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[安装与核验说明](docs/user-guide.md)
+3. **首次安装及更新后，手动允许 Hook。** Hook 让宿主能在特定事件发生时调用插件，例如在任务开始时调用它。在实测桌面端，首次安装和每次更新后，打开「设置 → 钩子 → YIYUAN Accord」，或点击输入框旁的钩子图标，审阅后点击界面显示的「允许」或「信任」，两种文案都是对该 Hook 的一次确认。CLI 可用 `/hooks` 审阅当前定义。[核对安装、信任与加载](docs/user-guide.md#首次安装与信任)
 
 **安装、启用、Hook 信任和实际加载缺一不可。** 完整步骤、安装请求模板及未生效排查见[用户指南](docs/user-guide.md#中文使用指南)，IDE、ChatGPT 与 Remote 的使用范围见[具体入口条件](docs/user-guide.md#当前入口与运行条件)。
 
@@ -96,7 +98,11 @@ flowchart TD
 
 agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需要借助其他工具、如何配合、怎样核对结果。需要连接新服务时，agent 应先说明授权后能做什么，由你决定。[各方如何配合](docs/architecture.md#design-to-host)
 
-你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [用户指南](docs/user-guide.md#原理与进阶阅读) · [开发者架构图](docs/architecture.md#design-to-host)
+Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配方式工作。你可以用自然语言查看结果和依据。在支持的宿主中，agent 还能读取结构化的目标、输入和未完事项，接续工作。
+
+3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+
+你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
 
 ## 它要解决什么问题
 
@@ -128,9 +134,13 @@ agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需�
 
 ## 进一步了解与参与
 
-[用户指南](docs/user-guide.md#中文使用指南) · [设计与当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md) · [接续与历史导航](docs/operations/CONTINUATION.md) · [公开宿主证据与 PR 索引](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [更新日志](CHANGELOG.md)
+[贡献指南](CONTRIBUTING.md) · [架构图](docs/architecture.md#design-to-host) · [试用与复现记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index)
 
-开发、评估和维护检查见[贡献指南](CONTRIBUTING.md)；遇到问题可以先用自己的话说明期望和实际结果，见[支持说明](SUPPORT.md#支持说明)。请勿公开凭据或私密会话原文，安全问题按[安全政策](SECURITY.md)报告。
+- **使用时遇到困难**，说说你想做什么、实际发生了什么。[怎样反馈](SUPPORT.md#先说明你需要什么) · [私下报告安全问题](SECURITY.md#report-a-vulnerability)。请勿公开凭据或私密对话。
+- **想复现一个问题**，请对照实测记录中的版本和条件。只用过一个应用也能帮忙。比如，更新后原对话仍显示旧版本，新对话却已生效。分享时请隐去私人信息。
+- **想改进适配**，先看[哪些职责共用，哪些由宿主实现](docs/architecture.md#future-host-adaptation-isolation-and-reuse)。欢迎提交观察、文档修订或代码。
+
+[用户指南](docs/user-guide.md#中文使用指南) · [当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321) · [历史记录](docs/operations/CONTINUATION.md) · [更新日志](CHANGELOG.md)
 
 ## 愿景与共创
 
@@ -185,4 +195,4 @@ agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需�
 
 由 [yiheng8023](https://github.com/yiheng8023) 维护的独立社区项目，采用 [Apache-2.0](LICENSE)，按“原样”提供；不是宿主厂商的产品或官方背书。名称、商标及第三方声明见 [NOTICE](NOTICE)、[许可政策](docs/license-policy.md)与[第三方声明](THIRD_PARTY_NOTICES.md)。用户仍需审查输出并遵守适用规则，正式发布不保证特定用途的适用性或生产安全。
 
-社区支持按 [SUPPORT.md](SUPPORT.md) 尽力提供。
+社区会尽力提供帮助。[如何求助](SUPPORT.md#先说明你需要什么)

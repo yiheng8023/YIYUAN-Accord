@@ -16,39 +16,41 @@
 
 **Make tools adapt to people, rather than making people adapt to tools.**
 
-YIYUAN Accord is an open-source system for collaboration between people and AI agents. Describe the result you need. The agent works with the tools in your application to plan the work, carry it out and check what changed.
+YIYUAN Accord is an open-source system for working with AI agents. You can start with a rough idea and the agent you already use. Accord helps the agent choose tools, keep track of unfinished work and check the result with you.
 
-Accord works through a separate adapter for each host. Its design is independent of any one vendor or model. You can review the result and its evidence in plain language. Where the host supports it, agents can also read structured goals, inputs and unfinished work to pick up a task.
-
-Version 3.3.20 adds a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
-
-## Where can I use Accord?
-
-| Icon | Your application | Availability and tested capabilities |
-| :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** Install from the ChatGPT desktop app or Codex CLI. Specific builds of the Codex extension for VS Code have been tested. Ask the agent to check your build. With Remote, the plugin runs on the connected computer. [Release scope and entry requirements](docs/user-guide.md#current-entries-and-runtime) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** With adapter `3.3.19-claude-dev.5`, CLI 2.1.332 sent the full guidance on startup and resume to a local fixture. The Windows Desktop Code startup trial used an earlier build. [Build](docs/architecture.md#local-claude-code-candidate) · [CLI trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Desktop trial](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r131-adaptation) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** For a one-time trial, ask your local agent to check whether Accord is already active and help you try the file without changing your settings. Pi 1.8.0 listed Skills from trusted project roots. With a local mock server, `/skill:name` sent the original instructions in the request. [Try or build](docs/architecture.md#local-pi-extension) · [Skill discovery and use](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
-| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** In one task with a live model, the bundled headless runtime 0.2.2-rc.5 read two shared Skills without being asked to use them. Both groups passed all eight task checks. [Paired task](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) · [First-use guide](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **Source preview.** CLI 1.5.24 validated one rule and five Skills. ACP 1.5.19 honored write approvals and denials. In a project-scoped test, Desktop 2.36.0 remembered a pause after interruption and stopped on a denied write. [Build](docs/architecture.md#local-antigravity-preview) · [Version recheck](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP and Desktop results](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+[Get started](#get-started) · [Supported apps and previews](#where-can-i-use-accord) · [Report a problem](SUPPORT.md#start-with-what-you-need) · [Contribute](#learn-more-and-participate)
 
 ## Get started
 
-You can start with just an idea. “I'd love to start a neighborhood book club. Where do I begin?” The agent can draft a short message to see who’s interested. You can say “Make it more casual” or “I had a parent–child book club in mind.” You decide when to send it and who gets it.
+“I’d love to start a neighborhood book club. Where do I begin?” Your agent can draft a short message to see who’s interested. You can say “Make it more casual” or “I had a parent–child book club in mind.” You decide whether to send it and who gets it.
 
-To try Accord, you can ask the agent in the app you already use.
+**Want to try Accord?** Ask the agent in the app you already use.
 
-> Check what I can use here from yiheng8023/YIYUAN-Accord on GitHub. Keep my settings. If anything needs installing or enabling, tell me what would change and ask me first.
+> Can I use Accord in this app? Check yiheng8023/YIYUAN-Accord on GitHub. Don’t change my settings. Tell me what you can’t verify. Before installing or enabling anything, explain the impact and wait for my approval.
 
-The [host table](#where-can-i-use-accord) gives the agent setup instructions and shows which options are released, in preview or still being evaluated.
+The released plugin is available through Codex in the ChatGPT desktop app and through Codex CLI. See below for other entry points and previews.
+
+## Where can I use Accord?
+
+| Icon | Your application | What you can do today |
+| :---: | --- | --- |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** [Build the plugin locally](docs/architecture.md#local-claude-code-candidate) · [CLI startup and resume](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Earlier Windows desktop startup test](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Ask your agent to check for an active copy before you [try the extension for one session](docs/architecture.md#local-pi-extension). [Skill discovery](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** No released adapter. [Windows headless trial requirements](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [Paired task results](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **Source preview.** [Build the plugin locally](docs/architecture.md#local-antigravity-preview) · [CLI version check](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP and desktop approval tests](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+
+<a id="install-codex"></a>
 
 ### Install the 3.3.20 release for ChatGPT/Codex
 
-Select Codex in the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) or open Codex CLI. Send this request from the profile where you want to use Accord.
+When you enable the input Hook, Accord stores your task input on this computer for recovery. It may include sensitive text. [Review what is kept after a session](docs/user-guide.md#input-retention-and-privacy) before you decide.
 
-> Please install and enable the released YIYUAN Accord plugin for Codex from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Tell me where to click if I need to approve something, then verify which version actually loads in a new task.
+Select Codex in the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) or open Codex CLI. If you want to proceed, send this request from the profile where you want to use Accord.
 
-After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review them. Hooks let the host load Accord when a task starts.
+> Please install and enable the released YIYUAN Accord plugin for Codex from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Show me where I need to give approval. After setup, verify which version loaded, whether the Hooks ran and whether the required tools connected.
+
+After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review and confirm trust. Enabling a Hook and trusting it are separate steps. [Check how to confirm trust in your app](docs/user-guide.md#first-installation-and-trust)
 
 If the app asks for a new task, open it in the same Codex entry you used for installation. Once the agent verifies the loaded version and its tools, try asking “I’ll send Lin the quote by Friday. Lin still needs to confirm the acceptance date. Turn those notes into a to-do list.” Check that the list keeps your Friday deadline and marks the acceptance date as pending. Accord and the tools already in your host are enough for this task.
 
@@ -66,7 +68,7 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
    ```
 
 2. **Install only if needed.** If **YIYUAN Accord** is missing, install it from the marketplace in the CLI’s `/plugins` menu or from the desktop plugin catalog. If Accord is already on, leave it on. In the CLI, `Space` toggles the selected plugin. Press it once only if Accord is off and you want it on. On desktop, check both global plugin access and Accord in the scope you use.
-3. **Manually allow Hooks after installation and updates.** A Hook lets the host call a plugin when an event occurs, such as a task starting. On the tested desktop, review each pending hook after the first installation and after each update. The approval action reads **Allow** or, in some localized interfaces, **Trust**. Open **Settings → Hooks → YIYUAN Accord** or use the hook indicator beside the chat input. In the CLI, review the current definitions with `/hooks`. [Installation and verification](docs/user-guide.md)
+3. **Manually allow Hooks after installation and updates.** A Hook lets the host call a plugin when an event occurs, such as a task starting. On the tested desktop, review each pending hook after the first installation and after each update. The approval action reads **Allow** or, in some localized interfaces, **Trust**. Open **Settings → Hooks → YIYUAN Accord** or use the hook indicator beside the chat input. In the CLI, review the current definitions with `/hooks`. [Check installation, trust and loading](docs/user-guide.md#first-installation-and-trust)
 
 **Installation, enablement, Hook trust and actual loading are all necessary.** See the [user guide](docs/user-guide.md#english-user-guide) for complete steps, an installation request template and troubleshooting, including the [entry conditions for IDEs, ChatGPT and Remote](docs/user-guide.md#current-entries-and-runtime).
 
@@ -96,7 +98,11 @@ flowchart TD
 
 Accord helps the agent decide when another tool would help, how to combine it with what the app already does and how to check the result. The agent can use its own tools directly. If a new connection needs your permission, the agent should explain what it would let the app do. [How the pieces fit together](docs/architecture.md#design-to-host)
 
-You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [User guide](docs/user-guide.md#principles-and-further-reading) · [Architecture for developers](docs/architecture.md#design-to-host)
+Accord’s design is independent of any one vendor or model. Each host has its own integration requirements. You can review the result and its evidence in plain language. Where the host supports it, agents can also read structured goals, inputs and unfinished work to pick up a task.
+
+Version 3.3.20 adds a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+
+You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [Further reading](docs/user-guide.md#principles-and-further-reading)
 
 ## What problem it addresses
 
@@ -128,9 +134,13 @@ In a separate Windows CLI review of bilingual release notes, the enabled r195 ru
 
 ## Learn more and participate
 
-[User guide](docs/user-guide.md#english-user-guide) · [Design and current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md) · [Continuation and history](docs/operations/CONTINUATION.md) · [Public host evidence & PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index) · [Changelog](CHANGELOG.md)
+[Contribution guide](CONTRIBUTING.md) · [Architecture diagram](docs/architecture.md#design-to-host) · [Host trials and related PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index)
 
-See [Contributing](CONTRIBUTING.md) for development, evaluation and maintainer checks. For help, start with what you expected and what happened in your own words; see [Support](SUPPORT.md). Do not publish credentials or private raw transcripts. Report security issues under the [security policy](SECURITY.md).
+- **Something got in your way?** Tell us what you tried and what happened. [How to report a problem](SUPPORT.md#start-with-what-you-need) · [Report a security issue privately](SECURITY.md#report-a-vulnerability). Keep credentials and private conversations out of public posts.
+- **Reproducing a problem?** Compare the version and conditions in the trial records. An observation from one app helps. For example, after an update, an existing chat might show the old version while a new one loads the update. Remove private details before sharing.
+- **Improving an integration?** See [what the adapters share and what each host handles](docs/architecture.md#future-host-adaptation-isolation-and-reuse). Observations, documentation fixes and code are welcome.
+
+[User guide](docs/user-guide.md#english-user-guide) · [Current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321) · [History](docs/operations/CONTINUATION.md) · [Changelog](CHANGELOG.md)
 
 ## Vision and collaboration
 
@@ -185,4 +195,4 @@ Verify the recipient before paying. See [`SPONSORING.md`](SPONSORING.md) for the
 
 An independent community project maintained by [yiheng8023](https://github.com/yiheng8023), licensed under [Apache-2.0](LICENSE) and provided “AS IS”; it is not a host vendor's product or endorsement. See [NOTICE](NOTICE), the [license policy](docs/license-policy.md) and [third-party notices](THIRD_PARTY_NOTICES.md) for names, marks and attribution. Users remain responsible for reviewing outputs and following applicable rules. A release does not establish production safety or fitness for a particular purpose.
 
-Community support is best-effort under [SUPPORT.md](SUPPORT.md).
+Community support is best-effort. [Ask for help](SUPPORT.md#start-with-what-you-need)

@@ -27,6 +27,8 @@ If a screenshot, link, safe log, revision, or command is already available, you
 may include it. Do not learn a tool or reconstruct repository mechanics solely
 to open an issue.
 
+For non-sensitive feedback, [find or open an issue](https://github.com/yiheng8023/YIYUAN-Accord/issues). Omit private details.
+
 For an editing issue, it helps to mention whether the change was already saved.
 See [Troubleshooting, updates and exit](docs/user-guide.md#troubleshooting-updates-and-exit).
 
@@ -72,6 +74,8 @@ Sponsorship does not change these boundaries.
 寻求帮助前，不需要先查 Git revision、受影响产物、能力名称、命令、证据类别或任务拓扑。
 请说明目标、实际与期望结果、已知事实，以及内容是否可能敏感。已有的截图、链接、可公开
 日志、revision 或命令可以一并提供；不要仅为提交 Issue 学习工具或还原仓库操作。
+
+反馈非敏感问题时，可以[查找或提交公开 Issue](https://github.com/yiheng8023/YIYUAN-Accord/issues)。请隐去私人信息。
 
 如果遇到编辑问题，也可以告诉我们修改是否已经保存。
 排障入口见[排查、更新与退出](docs/user-guide.md#排查更新与退出)。
