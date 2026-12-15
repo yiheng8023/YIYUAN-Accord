@@ -21,6 +21,7 @@ from scripts import accord_skill_sources
 from scripts import build_antigravity_plugin as builder
 
 
+BAD = ("Settings → Hooks", "claude --plugin-dir", "read_task_input")
 EXPECTED_SKILLS = (
     "deliver-demand-driven-outcome",
     "coordinate-capabilities",
@@ -132,8 +133,8 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertNotIn("<!-- accord:", text)
             self.assertNotIn("<!-- /accord", text)
             self.assertNotIn("{{setup_mechanism}}", text)
-            for forbidden in ("Settings → Hooks", "claude --plugin-dir", "read_task_input"):
-                self.assertNotIn(forbidden, text)
+            for f in BAD:
+                self.assertNotIn(f, text)
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)", text):
                 if target.startswith(("http://", "https://")):
                     continue
@@ -149,8 +150,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("may still be active", continuity)
         self.assertIn("writer termination", continuity)
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
-        reference = self.package / "skills/coordinate-capabilities/references/native-capabilities.md"
-        self.assertIn("before releasing responsibility", reference.read_text(encoding="utf-8"))
+        ref = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text("utf-8")
+        self.assertTrue(all(k in ref for k in ("before releasing responsibility", "without bypassing", "digests")))
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
@@ -193,8 +194,9 @@ class AntigravityAdapterTests(unittest.TestCase):
             rel = f"skills/{skill}/SKILL.md"
             self.assertIn(rel, text)
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
-        for forbidden in ("Settings → Hooks", "claude --plugin-dir", "read_task_input"):
-            self.assertNotIn(forbidden, text)
+        self.assertTrue(all(k in text for k in ("without bypassing", "digests", "as complete")))
+        for f in BAD:
+            self.assertNotIn(f, text)
 
     def test_complete_package_is_staged_before_single_exclusive_publication(self):
         rename = accord_skill_sources._rename_new_directory
