@@ -383,6 +383,7 @@
       "plugins/yiyuan-accord-pi/extension.mjs",
       "scripts/accord_skill_sources.py",
       "scripts/build_antigravity_plugin.py",
+      "scripts/run_antigravity_review.py",
       "scripts/build_pi_extension.py",
       "tests/product/test_antigravity_adapter.py",
       "tests/product/test_pi_extension.py",
@@ -399,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6316032,
-      "maxTrackedFiles": 255,
+      "maxProductCodeAndTestBytes": 6325248,
+      "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 8 KiB for per-host package checks, plan alignment and graph regressions across revisions. Reuse the Git fixture and snapshot budget. Retain the five percent reserve, tracked file and instruction limits. Reassess measured cost and value at freeze."
+      "rationale": "Add one source entry for directory reviews and 9 KiB for real-event regressions. A prompt alone left the originals unread. Keep the caller out of installed packages, preserve the five percent reserve and reuse existing test fixtures. Reassess the entry when print mode can list the directory directly."
     }
   },
   "source": {

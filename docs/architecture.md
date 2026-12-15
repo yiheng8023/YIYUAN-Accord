@@ -241,6 +241,23 @@ Validation leaves the preview uninstalled. The builder's `--output` option
 creates a parent directory containing the plugin and build records.
 [Loading and scope observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter)
 
+**Read-only directory reviews.** A user can name a folder and ask a question,
+for example, “Check the files directly in `receipts/`. Which announcement can
+go out, and whose approval is missing?” The calling agent can handle the paths.
+Use native listing when available. If an external caller already has permission
+to list the folder, read all its visible files and run `agy`, it can use the
+[one-request entry](../scripts/run_antigravity_review.py) from the trusted
+workspace root. Pass the request as UTF-8 on stdin and the selected relative
+folder as `--directory receipts/`. Never invoke it to override a denial.
+
+The caller lists direct regular files once for the prompt. Hidden entries,
+links and subdirectories stay out. Ambiguous names, more than 128 directory
+entries or a listing above 8 KiB stop the request. The CLI checks the original
+read receipts and the directory again before printing the reply. On failure,
+check the specific gap before retrying. This source preview needs a stable
+workspace. The list itself cannot restrict the host’s access or verify the
+answer. [Observed results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#directory-review-3321)
+
 ### Local Pi extension
 
 **Trying a file someone prepared.** With Pi installed, you need only the
