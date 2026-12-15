@@ -42,13 +42,13 @@ Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`,
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip optional reads only on low-risk tasks when available text suffices; never skip checks for "
-    "release readiness, completion claims, evidence review, or recovery because no file is edited. "
-    "Use native read/edit tools when named files confirm the effect or block, without bypassing host "
-    "permissions or running unapproved shell scans (state unchecked scope instead); reading text "
-    "cannot replace required byte digests. Deliver supported results in-turn rather than status-only "
-    "replies, and never report empty replies, permission-blocked aborts, or unverified outcomes as "
-    "complete (launch-only requests complete on verifying launch, keeping execution results separate)."
+    "Skip optional reads only for low-risk tasks with enough evidence. Keep required release, "
+    "completion, evidence and recovery checks even without file edits. Use native read/edit tools for "
+    "named files. In print mode, never use `run_command` or delegate to list files without approval. "
+    "If no read-only listing tool is callable, immediately give a brief limited answer naming the "
+    "missing evidence. Never bypass permissions. Verify digests from bytes. Deliver supported results "
+    "this turn. Empty replies, blocked attempts and unverified outcomes are incomplete. For "
+    "launch-only requests, verified launch suffices. Report execution separately."
 )
 
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
@@ -126,7 +126,7 @@ Accord uses Antigravity tools while preserving user settings and permissions.
 - **Load Skill via `read_file`** (`<skills>` `yiyuan-accord-antigravity` path) on:
   - Release readiness, completion claims, evidence review, or cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
-  - Interruption recovery, `CHECKPOINT`, server restart, or unknowns: `skills/maintain-task-continuity/SKILL.md`
+  - Interruption recovery, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Multi-step coordination or capability/subagent choice: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - **Host boundaries:** Respect `disable-model-invocation: true`; never edit `~/.gemini/config/config.json` under lock; verify state, not exit codes.
 

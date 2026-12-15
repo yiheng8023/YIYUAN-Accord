@@ -22,10 +22,10 @@ from scripts import build_antigravity_plugin as builder
 
 
 BAD = ("Settings → Hooks", "claude --plugin-dir", "read_task_input")
-DELIVERY_SENTENCES = (
-    "Skip optional reads only on low-risk tasks when available text suffices; never skip checks for release readiness, completion claims, evidence review, or recovery because no file is edited.",
-    "Use native read/edit tools when named files confirm the effect or block, without bypassing host permissions or running unapproved shell scans (state unchecked scope instead); reading text cannot replace required byte digests.",
-    "Deliver supported results in-turn rather than status-only replies, and never report empty replies, permission-blocked aborts, or unverified outcomes as complete (launch-only requests complete on verifying launch, keeping execution results separate).",
+DELIVERY = (
+    "Skip optional reads only for low-risk tasks with enough evidence. Keep required release, completion, evidence and recovery checks even without file edits. "
+    "Use native read/edit tools for named files. In print mode, never use `run_command` or delegate to list files without approval. If no read-only listing tool is callable, immediately give a brief limited answer naming the missing evidence. Never bypass permissions. Verify digests from bytes. "
+    "Deliver supported results this turn. Empty replies, blocked attempts and unverified outcomes are incomplete. For launch-only requests, verified launch suffices. Report execution separately."
 )
 EXPECTED_SKILLS = (
     "deliver-demand-driven-outcome",
@@ -157,8 +157,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
         reference = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
         self.assertIn("before releasing responsibility", reference)
-        for sentence in DELIVERY_SENTENCES:
-            self.assertIn(sentence, reference)
+        self.assertIn("exposes. " + DELIVERY + "\n", reference)
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
@@ -202,8 +201,8 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertIn(rel, text)
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
         self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
-        for sentence in DELIVERY_SENTENCES:
-            self.assertIn(sentence, text)
+        self.assertIn("- **Lightweight & one-shot delivery:** " + DELIVERY + "\n", text)
+        self.assertIn("server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)
 
