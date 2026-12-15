@@ -50,6 +50,22 @@ class ReplyEvidenceTests(unittest.TestCase):
 
 
 class HandoffProjectionTests(unittest.TestCase):
+    def test_assignment_outlasts_a_condition_but_its_state_does_not(self):
+        work = dict(owner="Chen", due=None, hold="wait")
+        original = {"ask": dict(work, when="missing consent"), "check receipt": work}
+        def view(changes, met=None):
+            return grading.handoff_for_reader(original, changes, reader="Chen", met=met)
+        old = {"ask": ("missing consent", False)}
+        r = view({}, old)
+        self.assertEqual(r["assigned"], ["ask", "check receipt"])
+        self.assertEqual(r["conditions"], {"ask": False})
+        change = {"ask": {"when": "missing file"}}
+        self.assertEqual(view(change)["conditions"], {"ask": None})
+        active = view(change, {"ask": ("missing file", True)})
+        self.assertEqual(active["actions"]["ask"]["hold"], "wait")
+        for invalid in (old, {"ask": ("missing file", 1)}, {"check receipt": True}):
+            self.assertRaises(ValueError, view, change, invalid)
+
     def test_excerpt_cannot_drop_a_release_or_promote_a_report(self):
         rows = [("start", "I send.", True), ("next", "Approved.", True), ("source", "Lee may send.", False)]
         pick = {"include": [2, 1], "omit": [3], "review": []}

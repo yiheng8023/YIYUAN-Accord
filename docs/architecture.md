@@ -262,6 +262,16 @@ For a standalone trial in the folder containing `accord-trial.mjs`, the
 equivalent command is `pi -e "./accord-trial.mjs"`. The flag applies to that
 process only. Verify what loaded. Project Skill discovery and trust are separate.
 
+**Empty first reply experiment (Pi 1.10.0).** For an isolated text-only
+request that requires a reply, an agent with authority for one extra model
+request can add `--no-session --no-tools --accord-require-reply=once` to a
+fresh trial with no other extensions or queued work. The default is off.
+On an empty normal first stop, the extension can ask Pi to continue once
+with a custom message requesting the original answer. Never use this for
+intentional silence or to repeat an action. Preserve both attempts in the
+event record. Check the actual text even if Pi exits successfully.
+[Trial and limits](../research/evaluations/accord-toggle-v1.md#duty-conditions-3321)
+
 **Preparing a file for someone else.** If the user asks to wait, first
 explain what the trial changes and wait for approval. The agent picks a new
 filename in an existing, authorized output folder. For example, from the

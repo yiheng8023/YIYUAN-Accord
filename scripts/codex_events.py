@@ -55,6 +55,7 @@ class NativeTurnWatch:
         self._compaction = compaction
         self._item = self._status = self._answer = self._invalid = None
         self._item_completed = False
+        self._terminal_final = None
 
     @classmethod
     def for_turn(cls, thread_id, turn_id):
@@ -114,7 +115,7 @@ class NativeTurnWatch:
                 for item in items:
                     if not isinstance(item, dict):
                         raise ValueError("native terminal item object required")
-                    self._observe_answer(item)
+                    self._observe_answer(item, terminal=True)
             self._status = status
             return
         item = params.get("item")
@@ -132,12 +133,18 @@ class NativeTurnWatch:
               item.get("type") == "agentMessage" and item.get("phase") == "final_answer"):
             if _identity(params.get("turnId")) != self._turn:
                 return
-            self._observe_answer(item)
+            if not self._terminal_final:
+                self._observe_answer(item)
 
-    def _observe_answer(self, item):
+    def _observe_answer(self, item, *, terminal=False):
         if item.get("type") == "agentMessage" and item.get("phase") == "final_answer":
             text = item.get("text")
             if not isinstance(text, str):
                 raise ValueError("native final answer text required")
-            if text.strip():
-                self._answer = _identity(item.get("id"))
+            visible = any(c.isprintable() and not c.isspace() for c in text)
+            identity = _identity(item.get("id"))
+            if terminal:
+                if self._terminal_final and self._terminal_final != (identity, visible):
+                    raise ValueError("conflicting native terminal answers")
+                self._terminal_final = (identity, visible)
+            self._answer = identity if visible else None

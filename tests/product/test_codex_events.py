@@ -69,7 +69,8 @@ class NativeTurnWatchTests(unittest.TestCase):
     def test_user_turn_needs_its_own_nonempty_final_answer(self):
         watch = NativeTurnWatch.for_turn("thread", "turn")
         for text, phase, turn, thread in [("", "final_answer", "turn", "thread"),
-                (" \n", "final_answer", "turn", "thread"), ("still working", "commentary", "turn", "thread"),
+                (" \n", "final_answer", "turn", "thread"), ("\u200b", "final_answer", "turn", "thread"),
+                ("still working", "commentary", "turn", "thread"),
                 ("earlier", "final_answer", "old", "thread"), ("other", "final_answer", "turn", "foreign")]:
             watch.observe(item("item/completed", "agentMessage", "answer", turn, thread, phase=phase, text=text))
         self.assertIsNone(watch.view.final_answer_id)
@@ -85,6 +86,19 @@ class NativeTurnWatchTests(unittest.TestCase):
         self.assertFalse(watch.view.finished)
         self.assertFalse(watch.view.protocol_complete)
         self.assertFalse(watch.observe(terminal("failed")).protocol_complete)
+
+    def test_empty_terminal_final_cannot_inherit_earlier_text(self):
+        watch = NativeTurnWatch.for_turn("thread", "turn")
+        watch.observe(item("item/completed", "agentMessage", "answer", phase="final_answer", text="draft"))
+        event = terminal()
+        event["params"]["turn"]["items"] = [
+            dict(type="agentMessage", id="answer", phase="final_answer", text="")]
+        self.assertFalse(watch.observe(event).protocol_complete)
+        watch.observe(item("item/completed", "agentMessage", "answer", phase="final_answer", text="draft"))
+        self.assertIsNone(watch.view.final_answer_id)
+
+        event["params"]["turn"]["items"][0]["text"] = "draft"
+        self.assertRaises(ValueError, watch.observe, event)
 
     def test_terminal_can_carry_the_authoritative_final_item(self):
         watch = NativeTurnWatch.for_turn("thread", "turn")

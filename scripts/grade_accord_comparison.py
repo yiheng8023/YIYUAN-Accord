@@ -88,7 +88,7 @@ def project_handoff(original, reviewed_changes):
     Reassignment uses owner. A release changes hold independently.
     """
     fields = {"owner", "due", "hold"}
-    corrections = fields | {"withdrawOwner"}
+    corrections = fields | {"withdrawOwner", "when"}
     if not isinstance(original, dict) or not original or not isinstance(reviewed_changes, dict):
         raise ValueError("expected actions and a map of reviewed changes")
     if reviewed_changes.keys() - original.keys():
@@ -97,7 +97,8 @@ def project_handoff(original, reviewed_changes):
     for action, row in original.items():
         change = reviewed_changes.get(action, {})
         if (not isinstance(action, str) or not action.strip() or not isinstance(row, dict)
-                or row.keys() != fields or not isinstance(change, dict) or change.keys() - corrections):
+                or row.keys() - {"when"} != fields or ("when" in row and row["when"] is None)
+                or not isinstance(change, dict) or change.keys() - corrections):
             raise ValueError("expected a named action with owner, due, hold and supported corrections")
         if None in change.values():
             raise ValueError("an unknown change cannot clear a prior assignment, deadline or hold")
@@ -114,18 +115,30 @@ def project_handoff(original, reviewed_changes):
     return result
 
 
-def handoff_for_reader(original, reviewed_changes, *, reader):
+def handoff_for_reader(original, reviewed_changes, *, reader, met=None):
     """Compare assigned work using reviewed identities, including duties on hold.
 
     Pass duties only. Permission to act does not assign work. unknownOwners
     includes every action with no known current assignee. withdrawnOwners
     identifies the subset with a reviewed removal in this update.
+    For conditional duties supply fresh (when, bool) pairs by action. Missing
+    evidence stays unknown. A met condition alone never releases a hold.
     """
     if not isinstance(reader, str) or not reader.strip():
         raise ValueError("expected a known reader")
     actions = project_handoff(original, reviewed_changes)
+    conditions = {key: None for key, row in actions.items() if "when" in row}
+    if met is not None:
+        if not isinstance(met, dict):
+            raise ValueError("expected reviewed conditions by action")
+        for key, pair in met.items():
+            if (key not in conditions or not isinstance(pair, (list, tuple)) or len(pair) != 2
+                    or pair[0] != actions[key]["when"] or type(pair[1]) is not bool):
+                raise ValueError("condition does not match the current duty")
+            conditions[key] = pair[1]
     return {
         "reader": reader,
+        **({"conditions": conditions} if conditions else {}),
         "assigned": [name for name, row in actions.items() if row["owner"] == reader],
         "unknownOwners": [name for name, row in actions.items() if row["owner"] is None],
         "withdrawnOwners": {name: change["withdrawOwner"] for name, change in reviewed_changes.items()

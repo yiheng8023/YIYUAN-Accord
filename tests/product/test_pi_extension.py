@@ -70,6 +70,27 @@ class PiExtensionTests(unittest.TestCase):
                   return events;
                 }
                 const before = load().before_agent_start;
+                function recover(patch={}, tools=[], flag="once", again=false) {
+                  const events = {};
+                  register({registerFlag(){}, getFlag:()=>flag, getActiveTools:()=>tools,
+                    on(name, fn) {events[name] = fn; return () => delete events[name]}});
+                  const ctx = {sessionManager:{getSessionFile:()=>undefined}};
+                  events.before_agent_start({systemPrompt:"", messageType:"user"},ctx);
+                  if (again) events.before_agent_start({systemPrompt:"", messageType:"user"},ctx);
+                  const turn = {turnIndex:0, outcome:"completed", entries:[], toolResults:[],
+                    context:{llmMessages:[{role:"user"},{role:"assistant"}],pendingMessages:[]},
+                    message:{role:"assistant",stopReason:"stop",content:[]}, ...patch};
+                  const first = events.turn_end?.(turn,ctx);
+                  if (events.turn_end?.(turn,ctx)) throw Error("repeated continuation");
+                  return first;
+                }
+                const silent = {message:{role:"assistant",stopReason:"stop",content:[{type:"thinking"}]}};
+                if (!recover()?.continue || !recover(silent)?.continue || recover({},["write"]) ||
+                    recover({},[],"once",true) || [true,false,"false"].some(v=>recover({},[],v)) ||
+                    recover({context:{pendingMessages:[{}]}}) ||
+                    recover({outcome:"aborted"}) || recover({turnIndex:1}) || recover({continue:true}) ||
+                    recover({message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"ok"}]}}))
+                  throw Error("wrong empty reply decision");
                 const base = "Host instructions.";
                 const full = before({systemPrompt: base}).systemPrompt;
                 const options = {sections: {neighbor: "Keep"}};

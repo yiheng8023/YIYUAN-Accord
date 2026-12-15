@@ -11,6 +11,39 @@ export default function accord(pi) {
     .replaceAll("[Chinese source](meta-guidance.zh-CN.md)", "Chinese source");
   const parts = guidance.map(inline);
   const title = parts[0].split("\n", 1)[0];
+  // An isolated caller can budget one more text request. Normal sessions
+  // never register a turn boundary or incur its context projection.
+  const flag = "accord-require-reply";
+  pi.registerFlag?.(flag, {type: "string", default: "off",
+    description: "Use =once for one extra request on an empty first reply with --no-tools --no-session"});
+  let first = true, detach;
+  function disarm() {
+    detach?.();
+    detach = undefined;
+  }
+  function checkReply(event, ctx) {
+    disarm();
+    if (!first) return;
+    first = false;
+    if (event.messageType !== "user" || pi.getFlag?.(flag) !== "once" ||
+        ctx.sessionManager.getSessionFile() !== undefined || pi.getActiveTools().length) return;
+    detach = pi.on("turn_end", (turn, current) => {
+      if (!detach) return;
+      disarm();
+      const {context, message} = turn;
+      if (turn.turnIndex !== 0 || turn.outcome !== "completed" || current.signal?.aborted ||
+          current.sessionManager.getSessionFile() !== undefined ||
+          turn.continue || turn.entries.length || turn.toolResults.length || pi.getActiveTools().length ||
+          context?.pendingMessages.length !== 0 || context.canContinue ||
+          context.llmMessages.filter(m => m.role !== "system").map(m => m.role).join() !== "user,assistant" ||
+          message.role !== "assistant" || message.stopReason !== "stop" ||
+          !message.content.every(p => p.type === "thinking" ? !p.redacted :
+            p.type === "text" && typeof p.text === "string" && !/[^\s\p{C}]/u.test(p.text))) return;
+      return {continue: true, entries: [{type: "custom_message", customType: "accord-empty-reply",
+        content: "The requested reply was empty. Answer the original request from the available material without tools.",
+        display: false}]};
+    });
+  }
   let warned = false;
   function warn(ctx) {
     if (warned) return;
@@ -20,6 +53,7 @@ export default function accord(pi) {
     else console.error(message);
   }
   pi.on("before_agent_start", (event, ctx) => {
+    checkReply(event, ctx);
     const prompt = inline(event.systemPrompt).replace(/\r\n/g, "\n");
     const missing = parts.filter((part) => !prompt.includes(part));
     if (!missing.length) return;
