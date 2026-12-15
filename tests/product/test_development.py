@@ -1282,6 +1282,32 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertEqual({edge["from"] for edge in docs["edges"] if edge["type"] == "uses-oracle-file"},
                          {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
 
+    def test_entry_review_tracks_actual_section_consumers(self):
+        from scripts import build_antigravity_plugin as ag, build_claude_plugin as cc, build_pi_extension as pi
+        from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry
+        raw = (ROOT / ENTRY_SOURCE).read_text(encoding="utf-8").encode()
+        dsh = next(k for k in self._contract()["cycle"]["qualificationHosts"] if k.startswith("deepseek-"))
+        _, parts = compose_entry(raw)
+        parts["unmarked-body"] = raw.decode().split("<!-- accord:verification -->")[0].rsplit("<!-- /accord -->", 1)[1].strip()
+        self.assertTrue(parts["unmarked-body"])
+        entry = f"skills/{ENTRY}/SKILL.md"
+        with tempfile.TemporaryDirectory() as tmp:
+            extension = Path(tmp) / "accord.mjs"
+            pi.build(extension)
+            rendered = {
+                "codex": (ROOT / "plugins/yiyuan-accord-codex" / entry).read_bytes(),
+                "claude": (cc.build(Path(tmp) / "cc") / entry).read_bytes(),
+                "antigravity": ag.build_package_files()[-1][entry],
+                "pi": extension.read_bytes(),
+                dsh: compose_entry(raw, host_intro="")[0],
+            }
+        view = query_release_graph(ROOT, focus="file:" + ENTRY_SOURCE)
+        self.assertTrue(view["valid"], view.get("error"))
+        consumers = {n["key"]: set(n["labels"]["host"]) for n in view["nodes"]
+                     if n["kind"] == "guidance-section" and n["properties"]["state"] == "review-only"}
+        self.assertEqual(consumers, {key: {host for host, data in rendered.items()
+            if (json.dumps(text)[1:-1] if host == "pi" else text).encode() in data} for key, text in parts.items()})
+
     def test_qualification_targets_do_not_inherit_packages_or_observations(self):
         view = query_release_graph(ROOT)
         self.assertTrue(view["valid"], view.get("error"))
@@ -1403,6 +1429,10 @@ class ReleaseGraphTests(unittest.TestCase):
         with self._graph_repository() as (root, contract, write, commit):
             contract["cycle"] = {"qualificationHosts": ["pi"], "futureAdaptationCandidates": [
                 {"id": name, "name": name.title(), "sources": ["https://example.org/"]} for name in ("pi", "other")]}
+            contract["acceptance"]["duties"] = [dict.fromkeys(
+                ("id", "name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle"), "sample")]
+            contract["capabilityMap"] = {"coordinationEntry": {"source": DEVELOPMENT_FILE, "sections": [
+                {"id": "scope", "host": ["pi"], "duties": ["sample"]}]}}
             subject = commit()
             host, = contract["delivery"]["hostProjections"]
             version, package_sha, manifest = host["packageVersion"], host["packageSha256"], host["manifest"]
@@ -1445,6 +1475,7 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertTrue(observed["acceptance"]["candidateEligible"])
             self.assertTrue(observed["acceptance"]["obligationsRechecked"])
             for selection in ({"focus": "qualification-host:pi"}, {"labels": ["host=pi"]},
+                              {"focus": "guidance-section:scope"},
                               {"labels": ["kind=qualification-host"]}, {"labels": ["kind=candidate-host"]}):
                 preview = query_release_graph(root, run=run, **selection, **pins)
                 self.assertIn("no applicable", preview.get("error", ""))

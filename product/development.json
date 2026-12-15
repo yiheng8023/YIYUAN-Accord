@@ -399,10 +399,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6316032,
+      "maxProductCodeAndTestBytes": 6324224,
       "maxTrackedFiles": 255,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 8 KiB for per-host package checks, plan alignment and graph regressions across revisions. Reuse the Git fixture and snapshot budget. Retain the five percent reserve, tracked file and instruction limits. Reassess measured cost and value at freeze."
+      "rationale": "Add 8 KiB for Pi prompt source checks, section dependencies and regression tests. Reuse the existing revision graph and host fixtures. Keep the five percent reserve and the file and instruction limits. Reassess measured cost and value at freeze."
     }
   },
   "source": {
@@ -522,6 +522,36 @@
     "activation": "Select the relevant strategy by the present duty, observed gap and failure consequences. No strategy must run on every task, and none is a product-wide prohibition on implementation."
   },
   "capabilityMap": {
+    "coordinationEntry": {
+      "source": "product/skill-sources/deliver-demand-driven-outcome.md",
+      "sections": [
+        {
+          "id": "host-entry",
+          "host": ["codex"],
+          "duties": ["environment-and-self-exposure", "relations-routing-and-form"]
+        },
+        {
+          "id": "scope",
+          "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
+          "duties": ["goal-authority-correction", "premise-and-consistency"]
+        },
+        {
+          "id": "action",
+          "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
+          "duties": ["research-learning-and-reuse", "relations-routing-and-form", "execution-configuration-and-code"]
+        },
+        {
+          "id": "unmarked-body",
+          "host": ["codex", "claude", "antigravity", "deepseek-harness"],
+          "duties": ["premise-and-consistency", "context-and-task-continuity", "correction-and-evolution"]
+        },
+        {
+          "id": "verification",
+          "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
+          "duties": ["verification-and-value", "resources-and-cleanup"]
+        }
+      ]
+    },
     "entrySurfaces": {
       "reviewedAt": "2026-10-04T13:49:59.515551+00:00",
       "rule": "按2026-10-07用户确认的r38最终选择及r39保持的范围组织：六个已选本地执行/控制入口及其已选模式保持；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred，能力仍unknown，非永久排除。modeCatalog不变；不以界面名、effects有无或Skill选择器判完整覆盖。每个已选任务所需来源/权限/状态/核验/恢复/资源责任仍须验收；机器一致不认证账号、启用或行为。",
@@ -1584,6 +1614,30 @@
     "selfUseBoundary": "A development conversation's installed or exposed capabilities and inherited context are development assistance, not clean-host, independent behavioral or incremental-value evidence. Uninstalling or disabling a capability does not erase previously loaded content or its influence on decisions. Validate resulting artifacts through a separately bound normal entry; inspect current exposure instead of assuming an earlier installation persists.",
     "driftRule": "Observe decision-relevant setup before and after an arm and at material changes; invalidate affected comparisons or evidence when a factor changes. Preserve unaffected evidence with its original composition. Unknown loaded state remains unknown.",
     "adaptationScenarios": [
+      {
+        "id": "guidance-source-change",
+        "duties": [
+          "environment-and-self-exposure",
+          "package-lifecycle",
+          "context-and-task-continuity",
+          "verification-and-value"
+        ],
+        "trigger": "A changed, quoted or competing source could alter an instruction used by the current task.",
+        "requiredEffect": "Trace the affected responsibility to the consuming entry. Check the effective source after selection, replacement or resume. Distinguish discovery, content actually supplied, behavior and benefit. Preserve unrelated work and user settings.",
+        "failureOracle": "A quotation suppresses the active instruction, an old listing stands in for current content, or success on one entry is attributed to another. The user has to diagnose an observable conflict the agent could resolve within authority."
+      },
+      {
+        "id": "reusable-handoff-fragment",
+        "duties": [
+          "goal-authority-correction",
+          "premise-and-consistency",
+          "context-and-task-continuity",
+          "verification-and-value"
+        ],
+        "trigger": "A person or agent can use part of a handoff independently of the surrounding reply.",
+        "requiredEffect": "Check the reusable text or record on its own against the authorized source. Keep unresolved decisions conditional and distinguish the business time from the host clock. Continue independent work.",
+        "failureOracle": "A detached draft asserts an unconfirmed approval, treats a deadline as an observed event, assigns a new duty or directs action even if the pending decision is negative."
+      },
       {
         "id": "mid-task-user-steering",
         "duties": [
@@ -6550,7 +6604,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r267",
+    "revision": "r268",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

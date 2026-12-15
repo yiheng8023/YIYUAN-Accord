@@ -831,10 +831,16 @@ def _external_module_reference_text(text, locator, references):
                 value = document.get(section, {}).get(field)
                 if isinstance(value, str):
                     document[section][field] = prose(value)
-            # Qualification IDs only cite existing candidates. Ignore no other fields.
+            # Only exact candidate IDs in the two planning lists are references.
             selected = document["cycle"].get("qualificationHosts")
             if isinstance(selected, list):
                 ids = {row["id"] for row in references}
+                entry = document.get("capabilityMap", {}).get("coordinationEntry", {})
+                for section in entry.get("sections", []):
+                    hosts = section.get("host")
+                    if isinstance(hosts, list):
+                        section["host"] = [prose(h) if isinstance(h, str) and h in ids and h in selected
+                                           else h for h in hosts]
                 document["cycle"]["qualificationHosts"] = [
                     prose(key) if isinstance(key, str) and key in ids else key for key in selected]
             # Only these validated descriptive records, never execution/config fields.

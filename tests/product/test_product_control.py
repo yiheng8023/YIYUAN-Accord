@@ -4905,13 +4905,20 @@ try {
         url = 'https://vendor.example/' + module + '/'
         reference = {'id': 'vendor-agent', 'name': name, 'sources': [url]}
         rows = [reference]
-        base = {'cycle': {'futureAdaptationCandidates': rows}}
+        base = {'cycle': {'futureAdaptationCandidates': rows, 'qualificationHosts': [reference['id']]}}
+        def review(**fields):
+            return ('product/development.json', json.dumps({**base, 'capabilityMap': {
+                'coordinationEntry': {'sections': [fields]}}}))
         safe = [
+            review(host=[reference['id']]),
             ('note.md', f'Candidate: {name}; [official]({url}).\n'),
             ('note.md', f'| {name} | [official]({url}) |\n'),
             ('product/development.json', json.dumps({**base, 'authority': {'basis': name}})),
         ]
         unsafe = [
+            review(host=[name]),
+            review(host=[module]),
+            review(command=[name]),
             ('note.md', f'{name}\npython -B -m {module} verify\n'),
             ('note.md', f'`{name}`\n'),
             ('note.md', f'```text\n{name}\n```\n'),

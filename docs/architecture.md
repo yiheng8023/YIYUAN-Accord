@@ -1134,6 +1134,21 @@ two endpoints remain in the view. Query results can include isolated nodes.
   and document anchor. Case duties and obligations in the same declared
   scope supply further review context. An absent file mapping leaves its
   behavioral impact unknown.
+  <a id="guidance-impact-3321"></a>
+
+  To review a change to shared guidance, run
+  `python -B -m yiyuan_accord release-graph --focus guidance-section:scope --json`.
+  The `host` labels identify where the source text goes. Follow the
+  `guides-duty` edges to check which decisions could change. Compare
+  `host-entry` (Codex only), `scope`, `action`, `verification` (all five)
+  and `unmarked-body` (the text between action and verification, four).
+  Pi supplies its own continuity text. The DeepSeek Harness route refers
+  to the [assembly example](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321).
+  These are review leads. Check the actual entry and the resulting work
+  before attributing any behavior. A local override can change what arrives.
+  Use `--label host=pi --label kind=guidance-section` to reverse the lookup.
+  Older revisions without section declarations leave these links unknown.
+
   To follow a host over time, compare `--label host=pi` at two Git
   revisions. Each view uses that revision's declarations. In 3.3.20 Pi
   was a candidate for distribution. The 3.3.21 plan selected it for

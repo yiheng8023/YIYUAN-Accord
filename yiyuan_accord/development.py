@@ -1161,6 +1161,20 @@ def _release_relations(contract, admission, readback):
     if not targets and cycle.get("additionalHostAdaptation") == "qualification-only":
         candidates = []  # Older plans named the selected hosts only in prose.
     active = set(targets) | {p["id"] for p in contract["delivery"]["hostProjections"]}
+    # Source consumption is a review hint. It grants no package or acceptance edge.
+    if "coordinationEntry" in capability_map:
+        entry = capability_map["coordinationEntry"]
+        ref = "/capabilityMap/coordinationEntry/source"
+        source = file_ref(entry["source"], ref)
+        for index, row in enumerate(entry["sections"]):
+            pointer = f"/capabilityMap/coordinationEntry/sections/{index}"
+            if (not _strings(row["host"]) or not set(row["host"]) <= active
+                    or not _strings(row["duties"]) or not _text(row["id"])):
+                raise ValueError("invalid guidance section consumers or duties")
+            key = node("guidance-section", row["id"], row, pointer, {"state": "review-only"})
+            edge(key, "reads-guidance-source", source, ref)
+            for offset, duty in enumerate(row["duties"]):
+                edge(key, "guides-duty", f"duty:{duty}", f"{pointer}/duties/{offset}")
     for index, row in enumerate(candidates):
         if row["id"] not in active:
             node("candidate-host", row["id"], {"host": row["id"]},
@@ -1303,7 +1317,8 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         selected = {key for key in selected if all(
             value in nodes[key]["labels"].get(dimension, ()) for dimension, value in selections)}
         if run is not None:
-            if all(nodes[k]["kind"] in ("candidate-host", "qualification-host") for k in selected):
+            planning = ("candidate-host", "qualification-host", "guidance-section")
+            if (focus and nodes[focal]["kind"] in planning) or all(nodes[k]["kind"] in planning for k in selected):
                 raise ValueError("selection has no applicable delivery evidence")
             for name, digest in pins.items():
                 _graph_evidence(run / f"{name}.json", digest)

@@ -103,6 +103,29 @@ class PiExtensionTests(unittest.TestCase):
                     fixed.sections.yiyuan_accord !== options.sections.yiyuan_accord) throw Error("lost forced section");
                 const {readFileSync} = await import("node:fs");
                 const [preloaded, previous] = JSON.parse(readFileSync(0, "utf8"));
+                const duty = options.sections.yiyuan_accord;
+                const quote = "~~~markdown\\n" + duty.split("\\n")[0] + "\\n" +
+                    duty.slice(duty.indexOf("## Coordinate in the active Pi session")) + "\\n~~~";
+                for (const text of [quote, duty]) {
+                  const log = [], ext = load(), opts = {sections: {neighbor: text}};
+                  const ctx = {hasUI: true, ui: {notify: msg => log.push(msg)},
+                    getSystemPrompt: () => text + "\\n\\n" + opts.sections.yiyuan_accord};
+                  const start = () => ext.before_agent_start({systemPrompt: text, systemPromptOptions: opts}, ctx);
+                  if (start() || opts.sections.yiyuan_accord !== duty || opts.sections.neighbor !== text)
+                    throw Error("quotation suppressed Accord");
+                  ext.agent_start({}, ctx);
+                  if (log.length) throw Error("quotation mistaken for a second extension");
+                  start();
+                  ctx.getSystemPrompt = () => duty + "\\n\\n" + duty;
+                  ext.agent_start({}, ctx);
+                  if (log.length) throw Error("later quotation mistaken for an extension");
+                  ctx.getSystemPrompt = () => "Only sibling text.";
+                  for (let i = 0; i < 2; i++) {
+                    start();
+                    if (ext.agent_start({}, ctx)) throw Error("replaced peer prompt");
+                  }
+                  if (log.length !== 1 || !log[0].includes("missing")) throw Error("silent replacement");
+                }
                 const translations = ["Chinese source", "[Chinese source](meta-guidance.zh-CN.md)"];
                 const legacy = translations.map(link => full.replace("Canonical English guidance. Chinese translation.",
                                                "English translation of the " + link + "."));
