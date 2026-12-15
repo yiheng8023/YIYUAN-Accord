@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.9",
+    "version": "3.3.21-dev.10",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.9",
-        "packageSha256": "a05875587a064620c0e476a367165591feafd5689846966dee71eccf36ed9b9c",
+        "packageVersion": "3.3.21-dev.10",
+        "packageSha256": "f956acb4c5951ede63e1bce0f8c63377789a9238aa9d591a64d3a7c7419555f9",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6422528,
+      "maxProductCodeAndTestBytes": 6431744,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Size the combined ceiling from 6,100,599 bytes of product code and tests. One new source entry supplies names when agy cannot list a directory. Bounded recovery reuses the existing reader and operations to check long pages without raising read limits. Retain the five percent reserve and instruction limit. Recheck both costs at freeze."
+      "rationale": "Add one directory review entry and 22 KiB over r273 for the combined tests and interrupted-page recovery. Reuse the visible-text check to catch empty delivery after a successful read. Share input ownership checks across pages and distinguish independent requests from a resumed turn. Keep the five percent reserve, instruction limit and per-read limits. Recheck combined cost at freeze."
     }
   },
   "source": {
@@ -6617,7 +6617,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r273",
+    "revision": "r274",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

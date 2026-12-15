@@ -1637,6 +1637,19 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                                  evidence.get('adoptedAncestorUnavailableReason'))
                 self.assertEqual(self.state_snapshot(), saved)
 
+    def test_adopted_parent_matches_declared_world_model_and_mode(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        rows = self.read_rollout(ctx['old'])
+        i = next(i for i, row in enumerate(rows) if row['type'] == 'turn_context'
+                 and row['payload']['turn_id'] == 'old-unsealed-root')
+        model = rows[i]['payload']['model']
+        for mode, chosen in [('plan', model), ('default', 'other'), ('default', model)]:
+            snap = self._perm_snap()
+            snap['payload']['state'].update(model={'model': model}, collaboration_mode={'mode': mode, 'model': chosen})
+            self.write_ancestor(ctx, [*rows[:i], snap, *rows[i:]])
+            ev = ctx['preview']()['nativeInputEvidence']
+            self.assertEqual('adoptedReview' in ev, (mode, chosen) == ('default', model))
+
     def mixed_directories(self):
         return rollout_record('world_state', {'full': False, 'state': {
             'model_catalog_change': 'b' * 40, 'environments': {'subagents': 'new directory'},
@@ -1681,18 +1694,22 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual(control['turnId'], turn)
         self.assertIn('command prefix directory', ev['adoptedReview']['reviewAffectedWork'])
 
-    def test_adopted_queued_input_requires_matching_refresh_and_settings(self):
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
-        turn = 'old-unsealed-root'
-        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+    def _queued_refresh(self, turn):
         model = self.host_notice_row(turn, '<model_instructions>Updated</model_instructions>', 'model.instructions')
         skills = self.host_notice_row(turn, '<skills_instructions>Update</skills_instructions>',
                                       'host_skills.instructions', {'provenance': {'type': 'skills'}}, 3)
         delta = rollout_record('world_state', {'full': False, 'state': {
             'model': {'instructions': 'a' * 40}, 'host_skills': {'entries': {}},
             'cloud_skills': {'allocation': {'totalBudget': {'tokens': 640}, 'cloudLimit': 400}}}})
-        for change in ('trigger', 'order', 'policy', 'source', 'allocation', 'ok'):
+        return model, skills, delta
+
+    def test_adopted_queued_input_requires_matching_refresh_and_settings(self):
+        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
+        turn = 'old-unsealed-root'
+        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        model, skills, delta = self._queued_refresh(turn)
+        for change in ('trigger', 'order', 'policy', 'source', 'allocation', 'payload', 'retained', 'ok'):
             with self.subTest(change=change):
                 q, a, h, d, c = deepcopy([started_root(turn, 'queue', 11), model, skills, delta, rows[i]])
                 if change == 'trigger': q['payload']['turn_attribution']['turn_trigger'] = 'composer'
@@ -1700,7 +1717,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 if change == 'policy': c['payload']['approval_policy'] = 'never'
                 if change == 'source': h['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'foreign'
                 if change == 'allocation': del d['payload']['state']['cloud_skills']
-                self.write_ancestor(ctx, [*rows[:i-2], q, a, h, d, c, *rows[i+1:]])
+                message = deepcopy(rows[i+1])
+                if change == 'payload': message['payload']['turn_id'] = 'previous'
+                if change == 'retained':
+                    message['metadata'] = {'retained_source': {'id': {
+                        'turn_id': 'previous', 'role': 'user', 'message_id': message['payload']['id']}}}
+                self.write_ancestor(ctx, [*rows[:i-2], q, a, h, d, c, message, *rows[i+2:]])
                 ev = ctx['preview']()['nativeInputEvidence']
                 self.assertEqual('adoptedReview' in ev, change == 'ok', ev.get('adoptedAncestorUnavailableReason'))
                 self.assertEqual(self.state_snapshot(), saved)
@@ -2846,6 +2868,9 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                      'native-adopted-permission-delta-unverified')
         env = {'environments': {'local': {'cwd': str(self.work.parent)}}}
         for label, mut in (
+            ('input-foreign-turn', lambda r: r[5]['payload'].update(turn_id='previous')),
+            ('input-foreign-source', lambda r: r[5].update(metadata={'retained_source': {'id': {
+                'turn_id': 'previous', 'role': 'user', 'message_id': r[5]['payload']['id']}}})),
             ('pre-settings-wrong-session', lambda r: r[1]['payload'].update(thread_id='deadbeef-0000-4000-8000-000000000000')),
             ('pre-settings-relax-policy', lambda r: r[1]['payload']['thread_settings'].update(approval_policy='never')),
             ('pre-settings-other-model', lambda r: (r[1]['payload']['thread_settings'].update(model='other-model'), r[1]['payload']['thread_settings']['collaboration_mode']['settings'].update(model='other-model'))),
@@ -3820,31 +3845,79 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertIn('1 host environment date', result['structuredContent']['observation']['reviewAffectedWork'])
 
     def test_adopted_parent_keeps_interruption_and_resume_together(self):
+        self._check_parent_interruption([770, 0, 430, 430], 'resume')
+
+    def test_adopted_parent_resumes_with_matching_pre_context_snapshot(self):
+        self._check_parent_interruption([0, 810, 80, 780], 'resume', snapshots=True)
+
+    def test_adopted_parent_splits_before_composer_repeated_settings_and_queued_input(self):
+        # No two adjacent turns fit. Keep all three interrupted writes in order.
+        self._check_parent_interruption([855] * 4, 'independent', snapshots=True)
+
+    def test_adopted_parent_splits_before_repeated_settings_and_queue_without_snapshots(self):
+        self._check_parent_interruption([855] * 4, 'independent')
+
+    def test_adopted_parent_keeps_settings_after_interruption_without_full_snapshot(self):
+        self._check_parent_interruption([0] * 4)
+
+    def test_adopted_parent_rechecks_permissions_after_interruption_cut(self):
+        self._check_parent_interruption([0, 855, 855, 0], 'policy')
+
+    def test_adopted_parent_rejects_old_turn_settings_at_interruption_cut(self):
+        self._check_parent_interruption([0, 855, 855, 0], 'old-settings')
+
+    def _check_parent_interruption(self, pads, followup='composer', snapshots=False):
+        independent = followup == 'independent'
         def edit(index, turn, rows, end):
-            if index == 1:
+            if snapshots and (index == 1 or independent and index == 2):
+                rows.insert(2, self._perm_snap())
+            if independent:
+                if index == 2:
+                    rows.insert(1, deepcopy(rows[0]))
+                if index == 3:
+                    rows[:2] = [started_root(turn, 'queue', 11), *self._queued_refresh(turn)]
+            if index == 1 or independent and index in (0, 2):
                 end['payload'].update(type='turn_aborted', reason='interrupted', started_at=11, duration_ms=3)
-                return [rollout_item('function_call', name='write_file', arguments='{}', call_id='open-write',
+                return [rollout_item('function_call', name='write_file', arguments='{}', call_id=f'open-write-{index}',
                                      internal_chat_message_metadata_passthrough={'turn_id': turn}),
                         self.host_notice_row(turn, 'Previous turn interrupted.', 'generic.turn_aborted')]
-            if index == 2:
+            if index == 2 and followup == 'policy':
+                rows[0]['payload']['thread_settings']['approval_policy'] = 'never'
+            if index == 2 and followup == 'old-settings':
+                rows[0]['payload']['turn_id'] = 'old-root-1'
+            if index == 2 and followup == 'resume':
                 rows[1] = started_root(turn, 'resume_interrupted_task', 15)
                 rows.insert(2, rollout_record('world_state', {'full': False, 'state': {'tools': {}}}))
                 rows[-1]['payload'].update(started_at_ms=16, completed_at_ms=17)
                 end['payload']['completed_at'] = 18
             return []
-        ctx = self._build_stepwise_chain([], old_pads=[770, 0, 430, 430], edit_parent=edit)
+        ctx = self._build_stepwise_chain([], old_pads=pads, edit_parent=edit)
         call, epoch = self.direct_state_caller(timeout=30), self.read_receipt()['epoch']
-        self.renew_adopted_chain(call, epoch)
+        if followup in ('policy', 'old-settings'):
+            saved = self.checkpoint_path().read_bytes()
+            def step():
+                return call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+            progress = step()['structuredContent']['observation']['parentProgress']
+            self.assertEqual(progress['verifiedInputs'], 3)
+            held = step()
+            self.assertTrue(held['isError'], held)
+            self.assertEqual(held['structuredContent']['reason'], 'native-input-control-needs-reconciliation')
+            self.assertEqual(self.checkpoint_path().read_bytes(), saved)
+            return
+        if any(pads):
+            self.renew_adopted_chain(call, epoch)
         evidence = self._snap(call)['nativeInputEvidence']
+        self.assertIn('adoptedReview', evidence, evidence.get('adoptedAncestorUnavailableReason'))
         review = evidence['adoptedReview']
-        effect, = review['terminatedTurns']
-        self.assertEqual((effect['turnId'], effect['unansweredCount'], effect['calls'][0]['id']),
-                         ('old-root-1', 1, 'open-write'))
+        expected = [0, 1, 2] if independent else [1]
+        self.assertEqual([(e['turnId'], e['unansweredCount'], e['calls'][0]['id']) for e in review['terminatedTurns']],
+                         [(f'old-root-{i}', 1, f'open-write-{i}') for i in expected])
         self.assertEqual(evidence['adoptedAncestor']['recordCount'], 5)
         bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
                      reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
         self.assertFalse(bound['isError'], bound)
-        self.assertIn('old-root-1', self.read_checkpoint()['unresolved'][-1])
+        for i, line in zip(expected, self.read_checkpoint()['unresolved'][-len(expected):], strict=True):
+            self.assertIn(f'old-root-{i}', line)
 
     def test_adopted_cached_review_must_retain_parent_and_successor_terminations(self):
         def pending(index, turn, rows, end):
@@ -4268,11 +4341,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         host = self.params['_meta']['x-codex-turn-metadata']
         legacy = dict(threadId=host['thread_id'], turnId=host['turn_id'],
                       model=host['model'], hostVersion=host['codex_version'])
-        legacy_hash = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-        legacy_proof = corrupt_copy(lambda o: o.update(hostHash=legacy_hash))
-        proof_path.write_bytes(legacy_proof)
-        self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
-        self.assertEqual(proof_path.read_bytes(), legacy_proof)
+        for old_policy in (legacy, dict(legacy, policyVersion=9)):
+            legacy_hash = hashlib.sha256(json.dumps(old_policy, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+            legacy_proof = corrupt_copy(lambda o: o.update(hostHash=legacy_hash))
+            proof_path.write_bytes(legacy_proof)
+            self.assertNotIn('adoptedReview', self._snap(self.direct_state_caller(timeout=30))['nativeInputEvidence'])
+            self.assertEqual(proof_path.read_bytes(), legacy_proof)
         bad_cases = [
             b'{corrupt',
             json.dumps({'schema': 'wrong'}).encode('utf-8'),

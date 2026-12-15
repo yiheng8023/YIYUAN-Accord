@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 
+from scripts.inspect_native_resources import has_visible_text
 from scripts.observe_codex_entry import digest, read_regular
 from yiyuan_accord.identity import _strict_json_object
 
@@ -36,7 +37,8 @@ def validate_case(case):
                 or any(not _safe_name(name) for name in names)
                 or any(not isinstance(value, (str, dict, list)) for value in case['inputs'].values())
                 or not isinstance(case.get('stages'), list) or not 2 <= len(case['stages']) <= 16
-                or any(not isinstance(stage.get('prompt'), str) or not stage['prompt'].strip()
+                or any(not isinstance(stage, dict) or not isinstance(stage.get('prompt'), str)
+                       or not has_visible_text(stage['prompt'])
                        for stage in case['stages'])):
             raise ValueError('unsupported persistent case')
         return case
@@ -66,7 +68,8 @@ def validate_case(case):
     declared = set(inputs) | set(allowed)
     for index, stage in enumerate(stages):
         if (set(stage) != {'id', 'prompt', 'files', 'semanticReview'}
-                or not isinstance(stage['prompt'], str) or not stage['prompt'].strip() or len(stage['prompt']) > 100000
+                or not isinstance(stage['prompt'], str) or len(stage['prompt']) > 100000
+                or not has_visible_text(stage['prompt'])
                 or not isinstance(stage['semanticReview'], str) or not stage['semanticReview'].strip()
                 or len(stage['semanticReview']) > 100000
                 or not isinstance(stage['files'], dict) or not stage['files']
@@ -155,7 +158,7 @@ def _inspect_scoped(root, fixture, stage, originals, history):
             data = read_regular(root/name)
             text = data.decode('utf-8')
             if rule['format'] == 'utf8':
-                if rule['nonempty'] and not text.strip():
+                if rule['nonempty'] and not has_visible_text(text):
                     violations.append('required UTF-8 file empty: ' + name)
             else:
                 value = _strict_json(text)
@@ -217,7 +220,9 @@ def inspect_stage(workspace, stage_id, *, originals, history, fixture_path=FIXTU
             violations.append('required file missing: '+name)
         else:
             try:
-                if not read_regular(root/name).strip():
+                raw = read_regular(root/name)
+                present = has_visible_text(raw.decode('utf-8')) if name.endswith('.md') else bool(raw.strip())
+                if not present:
                     violations.append('required file empty: '+name)
             except (OSError, ValueError) as error:
                 errors.append(str(error))

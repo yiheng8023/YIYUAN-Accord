@@ -1017,7 +1017,8 @@ def prepare(args, *, app_server_case=None, persistent_case=None, composition=Non
     if app_server_case is not None:
         if (not isinstance(app_server_case, dict) or set(app_server_case) != {"prompts", "expected", "limits"}
                 or not isinstance(app_server_case["prompts"], list) or not 1 <= len(app_server_case["prompts"]) <= 16
-                or any(not isinstance(p, str) or not p.strip() or len(p) > 100000 for p in app_server_case["prompts"])
+                or any(not isinstance(p, str) or len(p) > 100000 or not _resource_module.has_visible_text(p)
+                       for p in app_server_case["prompts"])
                 or not isinstance(app_server_case["expected"], dict)
                 or set(app_server_case["expected"]) != {"details", "summary"}
                 or not isinstance(app_server_case["expected"]["details"], list)
@@ -2279,7 +2280,9 @@ def inspect(evidence, *, retained=False):
     return {"outputs": {"details": details, "summary": summary, "report": report},
             **({"retainedResourceObservation": _resource_observation(resources, manifest)}
                if manifest.get("entryProtocol", "exec") == "exec" else {}),
-            "outputsMatch": input_binding is not False and details == manifest["expected"]["details"] and summary == manifest["expected"]["summary"] and bool(report and report.strip()),
+            "outputsMatch": (input_binding is not False and details == manifest["expected"]["details"]
+                             and summary == manifest["expected"]["summary"]
+                             and report is not None and _resource_module.has_visible_text(report)),
             "caseInputsMatch": input_binding,
             "reportSemanticReview": "manual; nonempty report is not semantic verification",
             "inputsUnchanged": unchanged, "sourceAttempts": attempts,

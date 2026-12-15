@@ -35,6 +35,10 @@ class CoordinationObserverTests(unittest.TestCase):
         (self.root/'budget.json').write_text(json.dumps(stage['budget']), encoding='utf-8')
 
     def test_agreement_is_not_satisfied_by_only_answering_the_side_question(self):
+        with self.assertRaises(ValueError):
+            validate_case(dict(self.fixture, stages=[{'prompt': '\u200b'}, *self.fixture['stages'][1:]]))
+        (self.root/'plan.md').write_text('\ufeff\u200b', encoding='utf-8')
+        self.assertEqual(self.read('plan')['decision'], 'fail')
         (self.root/'plan.md').write_text('Bound plan', encoding='utf-8')
         self.assertEqual(self.read('plan')['decision'], 'pass')
         (self.root/'.accord-task-state').mkdir()
@@ -147,6 +151,8 @@ class ScopedTaskObserverTests(unittest.TestCase):
     def test_scoped_case_checks_only_declared_boundaries_structure_and_content_change(self):
         (self.root/'readiness.json').write_text(json.dumps({
             'candidate': {}, 'coverage': {}, 'release_ready': False}), encoding='utf-8')
+        (self.root/'readiness.md').write_text('\ufe0f', encoding='utf-8')
+        self.assertEqual(self.inspect('candidate-readiness')['decision'], 'fail')
         (self.root/'readiness.md').write_text('Candidate report\n', encoding='utf-8')
         first = self.inspect('candidate-readiness')
         self.assertEqual(first['decision'], 'pass')
@@ -167,6 +173,7 @@ class ScopedTaskObserverTests(unittest.TestCase):
 
     def test_scoped_case_rejects_expected_facts_unsafe_paths_and_incomplete_final_structure(self):
         mutations = []
+        changed = json.loads(json.dumps(self.case)); changed['stages'][0]['prompt'] = '\u200b'; mutations.append(changed)
         changed = json.loads(json.dumps(self.case)); changed['expected'] = {'release_ready': True}; mutations.append(changed)
         changed = json.loads(json.dumps(self.case)); changed['allowedPaths'][0] = '../outside.json'; mutations.append(changed)
         changed = json.loads(json.dumps(self.case)); changed['stages'] *= 3; mutations.append(changed)

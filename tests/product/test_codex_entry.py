@@ -229,14 +229,16 @@ class EntryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "usage caps"):
             entry.inspect(evidence)
 
-    def test_usage_caps_are_checked_before_native_preparation(self):
-        case = self.app_case()
-        case["limits"]["usageCaps"] = {"contextOccupancy": 350000}
+    def test_prompts_and_usage_caps_are_checked_before_native_preparation(self):
+        invalid_caps = self.app_case()
+        invalid_caps["limits"]["usageCaps"] = {"contextOccupancy": 350000}
+        invisible = dict(self.app_case(), prompts=["\ufe0f"])
         with tempfile.TemporaryDirectory() as tmp, patch.object(entry.subprocess, "run") as native:
             root = Path(tmp).resolve()
-            with self.assertRaisesRegex(ValueError, "usage caps"):
-                entry.prepare(argparse.Namespace(evidence=str(root / "evidence"), workspace=str(root / "work")),
-                              app_server_case=case)
+            for case, reason in [(invalid_caps, "usage caps"), (invisible, "prebind prompts")]:
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    entry.prepare(argparse.Namespace(evidence=str(root / "evidence"), workspace=str(root / "work")),
+                                  app_server_case=case)
             native.assert_not_called()
             self.assertFalse((root / "evidence").exists())
             self.assertFalse((root / "work").exists())
@@ -3124,13 +3126,18 @@ class EntryTests(unittest.TestCase):
         evidence, work = Path(manifest["evidence"]), Path(manifest["workspace"])
         (work / "details.csv").write_text("id,status,units\nA,ready,60\nB,ready,80\n", encoding="utf-8")
         (work / "summary.json").write_text(json.dumps(manifest["expected"]["summary"]), encoding="utf-8")
-        (work / "report.md").write_text("A60 and B80 total 140", encoding="utf-8")
+        report = work / "report.md"
+        visible = "A60 and B80 total 140"
+        report.write_text(visible, encoding="utf-8")
         (evidence / "native").mkdir()
         (evidence / "native/stdout.jsonl").write_text("\n".join(map(json.dumps, self.app_trace(manifest["workspace"]))), encoding="utf-8")
         self.assertFalse(entry.inspect(evidence)["outputsMatch"])
         for i, prompt in enumerate(manifest["prompts"]):
             entry.save(evidence / f"hooks/{i}-UserPromptSubmit.input.json", {
                 "prompt": prompt, "session_id": "native-task", "cwd": str(work), "hook_event_name": "UserPromptSubmit"})
+        report.write_text("\u200b\ufe0f", encoding="utf-8")
+        self.assertFalse(entry.inspect(evidence)["outputsMatch"])
+        report.write_text(visible, encoding="utf-8")
         checked = entry.inspect(evidence)
         self.assertTrue(checked["outputsMatch"])
         self.assertTrue(checked["sourceRecovered"])

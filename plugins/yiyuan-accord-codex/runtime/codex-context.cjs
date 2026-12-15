@@ -1230,15 +1230,39 @@ function tokenCountEvent(line) {
     producerKeys(line, ['timestamp','ordinal','type','payload']) && producerKeys(line.payload, ['type','info','rate_limits']);
 }
 
+function worldMatches(state, model, mode, cwd) {
+  if (!state || typeof state !== 'object' || Array.isArray(state) ||
+      Object.hasOwn(state, 'model') && state.model?.model !== model) return false;
+  const collaboration = state.collaboration_mode;
+  if (Object.hasOwn(state, 'collaboration_mode') && (collaboration?.mode !== mode ||
+      Object.hasOwn(collaboration, 'model') && collaboration.model !== model)) return false;
+  const local = state.environments?.environments?.local?.cwd;
+  return local === undefined || text(local) && path.isAbsolute(local) && samePath(local, cwd);
+}
+
+// A full snapshot can precede the turn context. Use the same frame for the
+// composer transition and its interruption proof. Permissions are checked in
+// the common world-state path before the transition can be accepted.
+function composerSnapshotAt(edge, line, binding) {
+  const p = line.payload;
+  if (line.type !== 'world_state' || p?.full !== true || !edge?.turnId || edge.queued ||
+      edge.refresh || edge.prefixNotice || line.ordinal !== edge.ordinal + 1 ||
+      !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
+      !executionIdsMatch(p, binding.sessionId, edge.turnId, edge.turnId)) return null;
+  const at = rolloutUtcTime(line.timestamp);
+  return at && at >= edge.at && worldMatches(p.state, edge.candidateModel, edge.mode, binding.cwd)
+    ? at : null;
+}
+
 // Track the entire source root in order. Only the human / completion / Hook
 // triplet needs retained rows. Any unrecognized record invalidates this proof.
-function trackInterruptedRoot(activity, row, line, expected, sourceRef, pairedControl = false) {
+function trackInterruptedRoot(activity, row, line, expected, sourceRef, pairedControl = false, snapshot = false) {
   const at = rolloutUtcTime(line.timestamp), p = line.payload, binding = activity.binding;
   if (!at || at < activity.at || line.ordinal !== activity.ordinal + 1) return false;
   activity.at = at; activity.ordinal = line.ordinal;
   if (pairedControl) return Boolean(activity.context && !activity.triplet);
   if (!activity.context) {
-    if (line.type !== 'turn_context') return toolDirectoryFrame(line, binding.turnId) || directoryDelta(line);
+    if (line.type !== 'turn_context') return snapshot || toolDirectoryFrame(line, binding.turnId) || directoryDelta(line);
     activity.context = p.turn_id === binding.turnId && p.root_turn_id === binding.turnId && boundedText(p.model, 200);
     binding.model = p.model;
     return activity.context;
@@ -1733,14 +1757,23 @@ function executionIdsMatch(payload, session, turn, root) {
     (!Object.hasOwn(payload, 'root_turn_id') || payload.root_turn_id === root);
 }
 
+// A matching prompt cannot erase conflicting ownership on the message,
+// its parts or a retained copy. Apply this to every page and receipt lookup.
+function inputOwnerMatches(line, session, turn, root = turn) {
+  const p = line.payload, meta = p.internal_chat_message_metadata_passthrough;
+  const retained = line.metadata?.retained_source;
+  return executionIdsMatch(p, session, turn, root) && (!meta || executionIdsMatch(meta, session, turn, root)) &&
+    (retained == null || retained.id?.turn_id === turn && retained.id.role === p.role &&
+      boundedText(p.id, 200) && retained.id.message_id === p.id);
+}
+
 // A Hook can match plain text without part metadata. Any supplied attribution
 // must still describe this input, including inputs split into multiple parts.
-function declaredUserPartsMatch(payload, session, turn, root) {
+function declaredUserPartsMatch(payload) {
   const {content, internal_chat_message_metadata_passthrough: meta} = payload;
   if (!meta) return true;
   const {content_item_kinds: kinds, content_item_metadata: origins} = meta;
-  return executionIdsMatch(meta, session, turn, root) &&
-    (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
+  return (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
       kinds.every((kind, i) => kind === ({input_image: 'user.image', input_text: 'user.text'})[content[i]?.type])) &&
     (origins === undefined || Array.isArray(origins) && origins.length === content.length &&
       origins.every(item => item?.provenance?.type === 'user'));
@@ -2428,9 +2461,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     adoptedBoundary = {...composerBoundary, context: previousContext, permissionsHash};
     lastComposerClosure = turn;
   };
+  const interruptedEdge = () => ({ordinal: interrupted.ordinal, at: interrupted.abortAt ?? interrupted.at,
+    closedTurn: turn, fromModel: model, mode: turnMode});
   const flushInterruptedAdopted = () => {
-    composerBoundary = {ordinal: interrupted.ordinal, at: interrupted.abortAt ?? interrupted.at,
-      closedTurn: turn, fromModel: model, mode: turnMode};
+    composerBoundary = interruptedEdge();
     adoptedBoundary = {...composerBoundary, context: previousContext, permissionsHash};
     lastComposerClosure = turn;
     if (interrupted.termination) {
@@ -2450,7 +2484,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const prior = stream?.parent;
   if (prior) {
     adoptedBoundary = prior.boundary;
-    const {context, permissionsHash: fingerprint, permissionBodyHash, environmentSnapshot, ...edge} = adoptedBoundary;
+    const {context, permissionsHash: fingerprint, permissionBodyHash, environmentSnapshot, afterAbort, ...edge} = adoptedBoundary;
+    // The interruption's calls are already recorded. Its following settings
+    // must still pass the same checks as on an unsplit page.
+    if (afterAbort) interrupted = {phase: 'settings', unsealed: true, at: edge.at, ordinal: edge.ordinal};
     environment = environmentSnapshot ?? null;
     permissionBody = permissionBodyHash ?? null;
     composerBoundary = edge;
@@ -2570,6 +2607,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
+    const snapshotAt = checkUnsealed && !sealed && composerBoundary?.candidateModel === model &&
+      composerSnapshotAt(composerBoundary, line, binding);
     if (event === 'task_started') {
       if (scan.adoptedResumeStarts?.has(payload.turn_id)) {
         composerBoundary = null;
@@ -2585,7 +2624,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         ? {binding: {...binding, turnId: payload.turn_id}, at, ordinal: line.ordinal} : null;
     } else if (activity && !interrupted &&
         !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef,
-          browserDirectory || workspaceRefresh || guidance?.section === 'agents_md')) activity = null;
+          browserDirectory || workspaceRefresh || guidance?.section === 'agents_md',
+          snapshotAt && activity.binding.turnId === composerBoundary.turnId)) activity = null;
     const digest = sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
     const adoptedHostFrameTurn = scan.adoptedHostFrames?.get(row.offset);
@@ -2975,28 +3015,34 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const startingUpdate = trigger === UPDATE_TRIGGER || trigger === RESUME_TRIGGER && interrupted?.phase === 'start';
     const preparingUpdate = event === 'thread_settings_applied' && (interrupted?.phase === 'settings' ||
       freshRoot && !rootEdge && activeContextAt !== null);
+    // A second settings record or a queued root also rules out an adjacent
+    // resume. Rejoin the ordinary path before checking the new frame.
+    const repeated = interrupted?.phase === 'start' && event === 'thread_settings_applied';
     if (scan.adoptedReceipts && interrupted?.unsealed &&
         (interrupted.phase === 'settings' || interrupted.phase === 'start') &&
-        event === 'task_started' && trigger !== RESUME_TRIGGER && trigger !== UPDATE_TRIGGER) {
+        (repeated || event === 'task_started' && trigger !== RESUME_TRIGGER && trigger !== UPDATE_TRIGGER)) {
       const at = rolloutUtcTime(line.timestamp);
-      if (!at || at < interrupted.at || line.ordinal !== interrupted.ordinal + 1 ||
-          !['composer', null].includes(trigger) || seenTurnContexts.has(payload.turn_id) ||
-          !ordinaryRootStart(payload, binding, {mode: turnMode, closedTurn: turn}, trigger)) {
+      if (!at || at < interrupted.at || line.ordinal !== interrupted.ordinal + 1) {
         return empty('native-input-control-needs-reconciliation');
       }
-      if (interrupted.phase === 'start') {
-        const settings = applied?.settings;
-        if (!applied || !settings || !text(settings.cwd) || !samePath(settings.cwd, binding.cwd) ||
-            settings.model !== model || !consistentComposerEffort(settings) ||
-            !checkpointPermissionsMatch(previousContext, settings, 'settings') ||
-            Object.hasOwn(settings, 'collaboration_mode') && !composerCollaborationMatches(settings.collaboration_mode, turnMode, settings.model)) {
-          return empty('native-input-control-needs-reconciliation');
-        }
-        applied = null;
+      // A direct queue is checked below with its Hook and paired refresh.
+      const queued = trigger === 'queue' && interrupted.phase === 'settings';
+      if (!repeated && !queued && (!['composer', null].includes(trigger) || seenTurnContexts.has(payload.turn_id) ||
+          !ordinaryRootStart(payload, binding, {mode: turnMode, closedTurn: turn}, trigger))) {
+        return empty('native-input-control-needs-reconciliation');
+      }
+      const next = interrupted.independent;
+      if (interrupted.phase === 'start' && (!applied || next?.candidateModel !== model ||
+          !checkpointPermissionsMatch(previousContext, next.settings, 'settings'))) {
+        return empty('native-input-control-needs-reconciliation');
       }
       flushInterruptedAdopted();
+      if (next) {
+        composerBoundary = next;
+        applied = null;
+      }
       activeContextAt = null; hookAt = null;
-      resetAdoptedTurnTracking(row.offset);
+      if (!repeated) resetAdoptedTurnTracking(row.offset);
     }
     if (interrupted) {
       const at = rolloutUtcTime(line.timestamp);
@@ -3004,6 +3050,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           (interrupted.phase === 'abort' ? event !== 'turn_aborted' :
             interrupted.phase === 'settings' ? !preparingUpdate : trigger !== RESUME_TRIGGER)) {
         return empty('native-input-control-needs-reconciliation');
+      }
+      if (interrupted.phase === 'settings' && scan.adoptedReceipts && interrupted.unsealed) {
+        // An actual resume can name its predecessor. An independent start
+        // must instead reproduce the ordinary thread settings transition.
+        interrupted.independent = composerModelBoundary(interruptedEdge(), line, event, binding, turn, model, turnMode);
       }
       Object.assign(interrupted, {at, ordinal: line.ordinal});
     } else if (stream && !resumes[resumeIndex] &&
@@ -3192,13 +3243,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         event !== 'task_complete' &&
         (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger))) {
       // Retained roots also need to reproduce their original date and directory signals.
-      const prior = composerBoundary, snapAt = rolloutUtcTime(line.timestamp);
-      const localCwd = payload?.state?.environments?.environments?.local?.cwd;
-      if (prior.turnId && !prior.queued && !prior.refresh && !prior.prefixNotice && checkUnsealed && !sealed && line.type === 'world_state' && payload?.full === true &&
-          producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) && line.ordinal === prior.ordinal + 1 &&
-          snapAt && snapAt >= prior.at &&
-          (localCwd === undefined || text(localCwd) && path.isAbsolute(localCwd) && samePath(localCwd, binding.cwd))) {
-        composerBoundary = {...prior, ordinal: line.ordinal, at: snapAt};
+      const prior = composerBoundary;
+      if (snapshotAt) {
+        composerBoundary = {...prior, ordinal: line.ordinal, at: snapshotAt};
       } else {
         composerBoundary = nextCheckpointRoot(prior, line, event, binding, turn, model, turnMode, prior.closedTurn,
           {turnId: hooks[inputIndex]?.turnId}, true, lastComposerClosure, seenTurnContexts, previousContext, true);
@@ -3240,7 +3287,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const prevBoundary = composerBoundary;
       composerBoundary = composerModelBoundary(composerBoundary, line, event, binding, turn, model, turnMode);
       if (!composerBoundary && checkUnsealed && !sealed && prevBoundary &&
-          (event === 'task_started' || line.type === 'turn_context' || prevBoundary.turnId)) {
+          (event === 'task_started' || event === 'thread_settings_applied' && prevBoundary.settings ||
+            line.type === 'turn_context' || prevBoundary.turnId)) {
         return empty('native-input-control-unrecognized');
       }
     }
@@ -3451,15 +3499,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
-      if ((freshRoot || refreshed) && hookMatch) {
-        // Contradictory producer identity cannot consume a current-turn Hook,
-        // even when the surrounding context and the single-part text match.
-        const retained = line.metadata?.retained_source;
+      if ((freshRoot || refreshed || checkUnsealed && !sealed) && hookMatch) {
         const root = freshRoot ? turn : previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
-        if (!hookTurnMatches || !executionIdsMatch(payload, binding.sessionId, turn, root) ||
-            refreshed && !declaredUserPartsMatch(payload, binding.sessionId, turn, root) ||
-            retained != null && (retained.id?.turn_id !== turn || retained.id.role !== payload.role ||
-              !boundedText(payload.id, 200) || retained.id.message_id !== payload.id)) {
+        if (!hookTurnMatches || !inputOwnerMatches(line, binding.sessionId, turn, root) ||
+            refreshed && !declaredUserPartsMatch(payload)) {
           return empty('native-captured-input-prefix-mismatch');
         }
       }
@@ -3647,6 +3690,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   }
   if (interrupted?.phase === 'settings' && scan.adoptedReceipts && interrupted.unsealed) {
     flushInterruptedAdopted();
+    if (ancestor?.partial) adoptedBoundary.afterAbort = true;
   }
   if (pendingBrowserContext) return empty('native-input-control-needs-reconciliation');
   if (pendingAdoptedAbortNotice) return empty('native-input-control-unrecognized');
@@ -4265,6 +4309,7 @@ function validAdoptedProofShape(proof) {
     integer(c.anchorOffset) && c.anchorOffset >= 0 && integer(c.endOffset) && c.endOffset > c.anchorOffset &&
     hex64(c.headSha256) && hex64(c.prefixSha256) && hex64(c.signalsSha256));
   const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context) &&
+    (b.afterAbort === undefined || b.afterAbort === true) &&
     (b.pendingEffort === undefined || hex64(b.pendingEffort)) &&
     (b.environmentSnapshot === undefined || obj(b.environmentSnapshot) && text(b.environmentSnapshot.sourceRef) &&
       hex64(b.environmentSnapshot.digest) && (b.environmentSnapshot.suffix === null || hex64(b.environmentSnapshot.suffix))) &&
@@ -4543,14 +4588,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const adoptedResumeStarts = new Map();
   const adoptedHostFrames = new Map();
   const validateWorldState = (state, ctx) => {
-    if (Object.hasOwn(state, 'model') && state.model?.model !== ctx.model) fail();
-    if (Object.hasOwn(state, 'collaboration_mode') &&
-        (state.collaboration_mode?.mode !== boundary.mode ||
-          Object.hasOwn(state.collaboration_mode, 'model') && state.collaboration_mode.model !== ctx.model)) {
-      fail();
-    }
-    const localCwd = state.environments?.environments?.local?.cwd;
-    if (localCwd !== undefined && (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, ctx.cwd))) fail();
+    if (!worldMatches(state, ctx.model, boundary.mode, ctx.cwd)) fail();
   };
   const validateFullWorldState = (line, payload) => {
     const state = payload?.state;
@@ -5090,7 +5128,7 @@ function readOldSnapshotHead(previous, next, pages, base, cursor) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 9});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 10});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -5245,7 +5283,7 @@ async function parentWindow(snapshot, base, scan, prior) {
   const capacity = Math.min(limit - from, remaining - (limit - from <= remaining ? tail : 0));
   if (capacity <= 0 || from + capacity < sealed.endOffset) throw new Error('native-adopted-parent-range-exceeded');
   const bytes = Buffer.alloc(capacity), rows = [];
-  let loaded = 0, parsed = 0, cut = 0, count = 0, discarded = null;
+  let loaded = 0, parsed = 0, cut = 0, count = 0, discarded = null, abortCut = null;
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   const check = () => {
     if (canonical(statIdentity(fs.fstatSync(fd, {bigint: true}))) !== canonical(snapshot.identity) ||
@@ -5264,23 +5302,35 @@ async function parentWindow(snapshot, base, scan, prior) {
         for (const row of await completeLinesYielding(bytes.subarray(parsed, end), from + parsed, false, recover)) {
           if (row.bytes.length > MAX_TAIL_BYTES) throw new Error('native-input-recovery-record-too-large');
           rows.push(row);
+          // Keep a resume with its interruption. Look ahead only to locate a
+          // possible cut. The next segment must verify the full new root.
+          if (abortCut) {
+            const next = parseRow(row), event = next?.type === 'event_msg' && next.payload?.type;
+            if (event !== 'thread_settings_applied') {
+              const trigger = rows.length === abortCut.count + 1 ? 'queue' : 'composer';
+              if (event === 'task_started' && next.payload.turn_attribution?.turn_trigger === trigger) {
+                cut = abortCut.cut; count = abortCut.count;
+              }
+              abortCut = null;
+            }
+          }
           if (!row.bytes.includes('task_complete') && !row.bytes.includes('turn_aborted')) continue;
           const line = parseRow(row);
           if (line?.type !== 'event_msg' || !['task_complete', 'turn_aborted'].includes(line.payload?.type)) continue;
-          // A host interruption can still feed resume_interrupted_task. Its
-          // original calls, notice and settings must stay in the same scan.
-          if (line.payload.type === 'turn_aborted' && rows.length > 1 &&
-              parseRow(rows.at(-2))?.payload?.internal_chat_message_metadata_passthrough
-                ?.content_item_kinds?.includes('generic.turn_aborted')) continue;
           const stop = row.offset - from + row.bytes.length;
           const after = stop + (bytes[stop] === 13 ? 2 : 1);
-          if (from + after >= sealed.endOffset) { cut = after; count = rows.length; }
+          if (from + after < sealed.endOffset) continue;
+          if (line.payload.type === 'turn_aborted' && rows.length > 1 &&
+              parseRow(rows.at(-2))?.payload?.internal_chat_message_metadata_passthrough
+                ?.content_item_kinds?.includes('generic.turn_aborted')) {
+            abortCut = {cut: after, count: rows.length};
+          } else { cut = after; count = rows.length; }
         }
         parsed = end;
       }
       loaded += chunk.length;
       if (loaded - parsed > MAX_TAIL_BYTES) throw new Error('native-input-recovery-record-too-large');
-      if (cut && loaded >= MAX_STEP_BYTES) break;
+      if (cut && !abortCut && loaded >= MAX_STEP_BYTES) break;
     }
     if (from + loaded === limit) {
       if (parsed !== loaded) throw new Error('native-input-evidence-changed');
@@ -5316,7 +5366,7 @@ async function advanceParent(previous, snapshot, headSha256, base, scan, prior) 
   const evidence = await scanNativeInputsYielding(scan.recover, null, {length: endOffset - from}, from, previous,
     {...scan, captured: receipts, yieldEvery: 256,
       coverage: discarded ? scan.coverage : scan.coverage?.filter(row => row.recordOffset < endOffset),
-      adoptedAncestor: {endOrdinalExclusive: endOrdinal, segmented: true}},
+      adoptedAncestor: {endOrdinalExclusive: endOrdinal, segmented: true, partial: !discarded}},
     identity, headSha256, sourceRef, {rows: () => rows, hashAt, parent: prior});
   if (evidence.state !== 'observed') throw new Error(evidence.reason);
   const {records, boundary} = validateAdoptedParentReceipts(evidence, discarded, receipts, !discarded);
@@ -5808,6 +5858,7 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
         !at || !completedAt || !hookAt || completedAt < at || hookAt < completedAt ||
         human.type !== 'response_item' || !typedHumanInput(human.payload, binding.turnId) &&
           !(scan.media && capturedMediaInput(human.payload, binding.turnId)) ||
+        !inputOwnerMatches(human, binding.sessionId, binding.turnId) ||
         inputHash(human, binding, scan.recentReceipt.promptSha256) !== scan.recentReceipt.promptSha256 ||
         scan.requireNonemptyText && !human.payload.content.some(part => part.text.trim()) ||
         completion.type !== 'event_msg' || completion.payload?.item?.type !== 'UserMessage' ||

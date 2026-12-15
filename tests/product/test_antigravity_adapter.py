@@ -772,7 +772,7 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         else:
             self.assert_print_request(run, "Review all.", names)
 
-    def run_print_cli(self, events, *, launch=True, code=0):
+    def run_print_cli(self, events, *, launch=True, code=0, prompt="Review all receipts.", reason=None):
         from scripts.run_antigravity_review import main
 
         stream = b"".join((json.dumps(e) + "\n").encode() for e in events)
@@ -781,12 +781,15 @@ class AntigravityPrintReviewTests(unittest.TestCase):
             patch.object(subprocess, "run", return_value=host) as run,
             patch.object(Path, "cwd", return_value=self.root),
             patch.object(sys, "argv", ["review", "--directory", "docs/receipts"]),
-            patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"Review all receipts."))),
+            patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(prompt.encode()))),
             patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), write_through=True)) as out,
             patch.object(sys, "stderr", io.StringIO()) as err,
         ):
             status = main()
             self.assertEqual(run.call_count, int(launch))
+            if reason:
+                self.assertIn(reason, err.getvalue())
+                self.assertNotIn("private event", err.getvalue())
             if code:
                 self.assertIn("agy", err.getvalue())
                 self.assertIn(str(code), err.getvalue())
@@ -805,6 +808,7 @@ class AntigravityPrintReviewTests(unittest.TestCase):
     def test_print_cli_identifies_host_failure_without_printing_events(self):
         (self.folder / "first.txt").touch()
         self.assertEqual(self.run_print_cli([{"error": "private event"}], code=17), (17, b""))
+        self.assertEqual(self.run_print_cli([], prompt="\ufeff", launch=False, reason="not started"), (1, b""))
 
     def test_print_cli_accepts_only_the_bound_verification_skill_alongside_all_originals(self):
         package = self.root / ".agents" / "plugins" / builder.PACKAGE
@@ -818,9 +822,9 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         guidance = self.read(1, skill, size=size)
         business = [self.read(2, "docs/receipts/first.txt"), self.read(3, "docs/receipts/second.txt")]
 
-        def deliver(extra=guidance, originals=business, **changes):
+        def deliver(extra=guidance, originals=business, reason=None, **changes):
             end = {"event": "result", "result": dict(result, **changes)}
-            return self.run_print_cli([start, *([extra] if extra else []), *originals, end])
+            return self.run_print_cli([start, *([extra] if extra else []), *originals, end], reason=reason)
 
         with self.subTest(case="required guidance"):
             self.assertEqual(deliver(), (0, b"verified"))
@@ -835,6 +839,9 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         self.assertEqual(deliver(denied_actions=["read_file"]), (1, b""))
         manifest = package / "plugin.json"
         original = manifest.read_bytes()
+        for invalid in (b"{", b"{}"):
+            manifest.write_bytes(invalid)
+            self.assertEqual(deliver(reason="preview metadata"), (1, b""))
         manifest.write_bytes(builder.json_bytes(dict(json.loads(original), version="other")))
         self.assertEqual(deliver(), (1, b""))
         self.assertEqual(deliver(extra=None), (0, b"verified"))
@@ -860,7 +867,7 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         for name in ("first.txt", "确认 2.txt"):
             (self.folder / name).write_bytes(b"abc")
         start = {"event": "init", "conversation_id": "c", "init": {"cwd": str(self.root)}}
-        answer = "已核对两份收据。\n"
+        answer = "已核对两份收据。\u2714\ufe0f\n"
         result = {"conversation_id": "c", "status": "SUCCESS", "response": answer}
         end = {"event": "result", "result": result}
 
@@ -869,6 +876,18 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         second = read(3, self.folder / "确认 2.txt")
         with self.subTest(case="both originals"):
             self.assertEqual(self.run_print_cli([start, first, second, end]), (0, answer.encode()))
+        for fields, reads, reason in (
+            ({"response": "\u200b\ufe0f"}, [first, second], "no visible reply"),
+            ({"status": "FAILED", "error": "private event"}, [], "did not report success"),
+            ({"status": "FAILED"}, [first, second], "did not report success"),
+            ({"error": "private event"}, [first, second], "did not report success"),
+            ({"denied_actions": ["private event"]}, [first], "denied"),
+            ({"denied_actions": ["read_file"]}, [first, second], "denied"),
+            ({}, [first], "1 of 2"),
+        ):
+            with self.subTest(reason=reason):
+                final = {"event": "result", "result": {**result, **fields}}
+                self.assertEqual(self.run_print_cli([start, *reads, final], reason=reason), (1, b""))
         for case, events in (
             ("result only", [end]),
             ("one missing", [first, end]),
@@ -884,8 +903,7 @@ class AntigravityPrintReviewTests(unittest.TestCase):
             ("error with count", [first, {**second, "step_update": dict(second["step_update"], error="unavailable")}, end]),
             ("duplicate result", [first, second, end, end]),
             ("blank answer", [first, second, {"event": "result", "result": dict(result, response="  ")}]),
-            ("denied", [first, second, {"event": "result", "result": dict(result, denied_actions=["read_file"])}]),
-            ("failed", [first, second, {"event": "result", "result": dict(result, status="FAILED")}]),
+            ("malformed answer", [first, second, {"event": "result", "result": dict(result, response=None)}]),
             ("malformed event", [first, second, None, end]),
             ("malformed result", [first, second, {"event": "result"}]),
         ):

@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r273 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r274 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -21,10 +21,22 @@
 | 宿主 | 优先核对的变化与实际任务 |
 | --- | --- |
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。[Chat 与 Work 合并](#chat-entry-3321)后，按同一任务的编排、执行位置和插件加载情况核验。 |
-| Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#scoped-changes-plan-3321)。桌面、CLI 和 ACP 按差异补验。 |
-| Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
+| Google Antigravity | [CLI 1.5.31 目录核对](#delivery-boundaries-3321)已能由调用方提供路径，继续核首轮答复的可用性。复用 1.5.29 的升级与回退、[1.5.30 的开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)、[ACP 的拒写、暂停与获准编辑](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)及[入口段落对照](#scoped-changes-plan-3321)。按桌面、CLI 和 ACP 的差异补验。 |
+| Claude Code | CLI 2.1.347 已核[预览包与本地市场](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#preview-builds-3321)。2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[0.3.0-rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)见宿主选用领域 Skill，尚不能分离 Accord 收益。在相同领域信息下核实际读取、恢复和交付，区分稳定渠道和预发行观察。 |
+
+<a id="delivery-boundaries-3321"></a>
+
+### r274 · 让 agent 找到原件，交付用户能核对的结果
+
+用户说明目标、做关键决定、验收并承担相应责任。凡是有权从原件查到的事实，交给 agent 核对。每次改动都看双方的负担。用户是否还要列文件、重述过程或催答？agent 是否少了无效尝试和重复操作？宿主能稳定承担同一职责时，按[现有退役条件](#host-adapter-retirement)复查依赖和替代效果。
+
+- **找对材料。** [目录核对](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#directory-review-3321)中，只给目录时曾在没有读原件的情况下给出答复。已有权限的外层 agent 现在可以从[源码入口](../architecture.md#local-antigravity-preview)提供直接可见的文件名，交给 Antigravity 读原件。优先用宿主现有能力，保留权限拒绝。下一次重点核引用、答复长度及是否留下可代办的工作。
+- **拿到结果。** 继[首轮空答](#visible-reply-3321)之后，在 Antigravity 目录核对和 Codex 评估工具中又复现了[不可见字符被计为内容](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#entry-visibility-3321)。两者现复用同一判断。文件存在、读完、用户看得见、内容符合要求，分别核对。
+- **中断后能继续。** [r273](#parent-range-3321) 把真正恢复与上次中断放在一起读，却可能连独立新请求也算进同一段，导致超限。Codex `3.3.21-dev.10` 区分两者，继续核实新回合的设置和权限。[合成原页对照](../../research/evaluations/accord-toggle-v1.md#interrupted-parent-3321)保留三笔待核写入。实机首轮和自动交权仍要单独观察。
+
+与 r273 相比，组合后新增一个目录核对脚本，计入预算的代码与测试增加 22,216 字节至 6,110,015 字节。复用可见性判断、消息归属检查和分段夹具，保留 5% 预留，文件数上限为 256，代码与测试上限增加 22 KiB 至 6,431,744 字节。主指令与单步读取上限不变。冻结时按最终组合复查。
 
 <a id="visible-reply-3321"></a>
 

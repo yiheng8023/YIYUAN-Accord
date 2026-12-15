@@ -247,8 +247,15 @@ go out, and whose approval is missing?” The calling agent can handle the paths
 Use native listing when available. If an external caller already has permission
 to list the folder, read all its visible files and run `agy`, it can use the
 [one-request entry](../scripts/run_antigravity_review.py) from the trusted
-workspace root. Pass the request as UTF-8 on stdin and the selected relative
-folder as `--directory receipts/`. Never invoke it to override a denial.
+workspace root. Pass the user's request as UTF-8 on stdin. For example, the
+agent can run the following from a trusted checkout with a `receipts/` folder.
+From a different workspace, use the absolute path to the script in that
+checkout and keep the working directory at the authorized workspace root.
+Never invoke it to override a denial.
+
+```sh
+python -B scripts/run_antigravity_review.py --directory receipts/
+```
 
 The caller lists direct regular files once for the prompt. Hidden entries,
 links and subdirectories stay out. Ambiguous names, more than 128 directory
@@ -257,10 +264,16 @@ read receipts and the directory again before printing the reply. Each original
 needs its own matching path and byte count, including names that differ only
 in case. The project preview may also read its verification Skill when the
 manifest identifies this preview and the Skill matches the build source.
-That read counts toward no business file. On failure, check the specific gap
-before retrying. This source preview needs a stable
-workspace. The list itself cannot restrict the host’s access or verify the
-answer. [Observed results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#directory-review-3321)
+That read counts toward no business file. The caller needs a stable workspace.
+The listing itself cannot restrict the host's access.
+
+Standard output carries the host's visible reply. Check the conclusion,
+requested length and any work it asks the user to do before passing it on.
+Check standard error if delivery fails. After a zero exit, a matching
+session result can still report a denial or an unsuccessful run. The caller
+also checks for missing reads and an empty reply. Preserve denials. A timeout
+or a nonzero exit alone leaves the outcome open. Check it before retrying.
+[Observed results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#directory-review-3321)
 
 ### Local Pi extension
 
