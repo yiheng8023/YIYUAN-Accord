@@ -22,6 +22,11 @@ from scripts import build_antigravity_plugin as builder
 
 
 BAD = ("Settings → Hooks", "claude --plugin-dir", "read_task_input")
+DELIVERY_SENTENCES = (
+    "Skip optional reads only on low-risk tasks when available text suffices; never skip checks for release readiness, completion claims, evidence review, or recovery because no file is edited.",
+    "Use native read/edit tools when named files confirm the effect or block, without bypassing host permissions or running unapproved shell scans (state unchecked scope instead); reading text cannot replace required byte digests.",
+    "Deliver supported results in-turn rather than status-only replies, and never report empty replies, permission-blocked aborts, or unverified outcomes as complete (launch-only requests complete on verifying launch, keeping execution results separate).",
+)
 EXPECTED_SKILLS = (
     "deliver-demand-driven-outcome",
     "coordinate-capabilities",
@@ -152,11 +157,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
         reference = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
         self.assertIn("before releasing responsibility", reference)
-        self.assertIn("never skip required evidence review, release readiness, completion checks, or recovery just because no file is edited", reference)
-        self.assertIn("prefer native read/edit tools without bypassing host permissions or running unapproved shell directory scans (state any unchecked scope explicitly)", reference)
-        self.assertIn("reading text cannot replace required byte digests", reference)
-        self.assertIn("never report empty replies, permission-blocked aborts with no result, or an unverified outcome as complete", reference)
-        self.assertIn("if asked only to launch a background job, verifying the launch satisfies that request while keeping execution results separate", reference)
+        for sentence in DELIVERY_SENTENCES:
+            self.assertIn(sentence, reference)
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
@@ -199,11 +201,9 @@ class AntigravityAdapterTests(unittest.TestCase):
             rel = f"skills/{skill}/SKILL.md"
             self.assertIn(rel, text)
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
-        self.assertIn("only on low-risk tasks when available text suffices; never skip checks for release readiness, completion, evidence review, or recovery because no file is edited", text)
-        self.assertIn("without bypassing permissions or running unapproved shell scans (note unchecked scope instead)", text)
-        self.assertIn("reading text cannot replace required byte digests", text)
-        self.assertIn("never reporting empty replies, blocked aborts, or unverified outcomes as complete", text)
-        self.assertIn("launch-only requests complete on verifying launch, keeping execution results separate", text)
+        self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
+        for sentence in DELIVERY_SENTENCES:
+            self.assertIn(sentence, text)
         for f in BAD:
             self.assertNotIn(f, text)
 
