@@ -53,16 +53,18 @@
 
 **2026-12-15 · Pi 1.10.0 如何区分引用和生效的指引。** Windows 临时目录、无工具、隔离项目、本机固定回复端点。在每份请求里分别比对元指导、任务范围、行动、核验和 Pi 专用说明。用 `-e` 加载一个构建文件，分别把元指导标题和最后一段放进用户、项目的 AGENTS.md 引文。[原构建](https://github.com/yiheng8023/YIYUAN-Accord/commit/114b50da8735bfbac0e4706aedcfee8dd1f62d48)误判混载，未加入专用区段，只有引文中的最后一段出现在请求里。
 
-r268 的单文件构建为 12,990 字节，SHA-256 为 `1953cbbbf92889eda45c5bc206e3a95371559ad186f5ba3976c57d7dd18f2673`。在 Pi 分区提示中按专用区段判断，在启动时比对最终提示。保留其他来源的文本，出现冲突时只提示，不替换其他扩展的决定。
+r268 初次修订的单文件构建为 12,990 字节，SHA-256 为 `1953cbbbf92889eda45c5bc206e3a95371559ad186f5ba3976c57d7dd18f2673`。在 Pi 分区提示中按专用区段判断，在启动时比对最终提示。保留其他来源的文本，出现冲突时只提示，不替换其他扩展的决定。
 
 | 改变的条件 | 请求里有什么 | 提示 |
 | --- | --- | --- |
 | 两份文件分别引用标题和末段，或项目引用完整五段 | 专用区段五段齐全，另保留原文。引用全文时两处各有一份 | 无 |
-| 旁置扩展删除引文，或删除专用区段只保留引文 | 前者五段仍生效，后者仅有引文 | 仅后者提示缺失 |
+| 旁置扩展删除引文，或删除专用区段只保留引文 | 前者五段仍在专用区段，后者仅有引文 | 仅后者提示缺失 |
 | 同一会话中，固定提示的扩展后加载、撤掉、先加载 | 系统消息依次为 18、9,594、7,848 字节，五段依次缺失、完整、完整 | 仅首轮提示缺失 |
 | 3.3.20 预览先加载、后加载 | 前者保留旧版，后者仍可能混入两版元指导和行动段 | 两种顺序均提示重叠 |
 
 固定提示覆盖时，会话历史仍保留完整区段。三轮中启动时的文本、发送前的文本和本机实收摘要一致。16 次回环请求均已完成。另两次同时加载原开发构建与修订版，Pi 因重复注册同一选项在发请求前退出。试用前由 agent 核对安装登记和本次参数，避免重复加载。无法从纯文本确定每段来源时保留疑点。临时目录已清理。这里只核对提示送达，模型是否采用及用户收益仍待验证。
+
+**固定提示的后续复核。** 旧扩展和新版之间如果有其他扩展追加一句话，按末尾匹配会漏报。分区改为固定文本时，仅数全文出现次数还会混淆引文与入口。修订后构建为 12,766 字节，SHA-256 为 `b6e48aac72cc5438291bbc513834c7f0517abbdc271ee312cda74efe3a760656`。用四个隔离进程复核改动。先加载旧版再追加尾注，保留旧版和尾注并提示重叠。旧版后加载仍混载并提示。后置扩展将分区转为固定文本时，删除引用保留原区段无提示，移除原区段仅留引文会提示缺失。启动、发送前和实收文本的摘要逐例吻合。纯文本缺少来源标识时无法保证区分所有引文。
 
 <a id="pi-lifecycle-3321"></a>
 
@@ -94,6 +96,12 @@ r268 的单文件构建为 12,990 字节，SHA-256 为 `1953cbbbf92889eda45c5bc2
 
 在本仓库工作区，`dsh 0.2.2-rc.5` 的原生文件系统 Skill 提供方同时承认两个项目级发现根：`.dsh/skills/`（`project-dsh`，rank `100`）与 `.agents/skills/`（`project-agents`，rank `200`）。在本机对 `dsh 0.2.2-rc.5` 的零模型调用探测中，空工作区返回 `0` 项；仅放入 `.agents/skills/` 时返回 `project-agents`（rank `200`）；同时放入 `.dsh/skills/` 与 `.agents/skills/` 时两者均被发现，且同名 Skill 由 rank `100` 遮蔽 rank `200`。仓库受版本控制目录不预设 `.dsh/skills/` 或 `.agents/skills/`；做项目级试点时，优先装配到 `.dsh/skills/`（若按其它宿主约定单独放入 `.agents/skills/` 也能被发现，只需留意同名会被 `.dsh/skills/` 遮蔽）。
 
+<a id="dsh-source-3321"></a>
+
+**2026-12-15 · 目录未更新，正文会变吗？** 在 Windows 本机随附的 `dsh-tool-skill 0.3.0-rc.2` 上，给原生 `agent/pre-step` 和 `skill.execute` 提供模拟目录与会话。首次列出一项，把目录消息保留在可见历史中。再次读取、以及同名同描述从项目来源切换为用户来源时，新增目录消息均为零。再次调用 Skill 返回新目录和正文 V2。改变描述后新增一条目录消息。这个对照隔离了目录提示与正文获取，未启动模型，也没有推断真实文件监视器的刷新时机。
+
+[另一次真实选路对照](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7739786953)中，查台账时宿主选用领域 Skill，简单求和时直接读数据。两组同时改变了领域规则与 Accord 可用性，未观察到读取 Accord 正文。无法分离 Accord 的增益。比较时应保留相同的领域信息和工具，单独改变待验因素。下方装配示例沿用原版本的入口条件，新增换源时按需复核的指引。
+
 <a id="dsh-3321"></a>
 
 **2026-12-12 复验 3.3.21-dev.1。** 在独立目录按[当时的示例](https://github.com/yiheng8023/YIYUAN-Accord/blob/7294c07ef03081120fda64d6588a9c7a69f7aeea/research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)装配，使用 dsh 0.2.2-rc.5 随附的 FileSystemSkillProvider、SkillRegistry 和 renderSkillContent，关闭网络和模型调用。空目录发现 0 项。项目的 `.dsh`、`.agents` 和用户的 `.dsh`、`.agents` 四个根分别发现并加载 5 项 Skill，优先级依次为 100、200、400、500。项目与用户的 `.dsh` 同名时五项均选项目副本。按渲染结果的 `resourceBase.path` 定位入口随附的两份元指导，两份摘要均与源码一致。实际任务中模型是否读取并采用这些指引，仍需另验。
@@ -123,6 +131,9 @@ already present in this session. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Resolve links relative to this SKILL.md. Respect host instructions and the user's authority.
 Use the active dsh tools and the Skill roots the host actually loaded.
+If a source change or resume could affect this decision, check the relevant
+Skill's current content and resource base. A catalog entry can stay the same
+when the source changes. Keep unrelated work moving.
 For a missing capability, check alternatives in the active session and report any gap.
 """
 recovery = """

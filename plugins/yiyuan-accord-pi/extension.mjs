@@ -11,7 +11,7 @@ export default function accord(pi) {
     .replaceAll("[Chinese source](meta-guidance.zh-CN.md)", "Chinese source");
   const parts = guidance.map(inline);
   const section = parts.join("\n\n");
-  const copies = (text, fragment) => text.split(fragment).length - 1;
+  const framed = "<yiyuan_accord>\n" + section + "\n</yiyuan_accord>";
   const heading = parts[0].split("\n\n", 2).join("\n\n");
   const normalize = text => inline(text).replace(/\r\n/g, "\n");
   // An isolated caller can budget one more text request. Normal sessions
@@ -47,7 +47,7 @@ export default function accord(pi) {
         display: false}]};
     });
   }
-  let warned = false, pending, expectedHeadings, expectedCopies;
+  let warned = false, pending, expected;
   function warn(ctx, missing = false) {
     if (warned) return;
     warned = true;
@@ -63,27 +63,18 @@ export default function accord(pi) {
     const options = event.systemPromptOptions;
     pending = options ?? null;
     const slot = options?.sections?.yiyuan_accord;
-    expectedHeadings = copies(prompt, heading);
-    expectedCopies = copies(prompt, section);
     // A project file or a neighboring extension may quote any part of the Skill.
     if (options?.sections && options.forceSystemPrompt === undefined) {
-      if (slot !== undefined) {
-        expectedCopies = Math.max(1, expectedCopies);
-        if (slot !== section) warn(ctx);
-        return;
-      }
-      options.sections.yiyuan_accord = section;
-      expectedHeadings++;
-      expectedCopies++;
+      expected = framed;
+      if (slot === undefined) options.sections.yiyuan_accord = section;
+      else if (slot !== section) warn(ctx);
       return;
     }
-    // Fixed prompts bypass all sections. Older extensions append a complete block.
-    if (prompt.endsWith(section)) return;
-    if (slot !== undefined || (prompt.includes(heading) && prompt.endsWith(parts.at(-1)))) return warn(ctx);
-    const preloaded = prompt.endsWith(parts[0]);
-    if (!preloaded) expectedHeadings++;
-    expectedCopies++;
-    const addition = preloaded ? parts.slice(1).join("\n\n") : section;
+    // Fixed prompts bypass sections. Another handler can append text after a legacy block.
+    expected = prompt.includes(framed) ? framed : section;
+    if (prompt.includes(section)) return;
+    if (slot !== undefined || (prompt.includes(heading) && prompt.includes(parts.at(-1)))) return warn(ctx);
+    const addition = prompt.endsWith(parts[0]) ? parts.slice(1).join("\n\n") : section;
     if (options?.sections) options.sections.yiyuan_accord = addition;
     return { systemPrompt: [event.systemPrompt, addition].join("\n\n") };
   });
@@ -95,7 +86,10 @@ export default function accord(pi) {
     const prompt = normalize(ctx.getSystemPrompt());
     if (options?.sections && options.forceSystemPrompt === undefined) {
       if (options.sections.yiyuan_accord !== section || !prompt.includes(section)) warn(ctx, true);
-    } else if (copies(prompt, section) < expectedCopies) warn(ctx, true);
-    else if (copies(prompt, heading) > expectedHeadings) warn(ctx);
+    } else {
+      const at = prompt.indexOf(expected);
+      if (at < 0) warn(ctx, true);
+      else if (prompt.includes(heading, at + expected.length)) warn(ctx);
+    }
   });
 }

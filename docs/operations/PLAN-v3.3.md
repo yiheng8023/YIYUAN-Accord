@@ -24,7 +24,7 @@
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#scoped-changes-plan-3321)。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
-| DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
+| DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[0.3.0-rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)见宿主选用领域 Skill，尚不能分离 Accord 收益。在相同领域信息下核实际读取、恢复和交付，区分稳定渠道和预发行观察。 |
 
 <a id="guidance-impact-3321"></a>
 
@@ -36,7 +36,9 @@
 - **交付。** [盲读和揭盲复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7739623986)发现表格保留待批，草稿却已宣称联签通过。沿 `scenario:reusable-handoff-fragment` 核对人或下游 agent 会单独使用的片段。保留未决条件，不把宿主时钟当业务事实。下次比较片段单独交付后能否少一次重读或返工，记录新引入的负担。
 - **首次使用与社区共建。** [联合走查中英文 README 和首跳链接](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7739985993)。让新用户直接看到能得到什么、如何开始和哪些事须本人决定。用真实入口核对，不指定工具或操作步骤能否拿到可判断的第一份结果。开发者能从同一屏找到架构、复现依据和贡献方式。普通用户可以直接反馈使用障碍。宿主差异和安装细节供 agent 与有需要的人查阅。预览范围、个人信任和实际限制仍须说清。
 
-按 r267 的文件级检查只能把所有入口一起列出。复用原维护图、区段生成器和临时仓库，增加 Pi 来源判别、按段查询与相关回归测试。代码和测试合计 6,006,662 字节，较 r267 增加 6,646 字节。上限增加 8 KiB 至 6,324,224 字节，保留 5% 余量，文件数和主指令限制不变。冻结时复查收益和成本。19 项原案例定义摘要不变，两个新场景单列，尚无直接验收结论。
+- **恢复。** [Antigravity 1.5.31 的回件与复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7740188681)中，初次命令受阻后退出成功却没改清单，续接后完成独立项并保持暂停。启动后台工作也可能只留下占位答复。按实际交付判断。目标和写者都相同仍可能有多次尝试，旧回执不能结清新操作。需核本次操作身份及其结果。
+
+复用原维护图、区段生成器和临时仓库，增加 Pi 来源判别、按段查询与相关回归测试。代码和测试合计 6,007,633 字节，较 r267 增加 7,617 字节。上限增加 8 KiB 至 6,324,224 字节，保留 5% 余量，文件数和主指令限制不变。冻结时复查收益和成本。19 项原案例定义摘要不变，两个新场景单列，尚无直接验收结论。
 
 <a id="parent-range-3321"></a>
 

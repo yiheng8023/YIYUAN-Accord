@@ -129,6 +129,22 @@ class PiExtensionTests(unittest.TestCase):
                 const translations = ["Chinese source", "[Chinese source](meta-guidance.zh-CN.md)"];
                 const legacy = translations.map(link => full.replace("Canonical English guidance. Chinese translation.",
                                                "English translation of the " + link + "."));
+                for (const text of [full + "\\n", legacy[0] + "\\nKeep host guidance."]) {
+                  const log = [], opts = {sections:{}, forceSystemPrompt:text};
+                  if (load().before_agent_start({systemPrompt:text,systemPromptOptions:opts},
+                      {hasUI:true,ui:{notify:msg=>log.push(msg)}}) || log.length !== Number(text.endsWith("Keep host guidance.")))
+                    throw Error("suffix hid an earlier extension");
+                }
+                for (const keep of [true, false]) {
+                  const ext = load(), opts = {sections:{}}, log = [];
+                  const show = () => keep ? "<yiyuan_accord>\\n" + duty + "\\n</yiyuan_accord>" : quote + duty;
+                  const ctx = {hasUI:true,ui:{notify:msg=>log.push(msg)},getSystemPrompt:show};
+                  ext.before_agent_start({systemPrompt: keep ? duty : base, systemPromptOptions:opts}, ctx);
+                  if (!keep) delete opts.sections.yiyuan_accord;
+                  opts.forceSystemPrompt = show();
+                  ext.agent_start({},ctx);
+                  if (log.length !== Number(!keep)) throw Error("fixed prompt lost provenance");
+                }
                 for (const older of [...legacy, previous]) {
                   // Legacy translations can append a whole copy. A newer peer
                   // checks the section even when only one duty has changed.

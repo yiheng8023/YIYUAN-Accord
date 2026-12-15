@@ -295,8 +295,11 @@ verification sections of the ordinary-task guidance.
 A second path can supply [both versions of the guidance](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321).
 
 At [`before_agent_start`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#before_agent_start)
-the extension adds missing guidance in its own prompt section so later
-extensions can still add theirs. It appends text when Pi supplies a fixed
+the extension uses Pi's dedicated section. A project file quoting part
+or all of the guidance stays intact. If a later handler replaces the
+section, Accord can [warn at agent start](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-source-3321).
+The session history alone may still show the original prompt.
+The extension appends text when Pi supplies a fixed
 prompt or no sections. Where sections exist it also reserves its slot on
 a fixed prompt so a second compatible copy sees the first. A detected
 conflict keeps the earlier text and warns once. Older extensions that ignore
