@@ -270,6 +270,15 @@ class DevelopmentEvidenceTests(unittest.TestCase):
             })
         return {"records": records, "reviewBundle": review}
 
+    def on_observe(self, revise):
+        """Change only the initial observation. Rechecks use the original observer."""
+        def observer(request):
+            result = self.observer(request)
+            if request["phase"] == "observe":
+                revise(result)
+            return result
+        return observer
+
     def test_bound_observer_results_are_admitted_but_external_release_gates_remain(self):
         report = verify_product(self.root, evidence=self.observer)
         self.assertEqual(report["evidenceAdmission"]["acceptedCases"], ["claude-code", "codex"])
@@ -280,18 +289,15 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         self.assertIn("caller", report["evidenceAdmission"]["trustBoundary"])
 
     def test_declared_review_duties_can_share_reviewers_with_disclosed_context(self):
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                for index, review in enumerate(result["reviewBundle"]["reviews"]):
-                    review["reviewerId"] = "fixture-reviewer-" + str(index // 2)
-                    if index % 2:
-                        review["context"].update(history="inherited-history-disclosed",
-                                                environment="shared-environment-disclosed",
-                                                accordExposure="present-disclosed")
-            return result
+        def revise(result):
+            for index, review in enumerate(result["reviewBundle"]["reviews"]):
+                review["reviewerId"] = "fixture-reviewer-" + str(index // 2)
+                if index % 2:
+                    review["context"].update(history="inherited-history-disclosed",
+                                            environment="shared-environment-disclosed",
+                                            accordExposure="present-disclosed")
 
-        report = verify_product(self.root, evidence=observer)
+        report = verify_product(self.root, evidence=self.on_observe(revise))
         self.assertTrue(report["repositoryCandidateReady"], report["errors"])
 
     def impact_contract(self):
@@ -378,13 +384,10 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(report['impactAssessment'], 'complete-for-bound-scopes')
 
     def test_review_context_cannot_be_both_no_accord_and_accord_exposed(self):
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                result["reviewBundle"]["reviews"][0]["context"]["accordExposure"] = "present-disclosed"
-            return result
+        def revise(result):
+            result["reviewBundle"]["reviews"][0]["context"]["accordExposure"] = "present-disclosed"
 
-        self.assertFalse(verify_product(self.root, evidence=observer)["repositoryCandidateReady"])
+        self.assertFalse(verify_product(self.root, evidence=self.on_observe(revise))["repositoryCandidateReady"])
 
     def test_evidence_that_expires_during_recheck_cannot_qualify(self):
         class Clock(datetime):
@@ -429,23 +432,17 @@ class DevelopmentEvidenceTests(unittest.TestCase):
     def capture_records(self):
         captured = []
 
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                captured.extend(copy.deepcopy(result["records"]))
-            return result
+        def revise(result):
+            captured.extend(copy.deepcopy(result["records"]))
 
-        report = verify_product(self.root, evidence=observer)
+        report = verify_product(self.root, evidence=self.on_observe(revise))
         self.assertTrue(report["repositoryCandidateReady"], report["errors"])
         return captured
 
     def replay(self, records):
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                result["records"] = copy.deepcopy(records)
-            return result
-        return verify_product(self.root, evidence=observer)
+        def revise(result):
+            result["records"] = copy.deepcopy(records)
+        return verify_product(self.root, evidence=self.on_observe(revise))
 
     def test_shared_admission_rule_change_invalidates_earlier_records(self):
         for field in ("rule", "requiredCoverage"):
@@ -466,14 +463,11 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         committed = int(self.git("show", "-s", "--format=%ct", "HEAD"))
         before = datetime.fromtimestamp(committed - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                for review in result["reviewBundle"]["reviews"]:
-                    review["reviewedAt"] = before
-            return result
+        def revise(result):
+            for review in result["reviewBundle"]["reviews"]:
+                review["reviewedAt"] = before
 
-        report = verify_product(self.root, evidence=observer)
+        report = verify_product(self.root, evidence=self.on_observe(revise))
         self.assertFalse(report["repositoryCandidateReady"])
         self.assertTrue(any("review" in e for e in report["errors"]))
 
@@ -485,16 +479,13 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         for scope in contract["acceptance"]["admission"]["scopes"]:
             scope["claims"] = ["function"]
 
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                for record in result["records"]:
-                    del record["facts"]["comparison"]
-            return result
+        def revise(result):
+            for record in result["records"]:
+                del record["facts"]["comparison"]
 
         with self.history():
             self.commit_contract(contract)
-            report = verify_product(self.root, evidence=observer)
+            report = verify_product(self.root, evidence=self.on_observe(revise))
         self.assertTrue(report["functionalCompletion"], report["errors"])
         self.assertEqual(report["incrementalValue"], "unverified")
         self.assertFalse(report["repositoryCandidateReady"])
@@ -664,14 +655,11 @@ class DevelopmentEvidenceTests(unittest.TestCase):
             old = self.git("rev-parse", "HEAD")
             self.commit_contract(self.contract)
 
-            def observer(request):
-                result = self.observer(request)
-                if request["phase"] == "observe":
-                    for record in result["records"]:
-                        record["evaluatedRevision"] = old
-                return result
+            def revise(result):
+                for record in result["records"]:
+                    record["evaluatedRevision"] = old
 
-            report = verify_product(self.root, evidence=observer)
+            report = verify_product(self.root, evidence=self.on_observe(revise))
         self.assertEqual(report["evidenceAdmission"]["acceptedCases"], [])
 
     def test_record_rejection_preserves_only_the_unaffected_case(self):
@@ -701,12 +689,9 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         )
         for name, reason, change in changes:
             with self.subTest(reason=name):
-                def observer(request):
-                    result = self.observer(request)
-                    if request["phase"] == "observe":
-                        change(next(r for r in result["records"] if r["case"] == "codex"))
-                    return result
-                report = verify_product(self.root, evidence=observer)
+                def revise(result):
+                    change(next(r for r in result["records"] if r["case"] == "codex"))
+                report = verify_product(self.root, evidence=self.on_observe(revise))
                 self.assertFalse(report["repositoryCandidateReady"])
                 admission = report["evidenceAdmission"]
                 self.assertIsNotNone(admission, report["errors"])
@@ -718,15 +703,12 @@ class DevelopmentEvidenceTests(unittest.TestCase):
     def test_duplicate_and_missing_records_never_close_coverage(self):
         for duplicate in (True, False):
             with self.subTest(duplicate=duplicate):
-                def observer(request):
-                    result = self.observer(request)
-                    if request["phase"] == "observe":
-                        if duplicate:
-                            result["records"].append(copy.deepcopy(result["records"][0]))
-                        else:
-                            result["records"].pop(0)
-                    return result
-                report = verify_product(self.root, evidence=observer)
+                def revise(result):
+                    if duplicate:
+                        result["records"].append(copy.deepcopy(result["records"][0]))
+                    else:
+                        result["records"].pop(0)
+                report = verify_product(self.root, evidence=self.on_observe(revise))
                 self.assertFalse(report["repositoryCandidateReady"])
                 self.assertEqual(report["evidenceAdmission"]["acceptedCases"], ["claude-code"])
                 self.assertTrue(report["evidenceAdmission"]["openCoverage"]["codex"]["claims"]["function"]["duties"])
@@ -804,15 +786,12 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 revision = self.git("rev-parse", "HEAD")
                 self.commit_contract(self.contract)
 
-                def observer(request):
-                    result = self.observer(request)
-                    if request["phase"] == "observe":
-                        record = next(r for r in result["records"] if r["case"] == "codex")
-                        case = admission_row(prior, "cases", "codex")
-                        record.update(evaluatedRevision=revision, definitionSha256=_definition(prior, case))
-                    return result
+                def revise(result):
+                    record = next(r for r in result["records"] if r["case"] == "codex")
+                    case = admission_row(prior, "cases", "codex")
+                    record.update(evaluatedRevision=revision, definitionSha256=_definition(prior, case))
 
-                report = verify_product(self.root, evidence=observer)
+                report = verify_product(self.root, evidence=self.on_observe(revise))
                 self.assertFalse(report["repositoryCandidateReady"])
                 self.assertEqual(report["evidenceAdmission"]["acceptedCases"], ["claude-code"])
 
