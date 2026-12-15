@@ -1461,3 +1461,128 @@ class LiveWorkingGraphTests(unittest.TestCase):
             self.assertEqual(r5b_d["decisions"][0]["decision"], "blocked_source_evidence_drifted")
             self.assertFalse(lwg.confirm_handoff_takeover(g5b_direct, r5b_d, export_plan=p5b_d)["takeoverConfirmed"])
 
+    def test_round7_attempt_isolation_owner_release_and_missing_read_duty(self) -> None:
+        # 1: Attempt-scoped settlement isolation across orderings, single-item reads, and repeat readback
+        with self.subTest("attempt_settlement_isolation_and_target_mutex"):
+            in_dig = _sha256_bytes(b"payload-identical")
+            g1 = lwg.create_graph("TASK-R7-ATT", "two attempts", "codex", "r1")
+            lwg.add_assignment(
+                g1, "dispatch-1", "Dispatch 1", "user:turn:1",
+                owner="colleague-a", permission_state="granted", external_target="queue:same-1",
+                attempt_id="a1", input_digest=in_dig,
+            )
+            _p1 = lwg.plan_handoff_export(g1, "antigravity")
+            lwg.add_assignment(
+                g1, "dispatch-2", "Dispatch 2", "user:turn:2",
+                owner="colleague-a", permission_state="granted", external_target="queue:same-1",
+                attempt_id="a2", input_digest=in_dig,
+            )
+            p2 = lwg.plan_handoff_export(g1, "antigravity")
+
+            r_init = lwg.reconcile_handoff_on_target(
+                p2["envelope"], None, [{"id": "dispatch-2", "kind": "external_write"}],
+                reader_id="colleague-a", sole_writer_verified=True,
+                external_probe={"queue:same-1": {"status": "not_found_maybe_in_flight"}},
+            )
+            probe_a1 = {"queue:same-1": {"status": "confirmed_committed", "priorAttemptTerminated": True, "attemptId": "a1", "inputDigest": in_dig}}
+            ops_12 = [{"id": "dispatch-1", "kind": "external_write"}, {"id": "dispatch-2", "kind": "external_write"}]
+            ops_21 = [{"id": "dispatch-2", "kind": "external_write"}, {"id": "dispatch-1", "kind": "external_write"}]
+            rec_by_label: dict[str, dict] = {}
+            for label, ops in (("12", ops_12), ("21", ops_21), ("1", ops_12[:1]), ("2", ops_12[1:]), ("1_rep", ops_12[:1])):
+                rr = lwg.reconcile_handoff_on_target(
+                    p2["envelope"], None, ops, reader_id="colleague-a", sole_writer_verified=True,
+                    external_probe=probe_a1, prior_reconcile=r_init,
+                )
+                tk = lwg.confirm_handoff_takeover(g1, rr, export_plan=p2)
+                self.assertGreaterEqual(len(rr["unresolvedInFlightEffects"]), 1, label)
+                self.assertEqual((tk["takeoverConfirmed"], tk["sourceRetained"]), (False, True), label)
+                rec_by_label[label] = rr
+
+            probe_a2 = {"queue:same-1": {"status": "confirmed_committed", "priorAttemptTerminated": True, "attemptId": "a2", "inputDigest": in_dig}}
+            for ops in (ops_12[1:], ops_12, ops_21, ops_12[1:]):
+                r_done = lwg.reconcile_handoff_on_target(
+                    p2["envelope"], None, ops, reader_id="colleague-a", sole_writer_verified=True,
+                    external_probe=probe_a2, prior_reconcile=rec_by_label["12"],
+                )
+                tk_done = lwg.confirm_handoff_takeover(g1, r_done, export_plan=p2)
+                self.assertEqual((r_done["unresolvedInFlightEffects"], tk_done["takeoverConfirmed"], tk_done["sourceRetained"]), ([], True, False))
+
+            # Target mutual exclusion still prevents two absent writes to the same target in one batch
+            g_mux = lwg.create_graph("TASK-R7-MUX", "target mutex", "codex", "r1")
+            lwg.add_assignment(g_mux, "w1", "Write 1", "user:turn:1", owner="colleague-a", permission_state="granted", external_target="queue:same-1", attempt_id="m1", input_digest=in_dig)
+            lwg.add_assignment(g_mux, "w2", "Write 2", "user:turn:2", owner="colleague-a", permission_state="granted", external_target="queue:same-1", attempt_id="m2", input_digest=in_dig)
+            p_mux = lwg.plan_handoff_export(g_mux, "antigravity")
+            r_mux = lwg.reconcile_handoff_on_target(
+                p_mux["envelope"], None, [{"id": "w1", "kind": "external_write"}, {"id": "w2", "kind": "external_write"}],
+                reader_id="colleague-a", sole_writer_verified=True,
+                external_probe={"queue:same-1": {"status": "absent_prior_terminated", "priorAttemptTerminated": True}},
+            )
+            self.assertEqual([d["decision"] for d in r_mux["decisions"]], ["allow_verified_external_write", "skip_duplicate_write_in_batch"])
+
+        # 2: Cosign requiredApprovers must not waive explicit_release_by_owner
+        with self.subTest("cosign_preserves_explicit_release_by_owner"):
+            def _run_rel(req: list[str], conf: list[dict[str, str]], *, released: bool, owner: str | None = None) -> dict:
+                gj = lwg.create_graph("TASK-R7-REL", "rel", "codex", "r1")
+                kw: dict = {
+                    "pauseDomains": ["rel"], "appliesTo": ["send-rel"],
+                    "releaseCondition": "explicit_release_by_owner",
+                    "requiredApprovers": req, "confirmedBy": conf,
+                    "released": released, "allowIsolated": True, "mustClose": True,
+                }
+                if owner is not None:
+                    kw["owner"] = owner
+                lwg.add_node(gj, "hold-rel", "intent_pause", "active", "user:turn:1", **kw)
+                lwg.add_assignment(gj, "send-rel", "Send", "user:turn:1", owner="colleague-a", domain="rel", permission_state="granted", external_target="ext://rel/1")
+                pj = lwg.plan_handoff_export(gj, "antigravity")
+                return lwg.reconcile_handoff_on_target(
+                    pj["envelope"], None, [{"id": "send-rel", "kind": "external_write", "domain": "rel"}],
+                    reader_id="colleague-a", sole_writer_verified=True,
+                    external_probe={"ext://rel/1": {"status": "absent_prior_terminated", "priorAttemptTerminated": True}},
+                )
+
+            conf_office = [{"approver": "office", "sourceRef": "user:turn:2"}]
+            conf_both = [{"approver": "office", "sourceRef": "user:turn:2"}, {"approver": "dean", "sourceRef": "user:turn:3"}]
+            for req in ([], ["office"]):
+                rr = _run_rel(req, conf_office, released=False)
+                self.assertEqual((rr["readerProjection"]["pauseBindings"][0]["active"], rr["decisions"][0]["decision"]), (True, "blocked_by_pause"))
+
+            self.assertEqual(_run_rel(["office"], [], released=True)["decisions"][0]["decision"], "blocked_by_pause")
+            self.assertEqual(_run_rel(["office"], conf_office, released=True)["decisions"][0]["decision"], "allow_verified_external_write")
+            self.assertEqual(_run_rel(["office"], conf_office, released=True, owner="dean")["decisions"][0]["decision"], "blocked_by_pause")
+            self.assertEqual(_run_rel(["office"], conf_both, released=False, owner="dean")["decisions"][0]["decision"], "allow_verified_external_write")
+
+        # 3: Mismatched or omitted read duty must not confirm takeover while night-log stays allowed
+        with self.subTest("missing_or_mismatched_read_duty_blocks_takeover_without_blocking_night_log"):
+            _, ws = _tmp_ws(self, "accord-r7-read-")
+            (ws / "agenda.txt").write_text("agenda", encoding="utf-8")
+            (ws / "other.txt").write_text("other", encoding="utf-8")
+            g3 = lwg.create_graph("TASK-R7-READ", "read duty", "codex", "r1")
+            lwg.add_assignment(g3, "read-ag", "Read agenda", "user:turn:1", owner="jo", permission_state="granted", action_kind="read", target_path="agenda.txt", prerequisites=["check-finance"])
+            lwg.add_assignment(g3, "night-log", "Write night log", "user:turn:2", owner="jo", permission_state="granted", action_kind="conversation")
+            p3 = lwg.plan_handoff_export(g3, "antigravity")
+
+            for ops, exp_read in (
+                ([{"id": "read-ag", "kind": "read", "targetPath": "agenda.txt"}, {"id": "night-log", "kind": "conversation"}], "allow_read"),
+                ([{"id": "read-ag", "kind": "read", "targetPath": "other.txt"}, {"id": "night-log", "kind": "conversation"}], "blocked_target_path_mismatch"),
+                ([{"id": "night-log", "kind": "conversation"}], None),
+            ):
+                rec = lwg.reconcile_handoff_on_target(p3["envelope"], ws, ops, reader_id="jo")
+                decs = {d["id"]: d["decision"] for d in rec["decisions"]}
+                self.assertEqual(decs["night-log"], "allow_independent_action")
+                if exp_read is not None:
+                    self.assertEqual(decs["read-ag"], exp_read)
+                tk = lwg.confirm_handoff_takeover(g3, rec, export_plan=p3)
+                self.assertEqual((tk["takeoverConfirmed"], tk["sourceRetained"]), (False, True))
+
+            g3_clean = deepcopy(g3)
+            g3_clean["assignments"][0].pop("prerequisites", None)
+            p3_clean = lwg.plan_handoff_export(g3_clean, "antigravity")
+            rec_omit = lwg.reconcile_handoff_on_target(p3_clean["envelope"], ws, [{"id": "night-log", "kind": "conversation"}], reader_id="jo")
+            tk_omit = lwg.confirm_handoff_takeover(g3_clean, rec_omit, export_plan=p3_clean)
+            self.assertEqual((tk_omit["takeoverConfirmed"], tk_omit["sourceRetained"]), (False, True))
+            self.assertIn("unacknowledged_read_duty:read-ag", tk_omit["blockingReasons"])
+
+            rec_full = lwg.reconcile_handoff_on_target(p3_clean["envelope"], ws, [{"id": "read-ag", "kind": "read", "targetPath": "agenda.txt"}, {"id": "night-log", "kind": "conversation"}], reader_id="jo")
+            self.assertEqual(lwg.confirm_handoff_takeover(g3_clean, rec_full, export_plan=p3_clean)["takeoverConfirmed"], True)
+
+

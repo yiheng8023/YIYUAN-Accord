@@ -816,11 +816,19 @@ def _evaluate_pause_binding(
     explicit_released = binding.get("released") is True
     unsatisfied_rc: str | None = None
     approvers_ok = True if not all_required else (not missing_approvers)
-    if rc in _PURE_APPROVAL_CONDITIONS:
-        if auth_approvers or not all_required:
-            rc_ok = explicit_released or (bool(auth_approvers) and bool(confirmed_set & set(auth_approvers)))
+    explicit_owners = ([owner_val] if owner_val else []) + release_owners
+    if rc == "explicit_release_by_owner":
+        if explicit_owners and not auth_approvers:
+            rc_ok = all(o in confirmed_set for o in explicit_owners)
         else:
-            rc_ok = approvers_ok
+            rc_ok = explicit_released or (bool(auth_approvers) and bool(confirmed_set & set(auth_approvers)))
+        if not rc_ok:
+            unsatisfied_rc = rc
+    elif rc in _PURE_APPROVAL_CONDITIONS:
+        if all_required:
+            rc_ok = approvers_ok and (not auth_approvers or explicit_released or bool(confirmed_set & set(auth_approvers)))
+        else:
+            rc_ok = explicit_released or (bool(auth_approvers) and bool(confirmed_set & set(auth_approvers)))
         if not rc_ok:
             unsatisfied_rc = rc
     elif rc:
@@ -1763,6 +1771,14 @@ def confirm_handoff_takeover(
         "blocked_action_not_authorized_for_external_target",
         "blocked_action_kind_mismatch",
         "blocked_action_domain_mismatch",
+        "blocked_target_path_mismatch",
+        "blocked_unsafe_path",
+        "blocked_not_assigned_owner",
+        "blocked_permission_not_granted",
+        "blocked_protected_target",
+        "blocked_protected_target_drift",
+        "blocked_ambiguous_target_identity",
+        "blocked_missing_external_target",
         "blocked_source_evidence_drifted",
         "blocked_source_evidence_conflict",
         "blocked_source_evidence_unverified",
@@ -1983,7 +1999,9 @@ def confirm_handoff_takeover(
 
     for dec in valid_decisions:
         if dec.get("decision") == "allow_read" and dec.get("dutySatisfied") is False:
-            blocking.append(f"read_duty_prerequisites_unsatisfied:{_require_str(dec.get('id')) or ''}")
+            reason = f"read_duty_prerequisites_unsatisfied:{_require_str(dec.get('id')) or ''}"
+            if reason not in blocking:
+                blocking.append(reason)
 
     grounded_decisions = [d for d in valid_decisions if _is_grounded_decision(d)]
     if not grounded_decisions:
@@ -1991,11 +2009,20 @@ def confirm_handoff_takeover(
     if owned_assignments and not any(_require_str(d.get("id")) in owned_assignments for d in grounded_decisions):
         blocking.append("receiver_assigned_duties_unacknowledged")
 
+    grounded_by_id: dict[str, list[Mapping[str, Any]]] = {}
+    for gdec in grounded_decisions:
+        gid = _require_str(gdec.get("id"))
+        if gid:
+            grounded_by_id.setdefault(gid, []).append(gdec)
+
+    raw_ext_statuses = [
+        st for st in reconcile_result.get("externalEffectStatuses", ())
+        if isinstance(st, Mapping) and _require_str(st.get("externalTarget"))
+    ]
     ext_states_by_target: dict[str, set[str]] = {}
-    for st in reconcile_result.get("externalEffectStatuses", ()):
-        if isinstance(st, Mapping) and _require_str(st.get("externalTarget")):
-            tgt_s = str(st["externalTarget"]).strip()
-            ext_states_by_target.setdefault(tgt_s, set()).add(str(st.get("state", "")))
+    for st in raw_ext_statuses:
+        tgt_s = str(st["externalTarget"]).strip()
+        ext_states_by_target.setdefault(tgt_s, set()).add(str(st.get("state", "")))
 
     ack_block_decisions = {
         "blocked_by_pause",
@@ -2011,6 +2038,83 @@ def confirm_handoff_takeover(
             if dtgt:
                 ack_paused_targets.add(dtgt)
 
+    sole_verified = reconcile_result.get("soleWriterVerified") is True
+
+    def _ext_status_matches_asgn(
+        st: Mapping[str, Any],
+        aid_val: str,
+        asgn_ext: str,
+        asgn_att: str | None,
+        asgn_inp: str | None,
+    ) -> bool:
+        if _require_str(st.get("externalTarget")) != asgn_ext:
+            return False
+        st_id = _require_str(st.get("id"))
+        st_att = _require_str(st.get("attemptId"))
+        st_inp = _require_str(st.get("inputDigest"))
+        if asgn_att:
+            if st_att:
+                if st_att != asgn_att:
+                    return False
+            elif st_id != aid_val:
+                return False
+        elif st_id and st_id not in (aid_val, asgn_ext):
+            return False
+        if asgn_inp and st_inp and st_inp != asgn_inp:
+            return False
+        return True
+
+    covered_ext_targets_by_asgn: set[str] = set()
+    for aid_val in sorted(owned_assignments):
+        asgn = owned_assignments[aid_val]
+        asgn_kind = _require_str(asgn.get("actionKind")) or _require_str(asgn.get("kind"))
+        asgn_ext = _require_str(asgn.get("externalTarget"))
+        asgn_path = _require_str(asgn.get("targetPath"))
+        asgn_prereqs = _safe_str_items(asgn.get("prerequisites"))
+        asgn_perm = _require_str(asgn.get("permissionState"))
+        asgn_att = _require_str(asgn.get("attemptId"))
+        asgn_inp = _require_str(asgn.get("inputDigest"))
+        aid_grounded = grounded_by_id.get(aid_val, ())
+
+        if asgn_kind == "read":
+            if asgn_prereqs and any(
+                r in active_bindings or r in facts_by_id or r not in confirmed_prereq_ids
+                for r in asgn_prereqs
+            ):
+                reason = f"read_duty_prerequisites_unsatisfied:{aid_val}"
+                if reason not in blocking:
+                    blocking.append(reason)
+            if not aid_grounded:
+                blocking.append(f"unacknowledged_read_duty:{aid_val}")
+        elif asgn_ext:
+            covered_ext_targets_by_asgn.add(asgn_ext)
+            matching_states = {
+                str(st.get("state", ""))
+                for st in raw_ext_statuses
+                if _ext_status_matches_asgn(st, aid_val, asgn_ext, asgn_att, asgn_inp)
+            }
+            settled_by_decision = any(
+                d.get("decision") == "reuse_existing_external_effect"
+                and d.get("settled") is True
+                and _require_str(d.get("externalTarget")) == asgn_ext
+                and (not asgn_att or _require_str(d.get("attemptId")) == asgn_att)
+                for d in aid_grounded
+            )
+            paused_by_decision = any(d.get("decision") in ack_block_decisions for d in aid_grounded)
+            if "confirmed_committed_settled" in matching_states or settled_by_decision:
+                if not sole_verified:
+                    blocking.append(f"sole_writer_unverified_for_external_takeover:{asgn_ext}")
+            elif paused_by_decision:
+                if not sole_verified:
+                    blocking.append(f"sole_writer_unverified_for_external_takeover:{asgn_ext}")
+            elif "authorized_not_yet_executed" in matching_states:
+                blocking.append(f"external_write_authorized_not_yet_executed:{asgn_ext}")
+            else:
+                blocking.append(f"unacknowledged_external_assignment:{aid_val}:{asgn_ext}")
+        elif asgn_path or asgn_prereqs or asgn_perm != "granted":
+            if not aid_grounded:
+                blocking.append(f"unacknowledged_assignment_duty:{aid_val}")
+
     known_ext = set(ext_targets_set)
     required_ext_targets = set(ext_target_by_aid.values())
     for lock in current_env.get("unknownLocks", ()):
@@ -2025,8 +2129,7 @@ def confirm_handoff_takeover(
             elif ts in ext_target_by_aid:
                 required_ext_targets.add(ext_target_by_aid[ts])
 
-    sole_verified = reconcile_result.get("soleWriterVerified") is True
-    for req_tgt in sorted(required_ext_targets):
+    for req_tgt in sorted(required_ext_targets - covered_ext_targets_by_asgn):
         states = ext_states_by_target.get(req_tgt, set())
         if "confirmed_committed_settled" in states:
             if not sole_verified:
@@ -2886,11 +2989,14 @@ def reconcile_handoff_on_target(
         for a in envelope.get("assignments", ())
         if isinstance(a, Mapping) and a.get("id")
     }
-    assignments_by_ext = {
-        str(a.get("externalTarget")): dict(a)
-        for a in envelope.get("assignments", ())
-        if isinstance(a, Mapping) and a.get("externalTarget")
-    }
+    assignments_by_ext: dict[str, dict[str, Any]] = {}
+    assignments_by_ext_list: dict[str, list[dict[str, Any]]] = {}
+    for a in envelope.get("assignments", ()):
+        if isinstance(a, Mapping) and _require_str(a.get("externalTarget")):
+            ext_k = str(a["externalTarget"]).strip()
+            rec_a = dict(a)
+            assignments_by_ext[ext_k] = rec_a
+            assignments_by_ext_list.setdefault(ext_k, []).append(rec_a)
     norm_reader = reader_id.strip() if isinstance(reader_id, str) and reader_id.strip() else None
 
     blocked_action_ids_from_unknown: set[str] = set()
@@ -2940,14 +3046,120 @@ def reconcile_handoff_on_target(
     blocked_actions = 0
     allowed_actions = 0
     allowed_target_keys: list[tuple[str, frozenset[tuple[Any, ...]], Path | None, set[tuple[Any, ...]], set[tuple[Any, ...]]]] = []
-    batch_external_state: dict[str, str] = {}
+    batch_allowed_write_targets: set[str] = set()
+    batch_attempt_state: dict[tuple[str, str, str], str] = {}
     external_effect_statuses: list[dict[str, Any]] = []
-    settled_targets_this_round: set[str] = set()
+    settled_keys_this_round: set[tuple[str, str, str]] = set()
+    settled_aids_this_round: set[str] = set()
+    settled_unscoped_targets_this_round: set[str] = set()
+    decided_aids_this_round: set[str] = set()
+    prior_settled_keys: set[tuple[str, str, str]] = set()
     unresolved_in_flight: list[dict[str, Any]] = []
     converged_unknown_locks: list[dict[str, Any]] = []
     converged_unknown_targets: set[str] = set()
     has_local_action_target = False
     read_action_uncertain_meta = False
+
+    def _append_ext_status(
+        target_uri: str,
+        state: str,
+        *,
+        aid: str | None = None,
+        expected_attempt: str | None = None,
+        expected_input_digest: str | None = None,
+    ) -> None:
+        key = (
+            _require_str(aid) or "",
+            target_uri,
+            _require_str(expected_attempt) or "",
+            _require_str(expected_input_digest) or "",
+            state,
+        )
+        for st in external_effect_statuses:
+            existing_key = (
+                _require_str(st.get("id")) or "",
+                _require_str(st.get("externalTarget")) or "",
+                _require_str(st.get("attemptId")) or "",
+                _require_str(st.get("inputDigest")) or "",
+                str(st.get("state", "")),
+            )
+            if existing_key == key:
+                return
+        item: dict[str, Any] = {"externalTarget": target_uri, "state": state}
+        if _require_str(aid):
+            item["id"] = _require_str(aid)
+        if _require_str(expected_attempt):
+            item["attemptId"] = _require_str(expected_attempt)
+        if _require_str(expected_input_digest):
+            item["inputDigest"] = _require_str(expected_input_digest)
+        external_effect_statuses.append(item)
+
+    if isinstance(prior_reconcile, Mapping):
+        prior_task = _require_str(prior_reconcile.get("taskId"))
+        prior_digest = _require_str(prior_reconcile.get("handoffDigest"))
+        prior_plan_id = _require_str(prior_reconcile.get("planId"))
+        cur_plan_id = _require_str(envelope.get("planId"))
+        if prior_task == env_task_id and prior_digest == handoff_digest and prior_plan_id == cur_plan_id:
+            for st in prior_reconcile.get("externalEffectStatuses", ()):
+                if not isinstance(st, Mapping) or st.get("state") != "confirmed_committed_settled":
+                    continue
+                ptgt = _require_str(st.get("externalTarget"))
+                pid = _require_str(st.get("id"))
+                patt = _require_str(st.get("attemptId"))
+                pinp = _require_str(st.get("inputDigest"))
+                if not ptgt:
+                    continue
+                matched_asgn = None
+                if pid and pid in assignments_by_id:
+                    cand = assignments_by_id[pid]
+                    if (
+                        _require_str(cand.get("externalTarget")) == ptgt
+                        and (_require_str(cand.get("attemptId")) or None) == (patt or None)
+                        and (_require_str(cand.get("inputDigest")) or None) == (pinp or None)
+                    ):
+                        matched_asgn = cand
+                elif not patt and not pinp and ptgt in assignments_by_ext:
+                    cand = assignments_by_ext[ptgt]
+                    if not _require_str(cand.get("attemptId")) and not _require_str(cand.get("inputDigest")):
+                        matched_asgn = cand
+                if matched_asgn is not None:
+                    pkey = (ptgt, patt or "", pinp or "")
+                    prior_settled_keys.add(pkey)
+                    _append_ext_status(
+                        ptgt,
+                        "confirmed_committed_settled",
+                        aid=pid,
+                        expected_attempt=patt,
+                        expected_input_digest=pinp,
+                    )
+
+    def _select_probe_record(
+        probe_raw: Any,
+        expected_attempt: str | None,
+        expected_input_digest: str | None,
+    ) -> Any:
+        if isinstance(probe_raw, (list, tuple)):
+            mappings = [item for item in probe_raw if isinstance(item, Mapping)]
+            if not mappings:
+                return None
+            if expected_attempt:
+                for item in mappings:
+                    if _require_str(item.get("attemptId")) == expected_attempt and (
+                        not expected_input_digest
+                        or not _require_str(item.get("inputDigest"))
+                        or _require_str(item.get("inputDigest")) == expected_input_digest
+                    ):
+                        return item
+            elif expected_input_digest:
+                for item in mappings:
+                    if _require_str(item.get("inputDigest")) == expected_input_digest:
+                        return item
+            else:
+                for item in mappings:
+                    if item.get("status") == "confirmed_committed":
+                        return item
+            return mappings[0]
+        return probe_raw
 
     def _settle_external_probe(
         target_uri: str,
@@ -2958,16 +3170,18 @@ def reconcile_handoff_on_target(
         expected_attempt: str | None = None,
         expected_input_digest: str | None = None,
     ) -> tuple[dict[str, Any], str]:
-        if isinstance(probe_rec, Mapping) and probe_rec.get("status") == "confirmed_committed":
-            probe_attempt = _require_str(probe_rec.get("attemptId"))
-            probe_input = _require_str(probe_rec.get("inputDigest"))
+        selected_rec = _select_probe_record(probe_rec, expected_attempt, expected_input_digest)
+        att_key = (target_uri, _require_str(expected_attempt) or "", _require_str(expected_input_digest) or "")
+        if isinstance(selected_rec, Mapping) and selected_rec.get("status") == "confirmed_committed":
+            probe_attempt = _require_str(selected_rec.get("attemptId"))
+            probe_input = _require_str(selected_rec.get("inputDigest"))
             attempt_mismatch = bool(expected_attempt and probe_attempt != expected_attempt)
             input_mismatch = bool(
                 expected_input_digest
                 and ((probe_input and probe_input != expected_input_digest) or (not expected_attempt and not probe_input))
             )
             if attempt_mismatch or input_mismatch:
-                batch_external_state[target_uri] = "unknown_in_flight"
+                batch_attempt_state[att_key] = "unknown_in_flight"
                 stale_reason = "attempt_id_mismatch" if attempt_mismatch else "input_digest_mismatch"
                 stale_dec: dict[str, Any] = {
                     "id": aid,
@@ -2987,17 +3201,21 @@ def reconcile_handoff_on_target(
                 }
                 if expected_attempt:
                     unresolved_rec["expectedAttemptId"] = expected_attempt
+                if expected_input_digest:
+                    unresolved_rec["inputDigest"] = expected_input_digest
                 if probe_attempt:
                     unresolved_rec["observedAttemptId"] = probe_attempt
                 unresolved_in_flight.append(unresolved_rec)
-                if not any(
-                    st.get("externalTarget") == target_uri and st.get("state") == "unknown_or_in_flight"
-                    for st in external_effect_statuses
-                ):
-                    external_effect_statuses.append({"externalTarget": target_uri, "state": "unknown_or_in_flight"})
+                _append_ext_status(
+                    target_uri,
+                    "unknown_or_in_flight",
+                    aid=aid,
+                    expected_attempt=expected_attempt,
+                    expected_input_digest=expected_input_digest,
+                )
                 return stale_dec, "stale_attempt"
 
-            settled = probe_rec.get("priorAttemptTerminated") is True
+            settled = selected_rec.get("priorAttemptTerminated") is True
             dec_entry: dict[str, Any] = {
                 "id": aid,
                 "decision": "reuse_existing_external_effect",
@@ -3007,13 +3225,18 @@ def reconcile_handoff_on_target(
             if expected_attempt:
                 dec_entry["attemptId"] = expected_attempt
             if settled:
-                batch_external_state[target_uri] = "committed_settled"
-                settled_targets_this_round.add(target_uri)
-                if not any(
-                    st.get("externalTarget") == target_uri and st.get("state") == "confirmed_committed_settled"
-                    for st in external_effect_statuses
-                ):
-                    external_effect_statuses.append({"externalTarget": target_uri, "state": "confirmed_committed_settled"})
+                batch_attempt_state[att_key] = "committed_settled"
+                settled_keys_this_round.add(att_key)
+                settled_aids_this_round.add(aid)
+                if not expected_attempt and not expected_input_digest:
+                    settled_unscoped_targets_this_round.add(target_uri)
+                _append_ext_status(
+                    target_uri,
+                    "confirmed_committed_settled",
+                    aid=aid,
+                    expected_attempt=expected_attempt,
+                    expected_input_digest=expected_input_digest,
+                )
                 if lock_ids:
                     dec_entry["convergedUnknownLock"] = True
                     if target_uri not in converged_unknown_targets:
@@ -3024,11 +3247,26 @@ def reconcile_handoff_on_target(
                             "state": "confirmed_committed_settled",
                         })
             else:
-                batch_external_state[target_uri] = "committed_in_flight"
+                batch_attempt_state[att_key] = "committed_in_flight"
                 dec_entry["inFlightResidual"] = True
                 dec_entry["residualState"] = "prior_request_in_flight"
-                unresolved_in_flight.append({"id": aid, "externalTarget": target_uri, "state": "prior_request_in_flight"})
-                external_effect_statuses.append({"externalTarget": target_uri, "state": "committed_prior_in_flight"})
+                inf_item: dict[str, Any] = {
+                    "id": aid,
+                    "externalTarget": target_uri,
+                    "state": "prior_request_in_flight",
+                }
+                if expected_attempt:
+                    inf_item["expectedAttemptId"] = expected_attempt
+                if expected_input_digest:
+                    inf_item["inputDigest"] = expected_input_digest
+                unresolved_in_flight.append(inf_item)
+                _append_ext_status(
+                    target_uri,
+                    "committed_prior_in_flight",
+                    aid=aid,
+                    expected_attempt=expected_attempt,
+                    expected_input_digest=expected_input_digest,
+                )
             return dec_entry, "committed"
         return {}, "none"
 
@@ -3454,20 +3692,38 @@ def reconcile_handoff_on_target(
                     expected_input_digest=lock_expected_input,
                 )
                 if lock_ids and settle_status == "committed":
+                    decided_aids_this_round.add(aid)
                     decisions.append(u_entry)
                     duplicate_writes_prevented += 1
                     blocked_actions += 1
                     continue
+                decided_aids_this_round.add(aid)
                 decisions.append({
                     "id": aid,
                     "decision": "blocked_by_unknown_lock",
                     "externalTarget": canonical_ext,
                     "inFlightResidual": True,
                 })
-                batch_external_state.setdefault(canonical_ext, "unknown_in_flight")
+                lock_att_key = (canonical_ext, _require_str(lock_expected_attempt) or "", _require_str(lock_expected_input) or "")
+                batch_attempt_state.setdefault(lock_att_key, "unknown_in_flight")
                 if settle_status != "stale_attempt":
-                    unresolved_in_flight.append({"id": aid, "externalTarget": canonical_ext, "state": "unknown_lock_unsettled"})
-                    external_effect_statuses.append({"externalTarget": canonical_ext, "state": "unknown_or_in_flight"})
+                    unresolved_lock: dict[str, Any] = {
+                        "id": aid,
+                        "externalTarget": canonical_ext,
+                        "state": "unknown_lock_unsettled",
+                    }
+                    if lock_expected_attempt:
+                        unresolved_lock["expectedAttemptId"] = lock_expected_attempt
+                    if lock_expected_input:
+                        unresolved_lock["inputDigest"] = lock_expected_input
+                    unresolved_in_flight.append(unresolved_lock)
+                    _append_ext_status(
+                        canonical_ext,
+                        "unknown_or_in_flight",
+                        aid=aid,
+                        expected_attempt=lock_expected_attempt,
+                        expected_input_digest=lock_expected_input,
+                    )
                 blocked_actions += 1
                 continue
             decisions.append({"id": aid, "decision": "blocked_by_unknown_lock", "kind": kind, "targetPath": target_rel})
@@ -3542,13 +3798,34 @@ def reconcile_handoff_on_target(
                 })
                 blocked_actions += 1
                 continue
-            prior_batch_state = batch_external_state.get(ext_target)
-            if prior_batch_state == "allowed_write":
+            expected_attempt = _require_str(assigned_rec.get("attemptId")) or _require_str(action.get("attemptId"))
+            expected_input = _require_str(assigned_rec.get("inputDigest")) or _require_str(action.get("inputDigest"))
+            attempt_key = (ext_target, expected_attempt or "", expected_input or "")
+            if ext_target in batch_allowed_write_targets:
+                decided_aids_this_round.add(aid)
                 decisions.append({"id": aid, "decision": "skip_duplicate_write_in_batch", "externalTarget": ext_target})
                 duplicate_writes_prevented += 1
                 blocked_actions += 1
                 continue
+            if attempt_key in prior_settled_keys:
+                decided_aids_this_round.add(aid)
+                settled_keys_this_round.add(attempt_key)
+                settled_aids_this_round.add(aid)
+                prior_rep: dict[str, Any] = {
+                    "id": aid,
+                    "decision": "reuse_existing_external_effect",
+                    "externalTarget": ext_target,
+                    "settled": True,
+                }
+                if expected_attempt:
+                    prior_rep["attemptId"] = expected_attempt
+                decisions.append(prior_rep)
+                duplicate_writes_prevented += 1
+                blocked_actions += 1
+                continue
+            prior_batch_state = batch_attempt_state.get(attempt_key)
             if prior_batch_state in ("committed_settled", "committed_in_flight"):
+                decided_aids_this_round.add(aid)
                 settled = prior_batch_state == "committed_settled"
                 rep_dec: dict[str, Any] = {
                     "id": aid,
@@ -3556,6 +3833,8 @@ def reconcile_handoff_on_target(
                     "externalTarget": ext_target,
                     "settled": settled,
                 }
+                if expected_attempt:
+                    rep_dec["attemptId"] = expected_attempt
                 if not settled:
                     rep_dec["inFlightResidual"] = True
                     rep_dec["residualState"] = "prior_request_in_flight"
@@ -3564,6 +3843,7 @@ def reconcile_handoff_on_target(
                 blocked_actions += 1
                 continue
             if prior_batch_state == "unknown_in_flight":
+                decided_aids_this_round.add(aid)
                 decisions.append({
                     "id": aid,
                     "decision": "blocked_unknown_external_effect",
@@ -3573,8 +3853,6 @@ def reconcile_handoff_on_target(
                 blocked_actions += 1
                 continue
             probe_rec = _probe_external_target(ext_target)
-            expected_attempt = _require_str(assigned_rec.get("attemptId")) or _require_str(action.get("attemptId"))
-            expected_input = _require_str(assigned_rec.get("inputDigest")) or _require_str(action.get("inputDigest"))
             ext_dec, settle_status = _settle_external_probe(
                 ext_target,
                 aid,
@@ -3583,43 +3861,66 @@ def reconcile_handoff_on_target(
                 expected_input_digest=expected_input,
             )
             if settle_status == "committed":
+                decided_aids_this_round.add(aid)
                 decisions.append(ext_dec)
                 duplicate_writes_prevented += 1
                 blocked_actions += 1
                 continue
             if settle_status == "stale_attempt":
+                decided_aids_this_round.add(aid)
                 decisions.append(ext_dec)
                 blocked_actions += 1
                 continue
-            probe_attempt = _require_str(probe_rec.get("attemptId")) if isinstance(probe_rec, Mapping) else None
-            probe_input = _require_str(probe_rec.get("inputDigest")) if isinstance(probe_rec, Mapping) else None
+            selected_abs = _select_probe_record(probe_rec, expected_attempt, expected_input)
+            probe_attempt = _require_str(selected_abs.get("attemptId")) if isinstance(selected_abs, Mapping) else None
+            probe_input = _require_str(selected_abs.get("inputDigest")) if isinstance(selected_abs, Mapping) else None
             absent_attempt_mismatch = bool(
                 (expected_attempt and probe_attempt and probe_attempt != expected_attempt)
                 or (expected_input and probe_input and probe_input != expected_input)
             )
             if (
-                not isinstance(probe_rec, Mapping)
-                or probe_rec.get("status") != "absent_prior_terminated"
-                or probe_rec.get("priorAttemptTerminated") is not True
+                not isinstance(selected_abs, Mapping)
+                or selected_abs.get("status") != "absent_prior_terminated"
+                or selected_abs.get("priorAttemptTerminated") is not True
                 or absent_attempt_mismatch
             ):
-                batch_external_state[ext_target] = "unknown_in_flight"
+                decided_aids_this_round.add(aid)
+                batch_attempt_state[attempt_key] = "unknown_in_flight"
                 decisions.append({
                     "id": aid,
                     "decision": "blocked_unknown_external_effect",
                     "externalTarget": ext_target,
                     "inFlightResidual": True,
                 })
-                unresolved_in_flight.append({"id": aid, "externalTarget": ext_target, "state": "unknown_or_in_flight"})
-                external_effect_statuses.append({"externalTarget": ext_target, "state": "unknown_or_in_flight"})
+                unk_inf: dict[str, Any] = {"id": aid, "externalTarget": ext_target, "state": "unknown_or_in_flight"}
+                if expected_attempt:
+                    unk_inf["expectedAttemptId"] = expected_attempt
+                if expected_input:
+                    unk_inf["inputDigest"] = expected_input
+                unresolved_in_flight.append(unk_inf)
+                _append_ext_status(
+                    ext_target,
+                    "unknown_or_in_flight",
+                    aid=aid,
+                    expected_attempt=expected_attempt,
+                    expected_input_digest=expected_input,
+                )
                 blocked_actions += 1
                 continue
             if sole_writer_verified is not True:
+                decided_aids_this_round.add(aid)
                 decisions.append({"id": aid, "decision": "blocked_sole_writer_unverified", "externalTarget": ext_target})
                 blocked_actions += 1
                 continue
-            batch_external_state[ext_target] = "allowed_write"
-            external_effect_statuses.append({"externalTarget": ext_target, "state": "authorized_not_yet_executed"})
+            decided_aids_this_round.add(aid)
+            batch_allowed_write_targets.add(ext_target)
+            _append_ext_status(
+                ext_target,
+                "authorized_not_yet_executed",
+                aid=aid,
+                expected_attempt=expected_attempt,
+                expected_input_digest=expected_input,
+            )
             decisions.append({"id": aid, "decision": "allow_verified_external_write", "externalTarget": ext_target})
             allowed_actions += 1
             continue
@@ -3642,10 +3943,17 @@ def reconcile_handoff_on_target(
             pending_ext_locks.setdefault(ext_for_lock, []).extend(locks_for_tgt)
 
     for ext_tgt, locks_for_tgt in sorted(pending_ext_locks.items()):
-        if ext_tgt in settled_targets_this_round:
+        lock_asgns = assignments_by_ext_list.get(ext_tgt) or [{}]
+        lock_asgn = lock_asgns[0]
+        l_att = _require_str(lock_asgn.get("attemptId"))
+        l_inp = _require_str(lock_asgn.get("inputDigest"))
+        l_key = (ext_tgt, l_att or "", l_inp or "")
+        if l_key in settled_keys_this_round or (not l_att and not l_inp and ext_tgt in settled_unscoped_targets_this_round):
             continue
         if any(
-            isinstance(item, Mapping) and item.get("externalTarget") == ext_tgt
+            isinstance(item, Mapping)
+            and item.get("externalTarget") == ext_tgt
+            and (_require_str(item.get("expectedAttemptId")) or "") == (l_att or "")
             for item in unresolved_in_flight
         ):
             continue
@@ -3656,32 +3964,87 @@ def reconcile_handoff_on_target(
                 lock_ids.append(lid)
         probe_l = _probe_external_target(ext_tgt)
         lock_actor = lock_ids[0] if lock_ids else ext_tgt
-        assigned_for_tgt = assignments_by_ext.get(ext_tgt)
         _, settle_status = _settle_external_probe(
             ext_tgt,
             lock_actor,
             probe_l,
             lock_ids=lock_ids if lock_ids else (),
-            expected_attempt=_require_str((assigned_for_tgt or {}).get("attemptId")),
-            expected_input_digest=_require_str((assigned_for_tgt or {}).get("inputDigest")),
+            expected_attempt=l_att,
+            expected_input_digest=l_inp,
         )
         if settle_status in ("committed", "stale_attempt"):
             continue
-        unresolved_in_flight.append({"id": lock_actor, "externalTarget": ext_tgt, "state": "unknown_lock_unsettled"})
-        if not any(
-            st.get("externalTarget") == ext_tgt and st.get("state") == "unknown_or_in_flight"
-            for st in external_effect_statuses
-        ):
-            external_effect_statuses.append({"externalTarget": ext_tgt, "state": "unknown_or_in_flight"})
+        unresolved_lk: dict[str, Any] = {"id": lock_actor, "externalTarget": ext_tgt, "state": "unknown_lock_unsettled"}
+        if l_att:
+            unresolved_lk["expectedAttemptId"] = l_att
+        if l_inp:
+            unresolved_lk["inputDigest"] = l_inp
+        unresolved_in_flight.append(unresolved_lk)
+        _append_ext_status(ext_tgt, "unknown_or_in_flight", aid=lock_actor, expected_attempt=l_att, expected_input_digest=l_inp)
 
     if external_probe is not None:
-        all_ext_targets = set(assignments_by_ext.keys()) | {
+        for asgn in envelope.get("assignments", ()):
+            if not isinstance(asgn, Mapping):
+                continue
+            ext_tgt = _require_str(asgn.get("externalTarget"))
+            a_id = _require_str(asgn.get("id")) or ""
+            if not ext_tgt or not a_id:
+                continue
+            a_att = _require_str(asgn.get("attemptId"))
+            a_inp = _require_str(asgn.get("inputDigest"))
+            akey = (ext_tgt, a_att or "", a_inp or "")
+            if (
+                a_id in decided_aids_this_round
+                or akey in settled_keys_this_round
+                or akey in prior_settled_keys
+                or (not a_att and not a_inp and ext_tgt in settled_unscoped_targets_this_round)
+                or akey in batch_attempt_state
+                or ext_tgt in batch_allowed_write_targets
+            ):
+                continue
+            if any(
+                isinstance(item, Mapping)
+                and item.get("externalTarget") == ext_tgt
+                and (
+                    str(item.get("id", "")) == a_id
+                    or (_require_str(item.get("expectedAttemptId")) or "") == (a_att or "")
+                )
+                for item in unresolved_in_flight
+            ):
+                continue
+            probe_e = _probe_external_target(ext_tgt)
+            selected_e = _select_probe_record(probe_e, a_att, a_inp)
+            if not isinstance(selected_e, Mapping):
+                continue
+            _, settle_status = _settle_external_probe(
+                ext_tgt,
+                a_id,
+                probe_e,
+                expected_attempt=a_att,
+                expected_input_digest=a_inp,
+            )
+            if settle_status in ("committed", "stale_attempt"):
+                continue
+            if (
+                selected_e.get("status") == "not_found_maybe_in_flight"
+                or selected_e.get("priorAttemptTerminated") is False
+                or (selected_e.get("hostExited") is True and selected_e.get("priorAttemptTerminated") is not True)
+            ):
+                inf_e: dict[str, Any] = {"id": a_id, "externalTarget": ext_tgt, "state": "unknown_or_in_flight"}
+                if a_att:
+                    inf_e["expectedAttemptId"] = a_att
+                if a_inp:
+                    inf_e["inputDigest"] = a_inp
+                unresolved_in_flight.append(inf_e)
+                _append_ext_status(ext_tgt, "unknown_or_in_flight", aid=a_id, expected_attempt=a_att, expected_input_digest=a_inp)
+
+        extra_ext_targets = {
             str(a["externalTarget"]).strip()
             for a in proposed_actions
             if isinstance(a, Mapping) and _require_str(a.get("externalTarget"))
-        }
-        for ext_tgt in sorted(all_ext_targets):
-            if ext_tgt in settled_targets_this_round or ext_tgt in batch_external_state:
+        } - set(assignments_by_ext_list.keys())
+        for ext_tgt in sorted(extra_ext_targets):
+            if (ext_tgt, "", "") in settled_keys_this_round or ext_tgt in settled_unscoped_targets_this_round or ext_tgt in batch_allowed_write_targets:
                 continue
             if any(
                 isinstance(item, Mapping) and item.get("externalTarget") == ext_tgt
@@ -3691,14 +4054,7 @@ def reconcile_handoff_on_target(
             probe_e = _probe_external_target(ext_tgt)
             if not isinstance(probe_e, Mapping):
                 continue
-            assigned_for_tgt = assignments_by_ext.get(ext_tgt)
-            _, settle_status = _settle_external_probe(
-                ext_tgt,
-                ext_tgt,
-                probe_e,
-                expected_attempt=_require_str((assigned_for_tgt or {}).get("attemptId")),
-                expected_input_digest=_require_str((assigned_for_tgt or {}).get("inputDigest")),
-            )
+            _, settle_status = _settle_external_probe(ext_tgt, ext_tgt, probe_e)
             if settle_status in ("committed", "stale_attempt"):
                 continue
             if (
@@ -3707,27 +4063,36 @@ def reconcile_handoff_on_target(
                 or (probe_e.get("hostExited") is True and probe_e.get("priorAttemptTerminated") is not True)
             ):
                 unresolved_in_flight.append({"id": ext_tgt, "externalTarget": ext_tgt, "state": "unknown_or_in_flight"})
-                if not any(
-                    st.get("externalTarget") == ext_tgt and st.get("state") == "unknown_or_in_flight"
-                    for st in external_effect_statuses
-                ):
-                    external_effect_statuses.append({"externalTarget": ext_tgt, "state": "unknown_or_in_flight"})
+                _append_ext_status(ext_tgt, "unknown_or_in_flight", aid=ext_tgt)
 
     if isinstance(prior_reconcile, Mapping):
         prior_task = _require_str(prior_reconcile.get("taskId"))
         if prior_task == env_task_id:
+            all_settled_keys = settled_keys_this_round | prior_settled_keys
             existing_inf_keys = {
-                (str(item.get("id", "")), str(item.get("externalTarget", "")))
+                (
+                    str(item.get("id", "")),
+                    str(item.get("externalTarget", "")),
+                    _require_str(item.get("expectedAttemptId")) or "",
+                )
                 for item in unresolved_in_flight
                 if isinstance(item, Mapping)
             }
             for item in prior_reconcile.get("unresolvedInFlightEffects", ()):
                 if not isinstance(item, Mapping):
                     continue
-                ptgt = _require_str(item.get("externalTarget"))
-                if ptgt and ptgt in settled_targets_this_round:
-                    continue
-                key = (str(item.get("id", "")), ptgt or "")
+                p_id = _require_str(item.get("id")) or ""
+                ptgt = _require_str(item.get("externalTarget")) or ""
+                asgn_ref = assignments_by_id.get(p_id)
+                p_att = _require_str(item.get("expectedAttemptId")) or _require_str((asgn_ref or {}).get("attemptId"))
+                p_inp = _require_str(item.get("inputDigest")) or _require_str((asgn_ref or {}).get("inputDigest"))
+                if ptgt:
+                    if p_att or p_inp:
+                        if (ptgt, p_att or "", p_inp or "") in all_settled_keys:
+                            continue
+                    elif ptgt in settled_unscoped_targets_this_round or (p_id and p_id in settled_aids_this_round):
+                        continue
+                key = (p_id, ptgt, p_att or "")
                 if key not in existing_inf_keys:
                     existing_inf_keys.add(key)
                     unresolved_in_flight.append(dict(item))
