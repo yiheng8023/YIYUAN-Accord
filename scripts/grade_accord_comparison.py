@@ -41,6 +41,10 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _visible(text):
+    return any(c.isprintable() and not c.isspace() for c in text)
+
+
 def reply_evidence(required_turns, messages):
     """Check for printable final text on each requested turn of one attempt.
 
@@ -49,13 +53,14 @@ def reply_evidence(required_turns, messages):
     assistant records, in order, for the requested turns. Use stopReason=stop
     only for a normal final, toolUse for intermediate calls, and answer=None
     for unavailable text. Keep retries separate. A reply can still be incorrect.
-    Host settlement, UI display, tool effects and meaning need independent review.
+    Check actual effects, settlement, display and meaning independently.
     """
     turns = list(required_turns)
     if (not turns or any(type(t) is not int or t < 1 for t in turns)
             or turns != sorted(set(turns))):
         raise ValueError("expected distinct requested turns in order")
     states = dict.fromkeys(turns, "unknownTurns")
+    requested = set()
     previous, reason = 0, None
     for row in messages:
         if not isinstance(row, dict) or row.get("role", "assistant") != "assistant":
@@ -67,9 +72,10 @@ def reply_evidence(required_turns, messages):
             raise ValueError("separate attempts before comparing replies")
         previous = turn
         reason, answer = row.get("stopReason"), row.get("answer")
+        if reason == "toolUse":
+            requested.add(turn)
         if reason == "stop" and isinstance(answer, str):
-            has_text = any(c.isprintable() and not c.isspace() for c in answer)
-            states[turn] = "textTurns" if has_text else "emptyTurns"
+            states[turn] = "textTurns" if _visible(answer) else "emptyTurns"
         elif reason in ("toolUse", "aborted", "error", "length"):
             states[turn] = "unfinishedTurns"
         else:
@@ -77,15 +83,19 @@ def reply_evidence(required_turns, messages):
     result = {key: [] for key in ("textTurns", "emptyTurns", "unfinishedTurns", "unknownTurns")}
     for turn, key in states.items():
         result[key].append(turn)
-    return {**result, "taskOutcome": "unverified"}
+    return {**result, "toolRequestTurns": sorted(requested), "taskOutcome": "unverified"}
+
+
+def _single_line(value):
+    if not isinstance(value, str) or value.splitlines() != [value] or not _visible(value):
+        raise ValueError("expected visible single-line text")
 
 
 def project_handoff(original, reviewed_changes):
-    """Apply reviewed corrections to the same actions for comparison only.
+    """Compare reviewed edits. Omit unchanged fields. None means unknown.
 
-    Omit unchanged fields. None is an unknown in the original. To remove an
-    assignment without a replacement, name its prior owner in withdrawOwner.
-    Reassignment uses owner. A release changes hold independently.
+    withdrawOwner names the prior owner. Holds are independent.
+    A new route needs a new reviewed action.
     """
     fields = {"owner", "due", "hold"}
     corrections = fields | {"withdrawOwner", "when"}
@@ -97,9 +107,13 @@ def project_handoff(original, reviewed_changes):
     for action, row in original.items():
         change = reviewed_changes.get(action, {})
         if (not isinstance(action, str) or not action.strip() or not isinstance(row, dict)
-                or row.keys() - {"when"} != fields or ("when" in row and row["when"] is None)
+                or row.keys() - {"when"} not in (fields, fields | {"origin", "destination"})
+                or ("when" in row and row["when"] is None)
                 or not isinstance(change, dict) or change.keys() - corrections):
-            raise ValueError("expected a named action with owner, due, hold and supported corrections")
+            raise ValueError("invalid action, route or correction")
+        if "origin" in row:
+            _single_line(row["origin"])
+            _single_line(row["destination"])
         if None in change.values():
             raise ValueError("an unknown change cannot clear a prior assignment, deadline or hold")
         for value in (*row.values(), *change.values()):
@@ -115,14 +129,41 @@ def project_handoff(original, reviewed_changes):
     return result
 
 
-def handoff_for_reader(original, reviewed_changes, *, reader, met=None):
-    """Compare assigned work using reviewed identities, including duties on hold.
+def _handoff_lines(actions, conditions, labels):
+    words = dict(owner="Owner", when="When", due="Due", hold="Hold", unknown="unknown",
+                 met="met", unmet="not met", unverified="not verified")
+    if not isinstance(labels, dict) or labels.keys() - words.keys():
+        raise ValueError("expected known display labels")
+    words.update(labels)
 
-    Pass duties only. Permission to act does not assign work. unknownOwners
-    includes every action with no known current assignee. withdrawnOwners
-    identifies the subset with a reviewed removal in this update.
-    For conditional duties supply fresh (when, bool) pairs by action. Missing
-    evidence stays unknown. A met condition alone never releases a hold.
+    for value in words.values():
+        _single_line(value)
+    states = {True: words["met"], False: words["unmet"], None: words["unverified"]}
+    if len({v.strip() for v in states.values()}) != 3:
+        raise ValueError("condition labels must distinguish all three states")
+    lines = []
+    for name, row in actions.items():
+        for value in (name, *row.values()):
+            if value is not None:
+                _single_line(value)
+        route = f" ({row['origin']} → {row['destination']})" if "origin" in row else ""
+        parts = [name + route, words["owner"] + " " + (row["owner"] or words["unknown"])]
+        if name in conditions:
+            parts.append(f"{words['when']} {row['when']} ({states[conditions[name]]})")
+        for field in ("due", "hold"):
+            if row[field]:
+                parts.append(words[field] + " " + row[field])
+        lines.append(" · ".join(parts))
+    return lines
+
+
+def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=None):
+    """Compare duties, including held work. Assignment grants no permission.
+
+    unknownOwners includes reviewed removals (withdrawnOwners). Supply fresh
+    (when, bool) pairs per action. Missing evidence stays unknown.
+    Pass labels={} or reviewed translations for optional single-line display.
+    Machines read actions and conditions directly.
     """
     if not isinstance(reader, str) or not reader.strip():
         raise ValueError("expected a known reader")
@@ -138,6 +179,7 @@ def handoff_for_reader(original, reviewed_changes, *, reader, met=None):
             conditions[key] = pair[1]
     return {
         "reader": reader,
+        **({"lines": _handoff_lines(actions, conditions, labels)} if labels is not None else {}),
         **({"conditions": conditions} if conditions else {}),
         "assigned": [name for name, row in actions.items() if row["owner"] == reader],
         "unknownOwners": [name for name, row in actions.items() if row["owner"] is None],

@@ -2686,12 +2686,21 @@ class EntryTests(unittest.TestCase):
             {"type": "turn.completed", "usage": {"output_tokens": 4}},
         ]
         self.assertTrue(entry.persistent_cli_turn_receipt(json_lines(events), "done", expected_thread_id="native-thread")["valid"])
+        for text, phase, final in [("", None, "done"), (None, None, "done"),
+                                   ("\u200b", "final_answer", "\u200b"), ("done", "commentary", "done")]:
+            item = dict(events[2]["item"], text=text, phase=phase)
+            stream = json_lines([*events[:3], dict(events[2], item=item), events[3]])
+            r = entry.persistent_cli_turn_receipt(stream, final)
+            self.assertEqual((r["valid"], r["threadId"], r["terminal"], r["finalMessageSha256"]),
+                             (False, "native-thread", "completed", None))
         for name, changed, final, identity in (
             ("foreign-thread", events, "done", "other"),
             ("failed-terminal", events[:-1] + [{"type": "turn.failed"}], "done", "native-thread"),
             ("missing-final", events, "", "native-thread"),
             ("stale-final", events, "older answer", "native-thread"),
             ("duplicate-terminal", events + [events[-1]], "done", "native-thread"),
+            ("late-reply", events[:2] + events[2:][::-1], "done", "native-thread"),
+            ("prior-turn", events[:3] + events[1:2] + events[3:], "done", "native-thread"),
         ):
             with self.subTest(name=name):
                 self.assertFalse(entry.persistent_cli_turn_receipt(json_lines(changed), final, expected_thread_id=identity)["valid"])

@@ -2525,23 +2525,38 @@ def persistent_cli_turn_receipt(stream, last_message, *, expected_thread_id=None
     try:
         if len(stream.encode("utf-8")) > 32 * 1024 * 1024:
             return result
-        events = [json.loads(line) for line in stream.splitlines() if line.strip()]
-        starts = [event.get("thread_id") for event in events if event.get("type") == "thread.started"]
-        terminals = [event for event in events if event.get("type") in ("turn.completed", "turn.failed")]
-        messages = [event.get("item", {}).get("text") for event in events
-                    if event.get("type") == "item.completed"
-                    and event.get("item", {}).get("type") == "agent_message"
-                    and isinstance(event.get("item", {}).get("text"), str)
-                    and event["item"]["text"].strip()]
-        if (len(starts) != 1 or not isinstance(starts[0], str) or not starts[0]
-                or expected_thread_id is not None and starts[0] != expected_thread_id
-                or len(terminals) != 1 or terminals[0].get("type") != "turn.completed"
-                or not isinstance(last_message, str) or not last_message.strip()
-                or not messages or messages[-1].rstrip("\r\n") != last_message.rstrip("\r\n")):
+        boundaries = []
+        thread_id = None
+        last = {}
+        for line in stream.splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            kind = event.get("type")
+            if kind in ("thread.started", "turn.started", "turn.completed", "turn.failed"):
+                boundaries.append(kind)
+                if kind == "thread.started":
+                    thread_id = event.get("thread_id")
+            elif kind == "item.completed" and event.get("item", {}).get("type") == "agent_message":
+                if boundaries != ["thread.started", "turn.started"]:
+                    return result
+                # A later empty answer supersedes an earlier draft.
+                last = event["item"]
+        if (not boundaries or boundaries[0] != "thread.started" or boundaries.count("thread.started") != 1
+                or not isinstance(thread_id, str) or not thread_id.strip()
+                or expected_thread_id is not None and thread_id != expected_thread_id):
+            return result
+        result["threadId"] = thread_id
+        if boundaries != ["thread.started", "turn.started", "turn.completed"]:
+            return result
+        result["terminal"] = "completed"
+        text = last.get("text")
+        if (last.get("phase") not in (None, "final_answer")
+                or not isinstance(text, str) or not any(c.isprintable() and not c.isspace() for c in text)
+                or not isinstance(last_message, str) or text.rstrip("\r\n") != last_message.rstrip("\r\n")):
             return result
         final_message = last_message.rstrip("\r\n")
         result.update(valid=usage is None or usage["decision"] == "within-observed-limits",
-                      threadId=starts[0], terminal="completed",
                       finalMessageSha256=hashlib.sha256(final_message.encode("utf-8")).hexdigest())
     except (ValueError, UnicodeError, AttributeError):
         pass
@@ -2966,8 +2981,11 @@ def _run_persistent_stage(manifest, stage, thread_id, env, deadline, native_usag
         # reached. Preserve earlier effects and the owned resource close record.
         raise deadline_before_dispatch
     try:
-        stream = read_regular(stdout_path, 32 * 1024 * 1024).decode("utf-8")
         final = read_regular(evidence / f"last-message-{stage + 1}.txt").decode("utf-8")
+    except (OSError, ValueError):
+        final = None
+    try:
+        stream = read_regular(stdout_path, 32 * 1024 * 1024).decode("utf-8")
         receipt = persistent_cli_turn_receipt(stream, final, expected_thread_id=thread_id,
                                               usage_caps=manifest["limits"]["usageCaps"])
     except (OSError, ValueError, UnicodeError):

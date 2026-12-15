@@ -15,13 +15,15 @@ from scripts import grade_accord_comparison as grading
 class ReplyEvidenceTests(unittest.TestCase):
     def test_later_revision_cannot_replace_an_empty_draft(self):
         messages = [
+            dict(turn=1, stopReason="toolUse", answer="Writing"),
+            dict(turn=1, stopReason="toolUse", answer=""),
             dict(turn=1, stopReason="stop", answer=" \n"),
             dict(turn=2, stopReason="toolUse", answer=""),
             dict(turn=2, stopReason="stop", answer="Revised note"),
         ]
         self.assertEqual(grading.reply_evidence([1, 2], messages), {
             "textTurns": [2], "emptyTurns": [1], "unfinishedTurns": [],
-            "unknownTurns": [], "taskOutcome": "unverified",
+            "unknownTurns": [], "toolRequestTurns": [1, 2], "taskOutcome": "unverified",
         })
 
     def test_control_characters_alone_cannot_stand_in_for_a_reply(self):
@@ -29,6 +31,7 @@ class ReplyEvidenceTests(unittest.TestCase):
                 enumerate(("\u200b\ufeff\u2066\u2069\0", "收到", "👩‍💻"), 1)]
         evidence = grading.reply_evidence([1, 2, 3], rows)
         self.assertEqual(evidence["emptyTurns"], [1])
+        self.assertEqual(evidence["toolRequestTurns"], [])
         self.assertEqual(evidence["textTurns"], [2, 3])
 
     def test_intermediate_interrupted_and_missing_text_are_not_replies(self):
@@ -50,15 +53,36 @@ class ReplyEvidenceTests(unittest.TestCase):
 
 
 class HandoffProjectionTests(unittest.TestCase):
+    def test_merge_direction_is_bound_to_the_reviewed_action(self):
+        review = dict(owner="Codex", due=None, hold="deferred", origin="#44", destination="#35")
+        original = {"Merge": review}
+        for end in ("\u200b", "#35\n#44"):
+            self.assertRaises(ValueError, grading.project_handoff, {"Merge": dict(review, destination=end)}, {})
+
+        def view(work, edits):
+            return grading.handoff_for_reader(work, edits, reader="Lee", labels={"owner": "负责人"})
+        r = view(original, {"Merge": {"owner": "Lee"}})
+        self.assertEqual(r["actions"]["Merge"], dict(review, owner="Lee"))
+        self.assertEqual(r["lines"], ["Merge (#44 → #35) · 负责人 Lee · Hold deferred"])
+        for bad in (dict(review, origin=None), dict(review, owner="Lee\nSend"), {**review, "hold": "\u200b"}):
+            self.assertRaises(ValueError, view, {"Merge": bad}, {})
+        for change in ({"destination": "#44"}, {"origin": "#35", "destination": "#44"}):
+            self.assertRaises(ValueError, view, original, {"Merge": change})
+
     def test_assignment_outlasts_a_condition_but_its_state_does_not(self):
         work = dict(owner="Chen", due=None, hold="wait")
         original = {"ask": dict(work, when="missing consent"), "check receipt": work}
-        def view(changes, met=None):
-            return grading.handoff_for_reader(original, changes, reader="Chen", met=met)
+        def view(changes, met=None, **labels):
+            return grading.handoff_for_reader(original, changes, reader="Chen", met=met, labels=labels)
         old = {"ask": ("missing consent", False)}
+        self.assertRaises(ValueError, view, {}, unmet="met")
+        self.assertIn("not verified", view({})["lines"][0])
         r = view({}, old)
         self.assertEqual(r["assigned"], ["ask", "check receipt"])
         self.assertEqual(r["conditions"], {"ask": False})
+        self.assertEqual(r["lines"],
+                         ["ask · Owner Chen · When missing consent (not met) · Hold wait",
+                          "check receipt · Owner Chen · Hold wait"])
         change = {"ask": {"when": "missing file"}}
         self.assertEqual(view(change)["conditions"], {"ask": None})
         active = view(change, {"ask": ("missing file", True)})
