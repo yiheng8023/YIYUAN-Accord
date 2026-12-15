@@ -41,22 +41,29 @@ Apply the guidance within Antigravity's instruction hierarchy and the user's eff
 Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`, Orchestrator)
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
-NATIVE_CAPABILITIES = """# Google Antigravity capabilities
+ANTIGRAVITY_DELIVERY_RULE = (
+    "Skip optional reads only for low-risk tasks with enough evidence. Keep required release, "
+    "completion, evidence and recovery checks even without file edits. Use native read/edit tools for "
+    "named files. In print mode, never use `run_command` or delegate to list files without approval. "
+    "If no read-only listing tool is callable, immediately give a brief limited answer naming the "
+    "missing evidence. Never bypass permissions. Verify digests from bytes. Deliver supported results "
+    "this turn. Empty replies, blocked attempts and unverified outcomes are incomplete. For "
+    "launch-only requests, verified launch suffices. Report execution separately."
+)
 
-Use Antigravity's native tools, workspace `.agents/plugins/` and `.agents/skills/`,
+NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
+
+Use Antigravity's native tools, workspace `.agents/plugins/`, `.agents/skills/`,
 built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
-`search_marketplace`, and the Orchestrator/Executor model controls when authorized.
+`search_marketplace`, and Orchestrator/Executor controls when authorized.
 
-Respect `disable-model-invocation: true` boundaries on third-party Skills and keep
-personal permissions (`Default`, `Auto`, `Request Review`, or `Turbo`), trusted folders,
-and `~/.gemini/config/config.json` user-owned. When a needed capability is missing,
-inspect workspace `.agents/skills/`, `.agents/plugins/`, active tools/MCP servers, or
-`search_marketplace` without silently installing extensions or altering user settings;
-fall back to available host tools or report the capability gap explicitly.
+Respect `disable-model-invocation: true` Skills and keep personal permissions
+(`Default`, `Auto`, `Request Review`, `Turbo`), trusted folders, and `~/.gemini/config/config.json`
+user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
+active tools/MCP, or `search_marketplace` without silently installing or editing user settings;
+fall back to available host tools or report the gap explicitly.
 
-For delegation or subagent selection, align model and context choices with what the active
-entry (CLI, Desktop App, or IDE ACP) actually exposes, and verify concrete file/command
-consequences rather than inferring success from subagent completion alone.
+For delegated or one-shot turns, match what the active entry (CLI, Desktop App, or IDE ACP) exposes. {ANTIGRAVITY_DELIVERY_RULE}
 
 ## Transfer responsibility
 
@@ -111,17 +118,17 @@ Verify actual plugin loading, Skill discovery, permission preset compatibility, 
 after installation, reload, or removal. Do not overwrite user-owned MCP servers, hooks, or rules.
 """
 
-ANTIGRAVITY_ENTRY_RULE = """# YIYUAN Accord — Antigravity Entry Guidance
+ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity Entry Guidance
 
-Accord coordinates authorized outcomes through Antigravity's native capabilities while preserving user-owned permissions, settings, and global rules.
+Accord uses Antigravity tools while preserving user settings and permissions.
 
-- **Low-risk simple tasks:** Stay lightweight; do not read extra files when no consequential risk applies.
-- **Load shared Skill text on demand** via `read_file` (using the exact `yiyuan-accord-antigravity` path listed under `<skills>`, i.e. `.agents/plugins/yiyuan-accord-antigravity/skills/<name>/SKILL.md` for workspace installs or `~/.gemini/config/plugins/yiyuan-accord-antigravity/skills/<name>/SKILL.md` for user installs) before finalizing decisions when a task involves:
+- **Lightweight & one-shot delivery:** {ANTIGRAVITY_DELIVERY_RULE}
+- **Load Skill via `read_file`** (`<skills>` `yiyuan-accord-antigravity` path) on:
   - Release readiness, completion claims, evidence review, or cleanup: `skills/verify-and-close-outcome/SKILL.md`
-  - Plugin installation, upgrade, cache/catalog changes, reload, rollback, or config toggles: `skills/manage-plugin-lifecycle/SKILL.md`
-  - Interruption recovery, `CHECKPOINT` boundaries, server restart, or unknown side effects: `skills/maintain-task-continuity/SKILL.md`
-  - Multi-step task coordination or capability/subagent selection: `skills/deliver-demand-driven-outcome/SKILL.md` and `skills/coordinate-capabilities/SKILL.md`
-- **Host boundaries:** Respect `disable-model-invocation: true` Skills; never hand-edit `~/.gemini/config/config.json` while Desktop Language Server holds the lock; verify actual post-state rather than inferring readiness from exit codes or metadata alone.
+  - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
+  - Interruption recovery, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
+  - Multi-step coordination or capability/subagent choice: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
+- **Host boundaries:** Respect `disable-model-invocation: true`; never edit `~/.gemini/config/config.json` under lock; verify state, not exit codes.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 

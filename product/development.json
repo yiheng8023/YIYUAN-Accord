@@ -383,6 +383,7 @@
       "plugins/yiyuan-accord-pi/extension.mjs",
       "scripts/accord_skill_sources.py",
       "scripts/build_antigravity_plugin.py",
+      "scripts/run_antigravity_review.py",
       "scripts/build_pi_extension.py",
       "tests/product/test_antigravity_adapter.py",
       "tests/product/test_pi_extension.py",
@@ -399,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6409216,
-      "maxTrackedFiles": 255,
+      "maxProductCodeAndTestBytes": 6422528,
+      "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add 75 KiB for segmented checkpoint recovery and regression cases covering receipts, controls, interrupted work and reinspection. Raising the per-read limit would still lose these checks. Reuse the existing reader, private progress file and client operations. Preserve the five percent reserve and file and instruction limits. Review combined cost at freeze."
+      "rationale": "Size the combined ceiling from 6,100,599 bytes of product code and tests. One new source entry supplies names when agy cannot list a directory. Bounded recovery reuses the existing reader and operations to check long pages without raising read limits. Retain the five percent reserve and instruction limit. Recheck both costs at freeze."
     }
   },
   "source": {
