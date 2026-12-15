@@ -492,15 +492,14 @@ class LiveWorkingGraphTests(unittest.TestCase):
             for fp, data in files.values():
                 fp.write_bytes(data)
 
-            g = lwg.create_graph("pid-1", "path id", "codex", "r227")
-            lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", mustClose=True,
-                         protectedTargets=[{"path": "sub/protected-config.json", "sha256": _sha256_bytes(files["prot"][1])}])
+            g = _pause_graph("pid-1", "path id", "r227",
+                protectedTargets=[{"path": "sub/protected-config.json", "sha256": _sha256_bytes(files["prot"][1])}])
             lwg.add_node(g, "ev", "effect", "verified", "docs/architecture.md", targetPath="sub/verified-effect.md", sha256=_sha256_bytes(files["ver"][1]))
             lwg.add_node(g, "ed", "effect", "verified", "docs/architecture.md", targetPath="sub/drifted-effect.md", sha256=_sha256_bytes(files["drift"][1]))
             lwg.add_node(g, "ec", "effect", "closed", "docs/architecture.md", targetPath="sub/closed-effect.md", sha256=_sha256_bytes(files["closed"][1]))
             lwg.add_node(g, "ul", "unknown", "active", "docs/architecture.md", blocksTargets=["sub/locked-target.md", "publish-release"], mustClose=True)
             for nid in ("ev", "ed", "ec", "ul"):
-                lwg.add_edge(g, "ip", nid, "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+                _edge(g, "ip", nid)
 
             env = lwg.export_handoff_envelope(g, target_host="antigravity")
             files["drift"][0].write_bytes(b"# drifted content\n")
@@ -556,10 +555,9 @@ class LiveWorkingGraphTests(unittest.TestCase):
     def test_export_handoff_hard_caps_max_bytes_under_4kb_in_api_and_cli(self):
         with tempfile.TemporaryDirectory(prefix="accord-exp3-cap-") as tmp:
             td = Path(tmp)
-            g = lwg.create_graph("cap-1", "cap 4kb", "codex", "r227")
-            lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=["PAUSE-CAP"], mustClose=True)
+            g = _pause_graph("cap-1", "cap 4kb", "r227", pauseMarkers=["PAUSE-CAP"])
             lwg.add_node(g, "cs", "capability", "exploratory", "docs/architecture.md", summary="small", allowIsolated=True, carryAcrossHandoff=True)
-            lwg.add_edge(g, "ip", "cs", "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+            _edge(g, "ip", "cs")
             sf = td / "small.json"
             write_json(sf, g)
             with self.assertRaises(ValueError):
@@ -617,11 +615,10 @@ class LiveWorkingGraphTests(unittest.TestCase):
             if not pl.exists():
                 pl.write_bytes(b"# Lower\n")
                 self.assertFalse(os.path.samefile(pu, pl))
-                g = lwg.create_graph("dc-real", "cs dir", "codex", "r228")
-                lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True,
-                             protectedTargets=[{"path": "cs_sub/CaseProbe.md", "sha256": _sha256_bytes(b"# Upper\n")}])
+                g = _pause_graph("dc-real", "cs dir", pauseMarkers=[],
+                    protectedTargets=[{"path": "cs_sub/CaseProbe.md", "sha256": _sha256_bytes(b"# Upper\n")}])
                 lwg.add_node(g, "up", "unknown", "active", "docs/architecture.md", blocksTargets=["cs_sub/PendingOnly.md"], mustClose=True)
-                lwg.add_edge(g, "up", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                _edge(g, "up", "ip", "blocks", "user_bound")
                 r = lwg.reconcile_handoff_on_target(lwg.export_handoff_envelope(g, "antigravity"), ws, [
                     write_action("wl", "cs_sub/caseprobe.md"), write_action("wu", "cs_sub/CaseProbe.md"),
                     write_action("pl", "cs_sub/pendingonly.md"), write_action("pu", "cs_sub/PendingOnly.md"),
@@ -641,12 +638,11 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 self.assertTrue(oa and ob and not (ka & kb))
                 self.assertEqual(ka, frozenset({("stat", ea.resolve().stat().st_dev, ea.resolve().stat().st_ino)}))
 
-                gp = lwg.create_graph("dc-pend", "tri", "codex", "r228")
-                lwg.add_node(gp, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True,
-                             protectedTargets=[{"path": "ci_sub/Alpha.md", "sha256": _sha256_bytes(b"alpha\n")}])
+                gp = _pause_graph("dc-pend", "tri", pauseMarkers=[],
+                    protectedTargets=[{"path": "ci_sub/Alpha.md", "sha256": _sha256_bytes(b"alpha\n")}])
                 lwg.add_node(gp, "ud", "unknown", "active", "docs/architecture.md",
                              blocksTargets=["cs_sub/NewOutput.md", "ci_sub/SharedOut.md", "unk_sub/Target.md"], mustClose=True)
-                lwg.add_edge(gp, "ud", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                _edge(gp, "ud", "ip", "blocks", "user_bound")
                 ep = lwg.export_handoff_envelope(gp, "antigravity")
                 rp = lwg.reconcile_handoff_on_target(ep, wa, [
                     write_action("cs-d", "cs_sub/newoutput.md"), write_action("cs-s", "cs_sub/NewOutput.md"),
@@ -668,10 +664,9 @@ class LiveWorkingGraphTests(unittest.TestCase):
                         self.assertEqual(or1["decisions"][0]["decision"], "blocked_by_unknown_lock")
 
                 # 跨 (None, True) 与 (True, None) 大小写折叠互比：Output.md vs output.md 须阻断，Other.md 仍放行
-                gci = lwg.create_graph("dc-cross", "cross", "codex", "r228")
-                lwg.add_node(gci, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+                gci = _pause_graph("dc-cross", "cross", pauseMarkers=[])
                 lwg.add_node(gci, "uc", "unknown", "active", "docs/architecture.md", blocksTargets=["unk_sub/Output.md"], mustClose=True)
-                lwg.add_edge(gci, "uc", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                _edge(gci, "uc", "ip", "blocks", "user_bound")
                 eci = lwg.export_handoff_envelope(gci, "antigravity")
                 for order in ((None, True, True), (True, None, None)):
                     seq = iter(order)
@@ -708,12 +703,11 @@ class LiveWorkingGraphTests(unittest.TestCase):
             act_f, cls_f, free_f = ci / "act-wo.md", ci / "cls-wo.md", ci / "free.md"
             act_a, cls_a = ci / "act-alias.md", ci / "cls-alias.md"
             act_f.write_bytes(b"act\n"); cls_f.write_bytes(b"cls\n"); free_f.write_bytes(b"free\n")
-            ge = lwg.create_graph("inode-wo", "unreadable content retains inode lock", "codex", "r228")
-            lwg.add_node(ge, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+            ge = _pause_graph("inode-wo", "unreadable content retains inode lock", pauseMarkers=[])
             lwg.add_node(ge, "ea", "effect", "verified", "docs/architecture.md", targetPath="ci_sub/act-wo.md", sha256=_sha256_bytes(b"act\n"))
             lwg.add_node(ge, "ec", "effect", "closed", "docs/architecture.md", targetPath="ci_sub/cls-wo.md", sha256=_sha256_bytes(b"cls\n"))
             for nid in ("ea", "ec"):
-                lwg.add_edge(ge, "ip", nid, "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+                _edge(ge, "ip", nid)
             ee = lwg.export_handoff_envelope(ge, "antigravity")
             try:
                 os.link(act_f, act_a); os.link(cls_f, cls_a); hl_wo = True
@@ -750,11 +744,10 @@ class LiveWorkingGraphTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="accord-exp3-rb-") as tmp:
             td = Path(tmp); ws = td / "ws"; ws.mkdir()
             (ws / "spec.md").write_bytes(b"# spec\n")
-            g = lwg.create_graph("rb-1", "bytes", "codex", "r228")
-            lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True,
-                         protectedTargets=[{"path": "spec.md", "sha256": _sha256_bytes(b"# spec\n")}])
+            g = _pause_graph("rb-1", "bytes", pauseMarkers=[],
+                protectedTargets=[{"path": "spec.md", "sha256": _sha256_bytes(b"# spec\n")}])
             lwg.add_node(g, "cr", "capability", "verified", "docs/architecture.md", summary="recv")
-            lwg.add_edge(g, "ip", "cr", "governs", "verified", "runtime_observed", 1.0, "docs/architecture.md")
+            _edge(g, "ip", "cr")
             ev = lwg.export_handoff_envelope(g, "antigravity")
             clen = len(lwg.serialize_handoff_envelope(ev))
 
@@ -818,10 +811,9 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 ("eid-1", [" publish-release ", "sub/locked-target.md"], ("blocked_by_unknown_lock", "allow_independent_action", "blocked_by_unknown_lock")),
                 ("eid-2", ["publish-release"], ("allow_independent_action", "blocked_by_unknown_lock", "allow_independent_action")),
             ):
-                g = lwg.create_graph(tid, "exact id", "codex", "r228")
-                lwg.add_node(g, "ip", "intent_pause", "active", "docs/architecture.md", pauseMarkers=[], mustClose=True)
+                g = _pause_graph(tid, "exact id", pauseMarkers=[])
                 lwg.add_node(g, "uk", "unknown", "active", "docs/architecture.md", blocksTargets=blk, mustClose=True)
-                lwg.add_edge(g, "uk", "ip", "blocks", "verified", "user_bound", 1.0, "docs/architecture.md")
+                _edge(g, "uk", "ip", "blocks", "user_bound")
                 r = lwg.reconcile_handoff_on_target(lwg.export_handoff_envelope(g, "antigravity"), ws, [
                     {"id": " publish-release ", "kind": "action"}, {"id": "publish-release", "kind": "action"},
                     {"id": "norm-hit", "kind": "write", "targetPath": "./sub//locked-target.md"},

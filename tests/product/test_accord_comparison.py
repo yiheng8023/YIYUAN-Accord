@@ -53,6 +53,31 @@ class ReplyEvidenceTests(unittest.TestCase):
 
 
 class HandoffProjectionTests(unittest.TestCase):
+    def test_rescheduling_preserves_the_assignment_source(self):
+        task = dict(owner="Blue", ownerSource="Mon", due="Tue", hold="wait")
+        work = {"keys": task, "call": dict(task, ownerSource="Tue")}
+        shifts = {"Mon": {"Lee": ["Blue"]}, "Tue": {"Sam": ["Blue"]}}
+
+        def view(edit):
+            return grading.handoff_for_reader(work, {"keys": edit}, reader="Lee", source_rosters=shifts)
+
+        self.assertEqual(view({"due": "Wed"})["assigned"], ["keys"])
+        self.assertEqual(view({"owner": "Blue", "ownerSource": "Tue"})["actions"]["keys"]["owner"], "Sam")
+        undo = {"withdrawOwner": "Blue", "ownerSource": "Mon"}
+        self.assertEqual(view(undo)["withdrawnOwners"], {"keys": "Lee"})
+        for change in ({"ownerSource": "Tue"}, {"owner": "Blue"},
+                       {"withdrawOwner": "Blue"}, dict(undo, ownerSource="Tue")):
+            self.assertRaises(ValueError, view, change)
+        del shifts["Tue"]
+        r = view({})
+        self.assertEqual(r["unresolvedOwners"], {"call": "Blue"})
+        self.assertEqual(r["assigned"], ["keys"])
+        r = grading.handoff_for_reader(work, {"call": dict(undo, ownerSource="Tue")},
+                                       reader="Lee", source_rosters=shifts)
+        self.assertEqual(r["unresolvedWithdrawals"], {"call": "Blue"})
+        self.assertEqual(r["withdrawnOwners"], {})
+        self.assertEqual(r["assigned"], ["keys"])
+
     def test_shared_name_neither_assigns_nor_withdraws_a_duty(self):
         roster = {"East": ["late", "East shift"], "West": ["late"]}
         task = dict(owner="West", due=None, hold="wait")

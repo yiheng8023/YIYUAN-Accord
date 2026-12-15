@@ -95,10 +95,11 @@ def project_handoff(original, reviewed_changes):
     """Compare reviewed edits. Omit unchanged fields. None means unknown.
 
     withdrawOwner names the prior owner. Holds are independent.
+    ownerSource identifies the roster for an assignment, never its due date.
     A new route needs a new reviewed action.
     """
     fields = {"owner", "due", "hold"}
-    corrections = fields | {"withdrawOwner", "when"}
+    corrections = fields | {"withdrawOwner", "when", "ownerSource"}
     if not isinstance(original, dict) or not original or not isinstance(reviewed_changes, dict):
         raise ValueError("expected actions and a map of reviewed changes")
     if reviewed_changes.keys() - original.keys():
@@ -107,10 +108,18 @@ def project_handoff(original, reviewed_changes):
     for action, row in original.items():
         change = reviewed_changes.get(action, {})
         if (not isinstance(action, str) or not action.strip() or not isinstance(row, dict)
-                or row.keys() - {"when"} not in (fields, fields | {"origin", "destination"})
+                or row.keys() - {"when", "ownerSource"} not in (fields, fields | {"origin", "destination"})
                 or ("when" in row and row["when"] is None)
                 or not isinstance(change, dict) or change.keys() - corrections):
             raise ValueError("invalid action, route or correction")
+        if "ownerSource" in row:
+            _single_line(row["ownerSource"])
+        if "ownerSource" in change:
+            _single_line(change["ownerSource"])
+            if "owner" not in change and "withdrawOwner" not in change:
+                raise ValueError("changing an assignment source requires an explicit assignment")
+        elif "owner" in change and "ownerSource" in row:
+            raise ValueError("bind the new assignment to its own source")
         if "origin" in row:
             _single_line(row["origin"])
             _single_line(row["destination"])
@@ -121,7 +130,8 @@ def project_handoff(original, reviewed_changes):
                 raise ValueError("use nonempty text for each stated field")
         updated = {**row, **change}
         if "withdrawOwner" in change:
-            if "owner" in change or change["withdrawOwner"] != row["owner"]:
+            if ("owner" in change or change["withdrawOwner"] != row["owner"]
+                    or change.get("ownerSource") != row.get("ownerSource")):
                 raise ValueError("withdraw only the current assignment")
             del updated["withdrawOwner"]
             updated["owner"] = None
@@ -177,7 +187,30 @@ def _unique_names(roster):
     return names
 
 
-def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=None, roster=None):
+def _reader_rosters(reader, actions, roster, source_rosters):
+    if source_rosters is not None:
+        if roster is not None or not isinstance(source_rosters, dict):
+            raise ValueError("use either a single roster or rosters by source")
+        by_source = {}
+        for source, entries in source_rosters.items():
+            _single_line(source)
+            by_source[source] = _unique_names(entries)
+        if not any(reader in entries for entries in source_rosters.values()):
+            raise ValueError("use a stable reader key")
+        return reader, by_source
+
+    if any("ownerSource" in row for row in actions.values()):
+        raise ValueError("a scoped assignment requires source rosters")
+    if roster is None:
+        return reader, {}
+    names = _unique_names(roster)
+    if names.get(reader) is None:
+        raise ValueError("identify the reader uniquely")
+    return names[reader], {None: names}
+
+
+def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=None,
+                       roster=None, source_rosters=None):
     """Compare duties, including held work. Assignment grants no permission.
 
     unknownOwners includes reviewed removals (withdrawnOwners). Supply fresh
@@ -186,26 +219,38 @@ def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=N
     Machines read actions and conditions directly. An optional reviewed roster
     maps distinct owners to exact aliases within this task. Shared and missing
     names remain unresolved. Withdrawal still requires the original wording.
+    For multiple assignments with changing aliases, pass source_rosters keyed
+    by ownerSource instead. Use stable owner keys for the reader across sources.
+    Keep originals and edits. Replay them in order when evidence changes.
+    Never chain a pending withdrawal or use a reader view as source data.
     """
     if not isinstance(reader, str) or not reader.strip():
         raise ValueError("expected a known reader")
     actions = project_handoff(original, reviewed_changes)
-    withdrawn = {key: edit["withdrawOwner"] for key, edit in reviewed_changes.items()
-                 if "withdrawOwner" in edit}
+    withdrawals = {key: edit["withdrawOwner"] for key, edit in reviewed_changes.items()
+                   if "withdrawOwner" in edit}
+    pending = {}
     unresolved = {}
-    if roster is not None:
-        names = _unique_names(roster)
-        reader = names.get(reader)
-        if reader is None or any(names.get(name) is None for name in withdrawn.values()):
-            raise ValueError("identify the reader and any withdrawn owner uniquely")
-        withdrawn = {key: names[name] for key, name in withdrawn.items()}
+    reader, by_source = _reader_rosters(reader, actions, roster, source_rosters)
+    if by_source:
         for key, row in actions.items():
-            name = row["owner"]
-            if name is not None:
-                _single_line(name)
-                row["owner"] = names.get(name)
-                if row["owner"] is None:
+            name = withdrawals.get(key, row["owner"])
+            if name is None:
+                continue
+            _single_line(name)
+            if source_rosters is not None and "ownerSource" not in row:
+                raise ValueError("bind each duty to its assignment source")
+            owner = by_source.get(row.get("ownerSource"), {}).get(name)
+            if key not in withdrawals:
+                row["owner"] = owner
+                if owner is None:
                     unresolved[key] = name
+            elif owner is not None:
+                withdrawals[key] = owner
+            elif source_rosters is not None:
+                pending[key] = withdrawals.pop(key)
+            else:
+                raise ValueError("identify the withdrawn owner uniquely")
     conditions = {key: None for key, row in actions.items() if "when" in row}
     if met is not None:
         if not isinstance(met, dict):
@@ -221,7 +266,8 @@ def handoff_for_reader(original, reviewed_changes, *, reader, met=None, labels=N
         **({"conditions": conditions} if conditions else {}),
         "assigned": [name for name, row in actions.items() if row["owner"] == reader],
         "unknownOwners": [name for name, row in actions.items() if row["owner"] is None],
-        "withdrawnOwners": withdrawn,
+        "withdrawnOwners": withdrawals,
+        **({"unresolvedWithdrawals": pending} if pending else {}),
         **({"unresolvedOwners": unresolved} if unresolved else {}),
         "actions": actions,
     }
