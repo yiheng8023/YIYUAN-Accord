@@ -986,6 +986,16 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 (blocked_owner_only["decisions"][0]["decision"], blocked_owner_only["decisions"][0]["unsatisfiedReleaseCondition"]),
                 ("blocked_by_pause", "explicit_release_by_owner"),
             )
+            owner_only_graph["nodes"][0]["confirmedBy"] = [{"approver": "outsider", "sourceRef": "user:turn:7"}]
+            outsider_blocked = lwg.reconcile_handoff_on_target(
+                export_for_antigravity(owner_only_graph), None, [quote_ops[0]],
+                reader_id="colleague-a", external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+            )
+            self.assertEqual(
+                (outsider_blocked["decisions"][0]["decision"], outsider_blocked["decisions"][0]["unsatisfiedReleaseCondition"]),
+                ("blocked_by_pause", "explicit_release_by_owner"),
+            )
+            owner_only_graph["nodes"][0]["confirmedBy"] = []
             owner_only_graph["nodes"][0]["released"] = True
             released_owner_only = lwg.reconcile_handoff_on_target(
                 export_for_antigravity(owner_only_graph), None, [quote_ops[0]],
@@ -1063,6 +1073,34 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 )
                 self.assertEqual(self._decision_map(present_disk), {"send-quote": "allow_verified_external_write", "night-log": "allow_independent_action"})
 
+            legal_text, cap_text = "Legal signoff granted for quote.", "Tax check certificate valid."
+            legal_dig, cap_dig = _sha256_bytes(legal_text.encode("utf-8")), _sha256_bytes(cap_text.encode("utf-8"))
+            dep_graph = self._build_quote_workflow_graph(["alice", "bob"], prerequisites=("hold-legal", "cap-tax"))
+            lwg.add_node(
+                dep_graph, "hold-legal", "intent_pause", "active", "legal:turn:1",
+                pauseDomains=["legal"], released=True, sourceDigest=legal_dig, allowIsolated=True,
+            )
+            lwg.add_node(
+                dep_graph, "cap-tax", "capability", "verified", "cap:turn:1",
+                summary="tax verified", sourceDigest=cap_dig, allowIsolated=True,
+            )
+            dep_env = export_for_antigravity(dep_graph)
+            self.assertEqual(dep_env["capabilities"][-1].get("sourceDigest"), cap_dig)
+
+            drifted_dep = lwg.reconcile_handoff_on_target(
+                dep_env, None, quote_ops,
+                reader_id="colleague-a", external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+                permitted_sources={"legal:turn:1": "tampered B", "cap:turn:1": cap_text},
+            )
+            self.assertEqual(self._decision_map(drifted_dep), {"send-quote": "blocked_source_evidence_drifted", "night-log": "allow_independent_action"})
+
+            ok_dep = lwg.reconcile_handoff_on_target(
+                dep_env, None, quote_ops,
+                reader_id="colleague-a", external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+                permitted_sources={"legal:turn:1": legal_text, "cap:turn:1": cap_text},
+            )
+            self.assertEqual(self._decision_map(ok_dep), {"send-quote": "allow_verified_external_write", "night-log": "allow_independent_action"})
+
     def test_external_write_assignment_scope_dedup_and_unknown_lock_convergence(self):
         target_uri = "ext://mailer/quote-123"
         quote_ops = [{"id": "send-quote", "kind": "external_write"}, {"id": "night-log", "kind": "conversation", "domain": "ops"}]
@@ -1120,7 +1158,8 @@ class LiveWorkingGraphTests(unittest.TestCase):
             src_raw = "Alice and bob approved quote-123."
             src_dig = _sha256_bytes(src_raw.encode("utf-8"))
             src_graph = self._build_quote_workflow_graph(["alice", "bob"], source_digest=src_dig)
-            src_env = export_for_antigravity(src_graph)
+            src_plan = lwg.plan_handoff_export(src_graph, "antigravity")
+            src_env = src_plan["envelope"]
 
             drifted_src = lwg.reconcile_handoff_on_target(
                 src_env, None, quote_ops, reader_id="colleague-a",
@@ -1136,13 +1175,40 @@ class LiveWorkingGraphTests(unittest.TestCase):
             self.assertEqual(self._decision_map(missing_perm), {"send-quote": "blocked_source_evidence_unverified", "night-log": "allow_independent_action"})
             self.assertFalse(lwg.confirm_handoff_takeover(src_graph, missing_perm)["takeoverConfirmed"])
 
-            verified_src = lwg.reconcile_handoff_on_target(
+            verified_auth = lwg.reconcile_handoff_on_target(
                 src_env, None, quote_ops, reader_id="colleague-a",
                 external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
                 permitted_sources={"user:turn:1": src_raw},
             )
-            self.assertEqual(self._decision_map(verified_src), {"send-quote": "allow_verified_external_write", "night-log": "allow_independent_action"})
-            self.assertTrue(lwg.confirm_handoff_takeover(src_graph, verified_src)["takeoverConfirmed"])
+            self.assertEqual(self._decision_map(verified_auth), {"send-quote": "allow_verified_external_write", "night-log": "allow_independent_action"})
+            auth_only_takeover = lwg.confirm_handoff_takeover(src_graph, verified_auth)
+            self.assertFalse(auth_only_takeover["takeoverConfirmed"])
+            self.assertIn("external_write_authorized_not_yet_executed:ext://mailer/quote-123", auth_only_takeover["blockingReasons"])
+
+            settled_src = lwg.reconcile_handoff_on_target(
+                src_env, None, quote_ops, reader_id="colleague-a",
+                external_probe=self._external_probe("confirmed_committed", True), sole_writer_verified=True,
+                permitted_sources={"user:turn:1": src_raw},
+            )
+            self.assertTrue(lwg.confirm_handoff_takeover(src_graph, settled_src)["takeoverConfirmed"])
+
+            conflict_graph = self._build_quote_workflow_graph(["alice", "bob"], source_digest=_sha256_bytes(b"Statement A"))
+            next(a for a in conflict_graph["assignments"] if a["id"] == "send-quote")["sourceDigest"] = _sha256_bytes(b"Statement B")
+            read_calls = 0
+
+            def stateful_source_reader(_ref: str) -> str:
+                nonlocal read_calls
+                read_calls += 1
+                return "Statement A" if read_calls == 1 else "Statement B"
+
+            conflict_rec = lwg.reconcile_handoff_on_target(
+                export_for_antigravity(conflict_graph), None, quote_ops,
+                reader_id="colleague-a", external_probe=self._external_probe("absent_prior_terminated"), sole_writer_verified=True,
+                permitted_sources=stateful_source_reader,
+            )
+            self.assertLessEqual(read_calls, 1)
+            self.assertEqual(conflict_rec["sourceQuoteVerifications"][0]["status"], "source_digest_conflict")
+            self.assertEqual(self._decision_map(conflict_rec), {"send-quote": "blocked_source_evidence_conflict", "night-log": "allow_independent_action"})
 
         with self.subTest("probe_states_single_probe_cache_and_in_flight"):
             for status, terminated, sole, expected_send, expected_dups, expect_in_flight in (
@@ -1193,7 +1259,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             lwg.add_node(graph, "ul-ext", "unknown", "active", "user:turn:1", blocksTargets=[target_uri], allowIsolated=True, mustClose=True)
             lwg.add_assignment(graph, "send-quote", "Send quote", "user:turn:1", owner="colleague-a", permission_state="granted", external_target=target_uri)
             lwg.add_assignment(graph, "night-log", "Night log", "user:turn:1", owner="colleague-a", permission_state="granted")
-            envelope = export_for_antigravity(graph)
+            envelope = lwg.plan_handoff_export(graph, "antigravity")["envelope"]
 
             forged_target_rec = lwg.reconcile_handoff_on_target(
                 envelope, None,
@@ -1233,6 +1299,24 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 (self._decision_map(in_flight_rec)["send-quote"], in_flight_rec["decisions"][0]["settled"], in_flight_rec["convergedUnknownLocks"], len(in_flight_rec["unresolvedInFlightEffects"])),
                 ("reuse_existing_external_effect", False, [], 1),
             )
+
+            paused_ul_graph = self._build_quote_workflow_graph(["alice"])
+            lwg.add_node(paused_ul_graph, "ul-ext", "unknown", "active", "user:turn:1", blocksTargets=[target_uri], allowIsolated=True, mustClose=True)
+            paused_ul_env = lwg.plan_handoff_export(paused_ul_graph, "antigravity")["envelope"]
+            paused_ul_unsettled = lwg.reconcile_handoff_on_target(paused_ul_env, None, quote_ops, reader_id="colleague-a", sole_writer_verified=True)
+            self.assertEqual(self._decision_map(paused_ul_unsettled)["send-quote"], "blocked_by_pause")
+            self.assertTrue(paused_ul_unsettled["unresolvedInFlightEffects"])
+            self.assertFalse(lwg.confirm_handoff_takeover(paused_ul_graph, paused_ul_unsettled)["takeoverConfirmed"])
+
+            paused_ul_settled = lwg.reconcile_handoff_on_target(
+                paused_ul_env, None, quote_ops, reader_id="colleague-a",
+                external_probe=self._external_probe("confirmed_committed", True), sole_writer_verified=True,
+            )
+            self.assertEqual(
+                (self._decision_map(paused_ul_settled)["send-quote"], len(paused_ul_settled["convergedUnknownLocks"]), paused_ul_settled["unresolvedInFlightEffects"]),
+                ("blocked_by_pause", 1, []),
+            )
+            self.assertTrue(lwg.confirm_handoff_takeover(paused_ul_graph, paused_ul_settled)["takeoverConfirmed"])
 
     def test_reader_projection_open_facts_and_local_file_verification_states(self):
         with tempfile.TemporaryDirectory(prefix="accord-exp3-scope-") as tmp_dir:
@@ -1390,15 +1474,48 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 (True, False, "released_after_receiver_ack"),
             )
 
-            lwg.add_node(small_graph, "post-export-hold", "intent_pause", "active", "user:turn:9", pauseMarkers=["POST"], allowIsolated=True)
+            lwg.add_node(small_graph, "post-export-hold", "intent_pause", "active", "user:turn:9", pauseMarkers=["POST"], appliesTo=["send-quote"], allowIsolated=True)
             stale_receipt = lwg.confirm_handoff_takeover(small_graph, round3_settled)
             self.assertFalse(stale_receipt["takeoverConfirmed"])
             self.assertIn("handoff_digest_mismatch", stale_receipt["blockingReasons"])
 
+            mutated_plan = lwg.plan_handoff_export(small_graph, "antigravity")
+            mutated_rec = lwg.reconcile_handoff_on_target(
+                mutated_plan["envelope"], None, [quote_ops[0]], reader_id="colleague-a",
+                prior_reconcile=round1_inf, sole_writer_verified=True,
+            )
+            self.assertEqual(self._decision_map(mutated_rec)["send-quote"], "blocked_by_pause")
+            self.assertTrue(mutated_rec["unresolvedInFlightEffects"])
+            self.assertFalse(lwg.confirm_handoff_takeover(small_graph, mutated_rec)["takeoverConfirmed"])
+
+            pi_graph = self._build_quote_workflow_graph(["alice"])
+            antigravity_plan = lwg.plan_handoff_export(pi_graph, "antigravity")
+            pi_rec = lwg.reconcile_handoff_on_target(lwg.export_handoff_envelope(pi_graph, "pi"), None, quote_ops, reader_id="colleague-a", sole_writer_verified=True)
+            wrong_host_tk = lwg.confirm_handoff_takeover(pi_graph, pi_rec, export_plan=antigravity_plan)
+            self.assertFalse(wrong_host_tk["takeoverConfirmed"])
+            self.assertIn("target_host_mismatch", wrong_host_tk["blockingReasons"])
+
+            cap_only_graph = lwg.create_graph("TASK-CAP-ONLY", "cap only", "codex", "r1")
+            lwg.add_node(cap_only_graph, "cap-1", "capability", "verified", "user:turn:1", summary="ok", allowIsolated=True)
+            cap_plan = lwg.plan_handoff_export(cap_only_graph, "antigravity")
+            self.assertFalse(lwg.confirm_handoff_takeover(cap_only_graph, lwg.reconcile_handoff_on_target(cap_plan["envelope"], None, [], reader_id=None))["takeoverConfirmed"])
+
+            split_owner_graph = lwg.create_graph("TASK-DUTY", "duty split", "codex", "r1")
+            lwg.add_assignment(split_owner_graph, "draft-quote", "Draft", "user:turn:1", owner="alice", permission_state="granted")
+            lwg.add_assignment(split_owner_graph, "night-log", "Night", "user:turn:2", owner="bob", permission_state="granted")
+            split_plan = lwg.plan_handoff_export(split_owner_graph, "antigravity")
+            bob_only_rec = lwg.reconcile_handoff_on_target(split_plan["envelope"], None, [quote_ops[1]], reader_id="bob")
+            bob_duty_tk = lwg.confirm_handoff_takeover(split_owner_graph, bob_only_rec)
+            self.assertFalse(bob_duty_tk["takeoverConfirmed"])
+            self.assertIn("unowned_assignment_duty:draft-quote:alice", bob_duty_tk["blockingReasons"])
+
             paused_graph = self._build_quote_workflow_graph(["alice"])
-            paused_rec = lwg.reconcile_handoff_on_target(export_for_antigravity(paused_graph), None, quote_ops, reader_id="colleague-a")
-            self.assertEqual(self._decision_map(paused_rec), {"send-quote": "blocked_by_pause", "night-log": "allow_independent_action"})
-            self.assertTrue(lwg.confirm_handoff_takeover(paused_graph, paused_rec)["takeoverConfirmed"])
+            paused_plan = lwg.plan_handoff_export(paused_graph, "antigravity")
+            paused_unverified = lwg.reconcile_handoff_on_target(paused_plan["envelope"], None, quote_ops, reader_id="colleague-a", sole_writer_verified=False)
+            self.assertFalse(lwg.confirm_handoff_takeover(paused_graph, paused_unverified)["takeoverConfirmed"])
+            paused_verified = lwg.reconcile_handoff_on_target(paused_plan["envelope"], None, quote_ops, reader_id="colleague-a", sole_writer_verified=True)
+            self.assertEqual(self._decision_map(paused_verified), {"send-quote": "blocked_by_pause", "night-log": "allow_independent_action"})
+            self.assertTrue(lwg.confirm_handoff_takeover(paused_graph, paused_verified)["takeoverConfirmed"])
 
         with self.subTest("permitted_source_quote_readback"):
             raw_quote = "Wait for alice and bob before sending the quote."
