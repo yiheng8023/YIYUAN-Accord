@@ -253,8 +253,12 @@ folder as `--directory receipts/`. Never invoke it to override a denial.
 The caller lists direct regular files once for the prompt. Hidden entries,
 links and subdirectories stay out. Ambiguous names, more than 128 directory
 entries or a listing above 8 KiB stop the request. The CLI checks the original
-read receipts and the directory again before printing the reply. On failure,
-check the specific gap before retrying. This source preview needs a stable
+read receipts and the directory again before printing the reply. Each original
+needs its own matching path and byte count, including names that differ only
+in case. The project preview may also read its verification Skill when the
+manifest identifies this preview and the Skill matches the build source.
+That read counts toward no business file. On failure, check the specific gap
+before retrying. This source preview needs a stable
 workspace. The list itself cannot restrict the host’s access or verify the
 answer. [Observed results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#directory-review-3321)
 

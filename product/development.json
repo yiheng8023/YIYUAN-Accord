@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6325248,
+      "maxProductCodeAndTestBytes": 6330368,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add one source entry for directory reviews and 9 KiB for real-event regressions. A prompt alone left the originals unread. Keep the caller out of installed packages, preserve the five percent reserve and reuse existing test fixtures. Reassess the entry when print mode can list the directory directly."
+      "rationale": "Add one source entry for directory reviews and 14 KiB for tests of reads, guidance and delivery. A prompt alone left the originals unread. Reuse the same event fixtures, keep the caller out of installed packages and preserve the five percent reserve. Reassess when print mode can list the directory directly."
     }
   },
   "source": {
