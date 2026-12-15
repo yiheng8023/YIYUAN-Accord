@@ -28,17 +28,18 @@ YIYUAN Accord is an open-source system for working with AI agents. You can start
 
 > Can I use Accord in this app? Check yiheng8023/YIYUAN-Accord on GitHub. Don’t change my settings. Tell me what you can’t verify. Before installing or enabling anything, explain the impact and wait for my approval.
 
-The released plugin is available through Codex in the ChatGPT desktop app and through Codex CLI. See below for other entry points and previews.
+To [install the released plugin](#install-codex), choose Codex in the ChatGPT desktop app or use Codex CLI. You don’t need Python to use the plugin. Your agent can check the other requirements.
 
 ## Where can I use Accord?
 
+The preview links are for developers. Most of the linked test reports are in Chinese.
 | Icon | Your application | What you can do today |
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** [Build the plugin locally](docs/architecture.md#local-claude-code-candidate) · [CLI startup and resume](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Earlier Windows desktop startup test](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Ask your agent to check for an active copy before you [try the extension for one session](docs/architecture.md#local-pi-extension). [Skill discovery](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** [Local build for developers](docs/architecture.md#local-claude-code-candidate) · [CLI startup and resume](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Earlier Windows desktop startup test](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Ask your agent to [prepare a trial file from source or check one you have](docs/architecture.md#local-pi-extension). Have it check for an active copy before loading the extension for one session. [Skill discovery](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** No released adapter. [Windows headless trial requirements](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [Paired task results](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **Source preview.** [Build the plugin locally](docs/architecture.md#local-antigravity-preview) · [CLI version check](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP and desktop approval tests](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **Source preview.** [Local build for developers](docs/architecture.md#local-antigravity-preview) · [CLI version check](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP and desktop approval tests](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
 
 <a id="install-codex"></a>
 
@@ -73,13 +74,6 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
 **Installation, enablement, Hook trust and actual loading are all necessary.** See the [user guide](docs/user-guide.md#english-user-guide) for complete steps, an installation request template and troubleshooting, including the [entry conditions for IDEs, ChatGPT and Remote](docs/user-guide.md#current-entries-and-runtime).
 
 </details>
-
-## Optional recommendations
-
-Choose either of these when you want to add a workflow or connect another tool.
-
-- **CC Switch** manages extensions from a desktop app. Use **Skills** to add workflows and **MCP** to add servers that connect the agent to other tools or data. Use **Plugins** to add plugins for hosts that support them. Choose your host and enable the items you want. [CC Switch repository](https://github.com/farion1231/cc-switch)
-- **Matt Pocock’s Skills** cover requirements, design, debugging, testing and code review. In CC Switch, add `mattpocock/skills` in the **Skills** repository manager. Open **Discover** to choose and install the workflows you want. You can add other compatible skill repositories the same way. [Matt’s Skills repository](https://github.com/mattpocock/skills) · [CC Switch Skills guide](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/en/3-extensions/3.3-skills.md)
 
 ## How it works
 
@@ -132,11 +126,18 @@ In a separate Windows CLI review of bilingual release notes, the enabled r195 ru
 - With the Codex input Hook enabled, root-task input is retained locally for recovery and may contain sensitive text; ending a session does not necessarily delete it immediately. See [input retention and privacy](docs/user-guide.md#input-retention-and-privacy).
 - Coordination may add context, latency and compute overhead. Existing qualification and CI have bounded scopes and do not replace a comparison of ordinary-use benefits. See [versions and evidence](docs/user-guide.md#versions-and-evidence).
 
+## Optional recommendations
+
+Accord works without either of these tools. Try them if you want more workflows or integrations.
+
+- **CC Switch** manages extensions from a desktop app. Use **Skills** to add workflows and **MCP** to add servers that connect the agent to other tools or data. Use **Plugins** to add plugins for hosts that support them. Choose your host and enable the items you want. [CC Switch repository](https://github.com/farion1231/cc-switch)
+- **Matt Pocock’s Skills** cover requirements, design, debugging, testing and code review. In CC Switch, add `mattpocock/skills` in the **Skills** repository manager. Open **Discover** to choose and install the workflows you want. You can add other compatible skill repositories the same way. [Matt’s Skills repository](https://github.com/mattpocock/skills) · [CC Switch Skills guide](https://github.com/farion1231/cc-switch/blob/v4.0.38/docs/user-manual/en/3-extensions/3.3-skills.md)
+
 ## Learn more and participate
 
-[Contribution guide](CONTRIBUTING.md) · [Architecture diagram](docs/architecture.md#design-to-host) · [Host trials and related PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index)
+[Contribution guide](CONTRIBUTING.md) · [Repository instructions for agents](AGENTS.md) · [Architecture diagram](docs/architecture.md#design-to-host) · [Host trials and related PRs](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#public-evidence-index)
 
-- **Something got in your way?** Tell us what you tried and what happened. [How to report a problem](SUPPORT.md#start-with-what-you-need) · [Report a security issue privately](SECURITY.md#report-a-vulnerability). Keep credentials and private conversations out of public posts.
+- **Something got in your way?** Tell us what you tried and what happened. [Reporting guide](SUPPORT.md#start-with-what-you-need) · [Find or open a public issue](https://github.com/yiheng8023/YIYUAN-Accord/issues) · [Report a security issue privately](SECURITY.md#report-a-vulnerability). Keep credentials and private conversations out of public posts.
 - **Reproducing a problem?** Compare the version and conditions in the trial records. An observation from one app helps. For example, after an update, an existing chat might show the old version while a new one loads the update. Remove private details before sharing.
 - **Improving an integration?** See [what the adapters share and what each host handles](docs/architecture.md#future-host-adaptation-isolation-and-reuse). Observations, documentation fixes and code are welcome.
 
