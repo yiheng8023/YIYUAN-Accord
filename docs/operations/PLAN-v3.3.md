@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r266 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r267 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -9,7 +9,7 @@
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
 - **P0 · 用户能直接判断和纠正结果。** 按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#duty-conditions-3321)、[换班后的分工](#assignment-source-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
-- **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本和[长会话](#codex-refresh-3321)的暂停、未决操作与写权。跟进确需交权时的触发与续作，单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
+- **P0 · 已有用户。** 核 [Codex 纯对话](#codex-checkpoint-3321)重试成本。先查[长会话恢复卡在哪一页](#parent-range-3321)，再核暂停、未决操作、确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。沿已有图追查选路、变更影响与可复用成果。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
@@ -25,6 +25,15 @@
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
+
+<a id="parent-range-3321"></a>
+
+### r267 · 长任务恢复遇到两种限制
+
+[以前的同文件观察](#codex-refresh-3321)没有回答换页后怎样恢复超长的原页。[实机记录的隔离复核](../../research/evaluations/accord-toggle-v1.md#parent-range-3321)发现，原页要一次核验的范围超过上限。即使按完整回合分段，还得核清中间发生的指引刷新和权限变化。已修正[客户端说明](../task-state-clients.md#parent-range-3321)。默认包保持原样。
+
+- **本期先核恢复。** Codex 在隔离副本验证原页分段、跨段收据和控制变更。保留原暂停、未决效果和唯一写者。用未改条件复核能否避免重复失败，用新增证据复核能否继续。Antigravity 复用恢复任务，独立核对相同职责在其宿主上靠什么实现。[协作题](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7738753021) · [交班盲读，待核原题](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7738705622)
+- **难题共同判断。** 用户参与目标、风险和取舍，Codex 与 Antigravity 各自提出办法和能推翻办法的例子。沿同一件工作核对意图、能力选用、交接、纠正和复用。把已核经验放到另一件适用任务和一个不适用的场景里，检查能否减少人的重复说明和 agent 的返工。有分歧时保留依据和未决影响，能独立验证的工作继续。
 
 <a id="assignment-source-3321"></a>
 
@@ -242,6 +251,8 @@ r250 已分开待验宿主与发布包。[两轮复核](https://github.com/yihen
 <a id="research-3321"></a>
 
 ## 长期工作与开放研究
+
+- **人和 agent 一起工作何时更好？** 借鉴 [Microsoft HAX 的纠正设计](https://www.microsoft.com/en-us/haxtoolkit/guideline/support-efficient-correction/)和[人机组合效果综述](https://pubmed.ncbi.nlm.nih.gov/39468277/)。在已有对照中，先看用户能否用一次自然表达修正错误，正确部分是否保留。再与同条件的宿主原生交付比较，另有可靠人工基线时也列出。分开记录成品质量、人的干预与 agent 的额外工作。用结果决定哪些职责应由宿主承担、哪些仍需 Accord 补足。外部研究不能代替本项目实测。
 
 - **改进范围覆盖整个系统。** 元指导、设计初衷、数字资产、架构、组件、编排、工作流、通用层和宿主适配都可随证据修订。把过去的结论放回当时的条件。上游假设或实现有变化时，沿依赖关系查到实际交付，重新核实受影响的结论，复用仍有效的证据。比较不同改法的收益与代价。跨层修改时同步维护原文、派生物、图关系和验证依据。保留已有用户的选择、历史原件和可用的恢复路径。
 - **每次宿主升级或真实反馈到来时**，适配维护者先查受影响的原生能力、默认值、版本和入口。只对有实际影响的路径补验。同等效果下优先低负担的原生实现，保留[退出与恢复条件](#host-adapter-retirement)。

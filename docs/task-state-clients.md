@@ -295,7 +295,16 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 工具请求落在检查点切点前、回执落在切点后时，按同一回合和调用标识核对。正常结束时仍未收到回执的请求，以及回合关闭后宿主补发的工具完成记录，都会在绑定时留下待核效果。超过可保存的未决明细上限时保留原检查点。首个回合上下文前的环境变更也核对本地工作目录。历史回合中的手动或自动容量重试（`capacity_retry_manual` / `capacity_retry_automatic`）仅在前驱以 `task_complete(server_overloaded)` 关闭、设置与权限连续、且上下文前控制记录及宿主 Hook/用户回执均逐一核实时纳入页链。
 
-当多页分页链总字节超过 256 MiB 或单个物理页超过 96 MiB 时，只读查询不跨回合扩读，仍按既有冷读上限返回 `native-adopted-chain-limit-exceeded` 且不落盘。此时可复用现有 `manage_task_state(action="renew-input-origin")` 分步推进多页核验（分段以 64 MiB 为起点寻找闭合回合，常规单次扫描上限为 96 MiB），按完整回合边界保存或续传受文件身份、`headSha256`、收据摘要与当前检查点状态哈希共同约束的私有增量证明旁路缓存，不改动正式检查点 `state` 文件与既有 `pause`/未决契约；链中任一页发生替换、篡改或前缀变化，或输入分类规则更新时，只读查询与 `bind` 拒用过期缓存并按冷读上限失效，而 `renew-input-origin` 从失配页重新起算；旁路缓存格式损坏时 fail-closed 返回 `invalid-adopted-chain-proof`；整条多页链核清且文件身份未变化时，`inspect_task_state` 与 `bind` 复核已核页面的文件身份与 64 KiB 页头，`bind` 提交后清理旁路缓存。若返回 `observation.adoptedProofCleanup` 为 `"pending"`，检查点已提交，旁路缓存仍待回读和清理。后续绑定或退役会再次处理该缓存。最后一轮状态回读后，分步续证和多页绑定会处理已到达的取消，并重新核验提交依据。跨越 96 MiB 且无法在闭合回合切分的单个超大回合仍受单回合不可分割上限约束。
+<a id="parent-range-3321"></a>
+
+**跨页恢复先看受限的是哪一段。** 查询 `inspect_task_state(includeNativeInputs=true)` 不会提交新检查点。先看 `nativeInputEvidence`，若需核对前驱页，同时看 `adoptedAncestorUnavailableReason`。没有 `adoptedReview` 时保留原检查点、暂停、未决效果和写权。可独立核实的工作仍可继续。
+
+- **保存检查点的原页。** 从原锚点到下一页承接位置的范围须一次核完。超过 96 MiB 时，现有分步路径也可能返回 `native-input-recovery-range-exceeded`。后续页可以分段，无法据此推定原页也能分段。确认是这一限制后，相同条件下停止重试，不删除原件或让用户重述整段历史。[实测与限制](../research/evaluations/accord-toggle-v1.md#parent-range-3321)
+- **中间页和当前页。** 冷读受单页和整链预算约束。遇到 `native-adopted-chain-limit-exceeded` 时，若原页已可核验，可尝试 `manage_task_state(action="renew-input-origin")`。从 64 MiB 起寻找已闭合的回合边界，单次扫描上限为 96 MiB。单个回合本身超限且不能切分时保留原状态。链长、日期跨度和来源一致性要求仍然适用。
+
+分步核验把进度保存在独立的私有缓存中，绑定文件身份、`headSha256`、收据摘要和检查点状态哈希。它不会替换正式检查点或结清未决项。只在进度推进时续查。遇到来源变化或停滞先查原因。缓存失效时，查询和 `bind` 回到冷读限制，分步核验从失配处重查。缓存损坏时返回 `invalid-adopted-chain-proof`。
+
+当 `observation.complete` 为真时，重新查询并核对 `adoptedReview`、原始输入及相关效果，再按当前回执与修订绑定。查询与绑定会复核已验页面的文件身份和 64 KiB 页头。分步核验和多页绑定在最后的状态回读后处理已到达的取消，复核提交依据。若绑定返回 `observation.adoptedProofCleanup="pending"`，检查点已提交，只有缓存清理待核，后续绑定或退役会再次处理。不要为清理缓存而重放写入。
 
 活动页追加记录时，分步核验先重算已核前缀的摘要，再继续正常扫描。全链核清后，只有同一活跃回合中序号连续的普通输出能沿用原审阅摘要。追加场景的已核内容重读和新读取合计受单次 256 MiB 上限约束。
 
