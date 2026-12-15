@@ -12,6 +12,43 @@ from unittest.mock import patch
 from scripts import grade_accord_comparison as grading
 
 
+class ReplyEvidenceTests(unittest.TestCase):
+    def test_later_revision_cannot_replace_an_empty_draft(self):
+        messages = [
+            dict(turn=1, stopReason="stop", answer=" \n"),
+            dict(turn=2, stopReason="toolUse", answer=""),
+            dict(turn=2, stopReason="stop", answer="Revised note"),
+        ]
+        self.assertEqual(grading.reply_evidence([1, 2], messages), {
+            "textTurns": [2], "emptyTurns": [1], "unfinishedTurns": [],
+            "unknownTurns": [], "taskOutcome": "unverified",
+        })
+
+    def test_control_characters_alone_cannot_stand_in_for_a_reply(self):
+        rows = [dict(turn=i, stopReason="stop", answer=text) for i, text in
+                enumerate(("\u200b\ufeff\u2066\u2069\0", "收到", "👩‍💻"), 1)]
+        evidence = grading.reply_evidence([1, 2, 3], rows)
+        self.assertEqual(evidence["emptyTurns"], [1])
+        self.assertEqual(evidence["textTurns"], [2, 3])
+
+    def test_intermediate_interrupted_and_missing_text_are_not_replies(self):
+        rows = [dict(turn=1, stopReason="toolUse", answer="Looking"),
+                dict(turn=2, stopReason="aborted", answer="Partial"),
+                dict(turn=4, stopReason="stop", answer=None)]
+        evidence = grading.reply_evidence([1, 2, 3, 4], rows)
+        self.assertEqual(evidence["unfinishedTurns"], [1, 2])
+        self.assertEqual(evidence["unknownTurns"], [3, 4])
+        self.assertEqual(evidence["textTurns"] + evidence["emptyTurns"], [])
+
+    def test_dont_silently_merge_attempts_or_infer_the_requested_turns(self):
+        row = dict(turn=1, stopReason="stop", answer="Draft")
+        for turns, rows in (([], []), ([1, 1], []), ([True], []), ([1], [row, row]),
+                            ([1], [dict(row, turn=True)]), ([1], [dict(row, role="toolResult")]),
+                            ([1], [dict(row, turn=2)]),
+                            ([1, 2], [dict(row, turn=2), row])):
+            self.assertRaises(ValueError, grading.reply_evidence, turns, rows)
+
+
 class HandoffProjectionTests(unittest.TestCase):
     def test_excerpt_cannot_drop_a_release_or_promote_a_report(self):
         rows = [("start", "I send.", True), ("next", "Approved.", True), ("source", "Lee may send.", False)]

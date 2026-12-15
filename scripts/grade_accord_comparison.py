@@ -41,6 +41,45 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def reply_evidence(required_turns, messages):
+    """Check for printable final text on each requested turn of one attempt.
+
+    Supply the positive turn numbers from the task, even when a turn is missing.
+    Bind the session, attempt and assistant role at the source. Map only those
+    assistant records, in order, for the requested turns. Use stopReason=stop
+    only for a normal final, toolUse for intermediate calls, and answer=None
+    for unavailable text. Keep retries separate. A reply can still be incorrect.
+    Host settlement, UI display, tool effects and meaning need independent review.
+    """
+    turns = list(required_turns)
+    if (not turns or any(type(t) is not int or t < 1 for t in turns)
+            or turns != sorted(set(turns))):
+        raise ValueError("expected distinct requested turns in order")
+    states = dict.fromkeys(turns, "unknownTurns")
+    previous, reason = 0, None
+    for row in messages:
+        if not isinstance(row, dict) or row.get("role", "assistant") != "assistant":
+            raise ValueError("expected assistant records")
+        turn = row.get("turn")
+        if type(turn) is not int or turn not in states or turn < previous:
+            raise ValueError("unbound or out-of-order assistant record")
+        if turn == previous and reason != "toolUse":
+            raise ValueError("separate attempts before comparing replies")
+        previous = turn
+        reason, answer = row.get("stopReason"), row.get("answer")
+        if reason == "stop" and isinstance(answer, str):
+            has_text = any(c.isprintable() and not c.isspace() for c in answer)
+            states[turn] = "textTurns" if has_text else "emptyTurns"
+        elif reason in ("toolUse", "aborted", "error", "length"):
+            states[turn] = "unfinishedTurns"
+        else:
+            states[turn] = "unknownTurns"
+    result = {key: [] for key in ("textTurns", "emptyTurns", "unfinishedTurns", "unknownTurns")}
+    for turn, key in states.items():
+        result[key].append(turn)
+    return {**result, "taskOutcome": "unverified"}
+
+
 def project_handoff(original, reviewed_changes):
     """Apply reviewed corrections to the same actions for comparison only.
 
