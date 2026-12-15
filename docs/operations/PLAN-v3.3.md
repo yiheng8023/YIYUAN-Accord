@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r260 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r261 · 2026-12-15。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -23,8 +23,16 @@
 | ChatGPT/Codex | 在实机核对恢复后的首次动作是否遵守已有暂停、写权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。[Chat 与 Work 合并](#chat-entry-3321)后，按同一任务的编排、执行位置和插件加载情况核验。 |
 | Google Antigravity | CLI 1.5.29 已核用户目录的停用升级、恢复、卸载与回退。[CLI 1.5.30 已核开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)。[ACP 实测](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)已核拒写、主动暂停和获准编辑。[入口两段已对照实测包](#scoped-changes-plan-3321)。桌面、CLI 和 ACP 按差异补验。 |
 | Claude Code | CLI 2.1.346 已核[换版、退出和恢复时的指引](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
-| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
+| Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。再核项目 Skill 采用、版本固定、恢复后的有效指引和首编前重读，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[项目和用户目录](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321)已核发现和原文定位。再核真实任务读到了哪份、是否采用，区分稳定渠道和预发行观察。 |
+
+<a id="two-approvals-plan-3321"></a>
+
+### r261 · 每项同意对应哪件事
+
+- **更新。** [r259](../../research/evaluations/accord-toggle-v1.md#approval-scope-3321)补明了同意的对象。[南馆交班与口述史复验](../../research/evaluations/accord-toggle-v1.md#two-approvals-3321)发现，按动作写清许可后，仍可能把条件改成可选、丢掉总数或给读者增加工作。一次首轮空答单独计漏交。临时提示未稳定改善，维持现行入口。
+- **下一步。** agent 按原话核对谁在何时必须做什么，区别每次收到和全部到齐。用只改变登记条件的两份材料检查是否能直接保留这一区别。调查空答时先核可见正文、工具状态和中止原因，不自动重放写入。用户无需替 agent 拆分职责。
+- **协作。** [#44 第三轮复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7721088954)发现新增暂停可能掩盖同目标未结操作，实验继续隔离。按[最新分工和盲读材料](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7721182361)核实际接收、有效批准与来源。开放实验 #5 的规则模拟支持比较不同授权条件，尚未证明真实宿主收益。
 
 <a id="chat-entry-3321"></a>
 
