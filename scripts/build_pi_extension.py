@@ -56,7 +56,10 @@ def build(output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path, help="A new .mjs file for pi -e")
+    parser.add_argument(
+        "--output", required=True, type=Path,
+        help="Create a new .mjs file for pi -e in an existing folder you may write to",
+    )
     args = parser.parse_args()
     try:
         digest = build(args.output)

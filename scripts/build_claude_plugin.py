@@ -271,8 +271,13 @@ def build(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     destination = parser.add_mutually_exclusive_group(required=True)
-    destination.add_argument("--output", type=Path, help="A new local Claude marketplace directory")
-    codex_output_help = "a new file; on POSIX use a directory that permits hard links"
+    destination.add_argument(
+        "--output", type=Path,
+        help="Create a new local Claude marketplace inside an existing folder you may write to",
+    )
+    codex_output_help = (
+        "a new file in an existing folder you may write to. On POSIX the folder must allow hard links"
+    )
     destination.add_argument("--codex-lifecycle-output", type=Path, help=f"Render the lifecycle Skill to {codex_output_help}")
     destination.add_argument("--codex-entry-output", type=Path, help=f"Render the coordination Skill to {codex_output_help}")
     destination.add_argument("--check-codex-skills", action="store_true", help="Check shared Skill files against the tracked Codex package without writing files")

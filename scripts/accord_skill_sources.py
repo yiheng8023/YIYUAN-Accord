@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 
 
@@ -255,8 +256,20 @@ def _volume_has_persistent_acls(path):
         k32.CloseHandle(handle)
 
 
-def _require_windows_persistent_acls(output):
-    if os.name == "nt" and not _volume_has_persistent_acls(output.parent):
+def _check_new_destination(output):
+    """Diagnose setup errors before staging. Publication still requires exclusive creation."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
+    parent = output.parent
+    try:
+        mode = parent.stat().st_mode
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            errno.ENOENT, "Output folder missing. Choose an existing directory", str(parent)
+        ) from error
+    if not stat.S_ISDIR(mode):
+        raise NotADirectoryError(errno.ENOTDIR, "Output parent must be a directory", str(parent))
+    if os.name == "nt" and not _volume_has_persistent_acls(parent):
         raise OSError(errno.ENOTSUP, "Select a destination filesystem that supports persistent ACLs", output)
 
 
@@ -446,9 +459,7 @@ def _raise_post_publish_error(kind, output, permissions_verified, access_error, 
 
 def write_new_projection(output, content):
     """Publish a fully written Skill without overwriting an existing destination."""
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
-    _require_windows_persistent_acls(output)
+    _check_new_destination(output)
     published = False
     permissions_verified = False
     access_error = None
@@ -512,9 +523,7 @@ def _rename_new_directory(staged, output):
 
 def write_new_package_directory(output, members):
     """Expose a complete directory once, at a destination that must be unused."""
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), output)
-    _require_windows_persistent_acls(output)
+    _check_new_destination(output)
     # Discovery can see the temporary wrapper, but the package is one level inside it.
     published = False
     permissions_verified = False

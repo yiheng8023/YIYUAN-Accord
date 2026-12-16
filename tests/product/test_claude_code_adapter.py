@@ -18,11 +18,17 @@ from scripts import accord_skill_sources
 from scripts import build_claude_plugin as builder
 
 
+def run_builder(script, flag, output, *, check=True):
+    cmd = [sys.executable, "-B", script, flag, output]
+    return subprocess.run(cmd, check=check, capture_output=True, timeout=10)
+
+
 class ClaudeCodeAdapterTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="accord-claude-")
         self.addCleanup(temporary.cleanup)
-        self.market = Path(temporary.name) / "local market"
+        self.temp = Path(temporary.name)
+        self.market = self.temp / "local market"
         self.package = builder.build(self.market)
         self.version = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())["version"]
         self.current = builder.ROOT / "plugins/yiyuan-accord-codex"
@@ -87,18 +93,19 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertNotIn("<!-- accord:", claude)
         self.assertIn("only when it matches the active build", claude)
 
+    def render_codex(self, role, member, script=builder.__file__):
+        output = self.temp / f"codex {role}.md"
+        run_builder(script, f"--codex-{role}-output", output)
+        data = output.read_bytes()
+        self.assertEqual((self.current / member).read_bytes(), data)
+        return data.decode()
+
     def test_codex_coordination_projection_matches_the_packaged_skill(self):
-        output = self.market.parent / "codex coordination.md"
-        done = subprocess.run(
-            [sys.executable, "-B", str(Path(builder.__file__)), "--codex-entry-output", str(output)],
-            capture_output=True, timeout=10, check=False,
-        )
-        self.assertEqual(0, done.returncode, done.stderr)
-        self.assertEqual((self.current / f"skills/{builder.ENTRY}/SKILL.md").read_bytes(), output.read_bytes())
+        self.render_codex("entry", f"skills/{builder.ENTRY}/SKILL.md")
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
     def test_reordered_source_metadata_still_loads_in_the_codex_entry_hook(self):
-        package = shutil.copytree(self.current, self.market.parent / "codex entry")
+        package = shutil.copytree(self.current, self.temp / "codex entry")
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes().splitlines(keepends=True)
         source[1], source[2] = source[2], source[1]
         marker = b"<!-- accord:scope -->\n"
@@ -112,16 +119,8 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertNotIn("<!-- accord:", context)
 
     def test_codex_lifecycle_source_matches_the_packaged_skill(self):
-        output = self.market.parent / "codex lifecycle.md"
-        done = subprocess.run(
-            [sys.executable, "-B", str(Path(builder.__file__)), "--codex-lifecycle-output", str(output)],
-            capture_output=True, timeout=10, check=False,
-        )
-        self.assertEqual(0, done.returncode, done.stderr)
         manifest = json.loads((self.current / ".codex-plugin/plugin.json").read_bytes())
-        onboarding = manifest["extensions"]["com.openai"]["onboardingSkill"]
-        self.assertEqual((self.current / onboarding).read_bytes(), output.read_bytes())
-        codex = output.read_text(encoding="utf-8")
+        codex = self.render_codex("lifecycle", manifest["extensions"]["com.openai"]["onboardingSkill"])
         claude = (self.package / builder.LIFECYCLE_SKILL).read_text(encoding="utf-8")
         for route in ("Settings → Hooks", "indicator beside the chat input", "`/hooks`",
                       "only for Hooks they accept", "Keep disabled Hooks off",
@@ -151,7 +150,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         for flag, name in (("--codex-entry-output", f"skills/{builder.ENTRY}/SKILL.md"),
                            ("--codex-lifecycle-output", builder.LIFECYCLE_SKILL)):
             with self.subTest(flag=flag), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                output = self.market.parent / flag.lstrip("-")
+                output = self.temp / flag.lstrip("-")
                 with patch.object(sys, "argv", ["build", flag, str(output)]):
                     with patch.object(Path, "open", interrupt), self.assertRaises(SystemExit) as failed:
                         builder.main()
@@ -166,7 +165,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                     self.assertEqual(b"existing work", output.read_bytes())
 
     def test_projection_detects_short_writes_and_respects_a_concurrent_creator(self):
-        output = self.market.parent / "result.md"
+        output = self.temp / "result.md"
         with patch.object(Path, "write_bytes", return_value=2), self.assertRaises(OSError):
             builder.write_new_projection(output, b"complete")
         self.assertFalse(output.exists())
@@ -182,7 +181,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(b"other writer", output.read_bytes())
 
     def test_unavailable_atomic_publication_leaves_the_destination_free_for_retry(self):
-        output = self.market.parent / "retry.md"
+        output = self.temp / "retry.md"
         operation = (Path, "rename") if os.name == "nt" else (os, "link")
         with patch.object(*operation, side_effect=OSError(errno.EPERM, "publication denied")):
             with self.assertRaises(OSError):
@@ -202,8 +201,8 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             copy.parent.mkdir(parents=True, exist_ok=True)
             copy.write_bytes(data)
         with patch.object(builder, "ROOT", source_root):
-            codex = builder.build_codex_lifecycle(self.market.parent / "revised codex.md")
-            rebuilt = builder.build(self.market.parent / "rebuilt market")
+            codex = builder.build_codex_lifecycle(self.temp / "revised codex.md")
+            rebuilt = builder.build(self.temp / "rebuilt market")
         self.assertEqual((source_root / codex_skill).read_bytes(), codex.read_bytes())
         self.assertEqual(record, (rebuilt.parents[1] / "build.json").read_bytes())
         for name in json.loads(record)["packageFiles"]:
@@ -213,22 +212,19 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         root = self.copy_build_sources()
         self.assertFalse((root / "plugins/yiyuan-accord-codex").exists())
         script = root / "scripts/build_claude_plugin.py"
-        output = self.market.parent / "without codex"
-        subprocess.run([sys.executable, "-B", str(script), "--output", str(output)], check=True,
-                       capture_output=True)
-        expected = {p.relative_to(self.market): p.read_bytes() for p in self.market.rglob("*") if p.is_file()}
-        actual = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
-        self.assertEqual(expected, actual)
+        output = self.temp / "without codex"
+        run_builder(script, "--output", output)
+
+        def files(folder):
+            return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+        self.assertEqual(files(self.market), files(output))
 
         (root / "plugins/yiyuan-accord-claude-code").rename(root / "withheld")
         source = root / builder.CODEX_LIFECYCLE_SOURCE
         shutil.copyfile(builder.ROOT / builder.CODEX_LIFECYCLE_SOURCE, source)
-        for flag, member in (("entry", f"skills/{builder.ENTRY}/SKILL.md"),
-                             ("lifecycle", builder.LIFECYCLE_SKILL)):
-            dest = root / f"{flag}.md"
-            subprocess.run([sys.executable, "-B", str(script), f"--codex-{flag}-output", str(dest)],
-                           check=True, capture_output=True)
-            self.assertEqual((self.current / member).read_bytes(), dest.read_bytes())
+        self.render_codex("entry", f"skills/{builder.ENTRY}/SKILL.md", script)
+        self.render_codex("lifecycle", builder.LIFECYCLE_SKILL, script)
 
     def test_codex_skill_check_passes_current_files_and_reports_drift(self):
         self.assertEqual(builder.check_codex_skills(), 7)
@@ -244,6 +240,22 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"{member} is out of sync"):
                 builder.check_codex_skills()
 
+    def test_missing_output_parent(self):
+        folder = self.temp / "missing folder"
+        for script in (Path(builder.__file__), builder.ROOT / "scripts/build_pi_extension.py"):
+            result = run_builder(script, "--output", folder / "new.mjs", check=False)
+            self.assertEqual((1, b""), (result.returncode, result.stdout), script)
+            self.assertIn(b"missing folder", result.stderr)
+            self.assertIn(b"existing directory", result.stderr)
+            self.assertFalse(folder.exists())
+
+    def test_parent_is_a_file(self):
+        parent = self.temp / "notes"
+        parent.write_bytes(b"keep")
+        with self.assertRaises(NotADirectoryError):
+            builder.build(parent / "new")
+        self.assertEqual(b"keep", parent.read_bytes())
+
     def test_build_rejects_existing_market_without_editing_it(self):
         record = (self.market / "build.json").read_bytes()
         with self.assertRaises(FileExistsError):
@@ -251,7 +263,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(record, (self.market / "build.json").read_bytes())
 
     def test_failed_member_write_publishes_neither_manifest_and_allows_retry(self):
-        output = self.market.parent / "failed market"
+        output = self.temp / "failed market"
         write_bytes = Path.write_bytes
 
         def fail_member(path, data):
@@ -270,7 +282,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
 
     def test_failed_publication_leaves_destination_absent_and_allows_retry(self):
-        output = self.market.parent / "interrupted publication"
+        output = self.temp / "interrupted publication"
 
         def fail_publish(staged, destination):
             self.assertTrue((staged / ".claude-plugin/marketplace.json").is_file())
@@ -289,7 +301,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         rename = accord_skill_sources._rename_new_directory
         for directory in (False, True):
             with self.subTest(directory=directory):
-                output = self.market.parent / f"concurrent output {directory}"
+                output = self.temp / f"concurrent output {directory}"
 
                 def publish(staged, destination):
                     if directory:
@@ -307,7 +319,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                     self.assertEqual(b"independent contents", output.read_bytes())
 
     def test_cleanup_error_reports_published_package(self):
-        output = self.market.parent / "completed market"
+        output = self.temp / "completed market"
 
         @contextmanager
         def fail_cleanup(parent, prefix):
@@ -322,7 +334,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 builder.build(output)
         self.assertTrue((output / ".claude-plugin/marketplace.json").is_file())
 
-        proj = self.market.parent / "completed-projection.md"
+        proj = self.temp / "completed-projection.md"
         with patch.object(accord_skill_sources, "_staging_directory", fail_cleanup):
             with self.assertRaisesRegex(OSError, "Projection published"):
                 accord_skill_sources.write_new_projection(proj, b"# entry\n")
@@ -335,7 +347,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         )
 
     def copy_build_sources(self):
-        root = self.market.parent / "source copy"
+        root = self.temp / "source copy"
         for name in json.loads((self.market / "build.json").read_bytes())["sources"]:
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -359,7 +371,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         outside = "Verify the claimed consequence in an unrelated example."
         source.write_text(text + "\n" + outside + "\n", encoding="utf-8")
         with patch.object(builder, "ROOT", root):
-            package = builder.build(self.market.parent / "reworded")
+            package = builder.build(self.temp / "reworded")
         skill = (package / f"skills/{builder.ENTRY}/SKILL.md").read_text(encoding="utf-8")
         self.assertIn(outside, skill)
         done = self.invoke_hook(b'{"hook_event_name":"SessionStart","source":"startup"}', package)
@@ -387,7 +399,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             "incorrect identity": original.replace("name: " + builder.ENTRY, "name: different-skill", 1),
             "extra field": original.replace("name: ", "unhandled-setting: enabled\nname: ", 1),
         }
-        output = self.market.parent / "retryable build"
+        output = self.temp / "retryable build"
         with patch.object(builder, "ROOT", root):
             for case, changed in changes.items():
                 with self.subTest(case=case):

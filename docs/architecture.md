@@ -153,7 +153,10 @@ reads that build's English source. The Chinese translation is available
 on request. Claude Code manages execution, interruption and session history.
 
 Use the repository's Python 3.13–3.15 development environment, Node.js and Claude
-Code. Build into a new directory and validate before loading for one CLI session.
+Code. Have the agent choose a new marketplace directory under an existing folder
+where it has permission to write. If a requested parent folder is missing,
+report the path before changing the destination. Validate the marketplace and
+plugin before loading the plugin for one CLI session.
 The builder requires a trusted destination parent and creates a private (`0o700`) staging container under that parent before publishing through one exclusive directory rename (or hard link for single-file POSIX projections) without overwriting an existing destination. Staging isolation under `0o700` enforces cross-account protection only on volumes with `FILE_PERSISTENT_ACLS` or permission-enforcing POSIX filesystems; on Windows, destinations on non-ACL volumes (determined via handle-resolved `GetVolumeInformationByHandleW` on `output.parent` without requiring `READ_CONTROL`, resolving relative paths and reparse parents) fail closed with `ENOTSUP` before staging so no unprotected staging artifacts are created.
 On Windows persistent-ACL volumes (under the trusted destination parent precondition), the publisher captures parent identity/SD and fails closed before publication (`EACCES`) if an object has neither inheritable parent ACEs nor a token default DACL (`TokenDefaultDacl == NULL`) rather than drifting `SE_DACL_PRESENT`/`SE_DACL_PROTECTED` flags; after publication, as defense in depth during ACL update and readback, it pre-locks published member handles with `FILE_READ_DATA`, without `FILE_SHARE_DELETE`, and with `FILE_FLAG_OPEN_REPARSE_POINT`, verifies object identities, non-reparse status, and parent boundaries, applies creation-equivalent access controls (`SetNamedSecurityInfoW` with parent auto-inheritance or derived explicit default-DACL ACEs when a parent grants no applicable inheritable ACEs), and re-verifies identity, final path, DACL SDDL, present/NULL state, and `SECURITY_DESCRIPTOR_CONTROL` flags (`SE_DACL_PRESENT`, `SE_DACL_AUTO_INHERITED`, `SE_DACL_PROTECTED`) by handle across 100% of published objects (including ordinary, one-generation `NoPropagateInherit`, non-inheritable, and container-inherit-only parents).
 On POSIX systems, staged members inside the `0o700` wrapper follow normal process `umask`, `setgid`, and default ACL inheritance (macOS `limit_inherit` rules and legacy `renameat2(RENAME_NOREPLACE)`-unsupported filesystems such as older overlayfs or NFS remain documented limits).
@@ -319,8 +322,9 @@ event record. Check the actual text even if Pi exits successfully.
 
 **Preparing a file for someone else.** If the user asks to wait, first
 explain what the trial changes and wait for approval. The agent picks a new
-filename in an existing, authorized output folder. For example, from the
-source root with a writable `out/` folder, run
+filename in an existing, authorized output folder. If the user specified a
+folder that is missing, report that path and keep the requested destination.
+For example, from the source root with a writable `out/` folder, run
 
 ```sh
 python -B scripts/build_pi_extension.py --output out/accord-trial.mjs

@@ -2,6 +2,22 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="preview-target-3321"></a>
+
+## 2026-12-16 · 构建预览包时，缺的是哪一个目录
+
+在 Windows 指定不存在的输出父目录时，Claude 和 Pi 构建器都只报找不到文件。使用者无法分辨缺的是源码、依赖还是输出目录。两者现在指出缺失的父目录，提示选择已有目录。agent 在获准范围内选择位置，保留用户指定的目标。Antigravity 构建器仍按原流程准备父目录。
+
+Windows Python 3.15 和 Ubuntu Python 3.14 各核四个命令入口，包括两项 Codex Skill 导出。缺少父目录、父路径为普通文件、目标已存在时均退出 1，没有生成新输出，也没有更改原件。另用 Windows Python 3.13–3.15 核过 Claude 和 Pi 带空格与中文的缺失路径。
+
+把重建结果逐文件与 [dev.14 的初次构建](https://github.com/yiheng8023/YIYUAN-Accord/commit/a9ccebb86d45cb0a77ff55005c0209e33430cb13)比对。三个适配的插件文件完全相同。Claude 与 Antigravity 外层构建记录随脚本来源更新。以下差异均对照 dev.13。
+
+- Claude Code 2.1.348 校验了插件、市场清单与市场目录，严格校验均通过。14 份插件文件共 65,365 字节，只有清单、README 与 Hook 脚本里的版本号改变。
+- Antigravity CLI 1.5.32 严格校验通过。13 份插件文件共 64,480 字节，只有清单与 README 里的版本号改变。
+- Pi 单文件仍为 12,936 字节，摘要相同。Codex 的 Hook 和运行时代码也未改。
+
+校验没有安装新包或调用模型。实际加载与用户交付仍按[各宿主的验收条件](../../docs/operations/ACCEPTANCE-v3.3.md#host-qualification)核对。
+
 <a id="source-change-3321"></a>
 
 ## 2026-12-16 · 恢复任务时，哪些信息还有效
