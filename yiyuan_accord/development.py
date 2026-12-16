@@ -1188,6 +1188,8 @@ def _release_relations(contract, admission, readback):
     if "coordinationEntry" in capability_map:
         entry = capability_map["coordinationEntry"]
         prefix = "/capabilityMap/coordinationEntry"
+        steps = {"composer": "composed-by", "exporter": "exports-entry-via",
+                 "fileWriter": "writes-entry-file-via", "packageWriter": "writes-entry-package-via"}
         for index, row in enumerate(entry["sections"]):
             pointer = f"{prefix}/sections/{index}"
             path = row.get("source", entry["source"])
@@ -1197,6 +1199,12 @@ def _release_relations(contract, admission, readback):
             key = node("guidance-section", row["id"], row, pointer, {"state": "review-only"})
             ref = (pointer if "source" in row else prefix) + "/source"
             edge(key, "reads-guidance-source", file_ref(path, ref, state="review-only"), ref)
+            for field, relation in steps.items():
+                if field in row:
+                    if not _text(row[field]):
+                        raise ValueError("invalid guidance build source")
+                    ref = f"{pointer}/{field}"
+                    edge(key, relation, file_ref(row[field], ref, state="review-only"), ref)
             for offset, duty in enumerate(row["duties"]):
                 edge(key, "guides-duty", f"duty:{duty}", f"{pointer}/duties/{offset}")
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):

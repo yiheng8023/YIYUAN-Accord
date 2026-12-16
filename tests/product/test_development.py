@@ -1284,8 +1284,10 @@ class ReleaseGraphTests(unittest.TestCase):
                          {"case:" + row["id"] for row in policy["cases"] if document in row["oracleFiles"]})
 
     def test_entry_review_tracks_actual_section_consumers(self):
+        from functools import cache
         from scripts import build_antigravity_plugin as ag, build_claude_plugin as cc, build_pi_extension as pi
         from scripts.accord_skill_sources import ENTRY, ENTRY_SOURCE, compose_entry
+        from tests.product.test_antigravity_adapter import DSH_EXAMPLE, assemble_dsh
         raw = (ROOT / ENTRY_SOURCE).read_text(encoding="utf-8").encode()
         dsh = next(k for k in self._contract()["cycle"]["qualificationHosts"] if k.startswith("deepseek-"))
         _, parts = compose_entry(raw)
@@ -1293,28 +1295,41 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertTrue(parts["unmarked-body"])
         entry = f"skills/{ENTRY}/SKILL.md"
         with tempfile.TemporaryDirectory() as tmp:
-            extension = Path(tmp) / "accord.mjs"
+            root = Path(tmp)
+            extension = root / "accord.mjs"
             pi.build(extension)
             rendered = {
                 "codex": (ROOT / "plugins/yiyuan-accord-codex" / entry).read_bytes(),
-                "claude": (cc.build(Path(tmp) / "cc") / entry).read_bytes(),
-                "antigravity": ag.build_package_files()[-1][entry],
+                "claude": (cc.build(root / "cc") / entry).read_bytes(),
+                "antigravity": (ag.build(root / "ag") / entry).read_bytes(),
                 "pi": extension.read_bytes(),
-                dsh: compose_entry(raw, host_intro="")[0],
+                dsh: (assemble_dsh(root) / ENTRY / "SKILL.md").read_bytes(),
             }
 
-        def consumers(path):
-            view = self._view(focus="file:" + path)
+        @cache
+        def focus(path):
+            return self._view(focus="file:" + path)
+
+        def consumers(path, relation="reads-guidance-source"):
+            view = focus(path)
+            keys = {e["from"] for e in view["edges"] if e["type"] == relation and e["to"] == "file:" + path}
             return {n["key"]: set(n["labels"]["host"]) for n in view["nodes"]
-                    if n["kind"] == "guidance-section" and n["properties"]["state"] == "review-only"}
+                    if n["id"] in keys and n["kind"] == "guidance-section" and n["properties"]["state"] == "review-only"}
 
         self.assertEqual(consumers(ENTRY_SOURCE), {key: {host for host, data in rendered.items()
             if (json.dumps(text)[1:-1] if host == "pi" else text).encode() in data} for key, text in parts.items()})
         for host, module in (("pi", pi), ("claude", cc), ("antigravity", ag)):
             path = Path(module.__file__).relative_to(ROOT).as_posix()
             self.assertEqual(consumers(path), {host + "-entry": {host}})
-        example = "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
-        self.assertEqual(consumers(example), {"dsh-entry": {dsh}})
+        self.assertEqual(consumers(DSH_EXAMPLE), {"dsh-entry": {dsh}})
+        shared = "scripts/accord_skill_sources.py"
+        self.assertFalse(consumers(shared))
+        self.assertEqual(consumers(shared, "composed-by").keys(),
+                         parts.keys() | {"claude-entry", "antigravity-entry", "dsh-entry"})
+        self.assertEqual(consumers(shared, "writes-entry-file-via"), {"host-entry": {"codex"}, "pi-entry": {"pi"}})
+        self.assertEqual(consumers(shared, "writes-entry-package-via"),
+                         {h + "-entry": {h} for h in ("claude", "antigravity")})
+        self.assertEqual(consumers("scripts/build_claude_plugin.py", "exports-entry-via"), {"host-entry": {"codex"}})
 
     def test_qualification_targets_do_not_inherit_packages_or_observations(self):
         view = self._view()
@@ -1437,8 +1452,10 @@ class ReleaseGraphTests(unittest.TestCase):
                 ("id", "name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle"), "sample")]
             host, = contract["delivery"]["hostProjections"]
             version, package_sha, manifest = host["packageVersion"], host["packageSha256"], host["manifest"]
+            writer = "plugins/preview/writer.py"
+            write(root / writer, "preview")
             contract["capabilityMap"] = {"coordinationEntry": {"source": DEVELOPMENT_FILE, "sections": [
-                {"id": "scope", "host": ["pi"], "duties": ["sample"]},
+                {"id": "scope", "host": ["pi"], "duties": ["sample"], "fileWriter": writer},
                 {"id": "dual", "host": ["codex"], "duties": ["sample"], "source": manifest}]}}
             subject = commit()
             (root / DEVELOPMENT_FILE).write_text("Changed working tree", encoding="utf-8")
@@ -1482,7 +1499,7 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertEqual(package["acceptance"], observed["acceptance"])
             for selection in ({"focus": "qualification-host:pi"}, {"labels": ["host=pi"]},
                               {"focus": "guidance-section:scope"}, {"focus": "guidance-section:dual"},
-                              {"focus": "file:" + DEVELOPMENT_FILE},
+                              {"focus": "file:" + DEVELOPMENT_FILE}, {"focus": writer},
                               {"labels": ["kind=qualification-host"]}, {"labels": ["kind=candidate-host"]}):
                 preview = query_release_graph(root, run=run, **selection, **pins)
                 self.assertIn("no applicable", preview.get("error", ""))

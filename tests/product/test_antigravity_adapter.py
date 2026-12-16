@@ -50,6 +50,19 @@ def parse_frontmatter(text):
     return fields
 
 
+DSH_EXAMPLE = "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
+
+
+def assemble_dsh(root):
+    guide = (builder.ROOT / DSH_EXAMPLE).read_text(encoding="utf-8")
+    sample = guide.split("$accordSkillAssembly = @'\n")[1].split("\n'@")[0]
+    # macOS can locate the temporary root under the /var alias.
+    skills = root.resolve(strict=True) / ".dsh/skills"
+    subprocess.run([sys.executable, "-B", "-", str(skills)], input=sample, encoding="utf-8",
+                   cwd=builder.ROOT, check=True, timeout=20)
+    return skills
+
+
 class AntigravityAdapterTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="accord-antigravity-")
@@ -59,50 +72,19 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.package = builder.build(self.build_root)
 
     def test_build_records_shared_sources_without_codex_package_contamination(self):
-        source_metadata = json.loads((builder.ROOT / builder.METADATA_SOURCE).read_bytes())
+        from tests.product.test_claude_code_adapter import check_preview
         manifest = json.loads((self.package / "plugin.json").read_bytes())
-        record = json.loads((self.build_root / "build.json").read_bytes())
-
+        record = check_preview(self, builder, manifest, "antigravity-dev.1")
         self.assertEqual(manifest["name"], builder.PACKAGE)
         self.assertEqual(manifest["displayName"], "YIYUAN Accord")
-        self.assertEqual(manifest["version"], record["candidateVersion"])
-        source = source_metadata["version"]
-        self.assertEqual(manifest["version"], accord_skill_sources.preview_version(source, "antigravity-dev.1"))
-        for field in ("description", "author", "homepage", "repository", "license"):
-            self.assertEqual(manifest[field], source_metadata[field])
         self.assertIn("antigravity", manifest["keywords"])
         self.assertTrue(manifest["suggestedPrompts"])
-
         self.assertEqual(record["hostAdapter"], "antigravity")
-        self.assertFalse(any(path.startswith("plugins/yiyuan-accord-codex/") for path in record["sources"]))
-        actual_files = {
-            path.relative_to(self.package).as_posix(): sha256(path.read_bytes()).hexdigest()
-            for path in self.package.rglob("*")
-            if path.is_file()
-        }
-        self.assertEqual(len(actual_files), 13)
-        self.assertEqual(record["packageFiles"], actual_files)
-
-        for skill in ("coordinate-capabilities", "verify-and-close-outcome"):
-            rel = f"skills/{skill}/SKILL.md"
-            self.assertEqual(
-                (self.package / rel).read_bytes(),
-                (builder.ROOT / f"product/skill-sources/{skill}.md").read_bytes(),
-            )
-        for name in builder.FOUNDATION:
-            self.assertEqual(
-                (self.package / name).read_bytes(),
-                (builder.ROOT / builder.SHARED_MEMBERS[name]).read_bytes(),
-            )
+        self.assertEqual(len(record["packageFiles"]), 13)
 
     def test_preview_skills_keep_host_fallback_and_handoff(self):
         from scripts.build_claude_plugin import build
-        guide = builder.ROOT / "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
-        sample = guide.read_text(encoding="utf-8").split("$accordSkillAssembly = @'\n")[1].split("\n'@")[0]
-        # macOS can locate the temporary root under the /var alias.
-        dsh = self.root.resolve(strict=True) / ".dsh/skills"
-        subprocess.run([sys.executable, "-B", "-", str(dsh)], input=sample, encoding="utf-8",
-                       cwd=builder.ROOT, check=True, timeout=20)
+        dsh = assemble_dsh(self.root)
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
         action = source.split("<!-- accord:action -->\n", 1)[1].split("\n<!-- /accord -->", 1)[0]
         self.assertNotIn(action, (self.package / builder.ENTRY_RULE).read_text(encoding="utf-8"))

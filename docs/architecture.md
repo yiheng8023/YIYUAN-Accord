@@ -1209,6 +1209,19 @@ two endpoints remain in the view. Query results can include isolated nodes.
   Use `--label host=pi --label kind=guidance-section` to reverse the lookup.
   Older revisions without section declarations leave these links unknown.
 
+  For a change to a build helper, use
+  `--focus file:scripts/accord_skill_sources.py` and inspect the edge type.
+  `composed-by` covers the five shared-source sections and the introductions
+  for Claude Code, Antigravity and DeepSeek Harness. Pi takes three sections
+  from the helper and adds its own text afterward. For a write-only change,
+  `writes-entry-file-via` selects the Codex export and Pi extension.
+  `writes-entry-package-via` selects the Claude and Antigravity directories.
+  The DeepSeek example writes its own files. These write edges use the
+  host-specific section to identify the output route for the whole entry.
+  `exports-entry-via` links the Codex export to `build_claude_plugin.py`
+  separately from the Claude wording that script supplies. These links guide
+  a source review. They do not imply that a host loads the helper at run time.
+
   To follow a host over time, compare `--label host=pi` at two Git
   revisions. Each view uses that revision's declarations. In 3.3.20 Pi
   was a candidate for distribution. The 3.3.21 plan selected it for

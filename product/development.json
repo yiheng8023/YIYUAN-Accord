@@ -528,49 +528,62 @@
       "sections": [
         {
           "id": "host-entry",
+          "composer": "scripts/accord_skill_sources.py",
+          "exporter": "scripts/build_claude_plugin.py",
+          "fileWriter": "scripts/accord_skill_sources.py",
           "host": ["codex"],
           "duties": ["environment-and-self-exposure", "relations-routing-and-form"]
         },
         {
           "id": "scope",
+          "composer": "scripts/accord_skill_sources.py",
           "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
           "duties": ["goal-authority-correction", "premise-and-consistency"]
         },
         {
           "id": "action",
+          "composer": "scripts/accord_skill_sources.py",
           "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
           "duties": ["research-learning-and-reuse", "relations-routing-and-form", "execution-configuration-and-code"]
         },
         {
           "id": "unmarked-body",
+          "composer": "scripts/accord_skill_sources.py",
           "host": ["codex", "claude", "antigravity", "deepseek-harness"],
           "duties": ["premise-and-consistency", "context-and-task-continuity", "correction-and-evolution"]
         },
         {
           "id": "verification",
+          "composer": "scripts/accord_skill_sources.py",
           "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
           "duties": ["verification-and-value", "resources-and-cleanup"]
         },
         {
           "id": "claude-entry",
+          "composer": "scripts/accord_skill_sources.py",
+          "packageWriter": "scripts/accord_skill_sources.py",
           "source": "scripts/build_claude_plugin.py",
           "host": ["claude"],
           "duties": ["goal-authority-correction", "premise-and-consistency"]
         },
         {
           "id": "antigravity-entry",
+          "composer": "scripts/accord_skill_sources.py",
+          "packageWriter": "scripts/accord_skill_sources.py",
           "source": "scripts/build_antigravity_plugin.py",
           "host": ["antigravity"],
           "duties": ["environment-and-self-exposure", "goal-authority-correction", "relations-routing-and-form"]
         },
         {
           "id": "pi-entry",
+          "fileWriter": "scripts/accord_skill_sources.py",
           "source": "scripts/build_pi_extension.py",
           "host": ["pi"],
           "duties": ["environment-and-self-exposure", "premise-and-consistency", "relations-routing-and-form", "context-and-task-continuity"]
         },
         {
           "id": "dsh-entry",
+          "composer": "scripts/accord_skill_sources.py",
           "source": "research/reviews/2026-11-19-multi-host-adapter-boundaries.md",
           "host": ["deepseek-harness"],
           "duties": ["environment-and-self-exposure", "premise-and-consistency", "relations-routing-and-form", "context-and-task-continuity"]
@@ -6641,7 +6654,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r280",
+    "revision": "r281",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

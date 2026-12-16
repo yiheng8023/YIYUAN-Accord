@@ -23,6 +23,44 @@ def run_builder(script, flag, output, *, check=True):
     return subprocess.run(cmd, check=check, capture_output=True, timeout=10)
 
 
+needs_node = unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+
+
+def check_preview(case, adapter, manifest, suffix, peer=None):
+    """Compare each preview with its source tree and independently hash the published files."""
+    package = case.package
+    root = adapter.ROOT
+    source = json.loads((root / adapter.METADATA_SOURCE).read_bytes())
+    record = json.loads((package.parents[1] / "build.json").read_bytes())
+    case.assertEqual(source["version"], record["accordSourceVersion"])
+    case.assertEqual(manifest["version"], record["candidateVersion"])
+    case.assertEqual(manifest["version"], accord_skill_sources.preview_version(source["version"], suffix))
+    for field in ("description", "author", "homepage", "repository", "license"):
+        case.assertEqual(manifest[field], source[field])
+    sources = record["sources"]
+    case.assertFalse(any(p.startswith("plugins/yiyuan-accord-codex/") for p in sources))
+    for name in (adapter.METADATA_SOURCE, adapter.LIFECYCLE_SOURCE, "scripts/accord_skill_sources.py",
+                 Path(adapter.__file__).relative_to(root).as_posix()):
+        case.assertIn(name, sources)
+    for name, digest in sources.items():
+        case.assertEqual(sha256((root / name).read_bytes()).hexdigest(), digest, name)
+    case.assertEqual(record["packageFiles"], {
+        p.relative_to(package).as_posix(): sha256(p.read_bytes()).hexdigest()
+        for p in package.rglob("*") if p.is_file()})
+    expected = {name: Path(name).name for name in adapter.FOUNDATION}
+    for skill in ("coordinate-capabilities", "verify-and-close-outcome"):
+        expected[f"skills/{skill}/SKILL.md"] = f"{skill}.md"
+    for name, filename in expected.items():
+        data = (package / name).read_bytes()
+        path = "product/skill-sources/" + filename
+        case.assertEqual(adapter.SHARED_MEMBERS[name], path)
+        case.assertIn(path, sources)
+        case.assertEqual((root / path).read_bytes(), data, name)
+        if peer:
+            case.assertEqual((peer / name).read_bytes(), data, name)
+    return record
+
+
 class ClaudeCodeAdapterTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="accord-claude-")
@@ -30,7 +68,8 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.temp = Path(temporary.name)
         self.market = self.temp / "local market"
         self.package = builder.build(self.market)
-        self.version = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())["version"]
+        self.manifest = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())
+        self.version = self.manifest["version"]
         self.current = builder.ROOT / "plugins/yiyuan-accord-codex"
 
     def test_preview_order_and_build_identity(self):
@@ -39,37 +78,12 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         self.assertEqual(preview("3.3.21", "antigravity-dev.1"), "3.3.21-preview.antigravity-dev.1")
 
     def test_build_preserves_portable_guidance_and_records_versions_and_hashes(self):
-        source_metadata = (builder.ROOT / builder.METADATA_SOURCE).read_bytes()
-        source_manifest = json.loads(source_metadata)
-        manifest = json.loads((self.package / ".claude-plugin/plugin.json").read_bytes())
-        record = json.loads((self.market / "build.json").read_bytes())
-        self.assertEqual(source_manifest["version"], record["accordSourceVersion"])
-        self.assertEqual(sha256(source_metadata).hexdigest(), record["sources"][builder.METADATA_SOURCE])
-        for field in ("description", "author", "homepage", "repository", "license", "keywords"):
-            self.assertEqual(source_manifest[field], manifest[field])
-        self.assertEqual(manifest["version"], record["candidateVersion"])
-        source = record["accordSourceVersion"]
-        self.assertEqual(self.version, accord_skill_sources.preview_version(source, "claude-dev.7"))
-        self.assertEqual(record["sources"]["scripts/build_claude_plugin.py"],
-                         sha256(Path(builder.__file__).read_bytes()).hexdigest())
-        common = (builder.ROOT / builder.LIFECYCLE_SOURCE).read_bytes()
-        self.assertEqual(record["sources"][builder.LIFECYCLE_SOURCE], sha256(common).hexdigest())
+        record = check_preview(self, builder, self.manifest, "claude-dev.7", self.current)
+        metadata = json.loads((builder.ROOT / builder.METADATA_SOURCE).read_bytes())
+        self.assertEqual(metadata["keywords"], self.manifest["keywords"])
         self.assertNotIn(builder.CODEX_LIFECYCLE_SOURCE, record["sources"])
-        self.assertFalse(any(path.startswith("plugins/yiyuan-accord-codex/") for path in record["sources"]))
         self.assertEqual(record["marketplaceSha256"],
                          sha256((self.market / ".claude-plugin/marketplace.json").read_bytes()).hexdigest())
-        self.assertEqual(
-            record["packageFiles"],
-            {path.relative_to(self.package).as_posix(): sha256(path.read_bytes()).hexdigest()
-             for path in self.package.rglob("*") if path.is_file()},
-        )
-        for name in builder.FOUNDATION + tuple(
-                f"skills/{skill}/SKILL.md" for skill in
-                ("coordinate-capabilities", "verify-and-close-outcome")):
-            with self.subTest(name=name):
-                self.assertEqual((self.current / name).read_bytes(), (self.package / name).read_bytes())
-                source = builder.SHARED_MEMBERS[name]
-                self.assertEqual(sha256((self.current / name).read_bytes()).hexdigest(), record["sources"][source])
         canonical, translation = (self.package / name for name in builder.FOUNDATION)
         self.assertIn(f"Canonical English guidance. [Chinese translation]({translation.name}).",
                       canonical.read_text(encoding="utf-8"))
@@ -103,7 +117,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
     def test_codex_coordination_projection_matches_the_packaged_skill(self):
         self.render_codex("entry", f"skills/{builder.ENTRY}/SKILL.md")
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+    @needs_node
     def test_reordered_source_metadata_still_loads_in_the_codex_entry_hook(self):
         package = shutil.copytree(self.current, self.temp / "codex entry")
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes().splitlines(keepends=True)
@@ -112,9 +126,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         edited = b"".join(source).replace(marker, marker + b"Revised scope. ", 1)
         skill, _ = builder.compose_entry(edited)
         (package / f"skills/{builder.ENTRY}/SKILL.md").write_bytes(skill)
-        done = self.invoke_hook(b'{"hook_event_name":"SessionStart","source":"startup"}', package)
-        self.assertEqual(0, done.returncode, done.stderr)
-        context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+        context = self.startup_context(package)
         self.assertIn("Revised scope. ", context)
         self.assertNotIn("<!-- accord:", context)
 
@@ -340,6 +352,11 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 accord_skill_sources.write_new_projection(proj, b"# entry\n")
         self.assertEqual(b"# entry\n", proj.read_bytes())
 
+    def startup_context(self, package=None):
+        done = self.invoke_hook(b'{"hook_event_name":"SessionStart","source":"startup"}', package)
+        self.assertEqual(0, done.returncode, done.stderr)
+        return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+
     def invoke_hook(self, data, package=None):
         return subprocess.run(
             ["node", str((package or self.package) / "runtime/accord-hook.cjs")], input=data, capture_output=True,
@@ -354,7 +371,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             shutil.copyfile(builder.ROOT / name, target)
         return root
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+    @needs_node
     def test_edits_follow_named_duties_through_build_and_hook(self):
         root = self.copy_build_sources()
         source = root / builder.ENTRY_SOURCE
@@ -374,9 +391,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             package = builder.build(self.temp / "reworded")
         skill = (package / f"skills/{builder.ENTRY}/SKILL.md").read_text(encoding="utf-8")
         self.assertIn(outside, skill)
-        done = self.invoke_hook(b'{"hook_event_name":"SessionStart","source":"startup"}', package)
-        self.assertEqual(0, done.returncode, done.stderr)
-        context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+        context = self.startup_context(package)
         for value in revised.values():
             self.assertIn(value, context)
             self.assertIn(value, skill)
@@ -410,11 +425,9 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
             source.write_text(original, encoding="utf-8")
             self.assertTrue(builder.build(output).is_dir())
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+    @needs_node
     def test_a_longer_event_can_exceed_the_budget_while_startup_still_fits(self):
-        startup = self.invoke_hook(b'{"hook_event_name":"SessionStart","source":"startup"}')
-        self.assertEqual(0, startup.returncode, startup.stderr)
-        context = json.loads(startup.stdout)["hookSpecificOutput"]["additionalContext"]
+        context = self.startup_context()
         padding = "x" * (1800 - len(context.encode("utf-8")))
         source = (builder.ROOT / builder.ENTRY_SOURCE).read_bytes()
         marker = b"<!-- accord:action -->\n"
@@ -423,7 +436,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1800-byte context budget"):
             builder.compile_entry_hook((builder.ROOT / builder.HOOK_SOURCE).read_bytes(), skill, sections, self.version)
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+    @needs_node
     def test_hook_recognizes_line_endings_and_rejects_a_damaged_or_missing_skill(self):
         skill = self.package / f"skills/{builder.ENTRY}/SKILL.md"
         original = skill.read_bytes()
@@ -444,7 +457,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 self.assertNotEqual(0, done.returncode)
                 self.assertEqual(b"", done.stdout)
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+    @needs_node
     def test_native_entry_events_carry_current_guidance_without_task_data(self):
         hooks = json.loads((self.package / "hooks/hooks.json").read_bytes())["hooks"]
         self.assertEqual({"SessionStart", "SubagentStart"}, set(hooks))
@@ -479,7 +492,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
                 self.assertNotIn("never-forward-this", context)
                 self.assertNotIn("synthetic-id", context)
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for native Hook tests")
+    @needs_node
     def test_unsupported_or_damaged_events_do_not_emit_guidance(self):
         for data in (
             b'{"hook_event_name":"Stop"}',
