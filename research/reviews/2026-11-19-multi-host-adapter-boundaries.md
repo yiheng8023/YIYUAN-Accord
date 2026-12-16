@@ -2,6 +2,18 @@
 
 2026-11-19。以 ChatGPT/Codex 3.3.18 和独立的 Claude Code 本地候选为实例，核对共享维护、独立分发和普通会话负担。本文记录研究、方案与本轮的生命周期构建复验。交付状态见[当前计划](../../docs/operations/PLAN-v3.3.md#current-work)。
 
+<a id="source-change-3321"></a>
+
+## 2026-12-16 · 恢复任务时，哪些信息还有效
+
+同一个交班问题可能只换了值班表，也可能换了 Skill 的授权范围或整个插件。让 agent 先找出这次决定依赖的材料，再从当前入口核对变化。下面三项在 Windows 的隔离目录中用真实 CLI 和本机固定响应观察请求。它们能说明宿主交给了模型什么，模型是否主动采用、用户是否少返工还要看实际交付。
+
+- **Pi 1.10.0。** 同一进程里，把项目 Skill 从 A 改为 B，同时换掉描述和正文，改为仅允许显式调用。第二次发出 `/skill:shift-brief` 后，`get_commands` 和系统目录仍显示 A，当次展开的正文却是 B。重启进程并恢复原会话后，命令列表显示 B，系统目录已隐藏该项，历史里仍有 A 和 B。无历史对照也隐藏了该项。三个进程共四次请求。由此在 [Pi 入口](../../scripts/build_pi_extension.py)提醒 agent 在变化可能影响决定时核对当前来源、调用限制和相关文件。此处只测了显式调用和重新启动。
+- **dsh 0.3.0-rc.2。** 项目的 `.dsh` 和 `.agents` 下有字节相同的交班 Skill，相对路径指向各自的值班表。移走优先目录的 Skill，保留旧表。恢复后，工具给出的基准目录已换，读到的审核人从 NORTH 变为 WEST。随后只改新表，恢复后重读得到 EAST，和冷启动一致。正文和目录都没变，依赖内容仍可能变。[装配示例](#dsh-3321)现要求从有效目录读取受影响的文件。
+- **Claude Code 2.1.348。** 预览包 `3.3.21-dev.13.claude-dev.7` 的 14 份文件共 65,365 字节。插件和本地市场通过严格校验。从 dev.10 恢复到 dev.13，当前插件只列新版，本轮恢复指引为 1,763 字节，请求里两版文本各有一份。同一会话下次不指定插件，仍有两份历史文本，当次没有新 Hook。全新对照不带插件时两份都没有，带新版时只收到 1,669 字节的新指引。五次 CLI 观察不涵盖桌面入口。
+
+**只重读变化部分的成本。** 在 DeepSeek Harness 使用更新后的八份装配文件，两组各先读到 EAST，再只改值班表并恢复各自原会话。两组都重新读取 Accord 入口。第一组重新调用领域 Skill 并读表。第二组已独立核实权限、正文和目录未变，直接重读同一张表。两组都读到 SOUTH-925，且保留发送暂停。两条恢复路径分别收到 4 次和 3 次模型请求，各为 190,861 和 140,741 字节。这里按每次请求的 JSON 重新序列化后累计 UTF-8 长度，未测网络流量、token 或响应时间。只要授权或路径仍有疑点，就需要重查。八次 dsh 进程共 31 次本机请求，均正常退出，受保护材料保持原样。
+
 <a id="directory-review-3321"></a>
 
 ## 2026-12-16 · 只给目录，agent 能否自己找到原件？
@@ -180,9 +192,9 @@ already present in this session. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Resolve links relative to this SKILL.md. Respect host instructions and the user's authority.
 Use the active dsh tools and the Skill roots the host actually loaded.
-If a source change or resume could affect this decision, check the relevant
-Skill's current content and resource base. A catalog entry can stay the same
-when the source changes. Keep unrelated work moving.
+When changes or a resume could affect the decision, check the Skill's current
+text and resource base. Read affected files from that base even if the Skill
+text is unchanged. Keep unrelated work moving.
 For a missing capability, check alternatives in the active session and report any gap.
 """
 recovery = """

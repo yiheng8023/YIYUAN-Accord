@@ -550,6 +550,30 @@
           "id": "verification",
           "host": ["codex", "claude", "antigravity", "pi", "deepseek-harness"],
           "duties": ["verification-and-value", "resources-and-cleanup"]
+        },
+        {
+          "id": "claude-entry",
+          "source": "scripts/build_claude_plugin.py",
+          "host": ["claude"],
+          "duties": ["goal-authority-correction", "premise-and-consistency"]
+        },
+        {
+          "id": "antigravity-entry",
+          "source": "scripts/build_antigravity_plugin.py",
+          "host": ["antigravity"],
+          "duties": ["environment-and-self-exposure", "goal-authority-correction", "relations-routing-and-form"]
+        },
+        {
+          "id": "pi-entry",
+          "source": "scripts/build_pi_extension.py",
+          "host": ["pi"],
+          "duties": ["environment-and-self-exposure", "premise-and-consistency", "relations-routing-and-form", "context-and-task-continuity"]
+        },
+        {
+          "id": "dsh-entry",
+          "source": "research/reviews/2026-11-19-multi-host-adapter-boundaries.md",
+          "host": ["deepseek-harness"],
+          "duties": ["environment-and-self-exposure", "premise-and-consistency", "relations-routing-and-form", "context-and-task-continuity"]
         }
       ]
     },
@@ -6617,7 +6641,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r277",
+    "revision": "r278",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

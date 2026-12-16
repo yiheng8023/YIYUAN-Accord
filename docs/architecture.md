@@ -194,7 +194,7 @@ that was added at the time. If you need a session free of earlier guidance,
 save the goal, permissions, pauses, completed work and uncertain effects.
 Confirm the previous writer has stopped. Start a fresh session, pass on those
 facts and verify the workspace and sole writer before continuing.
-[Claude Code 2.1.346 observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321)
+[Claude Code 2.1.346 observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321) · [2.1.348 update and removal](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)
 
 For the shared capability and verification Skills and the two meta-guidance texts,
 edit the portable sources and keep the corresponding Codex package files in sync.
@@ -298,6 +298,11 @@ If Accord is absent, start a fresh Pi process in the intended project with
 For a standalone trial in the folder containing `accord-trial.mjs`, the
 equivalent command is `pi -e "./accord-trial.mjs"`. The flag applies to that
 process only. Verify what loaded. Project Skill discovery and trust are separate.
+
+**After changing a project Skill.** In Pi 1.10.0 the command list can
+show the old description while an explicit invocation reads the new body.
+Check the current invocation policy and any files the decision depends on.
+[What the host sent](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)
 
 **Empty first reply experiment (Pi 1.10.0).** For an isolated text-only
 request that requires a reply, an agent with authority for one extra model
@@ -1187,9 +1192,15 @@ two endpoints remain in the view. Query results can include isolated nodes.
   `guides-duty` edges to check which decisions could change. Compare
   `host-entry` (Codex only), `scope`, `action`, `verification` (all five)
   and `unmarked-body` (the text between action and verification, four).
-  Pi supplies its own continuity text. The DeepSeek Harness route refers
-  to the [assembly example](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321).
-  These are review leads. Check the actual entry and the resulting work
+  For host-specific text, start with the file that supplies it, for example
+  `--focus file:scripts/build_pi_extension.py`. Check the duty labels, then
+  use `--focus guidance-section:pi-entry` to see the duty edges.
+  The Claude Code and Antigravity builders
+  each supply a separate introduction. For `dsh-entry`, follow the
+  [assembly example](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-3321).
+  A file used only for guidance is marked `review-only` and cannot take
+  a delivery verdict via `--run`. A file also declared in a package or
+  case keeps that separate link. Check the actual entry and the resulting work
   before attributing any behavior. A local override can change what arrives.
   Use `--label host=pi --label kind=guidance-section` to reverse the lookup.
   Older revisions without section declarations leave these links unknown.

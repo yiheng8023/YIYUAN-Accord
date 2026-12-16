@@ -1209,6 +1209,11 @@ class DevelopmentContractTests(unittest.TestCase):
 
 
 class ReleaseGraphTests(unittest.TestCase):
+    def _view(self, root=ROOT, **query):
+        view = query_release_graph(root, **query)
+        self.assertTrue(view["valid"], view.get("error"))
+        return view
+
     def _contract(self, revision="HEAD"):
         return json.loads(subprocess.check_output(
             ["git", "-C", str(ROOT), "show", f"{revision}:{DEVELOPMENT_FILE}"], env=owned_git_environment()))
@@ -1216,8 +1221,7 @@ class ReleaseGraphTests(unittest.TestCase):
     def test_scenario_focus_shows_only_direct_selections(self):
         for key in ("mid-task-user-steering", "conflicting-extension"):
             focus = "scenario:" + key
-            view = query_release_graph(ROOT, focus=focus)
-            self.assertTrue(view["valid"], view.get("error"))
+            view = self._view(focus=focus)
             self.assertIsNone(view["acceptance"])
             contract = self._contract(view["subject"]["revision"])
             policy = contract["acceptance"]["admission"]
@@ -1230,8 +1234,7 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertEqual({e["from"] for e in view["edges"] if e["to"] == focus}, expected)
 
     def test_duty_focus_traces_design_host_interfaces_and_declared_cases(self):
-        view = query_release_graph(ROOT, focus="duty:research-learning-and-reuse")
-        self.assertTrue(view["valid"], view.get("error"))
+        view = self._view(focus="duty:research-learning-and-reuse")
         self.assertEqual((view["domain"], view["state"], view["acceptance"]), ("maintenance", "declared", None))
         nodes = {node["id"]: node for node in view["nodes"]}
         duty = nodes["duty:research-learning-and-reuse"]
@@ -1255,8 +1258,7 @@ class ReleaseGraphTests(unittest.TestCase):
 
     def test_file_focus_separates_case_dependencies_from_document_criteria(self):
         source = "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs"
-        view = query_release_graph(ROOT, focus=source)
-        self.assertTrue(view["valid"], view.get("error"))
+        view = self._view(focus=source)
         revision = view["subject"]["revision"]
         raw = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{source}"])
         self.assertEqual(view["sources"]["focusedFile"], {
@@ -1271,8 +1273,7 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertTrue(any(node["kind"] == "obligation" for node in view["nodes"]))
 
         document = "docs/operations/ACCEPTANCE-v3.3.md"
-        docs = query_release_graph(ROOT, revision=revision, focus=document)
-        self.assertTrue(docs["valid"], docs.get("error"))
+        docs = self._view(revision=revision, focus=document)
         actual = {edge["from"]: edge["properties"]["anchor"] for edge in docs["edges"]
                   if edge["type"] == "has-criterion-in-file" and edge["to"] == "file:" + document}
         expected = {"obligation:" + item["id"]: item["source"]["anchor"]
@@ -1301,16 +1302,22 @@ class ReleaseGraphTests(unittest.TestCase):
                 "pi": extension.read_bytes(),
                 dsh: compose_entry(raw, host_intro="")[0],
             }
-        view = query_release_graph(ROOT, focus="file:" + ENTRY_SOURCE)
-        self.assertTrue(view["valid"], view.get("error"))
-        consumers = {n["key"]: set(n["labels"]["host"]) for n in view["nodes"]
-                     if n["kind"] == "guidance-section" and n["properties"]["state"] == "review-only"}
-        self.assertEqual(consumers, {key: {host for host, data in rendered.items()
+
+        def consumers(path):
+            view = self._view(focus="file:" + path)
+            return {n["key"]: set(n["labels"]["host"]) for n in view["nodes"]
+                    if n["kind"] == "guidance-section" and n["properties"]["state"] == "review-only"}
+
+        self.assertEqual(consumers(ENTRY_SOURCE), {key: {host for host, data in rendered.items()
             if (json.dumps(text)[1:-1] if host == "pi" else text).encode() in data} for key, text in parts.items()})
+        for host, module in (("pi", pi), ("claude", cc), ("antigravity", ag)):
+            path = Path(module.__file__).relative_to(ROOT).as_posix()
+            self.assertEqual(consumers(path), {host + "-entry": {host}})
+        example = "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
+        self.assertEqual(consumers(example), {"dsh-entry": {dsh}})
 
     def test_qualification_targets_do_not_inherit_packages_or_observations(self):
-        view = query_release_graph(ROOT)
-        self.assertTrue(view["valid"], view.get("error"))
+        view = self._view()
         hosts = self._contract(view["subject"]["revision"])["cycle"]["qualificationHosts"]
         targets = [n for n in view["nodes"] if n["kind"] == "qualification-host"]
         self.assertEqual([n["key"] for n in targets], hosts)
@@ -1324,8 +1331,7 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertTrue(projections)
         for offset, projection in enumerate(projections):
             host_id = "host-projection:" + projection["id"]
-            view = query_release_graph(ROOT, focus=host_id)
-            self.assertTrue(view["valid"], view.get("error"))
+            view = self._view(focus=host_id)
             self.assertIsNone(view["acceptance"])
             nodes = {n["id"]: n["properties"] for n in view["nodes"]}
             self.assertEqual(nodes[host_id]["packageSha256"], projection["packageSha256"])
@@ -1390,8 +1396,7 @@ class ReleaseGraphTests(unittest.TestCase):
             cycle["qualificationHosts"] = ["pi"]
             commit()
             for rev, states in ((before, ["candidate-only"]), (unbound, []), ("HEAD", ["qualification-only"])):
-                view = query_release_graph(root, revision=rev, labels=["host=pi"])
-                self.assertTrue(view["valid"], view.get("error"))
+                view = self._view(root, revision=rev, labels=["host=pi"])
                 self.assertEqual([n["properties"]["state"] for n in view["nodes"]], states)
                 self.assertIsNone(view["acceptance"])
 
@@ -1403,8 +1408,7 @@ class ReleaseGraphTests(unittest.TestCase):
             second_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(digest)).hexdigest()
             hosts.append({**hosts[0], "id": "second", "manifest": manifest, "packageSha256": second_sha})
             commit()
-            view = query_release_graph(root, focus="host-projection:second")
-            self.assertTrue(view["valid"], view.get("error"))
+            view = self._view(root, focus="host-projection:second")
             self.assertIsNone(view["acceptance"])
             self.assertNotIn("packageSha256", view["subject"])
             self.assertEqual(view["subject"]["packageSha256ByHost"],
@@ -1431,17 +1435,18 @@ class ReleaseGraphTests(unittest.TestCase):
                 {"id": name, "name": name.title(), "sources": ["https://example.org/"]} for name in ("pi", "other")]}
             contract["acceptance"]["duties"] = [dict.fromkeys(
                 ("id", "name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle"), "sample")]
-            contract["capabilityMap"] = {"coordinationEntry": {"source": DEVELOPMENT_FILE, "sections": [
-                {"id": "scope", "host": ["pi"], "duties": ["sample"]}]}}
-            subject = commit()
             host, = contract["delivery"]["hostProjections"]
             version, package_sha, manifest = host["packageVersion"], host["packageSha256"], host["manifest"]
+            contract["capabilityMap"] = {"coordinationEntry": {"source": DEVELOPMENT_FILE, "sections": [
+                {"id": "scope", "host": ["pi"], "duties": ["sample"]},
+                {"id": "dual", "host": ["codex"], "duties": ["sample"], "source": manifest}]}}
+            subject = commit()
             (root / DEVELOPMENT_FILE).write_text("Changed working tree", encoding="utf-8")
-            declared = query_release_graph(root, focus="scope:isolated", labels=["claim=function", "claim=lifecycle"])
+            declared = self._view(root, focus="scope:isolated", labels=["claim=function", "claim=lifecycle"])
             self.assertEqual((declared["state"], declared["acceptance"], declared["edges"]), ("declared", None, []))
             self.assertEqual([node["id"] for node in declared["nodes"]], ["scope:isolated"])
-            focus = query_release_graph(root, focus=manifest)
-            self.assertEqual({n["kind"] for n in focus["nodes"]}, {"file", "host-projection"})
+            focus = self._view(root, focus=manifest)
+            self.assertEqual({n["kind"] for n in focus["nodes"]}, {"file", "host-projection", "guidance-section"})
             file, = [n for n in focus["nodes"] if n["kind"] == "file"]
             self.assertEqual(file["properties"]["behavioralImpact"], "unknown")
 
@@ -1466,16 +1471,18 @@ class ReleaseGraphTests(unittest.TestCase):
                 "obligationCount": 1}
             readback_path = run / "readback.json"
             pins = {"report_sha256": report_sha, "readback_sha256": write(readback_path, readback)}
-            observed = query_release_graph(root, run=run, focus="A01", **pins)
-            self.assertTrue(observed["valid"], observed)
+            observed = self._view(root, run=run, focus="A01", **pins)
             self.assertEqual(observed["state"], "observed")
             self.assertEqual(observed["subject"]["packageSha256"], package_sha)
             self.assertEqual({node["id"] for node in observed["nodes"]},
                 {"requirement:A01", "scope:ordinary", "case:example", "obligation:result"})
             self.assertTrue(observed["acceptance"]["candidateEligible"])
             self.assertTrue(observed["acceptance"]["obligationsRechecked"])
+            package = self._view(root, run=run, focus=manifest, **pins)
+            self.assertEqual(package["acceptance"], observed["acceptance"])
             for selection in ({"focus": "qualification-host:pi"}, {"labels": ["host=pi"]},
-                              {"focus": "guidance-section:scope"},
+                              {"focus": "guidance-section:scope"}, {"focus": "guidance-section:dual"},
+                              {"focus": "file:" + DEVELOPMENT_FILE},
                               {"labels": ["kind=qualification-host"]}, {"labels": ["kind=candidate-host"]}):
                 preview = query_release_graph(root, run=run, **selection, **pins)
                 self.assertIn("no applicable", preview.get("error", ""))

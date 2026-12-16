@@ -17,11 +17,11 @@ TEMPLATE = "plugins/yiyuan-accord-pi/extension.mjs"
 
 NATIVE_CAPABILITIES = """## Coordinate in the active Pi session
 
-Use the active tools and enabled Skills, including project `.pi/skills/` and
-`.agents/skills/` in trusted projects. RPC clients can use `get_commands`. For an
-explicit-only Skill, respect its policy and use the supported `/skill:name`
-entry when authorized. If a needed capability is unavailable, check the
-enabled alternatives and report any remaining gap.
+Use active tools and enabled Skills. Check `.pi/skills/` and `.agents/skills/`
+in trusted projects. RPC `get_commands` can lag edits. After a relevant change
+or resume, check the chosen Skill's current policy, text and needed files at
+its source. Use `/skill:name` for explicit-only Skills when authorized.
+Try enabled alternatives and report gaps.
 
 Use `/resume` or `--session <path|id>` to resume saved work. For an independent
 successor, preserve the task scope, pauses, and unsettled effects. Verify the

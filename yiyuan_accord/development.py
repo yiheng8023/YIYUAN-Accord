@@ -999,10 +999,10 @@ def _release_relations(contract, admission, readback):
         edges.append({"from": source, "type": relation, "to": target, "sourceRefs": refs,
                       "properties": properties or {}})
 
-    def file_ref(filename, pointer, *, package_only=False):
+    def file_ref(filename, pointer, *, package_only=False, state="declared"):
         file_id = f"file:{filename}"
         if file_id not in nodes:
-            properties = {"path": filename, "state": "declared"}
+            properties = {"path": filename, "state": state}
             if package_only:
                 properties["behavioralImpact"] = "unknown"
             node("file", filename, {}, pointer, properties)
@@ -1161,20 +1161,6 @@ def _release_relations(contract, admission, readback):
     if not targets and cycle.get("additionalHostAdaptation") == "qualification-only":
         candidates = []  # Older plans named the selected hosts only in prose.
     active = set(targets) | {p["id"] for p in contract["delivery"]["hostProjections"]}
-    # Source consumption is a review hint. It grants no package or acceptance edge.
-    if "coordinationEntry" in capability_map:
-        entry = capability_map["coordinationEntry"]
-        ref = "/capabilityMap/coordinationEntry/source"
-        source = file_ref(entry["source"], ref)
-        for index, row in enumerate(entry["sections"]):
-            pointer = f"/capabilityMap/coordinationEntry/sections/{index}"
-            if (not _strings(row["host"]) or not set(row["host"]) <= active
-                    or not _strings(row["duties"]) or not _text(row["id"])):
-                raise ValueError("invalid guidance section consumers or duties")
-            key = node("guidance-section", row["id"], row, pointer, {"state": "review-only"})
-            edge(key, "reads-guidance-source", source, ref)
-            for offset, duty in enumerate(row["duties"]):
-                edge(key, "guides-duty", f"duty:{duty}", f"{pointer}/duties/{offset}")
     for index, row in enumerate(candidates):
         if row["id"] not in active:
             node("candidate-host", row["id"], {"host": row["id"]},
@@ -1198,6 +1184,21 @@ def _release_relations(contract, admission, readback):
             for index, filename in enumerate(projection.get(field, [])):
                 ref = f"{pointer}/{field}/{index}"
                 edge(host_projection, relation, file_ref(filename, ref, package_only=True), ref)
+    # Add guidance last. Files already tied to delivery keep that role.
+    if "coordinationEntry" in capability_map:
+        entry = capability_map["coordinationEntry"]
+        prefix = "/capabilityMap/coordinationEntry"
+        for index, row in enumerate(entry["sections"]):
+            pointer = f"{prefix}/sections/{index}"
+            path = row.get("source", entry["source"])
+            if (not _text(path) or not _strings(row["host"]) or not set(row["host"]) <= active
+                    or not _strings(row["duties"]) or not _text(row["id"])):
+                raise ValueError("invalid guidance section")
+            key = node("guidance-section", row["id"], row, pointer, {"state": "review-only"})
+            ref = (pointer if "source" in row else prefix) + "/source"
+            edge(key, "reads-guidance-source", file_ref(path, ref, state="review-only"), ref)
+            for offset, duty in enumerate(row["duties"]):
+                edge(key, "guides-duty", f"duty:{duty}", f"{pointer}/duties/{offset}")
     if not observed <= defined or any(rel["to"] not in nodes for rel in edges):
         raise ValueError("graph refers to an undeclared node")
     if admission:
@@ -1317,8 +1318,9 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         selected = {key for key in selected if all(
             value in nodes[key]["labels"].get(dimension, ()) for dimension, value in selections)}
         if run is not None:
-            planning = ("candidate-host", "qualification-host", "guidance-section")
-            if (focus and nodes[focal]["kind"] in planning) or all(nodes[k]["kind"] in planning for k in selected):
+            planning = {key for key, node in nodes.items()
+                        if node["properties"].get("state") in ("candidate-only", "qualification-only", "review-only")}
+            if (focus and focal in planning) or selected <= planning:
                 raise ValueError("selection has no applicable delivery evidence")
             for name, digest in pins.items():
                 _graph_evidence(run / f"{name}.json", digest)
