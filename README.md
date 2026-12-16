@@ -32,7 +32,8 @@ To [install the released plugin](#install-codex), choose Codex in the ChatGPT de
 
 ## Where can I use Accord?
 
-The preview links are for developers. Most of the linked test reports are in Chinese.
+The source previews are for developers. Each report describes the versions and conditions tested. Most reports are in Chinese.
+
 | Icon | Your application | What you can do today |
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
@@ -60,7 +61,7 @@ For a task run both ways, compare what each agent delivered and the time and tok
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
 
-For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). The combined Chat and Work experience still needs testing with Accord. You can use Codex without a Work tab. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). For 3.3.20, use Codex in the ChatGPT desktop app or Codex CLI. Work Local and the combined Chat and Work experience have yet to be verified. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
 1. **Check before changing anything.** If plugins are disallowed or you want Accord to stay off, stop here. In the Codex profile you intend to use, check the `yiyuan-accord` source and any installed version. If either points to another release, follow the [update guide](docs/user-guide.md#troubleshooting-updates-and-exit). If v3.3.20 is registered, go to step 2. Only add a missing source, using that same profile. For the previous release, see the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
 

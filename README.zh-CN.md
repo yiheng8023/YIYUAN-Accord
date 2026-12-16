@@ -33,6 +33,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 ## 我的 agent 能用 Accord 吗？
 
 源码预览供开发者试用。实测记录只说明当时验证过的版本和使用条件。
+
 | 图&NoBreak;标 | 你使用的应用 | 现在能做什么 |
 | :---: | --- | --- |
 | <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
@@ -60,7 +61,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
 
-安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。Chat 与 Work 合并后的入口仍待实测。使用 Codex 无需切换到 Work。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.20 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
 1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.20 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
