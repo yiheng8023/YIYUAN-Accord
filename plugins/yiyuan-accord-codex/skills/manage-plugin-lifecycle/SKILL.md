@@ -99,27 +99,28 @@ the switch. Preserve a recoverable source until the successor works. If the entr
 itself is unavailable, its own Hook cannot certify or initiate recovery; use the
 previously retained host control or other authorized recovery actor.
 
-On the tested ChatGPT desktop, users review each pending hook and click **Allow**
-— shown as **Trust** in some localized interfaces — after the first installation
-and after every update. Both labels confirm the same Hook once. Check
-**Settings → Hooks → YIYUAN Accord**. The hook indicator beside the chat input
-also opens pending approvals and disappears after allowance. Ask the user to act
-only while approval is pending. Once allowed, verify the relevant Hook event in
-the target session. In the Codex CLI, use `/hooks` to review the current
-definitions.
+After installation, update or rollback, check Hook status in the target entry.
+On desktop, use **Settings → Hooks → YIYUAN Accord** or the Hook
+indicator beside the chat input. In Codex CLI, use `/hooks`.
+Ask the user to act only while approval is pending for a needed Hook.
+Even in a short reply, make their choice clear. They review each Hook and
+select **Allow** or **Trust** only for Hooks they accept. Keep disabled Hooks off.
+If the only option is **Trust all**, skip it unless they accept every item.
+If they decline, leave the Hook untrusted, explain what will be skipped and
+continue unaffected work. Never grant trust for the user or ask again for
+a decision already in effect. Current Codex rules require a new review when
+a bundled script changes, even if the Hook definition stays the same.
+Older versions may differ. Check the target entry before prompting.
+Once allowed, verify the relevant Hook event in the target session.
 
-In Codex 0.154.0, a changed active plugin root is rechecked when creating the next
-turn, including external-process version switches. Same-root, same-version edits
-do not have that assurance. Use a supported distinct build identity and reinstall
-for such development updates, then verify exact bytes; a version suffix is not
-content verification. Skill file watching, MCP reload and Hook refresh have
-different triggers and limits. Hook trust covers the normalized declaration,
-not the referenced script bytes; unchanged trust is not proof of unchanged code.
-A changed declaration may require renewed trust under the host's effective policy;
-respect disabled choices and the actual authorization boundary. Recheck these
-version-bound facts when the host changes: [native turn refresh](https://github.com/openai/codex/blob/rust-v0.154.0/codex-rs/core/src/session/turn_context.rs#L956),
-[active-root cache check](https://github.com/openai/codex/blob/rust-v0.154.0/codex-rs/core-plugins/src/manager.rs#L567),
-[Hook trust](https://learn.chatgpt.com/docs/hooks), and
+Codex 0.154.0 rechecked a changed active plugin root on the next turn,
+including switches by another process. That did not guarantee a refresh for
+edits under the same root and version. Use a distinct supported build identity,
+reinstall and verify exact bytes. Skill file watching, MCP reload and Hook
+refresh have different triggers. Recheck these behaviors on host changes.
+Consult the historical [native turn refresh](https://github.com/openai/codex/blob/rust-v0.154.0/codex-rs/core/src/session/turn_context.rs#L956)
+and [active-root cache check](https://github.com/openai/codex/blob/rust-v0.154.0/codex-rs/core-plugins/src/manager.rs#L567)
+alongside the current [Hook trust rules](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks) and
 [App Server refresh interfaces](https://learn.chatgpt.com/docs/app-server).
 
 When upgrading a v1 handoff recorder to 3.3.20, check whether the caller needs

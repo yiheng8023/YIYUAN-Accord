@@ -52,7 +52,7 @@ Select Codex in the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) or
 
 > Please install and enable the released YIYUAN Accord plugin for Codex from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Show me where I need to give approval. After setup, verify which version loaded, whether the Hooks ran and whether the required tools connected.
 
-After installation or an update, click the hook indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Review each pending hook. For each one you approve, click **Allow** or **Trust**, whichever label you see. In the CLI, enter `/hooks` to review and confirm trust. Enabling a Hook and trusting it are separate steps. [Check how to confirm trust in your app](docs/user-guide.md#first-installation-and-trust)
+If Codex asks you to review Hooks, use the indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Choose **Allow** or **Trust** only for Hooks you accept. In the CLI, review the list with `/hooks`. If you’re unsure about any item, skip **Trust all** and ask the agent which features depend on it. [How Hook review works](docs/user-guide.md#first-installation-and-trust)
 
 If the app asks for a new task, open it in the same Codex entry you used for installation. Once the agent verifies the loaded version and its tools, try asking “I’ll send Lin the quote by Friday. Lin still needs to confirm the acceptance date. Turn those notes into a to-do list.” Check that the list keeps your Friday deadline and marks the acceptance date as pending. Accord and the tools already in your host are enough for this task.
 
@@ -70,9 +70,9 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
    ```
 
 2. **Install only if needed.** If **YIYUAN Accord** is missing, install it from the marketplace in the CLI’s `/plugins` menu or from the desktop plugin catalog. If Accord is already on, leave it on. In the CLI, `Space` toggles the selected plugin. Press it once only if Accord is off and you want it on. On desktop, check both global plugin access and Accord in the scope you use.
-3. **Manually allow Hooks after installation and updates.** A Hook lets the host call a plugin when an event occurs, such as a task starting. On the tested desktop, review each pending hook after the first installation and after each update. The approval action reads **Allow** or, in some localized interfaces, **Trust**. Open **Settings → Hooks → YIYUAN Accord** or use the hook indicator beside the chat input. In the CLI, review the current definitions with `/hooks`. [Check installation, trust and loading](docs/user-guide.md#first-installation-and-trust)
+3. **Check for pending Hooks.** A Hook lets Codex run part of Accord when an event occurs, such as a task starting. After installation or an update, check **Settings → Hooks → YIYUAN Accord** on desktop or `/hooks` in the CLI. Review pending items and approve only those you accept. Leave disabled Hooks off unless you want to enable them. [Check installation, trust and loading](docs/user-guide.md#first-installation-and-trust)
 
-**Installation, enablement, Hook trust and actual loading are all necessary.** See the [user guide](docs/user-guide.md#english-user-guide) for complete steps, an installation request template and troubleshooting, including the [entry conditions for IDEs, ChatGPT and Remote](docs/user-guide.md#current-entries-and-runtime).
+**Ask the agent to verify what actually ran.** Installation, enablement, Hook trust and execution are separate checks. See the [user guide](docs/user-guide.md#english-user-guide) for full steps and troubleshooting, including the [entry conditions for IDEs, ChatGPT and Remote](docs/user-guide.md#current-entries-and-runtime).
 
 </details>
 

@@ -124,6 +124,7 @@ class ClaudeCodeAdapterTests(unittest.TestCase):
         codex = output.read_text(encoding="utf-8")
         claude = (self.package / builder.LIFECYCLE_SKILL).read_text(encoding="utf-8")
         for route in ("Settings → Hooks", "indicator beside the chat input", "`/hooks`",
+                      "only for Hooks they accept", "Keep disabled Hooks off",
                       "only while approval is pending", "Once allowed, verify the relevant Hook event"):
             with self.subTest(route=route):
                 self.assertIn(route, codex)
