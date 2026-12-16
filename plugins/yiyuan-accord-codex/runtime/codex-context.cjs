@@ -4284,7 +4284,8 @@ async function verifyLivePageGrowth(spec, cached, binding, recover) {
         if (!at || at < lastAt || line.ordinal !== seal.nextOrdinal + index || turn != null && turn !== binding.turnId) return false;
         lastAt = at;
         return line.type === 'token_usage_record' ? retryNonControlAppend(row, binding, line.type)
-          : ['response_item', 'event_msg'].includes(line.type) && !nativeTaskOutput(p) && lateOriginOutput(row, binding, line);
+          : ['response_item', 'event_msg'].includes(line.type) && !claimsBrowserContext(line) &&
+            !nativeTaskOutput(p) && lateOriginOutput(row, binding, line);
       })) return false;
     }
     verified = stable();
@@ -6136,8 +6137,7 @@ function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
 // The byte limits bound local I/O only; they are not model capacity or quality limits.
 function retryRecordIsBenign(row, line = parseRow(row)) {
   const value = line?.payload;
-  if (['user', 'developer', 'system'].includes(value?.role) || nativeTaskOutput(value) ||
-      line && claimsBrowserContext(line)) return false;
+  if (['user', 'developer', 'system'].includes(value?.role) || nativeTaskOutput(value)) return false;
   if (line?.type === 'event_msg') {
     return ['token_count', 'agent_message', 'agent_reasoning'].includes(value?.type);
   }
