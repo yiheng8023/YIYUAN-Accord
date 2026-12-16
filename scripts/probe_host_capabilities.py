@@ -89,7 +89,7 @@ def default_command_runner(
     env: Mapping[str, str],
     timeout: float = 10.0,
 ) -> CommandResult:
-    """执行只读 CLI 子进程并合并 stdout 与 stderr 输出。"""
+    """执行只读命令。默认配置只取标准输出，帮助文字也可来自标准错误。"""
     try:
         completed = subprocess.run(
             list(argv),
@@ -108,9 +108,8 @@ def default_command_runner(
             text="",
             error=f"{type(exc).__name__}: {exc}",
         )
-    combined = "\n".join(
-        part.strip() for part in (completed.stdout or "", completed.stderr or "") if part and part.strip()
-    )
+    streams = (completed.stdout,) if argv and argv[-1] == "--dump-default-config" else (completed.stdout, completed.stderr)
+    combined = "\n".join(part.strip() for part in streams if part and part.strip())
     return CommandResult(
         ok=(completed.returncode == 0),
         returncode=completed.returncode,
@@ -956,8 +955,60 @@ def _probe_pi(
     }
 
 
-def _extract_dsh_package_names(dump_text: str) -> set[str]:
-    return set(re.findall(r"@deepseek-ai/[A-Za-z0-9._/-]+", dump_text))
+_DSH_PACKAGES = {
+    "dsh-agent-instructions": "instructionEntry.agentInstructionsPlugin",
+    "dsh-skill-filesystem": "skillToolDiscovery.skillFilesystemPlugin",
+    "dsh-tool-skill": "skillToolDiscovery.skillToolPlugin",
+    "dsh-plugin-market/tools": "skillToolDiscovery.pluginMarketTools",
+    "dsh-mcp-manager": "openProtocols.mcpManagerPlugin",
+    "dsh-mcp-resources": "openProtocols.mcpResourcesPlugin",
+    "dsh-api-gateway": "openProtocols.apiGatewayPlugin",
+    "dsh-sandbox-local": "permissionAndLocks.sandboxLocalPlugin",
+    "dsh-user-approval": "permissionAndLocks.userApprovalPlugin",
+    "dsh-permission-presets": "permissionAndLocks.permissionPresetsPlugin",
+    "dsh-session-persistence-jsonl": "nativeContinuity.sessionPersistenceJsonl",
+    "dsh-compaction-basic": "nativeContinuity.compactionBasic",
+    "dsh-subagent": "nativeContinuity.subagentOrchestration",
+    "dsh-agent-team": "nativeContinuity.agentTeamOrchestration",
+}
+
+
+def _dsh_declarations(result: CommandResult) -> dict[str, str] | None:
+    """Read the CLI's default list format without evaluating presets or JS conditions."""
+    if not result.ok:
+        return None
+    rows: list[dict[str, str]] = []
+    parents: dict[int, dict[str, str]] = {}
+    for line in result.text.splitlines():
+        field = line.lstrip(" ")
+        if not field or field.startswith("#"):
+            continue
+        indent = len(line) - len(field)
+        while parents and next(reversed(parents)) > indent:
+            parents.popitem()
+        if field.startswith("- id: "):
+            row = {"scope": "nested" if indent else "root"}
+            rows.append(row)
+            parents[indent + 2] = row
+        elif indent in parents and field.startswith(("name:", "disabled:")):
+            key, value = field.split(":", 1)
+            parents[indent][key] = value.strip()
+
+    marks: dict[str, set[str]] = {}
+    readable = False
+    for item in rows:
+        match = re.fullmatch(r"""(['"]?)@deepseek-ai/([\w./-]+)\1""", item.get("name", ""))
+        if not match:
+            continue
+        readable |= item["scope"] == "root"
+        key = _DSH_PACKAGES.get(match[2])
+        if key:
+            flag = item.get("disabled", "false")
+            level = "nested" if item["scope"] == "nested" else {"true": "disabled", "false": "declared"}.get(flag, "conditional")
+            marks.setdefault(key, set()).add(level)
+    if not readable:
+        return None
+    return {key: "+".join(sorted(scopes)) for key, scopes in marks.items()}
 
 
 def _probe_dsh(
@@ -978,16 +1029,24 @@ def _probe_dsh(
     help_ok = help_res.ok
     help_txt = help_res.text
 
-    cfg_ok = web_cfg_res.ok or headless_cfg_res.ok
-    pkgs = _extract_dsh_package_names(web_cfg_res.text) | _extract_dsh_package_names(headless_cfg_res.text)
+    profiles = {"web": _dsh_declarations(web_cfg_res), "headless": _dsh_declarations(headless_cfg_res)}
+    absence = STATUS_UNKNOWN if None in profiles.values() else STATUS_NOT_OBSERVED
 
-    def _pkg_status(pkg_name: str) -> str:
-        if not cfg_ok:
-            return STATUS_UNKNOWN
-        return STATUS_SUPPORTED if pkg_name in pkgs else STATUS_NOT_OBSERVED
+    def packages(dimension: str) -> dict[str, str]:
+        caps = {}
+        for key in _DSH_PACKAGES.values():
+            group, capability = key.split(".")
+            if group != dimension:
+                continue
+            marks = [profile[key] for profile in profiles.values() if profile and key in profile]
+            if any("declared" in mark.split("+") for mark in marks):
+                caps[capability] = STATUS_SUPPORTED
+            else:
+                caps[capability] = STATUS_UNKNOWN if marks else absence
+        return caps
 
     instr_caps = {
-        "agentInstructionsPlugin": _pkg_status("@deepseek-ai/dsh-agent-instructions"),
+        **packages("instructionEntry"),
         "patchOverlayFlag": _flag_status(help_ok, help_txt, "--patch"),
     }
     skill_caps = {
@@ -995,44 +1054,23 @@ def _probe_dsh(
             STATUS_SUPPORTED if (plugin_res.ok and "--profile" in plugin_res.text)
             else (STATUS_NOT_OBSERVED if plugin_res.ok else (STATUS_SUPPORTED if (help_ok and "dsh plugin" in help_txt) else STATUS_UNKNOWN))
         ),
-        "skillFilesystemPlugin": _pkg_status("@deepseek-ai/dsh-skill-filesystem"),
-        "skillToolPlugin": _pkg_status("@deepseek-ai/dsh-tool-skill"),
-        "pluginMarketTools": _pkg_status("@deepseek-ai/dsh-plugin-market/tools"),
+        **packages("skillToolDiscovery"),
     }
     hook_caps = {
         "cordisPatchOverlay": (
             STATUS_SUPPORTED if (help_ok and _has_flag(help_txt, "--patch") and _has_flag(help_txt, "--dump-config-schema"))
             else (STATUS_NOT_OBSERVED if help_ok else STATUS_UNKNOWN)
         ),
-        "shellHooks": (
-            STATUS_SUPPORTED if any("hook" in pkg.lower() for pkg in pkgs)
-            else (STATUS_NOT_OBSERVED if cfg_ok else STATUS_UNKNOWN)
-        ),
+        # A package name containing "hook" or "acp" alone proves neither protocol.
+        "shellHooks": absence,
     }
-    proto_caps = {
-        "mcpManagerPlugin": (
-            STATUS_SUPPORTED if ("@deepseek-ai/dsh-mcp-manager" in pkgs or "@deepseek-ai/dsh-mcp-resources" in pkgs)
-            else (STATUS_NOT_OBSERVED if cfg_ok else STATUS_UNKNOWN)
-        ),
-        "apiGatewayPlugin": _pkg_status("@deepseek-ai/dsh-api-gateway"),
-        "acpSupport": (
-            STATUS_SUPPORTED if any("acp" in pkg.lower() for pkg in pkgs)
-            else (STATUS_NOT_OBSERVED if cfg_ok else STATUS_UNKNOWN)
-        ),
-    }
+    proto_caps = {**packages("openProtocols"), "acpSupport": absence}
     perm_caps = {
-        "sandboxLocalPlugin": _pkg_status("@deepseek-ai/dsh-sandbox-local"),
-        "userApprovalPlugin": _pkg_status("@deepseek-ai/dsh-user-approval"),
-        "permissionPresetsPlugin": _pkg_status("@deepseek-ai/dsh-permission-presets"),
+        **packages("permissionAndLocks"),
         "profileMaterializationSideEffect": STATUS_LOCKED,
         "webBackgroundJobBoundary": STATUS_LOCKED,
     }
-    cont_caps = {
-        "sessionPersistenceJsonl": _pkg_status("@deepseek-ai/dsh-session-persistence-jsonl"),
-        "compactionBasic": _pkg_status("@deepseek-ai/dsh-compaction-basic"),
-        "subagentOrchestration": _pkg_status("@deepseek-ai/dsh-subagent"),
-        "agentTeamOrchestration": _pkg_status("@deepseek-ai/dsh-agent-team"),
-    }
+    cont_caps = packages("nativeContinuity")
 
     locked_boundaries = [
         {
@@ -1059,7 +1097,7 @@ def _probe_dsh(
         "instructionEntry": {
             "status": _aggregate_status(instr_caps),
             "capabilities": instr_caps,
-            "signals": [f"discovered_dsh_packages:{len(pkgs)}"],
+            "signals": [],
         },
         "skillToolDiscovery": {
             "status": _aggregate_status(skill_caps),
@@ -1115,6 +1153,8 @@ def _probe_dsh(
                 for r in (ver_res, help_res, plugin_res, web_cfg_res, headless_cfg_res)
                 if r.error
             ],
+            "packageEvidence": "default_declarations_only",
+            "defaultProfileDeclarations": profiles,
             "sideEffectsAvoided": ["isolated_DSH_HOME", "no_credential_reads"],
         },
     }
@@ -1299,6 +1339,27 @@ def _flatten_host_capabilities(host_entry: Mapping[str, object]) -> dict[str, st
     return flat
 
 
+def _compare_dsh_profiles(previous: Mapping, current: Mapping) -> dict[str, dict[str, str]]:
+    def snapshot(entry, profile):
+        diagnostics = entry.get("probeDiagnostics")
+        profiles = diagnostics.get("defaultProfileDeclarations") if isinstance(diagnostics, Mapping) else None
+        items = profiles.get(profile) if isinstance(profiles, Mapping) else None
+        if not isinstance(items, Mapping):
+            return {}
+        return {"observation": "observed", **{
+            key: items.get(key, STATUS_NOT_OBSERVED) for key in _DSH_PACKAGES.values()
+        }}
+
+    changes = {}
+    for profile in ("web", "headless"):
+        before, after = snapshot(previous, profile), snapshot(current, profile)
+        for key in sorted(before.keys() | after.keys()):
+            old, new = before.get(key, STATUS_UNKNOWN), after.get(key, STATUS_UNKNOWN)
+            if old != new:
+                changes[f"defaultProfile.{profile}.{key}"] = {"from": old, "to": new}
+    return changes
+
+
 def compute_capability_delta(
     previous_report: Mapping[str, object],
     current_report: Mapping[str, object],
@@ -1413,6 +1474,9 @@ def compute_capability_delta(
             for k in sorted(set(prev_caps) & set(curr_caps))
             if prev_caps[k] != curr_caps[k]
         }
+
+        if host_id == "dsh":
+            changed.update(_compare_dsh_profiles(prev_entry, curr_entry))
 
         prev_installed = bool(prev_entry.get("installed"))
         curr_installed = bool(curr_entry.get("installed"))

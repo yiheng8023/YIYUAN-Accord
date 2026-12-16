@@ -193,6 +193,76 @@ def _ok(text: str) -> probe.CommandResult:
 
 
 class HostCapabilityProbeTests(unittest.TestCase):
+    @staticmethod
+    def dsh(web, headless):
+        def run(args, env, timeout):
+            if args[-1] != "--dump-default-config":
+                return _ok("")
+            return web if args[2] == "web" else headless
+        return probe._probe_dsh("dsh", (), {}, {}, run)
+
+    def test_dsh_declarations_stay_with_the_reporting_profile(self):
+        web = _ok("""- id: tool
+  name: '@deepseek-ai/dsh-tool-skill'
+  disabled: true
+  presets:
+    - id: tool
+      name: '@deepseek-ai/dsh-tool-skill'
+- id: manager
+  name: '@deepseek-ai/dsh-mcp-resources'
+# name: '@deepseek-ai/dsh-mcp-manager'
+""")
+        failure = probe.CommandResult(False, 1, "- id: fail\n  name: @deepseek-ai/dsh-mcp-manager")
+        for result in (failure, _ok("unknown format")):
+            host = self.dsh(web, result)
+            profiles = host["probeDiagnostics"]["defaultProfileDeclarations"]
+            self.assertIsNone(profiles["headless"])
+            self.assertEqual(profiles["web"]["skillToolDiscovery.skillToolPlugin"], "disabled+nested")
+            dims = host["dimensions"]
+            self.assertEqual(dims["skillToolDiscovery"]["capabilities"]["skillToolPlugin"], probe.STATUS_UNKNOWN)
+            mcp = dims["openProtocols"]["capabilities"]
+            self.assertEqual(mcp["mcpManagerPlugin"], probe.STATUS_UNKNOWN)
+            self.assertEqual(mcp["mcpResourcesPlugin"], probe.STATUS_SUPPORTED)
+
+    def test_dsh_reads_only_package_fields_and_preserves_conditions(self):
+        dump = _ok("""- id: first
+  name: '@deepseek-ai/dsh-tool-skill'
+  config:
+    - id: nested
+      name: '@deepseek-ai/dsh-skill-filesystem'
+  disabled: true
+- id: second
+  name: '@deepseek-ai/dsh-user-approval'
+  disabled: !!js "!ctx"
+- id: third
+  name: '@deepseek-ai/dsh-webhook-display'
+""")
+        host = self.dsh(dump, dump)
+        marks = host["probeDiagnostics"]["defaultProfileDeclarations"]["web"]
+        self.assertEqual(marks["skillToolDiscovery.skillToolPlugin"], "disabled")
+        self.assertEqual(marks["permissionAndLocks.userApprovalPlugin"], "conditional")
+        self.assertNotEqual(host["dimensions"]["lifecycleHooks"]["capabilities"]["shellHooks"], probe.STATUS_SUPPORTED)
+
+    def test_dsh_profile_change_triggers_recheck_even_when_union_is_unchanged(self):
+        from scripts.accord_bench_seed import evaluate_upgrade_recheck_plan
+
+        def report(text):
+            return {"hosts": [self.dsh(_ok(text), _ok(_DSH_DUMP_CONFIG))]}
+
+        before = report(_DSH_DUMP_CONFIG)
+        other = report("- id: another\n  name: @deepseek-ai/other")
+        self.assertEqual(before["hosts"][0]["dimensions"]["skillToolDiscovery"],
+                         other["hosts"][0]["dimensions"]["skillToolDiscovery"])
+        delta = probe.compute_capability_delta(before, other)
+        host = delta["hosts"]["dsh"]
+        self.assertFalse(host["capabilitiesRemoved"])
+        key = "defaultProfile.web.skillToolDiscovery.skillToolPlugin"
+        self.assertEqual(host["capabilitiesChanged"][key]["to"], probe.STATUS_NOT_OBSERVED)
+        self.assertEqual(len(evaluate_upgrade_recheck_plan(delta)["recommendedSeedTasks"]), 4)
+        lost = probe.compute_capability_delta(other, report(""))
+        self.assertEqual(lost["hosts"]["dsh"]["capabilitiesChanged"]["defaultProfile.web.observation"]["to"],
+                         probe.STATUS_UNKNOWN)
+
     def test_five_host_matrix_and_zero_false_positives_under_simulation(self):
         primary_bins = {
             r"C:\fake-bin\codex.CMD",

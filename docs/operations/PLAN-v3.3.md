@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r282 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r283 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -24,7 +24,14 @@
 | Google Antigravity | [CLI 1.5.32 预览包校验](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#preview-target-3321)通过。[CLI 1.5.31 目录核对](#delivery-boundaries-3321)已能由调用方提供路径，[接班盲读](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#shift-read-3321)发现额外条件会改变决定。再查宿主能否首轮给出可直接使用的结果。复用 1.5.29 的升级与回退、[1.5.30 的开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)、[ACP 的拒写、暂停与获准编辑](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)及[入口段落对照](#scoped-changes-plan-3321)。按桌面、CLI 和 ACP 的差异补验。 |
 | Claude Code | CLI 2.1.348 已核[预览包、换版与停用后的请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。[当前正文与目录可错开更新](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再核 agent 是否按当前限制选用 Skill，首次编辑前是否重读受影响的文件，初稿与修订都要保留原要求。 |
-| DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[0.3.0-rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)见宿主选用领域 Skill，尚不能分离 Accord 收益。在[路径或依赖变化](#source-change-plan-3321)时核 agent 能否按需重读、保留暂停并交付，区分稳定渠道和预发行观察。 |
+| DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)尚不能分离 Accord 收益。[rc.3 复核](#profile-discovery-3321)见入口差异。下一次在[路径或依赖变化](#source-change-plan-3321)时核真实任务中的主动选择、暂停和交付。 |
+
+<a id="profile-discovery-3321"></a>
+
+### r283 · 2026-12-16 · 宿主更新后，哪个入口还能沿用原判断
+
+- **变化。** 本机 `dsh` 升至 `0.3.0-rc.3`。原探测会混合两种默认配置，甚至把失败输出里的包名也算进去。现在[按入口记录声明](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-profiles-3321)，单个入口变化也会触发相关任务复核。区分 MCP 资源读取和服务管理。复用原命令，不增加宿主调用。探测与回归用例增加 6 KiB 预算，保留 5% 余量和原文件数上限。
+- **交付。** 入口可直接附上 Skill 正文，是否有工具调用不能单独说明 agent 拿到了什么。当前值班表缺失时，先交能核实的内容，保留发送暂停。下次用实际宿主任务核 agent 能否主动找到最新依据，分别记录用户补充和重复读取。此轮只更新维护探测和记录，Codex 包沿用 dev.15。
 
 <a id="active-growth-3321"></a>
 
