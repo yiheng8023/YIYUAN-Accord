@@ -1124,13 +1124,14 @@ class LongCheckpointRecoveryTests(NativeStateMcpFixture, unittest.TestCase):
         image, = [block for block in page['content'] if block['type'] == 'image']; self.assertEqual(base64.b64decode(image['data']), photo)
         self.assertTrue(self.reconcile_input(snapshot['epoch'], 2, review['cursor'])['isError'])
         self.assertEqual((self.state_snapshot(), self.read_checkpoint()), (stored, checkpoint))
-        parent_bytes = prior.read_bytes(); inconsistent = deepcopy(parent_rows)
-        inconsistent[4]['payload']['thread_settings']['collaboration_mode']['settings']['reasoning_effort'] = 'low'
+        parent_bytes = prior.read_bytes(); inconsistent = [deepcopy(row) for row in parent_rows]
+        _, repeated = (r['payload']['thread_settings'] for r in inconsistent if 'thread_settings' in r['payload'])
+        repeated['collaboration_mode']['settings']['reasoning_effort'] = 'low'
         prior.write_bytes(parent_bytes[:checkpoint['nativeInputOriginProof']['cursor']['endOffset']]); append(prior, len(original), inconsistent)
         held = self._snap(call)['nativeInputEvidence']
         self.assertNotIn('adoptedAncestor', held)
         self.assertNotIn('adoptedReview', held)
-        self.assertEqual(held['adoptedAncestorUnavailableReason'], 'native-adopted-permission-delta-unverified')
+        self.assertEqual(held['adoptedAncestorUnavailableReason'], 'native-input-control-unrecognized')
         self.assertEqual(self.state_snapshot(), stored)
         prior.write_bytes(parent_bytes)
 
