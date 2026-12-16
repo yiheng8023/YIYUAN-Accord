@@ -2435,6 +2435,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding, ancestor = scan.adoptedAncestor;
   const crossExtension = Boolean(extension?.previousTurn || extension?.reviewedPrefixBoundary);
   let previousOrdinal = null, lastOrdinalGap = -1, sealedPreviousTurn = extension?.previousTurn ?? null;
+  const supplements = new Set();
+  let priorStamp, supplementAt;
+  const seal = scan.growthSeal;
+  const sealedThrough = seal && hooks.findIndex(item => item.epoch === seal.epoch);
+  if (seal && sealedThrough < 0) return empty('native-captured-input-prefix-mismatch');
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = scan.permissionBaseline ?? null;
   let previousContext = null, permissionsChanged = false, guidance = null, environment = null;
   let permissionBody = null, pendingDirectory = null;
@@ -2575,7 +2580,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       if (matched !== null) renewalCandidate = null;
     }
-    const freshRoot = crossExtension && row.offset >= sameTurnFrom;
+    const afterSeal = crossExtension && row.offset >= sameTurnFrom;
+    const supplement = afterSeal && inputIndex < extension.prefixInputs + extension.supplements;
+    const freshRoot = afterSeal && !supplement;
+    const precedingStamp = previousOrdinal !== null && priorStamp;
+    priorStamp = line.timestamp;
     if (!stream && scan.host && scan.host.turnId !== turn && turn === binding.turnId &&
         scan.retainedCursor &&
         hostInstructionMessage(line, turn, ['generic.turn_aborted'], true)) {
@@ -2593,7 +2602,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const orderedSuffix = freshRoot && extension.multipleRoots;
     const gap = !integer(line.ordinal) || previousOrdinal !== null && line.ordinal !== previousOrdinal + 1;
     if (gap) lastOrdinalGap = row.offset;
-    if ((ancestor || orderedSuffix) && (gap || orderedSuffix && previousOrdinal === null)) {
+    if ((ancestor || orderedSuffix || supplementAt) && (gap || orderedSuffix && previousOrdinal === null)) {
       return empty('native-input-evidence-changed');
     }
     previousOrdinal = line.ordinal ?? null;
@@ -2677,6 +2686,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
+    if (supplementAt && event === 'task_complete' && turn === sealedPreviousTurn) {
+      const closedAt = rolloutUtcTime(line.timestamp);
+      if (!closedAt || closedAt < supplementAt) return empty('native-input-current-turn-conflict');
+      supplementAt = null;
+    }
     const snapshotAt = checkUnsealed && !sealed && composerBoundary?.candidateModel === model &&
       composerSnapshotAt(composerBoundary, line, binding);
     if (event === 'task_started') {
@@ -3380,8 +3394,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       signals.push([row.offset, digest]);
       continue;
     }
-    const expectedRoot = freshRoot ? rootEdge?.turnId : suffix.turnId;
-    const expectedModel = freshRoot ? rootEdge?.candidateModel : suffix.model;
+    const expectedSource = supplement ? binding : suffix;
+    const expectedRoot = freshRoot ? rootEdge?.turnId : expectedSource.turnId;
+    const expectedModel = freshRoot ? rootEdge?.candidateModel : expectedSource.model;
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
         (line.type === 'turn_context' && (payload?.turn_id !== expectedRoot || payload?.model !== expectedModel) ||
          event === 'model_rerouted' || event === 'task_started' && payload.turn_id !== expectedRoot ||
@@ -3580,12 +3595,24 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
+      if (supplement && hookMatch) {
+        const at = rolloutUtcTime(line.timestamp), preceding = rolloutUtcTime(precedingStamp);
+        if (!at || !preceding || at < preceding || supplementAt && at < supplementAt || gap || lastComposerClosure === turn ||
+            turn !== sealedPreviousTurn || metadata?.turn_id !== turn ||
+            !metadata.content_item_kinds || !metadata.content_item_metadata || !declaredUserPartsMatch(payload) ||
+            !inputOwnerMatches(line, binding.sessionId, turn)) return empty('native-input-current-turn-conflict');
+        supplementAt = at;
+        supplements.add(row.offset);
+      }
       if ((freshRoot || refreshed || checkUnsealed && !sealed) && hookMatch) {
         const root = freshRoot ? turn : previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
         if (!hookTurnMatches || !inputOwnerMatches(line, binding.sessionId, turn, root) ||
             refreshed && !declaredUserPartsMatch(payload)) {
           return empty('native-captured-input-prefix-mismatch');
         }
+      }
+      if (hookMatch && seal && (inputIndex <= sealedThrough) !== (row.offset < seal.cursor.endOffset)) {
+        return empty('native-captured-input-prefix-mismatch');
       }
       if (extension && (hookMatch || extension.reviewedPrefixBoundary && sourceMatch)) {
         const inPrefix = row.offset < extension.cursor.endOffset;
@@ -3600,7 +3627,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           }
         }
         if (!inPrefix && (!prefixTurnMatched || extension.reviewedPrefixBoundary && sourceMatch ||
-            !current || (crossExtension && !rootEdge?.complete)) ||
+            !current || (freshRoot && !rootEdge?.complete)) ||
             extension.prefixInputs !== null && (inputIndex < extension.prefixInputs) !== inPrefix) {
           return empty('native-captured-input-prefix-mismatch');
         }
@@ -3804,7 +3831,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const cursor = scan.closedParts ? {sourceId: `${identity.dev}:${identity.ino}`, headSha256: headHash,
     anchorOffset: scan.closedParts[0].offset, endOffset: scan.closedParts.at(-1).endOffset,
     prefixSha256: sha(scan.closedParts), signalsSha256: sha(signals)} : cursorAt(anchorOffset, signals);
-  for (const expected of [prior ? null : scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
+  for (const expected of [prior ? null : scan.retainedCursor, seal?.cursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
     const prefix = stream ? null : tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
     const retained = expected !== scan.expectedCursor;
     const scoped = retained ? signals.filter(([offset]) => offset < expected.endOffset) : signals;
@@ -3832,8 +3859,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   // The next root may begin with a captured image. Expose its original
   // parts for review. Only the post-reconciliation bind commits an origin.
   const reviewable = stream?.startRoot && !pendingInputs.length && supported && enrichments.length &&
-    enrichments.every(record => record.captured && record.turnId === next.source.turnId &&
-      record.recordOffset >= independentOrigin?.offset && record.parts.some(part => part.type === 'image'));
+    enrichments.every(record => record.captured && record.parts.some(part => part.type === 'image') &&
+      (supplements.has(record.recordOffset) ||
+        record.turnId === next.source.turnId && record.recordOffset >= independentOrigin?.offset));
   if (rotate && (!complete && !reviewable || resumes.length || !independentOrigin || stream?.startRoot &&
       (independentOrigin.offset < scan.verifiedSpan.endOffset || independentOrigin.promptSha256 !== next.promptSha256 ||
         canonical(independentOrigin.source) !== canonical(next.source)))) return empty('native-input-origin-unavailable');
@@ -3925,7 +3953,8 @@ async function verifyLongInput(source, publish) {
   const advance = split && scan.checkpointExtension && scan.nextBasis;
   const descriptorIdentity = () => statIdentity(fs.fstatSync(fd, {bigint: true}));
   const stable = () => canonical(descriptorIdentity()) === canonical(checkedIdentity) && sourceUnchanged(checkedIdentity);
-  const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset, scan.expectedCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
+  const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.growthSeal?.cursor.endOffset,
+    scan.checkpointCursor?.endOffset, scan.expectedCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
     .filter(Number.isSafeInteger).sort((a, b) => a - b);
   function* readRows() {
     const digest = crypto.createHash('sha256');
@@ -4058,7 +4087,7 @@ async function verifyLongInput(source, publish) {
       if (origin) Object.assign(origin, {observedSize: Number(checkedIdentity.size),
         cursor: {...evidence.cursor, anchorOffset: origin.offset, signalsSha256: origin.signalsSha256, prefixSha256: suffixHash.digest('hex')}});
       if (advance && nextOrigin.cursor.prefixSha256 !== origin.cursor.prefixSha256) throw new Error('native-input-evidence-changed');
-    }, () => sourceUnchanged(checkedIdentity), nextOrigin);
+    }, () => sourceUnchanged(checkedIdentity), nextOrigin, split && !advance ? scan.growthSeal : null);
   } finally { fs.closeSync(fd); }
 }
 

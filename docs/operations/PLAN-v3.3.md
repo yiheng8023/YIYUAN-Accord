@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r283 · 2026-12-16。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r284 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -9,7 +9,7 @@
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
 - **P0 · 用户能直接判断和纠正结果。** 从[第一次读 README](#readme-first-use-3321)跟到第一份能判断的结果。按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#visible-reply-3321)、[换班后的分工](#assignment-source-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
-- **P0 · 已有用户。** [原对话已续绑](#source-change-plan-3321)，继续核对[同一回合增长后的最新输入](#active-growth-3321)。[四份中断任务按缺项接续](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)。核[升级后的个人选择](#review-choice-3321)、[保存暂停时的重复操作](#pause-cost-plan-3321)，以及确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
+- **P0 · 已有用户。** [原对话已续绑](#source-change-plan-3321)。[长回合](#active-growth-3321)中的[图文补充](#turn-reply-3321)已通过隔离复核，还要确认个人入口能接上最新消息。[四份中断任务按缺项接续](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)。核[升级后的个人选择](#review-choice-3321)、[保存暂停时的重复操作](#pause-cost-plan-3321)，以及确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。[从共用职责追到实际入口](#guidance-impact-3321)，分清[内容与写出路径](#entry-build-3321)，核对交接中可单独使用的片段。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
@@ -25,6 +25,14 @@
 | Claude Code | CLI 2.1.348 已核[预览包、换版与停用后的请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。[当前正文与目录可错开更新](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再核 agent 是否按当前限制选用 Skill，首次编辑前是否重读受影响的文件，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)尚不能分离 Accord 收益。[rc.3 复核](#profile-discovery-3321)见入口差异。下一次在[路径或依赖变化](#source-change-plan-3321)时核真实任务中的主动选择、暂停和交付。 |
+
+<a id="turn-reply-3321"></a>
+
+### r284 · 2026-12-17 · 用户在工作进行中补了一条消息
+
+- **原因。** dev.15 能读增长中的旧记录，也能接下一回合。用户在同一回合确认设置后，回执已更新，检查点仍指向先前的消息。原来的复核条件把这种补充挡在了长记录读取之外。
+- **处理。** dev.16 在同一回合保留首次核验的范围，逐条核对新增文字和图片。若紧接着开始下一回合，先查清上一回合关闭前的补充内容，再决定能否移动起点。发现记录缺失就保留原状态。[调用与回退](../task-state-clients.md#turn-reply-3321) · [隔离结果](../../research/evaluations/accord-toggle-v1.md#turn-reply-3321)
+- **范围。** 这次修改限于 Codex 读取原件的方式。各宿主都需要区分消息到达、内容核对、任务接续和交权。用各自的入口证据验收。协作配额变化时，优先保留冻结候选的独立审查，单个预览入口缺少实测时收窄该入口的承诺。影响共享职责的缺口仍由受影响的宿主共同解决。
 
 <a id="profile-discovery-3321"></a>
 

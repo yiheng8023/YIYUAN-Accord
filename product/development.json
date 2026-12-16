@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.15",
+    "version": "3.3.21-dev.16",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.15",
-        "packageSha256": "5cf259eab9d72fa13c46c032d9bf111bfe3ad3548b6a788df77fed1b6d82f7df",
+        "packageVersion": "3.3.21-dev.16",
+        "packageSha256": "beaddc2a1a54fc9beffa531d31ed4c98c34a89941aebe310ef6c2913a07bdd05",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6504448,
+      "maxProductCodeAndTestBytes": 6521856,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 6 KiB over r282 to distinguish default profiles, unreadable observations and the affected rechecks. Reuse the same CLI outputs without a configuration engine or new host calls. Keep the five percent reserve, file count and instruction limits. Recheck at freeze."
+      "rationale": "Allow 17 KiB over r283 for verified in-turn replies, photo review and compatibility checks. Reuse the current streaming pass and keep the first read boundary fixed. Restarting the allowance on each reply could skip missing context. Keep the 256 MiB chain ceiling, five percent reserve, file count and instruction limits. Recheck at freeze."
     }
   },
   "source": {
@@ -6654,7 +6654,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r283",
+    "revision": "r284",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

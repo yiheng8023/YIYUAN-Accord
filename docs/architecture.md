@@ -736,6 +736,20 @@ bounded span. The parser, outstanding calls and hash continue across the
 boundary. The entire span is limited to 256 MiB and the original deadline.
 A successful inspection never moves the origin.
 
+Starting with 3.3.21-dev.16, a reply can arrive before that turn ends.
+The reader checks the Hook entries on each side of the saved cursor.
+An optional `originWindow` binds the last physical Hook and, for an extended
+turn, the first short cursor to the unchanged v1 proof. Each pass rechecks
+both byte and signal digests. New replies do not reset the read allowance.
+A media review can change the receipt epoch without adding a Hook. For a
+legacy review the reader verifies the original image, cursor and Hook
+before using that boundary.
+
+If the next turn starts before those replies are bound, the reader checks
+their turn, user attribution, order and time through the previous close.
+All captured images still require review before the bind. The new turn
+must have its own verified start. [Examples and limits](task-state-clients.md#turn-reply-3321)
+
 A bind may move the origin to the next ordinary turn only after the old
 root closes and the new prompt can be proved independently. The new proof
 stays within 96 MiB. Optional checkpoint data in `originPermissions` binds

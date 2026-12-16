@@ -5145,6 +5145,171 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             self._truncate_at(transcript, size)
             self.next_ordinal = ordinal
 
+    def paused_growth(self):
+        transcript, old, _, settings = self.reviewed_origin()
+        contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
+        self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
+        call = self.direct_state_caller(timeout=25)
+
+        def bind(epoch, revision):
+            return call('manage_task_state', action='bind', epoch=epoch, expectedRevision=revision, **contract)
+
+        return transcript, old, settings, call, bind
+
+    def test_verified_in_turn_supplements_before_the_next_root_are_not_lost(self):
+        transcript, old, settings, call, bind = self.paused_growth()
+        append_assistant_padding(transcript, 80)
+        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        before = self.read_checkpoint()
+        append_assistant_padding(transcript, 324)
+        self.append_numbered([rollout_item('message', role='assistant', content='Working.')])
+        owner = {'provenance': {'type': 'user'}}
+        first = transcript.stat().st_size
+        self.submit_turn(old, 'Keep the dates.', [self.native_message(old, 'Keep the dates.', 'user.text', owner)])
+        photo = self.wrapped_png(self.png_fixture(), text='Check these dates.')
+        photo['internal_chat_message_metadata_passthrough'] = {
+            'turn_id': old, 'content_item_kinds': ['user.text', 'user.text', 'user.image', 'user.text'],
+            'content_item_metadata': [owner] * 4}
+        self.submit_turn(old, photo['content'][0]['text'], [rollout_record('response_item', photo)])
+        gap = transcript.stat().st_size
+        self.append_numbered([rollout_item('message', role='assistant', content='Checking.')])
+        close = transcript.stat().st_size
+        turn, text = 'adjacent', 'Review the corrections.'
+        self.submit_turn(turn, text, [*self.ordinary_root_boundary(old, turn, settings, 1),
+            rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)),
+            self.native_message(turn, text, 'user.text', owner)])
+        epoch = self.read_receipt()['epoch']
+        tail = self._read_tail(transcript, first)
+        for field in ['timestamp', 'ordinal', 'turn_id', 'content_item_metadata']:
+            self.assertIn(f'"{field}"'.encode(), tail)
+            self._replace_tail(transcript, first, tail.replace(f'"{field}"'.encode(), b'"missing"', 1))
+            blocked = self._sc(bind(epoch, 3))
+            self.assertEqual(blocked.get('nativeInputDiagnostic', {}).get('readerReason', blocked['reason']),
+                             'native-input-current-turn-conflict', field)
+            self.assertEqual(self.read_checkpoint(), before)
+        self._replace_tail(transcript, first, tail[:gap - first] + tail[close - first:])
+        blocked = self._sc(bind(epoch, 3))
+        self.assertEqual(blocked.get('nativeInputDiagnostic', {}).get('readerReason', blocked['reason']),
+                         'native-input-evidence-changed')
+        self.assertEqual(self.read_checkpoint(), before)
+        self._replace_tail(transcript, first, tail)
+        checked = self.review_captured_media(call, bind, epoch, 3)
+        self.assertEqual(self.read_checkpoint(), before)
+        result = bind(checked, 3)
+        self.assertFalse(result['isError'], result)
+        final = self.read_checkpoint()
+        self.assertEqual(final['nativeInputOriginProof']['inputBasis']['source']['turnId'], turn)
+        self.assertEqual((final['mode'], final['unresolved']), ('paused', before['unresolved']))
+        snapshot = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        self.assertTrue(snapshot['currentInputReconciled'])
+        self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
+
+    def test_pre_growth_image_proof_resumes_after_a_long_in_turn_reply(self):
+        transcript, old, _, call, bind = self.paused_growth()
+        append_assistant_padding(transcript, 160)
+        photo = self.wrapped_png(self.png_fixture(), text='Review this image.')
+        self.submit_turn(old, photo['content'][0]['text'], [rollout_record('response_item', photo)])
+        epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 2)
+        reply = bind(epoch, 2)
+        self.assertFalse(reply['isError'], reply)
+        prior = self.read_checkpoint()
+        # A dev.15 proof has no separate locator for the reviewed Hook.
+        self.assertEqual(set(prior['nativeInputOriginProof']),
+                         {'schema', 'epoch', 'sessionId', 'cwd', 'inputBasis', 'inputSha256', 'cursor'})
+        prior.pop('originWindow', None)
+        write_fixture_json(self.checkpoint_path(), prior)
+        append_assistant_padding(transcript, 244)
+        self.submit_turn(old, 'Keep the original.', [rollout_text_message('Keep the original.')])
+        reply = bind(self.read_receipt()['epoch'], 3)
+        self.assertFalse(reply['isError'], reply)
+        snapshot = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        self.assertTrue(snapshot['currentInputReconciled'])
+        self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
+
+    def test_paused_in_turn_image_rebind_keeps_both_seals_and_source_parts(self):
+        transcript, old, _, call, bind = self.paused_growth()
+        append_assistant_padding(transcript, 80)
+        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        append_assistant_padding(transcript, 324)
+        photo = self.wrapped_png(self.png_fixture(), text='Check this photo.')
+        self.submit_turn(old, photo['content'][0]['text'], [rollout_record('response_item', photo)])
+        before = self.read_checkpoint()
+        epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 3)
+        self.assertEqual(self.read_checkpoint(), before)
+        reply = bind(epoch, 3)
+        self.assertFalse(reply['isError'], reply)
+        snapshot = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        self.assertTrue(snapshot['currentInputReconciled'])
+        evidence = snapshot['nativeInputEvidence']
+        self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence.get('reason'))
+        record = evidence['records'][-1]
+        index = next(i for i, part in enumerate(record['parts']) if part['type'] == 'image')
+        opened = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
+        self.assertFalse(opened['isError'], opened)
+        image, = [p for p in opened['content'] if p['type'] == 'image']
+        self.assertEqual(base64.b64decode(image['data']), self.png_fixture())
+        self.submit_turn(old, 'Keep it paused.', [rollout_text_message('Keep it paused.')])
+        after = bind(self.read_receipt()['epoch'], 4)
+        self.assertFalse(after['isError'], after)
+        current = self.read_checkpoint()
+        self.assertEqual((current['mode'], current['unresolved']), ('paused', before['unresolved']))
+
+    def test_same_turn_followups_preserve_the_first_seal_until_an_adjacent_root(self):
+        transcript, old, settings, call, bind = self.paused_growth()
+
+        def inspect():
+            return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+
+        append_assistant_padding(transcript, 192)
+        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        first = self.read_checkpoint()
+        seal = first['nativeInputOriginProof']['cursor']
+        pad = append_assistant_padding(transcript, 212)
+        self.assertGreater(transcript.stat().st_size - seal['anchorOffset'], 96 * 1024 * 1024)
+        for revision, message in enumerate(['Keep the pause.', 'Also check the dates.'], 3):
+            self.submit_turn(old, message, [rollout_text_message(message)])
+            before = self.state_snapshot()
+            snapshot = inspect()
+            self.assertFalse(snapshot['currentInputReconciled'])
+            evidence = snapshot['nativeInputEvidence']
+            self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence.get('reason'))
+            self.assertEqual(self.state_snapshot(), before)
+            reply = bind(self.read_receipt()['epoch'], revision)
+            self.assertFalse(reply['isError'], reply)
+            current = self.read_checkpoint()
+            self.assertEqual((current['revision'], current['mode'], current['unresolved']),
+                             (revision + 1, 'paused', first['unresolved']))
+            self.assertTrue(inspect()['currentInputReconciled'])
+
+        checkpoint = self.checkpoint_path()
+        saved = checkpoint.read_bytes()
+        self.assertEqual(current['originWindow']['seal']['cursor'], seal)
+        changed = copy.deepcopy(current)
+        changed['originWindow']['seal']['cursor']['endOffset'] += 1
+        try:
+            write_fixture_json(checkpoint, changed)
+            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
+            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
+        finally:
+            checkpoint.write_bytes(saved)
+        end = transcript.stat().st_size
+        original = self._rw_at(transcript, pad, b'Z')
+        self.assertEqual(inspect()['nativeInputEvidence']['reason'], 'native-input-evidence-changed')
+        self._rw_at(transcript, pad, original)
+        append_assistant_padding(transcript, 178)
+        self.assertGreater(transcript.stat().st_size - seal['endOffset'], 96 * 1024 * 1024)
+        self.assertEqual(inspect()['nativeInputEvidence']['reason'], 'native-input-recovery-range-exceeded')
+        self.assertEqual(self.read_checkpoint(), current)
+        self._truncate_at(transcript, end)
+        turn, message = 'next-root', 'Finish the review.'
+        self.submit_turn(turn, message, [*self.ordinary_root_boundary(old, turn, settings, 1),
+            rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)),
+            rollout_text_message(message)])
+        reply = bind(self.read_receipt()['epoch'], 5)
+        self.assertFalse(reply['isError'], reply)
+        self.assertGreater(self.read_checkpoint()['nativeInputOriginProof']['cursor']['anchorOffset'], end)
+        self.assertTrue(inspect()['nativeInputEvidence']['latestNativeInputsComplete'])
+
     def test_long_active_turn_rechecks_seal_before_advancing_to_an_adjacent_root(self):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()

@@ -710,6 +710,19 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
       !['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(cursor[key]))) {
     fail('invalid-native-input-origin-proof');
   }
+  const window = state.originWindow;
+  if (window !== undefined && (keys(window) !== 'hookEpoch,proofSha256,seal' || !text(window.hookEpoch) ||
+      window.proofSha256 !== sha(canonical([state.nativeInputOriginProof, window.hookEpoch, window.seal])))) {
+    fail('invalid-native-input-origin-proof');
+  }
+  const seal = window?.seal, saved = state.nativeInputOriginProof.cursor;
+  if (seal != null && (keys(seal) !== 'cursor,epoch' || !text(seal.epoch) || keys(seal.cursor) !== keys(cursor) ||
+      !['anchorOffset', 'sourceId', 'headSha256'].every(k => seal.cursor[k] === saved[k]) ||
+      !Number.isSafeInteger(seal.cursor.endOffset) || seal.cursor.endOffset <= saved.anchorOffset ||
+      seal.cursor.endOffset >= saved.endOffset ||
+      !['prefixSha256', 'signalsSha256'].every(k => /^[a-f0-9]{64}$/.test(seal.cursor[k])))) {
+    fail('invalid-native-input-origin-proof');
+  }
   const baseline = state.originPermissions;
   if (baseline !== undefined && (keys(baseline) !== 'digest,proofSha256' ||
       typeof baseline.digest !== 'string' || !/^[a-f0-9]{64}$/.test(baseline.digest) ||
@@ -796,7 +809,15 @@ function checkpointExtension(input, request, state, basis, entries) {
       input.inputSource !== 'native-input-event' || input.nativeControlRecovery ||
       !crossTurn && canonical(source) !== canonical(basis.source) || canonical(proof.inputBasis) !== canonical(basis)) return null;
   const last = entries.at(-1), review = input.nativeInputReconciliation;
-  const exactBoundary = entries.findIndex(item => item.epoch === proof.epoch);
+  // A short checkpoint from an older reader may predate originWindow. Only
+  // reuse a reviewed Hook if its image and cursor are inside the saved proof.
+  let hookEpoch = crossTurn ? proof.epoch : state.originWindow?.hookEpoch ?? proof.epoch;
+  if (!crossTurn && !state.originWindow && review && !entries.some(item => item.epoch === hookEpoch) &&
+      ['anchorOffset', 'sourceId', 'headSha256'].every(k => review.cursor?.[k] === proof.cursor[k]) &&
+      review.cursor.endOffset <= proof.cursor.endOffset && review.recordCoverage?.some(record =>
+        record.recordOffset >= proof.cursor.anchorOffset && record.recordOffset < review.cursor.endOffset &&
+        record.parts?.some(part => part.type === 'image'))) hookEpoch = review.previousEpoch;
+  const exactBoundary = entries.findIndex(item => item.epoch === hookEpoch);
   const firstCurrent = entries.findIndex(item => item.turnId === input.turnId);
   // A reviewed image can advance the receipt without appending a Hook entry.
   // Across the next ordinary turn, the adjacent Hook locates the split. The
@@ -830,7 +851,13 @@ function checkpointExtension(input, request, state, basis, entries) {
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
   const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
-  return {cursor: proof.cursor, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}), multipleRoots};
+  // An ordinary next turn can arrive before the final message of this
+  // turn was bound. The reader must locate every such message before closure.
+  const supplements = previousTurn === basis.source.turnId && exactBoundary >= 0 &&
+    suffix.length > 1 && firstCurrent === entries.length - 1 && suffix.slice(0, -1).every(item => item.turnId === previousTurn)
+    ? suffix.length - 1 : 0;
+  return {cursor: proof.cursor, hookEpoch, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}),
+    supplements, multipleRoots: multipleRoots && !supplements};
 }
 function selectedInputOrigin(input, request, state) {
   const proof = checkpointOriginProof(input, request, state), renewal = state?.originRenewal;
@@ -841,7 +868,7 @@ function selectedInputOrigin(input, request, state) {
   const basis = proof?.inputBasis ?? (pending ? historicalOriginProof(input, request, state)?.inputBasis : null) ?? inputBasis(input);
   return {proof, basis, pending: pending ? renewal : null};
 }
-function originProofForCommit(input, request, cursor, prior, cwd, basis = null, permissionBaseline = null) {
+function originProofForCommit(input, request, cursor, prior, cwd, basis = null, permissionBaseline = null, growthSeal = null) {
   const renewal = prior?.originRenewal;
   const proof = cursor ? {schema: 'yiyuan-accord-native-input-origin-proof/v1',
     epoch: input.epoch, sessionId: request.session_id, cwd,
@@ -849,6 +876,16 @@ function originProofForCommit(input, request, cursor, prior, cwd, basis = null, 
     inputSha256: sha(canonical(input)), cursor} : checkpointOriginProof(input, request, prior);
   if (!proof) return {};
   const fields = {nativeInputOriginProof: proof};
+  // A reviewed image changes the receipt epoch without appending a Hook.
+  // Bind the physical boundary to the proof without changing its v1 shape.
+  const last = input.nativeInputReconciliation && retainedInputs(input)?.at(-1);
+  const hookEpoch = last?.source === 'native-input-event' && input.inputSource === 'native-input-event' &&
+    last.epoch === input.nativeInputReconciliation.previousEpoch && last.promptSha256 === input.promptSha256 &&
+    last.turnId === input.turnId ? last.epoch : input.epoch;
+  if (!cursor && prior.originWindow) fields.originWindow = prior.originWindow;
+  else if (growthSeal || hookEpoch !== input.epoch) {
+    fields.originWindow = {hookEpoch, seal: growthSeal, proofSha256: sha(canonical([proof, hookEpoch, growthSeal]))};
+  }
   // Preserve only the comparison digest for this exact origin, never a permission grant.
   const old = prior?.nativeInputOriginProof;
   const digest = permissionBaseline ?? (old && canonical(old.inputBasis) === canonical(proof.inputBasis) &&
@@ -930,7 +967,9 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const retained = retainedOriginCursor(input, request, state);
   const checkpointCursor = recover ? currentProof?.cursor : null;
   const crossTurn = basis.source.turnId !== input.turnId, review = input.nativeInputReconciliation;
-  const extension = (crossTurn ? recover : !retained)
+  const reviewedHere = recover && review && review.cursor?.anchorOffset === historical?.cursor.anchorOffset &&
+    review.turnId === input.turnId && review.model === source?.model;
+  const extension = (crossTurn ? recover : !retained || reviewedHere)
     ? checkpointExtension(input, request, state, basis, entries.slice(start)) : null;
   const execution = recover && crossTurn && (checkpointCursor || extension) &&
     input.inputSource === 'native-input-event' && !input.nativeControlRecovery &&
@@ -945,6 +984,13 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === epoch &&
     entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch &&
     sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) ? next : null;
+  // The first short seal stays fixed across in-turn replies. The most recent
+  // proof still locates the Hook split and must pass a separate byte check.
+  const window = (currentProof ?? historical) === state?.nativeInputOriginProof ? state?.originWindow : null;
+  const sameTurn = advance && !crossTurn && extension && extension.prefixInputs !== null;
+  const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
+    (['status', 'read-native-input'].includes(request.op) && checkpointCursor || sameTurn && extension.cursor ||
+      execution && nextBasis && !extension?.multipleRoots && extension?.previousTurn === basis.source.turnId && extension.cursor);
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
@@ -957,10 +1003,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     readPart, nextBasis, bindAppendRetry,
     permissionBaseline: state?.originPermissions && (currentProof ?? historical) === state.nativeInputOriginProof
       ? state.originPermissions.digest : null,
-    // Only the stored proof supplies a seal. A bind needs a fresh, adjacent root.
-    verifiedSpan: recover && !pending && !input.nativeControlRecovery &&
-      input.inputSource === 'native-input-event' && (request.op === 'status' && checkpointCursor ||
-        execution && nextBasis && !extension?.multipleRoots && extension?.previousTurn === basis.source.turnId && extension.cursor),
+    verifiedSpan: span && (window?.seal?.cursor ?? span),
+    growthSeal: span ? window?.seal ?? (sameTurn ? {epoch: extension.hookEpoch, cursor: span} : null) : null,
     ...(pending ? {renewedSourceSize: pending.observedSize} : {})});
 }
 function projectInputEvidence(evidence) {
@@ -1859,7 +1903,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
           entry.promptSha256 !== origin.promptSha256) fail('native-input-origin-unavailable');
       verify();
       const nextBasis = {source: origin.source, anchorEpoch: entry.epoch, promptSha256: entry.promptSha256};
-      const {nextNativeInputOrigin: retiredLocator, adoptedRootMedia, originPermissions, ...checkpoint} = prior;
+      const {nextNativeInputOrigin: retiredLocator, adoptedRootMedia, originPermissions, originWindow, ...checkpoint} = prior;
       const media = adoptedMedia(prior, origin.cursor);
       const next = {...checkpoint, revision: prior.revision + 1,
         nativeInputOriginProof: {...proof, inputBasis: nextBasis, cursor: origin.cursor},
@@ -1886,7 +1930,8 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   // A freshly bound turn can already exceed the ordinary inspection range.
   // Re-read from its matching origin under the same long-read limits as bind.
   if (inspecting && (request.checkpointSha256 !== stateHash || !basis ||
-      (!watchExecutionSource && !boundOrigin && basis.source.turnId === input.turnId))) fail('native-input-recovery-range-exceeded');
+      !boundOrigin && basis.source.turnId === input.turnId && (watchExecutionSource ||
+        !prior.nativeInputOriginProof))) fail('native-input-recovery-range-exceeded');
   if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
   if (!watchExecutionSource && (inspecting || reading && (request.sourcePart || request.reviewPage)) && basis && currentSource &&
       !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath)) {
@@ -1904,7 +1949,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check,
     {advance: !watchExecutionSource});
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
-  return proof.verify(async (evidence, verifyPrefix, sourceUnchanged, nextOrigin) => {
+  return proof.verify(async (evidence, verifyPrefix, sourceUnchanged, nextOrigin, growthSeal) => {
     check();
     const checkMeta = () => {
       check();
@@ -1988,7 +2033,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       unresolvedConditions(unresolved, {retained: true, reason: 'interrupted-effect-review-capacity-exceeded'});
       ({state, observation} = prepareBinding(request, where, prior, input, unresolved));
       Object.assign(state, originProofForCommit(input, request, nextOrigin?.cursor ?? evidence.cursor, prior, where.root,
-        nextOrigin?.inputBasis, nextOrigin?.permissionBaseline));
+        nextOrigin?.inputBasis, nextOrigin?.permissionBaseline, growthSeal));
       const interruption = evidence.controls.findLast(item => item.type === 'host-interruption');
       if (interruption) {
         observation.interruptedTurn = interruption;
@@ -2026,7 +2071,7 @@ function recoverLongExecutionSource(request, check) {
 }
 
 function operate(request, inspectionOptions) {
-  if (['nativeInputOriginProof', 'nextNativeInputOrigin', 'originRenewal', 'adoptedRootMedia', 'originPermissions'].some(key => Object.hasOwn(request, key))) {
+  if (['nativeInputOriginProof', 'nextNativeInputOrigin', 'originRenewal', 'adoptedRootMedia', 'originPermissions', 'originWindow'].some(key => Object.hasOwn(request, key))) {
     fail('caller-native-origin-proof-not-accepted');
   }
   const reviewsDiscardedInput = Object.hasOwn(request, 'reviewedDiscardedInputSha256');
@@ -2198,9 +2243,9 @@ function operate(request, inspectionOptions) {
       return inputLocked(where, () => {
         // A pause may still refer to an old output contract. Do not attach a
         // current-epoch proof to that older checkpoint or silently reconcile it.
-        const {nativeInputOriginProof: oldProof, ...paused} = prior;
+        const {nativeInputOriginProof: oldProof, originWindow, ...paused} = prior;
         const proof = prior.epoch === currentInput.epoch ? originProofForCommit(currentInput, request, nativeCursor, prior, where.root)
-          : oldProof ? {nativeInputOriginProof: oldProof} : {};
+          : oldProof ? {nativeInputOriginProof: oldProof, ...(originWindow ? {originWindow} : {})} : {};
         publishCheckpoint(where.state, {...paused, ...proof, revision: prior.revision + 1, mode: 'paused', reason: request.reason},
           () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior));
         return {mode: 'paused', revision: prior.revision + 1, pending};
