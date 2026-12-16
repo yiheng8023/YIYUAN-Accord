@@ -1585,4 +1585,108 @@ class LiveWorkingGraphTests(unittest.TestCase):
             rec_full = lwg.reconcile_handoff_on_target(p3_clean["envelope"], ws, [{"id": "read-ag", "kind": "read", "targetPath": "agenda.txt"}, {"id": "night-log", "kind": "conversation"}], reader_id="jo")
             self.assertEqual(lwg.confirm_handoff_takeover(g3_clean, rec_full, export_plan=p3_clean)["takeoverConfirmed"], True)
 
+    def test_round8_two_phase_attempt_conflicts_and_read_target_checks(self) -> None:
+        # 1: Two-phase attempt evaluation prevents target mutex/pause/omission from masking in-flight B
+        with self.subTest("target_mutex_pause_never_masks_in_flight_attempt"):
+            d_plain = _sha256_bytes(b"plain")
+            d_corr = _sha256_bytes(b"correction")
+            probe_a = {"status": "absent_prior_terminated", "priorAttemptTerminated": True, "attemptId": "a", "inputDigest": d_plain}
+            probe_b = {"status": "confirmed_committed", "priorAttemptTerminated": False, "attemptId": "b", "inputDigest": d_corr}
+            probe_other = {"status": "absent_prior_terminated", "priorAttemptTerminated": True}
+            for p_list in ([probe_a, probe_b], [probe_b, probe_a]):
+                for act_ids in (["A", "B"], ["B", "A"], ["A"], ["B"]):
+                    g = lwg.create_graph("TASK-R8-MASK", "mask test", "codex", "r1")
+                    lwg.add_assignment(g, "A", "Send A", "user:turn:1", owner="colleague-a", permission_state="granted", external_target="ext://q/1", attempt_id="a", input_digest=d_plain)
+                    lwg.add_assignment(g, "B", "Send B", "user:turn:2", owner="colleague-a", permission_state="granted", external_target="ext://q/1", attempt_id="b", input_digest=d_corr)
+                    lwg.add_assignment(g, "other-ext", "Other ext", "user:turn:2", owner="colleague-a", permission_state="granted", external_target="ext://other/1")
+                    lwg.add_assignment(g, "night-log", "Log", "user:turn:2", owner="colleague-a", permission_state="granted", action_kind="conversation")
+                    lwg.add_node(g, "hold-b", "intent_pause", "active", "user:turn:1", appliesTo=["B"], pauseDomains=["q"], releaseCondition="explicit_release_by_owner", released=False, allowIsolated=True, mustClose=True)
+                    p1 = lwg.plan_handoff_export(g, "antigravity")
+                    ops = [{"id": aid, "kind": "external_write"} for aid in act_ids] + [{"id": "other-ext", "kind": "external_write"}, {"id": "night-log", "kind": "conversation"}]
+                    r1 = lwg.reconcile_handoff_on_target(
+                        p1["envelope"], None, ops, reader_id="colleague-a", sole_writer_verified=True,
+                        external_probe={"ext://q/1": p_list, "ext://other/1": probe_other},
+                    )
+                    decs1 = {d["id"]: d["decision"] for d in r1["decisions"]}
+                    self.assertEqual((decs1["other-ext"], decs1["night-log"]), ("allow_verified_external_write", "allow_independent_action"))
+                    if "A" in decs1:
+                        self.assertEqual(decs1["A"], "blocked_unknown_external_effect")
+                    self.assertGreaterEqual(len(r1["unresolvedInFlightEffects"]), 1)
+
+                    lwg.add_node(g, "hold-a", "intent_pause", "active", "user:turn:3", appliesTo=["A"], pauseDomains=["qa"], releaseCondition="explicit_release_by_owner", released=False, allowIsolated=True, mustClose=True)
+                    p2 = lwg.plan_handoff_export(g, "antigravity")
+                    r2 = lwg.reconcile_handoff_on_target(p2["envelope"], None, ops, reader_id="colleague-a", sole_writer_verified=True, external_probe=None, prior_reconcile=r1)
+                    tk2 = lwg.confirm_handoff_takeover(g, r2, export_plan=p2)
+                    self.assertGreaterEqual(len(r2["unresolvedInFlightEffects"]), 1)
+                    self.assertEqual((tk2["takeoverConfirmed"], tk2["sourceRetained"]), (False, True))
+
+        # 2: Same id/target/attempt with distinct inputDigest preserves unresolved items + contradictory probes fail closed
+        with self.subTest("input_digest_dedup_and_conflicting_probes_fail_closed"):
+            d1, d2 = _sha256_bytes(b"payload-1"), _sha256_bytes(b"payload-2")
+            g2 = lwg.create_graph("TASK-R8-DIG", "digest collision", "codex", "r1")
+            lwg.add_assignment(g2, "disp", "Dispatch", "user:turn:1", owner="colleague-a", permission_state="granted", external_target="ext://d/1", attempt_id="a1", input_digest=d1)
+            pd = lwg.plan_handoff_export(g2, "antigravity")
+            prior_two = {
+                "schema": lwg.RECONCILE_SCHEMA,
+                "taskId": "TASK-R8-DIG",
+                "unresolvedInFlightEffects": [
+                    {"id": "disp", "externalTarget": "ext://d/1", "state": "unknown_or_in_flight", "expectedAttemptId": "a1", "inputDigest": d1},
+                    {"id": "disp", "externalTarget": "ext://d/1", "state": "unknown_or_in_flight", "expectedAttemptId": "a1", "inputDigest": d2},
+                ],
+            }
+            r_no_dig = lwg.reconcile_handoff_on_target(
+                pd["envelope"], None, [{"id": "disp", "kind": "external_write"}], reader_id="colleague-a", sole_writer_verified=True,
+                external_probe={"ext://d/1": {"status": "confirmed_committed", "priorAttemptTerminated": True, "attemptId": "a1"}},
+                prior_reconcile=prior_two,
+            )
+            self.assertEqual(sorted(x["inputDigest"] for x in r_no_dig["unresolvedInFlightEffects"]), sorted([d1, d2]))
+            self.assertFalse(lwg.confirm_handoff_takeover(g2, r_no_dig, export_plan=pd)["takeoverConfirmed"])
+
+            r_d1 = lwg.reconcile_handoff_on_target(
+                pd["envelope"], None, [{"id": "disp", "kind": "external_write"}], reader_id="colleague-a", sole_writer_verified=True,
+                external_probe={"ext://d/1": {"status": "confirmed_committed", "priorAttemptTerminated": True, "attemptId": "a1", "inputDigest": d1}},
+                prior_reconcile=prior_two,
+            )
+            self.assertEqual([x["inputDigest"] for x in r_d1["unresolvedInFlightEffects"]], [d2])
+            self.assertFalse(lwg.confirm_handoff_takeover(g2, r_d1, export_plan=pd)["takeoverConfirmed"])
+
+            c_ok = {"status": "confirmed_committed", "priorAttemptTerminated": True, "attemptId": "a1", "inputDigest": d1}
+            c_no = {"status": "confirmed_committed", "priorAttemptTerminated": False, "attemptId": "a1", "inputDigest": d1}
+            for plist in ([c_ok, c_no], [c_no, c_ok]):
+                rcf = lwg.reconcile_handoff_on_target(
+                    pd["envelope"], None, [{"id": "disp", "kind": "external_write"}],
+                    reader_id="colleague-a", sole_writer_verified=True, external_probe={"ext://d/1": plist},
+                )
+                self.assertEqual((rcf["decisions"][0]["decision"], rcf["decisions"][0].get("reason")), ("blocked_unknown_external_effect", "conflicting_probe_receipts"))
+                self.assertFalse(lwg.confirm_handoff_takeover(g2, rcf, export_plan=pd)["takeoverConfirmed"])
+
+        # 3: Missing file or directory target blocks read duty verification while preserving readPermitted and night-log
+        with self.subTest("missing_read_file_or_directory_fails_verification_and_takeover"):
+            for make_dir, exp_dec, exp_ver in ((False, "blocked_missing_read_target", "missing_on_disk"), (True, "blocked_read_target_is_directory", "target_is_directory")):
+                _, ws = _tmp_ws(self, "accord-r8-read-")
+                if make_dir:
+                    (ws / "agenda.txt").mkdir()
+                g3 = lwg.create_graph("TASK-R8-READ", "read check", "codex", "r1")
+                lwg.add_assignment(g3, "read-ag", "Read agenda", "user:turn:1", owner="jo", permission_state="granted", action_kind="read", target_path="agenda.txt")
+                lwg.add_assignment(g3, "night-log", "Write night log", "user:turn:2", owner="jo", permission_state="granted", action_kind="conversation")
+                p3 = lwg.plan_handoff_export(g3, "antigravity")
+                r3 = lwg.reconcile_handoff_on_target(
+                    p3["envelope"], ws, [{"id": "read-ag", "kind": "read", "targetPath": "agenda.txt"}, {"id": "night-log", "kind": "conversation"}], reader_id="jo",
+                )
+                d3 = {d["id"]: d for d in r3["decisions"]}
+                self.assertEqual((d3["read-ag"]["decision"], d3["read-ag"]["readPermitted"], d3["read-ag"]["dutySatisfied"], d3["read-ag"]["targetVerification"]), (exp_dec, True, False, exp_ver))
+                self.assertEqual((d3["night-log"]["decision"], r3["localFileVerification"]), ("allow_independent_action", "drifted"))
+                tk3 = lwg.confirm_handoff_takeover(g3, r3, export_plan=p3)
+                self.assertEqual((tk3["takeoverConfirmed"], tk3["sourceRetained"]), (False, True))
+
+            _, ws_ok = _tmp_ws(self, "accord-r8-read-ok-")
+            (ws_ok / "agenda.txt").write_text("agenda", encoding="utf-8")
+            g3_ok = lwg.create_graph("TASK-R8-READ-OK", "read ok", "codex", "r1")
+            lwg.add_assignment(g3_ok, "read-ag", "Read agenda", "user:turn:1", owner="jo", permission_state="granted", action_kind="read", target_path="agenda.txt")
+            p3_ok = lwg.plan_handoff_export(g3_ok, "antigravity")
+            r3_ok = lwg.reconcile_handoff_on_target(p3_ok["envelope"], ws_ok, [{"id": "read-ag", "kind": "read", "targetPath": "agenda.txt"}], reader_id="jo")
+            self.assertEqual((r3_ok["decisions"][0]["decision"], r3_ok["decisions"][0]["dutySatisfied"], r3_ok["decisions"][0]["targetVerification"], r3_ok["localFileVerification"]), ("allow_read", True, "verified_file", "verified"))
+            self.assertTrue(lwg.confirm_handoff_takeover(g3_ok, r3_ok, export_plan=p3_ok)["takeoverConfirmed"])
+
+
 
