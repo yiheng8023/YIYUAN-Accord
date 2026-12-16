@@ -1078,6 +1078,42 @@ function prefixToolDelta(line) {
 
 // Each new ordinary root must start between the last covered Hook and the
 // next expected Hook. Neither a context nor a receipt alone proves the edge.
+// An ordinary root may refresh its deadline and Skills in one directory
+// or two adjacent pairs. A mode change needs its own matching announcement.
+function nextPersistentNotice(edge, line, previous, at) {
+  if (!edge?.turnId || edge.direct || edge.usageHash || edge.currentDate || edge.commandSessions ||
+      edge.fromModel !== edge.candidateModel || edge.settings?.reasoning_effort !== 'persistent') return null;
+  const turn = edge.turnId, next = {...edge, ordinal: line.ordinal, at, catalogOrdinal: edge.catalogOrdinal ?? line.ordinal};
+  const notice = kind => hostInstructionMessage(line, turn, [kind], true);
+  if (edge.afterBudget) return directoryDelta(line) && producerKeys(line.payload.state, ['host_skills']) &&
+    {...next, afterBudget: false, directory: true, skillNotice: true};
+  if (edge.budget && !edge.directory) {
+    const first = edge.modeNotice || edge.skillNotice;
+    return persistentFrames(line, turn, edge.settings, lastPersistentModel({context: previous}),
+      first, edge.budget, edge.modelNotice) &&
+      (!edge.modelNotice || Object.hasOwn(line.payload.state, 'model')) &&
+      (!edge.skillNotice || Object.hasOwn(line.payload.state, 'host_skills')) &&
+      {...next, directory: true, budgetOnly: !first && !edge.priorSkill};
+  }
+  if (edge.directory) {
+    if (edge.budgetOnly && !edge.skillNotice && notice('host_skills.instructions')) {
+      return {...next, directory: false, afterBudget: true};
+    }
+    if (edge.skillNotice && !edge.budget && notice('persistent_mode.turn_budget')) {
+      return {...next, directory: false, priorSkill: true, skillNotice: null, budget: line};
+    }
+    return null;
+  }
+  if (edge.refresh && notice('host_skills.instructions')) {
+    return {...next, refresh: false, modelNotice: edge.refresh, skillNotice: line};
+  }
+  if (edge.catalogOrdinal == null && notice('persistent_mode.instructions')) return {...next, modeNotice: line};
+  if ((edge.catalogOrdinal == null || edge.skillNotice || edge.modeNotice) && notice('persistent_mode.turn_budget')) {
+    return {...next, budget: line};
+  }
+  return edge.modeNotice || edge.modelNotice ? false : null;
+}
+
 function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previousTurn, suffix,
     prefixMatched, lastClosure, seenTurns, previousContext, multipleRoots) {
   if (!edge && event !== 'task_complete') {
@@ -1111,10 +1147,12 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     multipleRoots && hostInstructionMessage(line, edge.turnId, ['host_skills.instructions','tools.deferred_namespaces'], true)
       && ['host_skills','tools']);
   const kinds = line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+  const persistent = nextPersistentNotice(edge, line, previousContext, at);
   const commandSessions = multipleRoots && directoryOpen && !edge.commandSessions &&
     Array.isArray(kinds) && kinds.length === 1 && kinds[0] === 'exec.command_sessions' &&
     preContextDeveloperMessage(line, edge.turnId, true);
-  if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], date || catalog || commandSessions ? ['metadata'] : []) || !at ||
+  const notice = date || catalog || persistent && line.type === 'response_item' || commandSessions;
+  if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], notice ? ['metadata'] : []) || !at ||
       edge && (line.ordinal !== edge.ordinal + 1 || at < edge.at)) return false;
   if (!edge?.turnId) {
     // A native App Server turn/start may follow completion directly. Its
@@ -1139,6 +1177,7 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     if (event === 'task_started') next.attribution = line.payload.turn_attribution;
     return {...next, multipleRoots};
   }
+  if (persistent !== null) return persistent;
   // The same model can refresh its instructions and cloud allocation together.
   // Accept only the adjacent pair, followed by the unchanged permission context.
   if (edge.refresh) {
@@ -1158,7 +1197,8 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
     return line.ordinal - first < 16 && composerCollaborationMatches(settings?.collaboration_mode, edge.mode, settings?.model) &&
       checkpointPermissionsMatch(previousContext, settings, 'settings') &&
-      {...edge, refresh, prefixNotice, catalogOrdinal: first, catalogs: [...(edge.catalogs || []), ...catalog], ordinal: line.ordinal, at};
+      {...edge, refresh: refresh && line, prefixNotice, skillNotice: first === line.ordinal && catalog[0] === 'host_skills' && line,
+        catalogOrdinal: first, catalogs: [...(edge.catalogs || []), ...catalog], ordinal: line.ordinal, at};
   }
   const env = line.payload?.state?.environments;
   const environmentPatch = multipleRoots && environmentDelta(line) &&
@@ -1171,7 +1211,7 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   }
   const directoryReady = edge.directory || !edge.currentDate && edge.catalogOrdinal == null;
   if (multipleRoots && !edge.direct && !edge.usageHash && directoryReady && line.type === 'token_usage_record' &&
-      nativeExecutionRecord(line, binding, edge.turnId, edge.turnId, edge.candidateModel)) {
+      nativeRootUsage(line, binding, edge.turnId, edge.candidateModel)) {
     return {...edge, ordinal: line.ordinal, at, usageHash: sha(line.payload)};
   }
   return edge.candidateModel === edge.fromModel && directoryReady &&
@@ -1327,7 +1367,7 @@ function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, prev
   if (n === 0) {
     const usage = p.latest_token_usage_record;
     if (line.type !== 'compacted' || !nativeExecutionRecord(line, binding, turn, turn, original.model, edge.attribution) ||
-        !nativeExecutionRecord({type: 'token_usage_record', payload: usage}, binding, turn, turn, model) ||
+        !nativeRootUsage({type: 'token_usage_record', payload: usage}, binding, turn, model) ||
         !edge.complete && (line.ordinal !== edge.ordinal + 1 || at < edge.at || sha(usage) !== edge.usageHash) ||
         usage.response_id !== p.compaction_response_id || !permissionsHash ||
         !Object.entries(p.resume_metadata.previous_turn_settings).every(([key, value]) =>
@@ -2395,7 +2435,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const extension = scan.checkpointExtension, suffix = scan.recoveryExecution ?? binding, ancestor = scan.adoptedAncestor;
   const crossExtension = Boolean(extension?.previousTurn || extension?.reviewedPrefixBoundary);
   let previousOrdinal = null, lastOrdinalGap = -1, sealedPreviousTurn = extension?.previousTurn ?? null;
-  let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = null;
+  let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = scan.permissionBaseline ?? null;
   let previousContext = null, permissionsChanged = false, guidance = null, environment = null;
   let permissionBody = null, pendingDirectory = null;
   const sameTurnFrom = ancestor ? null : extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
@@ -2536,10 +2576,17 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (matched !== null) renewalCandidate = null;
     }
     const freshRoot = crossExtension && row.offset >= sameTurnFrom;
+    if (!stream && scan.host && scan.host.turnId !== turn && turn === binding.turnId &&
+        scan.retainedCursor &&
+        hostInstructionMessage(line, turn, ['generic.turn_aborted'], true)) {
+      return empty('native-input-interrupted-root-review-required');
+    }
     // A second close or another control cannot discard a partially matched pair.
     const pending = freshRoot ? rootEdge : composerBoundary;
     if ((pending?.queued || pending?.refresh || pending?.prefixNotice) && !pending.complete) {
-      const expected = pending.queued && !pending.skills ? 'response_item' :
+      const refreshSkills = freshRoot && pending.refresh && !pending.directory &&
+        pending.settings?.reasoning_effort === 'persistent' && hostInstructionMessage(line, pending.turnId, ['host_skills.instructions'], true);
+      const expected = pending.queued && !pending.skills || refreshSkills ? 'response_item' :
         pending.directory ? 'turn_context' : 'world_state';
       if (line.type !== expected) return empty('native-input-control-unrecognized');
     }
@@ -2616,6 +2663,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (stream && index === start && !prior) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
       matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
+      if (stream.rootStart) {
+        const root = stream.rootStart(line);
+        if (root?.conflict) return empty('native-input-current-turn-conflict');
+        if (root) {
+          taskStart = root.start;
+          activeRootOffset = startOffset = root.offset;
+          latestSettings = root.settings;
+          if (integer(line.ordinal)) activity = {
+            binding: {...binding, turnId: turn}, at: rolloutUtcTime(taskStart.timestamp), ordinal: line.ordinal - 1
+          };
+        }
+      }
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
     const snapshotAt = checkUnsealed && !sealed && composerBoundary?.candidateModel === model &&
@@ -2971,7 +3030,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       environment = payload.full === true && payload.state?.environments ?
         environmentSnapshot(payload.state.environments, location, digest) : null;
     }
-    if ((crossExtension || sealed || ancestor || scan.adoptedReceipts) && line.type === 'world_state' && (payload?.full || Object.hasOwn(payload?.state ?? {}, 'permissions'))) {
+    const checkedGrowth = stream?.extendRange && row.offset >= scan.verifiedSpan.endOffset;
+    if ((checkedGrowth || crossExtension || sealed || ancestor || scan.adoptedReceipts) && line.type === 'world_state' && (payload?.full || Object.hasOwn(payload?.state ?? {}, 'permissions'))) {
       // A checked old prefix supplies the permission baseline. A later delta or
       // changed full snapshot invalidates it until a new checkpoint is bound.
       const permission = payload?.state?.permissions;
@@ -2983,7 +3043,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       // catalogue against a later full snapshot with the original instructions.
       const body = fingerprint && producerKeys(permission, ['instructions', 'approved_command_prefixes'])
         ? sha(permission.instructions) : null;
-      if (!freshRoot && !rebuild && (!ancestor || sealed) && (ancestor || !scan.adoptedReceipts)) {
+      if (!checkedGrowth && !freshRoot && !rebuild && (!ancestor || sealed) && (ancestor || !scan.adoptedReceipts)) {
         permissionsHash = fingerprint;
         permissionBody = body;
       }
@@ -3166,8 +3226,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     } else applied = null;
     // The still-running, sealed source can compact before its first successor.
     // Recover the already established root from this scan, then check the same six native frames.
-    if (freshRoot && !rootEdge &&
-        line.type === 'compacted' && turn === sealedPreviousTurn && prefixTurnMatched &&
+    const segment = checkedGrowth && turn === binding.turnId &&
+      !chain && !update && !pendingResume && !interrupted && (rebuild || line.type === 'compacted');
+    if (!rootEdge && line.type === 'compacted' &&
+        (segment || freshRoot && turn === sealedPreviousTurn && prefixTurnMatched) &&
         previousContext?.turn_id === turn && taskStart?.payload.turn_id === turn &&
         activeRootOffset !== null && lastComposerClosure !== turn && latestSettings?.model === model &&
         consistentComposerEffort(latestSettings) && checkpointPermissionsMatch(previousContext, latestSettings, 'settings')) {
@@ -3177,11 +3239,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (freshRoot && extension.multipleRoots && (line.type === 'world_state' && payload?.full && rebuild?.step !== 1 ||
         line.type === 'compacted' && !rootEdge?.turnId)) return empty('native-input-current-turn-conflict');
     const ordinaryRoot = freshRoot && !verifyingUpdate && !preparingUpdate;
-    if (ordinaryRoot && (rebuild || rootEdge?.complete && line.type === 'compacted' ||
+    if (segment && !rootEdge?.complete) return empty('native-input-current-turn-conflict');
+    if (segment || ordinaryRoot && (rebuild || rootEdge?.complete && line.type === 'compacted' ||
         !rootEdge?.complete && rootEdge?.usageHash)) {
       const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
+      if (segment && !rebuild) {
+        stream.extendRange(row.endOffset);
+        if (!freshRoot) rootEdge = null;
+      }
       if (context && !rootEdge.complete) rootEdge = {...rootEdge, complete: true, context: payload};
     } else if (ordinaryRoot && (!rootEdge?.complete ||
         (extension.multipleRoots || rootEdge.turnId === sealedPreviousTurn) && event === 'task_complete')) {
@@ -3198,7 +3265,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           canonical(composerSettingsIdentity(payload.thread_settings)) !== canonical(composerSettingsIdentity(rootEdge.settings)))) {
       return empty('native-input-current-turn-conflict');
     }
-    if ((rootEdge?.direct || rootEdge?.catalogOrdinal != null || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
+    if ((checkedGrowth || rootEdge?.direct || rootEdge?.catalogOrdinal != null || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
     if (composerBoundary?.usageHash) {
       const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, composerBoundary, permissionsHash, previousContext);
@@ -3363,14 +3430,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           resetAdoptedTurnTracking(taskStart?.payload?.turn_id === payload.turn_id ? startOffset : row.offset);
         }
         const nextHook = hooks[inputIndex];
-        if (scan.renewOrigin && (unanswered.size || ambiguousCalls)) unresolvedBoundary = true;
-        if (scan.renewOrigin && closedForRenewal === turn && !unresolvedBoundary &&
+        const adjacent = stream?.startRoot && ordinaryRoot && rootEdge?.complete && rootEdge.turnId === payload.turn_id;
+        if ((scan.renewOrigin || adjacent) && (unanswered.size || ambiguousCalls)) unresolvedBoundary = true;
+        if ((scan.renewOrigin && closedForRenewal === turn || adjacent) && !unresolvedBoundary &&
             !pendingResume && !update && !rebuild && !guidance && !seenTurnContexts.has(payload.turn_id) &&
             taskStart?.payload.turn_id === payload.turn_id && nextHook?.turnId === payload.turn_id &&
             [null, 'composer'].some(trigger => ordinaryRootStart(taskStart.payload, binding, {mode: turnMode}, trigger)) &&
             boundedText(payload.model, 200)) {
           const next = {...binding, turnId: payload.turn_id, model: payload.model};
           // Prove the next origin without depending on records before this context.
+          if (adjacent) stream.startRoot();
           renewalCandidate = {origin: {source: next, promptSha256: nextHook.promptSha256, offset: row.offset},
             match: originMatcher(line, null, next, nextHook.promptSha256, scan.retainedCursor.endOffset)};
         }
@@ -3420,13 +3489,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
       const edge = freshRoot ? rootEdge : composerBoundary;
       const refresh = edge?.refresh && edge.directory && !edge.complete;
-      const prefixUpdate = edge?.prefixNotice && edge.directory && !edge.complete && edge.ordinal === line.ordinal;
+      const paired = edge?.directory && !edge.complete && edge.ordinal === line.ordinal;
+      const prefixUpdate = paired && edge.prefixNotice;
       const modelCatalog = index > 0 && !noActiveTurn && lastComposerClosure !== turn && hookAt !== null &&
         producerKeys(line, ['timestamp','ordinal','type','payload']) && producerKeys(payload, ['full','state']) &&
         payload.full === false && producerKeys(payload.state, ['model_catalog_change']) &&
         instructionDigest(payload.state.model_catalog_change) &&
         precedingDeveloper && hostInstructionMessage(precedingDeveloper, turn, ['multi_agent.model_catalog_change'], true);
-      if (!approvedPrefixes && !adoptedHostFrameTurn && !refresh && !prefixUpdate && !modelCatalog && !directoryDelta(line, composerBoundary?.overloaded === true)) {
+      if (!approvedPrefixes && !adoptedHostFrameTurn && !refresh && !prefixUpdate && !(paired && edge.budget) && !modelCatalog && !directoryDelta(line, composerBoundary?.overloaded === true)) {
         const localCwd = payload?.state?.environments?.environments?.local?.cwd;
         if (!environmentDelta(line) || checkUnsealed && !sealed && localCwd !== undefined &&
             (!text(localCwd) || !path.isAbsolute(localCwd) || !samePath(localCwd, binding.cwd))) {
@@ -3758,7 +3828,15 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   // task_started in the next scan when the previous origin still fits.
   if (independentOrigin?.source.turnId === turn && previousOrigin &&
       Number(identity.size) - previousOrigin.offset <= MAX_LONG_BYTES) independentOrigin = previousOrigin;
-  if (scan.renewOrigin && (!complete || resumes.length || !independentOrigin)) return empty('native-input-origin-unavailable');
+  const rotate = scan.renewOrigin || stream?.startRoot;
+  // The next root may begin with a captured image. Expose its original
+  // parts for review. Only the post-reconciliation bind commits an origin.
+  const reviewable = stream?.startRoot && !pendingInputs.length && supported && enrichments.length &&
+    enrichments.every(record => record.captured && record.turnId === next.source.turnId &&
+      record.recordOffset >= independentOrigin?.offset && record.parts.some(part => part.type === 'image'));
+  if (rotate && (!complete && !reviewable || resumes.length || !independentOrigin || stream?.startRoot &&
+      (independentOrigin.offset < scan.verifiedSpan.endOffset || independentOrigin.promptSha256 !== next.promptSha256 ||
+        canonical(independentOrigin.source) !== canonical(next.source)))) return empty('native-input-origin-unavailable');
   const nextIndex = !stream && complete && !resumes.length && next?.source.turnId === turn && next.source.model === model
     ? retryOrigin(rows, next.source, next.promptSha256) : -1;
   // The future reader starts at this context and cannot use older attribution.
@@ -3775,7 +3853,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     ...(ancestor?.segmented ? {signalCount: signals.length} : {}),
     ...(scan.adoptedReceipts ? {adoptedBoundary: (!(ancestor && permissionsChanged) && adoptedBoundary?.closedTurn === turn) ? adoptedBoundary : null} : {}),
     ...(scan.adoptedReceipts && adoptedTerminations.length ? {adoptedTerminations} : {}),
-    ...(scan.renewOrigin ? {independentOrigin: {...independentOrigin,
+    ...(rotate ? {independentOrigin: {...independentOrigin,
+      ...(stream?.startRoot && !permissionsChanged && permissionsHash ? {permissionBaseline: permissionsHash} : {}),
       signalsSha256: sha(signals.filter(([offset]) => offset >= independentOrigin.offset))}, sealedInputs: inputIndex} : {}),
     ...(scan.collectSignals ? {signals} : {}),
     ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
@@ -3790,10 +3869,60 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
 }
 
 // Recover the current bound execution. Keep one checked descriptor through readback or publication.
+// A retained cursor starts at turn_context. For a later compaction or
+// interruption, recheck the actual start and its adjacent host records.
+function sealedRootStart(bytes, offset, context, binding) {
+  if (bytes.at(-1) !== 10) return null;
+  const rows = completeLines(bytes, offset, offset > 0);
+  const i = rows.findLastIndex(row => parseRow(row)?.payload?.type === 'task_started');
+  if (i < 0 || rows.length - i > 20) return null;
+  const start = parseRow(rows[i]), p = context.payload;
+  const turn = binding.turnId, mode = p.collaboration_mode?.mode;
+  if (start.type !== 'event_msg' || start.payload.turn_id !== turn ||
+      ![null, 'composer'].some(trigger => ordinaryRootStart(start.payload, binding, {mode}, trigger))) return null;
+  const prior = i && parseRow(rows[i - 1]);
+  const settings = prior?.type === 'event_msg' && prior.payload?.type === 'thread_settings_applied' &&
+    prior.payload.thread_id === binding.sessionId && prior.payload.thread_settings;
+  const prev = settings && settings.model === p.model && text(settings.cwd) && samePath(settings.cwd, binding.cwd) &&
+    consistentComposerEffort(settings) && checkpointPermissionsMatch(p, settings, 'settings') &&
+    composerCollaborationMatches(settings.collaboration_mode, mode, p.model) ? settings : null;
+  if (settings && (p.effort === 'persistent' || settings.reasoning_effort === 'persistent') &&
+      (!prev || settings.reasoning_effort !== p.effort || p.effort !== p.collaboration_mode?.settings?.reasoning_effort)) {
+    return {conflict: true};
+  }
+  const at = rolloutUtcTime(start.timestamp), ordinal = start.ordinal;
+  if (!at || !producerKeys(start, ['timestamp','type','payload'], ['ordinal'])) return null;
+  if (i + 1 === rows.length) {
+    const when = rolloutUtcTime(context.timestamp);
+    if (!when || when < at || (integer(ordinal) ? context.ordinal !== ordinal + 1 :
+        ordinal !== undefined || context.ordinal !== undefined)) return null;
+  } else {
+    if (!prev || !integer(ordinal) || start.payload.turn_attribution.turn_trigger !== 'composer') return null;
+    // Reuse the same bounded notice sequence as the original turn change.
+    let edge = {turnId: turn, mode, ordinal, at, settings: prev, fromModel: p.model, candidateModel: p.model};
+    for (let j = i + 1; j <= rows.length; j++) {
+      const line = j === rows.length ? context : parseRow(rows[j]);
+      if (!line || edge.complete) return null;
+      edge = nextCheckpointRoot(edge, line, null, binding, turn, p.model, mode, null, null, true, null, null, p, false);
+      if (!edge) return null;
+    }
+    if (!edge.complete) return null;
+  }
+  return {start, offset: rows[i].offset, settings: prev};
+}
+
 async function verifyLongInput(source, publish) {
   const {size, tailOffset, binding, scan, identity, headHash, sourceRef, transcriptPath, sourceUnchanged} = source;
   const fd = fs.openSync(transcriptPath, 'r');
-  let checkedIdentity = identity, reviewedEnd = size, prefixDigest;
+  let checkedIdentity = identity, reviewedEnd = size, prefixDigest, nextDigest;
+  const split = size - tailOffset > MAX_LONG_BYTES;
+  let limit = MAX_LONG_BYTES + (split ? scan.verifiedSpan.endOffset - tailOffset : 0);
+  // Continue the same parser and hash across a verified compaction. No
+  // incomplete group, replacement history or raw byte offset buys a new span.
+  const extendRange = size - tailOffset > limit && (end => {
+    limit = Math.min(MAX_ROLLOUT_CHAIN_BYTES, end - tailOffset + MAX_LONG_BYTES);
+  });
+  const advance = split && scan.checkpointExtension && scan.nextBasis;
   const descriptorIdentity = () => statIdentity(fs.fstatSync(fd, {bigint: true}));
   const stable = () => canonical(descriptorIdentity()) === canonical(checkedIdentity) && sourceUnchanged(checkedIdentity);
   const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset, scan.expectedCursor?.endOffset, scan.recoveredControl?.cursor?.endOffset, size]
@@ -3802,7 +3931,8 @@ async function verifyLongInput(source, publish) {
     const digest = crypto.createHash('sha256');
     let pieces = [], rowSize = 0, rowOffset = tailOffset;
     for (let offset = tailOffset; offset < size;) {
-      const end = Math.min(offset + HEAD_BYTES, checkpoints.find(n => n > offset));
+      const end = Math.min(offset + HEAD_BYTES, tailOffset + limit, checkpoints.find(n => n > offset));
+      if (end <= offset) throw new Error('native-input-recovery-range-exceeded');
       const bytes = readSlice(fd, offset, end - offset);
       digest.update(bytes);
       if (checkpoints.includes(end)) hashes.set(end, digest.copy().digest('hex'));
@@ -3814,7 +3944,13 @@ async function verifyLongInput(source, publish) {
         if (lf >= 0) {
           let row = pieces.length === 1 ? pieces[0] : Buffer.concat(pieces, rowSize);
           if (row.at(-1) === 13) row = row.subarray(0, -1);
-          if (row.length) yield {offset: rowOffset, bytes: row};
+          if (row.length) yield {offset: rowOffset, endOffset: offset + lf + 1, bytes: row};
+          // The parser selects the new context before resuming this generator.
+          // Hash the original bytes, including CRLF and split records.
+          if (nextDigest) {
+            for (const piece of pieces) nextDigest.update(piece);
+            nextDigest.update('\n');
+          }
           rowSize = 0; pieces = []; rowOffset = offset + lf + 1;
         }
         begin = stop + 1;
@@ -3829,7 +3965,12 @@ async function verifyLongInput(source, publish) {
   try {
     scan.recover();
     if (!stable()) throw new Error('native-input-evidence-changed');
-    const stream = {rows: readRows, hashAt: end => hashes.get(end)};
+    let header;
+    const from = Math.max(0, tailOffset - HEAD_BYTES);
+    const readHeader = () => readSlice(fd, from, tailOffset - from);
+    const stream = {rows: readRows, hashAt: end => hashes.get(end), extendRange,
+      rootStart: context => sealedRootStart(header = readHeader(), from, context, binding),
+      startRoot: advance && (() => { nextDigest = crypto.createHash('sha256'); })};
     const scanRows = scanInputRows(null, {length: size - tailOffset}, tailOffset, binding, scan, identity, headHash, sourceRef, stream);
     let step;
     while (!(step = scanRows.next()).done) {
@@ -3851,7 +3992,7 @@ async function verifyLongInput(source, publish) {
       if (scan.adoptedAncestor || scan.renewOrigin) throw new Error('native-input-evidence-changed');
       const end = Number(current.size), growth = end - size;
       if (checkedIdentity !== identity || !['dev', 'ino', 'mode'].every(key => current[key] === identity[key]) ||
-          !Number.isSafeInteger(end) || growth <= 0 || growth > TAIL_BYTES || end - tailOffset > MAX_LONG_BYTES ||
+          !Number.isSafeInteger(end) || growth <= 0 || growth > TAIL_BYTES || end - tailOffset > limit ||
           !sourceUnchanged(current)) throw new Error('native-input-evidence-changed');
       const extra = readSlice(fd, size, growth);
       for (let start = 0; start < growth;) {
@@ -3865,10 +4006,11 @@ async function verifyLongInput(source, publish) {
       reviewedEnd = end;
       evidence.cursor.endOffset = end;
       evidence.cursor.prefixSha256 = prefixDigest.copy().update(extra).digest('hex');
+      nextDigest?.update(extra);
       return true;
     };
     // Rehash the entire reviewed prefix including the extension. Restart this
-    // read at most once, outside the lock, within the original 96 MiB budget.
+    // read at most once, outside the lock, within the same range budget.
     const singlePass = Boolean(scan.adoptedAncestor && scan.stepwiseAncestor && !evidence.independentOrigin);
     let digest = crypto.createHash('sha256'), offset = tailOffset, rereadBytes = 0;
     const origin = evidence.independentOrigin;
@@ -3888,10 +4030,18 @@ async function verifyLongInput(source, publish) {
       await nextFrame();
       scan.recover();
       if (checkedIdentity === identity && refreshUsage()) {
-        if (rereadBytes + reviewedEnd - tailOffset > MAX_LONG_BYTES) throw new Error('native-input-evidence-changed');
+        if (advance || rereadBytes + reviewedEnd - tailOffset > limit) throw new Error('native-input-evidence-changed');
         digest = crypto.createHash('sha256');
         offset = tailOffset;
       }
+    }
+    let nextOrigin;
+    if (advance) {
+      nextOrigin = {inputBasis: scan.nextBasis, permissionBaseline: origin.permissionBaseline,
+        cursor: {...evidence.cursor, anchorOffset: origin.offset,
+        signalsSha256: origin.signalsSha256, prefixSha256: nextDigest.digest('hex')}};
+      delete evidence.independentOrigin;
+      delete evidence.sealedInputs;
     }
     // Never retry publication. The last block, head, descriptor, named path
     // and private receipt/checkpoint remain subject to the commit-time fence.
@@ -3900,14 +4050,15 @@ async function verifyLongInput(source, publish) {
       if (!stable()) throw new Error('native-input-evidence-changed');
       const first = completeLines(readSlice(fd, 0, Math.min(size, HEAD_BYTES)), 0, false)[0];
       if (!singlePass) rehash(offset, reviewedEnd - offset);
-      if (!first || sha256(first.bytes) !== headHash ||
+      if (!first || sha256(first.bytes) !== headHash || header && !readHeader().equals(header) ||
           (!singlePass && digest.digest('hex') !== evidence.cursor.prefixSha256) || !stable()) {
         throw new Error('native-input-evidence-changed');
       }
       scan.recover();
       if (origin) Object.assign(origin, {observedSize: Number(checkedIdentity.size),
         cursor: {...evidence.cursor, anchorOffset: origin.offset, signalsSha256: origin.signalsSha256, prefixSha256: suffixHash.digest('hex')}});
-    }, () => sourceUnchanged(checkedIdentity));
+      if (advance && nextOrigin.cursor.prefixSha256 !== origin.cursor.prefixSha256) throw new Error('native-input-evidence-changed');
+    }, () => sourceUnchanged(checkedIdentity), nextOrigin);
   } finally { fs.closeSync(fd); }
 }
 
@@ -4090,7 +4241,12 @@ function pendingPersistentSettings(previous, applied) {
 function persistentDirectory(rows, index, turn, settings, previousPersistentModel) {
   if (index < 2 || index >= rows.length || settings?.reasoning_effort !== 'persistent') return false;
   const first = parseRow(rows[index - 2]), second = parseRow(rows[index - 1]);
-  const frame = parseRow(rows[index]), payload = frame?.payload, state = payload?.state;
+  return persistentFrames(parseRow(rows[index]), turn, settings, previousPersistentModel, first, second,
+    index >= 3 && parseRow(rows[index - 3]));
+}
+
+function persistentFrames(frame, turn, settings, previousPersistentModel, first, second, model) {
+  const payload = frame?.payload, state = payload?.state;
   const budget = state?.persistent_turn_budget;
   if (frame?.type !== 'world_state' || !producerKeys(payload, ['full', 'state']) || payload.full !== false ||
       !second || !hostInstructionMessage(second, turn, ['persistent_mode.turn_budget'], true) ||
@@ -4112,7 +4268,6 @@ function persistentDirectory(rows, index, turn, settings, previousPersistentMode
       !first || !hostInstructionMessage(first, turn, ['host_skills.instructions'], true) ||
       !directoryDelta({...frame, payload: {full: false, state: {host_skills: state.host_skills}}})) return false;
   if (!Object.hasOwn(state, 'model')) return true;
-  const model = index >= 3 && parseRow(rows[index - 3]);
   return Boolean(model && hostInstructionMessage(model, turn, ['model.instructions'], true) &&
     producerKeys(state.model, ['instructions']) && instructionDigest(state.model.instructions));
 }
@@ -4138,7 +4293,9 @@ function appliedContext(context, applied) {
 // that the previous turn actually ran in persistent mode.
 function lastPersistentModel(boundary) {
   if (Object.hasOwn(boundary, 'previousPersistentModel')) return boundary.previousPersistentModel;
-  return boundary.context.effort === 'persistent' ? boundary.context.model : null;
+  const {model, effort, collaboration_mode: mode} = boundary.context;
+  return effort === 'persistent' && composerCollaborationMatches(mode, mode?.mode, model) &&
+    mode.settings.reasoning_effort === effort ? model : null;
 }
 
 // Settings-only pages and final segments leave the receipts for the next turn.
@@ -4910,7 +5067,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         }
         for (const state of turnPreWorldStates) validateWorldState(state, payload);
         turnContext = payload;
-        previousPersistentModel = payload.effort === 'persistent' ? payload.model : null;
+        previousPersistentModel = lastPersistentModel({context: payload});
         prevTurnContext = payload;
         turnPreContext = payload;
         turnPreSettings = null;
@@ -6492,9 +6649,14 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (inputScan?.renewedSourceSize !== undefined && (!integer(inputScan.renewedSourceSize) || physicalSize < inputScan.renewedSourceSize)) {
       return empty('native-input-evidence-changed');
     }
-    if (exceedsRetainedRange || inputScan?.renewedSourceSize !== undefined) {
+    if (exceedsRetainedRange || inputScan?.renewedSourceSize !== undefined ||
+        inputScan?.recover && retained && inputScan.host?.turnId !== binding.turnId) {
       const execution = inputScan?.recoveryExecution ?? binding;
-      longRecovery = inputScan?.adoptedAncestor || inputScan?.recover && size - retained.anchorOffset <= MAX_LONG_BYTES &&
+      const seal = inputScan?.verifiedSpan;
+      const split = seal && seal.anchorOffset === retained.anchorOffset && seal.endOffset <= size &&
+        seal.endOffset - seal.anchorOffset <= MAX_LONG_BYTES;
+      longRecovery = inputScan?.adoptedAncestor || inputScan?.recover &&
+        size - retained.anchorOffset <= (split ? MAX_ROLLOUT_CHAIN_BYTES : MAX_LONG_BYTES) &&
         inputScan.expectedTurnId === execution.turnId &&
         currentHost(execution, {currentHost: inputScan.host}).host;
     }

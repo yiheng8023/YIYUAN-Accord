@@ -3715,7 +3715,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         for change in ('foreign-close', 'failed-close', 'subagent', 'gap', 'foreign-model', 'unknown-directory',
                        'foreign-message-turn', 'foreign-retained-turn', 'foreign-retained-item', 'missing-retained-id',
                        'metadata-absent', 'bare-context', 'rebuild-root', 'rebuild-model', 'rebuild-cwd',
-                       'rebuild-permissions', 'rebuild-settings', 'rebuild-incomplete', 'valid'):
+                       'rebuild-permissions', 'rebuild-settings', 'rebuild-usage-model', 'rebuild-incomplete', 'valid'):
             with self.subTest(change=change):
                 with transcript.open('r+b') as s: s.truncate(edge_offset)
                 start = started_root(turn, 'composer', 2)
@@ -3772,6 +3772,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             rebuilt['root_turn_id'] = 'different-root'
         if change == 'rebuild-model':
             rebuilt['model'] = 'different-model'
+        if change == 'rebuild-usage-model':
+            usage['model'] = 'different-model'
         if change == 'rebuild-cwd':
             world['environments']['environments']['local']['cwd'] = str(self.work.parent)
         if change == 'rebuild-permissions':

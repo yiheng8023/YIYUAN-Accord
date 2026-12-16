@@ -7,7 +7,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
-const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, toolRecoveryNotice} = require('./task-checkpoint.cjs');
+const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, needsRecoveryScan, toolRecoveryNotice} = require('./task-checkpoint.cjs');
 const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
@@ -466,7 +466,7 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
     return projectNativeInspection(value, currentHost, recovered);
   };
   if (recover && currentHost && (wantsInput || wantsGraph) && snapshot?.nativeContextSourceAvailable &&
-      snapshot.checkpointSource && (snapshot.nativeInputEvidence?.reason === 'native-input-recovery-range-exceeded' ||
+      snapshot.checkpointSource && (needsRecoveryScan(snapshot.nativeInputEvidence?.reason) ||
         snapshot.nativeInputEvidence?.adoptedAncestorCheckRequired === true)) {
     // Explicit root-only readback can reuse the existing bounded recovery scan.
     return recover({...statusRequest,
@@ -637,8 +637,8 @@ function readTaskInput(params, recover = null) {
   }
   try { return success(operate(request)); }
   catch (error) {
-    if (recover && request.sourcePart && ['native-input-recovery-range-exceeded',
-      'native-adopted-source-part-check-required', 'native-input-evidence-changed'].includes(error.message)) {
+    if (recover && request.sourcePart && (needsRecoveryScan(error.message) ||
+        ['native-adopted-source-part-check-required', 'native-input-evidence-changed'].includes(error.message))) {
       return recover({...request, nativeTurnId: source.turnId}).then(success, error => rejected(inspectionReason(error)));
     }
     return rejected(inspectionReason(error));
@@ -790,7 +790,7 @@ function manageTaskState(params, recover = null) {
   catch (error) {
     const diagnostic = nativeInputDiagnostic(error);
     if (recover && ['bind', 'reconcile-native-input'].includes(request.op) && diagnostic?.stage === 'initial-validation' &&
-        ['native-input-recovery-range-exceeded', 'native-adopted-history-review-required'].includes(diagnostic.readerReason)) {
+        (needsRecoveryScan(diagnostic.readerReason) || diagnostic.readerReason === 'native-adopted-history-review-required')) {
       return recoverState();
     }
     // A bind's native input proof runs before checkpoint publication.

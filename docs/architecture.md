@@ -727,6 +727,23 @@ Surrounding input coverage stays unknown. Only the complete prefix verifier
 can supply a cursor for reconciliation or a guarded state change.
 In the 3.3.20 adapter, `bind` on an already bound task can stream up to
 96 MiB from the original input anchor in a cancellable 15-second request.
+
+In 3.3.21-dev.15 a stored receipt can match the checkpoint while newer
+records still need review. For a verified same-file origin the reader hashes
+the sealed prefix again, then checks up to 96 MiB of new records. Only a
+complete six-record compaction of that root can extend the read by another
+bounded span. The parser, outstanding calls and hash continue across the
+boundary. The entire span is limited to 256 MiB and the original deadline.
+A successful inspection never moves the origin.
+
+A bind may move the origin to the next ordinary turn only after the old
+root closes and the new prompt can be proved independently. The new proof
+stays within 96 MiB. Optional checkpoint data in `originPermissions` binds
+a comparison digest to the proof so a later compaction can check its
+permissions against the last verified snapshot. It confers no permission.
+The reader checks the adjacent startup records again when resolving a
+subsequent interruption. [Scope and fallback](task-state-clients.md#active-growth-3321)
+
 The r227 reader can follow successive ordinary turns when the native records
 account for each transition, the model and permissions, and the captured
 user inputs. Workspace instructions reloaded by the host retain references

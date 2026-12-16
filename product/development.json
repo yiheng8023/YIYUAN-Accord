@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.14",
+    "version": "3.3.21-dev.15",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.14",
-        "packageSha256": "4a5d5df491f1112d0eed67ed79538241d36e26d8396d0d084f3f9efc17c3e85d",
+        "packageVersion": "3.3.21-dev.15",
+        "packageSha256": "5cf259eab9d72fa13c46c032d9bf111bfe3ad3548b6a788df77fed1b6d82f7df",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6466560,
+      "maxProductCodeAndTestBytes": 6498304,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add 8 KiB over r276 for growth verification, cached and cold reads, and a regression test at the exact retained input limit. Share the existing input checks and fixtures. Enlarging the cold scan would charge every new page for a rare reread. Keep five percent in reserve, retain file and instruction limits, and recheck at freeze."
+      "rationale": "Add 31 KiB over r281 for verified compaction boundaries, interrupted turns and tests of retained permissions and exact byte limits. Reuse the streaming reader, host checks and 256 MiB chain ceiling. A larger blind scan would raise costs without proving continuity. Keep five percent in reserve, retain file and instruction limits, and recheck at freeze."
     }
   },
   "source": {
@@ -6654,7 +6654,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r281",
+    "revision": "r282",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
