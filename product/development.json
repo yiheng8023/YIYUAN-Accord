@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.12",
+    "version": "3.3.21-dev.13",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.12",
-        "packageSha256": "afa9480e23df792296ef9172f61168c2c951450014526b109b616bdf29a17f1c",
+        "packageVersion": "3.3.21-dev.13",
+        "packageSha256": "52ed4aa8f2a401d58fe306d4df3ae2e4564f3c8753fc7be859ab68060fae5ff0",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6458368,
+      "maxProductCodeAndTestBytes": 6466560,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Keep the r275 limits for persistent directory checks and Pi warnings. Shared test fixtures and review assertions offset the added checks without increasing read limits or dropping coverage. Preserve the five percent reserve and recheck the combined budget at freeze."
+      "rationale": "Add 8 KiB over r276 for growth verification, cached and cold reads, and a regression test at the exact retained input limit. Share the existing input checks and fixtures. Enlarging the cold scan would charge every new page for a rare reread. Keep five percent in reserve, retain file and instruction limits, and recheck at freeze."
     }
   },
   "source": {
@@ -6617,7 +6617,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r276",
+    "revision": "r277",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

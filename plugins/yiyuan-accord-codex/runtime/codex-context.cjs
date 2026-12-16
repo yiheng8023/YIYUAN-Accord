@@ -18,6 +18,9 @@ const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt
 // 单页仍受 MAX_LONG_BYTES 约束，页边界逐页校验，不做一次性全跨度读取。
 const MAX_ROLLOUT_PAGES = 16;
 const MAX_ROLLOUT_CHAIN_BYTES = 256 * TAIL_BYTES;
+// A previously sealed live page can exceed the cold chain budget. Only
+// rehashing contiguous, already checked bytes can use this allowance.
+const MAX_LIVE_PREFIX_BYTES = 1024 * TAIL_BYTES;
 const MAX_STEP_BYTES = 64 * TAIL_BYTES;
 const MAX_ADOPTED_PAGE_ROWS = 250000;
 const MAX_INPUT_SIGNALS = 16384, MAX_INPUT_CONTROLS = 2048;
@@ -868,6 +871,9 @@ function hostInstructionMessage(line, turnId, kinds, updated = false, toolRecove
     canonical(metadata.content_item_kinds) === canonical(kinds) &&
     Array.isArray(origins) && origins.length === kinds.length && origins.every((origin, index) => {
       const kind = kinds[index], type = {'host_skills.instructions': 'skills', 'agents_md.instructions': 'agents_md'}[kind];
+      if (updated && kind === 'current_time.reminder') {
+        return canonical(origin) === canonical({provenance: {type: 'tool', namespace: 'clock'}});
+      }
       if (updated && kind === 'multi_agent.model_catalog_change') {
         return canonical(origin) === canonical({provenance: {type: 'tool', namespace: 'functions'}});
       }
@@ -4248,6 +4254,45 @@ function livePageGrew(spec, cached) {
     spec.snapshot.size > Number(cached.identity.size);
 }
 
+async function verifyLiveSegments(fd, segments, end, recover) {
+  const buffer = Buffer.alloc(Math.min(end, TAIL_BYTES));
+  let offset = 0;
+  for (const segment of segments) {
+    if (segment.offset !== offset || !integer(segment.endOffset) || segment.endOffset <= offset ||
+        segment.endOffset > end || segment.endOffset - offset > MAX_LONG_BYTES) return false;
+    const hash = crypto.createHash('sha256');
+    let last;
+    while (offset < segment.endOffset) {
+      const slice = buffer.subarray(0, segment.endOffset - offset);
+      await readSliceYielding(fd, offset, slice.length, recover, null, slice);
+      hash.update(slice);
+      last = slice.at(-1);
+      offset += slice.length;
+    }
+    if (last !== 10 || hash.digest('hex') !== segment.sha256) return false;
+  }
+  return offset === end;
+}
+
+// A cold rescan must not silently accept a status rejected on cache reuse.
+// Other records go through the normal input and control checks.
+function livePageStatus(row, line, binding) {
+  const p = line.payload;
+  if (line.type === 'token_usage_record') return retryNonControlAppend(row, binding, line.type);
+  if (line.type === 'world_state' && p?.full === false && Object.hasOwn(p.state ?? {}, 'command_sessions')) {
+    return producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) &&
+      directoryDelta(line) && producerKeys(p.state, ['command_sessions']);
+  }
+  const kinds = p?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+  const kind = (Array.isArray(kinds) ? kinds : [kinds]).find(k => k === 'current_time.reminder' || k === 'exec.command_sessions');
+  if (!kind) return null;
+  if (!hostInstructionMessage(line, binding.turnId, [kind], true)) return false;
+  const content = p.content[0].text;
+  return kind === 'current_time.reminder'
+    ? content === `<current_time_reminder>It is ${line.timestamp.slice(0, 19).replace('T', ' ')} UTC.</current_time_reminder>`
+    : /^<command_sessions>(?:none|running(?: \d+ \(in use\))+)<\/command_sessions>$/u.test(content);
+}
+
 // Recheck reviewed bytes before reusing work from a growing live page. A
 // partial step will scan the remainder normally. For a completed review,
 // accept only contiguous ordinary output from the same active turn.
@@ -4255,25 +4300,20 @@ async function verifyLivePageGrowth(spec, cached, binding, recover) {
   if (!livePageGrew(spec, cached)) return false;
   const {snapshot} = spec, priorSize = Number(cached.identity.size);
   const partial = cached.status === 'partial', end = partial ? cached.nextOffset : priorSize;
+  // A completed proof becomes the next checkpoint's retained input range.
+  if (!partial && snapshot.size - cached.cursor.anchorOffset > MAX_LONG_BYTES) {
+    throw new Error('native-input-recovery-range-exceeded');
+  }
   const segments = partial ? cached.segments : cached.seal?.segments;
-  const growth = snapshot.size - priorSize, meter = ioMeter.getStore(), originalLimit = meter.limit;
-  const limit = Math.min(originalLimit + end, MAX_ROLLOUT_CHAIN_BYTES);
+  const growth = snapshot.size - priorSize, meter = ioMeter.getStore();
   if (!integer(priorSize) || !integer(end) || end > priorSize || growth > MAX_TAIL_BYTES ||
-      !segments?.length || meter.used + end + (partial ? 0 : growth) > limit) return false;
+      !segments?.length || meter.used + (partial ? 0 : growth) > Math.min(meter.limit, MAX_ROLLOUT_CHAIN_BYTES)) return false;
+  if (end > MAX_LIVE_PREFIX_BYTES) throw new Error('native-adopted-chain-limit-exceeded');
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   const stable = () => snapshot.sourceUnchanged(statIdentity(fs.fstatSync(fd, {bigint: true})));
-  let verified = false, offset = 0;
-  meter.limit = limit;
   try {
-    if (!stable()) return false;
-    for (const segment of segments) {
-      if (segment.offset !== offset || !integer(segment.endOffset) || segment.endOffset <= offset ||
-          segment.endOffset > end || segment.endOffset - offset > MAX_LONG_BYTES) return false;
-      const bytes = await readSliceYielding(fd, offset, segment.endOffset - offset, recover);
-      if (bytes.at(-1) !== 10 || await sha256Yielding(bytes, recover) !== segment.sha256) return false;
-      offset = segment.endOffset;
-    }
-    if (offset !== end) return false;
+    if (!stable() || !await ioMeter.run({used: 0, limit: MAX_LIVE_PREFIX_BYTES},
+        () => verifyLiveSegments(fd, segments, end, recover))) return false;
     if (!partial) {
       const seal = cached.seal;
       const tail = await readSliceYielding(fd, end, growth, recover, MAX_ADOPTED_PAGE_ROWS - seal.rowCount);
@@ -4285,19 +4325,13 @@ async function verifyLivePageGrowth(spec, cached, binding, recover) {
         const at = rolloutUtcTime(line?.timestamp);
         if (!at || at < lastAt || line.ordinal !== seal.nextOrdinal + index || turn != null && turn !== binding.turnId) return false;
         lastAt = at;
-        return line.type === 'token_usage_record' ? retryNonControlAppend(row, binding, line.type)
-          : ['response_item', 'event_msg'].includes(line.type) && !claimsBrowserContext(line) &&
-            !nativeTaskOutput(p) && lateOriginOutput(row, binding, line);
+        const status = livePageStatus(row, line, binding);
+        return status ?? (['response_item', 'event_msg'].includes(line.type) && !claimsBrowserContext(line) &&
+          !nativeTaskOutput(p) && lateOriginOutput(row, binding, line));
       })) return false;
     }
-    verified = stable();
-    return verified;
-  } finally {
-    // A successful partial recheck keeps the new scanning allowance separate
-    // from the prefix recheck, within the combined chain read limit.
-    if (!verified || !partial) meter.limit = originalLimit;
-    fs.closeSync(fd);
-  }
+    return stable();
+  } finally { fs.closeSync(fd); }
 }
 
 // The aggregate is a commitment to ordered byte and signal ranges, never a
@@ -4555,9 +4589,8 @@ async function readTurnWindow(fd, w, recover, recheck) {
   // including the copied histories, under the existing live prefix budget.
   let original;
   if (recheck) {
-    const meter = ioMeter.getStore(), length = w.endOffset - w.offset;
-    meter.limit = Math.min(meter.limit + length, MAX_ROLLOUT_CHAIN_BYTES);
-    original = await readSliceYielding(fd, w.offset, length, recover);
+    original = await ioMeter.run({used: w.offset, limit: MAX_LIVE_PREFIX_BYTES}, () =>
+      readSliceYielding(fd, w.offset, w.endOffset - w.offset, recover));
     if (await sha256Yielding(original, recover) !== w.sha256) throw new Error('native-input-evidence-changed');
   }
   const chunks = [];
@@ -4810,6 +4843,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     const when = rolloutUtcTime(line.timestamp);
     if (!when || when < preAt) fail();
     preAt = when;
+    if (!openPage && sessionHooks.length === entries.length && livePageStatus(rows[index], line, current) === false) fail();
     if (line.type === 'event_msg' && payload?.type === 'task_started') {
       const trigger = payload.turn_attribution?.turn_trigger, retry = CAPACITY_RETRY_TRIGGERS.has(trigger);
       const closedResume = trigger === RESUME_TRIGGER && lastClosedInterrupted && turnPreSettings &&
@@ -5318,7 +5352,7 @@ function readOldSnapshotHead(previous, next, pages, base, cursor) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 12});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 13});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -5384,7 +5418,7 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
   }
   const allowCache = Boolean(validCache && (historicalMedia || parentMedia || !scan.readPart && !scan.expectedCursor));
   const {next, nextWitness, pages, base, nextHeadSha, successorSource} =
-    await initAdoptedChain(previous, current, scan, nextScan, allowCache);
+    await initAdoptedChain(previous, current, scan, nextScan, allowCache, allowCache && cached.recentCapturedInput);
   if (allowCache) {
     const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base, scan.retainedCursor);
     const specs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, cut: p.cut})),
@@ -5597,7 +5631,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
     for (let i = 0; i < chainSpecs.length; i++) {
       const entry = cachedProof.hops[i];
       if (!pageSnapshotMatches(chainSpecs[i], entry) &&
-          !(entry?.status === 'partial' && canonical(cachedProof.recentCapturedInput) === canonical(nextWitness) &&
+          !((entry?.status === 'partial' || cachedProof.complete) && canonical(cachedProof.recentCapturedInput) === canonical(nextWitness) &&
             await verifyLivePageGrowth(chainSpecs[i], entry, current, scan.recover))) break;
       if (entry.status === 'done') verifiedHops.push(entry);
       else { if (entry.status === 'partial') partialState = entry; break; }
@@ -6173,8 +6207,9 @@ function retryNonControlAppend(row, binding, onlyType = null) {
       Object.hasOwn(line, 'ordinal') && !integer(line.ordinal)) return false;
   if (line.type === 'token_usage_record') {
     return producerKeys(p, ['thread_id', 'turn_id', 'session_id', 'root_turn_id',
-      'response_id', 'usage', 'turn_token_usage', 'thread_token_usage']) &&
-      nativeExecutionRecord(line, binding, binding.turnId, binding.turnId);
+      'response_id', 'usage', 'turn_token_usage', 'thread_token_usage'], ['model']) &&
+      (!Object.hasOwn(p, 'model') || boundedText(p.model, 200)) &&
+      nativeRootUsage(line, binding, binding.turnId, binding.model);
   }
   if (line.type !== 'event_msg' || !producerKeys(p,
       ['type', 'thread_id', 'turn_id', 'item', 'started_at_ms', 'completed_at_ms']) ||

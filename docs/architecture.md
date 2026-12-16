@@ -269,6 +269,9 @@ The listing itself cannot restrict the host's access.
 
 Standard output carries the host's visible reply. Check the conclusion,
 requested length and any work it asks the user to do before passing it on.
+Trace each condition to a record or an instruction. If a suggested check
+would change the decision, verify its relevance within the allowed scope.
+Keep approval to proceed separate from permission to send.
 Check standard error if delivery fails. After a zero exit, a matching
 session result can still report a denial or an unsuccessful run. The caller
 also checks for missing reads and an empty reply. Preserve denials. A timeout

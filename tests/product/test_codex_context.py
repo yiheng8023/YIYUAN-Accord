@@ -1453,7 +1453,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                    call=call, old_bytes=old.read_bytes(), mid_bytes=mid.read_bytes(), settings=settings,
                    text_a=text_a, mid_tail=mid_tail, zeros=zeros, ordinal0=ordinal0, cut0=cut0, page_path=page_path,
                    zero_settings=zero_settings)
-        ctx['preview'] = lambda: call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        ctx['preview'] = lambda: self._snap(call)
         return ctx
 
     def review_chain(self, ctx, current, candidate, **options):
@@ -1486,11 +1486,26 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual(state['unresolved'], ctx['contract']['unresolved'])
         return state
 
+    def checked_rollout_io(self, meter, rechecked=0):
+        reads = json.loads(meter.read_bytes())
+        total = sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-'))
+        self.assertTrue(rechecked <= total <= rechecked + (96 << 20), total)
+        return reads
+
+    def bind_reviewed_step(self, call, epoch, ctx, review):
+        result = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                      reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
+        self.assertFalse(result['isError'], result)
+        return result
+
+    def renew_step(self, call, epoch):
+        result = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+        self.assertFalse(result['isError'], result)
+        return result['structuredContent']['observation']
+
     def renew_adopted_chain(self, call, epoch):
         for _ in range(5):
-            step = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(step['isError'], step)
-            if step['structuredContent']['observation']['complete']:
+            if self.renew_step(call, epoch)['complete']:
                 return
         self.fail('missing completed adopted proof')
 
@@ -1635,6 +1650,41 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         outcome = self.review_chain(ctx, current, review['sha256'])
         self.assertFalse(outcome['isError'], outcome)
         self.assertEqual(self.read_checkpoint()['unresolved'], ctx['contract']['unresolved'])
+
+    def test_adopted_short_page_rechecks_status_after_cache_miss(self):
+        ctx = self.build_rollout_chain(old_unsealed='unanswered-completion')
+        self.renew_adopted_chain(ctx['call'], self.read_receipt()['epoch'])
+        current, review = self.preview_chain(ctx)
+        original, before = ctx['last'].read_bytes(), self.state_snapshot()
+        def bind(*tail):
+            ctx['last'].write_bytes(original)
+            for row in ctx['rows_at'](tail, ctx['ordinal2'] + len(ctx['last_rows'])):
+                self.append_rollout(ctx['last'], row)
+            return self.review_chain(ctx, current, review['sha256'])['isError']
+
+        usage = self.response_usage_record('last-root')
+        usage['payload']['model'] = self.turn_metadata['model']
+        stamp = ctx['rows_at']([usage])[0]['timestamp'][:19].replace('T', ' ')
+        clock = self.host_notice_row('last-root', f'<current_time_reminder>It is {stamp} UTC.</current_time_reminder>',
+                                     'current_time.reminder', {'provenance': {'type': 'tool', 'namespace': 'clock'}})
+        def status(value):
+            return self.host_notice_row('last-root', f'<command_sessions>{value}</command_sessions>', 'exec.command_sessions')
+        running = status('running 15 (in use)')
+        delta = rollout_record('world_state', {'full': False, 'state': {'command_sessions': {'sessions': {'15': None}}}})
+        for row, change in (
+            (usage, lambda p: p.update(model='other')),
+            (clock, lambda p: p['content'][0].update(text='extra')),
+            (clock, lambda p: p['internal_chat_message_metadata_passthrough'].update(content_item_kinds='current_time.reminder')),
+            (running, lambda p: p['internal_chat_message_metadata_passthrough']['content_item_kinds'].insert(0, 'other')),
+            (clock, lambda p: p['internal_chat_message_metadata_passthrough']['content_item_metadata'][0]['provenance'].update(namespace='functions')),
+            (running, lambda p: p['content'][0].update(text='extra')),
+            (delta, lambda p: p['state'].update(tools={})),
+        ):
+            changed = deepcopy(row)
+            change(changed['payload'])
+            self.assertTrue(bind(changed), change)
+            self.assertEqual(self.state_snapshot(), before)
+        self.assertFalse(bind(usage, clock, running, status('running 15 (in use) 27 (in use)'), status('none'), delta))
 
     def test_adopted_live_tool_output_shares_the_page_row_limit(self):
         ctx = self.build_rollout_chain()
@@ -1823,7 +1873,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         ctx = self._build_stepwise_chain([], old_pads=[610, 1050], edit_parent=catalogue)
         call = self.direct_state_caller(timeout=30)
         self.renew_adopted_chain(call, self.read_receipt()['epoch'])
-        current = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        current = self._snap(call)
         self.assertIn('adoptedReview', current['nativeInputEvidence'])
 
     def persistent_chain(self, previous_effort='persistent'):
@@ -2788,7 +2838,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         before = self.state_snapshot()
         self.link_fake_pages(ctx, 3, pad=88 * 1024 * 1024)
         m1 = self.enable_io_meter('io-est-limit.json')
-        ev1 = self.direct_state_caller(timeout=20)('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+        ev1 = self._snap(self.direct_state_caller(timeout=20))['nativeInputEvidence']
         self.assertNotIn('adoptedReview', ev1, ev1)
         self.assertEqual(ev1.get('adoptedReviewUnavailableReason') or ev1.get('adoptedAncestorUnavailableReason'), 'native-adopted-chain-limit-exceeded')
         self.assertNotIn('recoveryHint', ev1)
@@ -2826,7 +2876,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.write_rollout(last2, ctx2['rows_at'](l_rows, l_ord))
         before2 = self.state_snapshot()
         m2 = self.enable_io_meter('io-actual-limit.json')
-        ev2 = self.direct_state_caller(timeout=20)('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+        ev2 = self._snap(self.direct_state_caller(timeout=20))['nativeInputEvidence']
         self.assertNotIn('adoptedReview', ev2, ev2)
         self.assertEqual(ev2.get('adoptedReviewUnavailableReason') or ev2.get('adoptedAncestorUnavailableReason'), 'native-adopted-chain-limit-exceeded')
         d2 = json.loads(m2.read_text(encoding='utf-8'))
@@ -3867,17 +3917,14 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         for step in range(1, 4):
             metrics = self.enable_io_meter(f'io-parent-{step}.json')
             call = self.direct_state_caller(timeout=30)
-            checked = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(checked['isError'], checked)
-            obs = checked['structuredContent']['observation']
+            obs = self.renew_step(call, epoch)
             progress = obs['parentProgress']
             self.assertEqual((progress['verifiedSegments'], progress['verifiedInputs'], progress['complete']),
                              (step, step + 1, step == 3))
             self.assertGreater(progress['verifiedBytes'], previous)
             previous = progress['verifiedBytes']
             self.assertEqual(progress['totalBytes'], old.stat().st_size - anchor)
-            reads = json.loads(metrics.read_bytes())
-            self.assertLessEqual(sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            reads = self.checked_rollout_io(metrics)
             self.assertLess(reads[old.name]['bytes'], 65 * 1024 * 1024)
             self.assertEqual(self.checkpoint_path().read_bytes(), saved)
             if step < 3:
@@ -3910,9 +3957,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                     reviewedAdoptedHistorySha256='f' * 64, **ctx['contract'])
         self.assertTrue(held['isError'], held)
         self.assertEqual(self.state_snapshot(), before)
-        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
-                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
-        self.assertFalse(bound['isError'], bound)
+        self.bind_reviewed_step(call, epoch, ctx, review)
         self.assertLess(json.loads(metrics.read_bytes())[old.name]['bytes'], 1024 * 1024)
         self.assertFalse(proof.exists())
         state = self.read_checkpoint()
@@ -3939,9 +3984,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.renew_adopted_chain(call, epoch)
         review = self._snap(call)['nativeInputEvidence']['adoptedReview']
         self.assertIn('1 host environment date', review.get('reviewAffectedWork', ''))
-        result = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
-                      reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
-        self.assertFalse(result['isError'], result)
+        result = self.bind_reviewed_step(call, epoch, ctx, review)
         self.assertIn('1 host environment date', result['structuredContent']['observation']['reviewAffectedWork'])
 
     def test_adopted_parent_keeps_interruption_and_resume_together(self):
@@ -4013,9 +4056,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertEqual([(e['turnId'], e['unansweredCount'], e['calls'][0]['id']) for e in review['terminatedTurns']],
                          [(f'old-root-{i}', 1, f'open-write-{i}') for i in expected])
         self.assertEqual(evidence['adoptedAncestor']['recordCount'], 5)
-        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
-                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
-        self.assertFalse(bound['isError'], bound)
+        self.bind_reviewed_step(call, epoch, ctx, review)
         for i, line in zip(expected, self.read_checkpoint()['unresolved'][-len(expected):], strict=True):
             self.assertIn(f'old-root-{i}', line)
 
@@ -4046,9 +4087,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertEqual(bound['structuredContent']['reason'], 'invalid-adopted-chain-proof')
             self.assertEqual(self.state_snapshot(), before)
         proof.write_bytes(original)
-        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
-                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
-        self.assertFalse(bound['isError'], bound)
+        self.bind_reviewed_step(call, epoch, ctx, review)
         unresolved = '\n'.join(self.read_checkpoint()['unresolved'])
         for turn in ('old-root-0', 'p0-t0', 'p9-tail'):
             self.assertIn(turn, unresolved)
@@ -4089,11 +4128,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         for i in range(2):
             metrics = self.enable_io_meter(f'first-lookup-{i}.json')
             call = self.direct_state_caller(timeout=30)
-            result = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
-            self.assertFalse(result['isError'], result)
-            seen = result['structuredContent']['observation']
-            reads = json.loads(metrics.read_bytes())
-            self.assertLessEqual(sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            seen = self.renew_step(call, epoch)
+            reads = self.checked_rollout_io(metrics)
             self.assertFalse(seen['currentInputBound'])
             if not i:
                 self.assertTrue(seen['receiptLocatedOnly'])
@@ -4111,16 +4147,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         epoch = self.read_receipt()['epoch']
         call = self.direct_state_caller(timeout=30)
         self.renew_adopted_chain(call, epoch)
-        current = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
+        current = self._snap(call)
         review = current['nativeInputEvidence']['adoptedReview']
-        bound = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
-                     reviewedAdoptedHistorySha256=review['sha256'], **ctx['contract'])
-        self.assertFalse(bound['isError'], bound)
+        self.bind_reviewed_step(call, epoch, ctx, review)
         before = self.state_snapshot()
         inspect = self.direct_state_caller(timeout=30)
-        def read():
-            return inspect('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
-        after = read()
+        after = self._snap(inspect)
         self.assertEqual((after['mode'], after['revision']), ('paused', 3))
         ev = after['nativeInputEvidence']
         self.assertEqual(ev['reason'], 'bound-native-input-prefix')
@@ -4128,8 +4160,90 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         original = path.read_bytes()
         self.assertIn(epoch.encode(), original)
         path.write_bytes(original.replace(epoch.encode(), b'x' * len(epoch)))
-        self.assertNotEqual(read()['nativeInputEvidence']['state'], 'observed')
+        self.assertNotEqual(self._snap(inspect)['nativeInputEvidence']['state'], 'observed')
         self.assertEqual(self.state_snapshot(), before)
+
+    def test_adopted_live_page_grows_between_steps_and_binding(self):
+        c = self._build_stepwise_chain([[0] * 4])
+        # Keep four closed turns and the active turn on a single live page.
+        rows, path, stamp = c['pages'][0][2], c['last'], c['stamp']
+        ordinal = rows[0]['payload']['history_base']['end_ordinal_exclusive']
+        start = 0
+        for i, row in enumerate(rows):
+            if row['payload'].get('type') == 'task_complete':
+                ordinal = self._write_bulk_rows(path, ordinal, stamp, rows[start:i + 1],
+                                                [(i - start, 1022)], append=bool(start))
+                start = i + 1
+        active = c['lrows'][1:]
+        ordinal = self._write_bulk_rows(path, ordinal, stamp, active, [(len(active), 110)], append=True)
+        def grow():
+            nonlocal ordinal
+            ordinal = self._write_bulk_rows(path, ordinal, stamp,
+                [rollout_event('agent_message', message='Working')], append=True)
+        call, epoch = self.direct_state_caller(timeout=30), self.read_receipt()['epoch']
+        for _ in range(7):
+            end = self.renew_step(call, epoch).get('successorProgress', {}).get('verifiedBytes', 0)
+            if end > 248 << 20:
+                break
+        self.assertTrue(248 << 20 < end < 256 << 20 < path.stat().st_size)
+        grow()
+        meter = self.enable_io_meter()
+        call = self.direct_state_caller(timeout=30)
+        self.assertTrue(self.renew_step(call, epoch)['complete'])
+        self.assertLessEqual(self.checked_rollout_io(meter, end)[path.name]['maxRead'], 1 << 20)
+        grow()
+        review = self._snap(call)['nativeInputEvidence']['adoptedReview']
+        self.assertEqual(review['successorInputCount'], 5)
+        grow()
+        before = self.state_snapshot()
+        self.assertTrue(self.renew_step(call, epoch)['complete'])
+        self.assertEqual(before, self.state_snapshot())
+        with path.open('r+b') as f:
+            f.seek(85 << 20)
+            byte = f.read(1)
+            f.seek(-1, 1)
+            f.write(b'X')
+        self.assertNotIn('adoptedReview', self._snap(call)['nativeInputEvidence'])
+        with path.open('r+b') as f:
+            f.seek(85 << 20)
+            f.write(byte)
+        self.bind_reviewed_step(call, epoch, c, review)
+        self.assertEqual(self._snap(call)['mode'], 'paused')
+
+    def test_adopted_growth_keeps_bound_root_readable(self):
+        c = self._build_stepwise_chain([[0]])
+        path, stamp = c['last'], c['stamp']
+        ordinal = self._write_bulk_rows(path, c['cut_ord'], stamp, c['lrows'], [(len(c['lrows']), 1408)])
+        call, epoch = self.direct_state_caller(timeout=30), self.read_receipt()['epoch']
+        self.renew_adopted_chain(call, epoch)
+        review = self._snap(call)['nativeInputEvidence']['adoptedReview']
+        proof = self._adopted_proof_path()
+        saved, before = proof.read_bytes(), self.state_snapshot()
+        limit = json.loads(saved)['hops'][-1]['cursor']['anchorOffset'] + (96 << 20)
+        start = path.stat().st_size
+        def append(text):
+            self._write_bulk_rows(path, ordinal, stamp, [rollout_event('agent_message', message=text)], append=True)
+        append('x')
+        pad = limit - path.stat().st_size + 1
+        # Move the anchor out of reach first, then the receipt, then neither.
+        for extra in (1, 1 << 20, 0):
+            with path.open('r+b') as stream:
+                stream.truncate(start)
+            append('x' * (pad + extra))
+            self.assertEqual(path.stat().st_size, limit + extra)
+            if extra:
+                refused = call('manage_task_state', action='renew-input-origin', epoch=epoch, expectedRevision=2)
+                self.assertTrue(refused['isError'])
+                self.assertEqual(refused['structuredContent']['reason'], 'native-input-recovery-range-exceeded')
+                self.assertNotIn('adoptedReview', self._snap(call)['nativeInputEvidence'])
+                result = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                              reviewedAdoptedHistorySha256=review['sha256'], **c['contract'])
+                self.assertTrue(result['isError'])
+                self.assertEqual((proof.read_bytes(), self.state_snapshot()), (saved, before))
+        self.bind_reviewed_step(call, epoch, c, review)
+        fresh = self._snap(call)
+        self.assertEqual((fresh['revision'], fresh['mode'], fresh['currentInputReconciled']), (3, 'paused', True))
+        self.assertTrue(fresh['nativeInputEvidence']['latestNativeInputsComplete'])
 
     def test_adopted_parent_revalidates_distant_receipt_without_losing_turn_budget(self):
         ctx = self._build_stepwise_chain([], old_pads=[700, 1530])
@@ -4144,8 +4258,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertFalse(result['isError'], result)
             progress = result['structuredContent']['observation']['parentProgress']
             self.assertEqual(progress['complete'], i == 1)
-            reads = json.loads(metrics.read_bytes())
-            self.assertLessEqual(sum(v['bytes'] for k, v in reads.items() if k.startswith('rollout-')), 96 * 1024 * 1024)
+            reads = self.checked_rollout_io(metrics)
             if i:
                 self.assertLess(reads[path.name]['bytes'], 1024 * 1024)
         before = self.state_snapshot()
@@ -4393,7 +4506,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertGreater(path.stat().st_size - start, 96 << 20)
         ordinal = self._write_bulk_rows(path, ordinal, stamp, after, append=True)
         before, epoch = self.state_snapshot(), self.read_receipt()['epoch']
-        staged = False
+        staged = recheck = 0
         for i in range(6):
             meter = self.enable_io_meter(f'window-{i}.json')
             res = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin',
@@ -4402,8 +4515,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             snapshot = self.state_snapshot()
             snapshot.pop(self._adopted_proof_path().name)
             self.assertEqual(snapshot, before)
-            io = json.loads(meter.read_text(encoding='utf-8'))
-            self.assertLessEqual(sum(v['bytes'] for k, v in io.items() if k.startswith('rollout-')), 96 << 20)
+            self.checked_rollout_io(meter, recheck)
+            recheck = 0
             if res['structuredContent']['observation']['complete']:
                 break
             proof = self._adopted_proof_path()
@@ -4417,6 +4530,9 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 bad = self.direct_state_caller()('inspect_task_state', includeNativeInputs=True)
                 self.assertEqual(bad['structuredContent']['checkpoint']['reason'], 'invalid-adopted-chain-proof')
                 proof.write_bytes(original)
+                recheck = data['window']['endOffset'] - data['window']['offset']
+                ordinal = self._write_bulk_rows(path, ordinal, stamp,
+                    [rollout_event('agent_message', message='Working')], append=True)
         else:
             self.fail('No complete review after restart')
         self.assertTrue(staged)
@@ -4428,9 +4544,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self._write_bulk_rows(path, ordinal, stamp, live, append=True)
         check = self._snap(self.direct_state_caller())['nativeInputEvidence']['adoptedReview']
         self.assertEqual(check['successorInputCount'], 2)
-        result = self.direct_state_caller()('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
-                                            reviewedAdoptedHistorySha256=check['sha256'], **c['contract'])
-        self.assertFalse(result['isError'], result)
+        self.bind_reviewed_step(self.direct_state_caller(), epoch, c, check)
         recovered = self._snap(self.direct_state_caller())
         self.assertEqual((recovered['revision'], recovered['mode']), (3, 'paused'))
         self.assertIn('Keep existing unresolved', recovered['checkpoint']['unresolved'])
