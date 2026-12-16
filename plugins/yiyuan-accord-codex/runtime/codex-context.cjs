@@ -4101,12 +4101,14 @@ function persistentDirectory(rows, index, turn, settings, previousPersistentMode
     const kinds = first?.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
     return !Array.isArray(kinds) || !kinds.includes('persistent_mode.instructions');
   }
+  // The host may refresh its Skill directory without changing model instructions.
+  if (!producerKeys(state, ['host_skills','persistent_turn_budget'], ['model']) ||
+      !first || !hostInstructionMessage(first, turn, ['host_skills.instructions'], true) ||
+      !directoryDelta({...frame, payload: {full: false, state: {host_skills: state.host_skills}}})) return false;
+  if (!Object.hasOwn(state, 'model')) return true;
   const model = index >= 3 && parseRow(rows[index - 3]);
-  return Boolean(model && first && producerKeys(state, ['model','host_skills','persistent_turn_budget']) &&
-    producerKeys(state.model, ['instructions']) && instructionDigest(state.model.instructions) &&
-    hostInstructionMessage(model, turn, ['model.instructions'], true) &&
-    hostInstructionMessage(first, turn, ['host_skills.instructions'], true) &&
-    directoryDelta({...frame, payload: {full: false, state: {host_skills: state.host_skills}}}));
+  return Boolean(model && hostInstructionMessage(model, turn, ['model.instructions'], true) &&
+    producerKeys(state.model, ['instructions']) && instructionDigest(state.model.instructions));
 }
 
 function appliedContext(context, applied) {
@@ -4755,7 +4757,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   let currentSettings = null, pendingEffort = boundary.pendingEffort ?? null;
   let preSettingsCount = 0, preDeveloperCount = 0, trailingSettingsCount = 0;
   let effectivePermissionsHash = boundary.permissionsHash ?? null;
-  let turnPreWorldStates = [], turnEdge = {currentDate: null, toolCatalog: false};
+  const newEdge = () => ({currentDate: null, toolCatalog: false, modelNotices: 0, skillNotices: 0});
+  let turnPreWorldStates = [], turnEdge = newEdge();
   let turnModelDelta = null;
   let latestUsage = null;
   const userCompletions = [], sessionHooks = [];
@@ -4840,7 +4843,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       turnPreSettings = null;
       turnPreContext = prevTurnContext;
       turnPreWorldStates = [];
-      turnEdge = {currentDate: null, toolCatalog: false};
+      turnEdge = newEdge();
       turnModelDelta = null;
       activeSettings = null;
       preDeveloperCount = 0;
@@ -4859,6 +4862,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
             payload.effort !== undefined && !boundedText(payload.effort, 100)) fail();
         const expectedSettings = turnPreSettings ?? activeSettings;
         if (pendingEffort && (!turnEdge.persistent || !expectedSettings || pendingEffort !== sha(expectedSettings))) fail();
+        if (turnEdge.persistent && (turnEdge.modelNotices || turnEdge.skillNotices)) fail();
         currentSettings = expectedSettings;
         pendingEffort = null;
         if (expectedSettings) {
@@ -4878,7 +4882,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         turnPreSettings = null;
         activeSettings = null;
         turnPreWorldStates = [];
-        turnEdge = {currentDate: null, toolCatalog: false};
+        turnEdge = newEdge();
         turnModelDelta = null;
         if (!firstContext) { firstContext = payload; firstContextIndex = index; }
       } else {
@@ -4918,6 +4922,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
             if (declaredModel) adoptedHostFrames.set(rows[index].offset, currentTurnId);
           } else if (started === completed + 1 && !turnEdge.persistent &&
               persistentDirectory(rows, index, currentTurnId, turnPreSettings ?? activeSettings, previousPersistentModel)) {
+            if (turnEdge.modelNotices !== Number('model' in payload.state) ||
+                turnEdge.skillNotices !== Number('host_skills' in payload.state)) fail();
             turnEdge.persistent = true;
             adoptedHostFrames.set(rows[index].offset, currentTurnId);
           } else if (environmentDelta(line) || directoryDelta(line, retry)) {
@@ -4926,6 +4932,10 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           } else {
             fail();
           }
+          // Independent directory updates can precede or follow the budget.
+          // Consume one matching notice per validated delta in this turn.
+          if (payload.state.model?.instructions && turnEdge.modelNotices) turnEdge.modelNotices--;
+          if (payload.state.host_skills && turnEdge.skillNotices) turnEdge.skillNotices--;
         } else {
           fail();
         }
@@ -4934,6 +4944,10 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         const retry = CAPACITY_RETRY_TRIGGERS.has(currentTurnTrigger);
         const date = composerEnvironmentDate(line, currentTurnId);
         const kinds = payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+        if (Array.isArray(kinds)) for (const kind of kinds) {
+          if (kind === 'model.instructions') turnEdge.modelNotices++;
+          if (kind === 'host_skills.instructions') turnEdge.skillNotices++;
+        }
         if (Array.isArray(kinds) && kinds.some(k => k === 'persistent_mode.instructions' || k === 'persistent_mode.turn_budget')) {
           const next = index + (kinds[0] === 'persistent_mode.instructions' ? 2 : 1);
           if (turnEdge.persistent || !persistentDirectory(rows, next, currentTurnId, turnPreSettings ?? activeSettings, previousPersistentModel)) fail();
@@ -5304,7 +5318,7 @@ function readOldSnapshotHead(previous, next, pages, base, cursor) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 11});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 12});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {

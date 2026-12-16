@@ -338,8 +338,10 @@ section, Accord can [warn at agent start](../research/reviews/2026-11-19-multi-h
 The session history alone may still show the original prompt.
 The extension appends text when Pi supplies a fixed
 prompt or no sections. Where sections exist it also reserves its slot on
-a fixed prompt so a second compatible copy sees the first. A detected
-conflict keeps the earlier text and warns once. Older extensions that ignore
+a fixed prompt so a second compatible copy sees the first. Accord preserves
+the earlier text if the slot is occupied. It warns when guidance is missing
+or may overlap, suppresses repeats while that problem persists, and warns
+again if the problem changes or returns after a healthy start. Older extensions that ignore
 the slot may still append text. Check `pi list`, project settings and `-e`, then start a fresh
 session with one verified copy. Resuming can retain historical text.
 Pi owns its tools, permissions, session and cancellation.

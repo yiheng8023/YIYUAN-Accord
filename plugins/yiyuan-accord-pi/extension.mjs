@@ -48,13 +48,14 @@ export default function accord(pi) {
         display: false}]};
     });
   }
-  let warned = false, pending, expected;
+  let lastWarning, pending, expected;
   function warn(ctx, missing = false) {
-    if (warned) return;
-    warned = true;
+    pending = undefined; // A known conflict already accounts for this start.
     const message = missing
       ? "Accord guidance is missing from the active prompt. Check which extension replaces the system prompt."
       : "Accord guidance may overlap. Check pi list and -e, then use one copy in a fresh session.";
+    if (message === lastWarning) return;
+    lastWarning = message;
     if (ctx.hasUI) ctx.ui.notify(message, "warning");
     else console.error(message);
   }
@@ -83,14 +84,15 @@ export default function accord(pi) {
   pi.on("agent_start", (_, ctx) => {
     const options = pending;
     pending = undefined;
-    if (warned || options === undefined) return;
+    if (options === undefined) return;
     const prompt = normalize(ctx.getSystemPrompt());
     if (options?.sections && options.forceSystemPrompt === undefined) {
-      if (options.sections.yiyuan_accord !== section || !prompt.includes(section)) warn(ctx, true);
+      if (options.sections.yiyuan_accord !== section || !prompt.includes(section)) return warn(ctx, true);
     } else {
       const at = prompt.indexOf(expected);
-      if (at < 0) warn(ctx, true);
-      else if (prompt.includes(heading, at + expected.length)) warn(ctx);
+      if (at < 0) return warn(ctx, true);
+      if (prompt.includes(heading, at + expected.length)) return warn(ctx);
     }
+    lastWarning = undefined;
   });
 }

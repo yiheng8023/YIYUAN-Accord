@@ -122,12 +122,16 @@ class PiExtensionTests(unittest.TestCase):
                   ctx.getSystemPrompt = () => duty + "\\n\\n" + duty;
                   ext.agent_start({}, ctx);
                   if (log.length) throw Error("later quotation mistaken for an extension");
-                  ctx.getSystemPrompt = () => "Only sibling text.";
-                  for (let i = 0; i < 2; i++) {
-                    start();
+                  for (const [state, alert] of [["missing", "missing"], ["missing"], ["overlap", "overlap"],
+                                                ["ok"], ["overlap", "overlap"], ["missing", "missing"]]) {
+                    const slot = state === "overlap" ? previous : duty;
+                    opts.sections.yiyuan_accord = slot;
+                    ctx.getSystemPrompt = () => state === "missing" ? "Only sibling text." : slot;
+                    if (start() || opts.sections.neighbor !== text || opts.sections.yiyuan_accord !== slot)
+                      throw Error("changed neighboring guidance");
                     if (ext.agent_start({}, ctx)) throw Error("replaced peer prompt");
+                    if ((alert && !log.shift()?.includes(alert)) || log.length) throw Error("wrong alert on " + state);
                   }
-                  if (log.length !== 1 || !log[0].includes("missing")) throw Error("silent replacement");
                 }
                 const translations = ["Chinese source", "[Chinese source](meta-guidance.zh-CN.md)"];
                 const legacy = translations.map(link => full.replace("Canonical English guidance. Chinese translation.",

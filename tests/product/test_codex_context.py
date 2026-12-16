@@ -1698,37 +1698,38 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                     self.tearDown()
                     self.setUp()
 
-    def test_adopted_ancestor_accepts_host_command_sessions_for_the_open_root(self):
+    def assert_adoption(self, ctx, rows, expected, case=None):
+        self.write_ancestor(ctx, rows)
+        ev = ctx['preview']()['nativeInputEvidence']
+        reason = ev.get('adoptedAncestorUnavailableReason') or ev.get('adoptedReviewUnavailableReason')
+        self.assertEqual('adoptedReview' in ev, expected, (case, reason))
+        return ev
+
+    def parent_turn(self):
         ctx = self.build_rollout_chain(old_unsealed='extra-turn')
+        rows, turn = self.read_rollout(ctx['old']), 'old-unsealed-root'
+        i = next(i for i, row in enumerate(rows) if row['type'] == 'turn_context' and row['payload']['turn_id'] == turn)
+        return ctx, rows, turn, i
+
+    def test_adopted_ancestor_accepts_host_command_sessions_for_the_open_root(self):
+        ctx, rows, root, context_at = self.parent_turn()
         saved = self.state_snapshot()
-        rows = self.read_rollout(ctx['old'])
-        root = 'old-unsealed-root'
-        context_at = next(i for i, row in enumerate(rows)
-                          if row['type'] == 'turn_context' and row['payload']['turn_id'] == root)
         for turn, patch in ((root, None), (root, {'subagents': 'updated'}), ('foreign-root', None),
                             (root, {'subagents': {'unknown': True}}), (root, {'current_date': '2026-12-01'})):
             with self.subTest(turn=turn, patch=patch):
                 record = self.host_notice_row(turn, '<command_sessions/>', 'exec.command_sessions')
                 extra = [rollout_record('world_state', {'full': False, 'state': {'environments': patch}})] if patch else []
-                self.write_ancestor(ctx, [*rows[:context_at], record, *extra, *rows[context_at:]])
-                evidence = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in evidence, turn == root and
-                                 (patch is None or isinstance(patch.get('subagents'), str)),
-                                 evidence.get('adoptedAncestorUnavailableReason'))
+                valid = turn == root and (patch is None or isinstance(patch.get('subagents'), str))
+                self.assert_adoption(ctx, [*rows[:context_at], record, *extra, *rows[context_at:]], valid)
                 self.assertEqual(self.state_snapshot(), saved)
 
     def test_adopted_parent_matches_declared_world_model_and_mode(self):
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        rows = self.read_rollout(ctx['old'])
-        i = next(i for i, row in enumerate(rows) if row['type'] == 'turn_context'
-                 and row['payload']['turn_id'] == 'old-unsealed-root')
+        ctx, rows, _, i = self.parent_turn()
         model = rows[i]['payload']['model']
         for mode, chosen in [('plan', model), ('default', 'other'), ('default', model)]:
             snap = self._perm_snap()
             snap['payload']['state'].update(model={'model': model}, collaboration_mode={'mode': mode, 'model': chosen})
-            self.write_ancestor(ctx, [*rows[:i], snap, *rows[i:]])
-            ev = ctx['preview']()['nativeInputEvidence']
-            self.assertEqual('adoptedReview' in ev, (mode, chosen) == ('default', model))
+            self.assert_adoption(ctx, [*rows[:i], snap, *rows[i:]], (mode, chosen) == ('default', model))
 
     def mixed_directories(self):
         return rollout_record('world_state', {'full': False, 'state': {
@@ -1736,10 +1737,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             'permissions': {'approved_command_prefixes': [['fixture-read']]}}})
 
     def test_adopted_catalogue_pair_needs_unchanged_permissions_and_review(self):
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
-        turn = 'old-unsealed-root'
-        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        ctx, rows, turn, i = self.parent_turn()
+        saved = self.state_snapshot()
         msg = self.host_notice_row(turn, 'Saved', 'permissions.approved_command_prefix_saved')
         p = msg['payload']
         p['content'].append({'type': 'input_text', 'text': 'Tool list'})
@@ -1765,9 +1764,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 if change != 'other-prefix': perm.update(delta['payload']['state']['permissions'])
                 if change == 'different': perm['instructions'] += ' changed'
                 proof = [] if change == 'no-proof' else [full]
-                self.write_ancestor(ctx, [*rows[:i], *pair, c, *rows[i+1:-1], *proof, rows[-1]])
-                ev = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in ev, change == 'ok', ev.get('adoptedAncestorUnavailableReason'))
+                ev = self.assert_adoption(ctx, [*rows[:i], *pair, c, *rows[i+1:-1], *proof, rows[-1]], change == 'ok')
                 self.assertEqual(self.state_snapshot(), saved)
         control, = ev['adoptedAncestor']['permissionControls']
         self.assertEqual(control['permissionDirectoryDisposition'], 'host-approved-prefix-directory-requires-review')
@@ -1784,10 +1781,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return model, skills, delta
 
     def test_adopted_queued_input_requires_matching_refresh_and_settings(self):
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
-        turn = 'old-unsealed-root'
-        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        ctx, rows, turn, i = self.parent_turn()
+        saved = self.state_snapshot()
         model, skills, delta = self._queued_refresh(turn)
         for change in ('trigger', 'order', 'policy', 'source', 'allocation', 'payload', 'retained', 'ok'):
             with self.subTest(change=change):
@@ -1802,9 +1797,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 if change == 'retained':
                     message['metadata'] = {'retained_source': {'id': {
                         'turn_id': 'previous', 'role': 'user', 'message_id': message['payload']['id']}}}
-                self.write_ancestor(ctx, [*rows[:i-2], q, a, h, d, c, message, *rows[i+2:]])
-                ev = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in ev, change == 'ok', ev.get('adoptedAncestorUnavailableReason'))
+                self.assert_adoption(ctx, [*rows[:i-2], q, a, h, d, c, message, *rows[i+2:]], change == 'ok')
                 self.assertEqual(self.state_snapshot(), saved)
 
     def test_adopted_model_catalog_needs_a_same_turn_native_notice(self):
@@ -1833,62 +1826,64 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         current = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
         self.assertIn('adoptedReview', current['nativeInputEvidence'])
 
-    def test_adopted_existing_persistent_budget_refresh_matches_host_directory(self):
+    def persistent_chain(self, previous_effort='persistent'):
         ctx = self.build_rollout_chain()
-        old = self.read_rollout(ctx['old'])
-        mid, last = deepcopy(ctx['mid_rows']), deepcopy(ctx['last_rows'])
-        for page in (mid, last):
-            for row in page:
-                if row['type'] == 'turn_context':
-                    s = row['payload']
-                    s['effort'] = 'persistent'
-                elif row['payload'].get('type') == 'thread_settings_applied':
-                    s = row['payload']['thread_settings']
-                    s['reasoning_effort'] = 'persistent'
-                else:
-                    continue
-                s['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
-        ctx['mid_rows'] = mid
-        block = [self.host_notice_row('last-root', '<model_instructions>Updated</model_instructions>', 'model.instructions'),
-                 self.host_notice_row('last-root', 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}}, 3),
-                 self.host_notice_row('last-root', 'Updated', 'persistent_mode.turn_budget', seq=4),
-                 rollout_record('world_state', {'full': False, 'state': {
-                     'host_skills': {'entries': {}}, 'model': {'instructions': 'a' * 40},
-                     'persistent_turn_budget': {'instructions': 'b' * 40, 'deadline': 'c' * 40}}})]
-        i = next(i for i, row in enumerate(last) if row['type'] == 'turn_context')
-        for case in ('bad', 'foreign', 'missing', 'permission', 'orphan-mode', 'only-budget', 'valid'):
-            with self.subTest(case=case):
-                pre = deepcopy(block)
-                state = pre[-1]['payload']['state']
-                if case == 'bad': state['persistent_turn_budget']['deadline'] = None
-                if case == 'foreign': pre[2]['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'other'
-                if case == 'missing': pre.pop(1)
-                if case == 'permission': state['permissions'] = {}
-                if case in ('orphan-mode', 'only-budget'):
-                    pre = pre[2:]
-                    del state['host_skills'], state['model']
-                    if case == 'orphan-mode':
-                        pre.insert(0, self.host_notice_row('other', 'Unexpected', 'persistent_mode.instructions'))
-                ctx['last_rows'] = [*last[:i], *pre, *last[i:]]
-                self.write_ancestor(ctx, old)
-                ev = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in ev, case in ('valid', 'only-budget'), ev.get('adoptedAncestorUnavailableReason'))
-
-    def test_adopted_change_to_persistent_effort_needs_the_next_turn(self):
-        ctx = self.build_rollout_chain()
-        old = self.read_rollout(ctx['old'])
-        mid, last = deepcopy(ctx['mid_rows']), deepcopy(ctx['last_rows'])
-
+        # Split the two pages' shared settings before changing the effort.
         def settings(rows, effort):
             setting = rows[1]['payload']['thread_settings']
-            context = next(row['payload'] for row in rows if row['type'] == 'turn_context')
+            i = next(i for i, row in enumerate(rows) if row['type'] == 'turn_context')
+            context = rows[i]['payload']
             setting['reasoning_effort'] = context['effort'] = effort
             for src in setting, context:
                 src['collaboration_mode']['settings']['reasoning_effort'] = effort
+            return i
 
-        settings(mid, 'xhigh')
-        settings(last, 'persistent')
-        i = next(i for i, row in enumerate(last) if row['type'] == 'turn_context')
+        last = deepcopy(ctx['last_rows'])
+        settings(ctx['mid_rows'], previous_effort)
+        return ctx, self.read_rollout(ctx['old']), last, settings(last, 'persistent')
+
+    def test_adopted_existing_persistent_budget_refresh_matches_host_directory(self):
+        ctx, old, last, i = self.persistent_chain()
+        model = self.host_notice_row('last-root', '<model_instructions>Updated</model_instructions>', 'model.instructions')
+        skills = self.host_notice_row('last-root', 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}}, 3)
+        mode = self.host_notice_row('other', 'Unexpected', 'persistent_mode.instructions')
+        budget = self.host_notice_row('last-root', 'Updated', 'persistent_mode.turn_budget', seq=4)
+        directory = {'host_skills': {'entries': {}}}
+        full = {**directory, 'model': {'instructions': 'a' * 40}}
+        tools = self.host_notice_row('last-root', 'Tools', 'tools.deferred_namespaces',
+                                     {'provenance': {'type': 'tool', 'namespace': 'tool_search'}})
+        refresh = rollout_record('world_state', {'full': False, 'state': directory})
+        for case, notices, delta, valid in (
+            ('bad', [model, skills], full, False),
+            ('foreign', [model, skills], full, False),
+            ('missing', [model], full, False),
+            ('permission', [model, skills], {**full, 'permissions': {}}, False),
+            ('orphan-mode', [mode], {}, False),
+            ('orphan-model', [model, skills], directory, False),
+            ('orphan-skills', [skills], {}, False),
+            ('no-model-notice', [skills], full, False),
+            ('duplicate', [skills, skills], directory, False),
+            ('separated', [model, tools, skills], directory, False),
+            ('late-model', [skills], directory, False),
+            ('late-skills', [skills], directory, False),
+            ('paired', [skills, refresh], {}, True),
+            ('late-paired', [], {}, True),
+            ('only-budget', [], {}, True),
+            ('skills', [skills], directory, True),
+            ('valid', [model, skills], full, True),
+        ):
+            with self.subTest(case=case):
+                notice = deepcopy(budget)
+                if case == 'foreign': notice['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'other'
+                state = dict(delta, persistent_turn_budget={'instructions': 'b' * 40, 'deadline': None if case == 'bad' else 'c' * 40})
+                world = rollout_record('world_state', {'full': False, 'state': state})
+                after = {'late-model': [model], 'late-skills': [skills], 'late-paired': [skills, refresh]}
+                ctx['last_rows'] = [*last[:i], *notices, notice, world, *after.get(case, []), *last[i:]]
+                self.assert_adoption(ctx, old, valid)
+
+    def test_adopted_change_to_persistent_effort_needs_the_next_turn(self):
+        ctx, old, last, i = self.persistent_chain('xhigh')
+        mid = ctx['mid_rows']
         block = [self.host_notice_row('last-root', '<persistent_mode>Mode</persistent_mode>',
                                       'persistent_mode.instructions'),
                  self.host_notice_row('last-root', '<developer_instructions>Time</developer_instructions>',
@@ -1911,16 +1906,12 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                     ctx['mid_rows'] = mid
                     pre = pre[:1]
                 ctx['last_rows'] = [*final[:i], *pre, *final[i:]]
-                self.write_ancestor(ctx, old)
-                ev = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in ev, case == 'valid', ev.get('adoptedAncestorUnavailableReason'))
+                self.assert_adoption(ctx, old, case == 'valid')
         current, review = self.preview_chain(ctx)
         self.assert_chain_bound(ctx, current, review)
 
     def test_adopted_parent_matches_joint_skill_and_tool_refresh(self):
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        rows, turn = self.read_rollout(ctx['old']), 'old-unsealed-root'
-        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        ctx, rows, turn, i = self.parent_turn()
         row = self.host_notice_row(turn, 'Skill directory', 'host_skills.instructions',
                                    {'provenance': {'type': 'skills'}}, 6)
         row['payload']['content'].append(input_text('Deferred tool directory'))
@@ -1935,16 +1926,11 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             if missing == 'foreign':
                 catalog['payload']['internal_chat_message_metadata_passthrough']['content_item_metadata'][1] = host_input_provenance()
             delta = rollout_record('world_state', {'full':False, 'state':state})
-            self.write_ancestor(ctx, [*rows[:i], catalog, delta, *rows[i:]])
-            ev = ctx['preview']()['nativeInputEvidence']
-            self.assertEqual('adoptedReview' in ev, missing is None, ev.get('adoptedAncestorUnavailableReason'))
+            self.assert_adoption(ctx, [*rows[:i], catalog, delta, *rows[i:]], missing is None)
 
     def test_adopted_parent_checks_workspace_before_a_new_context(self):
         from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        rows = self.read_rollout(ctx['old'])
-        turn = 'old-unsealed-root'
-        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        ctx, rows, turn, i = self.parent_turn()
         notice, world = WorkspaceGuidanceFixture.guidance_pair(self, turn)
         skills = self.host_notice_row(turn, 'Skill directory', 'host_skills.instructions',
                                       {'provenance': {'type': 'skills'}}, 6)
@@ -1956,9 +1942,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             if change == 'other': skill['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'foreign'
             if change == 'wrong-settings': context['payload']['approval_policy'] = 'changed'
             pre = [note, state] if change == 'missing' else [note, skill, state]
-            self.write_ancestor(ctx, [*rows[:i], *pre, context, *rows[i+1:]])
-            ev = ctx['preview']()['nativeInputEvidence']
-            self.assertEqual('adoptedReview' in ev, change == 'valid', (change, ev.get('adoptedAncestorUnavailableReason')))
+            ev = self.assert_adoption(ctx, [*rows[:i], *pre, context, *rows[i+1:]], change == 'valid', change)
         self.assertIn('1 host workspace instruction update', ev['adoptedReview']['reviewAffectedWork'])
 
     def test_adopted_ancestor_workspace_guidance_pair(self):
@@ -3759,10 +3743,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return rows
 
     def test_adopted_parent_rebuild_on_model_change_before_context(self):
-        ctx = self.build_rollout_chain(old_unsealed='extra-turn')
-        saved, rows = self.state_snapshot(), self.read_rollout(ctx['old'])
-        turn = 'old-unsealed-root'
-        i = next(i for i, r in enumerate(rows) if r['type'] == 'turn_context' and r['payload']['turn_id'] == turn)
+        ctx, rows, turn, i = self.parent_turn()
+        saved = self.state_snapshot()
         new = self._base_settings('candidate-after-switch')
         context = dict(new, turn_id=turn, root_turn_id=turn)
         settings = applied_settings(self.turn_metadata['thread_id'], new)
@@ -3773,10 +3755,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 meta = sequence[0]['payload']['resume_metadata']
                 if change != 'prior': meta['previous_turn_settings']['model'] = ctx['settings']['model']
                 usage = self.response_usage_record(turn, 2 if change == 'usage' else 1)
-                self.write_ancestor(ctx, [*rows[:i-2], settings, settings, rows[i-1], usage, *sequence, *rows[i+1:]])
-                ev = ctx['preview']()['nativeInputEvidence']
-                self.assertEqual('adoptedReview' in ev, change == 'ok',
-                                 ev.get('adoptedAncestorUnavailableReason') or ev.get('adoptedReviewUnavailableReason'))
+                self.assert_adoption(ctx, [*rows[:i-2], settings, settings, rows[i-1], usage, *sequence, *rows[i+1:]], change == 'ok')
                 self.assertEqual(self.state_snapshot(), saved)
 
     def _adopted_proof_path(self):
@@ -4530,7 +4509,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         host = self.params['_meta']['x-codex-turn-metadata']
         legacy = dict(threadId=host['thread_id'], turnId=host['turn_id'],
                       model=host['model'], hostVersion=host['codex_version'])
-        for old_policy in (legacy, dict(legacy, policyVersion=9)):
+        for old_policy in (legacy, dict(legacy, policyVersion=9), dict(legacy, policyVersion=11)):
             legacy_hash = hashlib.sha256(json.dumps(old_policy, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
             legacy_proof = corrupt_copy(lambda o: o.update(hostHash=legacy_hash))
             proof_path.write_bytes(legacy_proof)

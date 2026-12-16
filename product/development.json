@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.11",
+    "version": "3.3.21-dev.12",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.11",
-        "packageSha256": "730ec38e174910f4a8a03ab9f7225026fe6226b5589caaae79ad1efeefdf4656",
+        "packageVersion": "3.3.21-dev.12",
+        "packageSha256": "afa9480e23df792296ef9172f61168c2c951450014526b109b616bdf29a17f1c",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -403,7 +403,7 @@
       "maxProductCodeAndTestBytes": 6458368,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add 26 KiB over r274 for recovery of long closed turns and reviewed images, including regression tests. Reuse the original scanner and receipt checks. Increasing the per-read limit would also increase cold reads and would still leave unpaired images. Keep five percent in reserve, with unchanged file, instruction and read limits. Recheck the combined budget at freeze."
+      "rationale": "Keep the r275 limits for persistent directory checks and Pi warnings. Shared test fixtures and review assertions offset the added checks without increasing read limits or dropping coverage. Preserve the five percent reserve and recheck the combined budget at freeze."
     }
   },
   "source": {
@@ -6617,7 +6617,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r275",
+    "revision": "r276",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
