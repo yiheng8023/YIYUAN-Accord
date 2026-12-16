@@ -1494,6 +1494,83 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 return
         self.fail('missing completed adopted proof')
 
+    def test_adopted_active_png_requires_review_and_keeps_its_original_bytes(self):
+        ctx = self.build_rollout_chain()
+        png = self.png_fixture(red=41)
+        original = deepcopy(ctx['last_rows'])
+        self.attach_user_png(ctx['last_rows'][:-1], png)
+        for case in ('missing-text', 'missing-path', 'extra-field'):
+            with self.subTest(case=case):
+                bad = deepcopy(ctx['last_rows'])
+                parts = bad[-2]['payload']['item']['content']
+                if case == 'missing-text':
+                    parts.pop(0)
+                else:
+                    parts.append({'type': 'local_image'} if case == 'missing-path' else
+                                 {'type': 'local_image', 'path': 'x.png', 'unknown': 1})
+                self.write_rollout(ctx['last'], ctx['rows_at'](bad, ctx['ordinal2']))
+                for _ in range(5):
+                    step = ctx['call']('manage_task_state', action='renew-input-origin',
+                                       epoch=self.read_receipt()['epoch'], expectedRevision=2)
+                    if step['isError']:
+                        break
+                    self.assertFalse(step['structuredContent']['observation']['complete'])
+                else:
+                    self.fail('malformed image completion not rejected')
+        self.write_rollout(ctx['last'], ctx['rows_at'](ctx['last_rows'], ctx['ordinal2']))
+        call, epoch = ctx['call'], self.read_receipt()['epoch']
+        self.renew_adopted_chain(call, epoch)
+        current, review = self.preview_chain(ctx)
+        frame, = review['mediaSources']
+        self.assertFalse(current['currentInputReconciled'])
+        read = call('read_task_input', expectedReceiptEpoch=epoch,
+                    reviewPage={'evidenceCursor': frame['cursor'], 'recordIndex': 0})
+        media = read['structuredContent']['input']['mediaReview']
+        record, = media['enrichments']
+        self.assertEqual(record['parts'][2]['sha256'], hashlib.sha256(png).hexdigest())
+        part = call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=source_part(media, record, 2))
+        self.assertFalse(part['isError'], part)
+        before = self.state_snapshot()
+        self.assertTrue(self.review_chain(ctx, current, '0' * 64)['isError'])
+        self.assertEqual(self.state_snapshot(), before)
+        result = self.review_chain(ctx, current, review['sha256'])
+        self.assertFalse(result['isError'], result)
+        restored = ctx['preview']()
+        self.assertTrue(restored['currentInputReconciled'], restored['nativeInputEvidence'].get('reason'))
+        self.assertTrue(restored['nativeInputEvidence']['latestNativeInputsComplete'])
+        self.assertEqual(restored['mode'], 'paused')
+        checkpoint = self.checkpoint_path()
+        saved = checkpoint.read_bytes()
+        for case in ('foreign-page', 'past-end', 'duplicate', 'no-image'):
+            with self.subTest(case=case):
+                bad = json.loads(saved)
+                media = bad['adoptedRootMedia']
+                if case == 'foreign-page':
+                    media[0]['sourceRef'] = 'other#byte=' + str(media[0]['recordOffset'])
+                elif case == 'past-end':
+                    end = bad['nativeInputOriginProof']['cursor']['endOffset']
+                    media[0].update(recordOffset=end, sourceRef=media[0]['sourceRef'].split('#')[0] + f'#byte={end}')
+                elif case == 'duplicate':
+                    media.append(media[0])
+                else:
+                    media[0]['parts'].pop(2)
+                checkpoint.write_bytes(json.dumps(bad).encode())
+                res = call('inspect_task_state', includeNativeInputs=True)
+                self.assertEqual(res['structuredContent']['checkpoint'].get('reason'), 'invalid-native-input-origin-proof')
+        checkpoint.write_bytes(saved)
+        append_assistant_padding(ctx['last'], 65, 512 * 1024)
+        fresh = ctx['preview']()['nativeInputEvidence']
+        self.assertTrue(fresh.get('latestNativeInputsComplete'), fresh.get('reason'))
+        part = call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=source_part(fresh, record, 2))
+        self.assertFalse(part['isError'], part)
+        image, = [block for block in part['content'] if block['type'] == 'image']
+        self.assertEqual(base64.b64decode(image['data']), png)
+        self.attach_user_png(original[:-1], self.png_fixture(red=42))
+        self.write_rollout(ctx['last'], ctx['rows_at'](original, ctx['ordinal2']))
+        changed = ctx['preview']()['nativeInputEvidence']
+        self.assertEqual(changed['reason'], 'native-input-evidence-changed')
+        self.assertFalse(changed.get('latestNativeInputsComplete'))
+
     def test_adopted_media_readback_and_bind_after_live_tool_output(self):
         png = self.png_fixture(red=24)
         ctx = self.build_rollout_chain(mid_media=png)
@@ -1547,6 +1624,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertTrue(call('read_task_input', expectedReceiptEpoch=epoch,
                             sourcePart={**selector, 'recordSha256': 'f' * 64})['isError'])
         append_tail(ordinary, timestamp='2000-01-01T00:00:00Z')
+        self.assertTrue(self.review_chain(ctx, current, review['sha256'])['isError'])
+        append_tail([self.browser_context_rows('last-root')[0]])
         self.assertTrue(self.review_chain(ctx, current, review['sha256'])['isError'])
         append_tail([*ordinary, attributed_message('last-root', 'user', 'Review the new output.',
                      'user.text', {'provenance': {'type': 'user'}})])
@@ -1753,6 +1832,47 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.renew_adopted_chain(call, self.read_receipt()['epoch'])
         current = call('inspect_task_state', includeNativeInputs=True)['structuredContent']['checkpoint']['snapshot']
         self.assertIn('adoptedReview', current['nativeInputEvidence'])
+
+    def test_adopted_existing_persistent_budget_refresh_matches_host_directory(self):
+        ctx = self.build_rollout_chain()
+        old = self.read_rollout(ctx['old'])
+        mid, last = deepcopy(ctx['mid_rows']), deepcopy(ctx['last_rows'])
+        for page in (mid, last):
+            for row in page:
+                if row['type'] == 'turn_context':
+                    s = row['payload']
+                    s['effort'] = 'persistent'
+                elif row['payload'].get('type') == 'thread_settings_applied':
+                    s = row['payload']['thread_settings']
+                    s['reasoning_effort'] = 'persistent'
+                else:
+                    continue
+                s['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        ctx['mid_rows'] = mid
+        block = [self.host_notice_row('last-root', '<model_instructions>Updated</model_instructions>', 'model.instructions'),
+                 self.host_notice_row('last-root', 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}}, 3),
+                 self.host_notice_row('last-root', 'Updated', 'persistent_mode.turn_budget', seq=4),
+                 rollout_record('world_state', {'full': False, 'state': {
+                     'host_skills': {'entries': {}}, 'model': {'instructions': 'a' * 40},
+                     'persistent_turn_budget': {'instructions': 'b' * 40, 'deadline': 'c' * 40}}})]
+        i = next(i for i, row in enumerate(last) if row['type'] == 'turn_context')
+        for case in ('bad', 'foreign', 'missing', 'permission', 'orphan-mode', 'only-budget', 'valid'):
+            with self.subTest(case=case):
+                pre = deepcopy(block)
+                state = pre[-1]['payload']['state']
+                if case == 'bad': state['persistent_turn_budget']['deadline'] = None
+                if case == 'foreign': pre[2]['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'other'
+                if case == 'missing': pre.pop(1)
+                if case == 'permission': state['permissions'] = {}
+                if case in ('orphan-mode', 'only-budget'):
+                    pre = pre[2:]
+                    del state['host_skills'], state['model']
+                    if case == 'orphan-mode':
+                        pre.insert(0, self.host_notice_row('other', 'Unexpected', 'persistent_mode.instructions'))
+                ctx['last_rows'] = [*last[:i], *pre, *last[i:]]
+                self.write_ancestor(ctx, old)
+                ev = ctx['preview']()['nativeInputEvidence']
+                self.assertEqual('adoptedReview' in ev, case in ('valid', 'only-budget'), ev.get('adoptedAncestorUnavailableReason'))
 
     def test_adopted_change_to_persistent_effort_needs_the_next_turn(self):
         ctx = self.build_rollout_chain()
@@ -4268,6 +4388,74 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.renew_adopted_chain(call, epoch)
         review = self._snap(call)['nativeInputEvidence']['adoptedReview']
         self.assertEqual((review['pageCount'], review['successorInputCount']), (2, 2))
+
+    def test_adopted_successor_large_closed_turn_preserves_receipts_across_compactions(self):
+        c = self._build_stepwise_chain([])
+        path, rows, first, stamp = (c[k] for k in ('last', 'lrows', 'cut_ord', 'stamp'))
+        previous, current, text = 'last-step-root', 'new-root', 'Keep the hold on delivery.'
+        after = [rollout_event('task_complete', turn_id=previous, root_turn_id=previous, completed_at=18),
+                 c['applied'], started_root(current, 'composer', 19),
+                 rollout_record('turn_context', {**c['settings'], 'turn_id': current, 'root_turn_id': current}),
+                 *self.user_msg_rows(c['session'], current, 'u-new', text, 20, 21)]
+        self._write_bulk_rows(path, first, stamp, rows + after)
+        c['meta']['turn_id'] = current
+        note = self.submit_native_prompt(text, path, c['meta'])['hookSpecificOutput']['additionalContext']
+        after.append(self.hook_msg_row(current, 'h-new', note))
+        ordinal = self._write_bulk_rows(path, first, stamp, rows)
+        start = path.stat().st_size
+        for i in range(9):
+            at = dt.datetime.fromisoformat(stamp) + dt.timedelta(milliseconds=ordinal)
+            frames = self.checkpoint_rebuild_rows('valid', rows[4]['payload'], c['applied'], rows[2], at)
+            frames[0]['payload'].update(replacement_history=[{'text': 'old' + 'x' * (12 << 20)}],
+                                        replacement_history_metadata=[{}])
+            frames[1] = c['perm']
+            frames[-1]['payload']['completed_at_ms'] += 5
+            ordinal = self._write_bulk_rows(path, ordinal, stamp, frames, append=True)
+        self.assertGreater(path.stat().st_size - start, 96 << 20)
+        ordinal = self._write_bulk_rows(path, ordinal, stamp, after, append=True)
+        before, epoch = self.state_snapshot(), self.read_receipt()['epoch']
+        staged = False
+        for i in range(6):
+            meter = self.enable_io_meter(f'window-{i}.json')
+            res = self.direct_state_caller(timeout=60)('manage_task_state', action='renew-input-origin',
+                                                       epoch=epoch, expectedRevision=2)
+            self.assertFalse(res['isError'], res)
+            snapshot = self.state_snapshot()
+            snapshot.pop(self._adopted_proof_path().name)
+            self.assertEqual(snapshot, before)
+            io = json.loads(meter.read_text(encoding='utf-8'))
+            self.assertLessEqual(sum(v['bytes'] for k, v in io.items() if k.startswith('rollout-')), 96 << 20)
+            if res['structuredContent']['observation']['complete']:
+                break
+            proof = self._adopted_proof_path()
+            original = proof.read_bytes()
+            data = json.loads(original)
+            if 'window' in data:
+                staged = True
+                self.assertNotIn(b'x' * 100, original)
+                data['window']['gaps'][0]['start'] += 1
+                proof.write_bytes(json.dumps(data).encode())
+                bad = self.direct_state_caller()('inspect_task_state', includeNativeInputs=True)
+                self.assertEqual(bad['structuredContent']['checkpoint']['reason'], 'invalid-adopted-chain-proof')
+                proof.write_bytes(original)
+        else:
+            self.fail('No complete review after restart')
+        self.assertTrue(staged)
+        meta = {'turn_id': current}
+        live = [rollout_item('function_call', name='read_file', call_id='read', arguments='{}',
+                             internal_chat_message_metadata_passthrough=meta),
+                rollout_item('function_call_output', call_id='read', output='Done',
+                             internal_chat_message_metadata_passthrough=meta)]
+        self._write_bulk_rows(path, ordinal, stamp, live, append=True)
+        check = self._snap(self.direct_state_caller())['nativeInputEvidence']['adoptedReview']
+        self.assertEqual(check['successorInputCount'], 2)
+        result = self.direct_state_caller()('manage_task_state', action='bind', epoch=epoch, expectedRevision=2,
+                                            reviewedAdoptedHistorySha256=check['sha256'], **c['contract'])
+        self.assertFalse(result['isError'], result)
+        recovered = self._snap(self.direct_state_caller())
+        self.assertEqual((recovered['revision'], recovered['mode']), (3, 'paused'))
+        self.assertIn('Keep existing unresolved', recovered['checkpoint']['unresolved'])
+        self.assertEqual(recovered['nativeInputEvidence']['reason'], 'bound-native-input-prefix')
 
     def test_adopted_multi_page_stepwise_11_pages_over_96mib_and_cleanup(self):
         spec = [[300, 10]] + [[300]] * 8 + [[860, 840]]  # 10 intermediates (1 ~106 MiB across 2 turns) + current = 11 pages > 256 MiB

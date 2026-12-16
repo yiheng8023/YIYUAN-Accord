@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.10",
+    "version": "3.3.21-dev.11",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.10",
-        "packageSha256": "f956acb4c5951ede63e1bce0f8c63377789a9238aa9d591a64d3a7c7419555f9",
+        "packageVersion": "3.3.21-dev.11",
+        "packageSha256": "63e980a99009f15d1a173e3c4f71a1f7a373d62420225df85b53d3e533df1539",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6431744,
+      "maxProductCodeAndTestBytes": 6458368,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Add one directory review entry and 22 KiB over r273 for the combined tests and interrupted-page recovery. Reuse the visible-text check to catch empty delivery after a successful read. Share input ownership checks across pages and distinguish independent requests from a resumed turn. Keep the five percent reserve, instruction limit and per-read limits. Recheck combined cost at freeze."
+      "rationale": "Add 26 KiB over r274 for recovery of long closed turns and reviewed images, including regression tests. Reuse the original scanner and receipt checks. Increasing the per-read limit would also increase cold reads and would still leave unpaired images. Keep five percent in reserve, with unchanged file, instruction and read limits. Recheck the combined budget at freeze."
     }
   },
   "source": {
@@ -6617,7 +6617,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r274",
+    "revision": "r275",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

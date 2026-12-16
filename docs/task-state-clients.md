@@ -304,7 +304,8 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 - **保存检查点的原页。** `3.3.21-dev.8` 只能一次读完。从 `3.3.21-dev.9` 起，若返回 `native-adopted-parent-step-required`，用当前回执和检查点修订调用 `manage_task_state(action="renew-input-origin")`。第一次若只返回 `receiptLocatedOnly`，表示找到了当前回执，下一步应出现 `parentProgress`。按 `verifiedSegments`、`verifiedBytes` 和 `verifiedInputs` 看进度。原页完成后继续核对后续页，直到顶层 `complete` 为真。[实测与限制](../research/evaluations/accord-toggle-v1.md#segmented-parent-3321)
 - **没有可用的切点。** 每步最多读 96 MiB。第一段须覆盖原检查点已核范围，只在能保留完整回合及其中断恢复关系的位置切分。若返回 `native-adopted-parent-range-exceeded` 或 `native-adopted-parent-row-limit-exceeded`，当前范围无法切分或已超过 250,000 行。停止相同重试，保留原件和未决项，避免让用户重述历史。
 - **权限和其他宿主信息一起更新。** 若原页或后续页遇到无法核实的混合命令前缀更新，`native-adopted-permission-delta-unverified` 提示先单独核实相关权限。没有新证据时停止重试。保留暂停和未决项。目录更新不授予新权限。
-- **中间页和当前页。** 冷读受单页和整链预算约束。遇到 `native-adopted-chain-limit-exceeded` 时，若原页已可核验，可尝试 `manage_task_state(action="renew-input-origin")`。从 64 MiB 起寻找已闭合的回合边界，单次扫描上限为 96 MiB。单个回合本身超限且不能切分时保留原状态。链长、日期跨度和来源一致性要求仍然适用。
+- **中间页和当前页。** 冷读受单页和整链预算约束。遇到 `native-adopted-chain-limit-exceeded` 时，若原页已可核验，可尝试 `manage_task_state(action="renew-input-origin")`。从 64 MiB 起寻找已闭合的回合边界，单次扫描上限为 96 MiB。链长、日期跨度和来源一致性要求仍然适用。
+- **同一回合跨过扫描上限。** 从 `3.3.21-dev.11` 起，若已结束的历史回合含有重复的压缩历史，读取器可先记录一段原始字节范围和摘要。下一步继续核实完整回合，按原始位置和摘要检查用户输入、设置、暂停和中断。可从 `observation.successorProgress` 看进度。只有进度推进才继续，不能确认边界或仍超限时保留检查点。当前仍在执行的回合不能当作已结束处理。
 
 分步核验把进度保存在独立的私有缓存中，绑定文件身份、`headSha256`、收据摘要和检查点状态哈希。它不会替换正式检查点或结清未决项。只在进度推进时续查。遇到来源变化或停滞先查原因。缓存失效时，查询和 `bind` 回到冷读限制，分步核验从失配处重查。缓存损坏时返回 `invalid-adopted-chain-proof`。
 
@@ -318,9 +319,9 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 当 `observation.complete` 为真时，重新查询并核对 `adoptedReview`、原始输入及相关效果，再按当前回执与修订绑定。查询与绑定会复核已验页面的文件身份和 64 KiB 页头。分步核验和多页绑定在最后的状态回读后处理已到达的取消，复核提交依据。若绑定返回 `observation.adoptedProofCleanup="pending"`，检查点已提交，只有缓存清理待核，后续绑定或退役会再次处理。不要为清理缓存而重放写入。
 
-活动页追加记录时，分步核验先重算已核前缀的摘要，再继续正常扫描。全链核清后，只有同一活跃回合中序号连续的普通输出能沿用原审阅摘要。追加场景的已核内容重读和新读取合计受单次 256 MiB 上限约束。
+活动页追加记录时，分步核验先重算已核前缀的摘要，再继续正常扫描。全链核清后，只有同一活跃回合中序号连续的普通输出能沿用原审阅摘要。每次相对缓存的追加量最多 16 MiB，重读和新读合计最多 256 MiB。新的浏览器上下文要连同对应目录核验。
 
-闭合历史回合里的图文与原始用户输入、完成项和 Hook 收据配对后，`adoptedReview.mediaSources` 给出附件组的游标和摘要。用同一 `expectedReceiptEpoch`，按每组游标发 `read_task_input(reviewPage={evidenceCursor, recordIndex: 0})` 取定位，再用 `sourcePart` 逐项读取文字和 PNG 原件。读回会复核原记录摘要。核清相关原件后，用当前审阅摘要续绑并保留尚未核实的效果。
+从 `3.3.21-dev.11` 起，已结束的历史回合和当前回合都可审阅受支持的图文输入。原始正文和 PNG 与宿主完成项、Hook 回执配对后，`adoptedReview.mediaSources` 给出附件组的游标和摘要。用同一 `expectedReceiptEpoch`，按每组游标发 `read_task_input(reviewPage={evidenceCursor, recordIndex: 0})` 取定位，再用 `sourcePart` 逐项读取文字和 PNG 原件。读回会复核原记录摘要。图像来自原始记录，完成项里的本地路径仅供显示。绑定后只在同一文件、页头和已核范围内沿用图片定位。核清相关原件后，用当前审阅摘要续绑并保留尚未核实的效果。
 
 每个中断回合或被替换尾部保留至多 128 KiB 的 UTF-8 调用定位和摘要，为每条请求预留回复描述符的空间。同一回合最多允许 64 条请求同时待答，封存切点两侧合计。组合明细超过 MCP 响应上限时，`adoptedReview.callDetails` 标为 `omitted-bounded-result`。按返回的 `detailRead.request` 只读回取完整描述符，按调用顺序分段查核。该请求校验检查点、回执、祖先游标和整条审阅摘要。仍待核实的业务效果继续留在原作用域。
 

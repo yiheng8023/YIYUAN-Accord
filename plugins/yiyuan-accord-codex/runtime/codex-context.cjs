@@ -2217,13 +2217,18 @@ function capturedMediaInput(payload, turnId) {
     meta.content_item_metadata.every(item => item?.provenance?.type === 'user');
 }
 
-// UI 完成项只保留用户文字与本地图片：文字按序取自原始文字部分，图片数量一致。
+// The UI completion omits the image wrappers. The path is display metadata,
+// never a source to open. Compare the actual text and every image slot.
 function mediaCompletion(parts, content) {
-  const texts = content.filter(item => item.type === 'input_text').map(item => item.text);
-  let at = 0;
-  return parts.filter(part => part?.type === 'local_image' && producerKeys(part, ['type', 'path']) && boundedText(part.path, 4096)).length ===
-    content.filter(item => item.type === 'input_image').length && parts.every(part => part?.type === 'local_image' ||
-      part?.type === 'text' && Array.isArray(part.text_elements) && !part.text_elements.length && (at = texts.indexOf(part.text, at) + 1) > 0);
+  if (!wrappedImage(content)) return false;
+  const text = content[0].text, first = parts[0];
+  const hasText = first?.type === 'text';
+  if (hasText) {
+    if (first.text !== text || !Array.isArray(first.text_elements) || first.text_elements.length) return false;
+  } else if (text.length) return false;
+  const pictures = parts.slice(Number(hasText));
+  return pictures.length === (content.length - 1) / 3 && pictures.every(part =>
+    part?.type === 'local_image' && producerKeys(part, ['type', 'path']) && boundedText(part.path, 4096));
 }
 
 // Compose only an independently proved earlier human execution with the same
@@ -2626,7 +2631,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         !trackInterruptedRoot(activity, row, line, hooks[inputIndex], sourceRef,
           browserDirectory || workspaceRefresh || guidance?.section === 'agents_md',
           snapshotAt && activity.binding.turnId === composerBoundary.turnId)) activity = null;
-    const digest = sha256(row.bytes);
+    const digest = row.originalSha256 ?? sha256(row.bytes);
     const location = `${sourceRef}#byte=${row.offset}`;
     const adoptedHostFrameTurn = scan.adoptedHostFrames?.get(row.offset);
     if (checkUnsealed && !sealed && (event === 'task_complete' || event === 'turn_aborted') && payload.turn_id === turn) {
@@ -3718,7 +3723,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     endOffset: tailOffset + tail.length,
     prefixSha256: stream ? stream.hashAt(tailOffset + tail.length) : sha256(tail.subarray(offset - tailOffset)),
     signalsSha256: sha(scoped)});
-  const cursor = cursorAt(anchorOffset, signals);
+  // A segmented media locator commits to the original byte ranges, never
+  // to a projected history. Media reads verify the actual record separately.
+  const cursor = scan.closedParts ? {sourceId: `${identity.dev}:${identity.ino}`, headSha256: headHash,
+    anchorOffset: scan.closedParts[0].offset, endOffset: scan.closedParts.at(-1).endOffset,
+    prefixSha256: sha(scan.closedParts), signalsSha256: sha(signals)} : cursorAt(anchorOffset, signals);
   for (const expected of [prior ? null : scan.retainedCursor, scan.checkpointCursor, scan.expectedCursor, recovered?.cursor].filter(Boolean)) {
     const prefix = stream ? null : tail.subarray(anchorOffset - tailOffset, expected.endOffset - tailOffset);
     const retained = expected !== scan.expectedCursor;
@@ -4072,18 +4081,32 @@ function pendingPersistentSettings(previous, applied) {
       collaboration_mode: {...mode, settings: {...mode.settings, reasoning_effort: 'persistent'}}});
 }
 
-function persistentDirectory(rows, index, turn, settings) {
+function persistentDirectory(rows, index, turn, settings, previousPersistentModel) {
   if (index < 2 || index >= rows.length || settings?.reasoning_effort !== 'persistent') return false;
   const first = parseRow(rows[index - 2]), second = parseRow(rows[index - 1]);
   const frame = parseRow(rows[index]), payload = frame?.payload, state = payload?.state;
-  return frame?.type === 'world_state' && hostInstructionMessage(first, turn, ['persistent_mode.instructions'], true) &&
-    hostInstructionMessage(second, turn, ['persistent_mode.turn_budget'], true) &&
-    producerKeys(payload, ['full', 'state']) && payload.full === false &&
-    producerKeys(state, ['persistent_mode', 'persistent_turn_budget']) &&
-    producerKeys(state.persistent_mode, ['instructions']) &&
-    producerKeys(state.persistent_turn_budget, ['instructions','deadline']) &&
-    instructionDigest(state.persistent_mode.instructions) && instructionDigest(state.persistent_turn_budget.instructions) &&
-    instructionDigest(state.persistent_turn_budget.deadline);
+  const budget = state?.persistent_turn_budget;
+  if (frame?.type !== 'world_state' || !producerKeys(payload, ['full', 'state']) || payload.full !== false ||
+      !second || !hostInstructionMessage(second, turn, ['persistent_mode.turn_budget'], true) ||
+      !producerKeys(budget, ['instructions','deadline']) || !instructionDigest(budget.instructions) ||
+      !instructionDigest(budget.deadline)) return false;
+  if (producerKeys(state, ['persistent_mode', 'persistent_turn_budget'])) {
+    return Boolean(first && hostInstructionMessage(first, turn, ['persistent_mode.instructions'], true) &&
+      producerKeys(state.persistent_mode, ['instructions']) && instructionDigest(state.persistent_mode.instructions));
+  }
+  // The host can refresh a deadline without re-enabling persistent mode.
+  // Require the previous context as well as the settings for this turn.
+  if (!previousPersistentModel || previousPersistentModel !== settings.model) return false;
+  if (producerKeys(state, ['persistent_turn_budget'])) {
+    const kinds = first?.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+    return !Array.isArray(kinds) || !kinds.includes('persistent_mode.instructions');
+  }
+  const model = index >= 3 && parseRow(rows[index - 3]);
+  return Boolean(model && first && producerKeys(state, ['model','host_skills','persistent_turn_budget']) &&
+    producerKeys(state.model, ['instructions']) && instructionDigest(state.model.instructions) &&
+    hostInstructionMessage(model, turn, ['model.instructions'], true) &&
+    hostInstructionMessage(first, turn, ['host_skills.instructions'], true) &&
+    directoryDelta({...frame, payload: {full: false, state: {host_skills: state.host_skills}}}));
 }
 
 function appliedContext(context, applied) {
@@ -4101,6 +4124,13 @@ function appliedContext(context, applied) {
   }
   if (effort !== undefined) next.effort = effort; else delete next.effort;
   return next;
+}
+
+// A settings-only page can project a future context, but cannot establish
+// that the previous turn actually ran in persistent mode.
+function lastPersistentModel(boundary) {
+  if (Object.hasOwn(boundary, 'previousPersistentModel')) return boundary.previousPersistentModel;
+  return boundary.context.effort === 'persistent' ? boundary.context.model : null;
 }
 
 // Settings-only pages and final segments leave the receipts for the next turn.
@@ -4135,7 +4165,8 @@ function zeroTurnPage(current, snapshot, base, boundary, entries, rows, bytes, h
   return {page: {sourceId: `${snapshot.identity.dev}:${snapshot.identity.ino}`, headSha256: sha256(head.bytes),
       endOffset: span.end, endOrdinal: span.endOrdinal, prefixSha256, inputCount: 0,
       firstInput: null, latestInput: null},
-    boundary: {...boundary, overloaded: Boolean(segment && boundary.overloaded), context, at, settings},
+    boundary: {...boundary, previousPersistentModel: lastPersistentModel(boundary),
+      overloaded: Boolean(segment && boundary.overloaded), context, at, settings},
     discarded, rest: entries, turns: [], verify: verifyPage};
 }
 
@@ -4286,6 +4317,9 @@ function adoptedChainReview(parentInfo, verifiedHops) {
   const totalInputs = verifiedHops.reduce((sum, h) => sum + h.page.inputCount, 0);
   const mediaSources = verifiedHops.flatMap(hop => (hop.media || []).map(frame =>
     ({cursor: frame.cursor, recordCount: frame.records.length, sha256: sha(frame.records)})));
+  const rootMedia = (finalHop.media || []).flatMap(frame => frame.records)
+    .filter(record => record.turnId === finalHop.latestInput.turnId)
+    .map(({recordOffset, recordSha256, sourceRef, parts}) => ({recordOffset, recordSha256, sourceRef, parts}));
   const firstInput = verifiedHops.map(h => h.role === 'intermediate' ? h.page.firstInput : h.firstInput).find(Boolean) ?? null;
   const reviewPages = verifiedHops.length > 1 ? verifiedHops.map(h => h.role === 'intermediate'
     ? {role: 'intermediate', ...h.page, ...h.preceding}
@@ -4296,6 +4330,7 @@ function adoptedChainReview(parentInfo, verifiedHops) {
     successorInputCount: totalInputs, cursor: finalHop.cursor,
     ...(reviewPages ? {pages: reviewPages} : {}),
     ...(mediaSources.length ? {mediaSources} : {}),
+    ...(rootMedia.length ? {rootMedia} : {}),
     ...(firstPreAbort ? {discardedPreInputAbort: firstPreAbort} : {}),
     ...(allEffects.length ? {discardedEffects: allEffects} : {}),
     ...(allTerminations.length ? {terminatedTurns: allTerminations} : {}),
@@ -4311,6 +4346,7 @@ function validAdoptedProofShape(proof) {
   const validBoundary = (b) => Boolean(obj(b) && text(b.at) && text(b.mode) && obj(b.context) &&
     (b.afterAbort === undefined || b.afterAbort === true) &&
     (b.pendingEffort === undefined || hex64(b.pendingEffort)) &&
+    (b.previousPersistentModel == null || boundedText(b.previousPersistentModel, 200)) &&
     (b.environmentSnapshot === undefined || obj(b.environmentSnapshot) && text(b.environmentSnapshot.sourceRef) &&
       hex64(b.environmentSnapshot.digest) && (b.environmentSnapshot.suffix === null || hex64(b.environmentSnapshot.suffix))) &&
     (b.permissionBodyHash === undefined || hex64(b.permissionBodyHash)) &&
@@ -4362,6 +4398,10 @@ function validAdoptedProofShape(proof) {
       (h.seal === undefined || validSeal(h.seal));
   };
   const p = proof?.parent, a = p?.ancestorSummary, r = proof?.review;
+  if (proof?.window !== undefined) {
+    const {windowSha256, ...body} = proof;
+    if (proof.complete || !validWindow(proof.window, hex64) || windowSha256 !== sha(body)) return false;
+  }
   // A cold locator is only a hint. It cannot supply a parent, review or cursor.
   if (proof?.receiptLocatedOnly) {
     const w = proof.recentCapturedInput;
@@ -4421,6 +4461,127 @@ function validAdoptedProofShape(proof) {
       canonical(r) === canonical(adoptedChainReview(p, proof.hops))));
 }
 
+// A large, already-started historical turn may have no safe cut in a step.
+// Cache byte coordinates only. In a compaction record the host's copied
+// histories are opaque: the scanner checks array shape and length parity,
+// never treats them as live messages. Keep every other field on disk and
+// verify the small projection against the parsed original before using it.
+const EMPTY_HISTORY = Buffer.from('"replacement_history":[],"replacement_history_metadata":[],');
+function historyGap(row) {
+  if (row.bytes.length < TAIL_BYTES) return null;
+  const line = parseRow(row), p = line?.payload;
+  if (line?.type !== 'compacted' || !producerKeys(line, ['timestamp','ordinal','type','payload']) ||
+      !Array.isArray(p?.replacement_history) || !Array.isArray(p.replacement_history_metadata) ||
+      p.replacement_history.length !== p.replacement_history_metadata.length) return null;
+  const keys = Object.keys(p), index = keys.indexOf('replacement_history');
+  if (keys[index + 1] !== 'replacement_history_metadata') return null;
+  const guardian = keys[index + 2] === 'guardian_history';
+  const next = keys[index + (guardian ? 3 : 2)];
+  if (!next) return null;
+  const start = row.bytes.indexOf('"replacement_history":[');
+  const end = row.bytes.lastIndexOf(JSON.stringify(next) + ':');
+  if (start < 0 || end - start < TAIL_BYTES) return null;
+  const bytes = Buffer.concat([row.bytes.subarray(0, start), EMPTY_HISTORY, row.bytes.subarray(end)]);
+  p.replacement_history = [];
+  p.replacement_history_metadata = [];
+  if (guardian) delete p.guardian_history;
+  if (canonical(parseRow({bytes})) !== canonical(line)) return null;
+  return {offset: row.offset, start: row.offset + start, end: row.offset + end,
+    sha256: sha256(row.bytes), projection: sha256(bytes)};
+}
+
+function validWindow(w, hex64) {
+  if (!w || !integer(w.offset) || !integer(w.endOffset) || w.endOffset - w.offset > MAX_STEP_BYTES ||
+      !Array.isArray(w.gaps) || !w.gaps.length || w.gaps.length > MAX_STEP_BYTES / TAIL_BYTES ||
+      !hex64(w.sha256) || !hex64(w.projectedSha256)) return false;
+  let prior = w.offset;
+  for (const g of w.gaps) {
+    if (!g || !integer(g.offset) || !integer(g.start) || !integer(g.end) || g.offset < prior ||
+        g.start <= g.offset || g.end - g.start < TAIL_BYTES || g.end >= w.endOffset ||
+        !hex64(g.sha256) || !hex64(g.projection)) return false;
+    prior = g.end;
+  }
+  return true;
+}
+
+function windowPieces(w) {
+  let offset = w.offset;
+  return [...w.gaps, {start: w.endOffset}].map(g => {
+    const range = [offset, g.start - offset];
+    offset = g.end;
+    return range;
+  });
+}
+
+function countNewlines(buf) {
+  let n = 0;
+  for (let at = buf.indexOf(10); at !== -1; at = buf.indexOf(10, at + 1)) n++;
+  return n;
+}
+
+async function stageTurnWindow(rows, bytes, offset, spec, avoidTurnId, recover) {
+  const raw = bytes.subarray(0, bytes.lastIndexOf(10, MAX_STEP_BYTES - 1) + 1);
+  const endOffset = offset + raw.length, gaps = [];
+  let turn = null, context = false;
+  for (const row of rows) {
+    if (row.offset >= endOffset) break;
+    if (!context) {
+      const line = parseRow(row);
+      if (line?.type === 'event_msg' && line.payload?.type === 'task_started') turn = line.payload.turn_id;
+      if (turn && turn === avoidTurnId) return null;
+      if (turn && line?.type === 'turn_context' && line.payload?.turn_id === turn) context = true;
+    } else if (row.bytes.length >= TAIL_BYTES) {
+      recover?.();
+      const gap = historyGap(row);
+      if (gap) gaps.push(gap);
+      await nextFrame();
+    }
+  }
+  if (!gaps.length) return null;
+  const w = {...spec, offset, endOffset, gaps, sha256: await sha256Yielding(raw, recover)};
+  const digest = crypto.createHash('sha256');
+  for (const [start, length] of windowPieces(w)) {
+    if (start !== offset) digest.update(EMPTY_HISTORY);
+    digest.update(raw.subarray(start - offset, start - offset + length));
+  }
+  return {...w, projectedSha256: digest.digest('hex')};
+}
+
+async function readTurnWindow(fd, w, recover, recheck) {
+  // Growth invalidates the immutable-file shortcut. Recheck all bytes,
+  // including the copied histories, under the existing live prefix budget.
+  let original;
+  if (recheck) {
+    const meter = ioMeter.getStore(), length = w.endOffset - w.offset;
+    meter.limit = Math.min(meter.limit + length, MAX_ROLLOUT_CHAIN_BYTES);
+    original = await readSliceYielding(fd, w.offset, length, recover);
+    if (await sha256Yielding(original, recover) !== w.sha256) throw new Error('native-input-evidence-changed');
+  }
+  const chunks = [];
+  for (const [at, length] of windowPieces(w)) {
+    if (chunks.length) chunks.push(EMPTY_HISTORY);
+    chunks.push(original ? original.subarray(at - w.offset, at - w.offset + length) :
+      await readSliceYielding(fd, at, length, recover));
+  }
+  const buf = Buffer.concat(chunks);
+  const fail = () => { throw new Error('native-input-evidence-changed'); };
+  if (await sha256Yielding(buf, recover) !== w.projectedSha256 || buf.at(-1) !== 10) fail();
+  const rows = await completeLinesYielding(buf, w.offset, false, recover);
+  let shift = 0, next = 0;
+  for (const row of rows) {
+    row.newlineLength = buf[row.offset - w.offset + row.bytes.length] === 13 ? 2 : 1;
+    row.offset += shift;
+    const g = w.gaps[next];
+    if (row.offset !== g?.offset) continue;
+    if (sha256(row.bytes) !== g.projection || parseRow(row)?.type !== 'compacted') fail();
+    row.originalSha256 = g.sha256;
+    shift += g.end - g.start - EMPTY_HISTORY.length;
+    next++;
+  }
+  if (next !== w.gaps.length || buf.length + shift !== w.endOffset - w.offset) fail();
+  return {rows, lines: countNewlines(buf)};
+}
+
 // Split only right after a completed/aborted turn so pre-turn prologues remain
 // intact in the next segment and the active current turn stays indivisible.
 function findTurnSplit(rows, startIndex, avoidTurnId = null) {
@@ -4447,6 +4608,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const priorRows = segment?.priorRows ?? 0;
   const priorTurns = segment?.priorTurns ?? 0;
   const priorSegments = segment?.segments ?? [];
+  const window = segment?.window;
+  const readFrom = window?.endOffset ?? from;
   const head = completeLines(snapshot.head, 0, false)[0];
   const fd = fs.openSync(snapshot.transcriptPath, 'r');
   let bytes, identity, discarded = null, rows = null, partial = false, nextOffset = null;
@@ -4479,46 +4642,55 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
           data.at(-1) !== 10 || data.length !== row.bytes.length + newlineLength || sha256(row.bytes) !== expectedHash) fail();
       previousUsage = line.payload;
     }
-    const stepCap = segment?.maxBytes ?? MAX_STEP_BYTES;
-    let target = allowPartial ? Math.min(limit, from + stepCap) : limit;
-    bytes = await readSliceYielding(fd, from, target - from, recover, MAX_ADOPTED_PAGE_ROWS - priorRows);
-    if (allowPartial && target < limit) {
-      const meter = ioMeter.getStore();
+    const {rows: saved, lines} = window ? await readTurnWindow(fd, window, recover, segment.recheck) : {rows: [], lines: 0};
+    const meter = ioMeter.getStore();
+    const stepCap = window ? Math.min(MAX_STEP_BYTES, meter.limit - meter.used) : segment?.maxBytes ?? MAX_STEP_BYTES;
+    let target = allowPartial ? Math.min(limit, readFrom + stepCap) : limit;
+    if (target <= readFrom || priorRows + lines >= MAX_ADOPTED_PAGE_ROWS) fail();
+    bytes = await readSliceYielding(fd, readFrom, target - readFrom, recover, MAX_ADOPTED_PAGE_ROWS - priorRows - lines);
+    if (allowPartial && (target < limit || window)) {
       const chunks = [bytes];
-      const countRows = (buf) => {
-        let n = 0;
-        for (let at = buf.indexOf(10); at !== -1; at = buf.indexOf(10, at + 1)) n++;
-        return n;
-      };
-      let chunkRows = countRows(bytes);
+      let chunkRows = countNewlines(bytes);
       for (;;) {
         const joined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
         const lastNl = joined.lastIndexOf(10);
-        if (target < limit && lastNl >= 0) {
-          rows = await completeLinesYielding(joined.subarray(0, lastNl + 1), from, false, recover);
+        if ((target < limit || window) && lastNl >= 0) {
+          rows = saved.concat(await completeLinesYielding(joined.subarray(0, lastNl + 1), readFrom, false, recover));
           const rowStart = from === 0 ? 1 : 0;
           const cutIndex = findTurnSplit(rows, rowStart, segment.avoidTurnId ?? null);
           if (cutIndex > rowStart) {
-            const splitAt = rows[cutIndex]?.offset ?? (from + lastNl + 1);
+            const splitAt = rows[cutIndex]?.offset ?? (readFrom + lastNl + 1);
             if (splitAt < limit) {
               partial = true;
               nextOffset = splitAt;
               rows = rows.slice(0, cutIndex);
-              bytes = joined.subarray(0, nextOffset - from);
+              bytes = joined.subarray(0, nextOffset - readFrom);
               break;
             }
           }
+          if (window && span && target === limit && lastNl + 1 === joined.length && cutIndex > rowStart) {
+            bytes = joined;
+            break;
+          }
         }
         const remaining = limit - target;
+        if (!remaining && window) throw new Error('native-adopted-chain-limit-exceeded');
         if (!remaining) { bytes = joined; rows = null; break; }
         const avail = meter ? meter.limit - meter.used : MAX_LONG_BYTES;
-        if (avail <= 0 || target >= Math.min(limit, from + MAX_LONG_BYTES)) {
+        if (avail <= 0 || target >= Math.min(limit, readFrom + MAX_LONG_BYTES)) {
+          // Keep the ordinary contiguous path whenever it can close the turn.
+          if (!window && rows && limit - from > MAX_LONG_BYTES) {
+            const staged = await stageTurnWindow(rows, joined, from, {identity, transcriptPath: snapshot.transcriptPath,
+              headSha256: sha256(head.bytes), cut: span, role: span ? 'intermediate' : 'current'}, segment.avoidTurnId, recover);
+            if (!snapshot.sourceUnchanged(statIdentity(fs.fstatSync(fd, {bigint: true})))) fail();
+            if (staged) return {window: staged};
+          }
           throw new Error('native-adopted-chain-limit-exceeded');
         }
-        const nextEnd = Math.min(limit, from + MAX_LONG_BYTES, target + Math.min(4 * TAIL_BYTES, remaining, avail));
+        const nextEnd = Math.min(limit, readFrom + MAX_LONG_BYTES, target + Math.min(4 * TAIL_BYTES, remaining, avail));
         if (nextEnd <= target) throw new Error('native-adopted-chain-limit-exceeded');
-        const extra = await readSliceYielding(fd, target, nextEnd - target, recover, MAX_ADOPTED_PAGE_ROWS - priorRows - chunkRows);
-        chunkRows += countRows(extra);
+        const extra = await readSliceYielding(fd, target, nextEnd - target, recover, MAX_ADOPTED_PAGE_ROWS - priorRows - lines - chunkRows);
+        chunkRows += countNewlines(extra);
         chunks.push(extra);
         target = nextEnd;
       }
@@ -4578,6 +4750,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   let currentTurnTrigger = null;
   let preAt = from === 0 ? headerAt : boundary.at, prevTurnContext = boundary.context, activeSettings = from === 0 ? boundary.settings ?? null : null;
   let turnPreSettings = null, turnPreContext = boundary.context;
+  let previousPersistentModel = lastPersistentModel(boundary);
   let currentSettings = null, pendingEffort = boundary.pendingEffort ?? null;
   let preSettingsCount = 0, preDeveloperCount = 0, trailingSettingsCount = 0;
   let effectivePermissionsHash = boundary.permissionsHash ?? null;
@@ -4698,6 +4871,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         }
         for (const state of turnPreWorldStates) validateWorldState(state, payload);
         turnContext = payload;
+        previousPersistentModel = payload.effort === 'persistent' ? payload.model : null;
         prevTurnContext = payload;
         turnPreContext = payload;
         turnPreSettings = null;
@@ -4742,7 +4916,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
             turnModelDelta = deltaModel;
             if (declaredModel) adoptedHostFrames.set(rows[index].offset, currentTurnId);
           } else if (started === completed + 1 && !turnEdge.persistent &&
-              persistentDirectory(rows, index, currentTurnId, turnPreSettings ?? activeSettings)) {
+              persistentDirectory(rows, index, currentTurnId, turnPreSettings ?? activeSettings, previousPersistentModel)) {
             turnEdge.persistent = true;
             adoptedHostFrames.set(rows[index].offset, currentTurnId);
           } else if (environmentDelta(line) || directoryDelta(line, retry)) {
@@ -4761,7 +4935,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         const kinds = payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
         if (Array.isArray(kinds) && kinds.some(k => k === 'persistent_mode.instructions' || k === 'persistent_mode.turn_budget')) {
           const next = index + (kinds[0] === 'persistent_mode.instructions' ? 2 : 1);
-          if (turnEdge.persistent || !persistentDirectory(rows, next, currentTurnId, turnPreSettings ?? activeSettings)) fail();
+          if (turnEdge.persistent || !persistentDirectory(rows, next, currentTurnId, turnPreSettings ?? activeSettings, previousPersistentModel)) fail();
         } else if (date) {
           turnEdge.currentDate = date;
           adoptedHostFrames.set(rows[index].offset, currentTurnId);
@@ -4788,7 +4962,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     } else if (line.type === 'token_usage_record') {
       const row = rows[index];
       const contentEnd = row.offset + row.bytes.length;
-      const newlineLength = bytes[contentEnd - from] === 13 ? 2 : 1;
+      const newlineLength = row.newlineLength ?? (bytes[contentEnd - readFrom] === 13 ? 2 : 1);
       latestUsage = nativeRootUsage(line, current, currentTurnId, turnContext.model)
         ? {payload, locator: {offset: row.offset, endOffset: contentEnd + newlineLength, sha256: sha256(row.bytes)}} : null;
     } else if (line.type === 'event_msg' && payload?.type === 'thread_settings_applied') {
@@ -4813,18 +4987,20 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const first = {...current, turnId: turns[0], model: firstContext.model};
   const headSha256 = sha256(head.bytes);
   const sourceRef = snapshot.sourceRef;
+  const parts = openPage ? [...(window ? [{offset: from, endOffset: readFrom, sha256: window.sha256}] : []),
+    {offset: readFrom, endOffset: partial ? nextOffset : span.end, sha256: await sha256Yielding(bytes, recover)}] : null;
   // Host call identity belongs to the current page.
   const evidence = await scanNativeInputsYielding(recover, rows, bytes, from, first,
     {anchorHash: entries[0]?.promptSha256 ?? null, captured: entries, collectSignals: true,
       adoptedReceipts: entries, adoptedStartIndex: entries[0]?.turnId === turns[0] ? null : firstContextIndex, yieldEvery: 512,
-      adoptedResumeStarts, adoptedHostFrames,
+      adoptedResumeStarts, adoptedHostFrames, closedParts: window ? parts : null,
       ...(effectivePermissionsHash ? {expectedPermissionsHash: effectivePermissionsHash} : {}),
       ...(openPage ? {} : {host})}, identity, headSha256, sourceRef);
-  // Captured attachments in closed turns stay available for explicit review.
-  // Unpaired inputs and gaps in the open turn still block adoption.
+  // Only the stepwise reader can expose the original parts for review.
+  // A paired image in the active root needs that same explicit review.
   const images = segment && evidence.state === 'observed' && !evidence.pendingInputs.length &&
     evidence.enrichments.length && evidence.enrichments.every(record =>
-      record.captured && record.supported && record.turnId !== current.turnId &&
+      record.captured && record.supported &&
       record.parts.some(part => part.type === 'image')) ? evidence.enrichments : [];
   if ((!evidence.latestNativeInputsComplete && !images.length) || evidence.records.length !== entries.length) {
     throw new Error(evidence.reason || 'native-adopted-successor-inputs-incomplete');
@@ -4859,7 +5035,6 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   if (partial) {
     const closing = evidence.adoptedBoundary;
     if (!closing?.at || !closing.mode || !closing.context) fail();
-    const segHash = await sha256Yielding(bytes, recover);
     if (!snapshot.sourceUnchanged(identity)) throw new Error('native-input-evidence-changed');
     recover?.();
     return {partial: true, nextOffset, nextOrdinal: startOrdinal + rows.length, headerAt,
@@ -4869,7 +5044,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
         ...(lastClosedInterrupted ? {interruption: {offset: rows.at(-1).offset, sha256: sha256(rows.at(-1).bytes)}} : {}),
         ...(usageLocator ? {previousUsage: usageLocator} : {}),
         permissionsHash: closing.permissionsHash ?? effectivePermissionsHash},
-      segments: [...priorSegments, {offset: from, endOffset: nextOffset, sha256: segHash}],
+      segments: [...priorSegments, ...parts],
       inputCount: witnesses.length, firstInput: witnesses[0] ?? null, latestInput: latest ?? null,
       consumedReceipts: entries.length, rest: remaining, turns, rowsCount: rows.length,
       terminatedTurns: evidence.adoptedTerminations || [], media};
@@ -4878,8 +5053,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
     // Hash the full retained portion of each intermediate page.
     const closing = evidence.adoptedBoundary;
     if (!closing?.at || !closing.mode || !closing.context || entries.length && hookIndex >= rows.length) fail();
-    const partHash = await sha256Yielding(bytes, recover);
-    const prefixSha256 = priorSegments.length ? sha([...priorSegments, {offset: from, endOffset: span.end, sha256: partHash}]) : partHash;
+    const prefixSha256 = priorSegments.length || window ? sha([...priorSegments, ...parts]) : parts[0].sha256;
     const verifyPage = () => {
       if (!snapshot.sourceUnchanged(identity)) throw new Error('native-input-evidence-changed');
     };
@@ -4890,7 +5064,7 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
       boundary: {...closing, closedTurn: closing.closedTurn ?? lastClosedTurnId,
         ...(pendingEffort ? {pendingEffort} : {}),
         overloaded: closing.overloaded ?? lastClosedOverloaded,
-        ...(turnPreSettings ? {at: preAt, context: turnPreContext, settings: turnPreSettings} : {}),
+        ...(turnPreSettings ? {at: preAt, context: turnPreContext, settings: turnPreSettings, previousPersistentModel} : {}),
         permissionsHash: closing.permissionsHash ?? effectivePermissionsHash},
       terminatedTurns: evidence.adoptedTerminations || [],
       discarded, rest: remaining, turns, verify: verifyPage, media};
@@ -4908,7 +5082,8 @@ async function readAdoptedSuccessor(current, snapshot, base, boundary, entries, 
   const currentEntries = entries.filter(entry => entry.turnId === current.turnId);
   if (!currentEntries.length) fail();
   const root = await scanNativeInputsYielding(recover, rows, bytes, from, current,
-    {anchorHash: currentEntries[0].promptSha256, captured: currentEntries, host, yieldEvery: 512},
+    {anchorHash: currentEntries[0].promptSha256, captured: currentEntries, host, yieldEvery: 512,
+      coverage: images.filter(record => record.turnId === current.turnId)},
     identity, headSha256, sourceRef);
   if (!root.latestNativeInputsComplete || root.records.length !== currentEntries.length ||
       root.records.at(-1).recordSha256 !== latest.recordSha256) fail();
@@ -5128,7 +5303,7 @@ function readOldSnapshotHead(previous, next, pages, base, cursor) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 10});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 11});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -5144,7 +5319,7 @@ function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash
 }
 
 async function initAdoptedChain(previous, current, scan, nextScan, stepwise, hint) {
-  const next = {}, nextWitness = await locateRecentReceiptYielding(current, {...nextScan, recover: scan.recover}, next, hint);
+  const next = {}, nextWitness = await locateRecentReceiptYielding(current, {...nextScan, media: stepwise, recover: scan.recover}, next, hint);
   if (!nextWitness) throw new Error('native-input-evidence-changed');
   const first = completeLines(next.head, 0, false)[0], head = parseRow(first);
   const parentMatch = ROLLOUT_NAME.exec(path.basename(previous.transcriptPath));
@@ -5400,9 +5575,10 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
   const chainSpecs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, base: p.base, cut: p.cut, final: false})),
     {snapshot: next, headSha256: nextHeadSha, base: head.payload.history_base, cut: null, final: true}];
   const receiptsHash = sha(scan.adoptedReceipts), hostHash = adoptedHostHash(nextScan.host);
-  let parentInfo, verifiedHops = [], partialState = null, madeProgress = false;
+  let parentInfo, verifiedHops = [], partialState = null, madeProgress = false, cachedWindow, nextWindow;
   if (cachedBaseMatches(cachedProof, oldSnap, oldHeadSha, base0, scan, receiptsHash, hostHash)) {
     parentInfo = cachedProof.parent;
+    cachedWindow = cachedProof.window;
     for (let i = 0; i < chainSpecs.length; i++) {
       const entry = cachedProof.hops[i];
       if (!pageSnapshotMatches(chainSpecs[i], entry) &&
@@ -5487,8 +5663,20 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
       priorTurns = partialState.turns;
       priorTerminations = partialState.terminatedTurns;
     }
+    if (cachedWindow && cachedWindow.offset === segmentArg.offset && cachedWindow.endOffset < (spec.cut?.end ?? spec.snapshot.size) &&
+        canonical(cachedProof.recentCapturedInput) === canonical(nextWitness)) {
+      if (pageSnapshotMatches(spec, cachedWindow)) segmentArg.window = cachedWindow;
+      else if (livePageGrew(spec, cachedWindow) && spec.snapshot.size - Number(cachedWindow.identity.size) <= MAX_TAIL_BYTES) {
+        segmentArg.window = cachedWindow;
+        segmentArg.recheck = true;
+      }
+    }
     const res = await readAdoptedSuccessor(current, spec.snapshot, spec.base, edge, receipts.slice(restFrom),
       nextScan.host, step.cleanDiscarded, spec.cut, scan.recover, step.hasDiscardedTail, segmentArg);
+    if (res.window) {
+      nextWindow = res.window;
+      break;
+    }
     if (res.turns.some(turn => seenTurns.has(turn))) {
       throw new Error(res.discarded || spec.final ? 'native-adopted-successor-inputs-incomplete' : 'native-adopted-parent-inputs-incomplete');
     }
@@ -5562,6 +5750,10 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
     hops: partialState ? [...verifiedHops, partialState] : verifiedHops,
     ...(review ? {review} : {}),
   };
+  if (nextWindow) {
+    nextProof.window = nextWindow;
+    nextProof.windowSha256 = sha(nextProof);
+  }
   verifyAllSnapshots();
   return ioMeter.exit(() => publish(nextProof, verifyAllSnapshots, false));
 }
@@ -5860,7 +6052,7 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
           !(scan.media && capturedMediaInput(human.payload, binding.turnId)) ||
         !inputOwnerMatches(human, binding.sessionId, binding.turnId) ||
         inputHash(human, binding, scan.recentReceipt.promptSha256) !== scan.recentReceipt.promptSha256 ||
-        scan.requireNonemptyText && !human.payload.content.some(part => part.text.trim()) ||
+        scan.requireNonemptyText && !human.payload.content.some(part => part.type === 'input_text' && part.text.trim()) ||
         completion.type !== 'event_msg' || completion.payload?.item?.type !== 'UserMessage' ||
         !nativeExecutionRecord(completion, binding, binding.turnId, binding.turnId, binding.model, null, human.payload)) continue;
     return {scope: 'one-hook-captured-human-input', receiptEpoch: scan.recentReceipt.epoch,
@@ -5944,7 +6136,8 @@ function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
 // The byte limits bound local I/O only; they are not model capacity or quality limits.
 function retryRecordIsBenign(row, line = parseRow(row)) {
   const value = line?.payload;
-  if (['user', 'developer', 'system'].includes(value?.role) || nativeTaskOutput(value)) return false;
+  if (['user', 'developer', 'system'].includes(value?.role) || nativeTaskOutput(value) ||
+      line && claimsBrowserContext(line)) return false;
   if (line?.type === 'event_msg') {
     return ['token_count', 'agent_message', 'agent_reasoning'].includes(value?.type);
   }
