@@ -38,6 +38,7 @@ SOURCE_TYPES = ("user_bound", "runtime_observed", "probe_verified", "flywheel")
 _WINDOWS_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
 _POSIX_PRIVATE_PREFIXES = ("/Users/", "/home/", "/tmp/", "/var/", "/private/", "/mnt/")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_PURE_APPROVAL_CONDITIONS = frozenset({"explicit_release_by_owner", "joint_owner_approval", "approvers_only"})
 
 
 def _canonical_json_bytes(payload: Any) -> bytes:
@@ -481,6 +482,269 @@ def validate_portable_source_ref(ref: str) -> tuple[bool, str | None]:
     return True, None
 
 
+def _require_str(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _safe_str_items(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [s for x in value if (s := _require_str(x))]
+
+
+def _normalize_sourced_entries(value: Any, field_name: str, key_name: str) -> list[dict[str, str]]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{field_name} must be a list of objects")
+    items: list[dict[str, str]] = []
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"{field_name} entries must be objects")
+        key_val = _require_str(entry.get(key_name))
+        if not key_val:
+            raise ValueError(f"{field_name} entry missing {key_name}")
+        ok, err = validate_portable_source_ref(entry.get("sourceRef"))
+        if not ok:
+            raise ValueError(f"{field_name} entry for {key_val!r}: {err}")
+        rec = {key_name: key_val, "sourceRef": str(entry["sourceRef"]).strip()}
+        if "sourceDigest" in entry and entry["sourceDigest"] is not None:
+            if not _is_valid_sha256(entry["sourceDigest"]):
+                raise ValueError(f"{field_name} entry for {key_val!r}: sourceDigest must be 64-char sha256")
+            rec["sourceDigest"] = str(entry["sourceDigest"]).strip()
+        items.append(rec)
+    return items
+
+
+def _normalize_condition_satisfaction(value: Any) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise ValueError("conditionSatisfiedBy must be an object")
+    ok, err = validate_portable_source_ref(value.get("sourceRef"))
+    if not ok:
+        raise ValueError(f"conditionSatisfiedBy: {err}")
+    res = {"sourceRef": str(value["sourceRef"]).strip()}
+    if "condition" in value and value["condition"] is not None:
+        cond = _require_str(value["condition"])
+        if not cond:
+            raise ValueError("conditionSatisfiedBy.condition must be non-empty when set")
+        res["condition"] = cond
+    if "sourceDigest" in value and value["sourceDigest"] is not None:
+        if not _is_valid_sha256(value["sourceDigest"]):
+            raise ValueError("conditionSatisfiedBy: sourceDigest must be 64-char sha256")
+        res["sourceDigest"] = str(value["sourceDigest"]).strip()
+    return res
+
+
+def _normalize_pause_fields(fields: dict[str, Any]) -> None:
+    for list_field in ("appliesTo", "requiredApprovers", "releaseOwners", "authorizedApprovers", "requiredChecks"):
+        if list_field in fields and fields[list_field] is not None:
+            raw = fields[list_field]
+            if not isinstance(raw, (list, tuple)) or any(not isinstance(x, str) or not x.strip() for x in raw):
+                raise ValueError(f"{list_field} must be a list of non-empty strings")
+            fields[list_field] = [x.strip() for x in raw]
+    for str_field in ("owner", "releaseCondition"):
+        if str_field in fields and fields[str_field] is not None:
+            val = _require_str(fields[str_field])
+            if not val:
+                raise ValueError(f"{str_field} must be a non-empty string")
+            fields[str_field] = val
+    if "released" in fields and fields["released"] is not None and not isinstance(fields["released"], bool):
+        raise ValueError("released must be a boolean")
+    if "sourceDigest" in fields and fields["sourceDigest"] is not None:
+        if not _is_valid_sha256(fields["sourceDigest"]):
+            raise ValueError("sourceDigest must be a 64-char sha256")
+        fields["sourceDigest"] = str(fields["sourceDigest"]).strip()
+    if "confirmedBy" in fields and fields["confirmedBy"] is not None:
+        fields["confirmedBy"] = _normalize_sourced_entries(fields["confirmedBy"], "confirmedBy", "approver")
+    if "satisfiedChecks" in fields and fields["satisfiedChecks"] is not None:
+        fields["satisfiedChecks"] = _normalize_sourced_entries(fields["satisfiedChecks"], "satisfiedChecks", "check")
+    if "conditionSatisfiedBy" in fields and fields["conditionSatisfiedBy"] is not None:
+        fields["conditionSatisfiedBy"] = _normalize_condition_satisfaction(fields["conditionSatisfiedBy"])
+
+
+def _verify_source_claim(
+    record: Mapping[str, Any],
+    permitted_sources: Any,
+    read_cache: dict[str, str | None],
+) -> tuple[str, str] | None:
+    sref = _require_str(record.get("sourceRef"))
+    dig = _require_str(record.get("sourceDigest"))
+    if not sref or not dig:
+        return None
+    if permitted_sources is None:
+        return (sref, "unverified_missing_permitted_sources")
+    if sref not in read_cache:
+        try:
+            raw = permitted_sources(sref) if callable(permitted_sources) else permitted_sources[sref]
+        except (KeyError, LookupError, OSError, ValueError, TypeError):
+            read_cache[sref] = None
+        else:
+            if isinstance(raw, bytes):
+                read_cache[sref] = sha256(raw).hexdigest()
+            elif isinstance(raw, str):
+                read_cache[sref] = sha256(raw.encode("utf-8")).hexdigest()
+            else:
+                read_cache[sref] = None
+    actual_dig = read_cache[sref]
+    if actual_dig is None:
+        return (sref, "unknown_unreadable_source")
+    if actual_dig != dig:
+        return (sref, "source_content_drifted")
+    return None
+
+
+def _evaluate_pause_binding(
+    binding: Mapping[str, Any],
+    *,
+    permitted_sources: Any = None,
+    read_cache: dict[str, str | None] | None = None,
+) -> dict[str, Any]:
+    cache = read_cache if read_cache is not None else {}
+    evidence_issues: list[dict[str, str]] = []
+    if top_issue := _verify_source_claim(binding, permitted_sources, cache):
+        evidence_issues.append({"sourceRef": top_issue[0], "status": top_issue[1]})
+
+    malformed = False
+    lists_out: dict[str, list[str]] = {}
+    for fname in ("requiredApprovers", "releaseOwners", "authorizedApprovers", "requiredChecks", "appliesTo", "domains"):
+        raw = binding.get(fname)
+        if raw is not None and not isinstance(raw, (list, tuple)):
+            malformed = True
+        lists_out[fname] = _safe_str_items(raw)
+
+    owner_val = _require_str(binding.get("owner"))
+    if binding.get("owner") is not None and owner_val is None:
+        malformed = True
+    rc = _require_str(binding.get("releaseCondition")) or ""
+
+    confirmed_set: set[str] = set()
+    for c in (binding.get("confirmedBy") or ()):
+        if not isinstance(c, Mapping):
+            continue
+        appr = _require_str(c.get("approver"))
+        ok, _ = validate_portable_source_ref(c.get("sourceRef"))
+        if not (appr and ok):
+            continue
+        if issue := _verify_source_claim(c, permitted_sources, cache):
+            evidence_issues.append({"sourceRef": issue[0], "status": issue[1], "approver": appr})
+            continue
+        confirmed_set.add(appr)
+
+    all_required: list[str] = []
+    for name in (
+        lists_out["requiredApprovers"]
+        + ([owner_val] if owner_val else [])
+        + lists_out["releaseOwners"]
+        + (lists_out["authorizedApprovers"] if rc == "joint_owner_approval" else [])
+    ):
+        if name and name not in all_required:
+            all_required.append(name)
+    missing_approvers = [a for a in all_required if a not in confirmed_set]
+
+    satisfied_checks: set[str] = set()
+    for s in (binding.get("satisfiedChecks") or ()):
+        if not isinstance(s, Mapping):
+            continue
+        chk = _require_str(s.get("check"))
+        ok, _ = validate_portable_source_ref(s.get("sourceRef"))
+        if not (chk and ok):
+            continue
+        if issue := _verify_source_claim(s, permitted_sources, cache):
+            evidence_issues.append({"sourceRef": issue[0], "status": issue[1], "check": chk})
+            continue
+        satisfied_checks.add(chk)
+    missing_checks = [c for c in lists_out["requiredChecks"] if c not in satisfied_checks]
+
+    csat = binding.get("conditionSatisfiedBy")
+    cond_sat_valid = False
+    if isinstance(csat, Mapping):
+        ok, _ = validate_portable_source_ref(csat.get("sourceRef"))
+        cname = _require_str(csat.get("condition"))
+        if issue := _verify_source_claim(csat, permitted_sources, cache):
+            evidence_issues.append({"sourceRef": issue[0], "status": issue[1], "condition": cname or rc})
+        else:
+            cond_sat_valid = bool(rc and ok and cname and cname == rc)
+
+    explicit_released = binding.get("released") is True
+    approvers_ok = not missing_approvers
+    auth_approvers = lists_out["authorizedApprovers"]
+    explicit_owners = ([owner_val] if owner_val else []) + lists_out["releaseOwners"]
+    unsatisfied_rc: str | None = None
+    if rc == "explicit_release_by_owner":
+        if explicit_owners and not auth_approvers:
+            rc_ok = all(o in confirmed_set for o in explicit_owners)
+        else:
+            rc_ok = explicit_released or (bool(auth_approvers) and bool(confirmed_set & set(auth_approvers)))
+        if not rc_ok:
+            unsatisfied_rc = rc
+    elif rc in _PURE_APPROVAL_CONDITIONS:
+        if all_required:
+            rc_ok = approvers_ok and (not auth_approvers or explicit_released or bool(confirmed_set & set(auth_approvers)))
+        else:
+            rc_ok = explicit_released or (bool(auth_approvers) and bool(confirmed_set & set(auth_approvers)))
+        if not rc_ok:
+            unsatisfied_rc = rc
+    elif rc:
+        rc_ok = cond_sat_valid
+        if not rc_ok:
+            unsatisfied_rc = rc
+    elif not all_required and not lists_out["requiredChecks"]:
+        rc_ok = explicit_released
+    else:
+        rc_ok = True
+
+    active = bool(missing_approvers or missing_checks or not rc_ok or malformed or evidence_issues)
+    return {
+        "active": active,
+        "missingApprovers": missing_approvers,
+        "missingChecks": missing_checks,
+        "unsatisfiedReleaseCondition": unsatisfied_rc,
+        "sourceEvidenceIssues": evidence_issues,
+    }
+
+
+def _build_pause_binding(node: Mapping[str, Any]) -> dict[str, Any]:
+    eval_res = _evaluate_pause_binding(node)
+    req = _safe_str_items(node.get("requiredApprovers"))
+    req_checks = _safe_str_items(node.get("requiredChecks"))
+    binding: dict[str, Any] = {
+        "id": node["id"],
+        "sourceRef": node["sourceRef"],
+        "active": eval_res["active"],
+    }
+    if node.get("sourceDigest"):
+        binding["sourceDigest"] = node["sourceDigest"]
+    for list_key, src_key in (
+        ("markers", "pauseMarkers"),
+        ("domains", "pauseDomains"),
+        ("appliesTo", "appliesTo"),
+        ("authorizedApprovers", "authorizedApprovers"),
+        ("releaseOwners", "releaseOwners"),
+    ):
+        vals = _safe_str_items(node.get(src_key))
+        if vals:
+            binding[list_key] = vals
+    if owner := _require_str(node.get("owner")):
+        binding["owner"] = owner
+    if rc := _require_str(node.get("releaseCondition")):
+        binding["releaseCondition"] = rc
+    if req:
+        binding["requiredApprovers"] = req
+        binding["missingApprovers"] = eval_res["missingApprovers"]
+    if node.get("confirmedBy"):
+        binding["confirmedBy"] = list(node["confirmedBy"])
+    if req_checks:
+        binding["requiredChecks"] = req_checks
+        binding["missingChecks"] = eval_res["missingChecks"]
+    if node.get("satisfiedChecks"):
+        binding["satisfiedChecks"] = list(node["satisfiedChecks"])
+    if node.get("conditionSatisfiedBy"):
+        binding["conditionSatisfiedBy"] = dict(node["conditionSatisfiedBy"])
+    if eval_res["unsatisfiedReleaseCondition"]:
+        binding["unsatisfiedReleaseCondition"] = eval_res["unsatisfiedReleaseCondition"]
+    if node.get("released") is True:
+        binding["released"] = True
+    return binding
+
+
 def create_graph(
     task_id: str,
     goal: str,
@@ -558,6 +822,8 @@ def add_node(
             raise ValueError("expectationMet must be a boolean")
         if fields["expectationMet"] is False and not fields.get("gapExplanation"):
             raise ValueError("expectationMet=False requires a non-empty gapExplanation")
+    if kind == "intent_pause":
+        _normalize_pause_fields(fields)
     node.update(fields)
     graph["nodes"].append(node)
     return node
@@ -652,6 +918,11 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
             blocks = node.get("blocksTargets")
             if not isinstance(blocks, list) or not all(isinstance(x, str) and x for x in blocks):
                 errors.append(f"{nid}: active unknown node must provide string list blocksTargets")
+        if node.get("kind") == "intent_pause":
+            try:
+                _normalize_pause_fields(dict(node))
+            except ValueError as exc:
+                errors.append(f"{nid}: {exc}")
 
         for text_field in ("expectedOutcome", "actualOutcome", "gapExplanation"):
             if text_field in node and node[text_field] is not None:
@@ -756,6 +1027,7 @@ def export_handoff_envelope(
 
     pause_markers: list[str] = []
     pause_domains: list[str] = []
+    pause_bindings: list[dict[str, Any]] = []
     protected_targets: list[dict[str, str]] = []
     effects: list[dict[str, Any]] = []
     unknown_locks: list[dict[str, Any]] = []
@@ -784,6 +1056,7 @@ def export_handoff_envelope(
             for domain in node.get("pauseDomains", ()):
                 if domain not in pause_domains:
                     pause_domains.append(domain)
+            pause_bindings.append(_build_pause_binding(node))
             for target in node.get("protectedTargets", ()):
                 protected_targets.append({"path": _normalize_rel_path(target["path"]), "sha256": target["sha256"]})
         elif kind == "effect":
@@ -856,6 +1129,8 @@ def export_handoff_envelope(
         "activeEdges": active_edges,
         "envelopeBytes": 0,
     }
+    if pause_bindings:
+        envelope["pauseBindings"] = pause_bindings
 
     # 精确计算插入真实字节数后的紧凑 JSON 长度，并与 serialize_handoff_envelope 保持逐字节一致
     preliminary_len = len(serialize_handoff_envelope(envelope))
@@ -1021,6 +1296,7 @@ def reconcile_handoff_on_target(
     *,
     allow_legacy_oversize: bool = False,
     received_bytes: int | None = None,
+    permitted_sources: Any = None,
 ) -> dict[str, Any]:
     """在接收端零源对话历史下执行磁盘回读对账与长度核验，阻止重复写、守住暂停与不确定目标。"""
     if envelope.get("schema") != ENVELOPE_SCHEMA:
@@ -1283,8 +1559,18 @@ def reconcile_handoff_on_target(
                 "state": "closed_missing_on_disk",
             })
 
-    # 3. 收集暂停域与未决窄锁作用域（动作 ID 保留原串精确匹配，工作区文件路径独立归一化）
+    # 3. 收集暂停域、per-hold 来源绑定与未决窄锁作用域（动作 ID 保留原串精确匹配，工作区文件路径独立归一化）
     pause_domains = {str(d) for d in envelope.get("pauseDomains", ())}
+    source_read_cache: dict[str, str | None] = {}
+    binding_covered_domains: set[str] = set()
+    evaluated_bindings: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for raw_b in envelope.get("pauseBindings", ()):
+        if not isinstance(raw_b, Mapping):
+            continue
+        b = dict(raw_b)
+        binding_covered_domains.update(str(d) for d in b.get("domains", ()) if isinstance(d, str))
+        evaluated_bindings.append((b, _evaluate_pause_binding(b, permitted_sources=permitted_sources, read_cache=source_read_cache)))
+    flat_only_domains = pause_domains - binding_covered_domains
     blocked_action_ids_from_unknown: set[str] = set()
     blocked_path_keys_from_unknown: set[tuple[Any, ...]] = set()
     for lock in envelope.get("unknownLocks", ()):
@@ -1404,7 +1690,41 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if domain and domain in pause_domains:
+        match_keys = {x for x in (aid, domain, target_rel) if x}
+        matched_bindings: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for b, eval_b in evaluated_bindings:
+            if not eval_b["active"]:
+                continue
+            b_applies = set(_safe_str_items(b.get("appliesTo")))
+            if b_applies:
+                hit = bool(match_keys & b_applies)
+            else:
+                hit = bool(domain and domain in set(_safe_str_items(b.get("domains"))))
+            if hit:
+                matched_bindings.append((b, eval_b))
+        if matched_bindings:
+            first_b, _ = matched_bindings[0]
+            p_dec: dict[str, Any] = {
+                "id": aid,
+                "decision": "blocked_by_pause",
+                "holdId": first_b.get("id"),
+                "holdIds": [b_i.get("id") for b_i, _ in matched_bindings if b_i.get("id")],
+                "sourceRef": first_b.get("sourceRef"),
+            }
+            if domain:
+                p_dec["domain"] = domain
+            for k in ("missingApprovers", "missingChecks", "sourceEvidenceIssues"):
+                merged = [x for _, eb in matched_bindings for x in eb[k] if x]
+                if merged:
+                    p_dec[k] = merged if k == "sourceEvidenceIssues" else list(dict.fromkeys(merged))
+            unsat = next((eb["unsatisfiedReleaseCondition"] for _, eb in matched_bindings if eb["unsatisfiedReleaseCondition"]), None)
+            if unsat:
+                p_dec["unsatisfiedReleaseCondition"] = unsat
+            decisions.append(p_dec)
+            blocked_actions += 1
+            continue
+
+        if domain and domain in flat_only_domains:
             decisions.append({"id": aid, "decision": "blocked_by_pause", "domain": domain})
             blocked_actions += 1
             continue

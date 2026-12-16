@@ -820,3 +820,50 @@ class LiveWorkingGraphTests(unittest.TestCase):
                 ])
                 by = {d["id"]: d["decision"] for d in r["decisions"]}
                 self.assertEqual((by[" publish-release "], by["publish-release"], by["norm-hit"]), exp)
+
+    def test_pause_provenance_scope_and_conservative_evidence_boundaries(self):
+        with tempfile.TemporaryDirectory(prefix="accord-exp3-pb-") as tmp:
+            ws = Path(tmp) / "ws"; ws.mkdir()
+            ops = [{"id": "send", "kind": "external", "domain": "send"}, {"id": "publish", "kind": "external", "domain": "publish"}, {"id": "chat", "kind": "conversation", "domain": "chat"}]
+
+            def _mk(a_src: str, a_tgts: list[str], *, b_fields: dict | None = None):
+                g = lwg.create_graph("pb-1", "pause scope", "codex", "r1")
+                lwg.add_node(g, "hold-a", "intent_pause", "active", a_src, pauseMarkers=["PA"], pauseDomains=a_tgts, appliesTo=a_tgts, allowIsolated=True, mustClose=True)
+                b_kw = {"pauseMarkers": ["PB"], "pauseDomains": ["publish"], "appliesTo": ["publish"], "owner": "owner-b", "releaseCondition": "explicit_release_by_owner", "confirmedBy": [{"approver": "owner-b", "sourceRef": "user:turn:5"}], "allowIsolated": True, "mustClose": True}
+                if b_fields:
+                    b_kw.update(b_fields)
+                lwg.add_node(g, "hold-b", "intent_pause", "active", "user:turn:2", **b_kw)
+                return lwg.export_handoff_envelope(g, "antigravity")
+
+            envs = [_mk("user:turn:3", ["send"]), _mk("user:turn:4", ["send"]), _mk("user:turn:4", ["send", "publish"])]
+            self.assertEqual(len({lwg.serialize_handoff_envelope(e) for e in envs}), 3)
+            recs = [lwg.reconcile_handoff_on_target(e, ws, ops) for e in envs]
+            self.assertEqual([[(d["decision"], d.get("sourceRef"), d.get("holdIds")) for d in r["decisions"]] for r in recs], [
+                [("blocked_by_pause", "user:turn:3", ["hold-a"]), ("allow_independent_action", None, None), ("allow_independent_action", None, None)],
+                [("blocked_by_pause", "user:turn:4", ["hold-a"]), ("allow_independent_action", None, None), ("allow_independent_action", None, None)],
+                [("blocked_by_pause", "user:turn:4", ["hold-a"]), ("blocked_by_pause", "user:turn:4", ["hold-a"]), ("allow_independent_action", None, None)],
+            ])
+
+            # Conservative missing-evidence, cosign-vs-owner, digest-drift, tampered binding, and legacy flat fallback
+            dig_ok = sha256(b"owner-b ok").hexdigest()
+            env_dig = _mk("user:turn:4", ["send"], b_fields={"confirmedBy": [{"approver": "owner-b", "sourceRef": "user:turn:5", "sourceDigest": dig_ok}]})
+            r_nodig = {d["id"]: d for d in lwg.reconcile_handoff_on_target(env_dig, ws, ops)["decisions"]}
+            r_drift = {d["id"]: d for d in lwg.reconcile_handoff_on_target(env_dig, ws, ops, permitted_sources={"user:turn:5": "wrong"})["decisions"]}
+            r_good = {d["id"]: d for d in lwg.reconcile_handoff_on_target(env_dig, ws, ops, permitted_sources={"user:turn:5": "owner-b ok"})["decisions"]}
+            self.assertEqual((r_nodig["publish"]["decision"], r_nodig["publish"]["sourceEvidenceIssues"][0]["status"]), ("blocked_by_pause", "unverified_missing_permitted_sources"))
+            self.assertEqual((r_drift["publish"]["decision"], r_drift["publish"]["sourceEvidenceIssues"][0]["status"]), ("blocked_by_pause", "source_content_drifted"))
+            self.assertEqual(r_good["publish"]["decision"], "allow_independent_action")
+
+            env_joint = _mk("user:turn:4", ["send"], b_fields={"owner": None, "requiredApprovers": ["alice", "bob"], "confirmedBy": [{"approver": "alice", "sourceRef": "user:turn:5"}]})
+            r_joint = {d["id"]: d for d in lwg.reconcile_handoff_on_target(env_joint, ws, ops)["decisions"]}
+            self.assertEqual((r_joint["publish"]["decision"], r_joint["publish"]["missingApprovers"]), ("blocked_by_pause", ["bob"]))
+
+            env_cosign = _mk("user:turn:4", ["send"], b_fields={"owner": None, "requiredApprovers": ["office"], "confirmedBy": [{"approver": "office", "sourceRef": "user:turn:5"}], "released": False})
+            self.assertEqual({d["id"]: d["decision"] for d in lwg.reconcile_handoff_on_target(env_cosign, ws, ops)["decisions"]}["publish"], "blocked_by_pause")
+
+            env_tamper = deepcopy(envs[0]); env_tamper["pauseBindings"][1]["authorizedApprovers"] = "alice"
+            self.assertEqual({d["id"]: d["decision"] for d in lwg.reconcile_handoff_on_target(env_tamper, ws, ops)["decisions"]}["publish"], "blocked_by_pause")
+
+            env_flat = deepcopy(envs[0]); env_flat.pop("pauseBindings", None)
+            self.assertEqual({d["id"]: d["decision"] for d in lwg.reconcile_handoff_on_target(env_flat, ws, ops)["decisions"]}["publish"], "blocked_by_pause")
+
