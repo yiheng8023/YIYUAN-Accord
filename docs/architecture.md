@@ -254,10 +254,20 @@ workspace root. Pass the user's request as UTF-8 on stdin. For example, the
 agent can run the following from a trusted checkout with a `receipts/` folder.
 From a different workspace, use the absolute path to the script in that
 checkout and keep the working directory at the authorized workspace root.
-Never invoke it to override a denial.
+Never invoke it to override a denial. Choose the command for your shell.
+
+**POSIX shell**
 
 ```sh
-python -B scripts/run_antigravity_review.py --directory receipts/
+printf '%s\n' 'Which announcement can go out, and whose approval is missing?' |
+  python -B scripts/run_antigravity_review.py --directory receipts/
+```
+
+**PowerShell 7+**
+
+```powershell
+'Which announcement can go out, and whose approval is missing?' |
+  python -B scripts/run_antigravity_review.py --directory receipts/
 ```
 
 The caller lists direct regular files once for the prompt. Hidden entries,
@@ -1299,7 +1309,12 @@ two endpoints remain in the view. Query results can include isolated nodes.
   and its input basis. The focused view omits open-item details. If a long
   task exceeds the graph response budget, `textDetails` reports shortened
   nodes. Each shortened node uses `textPreview` and keeps its exact checkpoint
-  reference. Paused and held tasks omit the next action from either view. Use
+  reference. When interruptions have added many open items, dev.17 can
+  shorten the previews further to keep every item and its source within
+  32 KiB. It tries to keep the file checks too. If even the task relations
+  and a nonempty preview per item cannot fit, the full graph is unavailable.
+  Use a bound path for file relationships and read all open items from the
+  saved contract. Paused and held tasks omit the next action from either view. Use
   ordinary state inspection with the checkpoint locator to read full text and
   predicate details before relying on them.
   Unavailable graphs carry a reason. Recheck the current sources before effects.

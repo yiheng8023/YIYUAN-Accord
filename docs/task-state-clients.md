@@ -28,6 +28,8 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 若细节标为 `omitted-bounded-result`，先读 `checkpointSource.path` 的完整字节，对实际解析的同一份字节计算 SHA-256 并比对 checkpointSource.sha256，取得完整合同。保存文件只有基线/谓词；当前业务文件观察需另行检查。依赖动作前再次 inspect 并核对当前输入、epoch、revision、digest、pause 与恢复标志；变化或未知仍未决，不能把省略字段当空值。[超长返回](../runtime/native-state-mcp.cjs)、[架构：完整状态与有界返回](architecture.md#current-candidate-and-scoped-connections)。
 
+<a id="application-graph-3321"></a>
+
 在 Codex 3.3.20 插件中，若工具列出 `applicationGraph`，可用
 `{cwd: absoluteWorkspace, applicationGraph: true}` 查看当前任务的目标、未决及接续关系。
 工具同时列出 `applicationGraphFocus` 时，可加入检查点中登记的准确工作区相对路径，
@@ -40,8 +42,10 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 文件明细超出返回上限时，图保留任务关系和选中的文件，并用 `fileDetails.omitted`
 标注剩余文件数量。可逐路径查询，或通过普通状态回读完整合同。
 任务正文超出返回上限时，长节点使用 `textPreview`，保留原节点标识和检查点指针。
-`textDetails.shortened` 给出采用预览的节点数。需按目标、未决项或接续动作执行时，
-沿检查点来源读取完整内容并重新核对当前状态。
+`textDetails.shortened` 给出采用预览的节点数。中断积累的未决项较多时，开发候选 dev.17 会按
+32 KiB 上限缩短预览，优先保留全部未决关系及其来源。若仍放不下，整图返回
+`application-graph-result-exceeded`，不会只列出一部分未决项。此时可按路径查文件关系。
+执行前沿检查点来源读取完整内容，核对摘要和当前状态。
 检查图的原生轮次、工作区、时期、修订和检查点摘要。输入未对账或来源不完整时，
 读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时省略接续关系。
 未决事项可在完整图或普通状态中读取。只请求图时，回复包含检查点定位，

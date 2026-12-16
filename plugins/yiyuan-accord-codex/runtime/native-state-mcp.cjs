@@ -306,7 +306,8 @@ function taskRelationGraph(value, refreshError, focus) {
         edge: {from: task, type: relation, to: id, properties: {}, sourceRefs: [declared]}});
     }
   }
-  const withFiles = (visible, omitted, taskNodes = nodes, shortened = 0) => {
+  const withFiles = (visible, {taskNodes = nodes, shortened = 0} = {}) => {
+    const omitted = files.length - visible.length;
     const fileChecks = {inputs: {}, outputs: {}};
     for (const {side, index, observation} of visible) {
       if (observation) fileChecks[side][index] = observation;
@@ -318,31 +319,50 @@ function taskRelationGraph(value, refreshError, focus) {
       ...(shortened ? {textDetails: {state: 'preview-bounded-result', shortened}} : {}),
       ...(omitted ? {fileDetails: {state: 'omitted-bounded-result', omitted}} : {})};
   };
-  const fits = result => Buffer.byteLength(JSON.stringify(result)) <= MAX_GRAPH_RESULT;
-  const observed = withFiles(files, 0);
+  const bytesOf = value => Buffer.byteLength(JSON.stringify(value));
+  const fits = result => bytesOf(result) <= MAX_GRAPH_RESULT;
+  const observed = withFiles(files);
   if (fits(observed)) return observed;
   const selected = focus === undefined ? [] : files.filter(file => file.node.properties.path === focus);
-  const compact = withFiles(selected, files.length - selected.length);
-  if (files.length > selected.length && fits(compact)) return compact;
-  let shortened = 0;
-  const previews = nodes.map(node => {
-    const {text, ...properties} = node.properties;
-    if (text === undefined || Buffer.byteLength(JSON.stringify(text)) <= MAX_GRAPH_TEXT_PREVIEW) return node;
-    let end = 0;
-    let bytes = 2;
-    for (const character of text) {
-      const size = Buffer.byteLength(JSON.stringify(character)) - 2;
-      if (bytes + size > MAX_GRAPH_TEXT_PREVIEW) break;
-      bytes += size;
-      end += character.length;
-    }
-    shortened += 1;
-    return {...node, properties: {...properties, textPreview: text.slice(0, end)}};
-  });
-  const preview = withFiles(files, 0, previews, shortened);
-  if (fits(preview)) return preview;
-  const focusedPreview = withFiles(selected, files.length - selected.length, previews, shortened);
-  if (files.length > selected.length && fits(focusedPreview)) return focusedPreview;
+  const selections = [files];
+  if (files.length > selected.length) {
+    const compact = withFiles(selected);
+    if (fits(compact)) return compact;
+    selections.push(selected);
+  }
+  function preview(limit) {
+    let shortened = 0;
+    const taskNodes = nodes.map(node => {
+      const {text, ...properties} = node.properties;
+      if (text === undefined || bytesOf(text) <= limit) return node;
+      let end = 0, bytes = 2;
+      for (const character of text) {
+        bytes += bytesOf(character) - 2;
+        if (bytes > limit) break;
+        end += character.length;
+      }
+      shortened += 1;
+      return {...node, properties: {...properties, textPreview: text.slice(0, end)}};
+    });
+    return {taskNodes, shortened};
+  }
+  const normal = preview(MAX_GRAPH_TEXT_PREVIEW);
+  for (const visible of selections) {
+    const result = withFiles(visible, normal);
+    if (fits(result)) return result;
+  }
+  // A retained interruption can add more open items than one bind allows.
+  // Measure the exact outline with empty JSON strings. Keep every edge and
+  // source, and leave room for at least one escaped code point per preview.
+  const outline = preview(2);
+  for (const visible of selections) {
+    if (!outline.shortened) break;
+    const available = MAX_GRAPH_RESULT - bytesOf(withFiles(visible, outline));
+    const room = Math.floor(available / outline.shortened);
+    if (room < 6) continue;
+    const dense = withFiles(visible, preview(Math.min(MAX_GRAPH_TEXT_PREVIEW, 2 + room)));
+    if (fits(dense)) return dense;
+  }
   return {...graph, reason: 'application-graph-result-exceeded', subject, sources};
 }
 

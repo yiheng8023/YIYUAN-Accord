@@ -425,7 +425,7 @@ function readNativeContextSnapshot(request, where) {
   if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
   const remaining = observation.inputVerificationRemainingBytes;
   const atLimit = remaining === 0 || observation.reason === 'native-input-recovery-range-exceeded';
-  const recoveryAdvice = atLimit ? 'Keep source recovery. Inspect with includeNativeInputs for a possible recentCapturedInput, then read its original receipt entry by epoch and index. Check other inputs, pauses, prior authority and pending effects through the owner host before dependent work.'
+  const recoveryAdvice = atLimit ? 'Keep source recovery. Reuse complete input evidence for the current receipt and turn. If missing, inspect with includeNativeInputs. A recentCapturedInput alone covers one receipt entry. Read it by epoch and index. Check other inputs, pauses, prior authority and pending effects through the owner host before dependent work.'
     : inputWindowPressure(observation) ? 'Another response or rebuild of the observed size would exhaust input verification. Preserve pauses and pending effects. Prepare a fresh carrier for authorized unfinished work and verify takeover before releasing the source.' : null;
   return {...observation, epoch: input.epoch, sourceReleaseAllowed: false,
     ...(capacityObservation ? {capacityObservation} : {}), ...(recoveryAdvice ? {recoveryAdvice} : {})};
