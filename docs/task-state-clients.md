@@ -48,8 +48,9 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 执行前沿检查点来源读取完整内容，核对摘要和当前状态。
 检查图的原生轮次、工作区、时期、修订和检查点摘要。输入未对账或来源不完整时，
 读取不可用原因，继续通过原生状态及输入入口核实。暂停或受阻时省略接续关系。
-未决事项可在完整图或普通状态中读取。只请求图时，回复包含检查点定位，
-完整合同通过常规状态请求读取。
+只查文件时按路径查询，结果省略未决项。整图中的不同事项可能显示相同的预览。
+要判断某项责任，按来源指针核对原文，或直接查询普通状态取得完整合同。
+文件关系表示它们属于同一任务，不能据此断定某一输入只影响某一输出。[同一检查点的三种读法](../research/evaluations/accord-toggle-v1.md#focused-read-3321)
 图的读取沿用共享 MCP 处理器的执行观察。受管执行的来源失效时，处理器可能停止当前任务中已有的受管执行并保留操作证据。[图格式与查询](architecture.md#querying-the-local-views)。
 
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
@@ -251,6 +252,11 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 修订输出谓词需 `revisionReason`；变更或移除旧输入需每个受影响输入的 `inputRevisions: [{path, observed, reason}]`，observed 精确匹配当前 inspection.inputs[].current 指纹；不存在文件为 `{present:false}`，存在文件为 `{present:true, sha256}`。初始绑定或新增保护不需此处分；额外/重复处分会失败。核对实际用户决定和受影响范围，再提交完整合同。[输入修订](../runtime/task-checkpoint.cjs)、[合同修订](../runtime/task-checkpoint.cjs)。
 
 <a id="retained-unresolved"></a>
+
+解除暂停和改动约定是两个决定。获准恢复时，用 `resumeReason` 说明授权依据。
+若同时删除或改写原未决项，或变更输出检查，另填 `revisionReason` 说明改动。
+仅追加新事项无需为此提交修改理由。只改约定不会解除暂停。
+从 dev.20 起，`manage_task_state` 的工具说明也列出了这两个字段的用途。[核稿实测](../research/evaluations/accord-toggle-v1.md#partial-choice-3321)
 
 省略 `unresolved` 时继承旧未决条件，显式列表按受审决定替换它们。常规上限为 32 项。原生中断首次恢复保留旧未决和后来核到的中断效果。若结果超过 32 项，仍可在已完整复核并绑定的同一回执上通过 `bind` 提交原合同和有据减项。填 `revisionReason`，逐项保留未查清的效果。暂停和保护输入随合同保留。
 

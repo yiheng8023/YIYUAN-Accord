@@ -17,11 +17,12 @@ const MAX_BIND_RECOVERY_SCOPES = 64;
 const MAX_GRAPH_RESULT = 32 * 1024;
 const MAX_GRAPH_TEXT_PREVIEW = 256; // JSON-encoded bytes, including quoting.
 const TOKEN_BOUND = {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
+const SHA256_SCHEMA = Object.freeze({type: 'string', pattern: '^[a-f0-9]{64}$'});
 const CURSOR_SCHEMA = {type: 'object', properties: {
-  sourceId: {type: 'string'}, headSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
+  sourceId: {type: 'string'}, headSha256: SHA256_SCHEMA,
   anchorOffset: TOKEN_BOUND, endOffset: TOKEN_BOUND,
-  prefixSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
-  signalsSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
+  prefixSha256: SHA256_SCHEMA,
+  signalsSha256: SHA256_SCHEMA,
 }, required: ['sourceId', 'headSha256', 'anchorOffset', 'endOffset', 'prefixSha256', 'signalsSha256'], additionalProperties: false};
 function validCursor(cursor) {
   return record(cursor) && Object.keys(cursor).sort().join(',') === CURSOR_SCHEMA.required.slice().sort().join(',') &&
@@ -37,7 +38,7 @@ const CONTEXT_ASSESSMENT = Object.freeze({
       description: 'Exact receipt epoch returned by the prior inspection; a later input requires reassessment.'},
     expectedRevision: {...TOKEN_BOUND,
       description: 'Exact checkpoint revision returned by the same prior inspection; a later revision requires reassessment.'},
-    contextGeneration: {type: 'string', pattern: '^[a-f0-9]{64}$',
+    contextGeneration: {...SHA256_SCHEMA,
       description: 'Exact context generation returned by the prior native context observation. Turn, model, host and compaction changes invalidate it.'},
     observedAtMs: {...TOKEN_BOUND, description: 'Original observation time for the caller evidence; never restamped.'},
     validUntilMs: {...TOKEN_BOUND, description: 'Original exclusive expiry for the caller evidence; never extended.'},
@@ -70,8 +71,8 @@ const TOOL = Object.freeze({
     description: 'Absolute existing workspace directory. Reconcile the cwd in the native Hook receipt or recovery locators: it keys task state and is the base for checkpoint file references, which may differ from the directory containing business files. Caller-selected scope, not host-attested current cwd; do not silently substitute another scope.'},
     includeContext: {type: 'boolean', description: 'Also read current Hook-bound context counters. Defaults to false. At the input read limit, capacityObservation may contain a response-boundary sample for recovery planning while the outer observation remains unknown.'},
     includeNativeInputs: {type: 'boolean', description: 'Read bounded source evidence for captured-input coverage and pending native inputs; no receipt mutation.'},
-    applicationGraph: {type: 'boolean', description: 'Project the checked root task goal, protected inputs, required outputs, open items and applicable next action from reconciled native input. Large text nodes may carry source-linked previews. Use ordinary inspection for the full contract. Defaults to false.'},
-    applicationGraphFocus: {type: 'string', minLength: 1, maxLength: 4096, description: 'With applicationGraph, trace an exact workspace-relative path from the saved checkpoint to the other side of the task input/output contract.'},
+    applicationGraph: {type: 'boolean', description: 'Show the reconciled task, files, open items and applicable next step. Previews can repeat. Check fileDetails for omissions and use ordinary inspection for full text.'},
+    applicationGraphFocus: {type: 'string', minLength: 1, maxLength: 4096, description: 'With applicationGraph, use an exact saved workspace-relative path. This view shows task-level file links and omits open items.'},
     contextMaxAgeMs: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
       description: 'Requires includeContext or contextAssessment. Caller-selected age limit for the native response boundary; defaults to 30000 ms and does not extend caller evidence.'},
     contextAssessment: CONTEXT_ASSESSMENT},
@@ -87,7 +88,7 @@ const INPUT_TOOL = Object.freeze({
     offset: {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Unicode code-point offset within that input; defaults to zero. Nonzero pagination requires expectedReceiptEpoch.'},
     maxChars: {type: 'integer', minimum: 1, maximum: 16000, description: 'Page character budget; defaults to 4000.'},
     sourcePart: {type: 'object', properties: {evidenceCursor: CURSOR_SCHEMA,
-      recordOffset: TOKEN_BOUND, recordSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'}, partIndex: TOKEN_BOUND},
+      recordOffset: TOKEN_BOUND, recordSha256: SHA256_SCHEMA, partIndex: TOKEN_BOUND},
       required: ['evidenceCursor', 'recordOffset', 'recordSha256', 'partIndex'], additionalProperties: false},
     reviewPage: {type: 'object', properties: {evidenceCursor: CURSOR_SCHEMA, recordIndex: TOKEN_BOUND},
       required: ['evidenceCursor', 'recordIndex'], additionalProperties: false,
@@ -99,12 +100,12 @@ const INPUT_TOOL = Object.freeze({
 });
 const OUTPUT_CHECK = Object.freeze({type: 'object', properties: {
   path: {type: 'string', minLength: 1, maxLength: 4096,
-    description: 'Workspace-relative file path. The checkpoint helper inspects it; this tool does not write it.'},
-  sha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
+    description: 'Workspace-relative file to check. This tool never writes it.'},
+  sha256: SHA256_SCHEMA,
   json: {type: 'object', description: 'JSON Pointer keys mapped to exact expected values.'},
 }, required: ['path'], additionalProperties: false});
 const OBSERVED_FILE = Object.freeze({type: 'object', properties: {
-  present: {type: 'boolean'}, sha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
+  present: {type: 'boolean'}, sha256: SHA256_SCHEMA,
 }, required: ['present'], additionalProperties: false});
 const FILE_OUTPUT_HINT = 'Bind needs at least one intended output path. The file need not exist yet. Never invent a path. For chat-only tasks without a checkpoint, keep pauses and next steps in chat.';
 const MANAGE_TOOL = Object.freeze({
@@ -114,11 +115,11 @@ const MANAGE_TOOL = Object.freeze({
     cwd: TOOL.inputSchema.properties.cwd,
     action: {type: 'string', enum: ['bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin']},
     evidenceCursor: {...CURSOR_SCHEMA, description: 'Exact prior inspect nativeInputEvidence.cursor; benign later tool/assistant append is permitted, changed input/control or old bytes is rejected.'},
-    reviewedDiscardedInputSha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
+    reviewedDiscardedInputSha256: {...SHA256_SCHEMA,
       description: 'For rotationReview, read both originals by inputIndex at the current epoch. Reconcile them within user authority. Preserve the contract, pauses and pending effects. Pass rotationReview.discardedInput.recordSha256 for bind. The digest grants no permission.'},
     epoch: {type: 'string', minLength: 1, maxLength: 256,
       description: 'Current epoch from inspect_task_state. No automatic refresh.'},
-    reviewedAdoptedHistorySha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
+    reviewedAdoptedHistorySha256: {...SHA256_SCHEMA,
       description: 'Check retained sources, displaced input and prior effects before using adoptedReview.sha256. Preserve the contract, pauses and pending effects.'},
     expectedRevision: {...TOKEN_BOUND,
       description: 'Current revision from inspect_task_state. No automatic refresh.'},
@@ -127,20 +128,22 @@ const MANAGE_TOOL = Object.freeze({
     inputs: {type: 'array', maxItems: 100, items: {type: 'string', minLength: 1, maxLength: 4096},
       description: 'Required for bind. List all protected inputs. Use [] for no protected inputs. Reconcile removals.'},
     outputs: {type: 'array', minItems: 1, maxItems: 100, items: OUTPUT_CHECK,
-      description: 'Required for bind. Reconcile prior checks first. Supply all output checks (one or more files). They are not inherited.'},
+      description: 'Required for bind. Review and supply all output checks. They are not inherited.'},
     nextAction: {type: 'string', minLength: 1, maxLength: 16384,
       description: 'Required for bind. Next authorized action.'},
     canContinue: {type: 'boolean',
-      description: 'Required for bind. True only for a safe, feasible, authorized next step. False while blocked. This flag never requests a turn or drives automatic execution. Pause, cancellation and completion have separate controls.'},
-    revisionReason: {type: 'string', minLength: 1, maxLength: 2048},
+      description: 'Required for bind. True only for a safe, feasible, authorized step. This flag never requests a turn or drives automatic execution. Pause, cancellation and completion have separate controls.'},
+    revisionReason: {type: 'string', minLength: 1, maxLength: 2048,
+      description: 'Required for changed output checks and for removing or rewording saved unresolved items.'},
     inputRevisions: {type: 'array', maxItems: 100, items: {type: 'object', properties: {
       path: {type: 'string', minLength: 1, maxLength: 4096}, observed: OBSERVED_FILE,
       reason: {type: 'string', minLength: 1, maxLength: 2048},
     }, required: ['path', 'observed', 'reason'], additionalProperties: false}},
     unresolved: {type: 'array',
       items: {type: 'string', minLength: 1, maxLength: 2048},
-      description: 'Omit to inherit. Allow 32 items or the saved interruption count within the same size limit. For long inputs, verify and bind the same receipt before reducing items. Older builds allow 32. Check their input recovery separately.'},
-    resumeReason: {type: 'string', minLength: 1, maxLength: 2048},
+      description: 'Omit to inherit. Limit 32 or the saved interruption count within the size limit. For long inputs, verify and bind the same receipt before reducing items. Older builds allow 32. Check recovery separately.'},
+    resumeReason: {type: 'string', minLength: 1, maxLength: 2048,
+      description: 'Only to lift a pause. Cite the authorization. Include revisionReason separately when required.'},
     reason: {type: 'string', minLength: 1, maxLength: 2048,
       description: 'Required for pause, unbound receipt retirement and user-cancelled retirement.'},
     disposition: {type: 'string', enum: ['user-cancelled'],

@@ -1327,10 +1327,12 @@ two endpoints remain in the view. Query results can include isolated nodes.
   file observations referenced by the graph.
   With `applicationGraphFocus: "docs/requirements.md"` use an exact path from
   the saved contract to see one input and the related outputs, or one output
-  and its input basis. The focused view omits open-item details. If a long
+  and its input basis. The focused view omits open items. Check
+  `fileDetails.omitted` before assuming the file list is complete. If a long
   task exceeds the graph response budget, `textDetails` reports shortened
   nodes. Each shortened node uses `textPreview` and keeps its exact checkpoint
-  reference. When interruptions have added many open items, dev.17 can
+  reference. Different items can have [identical previews](../research/evaluations/accord-toggle-v1.md#focused-read-3321).
+  Follow the reference to check the original. When interruptions have added many open items, dev.17 can
   shorten the previews further to keep every item and its source within
   32 KiB. It tries to keep the file checks too. If even the task relations
   and a nonempty preview per item cannot fit, the full graph is unavailable.

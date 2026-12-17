@@ -669,8 +669,9 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         _, listing, reply = [json.loads(line)['result'] for line in process.stdout.splitlines()]
         tool = next(tool for tool in listing['tools'] if tool['name'] == 'inspect_task_state')
-        self.assertIn('applicationGraph', tool['inputSchema']['properties'])
-        self.assertIn('applicationGraphFocus', tool['inputSchema']['properties'])
+        fields = tool['inputSchema']['properties']
+        self.assertIn('fileDetails', fields['applicationGraph']['description'])
+        self.assertIn('omits open items', fields['applicationGraphFocus']['description'])
         self.assertFalse(reply['isError'], reply)
         value = reply['structuredContent']
         graph = value['applicationGraph']

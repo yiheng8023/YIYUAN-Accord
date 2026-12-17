@@ -645,6 +645,9 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertNotIn('additional automatic continuation', feasibility)
         self.assertIn('no protected inputs', fields['inputs']['description'])
         self.assertIn('not inherited', fields['outputs']['description'])
+        self.assertIn('revisionReason', fields['resumeReason']['description'])
+        for term in ('output checks', 'unresolved'):
+            self.assertIn(term, fields['revisionReason']['description'])
         self.assertEqual(rows[3]['result']['structuredContent']['source']['threadId'], 'current-thread')
         self.assertEqual(rows[4]['error']['code'], -32601)
         self.assertTrue(rows[5]['result']['isError'])

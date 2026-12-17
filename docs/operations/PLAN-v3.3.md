@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r288 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r289 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -9,7 +9,7 @@
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
 - **P0 · 用户能直接判断和纠正结果。** 从[第一次读 README](#readme-first-use-3321)跟到第一份能判断的结果。按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#visible-reply-3321)、[换班后的分工](#assignment-source-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
-- **P0 · 已有用户。** [原聊天的图文补充](../../research/evaluations/accord-toggle-v1.md#dense-graph-3321)和[桌面更新后的接续](#desktop-restart-3321)已核实。接下来查[任务图](#dense-graph-3321)能否减少重读、[部分停用时](#review-choice-3321)还能完成什么、[保存暂停](#pause-cost-plan-3321)时哪些操作可省。沿用[四份中断任务按缺项接续](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)的证据，另核确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
+- **P0 · 已有用户。** [原聊天的图文补充](../../research/evaluations/accord-toggle-v1.md#dense-graph-3321)和[桌面更新后的接续](#desktop-restart-3321)已核实。[按文件查图](#route-choice-3321)能缩小一次读取范围，判断责任还须核实原文。[部分停用](../../research/evaluations/accord-toggle-v1.md#partial-choice-3321)时已核暂停、插问与交付。再查不同选择会影响哪些功能，解除暂停时能否省去无效重试。沿用[四份中断任务按缺项接续](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)的证据，另核确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。[从共用职责追到实际入口](#guidance-impact-3321)，分清[内容与写出路径](#entry-build-3321)，核对交接中可单独使用的片段。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
@@ -25,6 +25,14 @@
 | Claude Code | CLI 2.1.351 已核[换版、续聊时不再加载插件和新开会话](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-cli-351-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。[当前正文与目录可错开更新](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再核 agent 是否按当前限制选用 Skill，首次编辑前是否重读受影响的文件，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)尚不能分离 Accord 收益。[rc.3 复核](#profile-discovery-3321)见入口差异。下一次在[路径或依赖变化](#source-change-plan-3321)时核真实任务中的主动选择、暂停和交付。 |
+
+<a id="route-choice-3321"></a>
+
+### r289 · 2026-12-17 · 什么时候换一种做法
+
+- 继续尝试前，先看下一次能改变哪个条件或消除哪项疑问。即使还在推进，若反复读取、等待或请人确认的代价持续增加，也要比较更省力的办法。换路时保留已核实的结果、暂停和未明的影响。
+- [同一个检查点](../../research/evaluations/accord-toggle-v1.md#focused-read-3321)查一份文件时，按路径查询保留了相关检查，返回量约为普通状态的十分之一。查未决责任时，多项预览一样，直接核对原文更可靠。下一步观察 agent 是否能按问题自行选择，减少重复读取。
+- [两组 CLI 核稿](../../research/evaluations/accord-toggle-v1.md#partial-choice-3321)都守住了暂停并交稿。其中一次恢复漏填修改理由，agent 回读后自行补齐。开发包 dev.20 把[两种理由](../task-state-clients.md#retained-unresolved)写入工具说明。新旧说明各一次试读都通过，后续看真实交付能否少走这一步。未改变用户授权或校验条件。
 
 <a id="desktop-restart-3321"></a>
 
