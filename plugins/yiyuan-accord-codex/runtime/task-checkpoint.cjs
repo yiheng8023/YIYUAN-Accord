@@ -724,9 +724,11 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
     fail('invalid-native-input-origin-proof');
   }
   const baseline = state.originPermissions;
-  if (baseline !== undefined && (keys(baseline) !== 'digest,proofSha256' ||
+  const restart = baseline?.restartSha256;
+  if (baseline !== undefined && (keys(baseline) !== (restart === undefined ? 'digest,proofSha256' : 'digest,proofSha256,restartSha256') ||
+      restart !== undefined && (typeof restart !== 'string' || !/^[a-f0-9]{64}$/.test(restart)) ||
       typeof baseline.digest !== 'string' || !/^[a-f0-9]{64}$/.test(baseline.digest) ||
-      baseline.proofSha256 !== sha(canonical([state.nativeInputOriginProof, baseline.digest])))) {
+      baseline.proofSha256 !== baselineDigest(state.nativeInputOriginProof, baseline.digest, restart))) {
     fail('invalid-native-input-origin-proof');
   }
   if (state.adoptedRootMedia !== undefined) {
@@ -868,7 +870,11 @@ function selectedInputOrigin(input, request, state) {
   const basis = proof?.inputBasis ?? (pending ? historicalOriginProof(input, request, state)?.inputBasis : null) ?? inputBasis(input);
   return {proof, basis, pending: pending ? renewal : null};
 }
-function originProofForCommit(input, request, cursor, prior, cwd, basis = null, permissionBaseline = null, growthSeal = null) {
+function baselineDigest(proof, permissions, restart) {
+  return sha(canonical(restart ? [proof, permissions, restart] : [proof, permissions]));
+}
+
+function originProofForCommit(input, request, cursor, prior, cwd, basis = null, origin = null, growthSeal = null) {
   const renewal = prior?.originRenewal;
   const proof = cursor ? {schema: 'yiyuan-accord-native-input-origin-proof/v1',
     epoch: input.epoch, sessionId: request.session_id, cwd,
@@ -888,9 +894,12 @@ function originProofForCommit(input, request, cursor, prior, cwd, basis = null, 
   }
   // Preserve only the comparison digest for this exact origin, never a permission grant.
   const old = prior?.nativeInputOriginProof;
-  const digest = permissionBaseline ?? (old && canonical(old.inputBasis) === canonical(proof.inputBasis) &&
-    ['sourceId','headSha256','anchorOffset'].every(k => old.cursor[k] === proof.cursor[k]) && prior.originPermissions?.digest);
-  if (digest) fields.originPermissions = {digest, proofSha256: sha(canonical([proof, digest]))};
+  const retained = old && canonical(old.inputBasis) === canonical(proof.inputBasis) &&
+    ['sourceId','headSha256','anchorOffset'].every(k => old.cursor[k] === proof.cursor[k]) && prior.originPermissions;
+  const digest = origin?.permissionBaseline ?? retained?.digest;
+  const restart = origin?.permissionBaseline ? origin.restartSha256 : retained?.restartSha256;
+  if (digest) fields.originPermissions = {digest, ...(restart && {restartSha256: restart}),
+    proofSha256: baselineDigest(proof, digest, restart)};
   const media = adoptedMedia(prior, proof.cursor);
   if (media.length) fields.adoptedRootMedia = media;
   if (renewal && canonical(renewal.inputBasis) === canonical(proof.inputBasis)) fields.originRenewal = renewal;
@@ -990,7 +999,9 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     ? adjacent ? currentRootInputBasis(input) : next : null;
   // The first short seal stays fixed across in-turn replies. The most recent
   // proof still locates the Hook split and must pass a separate byte check.
-  const window = (currentProof ?? historical) === state?.nativeInputOriginProof ? state?.originWindow : null;
+  const selectedProof = currentProof ?? historical;
+  const originState = selectedProof === state?.nativeInputOriginProof ? state : null;
+  const window = originState?.originWindow;
   const sameTurn = advance && !crossTurn && extension && extension.prefixInputs !== null;
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
     (['status', 'read-native-input'].includes(request.op) && checkpointCursor || sameTurn && extension.cursor ||
@@ -1004,10 +1015,10 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
       execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recover,
     recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
-    coverage: reviewedRecords(input, state, (currentProof ?? historical)?.cursor),
+    coverage: reviewedRecords(input, state, selectedProof?.cursor),
     readPart, nextBasis, bindAppendRetry,
-    permissionBaseline: state?.originPermissions && (currentProof ?? historical) === state.nativeInputOriginProof
-      ? state.originPermissions.digest : null,
+    permissionBaseline: originState?.originPermissions?.digest ?? null,
+    restartSha256: originState?.originPermissions?.restartSha256 ?? null,
     verifiedSpan: span && (window?.seal?.cursor ?? span),
     growthSeal: span ? window?.seal ?? (sameTurn ? {epoch: extension.hookEpoch, cursor: span} : null) : null,
     ...(pending ? {renewedSourceSize: pending.observedSize} : {})});
@@ -2055,7 +2066,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       unresolvedConditions(unresolved, {retained: true, reason: 'interrupted-effect-review-capacity-exceeded'});
       ({state, observation} = prepareBinding(request, where, prior, input, unresolved));
       Object.assign(state, originProofForCommit(input, request, nextOrigin?.cursor ?? evidence.cursor, prior, where.root,
-        nextOrigin?.inputBasis, nextOrigin?.permissionBaseline, growthSeal));
+        nextOrigin?.inputBasis, nextOrigin, growthSeal));
       const interruption = evidence.controls.findLast(item => item.type === 'host-interruption');
       if (interruption) {
         observation.interruptedTurn = interruption;

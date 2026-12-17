@@ -894,8 +894,15 @@ function optionalClientId(value) {
   return value == null || boundedText(value, 200);
 }
 
+function rootAttribution(attribution, turn, trigger) {
+  return producerKeys(attribution, ['turn_id', 'root_turn_id', 'turn_trigger', 'parent_turn_id', 'initiating_agent_path'],
+    ['client_turn_id']) && optionalClientId(attribution.client_turn_id) &&
+    attribution.turn_id === turn && attribution.root_turn_id === turn &&
+    attribution.turn_trigger === trigger && attribution.parent_turn_id === null &&
+    attribution.initiating_agent_path === null;
+}
+
 function ordinaryRootStart(payload, binding, prior, trigger) {
-  const attribution = payload?.turn_attribution;
   return producerKeys(payload, ['type', 'turn_id', 'root_turn_id', 'turn_attribution', 'started_at',
     'collaboration_mode_kind'], ['model_context_window', 'thread_id', 'session_id', 'client_turn_id', 'trace_id']) &&
     optionalClientId(payload.client_turn_id) && optionalClientId(payload.trace_id) &&
@@ -903,12 +910,7 @@ function ordinaryRootStart(payload, binding, prior, trigger) {
     boundedText(payload.turn_id, 200) && payload.turn_id !== prior.closedTurn &&
     payload.root_turn_id === payload.turn_id && integer(payload.started_at) &&
     payload.collaboration_mode_kind === prior.mode &&
-    producerKeys(attribution, ['turn_id', 'root_turn_id', 'turn_trigger', 'parent_turn_id', 'initiating_agent_path'],
-      ['client_turn_id']) &&
-    optionalClientId(attribution.client_turn_id) &&
-    attribution.turn_id === payload.turn_id && attribution.root_turn_id === payload.root_turn_id &&
-    attribution.turn_trigger === trigger && attribution.parent_turn_id === null &&
-    attribution.initiating_agent_path === null;
+    rootAttribution(payload.turn_attribution, payload.turn_id, trigger);
 }
 
 function composerSettingsIdentity({reasoning_effort, collaboration_mode, ...settings}) {
@@ -2499,6 +2501,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const sealedThrough = seal && hooks.findIndex(item => item.epoch === seal.epoch);
   if (seal && sealedThrough < 0) return empty('native-captured-input-prefix-mismatch');
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = scan.permissionBaseline ?? null;
+  let retainedRestart = scan.restartSha256;
   let previousContext = null, permissionsChanged = false, guidance = null, environment = null;
   let permissionBody = null, pendingDirectory = null;
   let restarted = null, restartPrefixes = null, restartConflict = false;
@@ -2747,7 +2750,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
       if (stream.rootStart) {
         const root = stream.rootStart(line);
-        if (root?.conflict) return empty('native-input-current-turn-conflict');
+        if (root?.conflict || root && retainedRestart) return empty('native-input-current-turn-conflict');
         if (root) {
           taskStart = root.start;
           activeRootOffset = startOffset = root.offset;
@@ -3390,17 +3393,24 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (interrupted) interrupted.phase = 'start';
       latestSettings = applied?.settings;
     } else applied = null;
-    // The still-running, sealed source can compact before its first successor.
-    // Recover the already established root from this scan, then check the same six native frames.
-    const segment = (checkedGrowth && turn === binding.turnId || inRestart) &&
-      !chain && !update && !pendingResume && !interrupted && (rebuild || line.type === 'compacted');
+    // The origin of a Desktop restart may begin after task_started. Older
+    // checkpoints can establish its digest only inside a fully sealed rebuild.
+    const rebuilding = rebuild || line.type === 'compacted';
+    const attribution = rebuild ? rootEdge?.attribution : payload?.resume_metadata?.turn_attribution;
+    const restartAnchor = !taskStart && turn === binding.turnId && scan.permissionBaseline &&
+      (retainedRestart || attribution?.turn_trigger === UPDATE_TRIGGER);
+    if (restartAnchor && rebuilding && (!sealed && !retainedRestart ||
+        !rootAttribution(attribution, turn, UPDATE_TRIGGER) || previousContext?.root_turn_id !== turn ||
+        retainedRestart && sha(attribution) !== retainedRestart)) return empty('native-input-current-turn-conflict');
+    const segment = (checkedGrowth && turn === binding.turnId || inRestart || restartAnchor) &&
+      !chain && !update && !pendingResume && !interrupted && rebuilding;
     if (!rootEdge && line.type === 'compacted' &&
         (segment || freshRoot && turn === sealedPreviousTurn && prefixTurnMatched) &&
-        previousContext?.turn_id === turn && taskStart?.payload.turn_id === turn &&
-        activeRootOffset !== null && lastComposerClosure !== turn && latestSettings?.model === model &&
-        consistentComposerEffort(latestSettings) && checkpointPermissionsMatch(previousContext, latestSettings, 'settings')) {
+        previousContext?.turn_id === turn && lastComposerClosure !== turn && latestSettings?.model === model &&
+        consistentComposerEffort(latestSettings) && checkpointPermissionsMatch(previousContext, latestSettings, 'settings') &&
+        (restartAnchor || taskStart?.payload.turn_id === turn && activeRootOffset !== null)) {
       rootEdge = {turnId: turn, candidateModel: model, complete: true, context: previousContext, mode: turnMode,
-        attribution: taskStart.payload.turn_attribution, settings: latestSettings};
+        attribution: restartAnchor ? attribution : taskStart.payload.turn_attribution, settings: latestSettings};
     }
     if (freshRoot && extension.multipleRoots && (line.type === 'world_state' && payload?.full && rebuild?.step !== 1 ||
         line.type === 'compacted' && !rootEdge?.turnId)) return empty('native-input-current-turn-conflict');
@@ -3415,11 +3425,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           !unanswered.size && !ambiguousCalls && !unresolvedBoundary) {
         const next = {...binding, turnId: turn, model}, promptSha256 = hooks[inputIndex].promptSha256;
         stream.restartRoot();
-        renewalCandidate = {origin: {source: next, promptSha256, offset: row.offset},
+        renewalCandidate = {origin: {source: next, promptSha256, offset: row.offset,
+          restartSha256: rootAttribution(rootEdge.attribution, turn, UPDATE_TRIGGER) ? sha(rootEdge.attribution) : null},
           match: originMatcher(line, null, next, promptSha256, scan.retainedCursor.endOffset, true)};
       }
       if (segment && !rebuild) {
-        if (stream.extendRange) stream.extendRange(row.endOffset);
+        if (restartAnchor && !retainedRestart) retainedRestart = sha(rootEdge.attribution);
+        // A same-turn rebind can cover growth beyond the original short seal.
+        if (checkedGrowth) stream.extendRange(row.endOffset);
         if (!freshRoot) rootEdge = null;
       }
       if (context && !rootEdge.complete) rootEdge = {...rootEdge, complete: true, context: payload};
@@ -4235,7 +4248,7 @@ async function verifyLongInput(source, publish) {
     }
     let nextOrigin;
     if (advance) {
-      nextOrigin = {inputBasis: scan.nextBasis, permissionBaseline: origin.permissionBaseline,
+      nextOrigin = {inputBasis: scan.nextBasis, permissionBaseline: origin.permissionBaseline, restartSha256: origin.restartSha256,
         cursor: {...evidence.cursor, anchorOffset: origin.offset,
         signalsSha256: origin.signalsSha256, prefixSha256: nextDigest.digest('hex')}};
       delete evidence.independentOrigin;

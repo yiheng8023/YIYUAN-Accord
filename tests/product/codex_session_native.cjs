@@ -36,6 +36,18 @@ const canonical = value => JSON.stringify(value, function (_, child) {
     ? Object.fromEntries(Object.keys(child).sort().map(key => [key, child[key]])) : child;
 });
 
+function persistedToolsMatch(stored, requested) {
+  if (!Array.isArray(stored) || !Array.isArray(requested) || stored.length !== requested.length) return false;
+  return stored.every((tool, index) => {
+    const spec = requested[index];
+    if (!plain(tool) || !plain(spec)) return false;
+    // Codex 0.178 persists an omitted outputSchema as null on the tool itself.
+    const expected = tool.outputSchema === null && !Object.hasOwn(spec, 'outputSchema')
+      ? {...spec, outputSchema: null} : spec;
+    return canonical(tool) === canonical(expected);
+  });
+}
+
 function inside(root, value, name) {
   const resolved = path.resolve(text(value, name));
   const relative = path.relative(root, resolved);
@@ -213,7 +225,7 @@ function sourceOriginProof(priorRoot, source, scope, sessionsRoot) {
   }
   const session = sessionFileEvidence(source.sessionPath, sessionsRoot, threadId);
   if (canonical(session.tools) !== canonical(['accord_request_handoff', 'accord_inspect_context']) ||
-      canonical(session.meta.payload.dynamic_tools) !== canonical(starts[0].params.dynamicTools)) {
+      !persistedToolsMatch(session.meta.payload.dynamic_tools, starts[0].params.dynamicTools)) {
     throw new Error('original source native tools are not confirmed');
   }
   return {requestId: start.id, threadId, sessionRelativePath: session.relativePath,
@@ -496,8 +508,7 @@ async function runRestore(config, connection, recorder, mono, wall, claimRequest
           facts.record.state.plan?.stateRef !== priorRecord.state.stateRef ||
           facts.record.state.target?.threadId !== threadId ||
           preSession.relativePath !== targetSessionNames[0] ||
-          canonical(preSession.meta.payload.dynamic_tools) !==
-            canonical(priorRecord.state.plan.target.dynamicTools) ||
+          !persistedToolsMatch(preSession.meta.payload.dynamic_tools, priorRecord.state.plan.target.dynamicTools) ||
           facts.record.state.connection?.connectionId === config.binding.connectionId) {
         throw new Error('restore-prepare facts differ from portable prior evidence');
       }
@@ -527,8 +538,7 @@ async function runRestore(config, connection, recorder, mono, wall, claimRequest
       }
       const sessionEvidence = sessionFileEvidence(after.path, config.restore.sessionsRoot, threadId);
       if (sessionEvidence.relativePath !== targetSessionNames[0] ||
-          canonical(sessionEvidence.meta.payload.dynamic_tools) !==
-            canonical(priorRecord.state.plan.target.dynamicTools) ||
+          !persistedToolsMatch(sessionEvidence.meta.payload.dynamic_tools, priorRecord.state.plan.target.dynamicTools) ||
           canonical(sessionEvidence.tools) !== canonical(['accord_request_handoff', 'accord_inspect_context'])) {
         throw new Error('restored persistent session metadata differs');
       }

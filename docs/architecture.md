@@ -318,16 +318,21 @@ Check the current invocation policy and any files the decision depends on.
 [What the host sent](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)
 
 **Empty first reply experiment (Pi 1.10.0).** For an isolated text-only
-request that requires a reply, an agent with authority for one extra model
-request can add `--no-session --no-tools --accord-require-reply=once` to a
-fresh trial with no other extensions or queued work. The default is off.
+request that requires a reply, an agent can add
+`--no-session --no-tools --accord-require-reply=once` to a fresh trial
+with no other extensions or queued work. The option is off by default.
+`once` allows one follow-up prompt after an empty reply. Pi can retry
+the original request or that follow-up. Even with the option off, Pi can
+retry the original. For a fixed request budget, enforce the limit across
+all attempts before starting the trial. [Request counts and examples](../research/evaluations/accord-toggle-v1.md#blocked-route-3321)
+
 A reply consisting only of whitespace, Unicode category C characters or
 default-ignorable code points counts as empty here. A variation selector
 alongside visible content stays intact. [Local checks](../research/evaluations/accord-toggle-v1.md#visible-reply-3321)
-document the limits. On an empty normal first stop, Pi can continue once
-with a custom message requesting the original answer. Never use this for
-intentional silence or to repeat an action. Preserve both attempts in the
-event record. Check the actual text even if Pi exits successfully.
+document the limits. Accord waits for Pi to finish recovery and check its
+queue before requesting the answer. Never use this for intentional silence
+or to repeat an action. Preserve the attempts in the event record. Check
+for an actual reply even if Pi exits successfully.
 [Trial and limits](../research/evaluations/accord-toggle-v1.md#duty-conditions-3321)
 
 **Preparing a file for someone else.** If the user asks to wait, first

@@ -5,7 +5,7 @@
   "status": "in-development",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "The maintainer selected development of 3.3.21 from the published 3.3.20 baseline. Qualify the five selected host adaptations separately. Preserve user settings, trust choices and previous release identities.",
+    "basis": "The maintainer selected 3.3.21 from the published 3.3.20 baseline and authorized publication after acceptance and release review. Qualify the five selected host adaptations separately. Preserve user settings, trust choices and previous release identities.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -29,7 +29,7 @@
     ],
     "conditionalRelease": {
       "target": "3.3.21",
-      "decision": "not-authorized",
+      "decision": "user-authorized-after-acceptance",
       "ready": false,
       "conditions": [
         "all-in-scope-changes-committed-and-exact-candidate-pushed",
@@ -40,7 +40,7 @@
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
-      "rule": "Development and host qualification only. Confirm the actual distribution scope before freezing or publishing. Cloud and Work Local remain exploratory."
+      "rule": "Qualify each host separately. Freeze the scoped candidate, verify the same commit in CI and complete independent review. Request the Antigravity release review on the pull request and pause for it. Resolve findings and verify the final target before publication. Cloud and Work Local remain exploratory."
     },
     "rule": "Follow PLAN current-work. Use controlled development profiles. Preserve the public install source until a new release is qualified. Personal trust stays with the user."
   },
@@ -54,7 +54,7 @@
     ],
     "additionalHostAdaptation": "qualification-only",
     "qualificationHosts": ["antigravity", "claude", "pi", "deepseek-harness"],
-    "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Qualify each additional host independently. If other work finishes first, wait for the current Antigravity review and resolve release findings before shipping. If collaboration stalls, reassess scope and alternative evidence. A preview alone does not block other hosts. Shared defects block affected distributions. Keep independent review for the release scope.",
+    "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Qualify each additional host independently. When other release work is complete, hand the frozen commit to Antigravity in the pull request and pause. Resolve review findings before shipping. A preview alone does not block other hosts. Shared defects block affected distributions. Keep independent review for the release scope.",
     "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.20",
+    "version": "3.3.21-dev.21",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.20",
-        "packageSha256": "3b5ed7ca6f16db9bff8a0997df28d101854e2a5b55583e080d64ed926f0623d6",
+        "packageVersion": "3.3.21-dev.21",
+        "packageSha256": "bc23847825ca902f66e991161d38a1bcd8dfdcd6c9cfe0b287502f1578e509fa",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6553600,
+      "maxProductCodeAndTestBytes": 6578176,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 31 KiB over r285 for paired deadline updates, interruption review and regression cases. Reuse the existing stream and compaction checks. A Desktop restart cannot supply a user receipt. Keep the 32, 96 and 256 MiB read limits, file and instruction limits and five percent reserve. Reassess the added code at freeze or when a native receipt covers this transition."
+      "rationale": "Allow 24 KiB over r289 for observed restart and transfer failures, the Pi text guard and their regressions. Reuse the existing reader, handoff fixtures and Pi event checks. Most growth covers boundary cases, including repeated seals, wrong inputs and changed CLI fields. Keep the 32, 96 and 256 MiB read limits, file and instruction limits and five percent reserve. Reassess at freeze and retire compatibility paths when supported hosts no longer need them."
     }
   },
   "source": {
@@ -6625,7 +6625,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.21 from published 3.3.20. Follow PLAN current-work and #first-reply-3321. Prioritize fewer corrections and missed deliveries across F01-F08. Preserve the user's expertise, pauses and authority. Check whether the first reply needs a tool before attempting an optional lookup. Verify use of required sources. Check final text and actual delivery separately for each requested turn. Compare the same failure across hosts before attributing its cause or changing shared guidance. Test release and reassignment independently against the original commitments. Test whether a reader can identify their own work from the current assignments. Preserve unknown owners. Compare excerpts against independent source decisions and keep both projections experimental. Compare disabled, current and compact entries within each host before testing a targeted safeguard. Record human and agent costs separately. Check Codex continuity, approval and silent-source execution. Prioritize Codex and Antigravity task evidence. Use Pi for the entry comparison and continue all five qualifications separately. Reuse existing graph relationships and fixtures before extending either. Keep independent checks, justify budget changes separately and preserve task deadlines and evidence validity. No calendar cutoff or publication authority.",
+    "work": "Develop 3.3.21 from published 3.3.20. Follow PLAN current-work and #first-reply-3321. Prioritize fewer corrections and missed deliveries across F01-F08. Preserve the user's expertise, pauses and authority. Check whether the first reply needs a tool before attempting an optional lookup. Verify use of required sources. Check final text and actual delivery separately for each requested turn. Compare the same failure across hosts before attributing its cause or changing shared guidance. Test release and reassignment independently against the original commitments. Test whether a reader can identify their own work from the current assignments. Preserve unknown owners. Compare excerpts against independent source decisions and keep both projections experimental. Compare disabled, current and compact entries within each host before testing a targeted safeguard. Record human and agent costs separately. Check Codex continuity, approval and silent-source execution. Prioritize Codex and Antigravity task evidence. Use Pi for the entry comparison and continue all five qualifications separately. Reuse existing graph relationships and fixtures before extending either. Keep independent checks, justify budget changes separately and preserve task deadlines and evidence validity. No calendar cutoff. Use only the conditional release authority and stop for the Antigravity review before any publication.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. When integrations matter, compare the host alone, the host with the relevant integrations, and the same setup with Accord. Attribute Accord effects only against a matched control. Reuse valid evidence and avoid repeating external effects. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6634,7 +6634,7 @@
     "currentHostBehavior": "unverified",
     "incrementalValue": "unverified",
     "candidateEligible": false,
-    "releaseIntent": "not-authorized"
+    "releaseIntent": "conditional-v3.3-release-after-acceptance"
   },
   "navigation": {
     "BASELINE": "docs/operations/BASELINE-v3.3.md",
@@ -6654,7 +6654,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r289",
+    "revision": "r290",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

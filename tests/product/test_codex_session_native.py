@@ -492,6 +492,20 @@ def _read_retained_session_ledger(root, *, include_fence=True, include_transfer_
         database.close()
 
 
+def _persisted_tools_match(stored, requested):
+    if not isinstance(stored, list) or not isinstance(requested, list) or len(stored) != len(requested):
+        return False
+    for tool, spec in zip(stored, requested):
+        if not isinstance(tool, dict) or not isinstance(spec, dict):
+            return False
+        # Codex 0.178 persists an omitted outputSchema as null on the tool itself.
+        if "outputSchema" in tool and tool["outputSchema"] is None and "outputSchema" not in spec:
+            spec = {**spec, "outputSchema": None}
+        if json.dumps(tool, sort_keys=True) != json.dumps(spec, sort_keys=True):
+            return False
+    return True
+
+
 def _raw_source_origin(requests, received, source, session_path: Path):
     starts = [row for row in requests if row.get("method") == "thread/start"]
     if len(starts) != 1:
@@ -513,7 +527,7 @@ def _raw_source_origin(requests, received, source, session_path: Path):
              and row.get("payload", {}).get("id") == thread_id]
     tools = metas[0].get("payload", {}).get("dynamic_tools") if len(metas) == 1 else None
     names = [item.get("name") for item in tools] if isinstance(tools, list) else None
-    if (tools != start.get("params", {}).get("dynamicTools")
+    if (not _persisted_tools_match(tools, start.get("params", {}).get("dynamicTools"))
             or names != ["accord_request_handoff", "accord_inspect_context"]):
         raise ValueError("original source persistent dynamic tools differ")
     return {"requestId": start["id"], "threadId": thread_id,
@@ -945,7 +959,7 @@ def _inspect_restore_evidence(root: Path, manifest: dict, post: dict,
     contexts = [row.get("payload", {}) for row in session_rows if row.get("type") == "turn_context"]
     expected_tools = prior_result.get("records", {}).get(transfer_id, {}).get(
         "state", {}).get("plan", {}).get("target", {}).get("dynamicTools")
-    if (len(metas) != 1 or metas[0].get("payload", {}).get("dynamic_tools") != expected_tools
+    if (len(metas) != 1 or not _persisted_tools_match(metas[0].get("payload", {}).get("dynamic_tools"), expected_tools)
             or not contexts or _recorded_relative(contexts[-1].get("cwd", ""), manifest) != ("workspace",)
             or contexts[-1].get("model") != "fixture-no-model"
             or contexts[-1].get("approval_policy") != "never"
@@ -1591,6 +1605,38 @@ class CodexSessionNativeOfflineTests(unittest.TestCase):
                 "id": source["threadId"], "dynamic_tools": tools[:1]}}) + "\n")
             with self.assertRaisesRegex(ValueError, "dynamic tools"):
                 _raw_source_origin([start], [reply], source, session)
+
+    def test_persisted_tools_allow_only_host_added_null_output_schema(self):
+        import subprocess
+        tools = [{"name": "accord_request_handoff", "inputSchema": {"type": "object"}},
+                 {"name": "accord_inspect_context"}]
+        stored = [{**tool, "outputSchema": None} for tool in tools]
+        typed = [{**tools[0], "outputSchema": {"type": "string"}}, tools[1]]
+        cases = [
+            (tools, tools, True), (stored, tools, True), (typed, typed, True),
+            (typed, tools, False), (stored, typed, False), (tools, stored, False),
+            (stored[::-1], tools, False), (stored[:1], tools, False),
+            ([{**stored[0], "extra": None}, stored[1]], tools, False),
+            ([{**stored[0], "inputSchema": {"type": "object", "outputSchema": None}},
+              stored[1]], tools, False),
+        ]
+        for actual, expected, matches in cases:
+            with self.subTest(actual=actual, expected=expected):
+                self.assertEqual(_persisted_tools_match(actual, expected), matches)
+        # Check both independent verifiers against the same wire-format cases.
+        script = r'''
+const fs = require('node:fs');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const match = new Function(source.slice(source.indexOf('function plain('),
+  source.indexOf('function inside(')) + ';return persistedToolsMatch;')();
+for (const [actual, expected, matches] of JSON.parse(fs.readFileSync(0, 'utf8'))) {
+  require('node:assert/strict').equal(match(actual, expected), matches);
+}
+'''
+        result = subprocess.run([shutil.which('node'), '-e', script,
+            str(ROOT / 'tests/product/codex_session_native.cjs')], input=json.dumps(cases),
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_source_restore_cli_modes_cannot_be_combined(self):
         with self.assertRaisesRegex(ValueError, "select one restore"):

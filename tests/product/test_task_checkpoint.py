@@ -5109,7 +5109,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_short_restart_rejects_extra_input(self):
         self.check_desktop_restart(True, short=True)
 
-    def check_desktop_restart(self, in_place, short=False):
+    def test_restart_compacts_again_only_after_sealing(self):
+        self.check_desktop_restart(True, short=True, rebuild_before_seal=False)
+
+    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5198,7 +5201,85 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self.assertTrue(denied['isError'])
                 self.assertEqual(self.state_snapshot(), saved)
                 self._truncate_at(transcript, cut)
-            return self.check_restart_reply(call, inspect, contract, directory, old, [restart, restart])
+                self.next_ordinal -= 1
+                # A retained context can lie beyond task_started. Old checkpoints
+                # need a second rebuild before the seal to prove its attribution.
+                def compact():
+                    now = datetime.now(timezone.utc)
+                    sequence = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(
+                        self, 'valid', context, settings_frame, start, now)
+                    sequence[1]['payload']['state']['permissions'] = dict(permissions, **added)
+                    self.append_numbered([dict(row, timestamp=now.isoformat()) for row in sequence])
+                if rebuild_before_seal:
+                    compact()
+            self.check_restart_reply(call, inspect, contract, directory, old, [restart, restart])
+            if short:
+                checkpoint = self.checkpoint_path()
+                bound = checkpoint.read_bytes()
+                stored = self.read_checkpoint()
+                baseline = stored['originPermissions']
+                restart_digest = baseline['restartSha256']
+                self.assertRegex(restart_digest, '^[0-9a-f]{64}$')
+                if not rebuild_before_seal:
+                    cut = transcript.stat().st_size
+                    compact()
+                    extra = self._read_tail(transcript, cut)
+                    marker = b'"turn_attribution": {'
+                    self.assertIn(marker, extra)
+                    for prop in (b'"client_turn_id": "other", ', b'"client_turn_id": "", ', b'"unknown": null, '):
+                        self._replace_tail(transcript, cut, extra.replace(marker, marker + prop, 1))
+                        self.assertFalse(inspect().get('latestNativeInputsComplete'), prop)
+                        self.assertEqual(checkpoint.read_bytes(), bound)
+                    self._truncate_at(transcript, cut)
+                    self.next_ordinal -= 6
+                baseline['restartSha256'] = '0' * 64
+                write_fixture_json(checkpoint, stored)
+                invalid = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
+                self.assertEqual(invalid.get('reason'), 'invalid-native-input-origin-proof')
+                del baseline['restartSha256']
+                legacy = [stored['nativeInputOriginProof'], baseline['digest']]
+                baseline['proofSha256'] = hashlib.sha256(json.dumps(
+                    legacy, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                write_fixture_json(checkpoint, stored)
+                pad(130)
+                at = transcript.stat().st_size
+                compact()
+                follow = 'after-restart'
+                text = 'Check again without lifting the pause.'
+                self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
+                    rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
+                    rollout_text_message(text)])
+                original = self._read_tail(transcript, at)
+                self.assertEqual(bool(inspect().get('latestNativeInputsComplete')), rebuild_before_seal)
+                if not rebuild_before_seal:
+                    checkpoint.write_bytes(bound)
+                saved = self.state_snapshot()
+                for field in (b'app_update_resume', permissions['instructions'].encode(), b'ContextCompaction'):
+                    self.assertIn(field, original)
+                    self._replace_tail(transcript, at, original.replace(field, b'x' * len(field), 1))
+                    self.assertFalse(inspect().get('latestNativeInputsComplete'), field)
+                    self.assertEqual(self.state_snapshot(), saved)
+                self._replace_tail(transcript, at, original)
+                fresh = inspect()
+                self.assertTrue(fresh.get('latestNativeInputsComplete'), fresh.get('reason'))
+                self.assertEqual([r['turnId'] for r in fresh['records']], [restart, restart, follow])
+                follow_contract = dict(contract, unresolved=stored['unresolved'])
+                reply = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'],
+                             expectedRevision=3, **follow_contract)
+                self.assertFalse(reply['isError'], self._sc(reply))
+                current = self.read_checkpoint()
+                self.assertEqual((current['mode'], current['reason'], current['revision']), ('paused', 'Wait for the owner', 4))
+                self.assertEqual(current['unresolved'], stored['unresolved'])
+                proof = current['nativeInputOriginProof']
+                pinned = current.get('originPermissions', {}).get('restartSha256')
+                if proof['inputBasis']['source']['turnId'] == restart:
+                    self.assertEqual(proof['cursor']['anchorOffset'], stored['nativeInputOriginProof']['cursor']['anchorOffset'])
+                    self.assertEqual(pinned, None if rebuild_before_seal else restart_digest)
+                else:
+                    self.assertEqual(proof['inputBasis']['source']['turnId'], follow)
+                    self.assertIsNone(pinned)
+                self.assertTrue(inspect().get('latestNativeInputsComplete'))
+            return
         denied = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, **contract)
         self.assertTrue(denied['isError'])
         self.assertEqual(self.state_snapshot(), saved)
@@ -5541,6 +5622,12 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertTrue(inspect()['nativeInputEvidence']['latestNativeInputsComplete'])
 
     def test_long_active_turn_rechecks_seal_before_advancing_to_an_adjacent_root(self):
+        self.check_long_active_turn(rebind=False)
+
+    def test_same_turn_rebind_preserves_a_rebuild_beyond_the_first_seal(self):
+        self.check_long_active_turn(rebind=True)
+
+    def check_long_active_turn(self, *, rebind):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()
         thread = self.turn_metadata['thread_id']
@@ -5570,27 +5657,43 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         end = transcript.stat().st_size
         limit = 96 * 1024 * 1024
         self.assertGreater(end - cursor['anchorOffset'], limit)
-        self.assertTrue(evidence()['latestNativeInputsComplete'])
-        self.assertTrue(bind(3)['isError'])  # No oversized replacement of the same seal.
-        append_assistant_padding(transcript, 150)
-        self.assertGreater(transcript.stat().st_size - cursor['endOffset'], limit)
-        self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
-        self._truncate_at(transcript, end)
-        turn, text = 'adjacent', 'Continue the review.'
+        if not rebind:
+            self.assertTrue(evidence()['latestNativeInputsComplete'])
+            self.assertTrue(bind(3)['isError'])  # No oversized replacement of the same seal.
+            append_assistant_padding(transcript, 150)
+            self.assertGreater(transcript.stat().st_size - cursor['endOffset'], limit)
+            self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
+            self._truncate_at(transcript, end)
         stamp = datetime.now(timezone.utc)
         rebuilt = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(self, 'valid', rows[2]['payload'], applied, rows[1], stamp)
         self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rebuilt])
         frames = self._read_tail(transcript, end).replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
         self._replace_tail(transcript, end, frames)
         rebuild_end = transcript.stat().st_size
+        if rebind:
+            message = 'Keep the pause.'
+            self.submit_turn(old, message, [rollout_text_message(message)])
+            self.assertFalse(bind(3)['isError'])
+            current = self.read_checkpoint()
+            self.assertEqual(current['originWindow']['seal']['cursor'], cursor)
+            self.assertGreater(current['nativeInputOriginProof']['cursor']['endOffset'], rebuild_end)
+            self.assertEqual((current['mode'], current['unresolved']), ('paused', sealed['unresolved']))
+        saved = self.state_snapshot()
         # Exactly 96 MiB after the final CRLF. One extra byte needs another complete rebuild.
         overhead = len(json.dumps(rollout_item('message', role='assistant', content='')).encode()) + 1
-        append_assistant_padding(transcript, 384, width=limit // 384 - overhead)
+        reply_bytes = transcript.stat().st_size - rebuild_end
+        append_assistant_padding(transcript, 383, width=limit // 384 - overhead)
+        append_assistant_padding(transcript, 1, width=limit // 384 - overhead - reply_bytes)
         self.assertEqual(transcript.stat().st_size - rebuild_end, limit)
-        self.assertTrue(evidence()['latestNativeInputsComplete'])
+        result = evidence()
+        self.assertTrue(result.get('latestNativeInputsComplete'), result.get('reason'))
         with transcript.open('ab') as stream:
             stream.write(b'\n')
         self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
+        self.assertEqual(self.state_snapshot(), saved)
+        if rebind:
+            return
+        turn, text = 'adjacent', 'Continue the review.'
         next_start = rebuild_end + limit // 2
         self._truncate_at(transcript, next_start)
         directory = rollout_record('world_state', {'full': False, 'state': {'tools': {}}})

@@ -93,6 +93,10 @@ function serverRequest(id, method, params) {
     if (mode === 'proposal-unscoped') delete params.threadId;
     if (mode === 'proposal-no-call') delete params.callId;
     if (mode === 'proposal-bad-args') params.arguments = {};
+    if (mode === 'format-null') params.supportedResultFormat = null;
+    if (mode === 'format-structured') params.supportedResultFormat = 'structuredContent';
+    if (mode === 'proposal-unknown-format') params.supportedResultFormat = 'other';
+    if (mode === 'proposal-extra') params.unsupported = null;
   }
   emit({jsonrpc:'2.0', id, method, params});
 }
@@ -1046,8 +1050,19 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 replies = [frame for frame in result["serverResponses"] if frame["id"] == 102]
                 self.assertEqual(len(replies), 1 if mode == "decline-send-loss" else 0)
 
+    def test_proposal_accepts_optional_app_server_result_format(self):
+        for mode in ("format-null", "format-structured"):
+            with self.subTest(mode=mode):
+                result = self.run_case(mode)
+                self.assertNotIn("error", result)
+                self.assertEqual(result["first"]["status"], "transferred")
+                replies = [frame for frame in result["serverResponses"] if frame["id"] == 102]
+                self.assertEqual(len(replies), 1)
+                self.assertTrue(replies[0]["result"]["success"])
+
     def test_decline_validates_proposal_identity_before_calling_the_owner(self):
-        for mode in ("proposal-no-turn", "proposal-unscoped", "proposal-no-call", "proposal-bad-args"):
+        for mode in ("proposal-no-turn", "proposal-unscoped", "proposal-no-call", "proposal-bad-args",
+                     "proposal-unknown-format", "proposal-extra"):
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
                 self.assertEqual(result.get("error", {}).get("code"), "SERVER_REQUEST_FAILED")

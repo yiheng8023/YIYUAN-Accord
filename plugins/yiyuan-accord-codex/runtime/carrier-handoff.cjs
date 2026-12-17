@@ -243,8 +243,14 @@ function validateProposalRequest(value, plan, connectionBinding) {
     throw new TypeError('nativeRequest host/controller binding differs');
   }
   if (value.method !== 'item/tool/call') throw new TypeError('nativeRequest.method must be item/tool/call');
-  exactKeys(value.params, ['threadId', 'turnId', 'callId', 'tool', 'arguments'], ['namespace'],
+  exactKeys(value.params, ['threadId', 'turnId', 'callId', 'tool', 'arguments'], ['namespace', 'supportedResultFormat'],
     'nativeRequest.params');
+  // App Server can advertise structured results. Keep the existing contentItems
+  // acknowledgement and verify its exact completion before transferring.
+  if (Object.hasOwn(value.params, 'supportedResultFormat') &&
+      ![null, 'structuredContent'].includes(value.params.supportedResultFormat)) {
+    throw new TypeError('unsupported dynamic tool result format');
+  }
   if (value.params.threadId !== plan.source.threadId || value.params.turnId !== plan.source.turnId) {
     throw new TypeError('nativeRequest source identity differs from the plan');
   }

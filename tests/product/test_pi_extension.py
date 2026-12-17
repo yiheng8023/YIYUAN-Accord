@@ -74,16 +74,52 @@ class PiExtensionTests(unittest.TestCase):
                   const events = {};
                   register({registerFlag(){}, getFlag:()=>flag, getActiveTools:()=>tools,
                     on(name, fn) {events[name] = fn; return () => delete events[name]}});
-                  const ctx = {sessionManager:{getSessionFile:()=>undefined}};
-                  events.before_agent_start({systemPrompt:"", messageType:"user"},ctx);
+                  const user = {role:"user",content:patch.input ?? [{type:"text",text:"Answer once."}]};
+                  const message = patch.message ?? {role:"assistant",stopReason:"stop",content:[]};
+                  const ctx = {sessionManager:{getSessionFile:()=>undefined, getBranch:()=>[
+                    ...(patch.prefix ?? []),
+                    {type:"message",message:user}, ...(patch.history ?? []), {type:"message",message}]}};
+                  if (patch.legacy) delete ctx.sessionManager.getBranch;
+                  events.before_agent_start({systemPrompt:"", messageType:"user", images:patch.images},ctx);
+                  if (patch.disabled) flag = "off";
+                  if (patch.activated) tools = ["read"];
                   if (again) events.before_agent_start({systemPrompt:"", messageType:"user"},ctx);
-                  const turn = {turnIndex:0, outcome:"completed", entries:[], toolResults:[],
-                    context:{llmMessages:[{role:"user"},{role:"assistant"}],pendingMessages:[]},
-                    message:{role:"assistant",stopReason:"stop",content:[]}, ...patch};
-                  const first = events.turn_end?.(turn,ctx);
-                  if (events.turn_end?.(turn,ctx)) throw Error("repeated continuation");
+                  const end = {outcome:"completed", entries:[], continue:false,
+                    context:{llmMessages:[user,message],pendingMessages:[],canContinue:false}, ...patch};
+                  const first = events.agent_before_settle?.(end,ctx);
+                  if (events.agent_before_settle?.(end,ctx)) throw Error("repeated continuation");
                   return first;
                 }
+                const failure = {type:"message",id:"e",message:{role:"assistant",stopReason:"error",content:[]}};
+                const remove = {type:"context_edit",targetId:"e",replacement:null};
+                if (!recover({history:[failure,remove]})?.continue) throw Error("missed recovered empty reply");
+                const image = {type:"image",mimeType:"image/png",data:"AA=="};
+                const mixed = [{type:"text",text:"Describe this."},image];
+                const resent = [];
+                for (const history of [[],[failure,remove]]) {
+                  if (!recover({history,images:[],input:"Answer once."})?.continue)
+                    throw Error("missed text-only reply");
+                  for (const [source, input] of Object.entries({
+                    attached:{images:[image],input:mixed}, start:{images:[image]}, projected:{input:mixed}
+                  })) {
+                    if (recover({history,...input})) resent.push((history.length ? "recovered-" : "first-") + source);
+                  }
+                }
+                if (resent.length) throw Error("retried image input: " + resent.join());
+                const prefix = [{type:"session_info",name:"Proofread"}];
+                if (!recover({prefix})?.continue || !recover({prefix,history:[failure,remove]})?.continue ||
+                    recover({prefix:[{type:"custom_message"}]})) throw Error("wrong named session decision");
+                const partial = {...failure,message:{...failure.message,content:[{type:"text",text:"draft"}]}};
+                for (const history of [[partial,remove], [failure,{...remove,targetId:"other"}],
+                    [failure,{...remove,replacement:{}}], [{type:"message",message:{role:"user"}}],
+                    [{type:"message",message:{role:"toolResult"}}], [{type:"custom_message"}]]) {
+                  if (recover({history})) throw Error("retried after ambiguous history");
+                }
+                if (recover({legacy:true}) || recover({disabled:true}) || recover({activated:true}) ||
+                    recover({outcome:"error"}) || recover({entries:[{}]}) ||
+                    recover({message:{role:"assistant",stopReason:"stop"}}) ||
+                    recover({message:{role:"assistant",stopReason:"stop",content:[{type:"toolCall"}]}}))
+                  throw Error("retried without evidence or authority");
                 const silent = {message:{role:"assistant",stopReason:"stop",content:[{type:"thinking"}]}};
                 const reply = text => recover({message:{role:"assistant",stopReason:"stop",content:[{type:"text",text}]}});
                 if (!reply("\\u034f\\u3164\\ufe0f\\u{e0100}")?.continue || reply("❤\\ufe0f"))
@@ -91,7 +127,7 @@ class PiExtensionTests(unittest.TestCase):
                 if (!recover()?.continue || !recover(silent)?.continue || recover({},["write"]) ||
                     recover({},[],"once",true) || [true,false,"false"].some(v=>recover({},[],v)) ||
                     recover({context:{pendingMessages:[{}]}}) ||
-                    recover({outcome:"aborted"}) || recover({turnIndex:1}) || recover({continue:true}) ||
+                    recover({outcome:"aborted"}) || recover({history:[failure]}) || recover({continue:true}) ||
                     recover({message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"ok"}]}}))
                   throw Error("wrong empty reply decision");
                 const base = "Host instructions.";

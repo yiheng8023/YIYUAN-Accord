@@ -50,10 +50,12 @@ For delegation, set and verify the role, history, model and effort. Consider
 an authorized fork when authentic shared history matters. Assign each branch
 a question, keep one writer and verify the results.
 
-Read each result in a batch. Retry transient failures when safe, and retry a
-blocked executor when conditions change. Reconcile unknown effects before
-replaying a write. Deliver what the available material supports and state any
-remaining gap. Respect user choices on trust, data, cost and effects.
+Read each result in a batch. When blocked, check what is still needed and
+what failed. If the executor cannot start, use another authorized route
+or wait for a changed condition before reusing it. Retry transient failures
+when safe. Reconcile unknown effects before replaying a write. Deliver what
+verified material supports and name any missing check. Respect user choices
+on trust, data, cost and effects.
 <!-- /accord -->
 
 Read the source fields and dependencies the decision needs. Read whole sources

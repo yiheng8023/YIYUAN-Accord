@@ -29,8 +29,13 @@ SCENARIO = r'''
 const {createExternalHandoff}=require(process.argv[1]);
 const {openCarrierRecorder}=require(process.argv[2]);
 const {createHash}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path');
 const mode=process.argv[4], calls=[], checks=[], source={kind:'codex-mcp-request-metadata',
  threadId:'external-root',sessionTreeId:'external-root',turnId:'external-turn',callId:'source-call'};
+const fileTask=mode.startsWith('silent-post-')||mode.endsWith('-post-input');
+const cwd=fileTask?path.join(path.dirname(process.argv[3]),'work'):process.cwd();
+if(fileTask)fs.mkdirSync(cwd);
+const output=path.join(cwd,'review.txt'),replyRequired=mode==='silent-post-reply-required';
 const basis={epoch:'input-1',revision:1,authorityRef:'authority-1',snapshotRef:'candidate-1',
  protectedInputsDigest:'a'.repeat(64),inputComplete:true,paused:false,recoveryRequired:false,
  sourceThreadId:source.threadId,sourceTurnId:source.turnId,
@@ -56,11 +61,21 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   if(beforeSend && mode!=='missing-request-ref')beforeSend(requestRef);
   calls.push({method,params});
   if(method==='thread/start')return {thread:{id:'fresh-target',ephemeral:false,status:{type:'idle'}},
-   cwd:mode==='different-checkout'?require('node:path').join(process.cwd(),'other-checkout'):process.cwd(),
+   cwd:mode==='different-checkout'?path.join(cwd,'other-checkout'):cwd,
    approvalPolicy:'never',sandbox:{type:'readOnly'}};
+  if(method==='configRequirements/read')return {requirements:null};
+  if(method==='thread/resume')return {thread:{id:'fresh-target',ephemeral:false},cwd,model:'fixture',
+   approvalPolicy:'never',sandbox:{type:'workspaceWrite',writableRoots:[],networkAccess:false,
+    excludeSlashTmp:true,excludeTmpdirEnvVar:true}};
   if(method==='thread/read')return {thread:{id:'fresh-target',ephemeral:false,status:{type:mode==='target-busy'?'active':'idle'}}};
   if(method==='turn/start'){
    turn++;if(mode==='ack-loss' && turn===2)throw Object.assign(Error('lost'),{code:'ACK_LOST'});
+   if(fileTask&&turn===3&&mode!=='silent-post-missing'){
+    const {state,lease}=recorder.read('transfer-1','review-scope');
+    if(!state.release||lease.writerThreadId!==params.threadId||params.sandboxPolicy.type!=='workspaceWrite')
+     throw Error('write outside released target scope');
+    fs.writeFileSync(output,mode==='silent-post-mismatch'?'draft\n':'final\n',{flag:'wx'});
+   }
    return {turn:{id:'turn-'+turn}};}
   if(method==='turn/interrupt')return {};
   throw Error('unexpected method');
@@ -71,13 +86,16 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   const input=calls.findLast(call=>call.method==='turn/start').params.input;
   const message={method:'item/completed',threadId,turnId,itemType:'userMessage',itemId:'user-item-'+turn,
     inputSha256:createHash('sha256').update(JSON.stringify(input)).digest('hex')};
-  const missing=turn===1&&mode==='missing-cold-input';
-  if(turn===1&&mode==='altered-cold-input'||turn===2&&mode==='altered-first-input')message.inputSha256='0'.repeat(64);
-  const duplicates=turn===1&&mode==='duplicate-cold-input'?[{...message,itemId:'other-input'}]:[];
+  const stage=['cold','first','post'][turn-1];
+  const missing=mode==='missing-'+stage+'-input';
+  if(mode==='altered-'+stage+'-input')message.inputSha256='0'.repeat(64);
+  if(mode==='unidentified-'+stage+'-input')message.itemId='';
+  const duplicates=mode==='duplicate-'+stage+'-input'?[{...message,itemId:'other-input'}]:[];
+  const silent=fileTask&&turn===3;
   await check();return {
   terminal:{method:'turn/completed',params:{threadId,turn:{id:turnId,status:mode==='interrupted-continuation'&&turn===2?'interrupted':'completed'}}},
-  output:turn===1&&mode==='empty-intake-output'?'':'fixed response '+turnId,
-  events:[...(missing?[]:[message]),...duplicates,{method:'item/completed',threadId,turnId,itemType:'agentMessage'}]};},
+  output:turn===1&&mode==='empty-intake-output'||silent?'':'fixed response '+turnId,
+  events:[...(missing?[]:[message]),...duplicates,{method:'item/completed',threadId,turnId,itemType:silent?'fileChange':'agentMessage'}]};},
   async close(){closeCount++;
    if(mode==='cancel-write-transition'&&closeCount===1){
     queueMicrotask(()=>{cancellation=operation.cancel('cancel during old peer closure');});await new Promise(setImmediate);}
@@ -102,13 +120,19 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
      nativeFactory:async()=>{factoryStarted=true;factoryCount++;factoryEntered();
      if(mode==='late-factory')return factoryGate;
      if(mode==='factory-clock-expired')clock=6000;
-     return native;},
-   verify:async(stage,review,facts)=>{checks.push(stage);return {decision:mode==='review-denied'&&stage==='commit'?'deny':'allow',evidenceRef:'independent-'+stage};}});
-  const preparing=operation.prepare({transferId:'transfer-1',scopeRef:'review-scope',cwd:process.cwd(),
+     return factoryCount===1?native:{...native,connectionId:'fixture-resumed'};},
+   verify:async(stage,review,facts)=>{
+     checks.push(stage);
+     if(stage==='result'&&fileTask&&(!fs.existsSync(output)||fs.readFileSync(output,'utf8')!=='final\n'||
+       replyRequired&&!review.postReleaseTurn.output))return {decision:'deny'};
+     return {decision:mode==='review-denied'&&stage==='commit'?'deny':'allow',evidenceRef:'independent-'+stage};}});
+  const preparing=operation.prepare({transferId:'transfer-1',scopeRef:'review-scope',cwd,
   model:'fixture',intake:'Inspect the candidate; do not review yet.',
-  continuation:'Review first bounded section.',postRelease:'Finish remaining review.',
+  continuation:'Review first bounded section.',postRelease:fileTask?
+   'Write final plus a newline to review.txt.'+(replyRequired?' Confirm in chat.':''):'Finish remaining review.',
     deadlineMs:Date.now()+(mode==='idle-deadline'?100:5000),
-    ...(mode==='cancel-write-transition'?{sandbox:'workspace-write',writeScope:{authoritySourceRef:'fixture',outputs:[]}}:{})});
+    ...(fileTask||mode==='cancel-write-transition'?{sandbox:'workspace-write',writeScope:{authoritySourceRef:'fixture',
+      outputs:fileTask?[{path:'review.txt',expectedSha256:null,expectedEffect:'Write final review after release'}]:[]}}:{})});
   if(mode==='late-factory'){
    await entered;
    const active=timers.filter(t=>!t.cleared);
@@ -145,9 +169,9 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   if(cancellation)await cancellation;
   let retry=null;
  if(mode==='ack-loss'){try{await operation.commit({evidenceRef:'no replay'});}catch(e){retry=e.code;}}
- if(mode.startsWith('settlement-')){try{await operation.release({evidenceRef:'no replay'});}catch(e){retry=e.code;}}
+ if(fileTask||mode.startsWith('settlement-')){try{await operation.release({evidenceRef:'no replay'});}catch(e){retry=e.code;}}
  let scope=null;
- if(settlements){const readback=recorder.read('transfer-1','review-scope');
+ if(settlements||operation?.inspect().release){const readback=recorder.read('transfer-1','review-scope');
    scope={settled:readback.settled,revision:readback.revision,writerThreadId:readback.lease.writerThreadId,
      activeTransferId:readback.lease.transferId};}
    console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,
@@ -191,7 +215,10 @@ class ExternalHandoffTests(unittest.TestCase):
                 cwd=ROOT, text=True, encoding="utf-8", capture_output=True, timeout=15,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            return json.loads(completed.stdout)
+            result = json.loads(completed.stdout)
+            output = Path(directory) / 'work' / 'review.txt'
+            result['file'] = output.read_bytes() if output.exists() else None
+            return result
 
     def test_fresh_target_continues_after_cooperative_release_and_closes(self):
         result = self.run_scenario()
@@ -261,6 +288,53 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertEqual(result['state']['sourceRecovery'], 'retained')
         self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
         self.assertNotIn('release', result['checks'])
+
+    def assert_single_post_release(self, result, *, settled):
+        self.assertEqual(result['state']['phase'], 'completed' if settled else 'held')
+        self.assertEqual(result['state']['release']['kind'], 'cooperative-duty-release')
+        self.assertEqual(result['state']['sourceRecovery'], 'controller-owned')
+        self.assertEqual(result['scope']['writerThreadId'], 'fresh-target')
+        self.assertEqual(result['scope']['activeTransferId'], None if settled else 'transfer-1')
+        self.assertEqual(result['scope']['settled'], settled)
+        self.assertEqual(result['settlements'], int(settled))
+        self.assertEqual(result['retry'], 'RELEASE_REVIEW_NOT_READY')
+        self.assertEqual(result['closeCount'], 2)
+        turns = [row['params'] for row in result['calls'] if row['method'] == 'turn/start']
+        self.assertEqual(len(turns), 3)
+        sent = json.dumps(turns[-1]['input'], separators=(',', ':')).encode()
+        return hashlib.sha256(sent).hexdigest()
+
+    def test_unverified_post_release_input_preserves_the_target_and_unreviewed_effects(self):
+        for issue, count in [('missing', 0), ('altered', 1), ('duplicate', 2), ('unidentified', 1)]:
+            with self.subTest(issue=issue):
+                result = self.run_scenario(f'{issue}-post-input')
+                self.assertEqual((result['error'] or {}).get('code'), 'TARGET_INPUT_UNVERIFIED')
+                self.assertEqual(result['file'], b'final\n')
+                digest = self.assert_single_post_release(result, settled=False)
+                pending = result['state']['pendingEffect']
+                self.assertEqual(pending['purpose'], 'post-release')
+                self.assertEqual(pending['terminal'], 'completed')
+                self.assertTrue(pending['effectsUnreviewed'])
+                self.assertEqual(len(pending['observedInputs']), count)
+                self.assertEqual(pending['expectedInputSha256'], digest)
+                if issue == 'altered':
+                    self.assertNotEqual(pending['observedInputs'][0]['inputSha256'], pending['expectedInputSha256'])
+                self.assertNotIn('result', result['checks'])
+
+    def test_silent_post_release_depends_on_the_independent_result_review(self):
+        for case, content in [('complete', b'final\n'), ('missing', None), ('mismatch', b'draft\n'),
+                              ('reply-required', b'final\n')]:
+            with self.subTest(case=case):
+                result = self.run_scenario(f'silent-post-{case}')
+                accepted = case == 'complete'
+                self.assertEqual(result['file'], content)
+                self.assertEqual((result['error'] or {}).get('code'), None if accepted else 'VERIFICATION_DENIED')
+                digest = self.assert_single_post_release(result, settled=accepted)
+                post = result['state']['postReleaseTurn']
+                self.assertEqual(post['output'], '')
+                self.assertTrue(post['observedAfterRelease'])
+                self.assertEqual(post['receipt']['inputSha256'], digest)
+                self.assertEqual(result['checks'].count('result'), 1)
 
     def test_final_scope_settlement_needs_exact_readback_and_is_never_replayed(self):
         for mode, code in (('settlement-ack-lost', 'SETTLE_ACK_LOST'),
@@ -462,7 +536,14 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
             self.assertTrue(result["rawClosed"]["closed"])
             self.assertFalse(result["rawClosed"]["forced"])
             requests = [json.loads(line) for line in log.read_text().splitlines()]
-            self.assertEqual(len([x for x in requests if x["method"] == "turn/start"]), 3)
+            turns = [x for x in requests if x["method"] == "turn/start"]
+            self.assertEqual(len(turns), 3)
+            receipt = result["state"]["postReleaseTurn"]["receipt"]
+            self.assertEqual(receipt["threadId"], turns[-1]["threadId"])
+            self.assertEqual(receipt["turnId"], "wire-turn-3")
+            self.assertEqual(receipt["itemId"], "user-item-3")
+            sent = json.dumps(turns[-1]["params"]["input"], separators=(",", ":")).encode()
+            self.assertEqual(receipt["inputSha256"], hashlib.sha256(sent).hexdigest())
             self.assertFalse(any(x["threadId"] == "source" for x in requests))
 
     def test_forced_exit_is_retained_and_not_reported_as_success(self):

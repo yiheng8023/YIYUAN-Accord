@@ -14,11 +14,11 @@ export default function accord(pi) {
   const framed = "<yiyuan_accord>\n" + section + "\n</yiyuan_accord>";
   const heading = parts[0].split("\n\n", 2).join("\n\n");
   const normalize = text => inline(text).replace(/\r\n/g, "\n");
-  // An isolated caller can budget one more text request. Normal sessions
-  // never register a turn boundary or incur its context projection.
+  // An isolated caller can budget one continuation. Normal sessions
+  // never register a settlement boundary or incur its context projection.
   const flag = "accord-require-reply";
   pi.registerFlag?.(flag, {type: "string", default: "off",
-    description: "Use =once for one extra request on an empty first reply with --no-tools --no-session"});
+    description: "Use =once for one text-only continuation after an empty reply with --no-tools --no-session (Pi may retry requests)"});
   let first = true, detach;
   function disarm() {
     detach?.();
@@ -28,21 +28,41 @@ export default function accord(pi) {
     disarm();
     if (!first) return;
     first = false;
-    if (event.messageType !== "user" || pi.getFlag?.(flag) !== "once" ||
+    if (event.messageType !== "user" || event.images?.length || pi.getFlag?.(flag) !== "once" ||
         ctx.sessionManager.getSessionFile() !== undefined || pi.getActiveTools().length) return;
-    detach = pi.on("turn_end", (turn, current) => {
+    // Pi can retry after turn_end(error). Only act after its recovery and queue handling.
+    detach = pi.on("agent_before_settle", (end, current) => {
       if (!detach) return;
       disarm();
-      const {context, message} = turn;
-      if (turn.turnIndex !== 0 || turn.outcome !== "completed" || current.signal?.aborted ||
-          current.sessionManager.getSessionFile() !== undefined ||
-          turn.continue || turn.entries.length || turn.toolResults.length || pi.getActiveTools().length ||
-          context?.pendingMessages.length !== 0 || context.canContinue ||
-          context.llmMessages.filter(m => m.role !== "system").map(m => m.role).join() !== "user,assistant" ||
-          message.role !== "assistant" || message.stopReason !== "stop" ||
-          !message.content.every(p => p.type === "thinking" ? !p.redacted :
-            p.type === "text" && typeof p.text === "string" &&
+      const {context} = end;
+      if (end.outcome !== "completed" || current.signal?.aborted || pi.getFlag(flag) !== "once" ||
+          current.sessionManager.getSessionFile() !== undefined || pi.getActiveTools().length ||
+          end.continue !== false || end.entries?.length !== 0 || context?.pendingMessages?.length !== 0 ||
+          context.canContinue !== false || !Array.isArray(context.llmMessages)) return;
+      const messages = context.llmMessages.filter(m => m?.role !== "system");
+      const [user, message] = messages;
+      // Pi normalizes attachments after before_agent_start. Check the actual input too.
+      if (messages.length !== 2 || user?.role !== "user" ||
+          !(typeof user.content === "string" || Array.isArray(user.content) && user.content.length &&
+            user.content.every(p => p?.type === "text" && typeof p.text === "string")) ||
+          message?.role !== "assistant" || message.stopReason !== "stop" || !Array.isArray(message.content) ||
+          !message.content.every(p => p?.type === "thinking" ? !p.redacted :
+            p?.type === "text" && typeof p.text === "string" &&
             !/[^\s\p{C}\p{Default_Ignorable_Code_Point}]/u.test(p.text))) return;
+      // The projection hides failed attempts. Permit only empty errors removed by Pi.
+      const branch = current.sessionManager.getBranch?.();
+      if (!Array.isArray(branch)) return;
+      const rows = branch.filter(e => e.type !== "model_change" && e.type !== "thinking_level_change" &&
+        e.type !== "session_info" && !(e.type === "message" && e.message?.role === "system"));
+      if (rows[0]?.type !== "message" || rows[0].message !== user ||
+          rows.at(-1).type !== "message" || rows.at(-1).message !== message) return;
+      for (let i = 1; i < rows.length - 1; i += 2) {
+        const failed = rows[i], edit = rows[i + 1];
+        if (failed.type !== "message" || failed.message?.role !== "assistant" ||
+            failed.message.stopReason !== "error" || !Array.isArray(failed.message.content) ||
+            failed.message.content.length !== 0 || edit.type !== "context_edit" || !failed.id ||
+            edit.targetId !== failed.id || edit.replacement !== null) return;
+      }
       return {continue: true, entries: [{type: "custom_message", customType: "accord-empty-reply",
         content: "The requested reply was empty. Answer the original request from the available material without tools.",
         display: false}]};

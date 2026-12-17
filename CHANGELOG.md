@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- Codex 桌面更新或长聊天多次重建后，agent 可以核对同一回合里追加的消息和图片，保留原来的暂停与未完事项。回退前请先让 agent [在副本里检查旧版能否接续](docs/task-state-clients.md#restart-origin-3321)。
+- 对接 Codex CLI 0.178.0 的交接请求格式。外部接收方在源端放手后还要核对实际收到的输入。只要求交文件时可以静默交付，仍须独立核对成品。
+- [两份实际核稿](research/evaluations/accord-toggle-v1.md#blocked-route-3321)说明了遇阻时如何换用现成材料、何时需要独立接手，以及额外尝试的成本。Pi 预览的可选空答补交只适用于纯文本，遇到图片不再追加续问。Pi 自身的重试仍可能再次发送输入。
+
 - 从 3.3.21-dev.2 起，Accord 以[英文元指导](product/skill-sources/meta-guidance.md)为准，提供[中文译文](product/skill-sources/meta-guidance.zh-CN.md)。元指导的判断原则保持不变。
 - 修复 Codex 检索 Skill 时短描述命中却显示为空的问题。匹配结果超出预览时，提示如何缩小范围或浏览更多描述。共享指引加入原生能力、Skill、MCP 和获准联网来源的按需比较。
 

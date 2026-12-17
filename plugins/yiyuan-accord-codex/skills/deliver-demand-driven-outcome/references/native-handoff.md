@@ -163,8 +163,12 @@ current MCP identity or write ownership.
 6. After verified target intake and any write preparation, `commit` conditionally transfers the durable
    writer lease and requests first useful continuation. Only after that work is
    verified, `release` records the source duty release and starts the specified
-   post-release work. Inspect and review the actual result and process closure
-   before settlement. Completion requires the recorder to return the same
+   post-release work. Check `postReleaseTurn.receipt` against the single
+   received user message, its ID and the expected input digest. A receiver
+   may deliver a file silently if the task permits it. Verify the requested
+   result and process closure before settlement. If the receipt is missing
+   or differs, keep the writer and inspect possible effects before retrying.
+   Completion requires the recorder to return the same
    completed transfer and the final scope writer. If settlement might have
    applied before the response was lost, reread the recorder and actual effects
    before any recovery. Queued requests, intake acknowledgments and source release

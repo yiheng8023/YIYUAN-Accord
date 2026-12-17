@@ -169,8 +169,8 @@ function createExternalHandoff(options) {
         : 'Continuation of the reviewed read-only intake. ') +
         'Follow only the authorized scope and preserve outstanding limits.\n' + JSON.stringify(continuation)}] : [];
     const nativeInput = [...copy(skillInput), ...scopeInput, ...bindingInput, {type: 'text', text: input}];
-    const expectedInputSha256 = coldBinding || supplementBinding || continuation ? inputDigest(nativeInput) : null;
-    if ((coldBinding || supplementBinding || continuation) && !expectedInputSha256) reject('TARGET_INPUT_UNSUPPORTED');
+    const expectedInputSha256 = inputDigest(nativeInput);
+    if (!expectedInputSha256) reject('TARGET_INPUT_UNSUPPORTED');
     const started = await request('turn/start', {threadId: state.target.threadId,
       input: nativeInput,
       sandboxPolicy: readOnlyIntake ? {type: 'readOnly'} : state.writePolicy?.sandbox || {type: 'readOnly'},
@@ -201,20 +201,20 @@ function createExternalHandoff(options) {
           event.method !== 'item/completed' || event.threadId !== activeTurn.threadId || event.turnId !== activeTurn.turnId)) reject('TARGET_EVIDENCE_UNAVAILABLE');
     const observation = {...activeTurn, output: result.output, events: result.events,
       terminal: terminal.params.turn.status, observedAfterRelease: state.release?.kind === 'cooperative-duty-release'};
-    if (expectedInputSha256) {
-      const received = result.events.filter(event => event.itemType === 'userMessage');
-      const inputVerified = received.length === 1 && text(received[0].itemId) && received[0].inputSha256 === expectedInputSha256;
-      if (!inputVerified || !text(result.output)) {
-        record({pendingEffect: {...state.pendingEffect, terminal: 'completed', effectsUnreviewed: true,
-          expectedInputSha256, observedInputs: received}});
-        reject(inputVerified ? 'TARGET_OUTPUT_UNAVAILABLE' : 'TARGET_INPUT_UNVERIFIED');
-      }
-      const receipt = {...activeTurn, itemId: received[0].itemId,
-        inputSha256: received[0].inputSha256, requestRef: state.lastNativeReceipt.request.requestRef};
-      if (coldBinding) observation.coldBinding = {...coldBinding, receipt};
-      else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
-      else observation.intakeContinuation = {...continuation, receipt};
+    const received = result.events.filter(event => event.itemType === 'userMessage');
+    const inputVerified = received.length === 1 && text(received[0].itemId) && received[0].inputSha256 === expectedInputSha256;
+    // Post-release work may deliver a file without a reply. The result reviewer checks the requested effect.
+    if (!inputVerified || (purpose !== 'post-release' && !text(result.output))) {
+      record({pendingEffect: {...state.pendingEffect, terminal: 'completed', effectsUnreviewed: true,
+        expectedInputSha256, observedInputs: received}});
+      reject(inputVerified ? 'TARGET_OUTPUT_UNAVAILABLE' : 'TARGET_INPUT_UNVERIFIED');
     }
+    const receipt = {...activeTurn, itemId: received[0].itemId,
+      inputSha256: received[0].inputSha256, requestRef: state.lastNativeReceipt.request.requestRef};
+    if (coldBinding) observation.coldBinding = {...coldBinding, receipt};
+    else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
+    else if (continuation) observation.intakeContinuation = {...continuation, receipt};
+    else observation.receipt = receipt;
     activeTurn = null;
     if (supplementBinding) {
       record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
