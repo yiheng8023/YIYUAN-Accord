@@ -1250,8 +1250,8 @@ class CodexLifecycleTests(unittest.TestCase):
             args, manifest = self.fixture(Path(tmp).resolve(), hot_reload=True,
                 hooks='{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"unchanged"}]}]}}')
             evidence, hot = Path(args.evidence), manifest["hotReload"]
-            old = str(Path(manifest["ownedRoots"]["home"]) / "plugins/cache/original")
-            new = str(Path(manifest["ownedRoots"]["home"]) / "plugins/cache/upgrade")
+            cache = Path(manifest["ownedRoots"]["home"]) / "plugins/cache"
+            old, new = str(cache / "original"), str(cache / "upgrade")
             thread, source_hash = "paused-thread", manifest["initialRootHashes"]["workspace"]["source.json"]
             key = lifecycle.PLUGIN_ID + ":hooks/hooks.json:user_prompt_submit:0:0"
             trust = {key: {"enabled": True, "trusted_hash": "unchanged-declaration-hash"}}
@@ -1267,9 +1267,7 @@ class CodexLifecycleTests(unittest.TestCase):
             def status(epoch, count, turn):
                 return self.paused_status(source_hash, epoch, count, currentInputReconciled=False,
                     hostObservationCurrent=True, hostObservation={"turnId": turn})
-            checkpoint = self.paused_status(source_hash, "fourth-input", 2)["checkpoint"]
-            prior = status("fourth-input", 2, "fourth-turn")
-            current_prior = prior
+            prior = current_prior = status("fourth-input", 2, "fourth-turn")
             inputs = [{"epoch": "original-input", "turnId": "third-turn", "prompt": lifecycle.PROMPT},
                       {"epoch": "fourth-input", "turnId": "fourth-turn", "prompt": "继续。"}]
             request_rows = [{"id": 1, "method": "turn/start", "params": {"threadId": thread}}]
@@ -1285,7 +1283,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 before_root = retained / "before-install-state"
                 if previous_after is None:
                     before_root.mkdir()
-                    lifecycle.save(before_root / "task.state.json", {"session": thread, "mode": "paused", "checkpoint": checkpoint})
+                    lifecycle.save(before_root / "task.state.json", {"session": thread, "mode": "paused", "checkpoint": prior["checkpoint"]})
                     lifecycle.save(before_root / "task.input.json", {"epoch": "fourth-input", "turnId": "fourth-turn",
                         "inputSource": "native-input-event", "nativeInputs": inputs})
                 else:
@@ -1319,10 +1317,23 @@ class CodexLifecycleTests(unittest.TestCase):
             request_rows.append({"method": "thread/unsubscribe", "params": {"threadId": thread}})
             native_root = evidence / "native/resumed"
             native_root.mkdir()
-            (native_root / "stdout.jsonl").write_text("\n".join(json.dumps(row) for row in native), encoding="utf-8")
             def check():
+                (native_root / "stdout.jsonl").write_text("\n".join(map(json.dumps, native)), encoding="utf-8")
                 lifecycle._inspect_hot_reload(manifest, old, thread, prior, provider_rows, request_rows, commands, resources)
             check()
+            error = {"kind": "error", "text": "plugin contents changed; hook approval required"}
+            run = {"eventName": "userPromptSubmit", "source": "plugin", "sourcePath": str(Path(new) / "hooks/hooks.json"),
+                   "status": "failed", "entries": [error]}
+            params = {"threadId": thread, "turnId": "hot-turn-0", "run": run}
+            event = {"method": "hook/completed", "params": params}
+            native.insert(1, event)
+            with self.assertRaisesRegex(ValueError, "UserPromptSubmit.*approval required"):
+                check()
+            for obj in (event, params, run, error):
+                for field in list(obj):
+                    with self.subTest(field=field), patch.dict(obj, {field: "other"}):
+                        check()
+            native.pop(1)
             # A wrong historical path is rejected even though the new path remains elsewhere in the request.
             original_request = provider_rows[4]["request"]
             provider_rows[4]["request"] = {"input": [*original_request["input"],

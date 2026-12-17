@@ -38,7 +38,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。已经安装的用户可直接看[更新步骤](#排查更新与退出)。
 
 1. 先确认你希望启用 Accord，且宿主和组织允许使用插件。若希望保持停用或当前不允许使用，到此即可。核对目标入口、运行时和配置目录，再对照正式发行的 tag 检查已有来源和插件版本。同名来源或已装版本不符时，先看[更新步骤](#排查更新与退出)。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 已登记目标来源就跳过这条命令。缺少来源时，你或已获授权的 agent 可用宿主的插件管理入口登记。若用终端，先确认它和目标入口使用同一 Codex 配置目录，包括自定义的 `CODEX_HOME`。如需旧版，请参阅 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. 已登记目标来源就跳过这条命令。缺少来源时，你或已获授权的 agent 可用宿主的插件管理入口登记。若用终端，先确认它和目标入口使用同一 Codex 配置目录，包括自定义的 `CODEX_HOME`。如需回退，请[先检查旧版能否接续](#排查更新与退出)，再看 [3.3.20 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
@@ -116,7 +116,7 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 
 回退到 3.3.19 前，在兼容版本中逐项核对并处置超额未决，减到 32 项及以下。先确认旧版能读检查点，再核对旧版能否续接实际输入。长转录仍受旧版读取上限约束。[检查点回退条件](task-state-clients.md#retained-unresolved)
 
-如果使用交权记录器且需要保留回退路径，请在使用 3.3.20 或更高版本首次写入前，创建并核验一份纳入已提交 WAL 数据的 v1 数据库快照。首次成功写入会升级为 v2。恢复 v1 快照前须另行核清此后的交权与文件写入。[记录器兼容说明](task-state-clients.md#写权属摘要与图投影边界)
+3.3.20 能读 v2 交权记录。若你还在使用 v1 数据库，且可能回退到 3.3.19 等仅支持 v1 的版本，请在 3.3.20 或更高版本首次写入前，让 agent 创建并核验包含已提交 WAL 数据的 v1 快照。首次成功写入会升级为 v2。恢复快照前，要核清此后的交权和文件写入。[记录器兼容说明](task-state-clients.md#写权属摘要与图投影边界)
 
 ### 版本与证据
 
@@ -142,6 +142,7 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 | 3.3.17 | 已核实配置 metadata 的兼容修复，补齐组合回归并隔离测试夹具前提。[发行源码](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17)为 `1fe60c2c7febd83c60287510873fe830642825f6`。1,492 项本地回归、三静态、四轴审阅及正式资格均通过。CI #1071 的 10 项通过，标签 CI #1072 补跑后累计 10 项通过。本机安装、当前聊天加载和用户手动允许新版 Hook 已核。详情见[收尾记录](operations/PLAN-v3.3.md#release-3.3.17-closeout)。 |
 | 3.3.18 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18)的精确源码为 `699b24c3092edbafc431f0760a539eeca3f175e3`。双语首页和架构图已更新，普通回执说明已精简。1,492 项本地回归、三项静态检查、独立审阅和正式验收通过，[CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) 全部 10 项通过。[标签 CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) 补跑后全部 10 项通过。每次更新仍需手动允许 Hook。 |
 | 3.3.19 | 桌面端的安装 Skill 可说明两种 Hook 允许入口，CLI 可用 `/hooks`。四条安装命令指向已核验的发行标签。[正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
+| 3.3.20 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)。ChatGPT/Codex 插件增加 Skill 目录检索、任务关系查询和长输入复核。 |
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
 
@@ -211,7 +212,7 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient. If you already use Accord, see the [update steps](#troubleshooting-updates-and-exit).
 
 1. Stop here if you want Accord to stay off or if the host or organization disallows plugins. Check the target entry, runtime and configuration directory. Compare the marketplace source and any installed version with the intended release tag. If a source with the same name points elsewhere or the installed version differs, follow the [update steps](#troubleshooting-updates-and-exit). Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Skip the command if the intended source is already registered. If it is missing, you or an authorized agent can add it through the plugin manager. Before using the terminal, make sure it uses the same Codex configuration directory as the target entry, including any custom `CODEX_HOME`. For the previous release, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Skip the command if the intended source is already registered. If it is missing, you or an authorized agent can add it through the plugin manager. Before using the terminal, make sure it uses the same Codex configuration directory as the target entry, including any custom `CODEX_HOME`. To roll back, [test recovery on a copy](#troubleshooting-updates-and-exit) before following the [3.3.20 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
@@ -294,7 +295,7 @@ Before update, rollback or removal, use a healthy executor independent of the pl
 
 Before rolling back to 3.3.19, use a compatible release to verify and resolve outstanding items until the checkpoint contains at most 32. Then verify that 3.3.19 can read the checkpoint and resume the actual input. Long transcripts remain subject to the older reader's limit. [Checkpoint rollback conditions](task-state-clients.md#retained-unresolved)
 
-If you use the handoff recorder and need a rollback path, create and verify a consistent v1 database snapshot including committed WAL data before the first write with 3.3.20 or later. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界) · [SDK recorder contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
+Version 3.3.20 reads v2 handoff records. If your database still uses v1 and you may need a v1-only release such as 3.3.19, have the agent create and verify a consistent v1 snapshot that includes committed WAL data before the first write with 3.3.20 or later. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界) · [SDK recorder contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
 
 ### Versions and evidence
 
@@ -320,6 +321,7 @@ The table links to the original records or closeout for each version. See the [p
 | 3.3.17 | Compatibility for verified configuration metadata, combination regressions and isolated test-fixture premises. The [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.17) points to `1fe60c2c7febd83c60287510873fe830642825f6`. All 1,492 local tests, three static checks, four-axis review and formal qualification passed. CI #1071 passed all ten jobs. Tag CI #1072 reached ten successful jobs after selective retries. Local installation, loading in the same chat and manual Hook allowance were verified. See the [release closeout](operations/PLAN-v3.3.md#release-3.3.17-closeout) for details. |
 | 3.3.18 | [Released](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18) from `699b24c3092edbafc431f0760a539eeca3f175e3`. Adds bilingual diagrams and shorter ordinary receipt guidance. All 1,492 local tests, three static checks, four-axis review and formal qualification passed. [CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) passed all ten jobs. All ten [tag CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) jobs passed after a selective retry. Review and manually allow Hooks after updating. |
 | 3.3.19 | The desktop onboarding skill identifies both hook approval controls. CLI users can review hooks with `/hooks`. All four installation examples select the verified release tag. [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
+| 3.3.20 | [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20). The ChatGPT/Codex plugin adds Skill catalog search, task graph queries and review of long inputs. |
 
 Original failures, versions, environments and conditions retain their identities. Later documentation does not move release tags or validate changed versions through an old PASS. Reuse common-mechanism evidence across CLI, SDK, desktop, IDE, Work or Remote after checking applicability and differences. When general upstream descriptions and specific build observations differ, preserve both and resolve their scope rather than treating either as an automatic override.
 

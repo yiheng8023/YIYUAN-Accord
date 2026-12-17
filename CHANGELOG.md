@@ -8,10 +8,10 @@
 
 - Codex 桌面更新或长聊天多次重建后，agent 可以核对同一回合里追加的消息和图片，保留原来的暂停与未完事项。回退前请先让 agent [在副本里检查旧版能否接续](docs/task-state-clients.md#restart-origin-3321)。
 - 对接 Codex CLI 0.178.0 的交接请求格式。外部接收方在源端放手后还要核对实际收到的输入。只要求交文件时可以静默交付，仍须独立核对成品。
+- Windows 默认沙箱在部分实测中未能启动命令。请先核对命令是否执行、成品是否生成，保留原权限。CLI 0.178.0 热更新后可能要求重新审阅 Hook，任务显示完成也要确认新输入已被接收。
 - [两份实际核稿](research/evaluations/accord-toggle-v1.md#blocked-route-3321)记录了遇阻时如何换用现成材料、何时需要独立接手，以及额外尝试的成本。没有证据表明启用后总能减少重试或用时。
 - Accord 以[英文元指导](product/skill-sources/meta-guidance.md)为准，提供[中文译文](product/skill-sources/meta-guidance.zh-CN.md)。元指导的判断原则保持不变。
 - 修复 Codex 检索 Skill 时短描述命中却显示为空的问题。匹配结果超出预览时，提示如何缩小范围或浏览更多描述。共享指引加入原生能力、Skill、MCP 和获准联网来源的按需比较。
-
 - 修复 Codex 在同一轮中刷新工作区 `AGENTS.md` 后，长聊天可能无法核对下一条用户输入的问题。读取器分别核实宿主刷新记录和用户输入回执，保留已有暂停与未决事项。[兼容性说明](docs/task-state-clients.md#同一轮中的工作区指引刷新)
 
 ### 源码预览与宿主观察

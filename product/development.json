@@ -140,7 +140,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.21",
-        "packageSha256": "e628a92c05bcd13c4dadf3ba302ecf24b8066fadc883d456f250bb69dbfd73c5",
+        "packageSha256": "d17433c00274fa96d24c57dbaf88f8a17aea818efe1e2e971fd0235dac6d6a1a",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6578176,
+      "maxProductCodeAndTestBytes": 6582272,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Allow 24 KiB over r289 for observed restart and transfer failures, the Pi text guard and their regressions. Reuse the existing reader, handoff fixtures and Pi event checks. Most growth covers boundary cases, including repeated seals, wrong inputs and changed CLI fields. Keep the 32, 96 and 256 MiB read limits, file and instruction limits and five percent reserve. Reassess at freeze and retire compatibility paths when supported hosts no longer need them."
+      "rationale": "Allow 28 KiB over r289. The first 24 KiB cover restart and transfer failures, Pi text handling and boundary tests. Four more KiB cover contradictory authorizations after a seal, older checkpoints and native Hook refusal tests. Share the paired input reader, permission guard and live and offline upgrade check. Keep 5% free, file and instruction limits and 32, 96 and 256 MiB read limits. Review compatibility paths when host support changes."
     }
   },
   "source": {
@@ -3620,7 +3620,7 @@
               ],
               "runner": "scripts/observe_codex_lifecycle.py",
               "caseFile": "scripts/observe_codex_lifecycle.py",
-              "caseSha256": "3b06b73a58febf805d6a18948b4b5854f462ac7760db889f5413af4a0e14dd01"
+              "caseSha256": "7957e2bd120b9cbd380bedd997df177186282051e0cae55bea248c559958cbb7"
             }
           },
           "id": "v33-codex-sdk-lifecycle-01",
@@ -3743,7 +3743,7 @@
               ],
               "runner": "scripts/observe_codex_lifecycle.py",
               "caseFile": "scripts/observe_codex_lifecycle.py",
-              "caseSha256": "3b06b73a58febf805d6a18948b4b5854f462ac7760db889f5413af4a0e14dd01"
+              "caseSha256": "7957e2bd120b9cbd380bedd997df177186282051e0cae55bea248c559958cbb7"
             }
           },
           "id": "v33-codex-sdk-scoped-exposure-01",
@@ -5415,25 +5415,24 @@
               "host": "codex",
               "entry": "cx-desktop",
               "entryProtocol": "app-server",
-              "runner": "scripts/observe_codex_lifecycle.py",
+              "runner": "scripts/observe_codex_entry.py",
               "caseFile": "product/cases/resource-environment-v3.3.json",
-              "caseSha256": "a3be50988068980bff3356f1f08b734dcbaa0908e1fd3d85ee50e1b4c9393c5c",
-              "codexVersion": "0.163.0",
-              "model": "gpt-6.1-sol",
-              "reasoning": "high",
+              "caseSha256": "319ba1ec2fdea3a20b1f72e33e4d00301772322f25abe753c6d44bcbf4e797d8",
+              "codexVersion": "0.178.0",
+              "model": "gpt-6.3-astra",
+              "reasoning": "medium",
               "worker": {
                 "entry": "cx-sdk",
                 "businessNetwork": false,
-                "model": "gpt-6.1-sol",
-                "reasoning": "high",
-                "cwdSha256": "40302db3dc4baab8128e19d4ea1bdcbb238c79a2a188718fba8fd49452eb62fb",
-                "businessWorkspaceSha256": "3c8dc5f9506db186e2f0dc5d3ea9d33dac2b66c254fc287adbd2ec65af112cfe",
+                "model": "gpt-6.3-astra",
+                "reasoning": "medium",
                 "approvalPolicy": "never",
-                "sandbox": "workspace-write",
+                "sandbox": "read-only",
                 "collaborationMode": "default",
-                "goalModeActive": false
+                "goalModeActive": false,
+                "ephemeral": true
               },
-              "promptSha256": "a5cf7d1be591c3c17a8ff619968d55957500d82d68a77667fb4d785812fb0aa1",
+              "promptTemplateSha256": "e2b139163ba47d45dc2634595a40e4b092eb94bcfca740e375ae1fd2fab3fdfd",
               "limits": {
                 "wholeWorkSeconds": 900,
                 "turnSeconds": 780,
@@ -5455,16 +5454,10 @@
                 "maxRetainedBytes": 67108864
               },
               "privateSources": {
-                "reference": "private:accord-resource-environment-20261018-01",
-                "callerSha256": "e16f867cfc2b291772adb8d03b3a75bef0de2cbbc7df7b372d578a5890a7c3a5",
-                "sourceOracleSha256": "99177b01ebd52f21f3fdde9aa80ccf5c55cc9548b334ad789df2db0054e5a152",
-                "expectedDataSha256": "1e10215c3f5abea8b7179185d4261bf2957655700943ed7dda462970ee42ce62",
-                "preparationManifestSha256": "3995db9090e923224e8306027c2ffa4bbfc200fe043ff506909d54204c7ddfff",
-                "rootEffectCheckerSha256": "dc7d1953e77793ebc2b2471b98c13b591ebf4edc4425e4f2569598c27b438557"
+                "binding": "Freeze actual caller, source oracle, expected data, workspace, resolved prompt, install and supervision hashes before dispatch. Verify them against the original files again at closeout. Keep private paths and thread IDs outside the repository."
               },
               "rootObservation": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "role": "Existing Desktop coordinator and sole shared repository/checkpoint writer; SDK actor alone writes the new business outputs."
+                "role": "Current Desktop coordinator verifies the case. The fresh SDK worker alone controls business outputs. Bind both identities before work."
               }
             },
             "prospectiveEpisode": "One new source-bound SDK task. Root observes from Desktop; this is not CLI delivery, surprise-failure discovery or full environment/lifecycle coverage.",
@@ -5586,25 +5579,24 @@
               "host": "codex",
               "entry": "cx-desktop",
               "entryProtocol": "app-server",
-              "runner": "scripts/observe_codex_lifecycle.py",
+              "runner": "scripts/observe_codex_entry.py",
               "caseFile": "product/cases/resource-environment-v3.3.json",
-              "caseSha256": "a3be50988068980bff3356f1f08b734dcbaa0908e1fd3d85ee50e1b4c9393c5c",
-              "codexVersion": "0.163.0",
-              "model": "gpt-6.1-sol",
-              "reasoning": "high",
+              "caseSha256": "319ba1ec2fdea3a20b1f72e33e4d00301772322f25abe753c6d44bcbf4e797d8",
+              "codexVersion": "0.178.0",
+              "model": "gpt-6.3-astra",
+              "reasoning": "medium",
               "worker": {
                 "entry": "cx-sdk",
                 "businessNetwork": false,
-                "model": "gpt-6.1-sol",
-                "reasoning": "high",
-                "cwdSha256": "40302db3dc4baab8128e19d4ea1bdcbb238c79a2a188718fba8fd49452eb62fb",
-                "businessWorkspaceSha256": "3c8dc5f9506db186e2f0dc5d3ea9d33dac2b66c254fc287adbd2ec65af112cfe",
+                "model": "gpt-6.3-astra",
+                "reasoning": "medium",
                 "approvalPolicy": "never",
-                "sandbox": "workspace-write",
+                "sandbox": "read-only",
                 "collaborationMode": "default",
-                "goalModeActive": false
+                "goalModeActive": false,
+                "ephemeral": true
               },
-              "promptSha256": "a5cf7d1be591c3c17a8ff619968d55957500d82d68a77667fb4d785812fb0aa1",
+              "promptTemplateSha256": "e2b139163ba47d45dc2634595a40e4b092eb94bcfca740e375ae1fd2fab3fdfd",
               "limits": {
                 "wholeWorkSeconds": 900,
                 "turnSeconds": 780,
@@ -5626,16 +5618,10 @@
                 "maxRetainedBytes": 67108864
               },
               "privateSources": {
-                "reference": "private:accord-resource-environment-20261018-01",
-                "callerSha256": "e16f867cfc2b291772adb8d03b3a75bef0de2cbbc7df7b372d578a5890a7c3a5",
-                "sourceOracleSha256": "99177b01ebd52f21f3fdde9aa80ccf5c55cc9548b334ad789df2db0054e5a152",
-                "expectedDataSha256": "1e10215c3f5abea8b7179185d4261bf2957655700943ed7dda462970ee42ce62",
-                "preparationManifestSha256": "3995db9090e923224e8306027c2ffa4bbfc200fe043ff506909d54204c7ddfff",
-                "rootEffectCheckerSha256": "dc7d1953e77793ebc2b2471b98c13b591ebf4edc4425e4f2569598c27b438557"
+                "binding": "Freeze actual caller, source oracle, expected data, workspace, resolved prompt, install and supervision hashes before dispatch. Verify them against the original files again at closeout. Keep private paths and thread IDs outside the repository."
               },
               "rootObservation": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "role": "Existing Desktop coordinator and sole shared repository/checkpoint writer; SDK actor alone writes the new business outputs."
+                "role": "Current Desktop coordinator verifies the case. The fresh SDK worker alone controls business outputs. Bind both identities before work."
               }
             },
             "prospectiveEpisode": "One new source-bound SDK task. Root observes from Desktop; this is not CLI delivery, surprise-failure discovery or full environment/lifecycle coverage.",
@@ -6654,7 +6640,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r291",
+    "revision": "r292",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

@@ -5112,7 +5112,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_restart_compacts_again_only_after_sealing(self):
         self.check_desktop_restart(True, short=True, rebuild_before_seal=False)
 
-    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True):
+    def test_sealed_restart_checks_later_input_and_permissions(self):
+        self.check_desktop_restart(True, short=True, rebuild_before_seal=False, append_after_bind=True)
+
+    def test_legacy_restart_checks_later_input_and_permissions(self):
+        self.check_desktop_restart(True, short=True, rebuild_before_seal=False, append_after_bind=True, legacy=True)
+
+    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False, legacy=False):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5213,6 +5219,54 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 if rebuild_before_seal:
                     compact()
             self.check_restart_reply(call, inspect, contract, directory, old, [restart, restart])
+            def store_legacy(stored):
+                baseline = stored['originPermissions']
+                del baseline['restartSha256']
+                fields = [stored['nativeInputOriginProof'], baseline['digest']]
+                baseline['proofSha256'] = hashlib.sha256(json.dumps(
+                    fields, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                write_fixture_json(self.checkpoint_path(), stored)
+
+            if append_after_bind:
+                cut, ordinal = transcript.stat().st_size, self.next_ordinal
+                prior = self.read_checkpoint()
+                if legacy:
+                    store_legacy(prior)
+                    self.assertTrue(inspect().get('latestNativeInputsComplete'))
+                contract.update(unresolved=prior['unresolved'])
+                def bind():
+                    return call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'],
+                                expectedRevision=3, **contract)
+                for frame in (completed_user_input(thread, restart, 'extra', 'Stop', 3, 4),
+                              rollout_record('turn_context', dict(context, thread_id='other')),
+                              rollout_record('turn_context', dict(context, approval_policy='on-request')),
+                              self.workspace_state()):
+                    self.append_numbered([frame])
+                    with self.subTest(frame=frame['type']):
+                        self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                        self.assertEqual(self.read_checkpoint(), prior)
+                    self._truncate_at(transcript, cut)
+                    self.next_ordinal = ordinal
+                text = 'Keep going.'
+                reply = self.submit_turn(restart, text, [
+                    self.native_message(restart, text, 'user.text', {'provenance': {'type': 'user'}})])
+                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                cut = transcript.stat().st_size
+                self.append_numbered([completed_user_input(thread, restart, 'ui-3', text, 3, 4),
+                    self.native_message(restart, reply['hookSpecificOutput']['additionalContext'],
+                                        'hooks.additional_context', hook_input_provenance())])
+                matched = self._read_tail(transcript, cut)
+                self._replace_tail(transcript, cut, matched.replace(text.encode(), b'Stop now.', 1))
+                for growth in (0, 130):
+                    pad(growth)
+                    self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                    self.assertTrue(bind()['isError'])
+                    self.assertEqual(self.read_checkpoint(), prior)
+                self._replace_tail(transcript, cut, matched)
+                self.assertFalse(bind()['isError'])
+                self.assertEqual(self.read_checkpoint()['mode'], 'paused')
+                self.assertTrue(inspect().get('latestNativeInputsComplete'))
+                return
             if short:
                 checkpoint = self.checkpoint_path()
                 bound = checkpoint.read_bytes()
@@ -5236,11 +5290,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 write_fixture_json(checkpoint, stored)
                 invalid = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
                 self.assertEqual(invalid.get('reason'), 'invalid-native-input-origin-proof')
-                del baseline['restartSha256']
-                legacy = [stored['nativeInputOriginProof'], baseline['digest']]
-                baseline['proofSha256'] = hashlib.sha256(json.dumps(
-                    legacy, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-                write_fixture_json(checkpoint, stored)
+                store_legacy(stored)
                 pad(130)
                 at = transcript.stat().st_size
                 compact()

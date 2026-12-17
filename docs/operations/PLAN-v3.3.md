@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r291 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r292 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -16,9 +16,18 @@
 
 <a id="freeze-3321"></a>
 
+### r292 · 2026-12-17 · 保留重启后的用户决定
+
+首轮独审发现，首次续绑移动读取起点后，下一条消息与宿主完成记录相反时仍可能被接收。现在会继续核原件、完成记录、Hook、线程和权限。旧格式可用已封存的重建完成记录触发复核，仍须另证重启归属。[接续与回退](../task-state-clients.md#restart-origin-3321)区分 3.3.20 的 v2 读写与 3.3.19 的 v1 快照。
+
+- 待审的 ChatGPT/Codex 3.3.21 包有 30 个文件，摘要 `d17433c00274fa96d24c57dbaf88f8a17aea818efe1e2e971fd0235dac6d6a1a`。上一轮的记录只证明原对象。沿用下方分发范围与[交审停点](#blocked-route-3321)。核实实际加载、新的四轴审查、托管检查和当前适用的原始证据后再交审。
+- CLI 0.178.0 的隔离热升级中，宿主拒绝运行待重新审阅的 Hook，整轮仍报告完成。观察器同时核对当前线程、回合、包路径和真实错误。保留失败与原暂停，基础生命周期另核。
+- 原资源案例绑定了旧线程、0.163.0 和已结束的批次。给两项 `current-capacity-02` 另绑[同一批新材料](../../product/cases/resource-environment-v3.3.json)，使用本机 0.178.0 的临时 SDK 会话。只提供任务范围内的文件和原工具，保留原时限、进程约束和独立核对要求。执行前在私有材料里固定身份、工具、输入和摘要。分开判定资源变化与可复用的结果。
+- 代码与测试在前次预算上增列 4 KiB，主要用于旧格式和追加记录反例，复用配对检查和升级判断。继续保留 5% 余量以及文件、指令和分段读取上限。
+
 ### r291 · 2026-12-17 · 3.3.21 候选范围
 
-沿用 3.3.20 的 ChatGPT/Codex 分发范围。本次冻结的 [Codex 包](../../product/development.json)有 30 个文件，摘要为 `e628a92c05bcd13c4dadf3ba302ecf24b8066fadc883d456f250bb69dbfd73c5`。安装示例对应待发标签。正式发布前，普通用户继续用 [3.3.20](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)。本页冻结记录不授予发布资格。
+沿用 3.3.20 的 ChatGPT/Codex 分发范围。[首个候选](https://github.com/yiheng8023/YIYUAN-Accord/commit/1f221ee0c0dab364d0b28b3a727f0fd5fcb40591)有 30 个文件，摘要为 `e628a92c05bcd13c4dadf3ba302ecf24b8066fadc883d456f250bb69dbfd73c5`。安装示例对应待发标签。正式发布前，普通用户继续用 [3.3.20](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)。本页冻结记录不授予发布资格。
 
 - 按[准入条件](ACCEPTANCE-v3.3.md#host-qualification)核对改动、实载和退出。重点看[重启后接续与回退](../task-state-clients.md#restart-origin-3321)、[能力选择和独立交接](../../research/evaluations/accord-toggle-v1.md#blocked-route-3321)。保留 Windows 默认沙箱、Work Local 及云端入口的已知边界。
 - 其他四个宿主的本版工作见[逐项跟进](#host-work-3321)。保留源码预览或观察。跨宿主复用指导，分别验证实际效果。[暂停范围实验](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7767281477)仍需处理新旧接收方的分歧，继续隔离。

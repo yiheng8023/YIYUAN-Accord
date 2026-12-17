@@ -2501,7 +2501,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const sealedThrough = seal && hooks.findIndex(item => item.epoch === seal.epoch);
   if (seal && sealedThrough < 0) return empty('native-captured-input-prefix-mismatch');
   let prefixTurnMatched = false, rootEdge = null, rebuild = null, permissionsHash = scan.permissionBaseline ?? null;
-  let retainedRestart = scan.restartSha256;
+  let retainedRestart = scan.restartSha256, sealedRebuild = false;
   let previousContext = null, permissionsChanged = false, guidance = null, environment = null;
   let permissionBody = null, pendingDirectory = null;
   let restarted = null, restartPrefixes = null, restartConflict = false;
@@ -2674,7 +2674,15 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const workspaceRefresh = kind === 'agents_md.instructions';
     const attrs = payload?.internal_chat_message_metadata_passthrough;
     const sealed = row.offset < scan.retainedCursor?.endOffset;
-    const inRestart = restarted && turn === restarted && lastComposerClosure !== turn;
+    // Moving the checkpoint past task_started retains the restart identity.
+    // The seal covers only the old prefix. Later records still need witnesses.
+    const sameSuffix = !sealed && turn === binding.turnId && lastComposerClosure !== turn;
+    const inRestart = restarted && turn === restarted && lastComposerClosure !== turn || sameSuffix && retainedRestart;
+    // Older anchors may start inside a rebuild. Its completion requires
+    // paired input checks, but never proves attribution or grants controls.
+    if (sealed && scan.permissionBaseline && hookAt === null && turn === binding.turnId &&
+        completedCompaction(line, binding.sessionId, turn)) sealedRebuild = true;
+    const checkRestart = inRestart || sealedRebuild && sameSuffix;
     const restartControls = inRestart || sealed && turn === binding.turnId && scan.permissionBaseline;
     const deadlineNotice = line.type === 'response_item' && payload?.role === 'developer' &&
       attrs?.content_item_kinds?.[0] === 'persistent_mode.turn_budget' && attrs.turn_id === turn && (hookAt !== null || restartControls);
@@ -2764,18 +2772,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const event = line.type === 'event_msg' ? payload?.type : null;
     // A producer-side witness without its human record cannot be explained
     // away by a restart. Let ordinary receipt matching handle other turns.
-    if (stream && !update && !restartWitness && (inRestart || !sealed && turn === binding.turnId)) {
+    if (!update && !restartWitness && (checkRestart || stream && !sealed && turn === binding.turnId)) {
       const kinds = attrs?.content_item_kinds;
       if (isUserMessageCompletion(line) || event === 'item_started' && payload.item?.type === 'UserMessage' ||
           isSessionInputHook(line, binding.sessionId) ||
           hasHooksAdditionalContext(line) && !isValidNonReceiptHostHook(line, turn, binding.sessionId) ||
           Array.isArray(kinds) && (kinds.includes(UPDATE_NOTICE) ||
-            inRestart && kinds.includes('permissions.approved_command_prefix_saved')) ||
+            checkRestart && kinds.includes('permissions.approved_command_prefix_saved')) ||
           line.type === 'turn_context' && previousContext && !sameCheckpointSettings(previousContext, payload) ||
           event === 'thread_settings_applied' && latestSettings &&
             canonical(payload.thread_settings) !== canonical(latestSettings)) restartConflict = true;
     }
-    if (inRestart && (restartConflict || gap || event === 'task_started' || event === 'turn_aborted' ||
+    if (checkRestart && (restartConflict || gap || event === 'task_started' || event === 'turn_aborted' ||
         scan.restartObservation && event === 'task_complete' || event === 'model_rerouted' ||
         line.type === 'turn_context' && rebuild?.step !== 2 ||
         event === 'thread_settings_applied' && rebuild?.step !== 3)) return empty('native-input-update-unproven');
@@ -3185,7 +3193,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       continue;
     }
-    if ((scan.restartObservation || checkedGrowth || crossExtension || sealed || ancestor || scan.adoptedReceipts) && line.type === 'world_state' && (payload?.full || Object.hasOwn(payload?.state ?? {}, 'permissions'))) {
+    const verifyRestartPermissions = scan.restartObservation || checkRestart;
+    if ((verifyRestartPermissions || checkedGrowth || crossExtension || sealed || ancestor || scan.adoptedReceipts) && line.type === 'world_state' && (payload?.full || Object.hasOwn(payload?.state ?? {}, 'permissions'))) {
       // A checked old prefix supplies the permission baseline. A later delta or
       // changed full snapshot invalidates it until a new checkpoint is bound.
       const permission = payload?.state?.permissions;
@@ -3202,7 +3211,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             rebuild?.step !== 1) return empty('native-input-update-unproven');
         restartPrefixes = null;
         permissionsHash = fingerprint;
-      } else if ((!scan.restartObservation || sealed) && !checkedGrowth && !freshRoot && !rebuild &&
+      } else if ((!verifyRestartPermissions || sealed) && !checkedGrowth && !freshRoot && !rebuild &&
           (!ancestor || sealed) && (ancestor || !scan.adoptedReceipts)) {
         permissionsHash = fingerprint;
         permissionBody = body;
@@ -3451,7 +3460,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           canonical(composerSettingsIdentity(payload.thread_settings)) !== canonical(composerSettingsIdentity(rootEdge.settings)))) {
       return empty('native-input-current-turn-conflict');
     }
-    if ((scan.restartObservation || restarted || checkedGrowth || rootEdge?.direct || rootEdge?.catalogOrdinal != null || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
+    if ((verifyRestartPermissions || restarted || checkedGrowth || rootEdge?.direct || rootEdge?.catalogOrdinal != null || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
     if (composerBoundary?.usageHash) {
       const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, composerBoundary, permissionsHash, previousContext);
@@ -3772,7 +3781,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
-      if (inRestart && !hostContext) {
+      if (checkRestart && !hostContext) {
         if (!hookMatch || !boundedText(expected.epoch, 200) || restartPrefixes || rebuild || gap ||
             rolloutUtcTime(line.timestamp) < activeContextAt) return empty('native-input-update-unproven');
         unsealedTriplet = {rows: [row], receipt: expected, binding: {...binding, turnId: turn, model}, restart: true};

@@ -63,7 +63,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.21 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.21 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
+1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.21 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需回退，请[先检查旧版能否接续](docs/user-guide.md#排查更新与退出)，再看 [3.3.20 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/README.zh-CN.md#开始使用)。
 
    ```sh
    codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21

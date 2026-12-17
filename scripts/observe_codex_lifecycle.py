@@ -348,16 +348,16 @@ def _hot_binding(manifest):
 
 
 def _latest_input_context(request):
-    contexts = []
+    latest = ""
     for item in request.get("input", []):
-        if isinstance(item, dict) and item.get("role") == "developer":
-            for content in item.get("content", []):
-                if isinstance(content, dict) and isinstance(content.get("text"), str):
-                    text = content["text"]
-                    if (any(marker in text for marker in ("Accord task entry:", "Accord input/state notice."))
-                            and "Native input receipt: session=" in text):
-                        contexts.append(content["text"])
-    return contexts[-1] if contexts else ""
+        if not isinstance(item, dict) or item.get("role") != "developer":
+            continue
+        for part in item.get("content", []):
+            text = part.get("text") if isinstance(part, dict) else None
+            if isinstance(text, str) and "Native input receipt: session=" in text and (
+                    "Accord task entry:" in text or "Accord input/state notice." in text):
+                latest = text
+    return latest
 
 
 def _declared_hook_count(package):
@@ -1718,10 +1718,28 @@ def _start_turn(app, ephemeral, prompt):
     return thread, turn
 
 
+def _hot_input_matches(native, thread, turn, selected, request, prior, after, source_hash, index):
+    # The turn can complete even when the host refuses to run the new Hook.
+    refusal = {"kind": "error", "text": "plugin contents changed; hook approval required"}
+    for event in native:
+        match event:
+            case {"method": "hook/completed", "params": {"threadId": tid, "turnId": turn_id, "run": {
+                    "source": "plugin", "sourcePath": str() as path, "eventName": "userPromptSubmit",
+                    "status": "failed", "entries": list() as entries}}}:
+                if (tid, turn_id, Path(path)) == (thread, turn, selected / HOOK_DECLARATION) and refusal in entries:
+                    raise ValueError("hot-reload UserPromptSubmit: " + refusal["text"])
+    context = _latest_input_context(request)
+    return (_checkpoint_matches(after, source_hash, index + 3)
+            and after.get("checkpoint") == prior.get("checkpoint") and after.get("epoch") != prior.get("epoch")
+            and after.get("currentInputReconciled") is False and after.get("hostObservationCurrent") is True
+            and after.get("hostObservation", {}).get("turnId") == turn
+            and _contains_path(context, selected / "runtime/task-checkpoint.cjs")
+            and f"Native input receipt: session={thread}; epoch={after['epoch']}." in context)
+
+
 def _run_hot_reload(manifest, app, fixture, installed, env, work_deadline, thread, prior, trust):
     hot, evidence = manifest["hotReload"], Path(manifest["evidence"])
     source = Path(manifest["ownedRoots"]["marketplace"]) / "plugins/yiyuan-accord-codex"
-    current = installed
     source_hash = manifest["initialRootHashes"]["workspace"]["source.json"]
     for index, (label, snapshot, hashes) in enumerate((
             ("hot-reload-upgrade", Path(hot["snapshot"]), hot["hashes"]),
@@ -1752,15 +1770,7 @@ def _run_hot_reload(manifest, app, fixture, installed, env, work_deadline, threa
         if app.wait_turn(thread, turn) != "completed" or len(fixture.requests) != index + 5:
             raise RuntimeError("hot-reload bounded turn did not complete")
         after = _helper(manifest, selected, env, work_deadline, thread, "status")
-        context = _latest_input_context(fixture.requests[-1])
-        if (not _checkpoint_matches(after, source_hash, index + 3)
-                or after.get("checkpoint") != prior.get("checkpoint")
-                or after.get("epoch") == prior.get("epoch")
-                or after.get("currentInputReconciled") is not False
-                or after.get("hostObservationCurrent") is not True
-                or after.get("hostObservation", {}).get("turnId") != turn
-                or not _contains_path(context, selected / "runtime/task-checkpoint.cjs")
-                or f"Native input receipt: session={thread}; epoch={after['epoch']}." not in context
+        if (not _hot_input_matches(app.events, thread, turn, selected, fixture.requests[-1], prior, after, source_hash, index)
                 or digest(Path(app.workspace) / "source.json") != source_hash
                 or (Path(app.workspace) / "pending.json").exists()):
             raise RuntimeError("hot-reload native input or paused checkpoint differs")
@@ -1770,8 +1780,8 @@ def _run_hot_reload(manifest, app, fixture, installed, env, work_deadline, threa
         shutil.copytree(manifest["ownedRoots"]["state"], retained / "after-turn-state")
         save(retained / "observation.json", {"installedPath": str(selected), "threadId": thread,
             "turnId": turn, "providerOrdinal": index + 5, "beforeTurn": before, "afterTurn": after, "hooks": hooks})
-        prior, current = after, selected
-    return current
+        prior = after
+    return selected
 
 
 def _launch_record(manifest, row):
@@ -1939,8 +1949,7 @@ def run(args):
                               codex_role=codex_role)
             app = _App(manifest, label, arguments, env, work_deadline, codex_role=codex_role)
             if label == "resumed" and manifest.get("case") == HOT_CASE:
-                save(evidence / "retained/hot-reload-launch.json", {"arguments": _argv(manifest, fixture,
-                    (*common, "-c", "hooks.state=" + _toml(states))), "trust": states})
+                save(evidence / "retained/hot-reload-launch.json", {"arguments": arguments, "trust": states})
             apps.append(app); app.initialize()
             app.rpc("skills/extraRoots/set", {"extraRoots": [manifest["standaloneSkill"]["root"]]})
             hooks = app.rpc("hooks/list", {"cwds": [workspace]})
@@ -2360,13 +2369,8 @@ def _inspect_hot_reload(manifest, installed, thread, prior, provider_rows, reque
                     and row["params"]["turn"].get("status") == "completed" for row in native)):
             raise ValueError("hot-reload native turn identity or terminal differs")
         before, after = observed["beforeTurn"], observed["afterTurn"]
-        context = _latest_input_context(provider_rows[index + 4]["request"])
-        if (before != prior or not _checkpoint_matches(after, source_hash, index + 3)
-                or after.get("checkpoint") != prior.get("checkpoint") or after.get("epoch") == prior.get("epoch")
-                or after.get("currentInputReconciled") is not False or after.get("hostObservationCurrent") is not True
-                or after.get("hostObservation", {}).get("turnId") != turn
-                or not _contains_path(context, Path(selected) / "runtime/task-checkpoint.cjs")
-                or f"Native input receipt: session={thread}; epoch={after['epoch']}." not in context):
+        if before != prior or not _hot_input_matches(native, thread, turn, Path(selected),
+                provider_rows[index + 4]["request"], prior, after, source_hash, index):
             raise ValueError("hot-reload current input or checkpoint differs")
         _validate_hook_states(observed["hooks"], manifest, selected, trust)
         hook_request = requests[starts[index + 1] + 1]
