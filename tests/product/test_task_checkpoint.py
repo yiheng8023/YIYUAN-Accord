@@ -5049,6 +5049,197 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         result = bind(self.read_receipt()['epoch'], 4)
         self.assertFalse(result['isError'], result)
 
+    def test_midturn_deadline_refresh_is_a_paired_host_control(self):
+        transcript, turn, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        mode = settings['collaboration_mode']
+        mode['settings']['reasoning_effort'] = 'persistent'
+        rows[2]['payload'].update(effort='persistent', collaboration_mode=mode)
+        self.write_rollout(transcript, rows)
+        contract = output_contract('Keep the result', 'Review the original')
+        epoch = self.read_receipt()['epoch']
+        self.assert_bound_and_paused(epoch, contract, reason='Wait')
+        before = self.input_evidence()
+        start = transcript.stat().st_size
+        note = self.native_message(turn, '<developer_instructions>The task deadline is 2036-12-31 01:02:03 UTC. '
+            'This replaces the previous task deadline.</developer_instructions>', 'persistent_mode.turn_budget', host_input_provenance())
+        delta = rollout_record('world_state', {'full': False, 'state': {'persistent_turn_budget': {'deadline': 'c'*40}}})
+        self.append_numbered([note, delta])
+        raw = self._read_tail(transcript, start)
+        message, directory = raw.splitlines(keepends=True)
+        ev = self.input_evidence()
+        self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
+        self.assertEqual(ev['records'], before['records'])
+        self.assertEqual(ev['pendingInputs'], [])
+        control = ev['controls'][-1]
+        self.assertEqual(control['section'], 'persistent_turn_budget')
+        self.assertIn('messageSha256', control)
+        self.assertFalse(ev['sourceReleaseAllowed'])
+        for bad in (directory, message, raw + raw, raw.replace(b'c'*40, b'bad'), raw.replace(b'01:02:03', b'25:02:03'),
+                    raw.replace(b'"ordinal": 200', b'"ordinal": 9007199254740991')
+                       .replace(b'"ordinal": 201', b'"ordinal": 9007199254740992'),
+                    raw.replace(b'"deadline":', b'"instructions": "extra", "deadline":'),
+                    raw.replace(b'"persistent_turn_budget":', b'"permissions": {}, "persistent_turn_budget":'),
+                    raw.replace(b'"turn_id": "'+turn.encode(), b'"turn_id": "foreign'),
+                    raw.replace(b'"ordinal": 201', b'"ordinal": 203')):
+            self.assertNotEqual(raw, bad)
+            self._replace_tail(transcript, start, bad)
+            self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
+        self._replace_tail(transcript, start, raw)
+        self.assert_bound(epoch, 2, **contract)
+        self.assertEqual(self.read_checkpoint()['mode'], 'paused')
+
+    def test_midturn_deadline_rejects_a_foreign_context(self):
+        transcript, turn, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        rows[2]['payload'].update(effort='persistent', thread_id='other', **settings)
+        self.write_rollout(transcript, rows)
+        self.append_numbered([
+            self.native_message(turn, '<developer_instructions>The task deadline is 2036-12-31 01:02:03 UTC. '
+                'This replaces the previous task deadline.</developer_instructions>', 'persistent_mode.turn_budget', host_input_provenance()),
+            rollout_record('world_state', {'full': False, 'state': {'persistent_turn_budget': {'deadline': 'c'*40}}}),
+        ])
+        self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
+
+    def test_persistent_desktop_update_is_not_a_user_receipt(self):
+        from tests.product.test_codex_context import LongCheckpointRecoveryTests
+        transcript, old, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        settings.update(reasoning_effort='persistent')
+        settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        settings_frame = applied_settings(self.turn_metadata['thread_id'], settings)
+        stamp = rows[0]['timestamp']
+        rows[1:2] = [dict(row, timestamp=stamp) for row in (settings_frame, started_root(old, 'composer', 1))]
+        rows[3]['payload'].update(effort='persistent', collaboration_mode=settings['collaboration_mode'])
+        permissions = {'instructions': 'a'*40, 'approved_command_prefixes': [['git', 'status']]}
+        rows.append(dict(self.workspace_state(), timestamp=stamp))
+        rows[-1]['payload']['state']['permissions'] = permissions
+        self.write_rollout(transcript, [dict(row, ordinal=i) for i, row in enumerate(rows)])
+        self.next_ordinal = len(rows)
+        contract = output_contract('Keep the result', 'Verify before continuing', unresolved=['Unknown prior effect'])
+        epoch = self.read_receipt()['epoch']
+        self.assert_bound_and_paused(epoch, contract, reason='Wait for the owner')
+        self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * 130)
+        restart = 'desktop-restart'
+        previous = self.native_message(restart, 'Removed', 'tools.removed_definition', host_input_provenance())
+        catalog = self.deferred_tools(restart)
+        meta = catalog['payload']['internal_chat_message_metadata_passthrough']
+        meta['content_item_kinds'][:0] = ['host_skills.instructions', 'permissions.approved_command_prefix_saved']
+        meta['content_item_metadata'][:0] = [{'provenance': {'type': 'skills'}}, host_input_provenance()]
+        catalog['payload']['content'] *= 3
+        notice = self.native_message(restart,
+            "<app_update_resume>The app restarted for an update and interrupted the previous turn. "
+            "Continue the user's unfinished task from where it stopped. Check what interrupted actions already did "
+            "before retrying them.</app_update_resume>", 'additional_content.app_update_resume', host_input_provenance())
+        notice['payload']['id'] = 'msg_restart'
+        context = dict(rows[3]['payload'], turn_id=restart, root_turn_id=restart)
+        added = {'approved_command_prefixes': [['git', 'status'], ['git', 'diff']]}
+        def delta(**state):
+            return rollout_record('world_state', {'full': False, 'state': state})
+        start = started_root(restart, 'app_update_resume', 2)
+        frames = [settings_frame, start, previous, catalog,
+            self.native_message(restart, 'Updated', 'persistent_mode.turn_budget', host_input_provenance()),
+            delta(environments={'subagents': ''}, host_skills={'entries': {}}, tools={},
+                  top_level_tools={'local': {'inspect': 'b'*40}}, permissions=added,
+                  persistent_turn_budget={'instructions': 'a'*40, 'deadline': 'c'*40}),
+            rollout_record('turn_context', context), notice,
+            delta(additional_context={'app_update_resume': ['d'*40, 'msg_restart']})]
+        pos = transcript.stat().st_size
+        self.append_numbered(frames)
+        self.turn_metadata['turn_id'] = restart  # No new Hook.
+        call = self.direct_state_caller(timeout=25)
+        saved = self.state_snapshot()
+        def inspect():
+            return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']['nativeInputEvidence']
+        stamp = datetime.now(timezone.utc)
+        rebuilt = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(
+            self, 'valid', context, settings_frame, start, stamp)
+        rebuilt[1]['payload']['state']['permissions'] = dict(permissions, **added)
+        self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rebuilt])
+        evidence = inspect()
+        self.assertEqual(evidence['reason'], 'native-input-update-review-required')
+        self.assertEqual(evidence['state'], 'unknown')
+        self.assertFalse(evidence.get('latestNativeInputsComplete'))
+        self.assertNotIn('cursor', evidence)
+        self.assertFalse(evidence['sourceReleaseAllowed'])
+        self.assertEqual(evidence['interruption']['previousTurnId'], old)
+        self.assertEqual(evidence['interruption']['turnId'], restart)
+        self.assertEqual(evidence['interruption']['businessEffects'], 'unverified')
+        directory = evidence['interruption']['permissionDirectory']
+        self.assertEqual(directory['controlDisposition'], 'host-approved-prefix-directory-requires-review')
+        denied = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, **contract)
+        self.assertTrue(denied['isError'])
+        self.assertEqual(self.state_snapshot(), saved)
+        original = self._read_tail(transcript, pos)
+        for part, new in ((b'Check what interrupted', b'Retry what interrupted'),
+                         (b'"msg_restart"]', b'"msg_unpaired"]'),
+                         (b'"inspect": "' + b'b'*40, b'"inspect": "ignored"'),
+                         (b'"deadline": "' + b'c'*40, b'"instructions": "ignored"'),
+                         (b'"permissions": {"instructions": "' + b'a'*40, b'"permissions": {"instructions": "' + b'e'*40),
+                         (b'"diff"', b'"push"')):
+            with self.subTest(part=part):
+                tampered = original.replace(part, new, 1)
+                self.assertNotEqual(original, tampered)
+                self._replace_tail(transcript, pos, tampered)
+                self.assertNotIn('interruption', inspect())
+                self.assertEqual(self.state_snapshot(), saved)
+        actual = [json.loads(line) for line in original.splitlines()]
+        changed = dict(rebuilt[1], payload={'full': True, 'state': {'permissions': dict(permissions, instructions='e'*40)}})
+        request, reply = self.read_exchange(old, 'old-call')
+        reply['payload']['internal_chat_message_metadata_passthrough']['thread_id'] = 'another-thread'
+        tools = delta(tools={}, top_level_tools={'local': {'inspect': 'c'*40}})
+        unexpected = self.native_message(restart, 'Unpaired', 'persistent_mode.turn_budget', host_input_provenance())
+        before = [dict(row, timestamp=actual[0]['timestamp']) for row in (rows[3], settings_frame)]
+        drift = [dict(row, ordinal=n) for n, row in enumerate(before + actual, actual[0]['ordinal'])]
+        self._replace_tail(transcript, pos, b''.join(json.dumps(r).encode() + b'\n' for r in drift)
+            .replace(b'"approval_policy": "never"', b'"approval_policy": "on-request"'))
+        self.assertNotIn('interruption', inspect())
+        later = actual[-1]['timestamp']
+        for index, extra in ((0, [request, reply]), (0, [changed]), (len(actual), [changed]),
+                (len(actual), [notice]), (len(actual), [unexpected]),
+                (len(actual), [self.deferred_tools(restart), dict(tools, turn_id='other')]),
+                (len(actual), [completed_user_input(self.turn_metadata['thread_id'], restart, 'unseen', 'Stop', 1, 2)]),
+                (len(actual), [self.native_message(restart, 'Unpaired', 'hooks.additional_context', hook_input_provenance())]),
+                (len(actual), [rollout_record('turn_context', dict(context, thread_id='another-thread'))]),
+                (len(actual), [start]), (len(actual), [rollout_event('task_complete', turn_id=restart)]),
+                (len(actual), [applied_settings(self.turn_metadata['thread_id'], dict(settings, approval_policy='on-request'))])):
+            extra = [dict(row, timestamp=actual[index]['timestamp'] if index < len(actual) else later) for row in extra]
+            candidate = actual[:index] + extra + actual[index:]
+            self._replace_tail(transcript, pos, b''.join(json.dumps(dict(row, ordinal=n)).encode() + b'\n'
+                for n, row in enumerate(candidate, actual[0]['ordinal'])))
+            with self.subTest(index=index, event=extra[-1]['payload'].get('type', extra[-1]['type'])):
+                self.assertNotIn('interruption', inspect())
+                self.assertEqual(self.state_snapshot(), saved)
+        self._replace_tail(transcript, pos, original)
+
+        # A subsequent ordinary root must have its own real receipt. Preserve
+        # the pause and add a review of the interrupted effect exactly once.
+        # Only the verified rebuild above can extend the initial 96 MiB span.
+        self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * 260)
+        follow = 'ordinary-followup'
+        text = 'Check the saved result.'
+        self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
+            rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
+            rollout_text_message(text)])
+        current = self.read_receipt()
+        ev = inspect()
+        self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
+        self.assertEqual([r['turnId'] for r in ev['records']], [old, follow])
+        bound = call('manage_task_state', action='bind', epoch=current['epoch'], expectedRevision=2, **contract)
+        self.assertFalse(bound['isError'], self._sc(bound))
+        review = self._sc(bound)['observation']['reviewAffectedWork']
+        self.assertIn('Review 1 host command prefix directory update ', review)
+        self.assertIn(directory['sourceRef'], review)
+        checkpoint = self.read_checkpoint()
+        self.assertEqual((checkpoint['mode'], checkpoint['revision']), ('paused', 3))
+        self.assertEqual(len(checkpoint['unresolved']), 2)
+        self.assertIn('Unknown prior effect', checkpoint['unresolved'])
+        self.assertIn('Desktop update interrupted', checkpoint['unresolved'][-1])
+        reread = inspect()
+        self.assertTrue(reread.get('latestNativeInputsComplete'), reread['reason'])
+        self.assertEqual([r['turnId'] for r in reread['records']], [follow])
+
     def test_retained_turn_requires_the_paired_persistent_deadline(self):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()

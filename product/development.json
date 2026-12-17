@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.17",
+    "version": "3.3.21-dev.18",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.17",
-        "packageSha256": "0d2a17e2c9113d838effb13bca268f0702b14940aaca8bb4891d7362a057cb7b",
+        "packageVersion": "3.3.21-dev.18",
+        "packageSha256": "7940c28ef6d2f88361993be76be3012b5662ed88ae02ced76cb704ce3cebd8ce",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -400,10 +400,10 @@
     ],
     "rule": "Reconcile only authorized changed and pending files. Preserve public release identities, historical results and prior quality floors. The r135 source changes provide a session-scoped Pi entry, independently buildable Claude inputs, and a reviewed ChatGPT/Codex onboarding edit. Keep new host logic and study materials outside the published package. Each observation retains its tested artifact and entry. The candidate and distribution decisions are recorded in PLAN.",
     "complexityBudget": {
-      "maxProductCodeAndTestBytes": 6521856,
+      "maxProductCodeAndTestBytes": 6553600,
       "maxTrackedFiles": 256,
       "maxPrimaryInstructionBytes": 36000,
-      "rationale": "Keep the r284 ceiling for in-turn recovery and dense task graphs. Use the existing graph format and 32 KiB response limit. Share preview checks across ordinary and interrupted tasks. Retain the five percent reserve, file count and instruction limits. Recheck at freeze."
+      "rationale": "Allow 31 KiB over r285 for paired deadline updates, interruption review and regression cases. Reuse the existing stream and compaction checks. A Desktop restart cannot supply a user receipt. Keep the 32, 96 and 256 MiB read limits, file and instruction limits and five percent reserve. Reassess the added code at freeze or when a native receipt covers this transition."
     }
   },
   "source": {
@@ -6654,7 +6654,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r285",
+    "revision": "r286",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

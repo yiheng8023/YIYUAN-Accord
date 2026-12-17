@@ -906,7 +906,7 @@ function capturedForScan(entries) {
 }
 
 function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null,
-    recover = null, {advance = false, bindAppendRetry = false} = {}) {
+    recover = null, {advance = false, bindAppendRetry = false, restartObservation = false} = {}) {
   const {proof: currentProof, basis, pending} = selectedInputOrigin(input, request, state);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
@@ -996,7 +996,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: extension?.cursor ?? retained ?? historical?.cursor, checkpointExtension: extension,
     checkpointCursor: checkpointCursor ?? (extension && retained),
-    ...(execution ? {recoveryExecution: execution} : {}),
+    ...(restartObservation ? {restartObservation, recoveryExecution: {...basis.source, turnId: request.nativeTurnId}} :
+      execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recover,
     recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
     coverage: reviewedRecords(input, state, (currentProof ?? historical)?.cursor),
@@ -1855,14 +1856,24 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   if (!where || !renewing && !reading && !reconciling && !inspecting && request.op !== 'bind') fail('native-input-recovery-basis-required');
   const {input, state: prior, inputHash, stateHash, adoptedProof, adoptedProofHash} = recoveryBasis(where);
   validateRecoveryIdentity(request, where, input, prior);
+  // A Desktop update can start a new host turn without a user Hook. Only a
+  // read-only inspection of the same bound epoch may look for that boundary.
+  const receiptTurn = input?.nativeInputReconciliation?.turnId ?? input?.hostObservation?.turnId ?? input?.turnId;
+  const restartObservation = inspecting && !watchExecutionSource && !request.evidenceCursor &&
+    text(receiptTurn) && request.nativeTurnId !== receiptTurn && request.currentHost?.turnId === request.nativeTurnId &&
+    input.inputSource === 'native-input-event' && !input.nativeControlRecovery && prior?.epoch === input.epoch;
   if (!prior || !input || needsInput(input) || input.interrupted ||
       (reading ? request.expectedReceiptEpoch !== input.epoch :
         request.epoch !== input.epoch || request.expectedRevision !== prior.revision) || !request.currentHost ||
-      request.nativeTurnId !== (input.nativeInputReconciliation?.turnId ?? input.hostObservation?.turnId ?? input.turnId)) {
+      request.nativeTurnId !== receiptTurn && !restartObservation) {
     fail('native-input-recovery-basis-required');
   }
   const {basis, proof: boundOrigin} = selectedInputOrigin(input, request, prior);
   const currentSource = input.nativeContextSource;
+  if (restartObservation && (!boundOrigin || basis.source.turnId !== receiptTurn ||
+      !currentSource || currentSource.turnId !== receiptTurn || !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath))) {
+    fail('native-input-recovery-basis-required');
+  }
   if (renewing) {
     const hist = historicalOriginProof(input, request, prior);
     if (hist && currentSource && !sameTranscript(currentSource.transcriptPath, hist.inputBasis.source.transcriptPath)) {
@@ -1947,7 +1958,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   }
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check,
-    {advance: !watchExecutionSource});
+    {advance: !watchExecutionSource, restartObservation});
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
   return proof.verify(async (evidence, verifyPrefix, sourceUnchanged, nextOrigin, growthSeal) => {
     check();
@@ -1972,6 +1983,13 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       const projected = recoveryBasis(where, basis => {
         if (!sameBasis(basis)) fail('recovery-source-changed');
         recheck();
+        if (restartObservation) {
+          const interruption = evidence.controls.find(item => item.section === 'app_update_resume' &&
+            item.previousTurnId === receiptTurn && item.turnId === request.nativeTurnId && item.receiptAbsent);
+          if (!interruption || !evidence.latestNativeInputsComplete) fail('native-input-recovery-basis-required');
+          return {state: 'unknown', reason: 'native-input-update-review-required', interruption,
+            sourceReleaseAllowed: false, latestNativeInputsComplete: false};
+        }
         if (!watchExecutionSource) return projectInputEvidence(evidence);
         const {state, reason, latestInputReconciled, latestNativeInputsComplete, pendingInputs} = evidence;
         return {state, reason, latestInputReconciled, latestNativeInputsComplete, pendingInputs: pendingInputs.map(() => null)};

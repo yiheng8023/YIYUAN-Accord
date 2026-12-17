@@ -760,6 +760,21 @@ their turn, user attribution, order and time through the previous close.
 All captured images still require review before the bind. The new turn
 must have its own verified start. [Examples and limits](task-state-clients.md#turn-reply-3321)
 
+An in-turn deadline refresh in persistent mode consists of a host message
+and the immediately following deadline digest. Both stay in the evidence.
+They add no user input and change no task permission.
+
+In dev.18, a Desktop update can interrupt a long task and start another
+turn without a user message. The Codex reader checks the old root, the
+ordered restart notices, the new context and the reference to the specific
+notice. It checks the updated prefix list against a complete rebuild with
+the original permission instructions. An inspection can then locate the
+interruption. It returns no usable cursor, keeps effects unverified and
+leaves the writer and pause unchanged. Only a subsequent, independently
+matched user turn can carry this history into a new binding. A reviewed
+rebuild can extend a read span within the existing total limit.
+[Recovery behavior](task-state-clients.md#desktop-restart-3321)
+
 A bind may move the origin to the next ordinary turn only after the old
 root closes and the new prompt can be proved independently. The new proof
 stays within 96 MiB. Optional checkpoint data in `originPermissions` binds
