@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r287 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r288 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -9,7 +9,7 @@
 基于 [3.3.20 正式版](#release-3.3.20) 持续改进。目标是让五个宿主的用户都能从可信来源安装、完成工作、升级和退出。各宿主单独准入，按通过且获准的范围发布，不设硬性发布日期。单一适配未达标时保留预览，共享问题只阻止受影响的分发。当前公开包仍为 ChatGPT/Codex。[长期工作](#research-3321) · [后续候选](#未来候选适配)
 
 - **P0 · 用户能直接判断和纠正结果。** 从[第一次读 README](#readme-first-use-3321)跟到第一份能判断的结果。按[跨宿主对照](#turn-delivery-3321)核[空答后的补交](#visible-reply-3321)、[换班后的分工](#assignment-source-3321)和[交接方向与条件](#handoff-direction-3321)。继续查[起步时编造原话](../../research/evaluations/accord-toggle-v1.md#first-idea-3321)和[重读后漏交付](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)。沿[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)核能力遗漏、自主恢复和后续复用。
-- **P0 · 已有用户。** [原聊天续绑](#source-change-plan-3321)后已读回[工作中途补入的原图](../../research/evaluations/accord-toggle-v1.md#dense-graph-3321)。跟进[应用重启后的实际接续](#desktop-restart-3321)，核[任务图](#dense-graph-3321)能否减少重复说明。[四份中断任务按缺项接续](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)。核[升级后的个人选择](#review-choice-3321)、[保存暂停时的重复操作](#pause-cost-plan-3321)，以及确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
+- **P0 · 已有用户。** [原聊天的图文补充](../../research/evaluations/accord-toggle-v1.md#dense-graph-3321)和[桌面更新后的接续](#desktop-restart-3321)已核实。接下来查[任务图](#dense-graph-3321)能否减少重读、[部分停用时](#review-choice-3321)还能完成什么、[保存暂停](#pause-cost-plan-3321)时哪些操作可省。沿用[四份中断任务按缺项接续](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)的证据，另核确需交权时的触发和续作。单列 Windows 默认沙箱。按实际职责复用共享核心和 Remote 通信证据。
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。[从共用职责追到实际入口](#guidance-impact-3321)，分清[内容与写出路径](#entry-build-3321)，核对交接中可单独使用的片段。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。其他工作并行推进，若提前就绪，等本轮协作完成并解决影响发布的问题后再发。若协作受阻，按实际影响和替代证据重新安排。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
@@ -22,23 +22,29 @@
 | --- | --- |
 | ChatGPT/Codex | 同一写者已续作。独立 CLI 已核[暂停、插问与获准交稿](#pause-cost-plan-3321)。核首次读取能否少走重复步骤，保留授权和用户补充。用普通工作记录需要交权的机会、自动交权成功、未触发及误触发，区分冷接收方首写与源释放后的续作。[Chat 与 Work 合并](#chat-entry-3321)后，按同一任务的编排、执行位置和插件加载情况核验。 |
 | Google Antigravity | [CLI 1.5.32 预览包校验](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#preview-target-3321)通过。[CLI 1.5.31 目录核对](#delivery-boundaries-3321)已能由调用方提供路径，[接班盲读](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#shift-read-3321)发现额外条件会改变决定。再查宿主能否首轮给出可直接使用的结果。复用 1.5.29 的升级与回退、[1.5.30 的开发包](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-dev4-3321)、[ACP 的拒写、暂停与获准编辑](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)及[入口段落对照](#scoped-changes-plan-3321)。按桌面、CLI 和 ACP 的差异补验。 |
-| Claude Code | CLI 2.1.348 已核[预览包、换版与停用后的请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
+| Claude Code | CLI 2.1.351 已核[换版、续聊时不再加载插件和新开会话](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-cli-351-3321)。再用真实任务检查 agent 能否分清历史和现状，保留暂停并完成获准的交付。桌面按入口差异补证。 |
 | Pi | [PR 交接](../../research/evaluations/accord-toggle-v1.md#pi-3321-pr-review)与[双语修订](../../research/evaluations/accord-toggle-v1.md#pi-3321-onboarding)未见稳定增益。[实机请求](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-lifecycle-3321)已核旁置提示。跟进[两项许可和首轮空答](#two-approvals-plan-3321)。另核[固定提示下两版职责冲突的处理](../../research/evaluations/accord-toggle-v1.md#action-changes-3321)。旧扩展若未检查专用区段，仍可能混载。[当前正文与目录可错开更新](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)。再核 agent 是否按当前限制选用 Skill，首次编辑前是否重读受影响的文件，初稿与修订都要保留原要求。 |
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)尚不能分离 Accord 收益。[rc.3 复核](#profile-discovery-3321)见入口差异。下一次在[路径或依赖变化](#source-change-plan-3321)时核真实任务中的主动选择、暂停和交付。 |
 
 <a id="desktop-restart-3321"></a>
 
+### r288 · 2026-12-17 · 更新后能否接着做
+
+- 用户只确认新版 Hook，没有重述任务。dev.19 在[原聊天](../../research/evaluations/accord-toggle-v1.md#desktop-live-3321)读到了这次确认。原写者对照任务图与中断记录核实结果，只结清新增的一项。47 项历史未决保留。可按图查回未决项原文，尚未测出能减少多少重读。
+- [Codex 两个隔离档案](../../research/evaluations/accord-toggle-v1.md#hook-update-3321)换版后均保留了各自停用的 Hook。另两个干净档案在未信任 Hook 时仍能列出 MCP 工具。[Claude Code 的本地固定回包对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-cli-351-3321)也显示，旧指引会留在恢复请求里。各宿主分别核对当前可用项、实际执行和成品变化。
+- 下次遇到部分停用，核实哪些工作能继续。若更新打断正在执行的操作，核实结果后只补缺项。遇到有必要交权的任务另查触发与续作。本次仅更新依据，开发包保持 dev.19。
+
 ### r287 · 2026-12-17 · 恢复工作时接收追加消息
 
 - r286 验证了重启后另起回合的路径。用户也会在 agent 工作时直接追加消息。原读取器无法区分重启和稍后发到同一回合的确认。
 - dev.19 [逐条核对追加消息](../task-state-clients.md#desktop-restart-3321)。[隔离复核](../../research/evaluations/accord-toggle-v1.md#desktop-restart-3321)保留了暂停与既有未决项。沿用 r286 的范围和预算。各宿主都要区分自动恢复、用户补充和操作结果，具体依据由适配层提供。
-- 从原聊天的下一次自然输入核对实际加载、读取起点与未决项。单独核实中断前后的结果，避免让用户重复说明或再次执行已完成的操作。
+- 当时还缺原聊天中的自然输入。后续[实机接续](../../research/evaluations/accord-toggle-v1.md#desktop-live-3321)补齐了实际加载、读取起点与未决项的证据。
 
 ### r286 · 2026-12-17 · 应用更新打断长任务
 
 - 原聊天已用 dev.16 续绑。工作中宿主刷新时限，随后桌面应用更新并换了回合，用户没有再发消息。旧读取器无法判断两次变化各自影响了什么。
 - dev.18 分开核对时限更新和[重启后的中断](../task-state-clients.md#desktop-restart-3321)。[原件副本和隔离用例](../../research/evaluations/accord-toggle-v1.md#desktop-restart-3321)分别验证只读定位和下次正常输入后的续绑。共享要求是保留原意、暂停和未决效果。各宿主按自己的记录核对中断与新输入。
-- 下一次真实输入到达时，用原聊天检查新起点、待复核操作及写权。沿用已确认的选择，避免让用户为恢复重述需求。代码和测试合计上限增加 31 KiB，保留 5% 余量和读取上限。候选冻结或宿主补齐原生回执时复查能否简化。
+- 当时待核的新起点、中断操作及写权见[原聊天后续结果](../../research/evaluations/accord-toggle-v1.md#desktop-live-3321)。代码和测试合计上限增加 31 KiB，保留 5% 余量和读取上限。候选冻结或宿主补齐原生回执时复查能否简化。
 
 <a id="dense-graph-3321"></a>
 
@@ -92,7 +98,7 @@
 ### r279 · 2026-12-16 · 用户只处理需要本人决定的部分
 
 - **为什么改。** [升级说明试读](../../research/evaluations/accord-toggle-v1.md#hook-choice-3321)出现了八项都点允许的建议。Codex 可能因插件随附脚本变化要求复审。是否需要用户操作取决于当前入口、待审内容和用户原有选择。
-- **改到哪里。** dev.14 对齐两个 README、用户指南和 Codex 安装指引。agent 核对实际执行，只在所需项待审时说明影响并请用户决定，保留拒绝和停用选择。运行时和 Hook 未改。下次实际升级核用户是否少做重复确认，以及部分授权下的交付。
+- **改到哪里。** dev.14 对齐两个 README、用户指南和 Codex 安装指引。agent 核对实际执行，只在所需项待审时说明影响并请用户决定，保留拒绝和停用选择。运行时和 Hook 未改。[后续升级](../../research/evaluations/accord-toggle-v1.md#hook-update-3321)已核停用选择。继续查重复确认和部分授权下的交付。
 - **接续边界。** [四种成品状态](../../research/evaluations/accord-toggle-v1.md#resume-files-3321)均能保留正确文件，读不到的先保留未知。解锁后有人工通知，仍须另核无人提醒的恢复。
 
 <a id="source-change-plan-3321"></a>
