@@ -981,16 +981,20 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const next = advance && input.inputSource === 'native-input-event' && !input.nativeControlRecovery &&
     (!review || recover && extension && review.cursor?.anchorOffset === extension.cursor.anchorOffset)
     ? capturedInputBasis(input) : null;
+  // The last receipt identifies the current input. Start at the first one
+  // in that root so two replies arriving before a bind are both verified.
+  const adjacent = execution && extension && !extension.multipleRoots && extension.previousTurn === basis.source.turnId;
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === epoch &&
-    entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch &&
-    sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) ? next : null;
+    sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) &&
+    (adjacent || entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch)
+    ? adjacent ? currentRootInputBasis(input) : next : null;
   // The first short seal stays fixed across in-turn replies. The most recent
   // proof still locates the Hook split and must pass a separate byte check.
   const window = (currentProof ?? historical) === state?.nativeInputOriginProof ? state?.originWindow : null;
   const sameTurn = advance && !crossTurn && extension && extension.prefixInputs !== null;
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
     (['status', 'read-native-input'].includes(request.op) && checkpointCursor || sameTurn && extension.cursor ||
-      execution && nextBasis && !extension?.multipleRoots && extension?.previousTurn === basis.source.turnId && extension.cursor);
+      adjacent && nextBasis && extension.cursor);
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,

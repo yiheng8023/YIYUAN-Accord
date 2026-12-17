@@ -5049,6 +5049,11 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         result = bind(self.read_receipt()['epoch'], 4)
         self.assertFalse(result['isError'], result)
 
+    def deadline_pair(self, turn):
+        note = self.native_message(turn, '<developer_instructions>The task deadline is 2036-12-31 01:02:03 UTC. '
+            'This replaces the previous task deadline.</developer_instructions>', 'persistent_mode.turn_budget', host_input_provenance())
+        return [note, rollout_record('world_state', {'full': False, 'state': {'persistent_turn_budget': {'deadline': 'c'*40}}})]
+
     def test_midturn_deadline_refresh_is_a_paired_host_control(self):
         transcript, turn, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5061,10 +5066,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assert_bound_and_paused(epoch, contract, reason='Wait')
         before = self.input_evidence()
         start = transcript.stat().st_size
-        note = self.native_message(turn, '<developer_instructions>The task deadline is 2036-12-31 01:02:03 UTC. '
-            'This replaces the previous task deadline.</developer_instructions>', 'persistent_mode.turn_budget', host_input_provenance())
-        delta = rollout_record('world_state', {'full': False, 'state': {'persistent_turn_budget': {'deadline': 'c'*40}}})
-        self.append_numbered([note, delta])
+        self.append_numbered(self.deadline_pair(turn))
         raw = self._read_tail(transcript, start)
         message, directory = raw.splitlines(keepends=True)
         ev = self.input_evidence()
@@ -5095,14 +5097,19 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
         rows[2]['payload'].update(effort='persistent', thread_id='other', **settings)
         self.write_rollout(transcript, rows)
-        self.append_numbered([
-            self.native_message(turn, '<developer_instructions>The task deadline is 2036-12-31 01:02:03 UTC. '
-                'This replaces the previous task deadline.</developer_instructions>', 'persistent_mode.turn_budget', host_input_provenance()),
-            rollout_record('world_state', {'full': False, 'state': {'persistent_turn_budget': {'deadline': 'c'*40}}}),
-        ])
+        self.append_numbered(self.deadline_pair(turn))
         self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
 
     def test_persistent_desktop_update_is_not_a_user_receipt(self):
+        self.check_desktop_restart(False)
+
+    def test_persistent_restart_takes_later_input_in_place(self):
+        self.check_desktop_restart(True)
+
+    def test_short_restart_rejects_extra_input(self):
+        self.check_desktop_restart(True, short=True)
+
+    def check_desktop_restart(self, in_place, short=False):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5120,7 +5127,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         contract = output_contract('Keep the result', 'Verify before continuing', unresolved=['Unknown prior effect'])
         epoch = self.read_receipt()['epoch']
         self.assert_bound_and_paused(epoch, contract, reason='Wait for the owner')
-        self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * 130)
+        def pad(count):
+            self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * count)
+        pad(3 if short else 130)
         restart = 'desktop-restart'
         previous = self.native_message(restart, 'Removed', 'tools.removed_definition', host_input_provenance())
         catalog = self.deferred_tools(restart)
@@ -5168,6 +5177,28 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(evidence['interruption']['businessEffects'], 'unverified')
         directory = evidence['interruption']['permissionDirectory']
         self.assertEqual(directory['controlDisposition'], 'host-approved-prefix-directory-requires-review')
+        if in_place:
+            if not short:
+                pad(260)
+            thread = self.turn_metadata['thread_id']
+            for n, text in enumerate(('Check the saved result.', 'Keep the previous pause.')):
+                self.append_numbered([self.deferred_tools(restart),
+                    delta(tools={}, top_level_tools={'local': {'inspect': 'a'*40}}), *self.deadline_pair(restart)])
+                reply = self.submit_turn(restart, text, [
+                    self.native_message(restart, text, 'user.text', {'provenance': {'type': 'user'}}),
+                    completed_user_input(thread, restart, f'ui-{n}', text, 1, 2)])
+                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                self.append_numbered([self.native_message(restart, reply['hookSpecificOutput']['additionalContext'],
+                                                          'hooks.additional_context', hook_input_provenance())])
+            if short:
+                cut = transcript.stat().st_size
+                saved = self.state_snapshot()
+                self.append_numbered([completed_user_input(thread, restart, 'extra', 'Stop', 3, 4)])
+                denied = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'], expectedRevision=2, **contract)
+                self.assertTrue(denied['isError'])
+                self.assertEqual(self.state_snapshot(), saved)
+                self._truncate_at(transcript, cut)
+            return self.check_restart_reply(call, inspect, contract, directory, old, [restart, restart])
         denied = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, **contract)
         self.assertTrue(denied['isError'])
         self.assertEqual(self.state_snapshot(), saved)
@@ -5213,19 +5244,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self.assertEqual(self.state_snapshot(), saved)
         self._replace_tail(transcript, pos, original)
 
-        # A subsequent ordinary root must have its own real receipt. Preserve
-        # the pause and add a review of the interrupted effect exactly once.
         # Only the verified rebuild above can extend the initial 96 MiB span.
-        self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * 260)
+        pad(260)
         follow = 'ordinary-followup'
         text = 'Check the saved result.'
         self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
             rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
             rollout_text_message(text)])
+        self.check_restart_reply(call, inspect, contract, directory, old, [follow])
+
+    def check_restart_reply(self, call, inspect, contract, directory, old, replies):
         current = self.read_receipt()
         ev = inspect()
         self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
-        self.assertEqual([r['turnId'] for r in ev['records']], [old, follow])
+        self.assertEqual([r['turnId'] for r in ev['records']], [old, *replies])
         bound = call('manage_task_state', action='bind', epoch=current['epoch'], expectedRevision=2, **contract)
         self.assertFalse(bound['isError'], self._sc(bound))
         review = self._sc(bound)['observation']['reviewAffectedWork']
@@ -5238,7 +5270,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertIn('Desktop update interrupted', checkpoint['unresolved'][-1])
         reread = inspect()
         self.assertTrue(reread.get('latestNativeInputsComplete'), reread['reason'])
-        self.assertEqual([r['turnId'] for r in reread['records']], [follow])
+        self.assertEqual([r['turnId'] for r in reread['records']], replies)
 
     def test_retained_turn_requires_the_paired_persistent_deadline(self):
         transcript, old, _, settings = self.reviewed_origin()
@@ -5346,6 +5378,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             return call('manage_task_state', action='bind', epoch=epoch, expectedRevision=revision, **contract)
 
         return transcript, old, settings, call, bind
+
+    def test_two_inputs_before_binding_the_next_ordinary_turn(self):
+        _, old, settings, _, bind = self.paused_growth()
+        self.submit_turn('new', 'First', [*self.ordinary_root_boundary(old, 'new', settings, 1),
+            rollout_record('turn_context', dict(turn_id='new', root_turn_id='new', **settings)), rollout_text_message('First')])
+        self.submit_turn('new', 'Second', [rollout_text_message('Second')])
+        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
 
     def test_verified_in_turn_supplements_before_the_next_root_are_not_lost(self):
         transcript, old, settings, call, bind = self.paused_growth()

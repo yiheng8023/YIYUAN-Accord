@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r286 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r287 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -27,6 +27,12 @@
 | DeepSeek Harness | [项目装配](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-assembly-3321)已核八份文件和恢复链接。[rc.2 对照](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#dsh-source-3321)尚不能分离 Accord 收益。[rc.3 复核](#profile-discovery-3321)见入口差异。下一次在[路径或依赖变化](#source-change-plan-3321)时核真实任务中的主动选择、暂停和交付。 |
 
 <a id="desktop-restart-3321"></a>
+
+### r287 · 2026-12-17 · 恢复工作时接收追加消息
+
+- r286 验证了重启后另起回合的路径。用户也会在 agent 工作时直接追加消息。原读取器无法区分重启和稍后发到同一回合的确认。
+- dev.19 [逐条核对追加消息](../task-state-clients.md#desktop-restart-3321)。[隔离复核](../../research/evaluations/accord-toggle-v1.md#desktop-restart-3321)保留了暂停与既有未决项。沿用 r286 的范围和预算。各宿主都要区分自动恢复、用户补充和操作结果，具体依据由适配层提供。
+- 从原聊天的下一次自然输入核对实际加载、读取起点与未决项。单独核实中断前后的结果，避免让用户重复说明或再次执行已完成的操作。
 
 ### r286 · 2026-12-17 · 应用更新打断长任务
 

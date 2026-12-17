@@ -1526,7 +1526,7 @@ function configurationUpdate(line) {
     });
 }
 
-function originMatcher(line, prior, binding, promptHash, retainedEnd = 0) {
+function originMatcher(line, prior, binding, promptHash, retainedEnd = 0, restart = false) {
   const root = prior?.payload.root_turn_id || line.payload.root_turn_id;
   const contextAt = Date.parse(line.timestamp);
   const activeContextAt = rolloutUtcTime(line.timestamp);
@@ -1582,6 +1582,10 @@ function originMatcher(line, prior, binding, promptHash, retainedEnd = 0) {
         (!Object.hasOwn(candidate.payload, 'turn_id') || candidate.payload.turn_id === binding.turnId) ||
         candidate?.type === 'token_usage_record' && candidate.payload?.turn_id === binding.turnId) return null;
     if (completedCompaction(candidate, binding.sessionId, binding.turnId)) return null;
+    // Locate only. The full scan checks the adjacent producer and digest.
+    if ((restart || inPrefix) && candidate?.type === 'world_state' && value?.full === false &&
+        (deadlineDelta(value.state) || producerKeys(value.state, ['tools','top_level_tools']) &&
+          directoryDelta(candidate, false, true))) return null;
     if (configurationUpdate(candidate) && integer(contextAt) &&
         integer(Date.parse(candidate.timestamp)) && Date.parse(candidate.timestamp) >= contextAt) return null;
     // Initial settings may precede the first input. Locate only within this
@@ -2642,7 +2646,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     priorStamp = line.timestamp;
     if (!stream && scan.host && scan.host.turnId !== turn && turn === binding.turnId &&
         scan.retainedCursor &&
-        hostInstructionMessage(line, turn, ['generic.turn_aborted'], true)) {
+        (hostInstructionMessage(line, turn, ['generic.turn_aborted'], true) ||
+         line.type === 'event_msg' && payload?.type === 'task_started' && payload.turn_attribution?.turn_trigger === UPDATE_TRIGGER)) {
       return empty('native-input-interrupted-root-review-required');
     }
     // A second close or another control cannot discard a partially matched pair.
@@ -2665,13 +2670,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const kind = user && payload.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
     const workspaceRefresh = kind === 'agents_md.instructions';
     const attrs = payload?.internal_chat_message_metadata_passthrough;
+    const sealed = row.offset < scan.retainedCursor?.endOffset;
     const inRestart = restarted && turn === restarted && lastComposerClosure !== turn;
+    const restartControls = inRestart || sealed && turn === binding.turnId && scan.permissionBaseline;
     const deadlineNotice = line.type === 'response_item' && payload?.role === 'developer' &&
-      attrs?.content_item_kinds?.[0] === 'persistent_mode.turn_budget' && attrs.turn_id === turn && (hookAt !== null || inRestart);
+      attrs?.content_item_kinds?.[0] === 'persistent_mode.turn_budget' && attrs.turn_id === turn && (hookAt !== null || restartControls);
     if ((refreshed || workspaceRefresh || deadlineNotice) && line.ordinal !== undefined &&
         (!integer(line.ordinal) || line.ordinal <= turnOrdinal)) return empty('native-input-control-unrecognized');
     if (integer(line.ordinal)) turnOrdinal = Math.max(turnOrdinal, line.ordinal);
-    const sealed = row.offset < scan.retainedCursor?.endOffset;
     let browserDirectory = false;
     if (pendingBrowserContext || scan.adoptedReceipts && !sealed && claimsBrowserContext(line)) {
       const opening = !pendingBrowserContext;
@@ -2687,15 +2693,23 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         continue;
       }
     }
-    if (checkUnsealed && !sealed) {
+    const restartWitness = unsealedTriplet?.restart;
+    if (restartWitness || checkUnsealed && !sealed) {
       let consumedByTriplet = false;
       if (unsealedTriplet) {
         unsealedTriplet.rows.push(row);
         consumedByTriplet = true;
+        if (restartWitness && unsealedTriplet.rows.length === 2 && !isUserMessageCompletion(line)) {
+          return empty('native-input-update-unproven');
+        }
         if (unsealedTriplet.rows.length === 3) {
+          if (restartWitness && !hostInstructionMessage(line, turn, ['hooks.additional_context'], true)) {
+            return empty('native-input-update-unproven');
+          }
           if (!recentCapturedInput(unsealedTriplet.rows, unsealedTriplet.binding,
               {recentReceipt: unsealedTriplet.receipt, media: true},
               recentReceiptMarker(unsealedTriplet.binding, unsealedTriplet.receipt), sourceRef)) {
+            if (restartWitness) return empty('native-input-update-unproven');
             unsealedUnpaired = true;
           }
           unsealedTriplet = null;
@@ -2747,7 +2761,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const event = line.type === 'event_msg' ? payload?.type : null;
     // A producer-side witness without its human record cannot be explained
     // away by a restart. Let ordinary receipt matching handle other turns.
-    if (stream && !update && (inRestart || !sealed && turn === binding.turnId)) {
+    if (stream && !update && !restartWitness && (inRestart || !sealed && turn === binding.turnId)) {
       const kinds = attrs?.content_item_kinds;
       if (isUserMessageCompletion(line) || event === 'item_started' && payload.item?.type === 'UserMessage' ||
           isSessionInputHook(line, binding.sessionId) ||
@@ -3139,6 +3153,17 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const checkedGrowth = stream?.extendRange && row.offset >= scan.verifiedSpan.endOffset;
     // The context itself still goes through the ordinary identity checks.
+    // Old updates can also remove tools. Only the paired catalogue selects
+    // the persistent restart format when a later receipt shares this root.
+    if (update?.canRestart && !update.receiptAbsent) {
+      if (line.ordinal === update.startOrdinal + 1 && desktopRestartFrame(update, line, binding)) {
+        update.first = [row.offset, digest];
+      } else if (line.ordinal === update.startOrdinal + 2 && update.first &&
+          attrs?.content_item_kinds?.includes('permissions.approved_command_prefix_saved')) {
+        signals.push(update.first);
+        update.receiptAbsent = true;
+      }
+    }
     if (update?.receiptAbsent && line.type !== 'turn_context') {
       if (gap || !updateFrame(update, line, binding)) return empty('native-input-update-unproven');
       signals.push([row.offset, digest]);
@@ -3280,13 +3305,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hostless = trigger === RESUME_TRIGGER && interrupted && (sealed || freshRoot && extension.multipleRoots) &&
         !hooks.some(hook => hook.turnId === payload.turn_id);
       const nextAfterRestart = freshRoot && !extension.multipleRoots && next?.turnId === suffix.turnId &&
-        payload.turn_id !== suffix.turnId && turn === sealedPreviousTurn;
-      const receiptAbsent = trigger === UPDATE_TRIGGER && !restarted && !restartConflict && !interrupted && !scan.adoptedReceipts &&
-        applied?.at >= hookAt && applied.at >= activeContextAt && !hooks.some(hook => hook.turnId === payload.turn_id) &&
-        (scan.restartObservation && !next && payload.turn_id === scan.expectedTurnId ||
-          nextAfterRestart || sealed && next && next.turnId !== payload.turn_id) &&
+        turn === sealedPreviousTurn;
+      const canRestart = trigger === UPDATE_TRIGGER && !restarted && !restartConflict && !interrupted && !scan.adoptedReceipts &&
+        applied?.at >= hookAt && applied.at >= activeContextAt &&
+        (nextAfterRestart || sealed && next || scan.restartObservation && !next && payload.turn_id === scan.expectedTurnId) &&
+        (next?.turnId === payload.turn_id || !hooks.some(hook => hook.turnId === payload.turn_id)) &&
         turn === binding.turnId && (sealed || row.offset >= sameTurnFrom) && permissionsHash && permissionBody && !permissionsChanged &&
         settings?.reasoning_effort === 'persistent' && previousContext && lastPersistentModel({context: previousContext}) === model;
+      const receiptAbsent = canRestart && next?.turnId !== payload.turn_id;
       if (!stream || update || !applied?.unchanged || !at || at < applied.at || applied.ordinal + 1 !== line.ordinal ||
           !activeContextAt || !hookAt || activeRootOffset === null || lastOrdinalGap >= activeRootOffset ||
           ambiguousCalls || lastComposerClosure === turn ||
@@ -3320,7 +3346,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         signals.push([row.offset, digest]);
         continue;
       }
-      update = {trigger, receiptAbsent, turnId: payload.turn_id, candidateModel: model, mode: turnMode, settings, multipleRoots: true, direct: true,
+      update = {trigger, canRestart, receiptAbsent, turnId: payload.turn_id, candidateModel: model, mode: turnMode, settings, multipleRoots: true, direct: true,
         attribution: payload.turn_attribution, previousContext, previousTurn: turn,
         previousStartOffset: activeRootOffset, lastCall, unanswered: [...unanswered.values()],
         startRef: location, startHash: digest, startOrdinal: line.ordinal, at, ordinal: line.ordinal,
@@ -3385,6 +3411,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
+      if (context && inRestart && hookAt === null && stream?.restartRoot && hooks[inputIndex]?.turnId === turn &&
+          !unanswered.size && !ambiguousCalls && !unresolvedBoundary) {
+        const next = {...binding, turnId: turn, model}, promptSha256 = hooks[inputIndex].promptSha256;
+        stream.restartRoot();
+        renewalCandidate = {origin: {source: next, promptSha256, offset: row.offset},
+          match: originMatcher(line, null, next, promptSha256, scan.retainedCursor.endOffset, true)};
+      }
       if (segment && !rebuild) {
         if (stream.extendRange) stream.extendRange(row.endOffset);
         if (!freshRoot) rootEdge = null;
@@ -3637,7 +3670,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         payload.full === false && producerKeys(payload.state, ['model_catalog_change']) &&
         instructionDigest(payload.state.model_catalog_change) &&
         precedingDeveloper && hostInstructionMessage(precedingDeveloper, turn, ['multi_agent.model_catalog_change'], true);
-      const toolRefresh = inRestart && producerKeys(payload?.state, ['tools','top_level_tools']) &&
+      const toolRefresh = restartControls && !gap && producerKeys(payload?.state, ['tools','top_level_tools']) &&
         producerKeys(line, ['timestamp','ordinal','type','payload']) && precedingDeveloper &&
         hostInstructionMessage(precedingDeveloper, turn, ['tools.deferred_namespaces'], true) &&
         rolloutUtcTime(precedingDeveloper.timestamp) >= activeContextAt &&
@@ -3726,6 +3759,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
+      if (inRestart && !hostContext) {
+        if (!hookMatch || !boundedText(expected.epoch, 200) || restartPrefixes || rebuild || gap ||
+            rolloutUtcTime(line.timestamp) < activeContextAt) return empty('native-input-update-unproven');
+        unsealedTriplet = {rows: [row], receipt: expected, binding: {...binding, turnId: turn, model}, restart: true};
+      }
       if (supplement && hookMatch) {
         const at = rolloutUtcTime(line.timestamp), preceding = rolloutUtcTime(precedingStamp);
         if (!at || !preceding || at < preceding || supplementAt && at < supplementAt || gap || lastComposerClosure === turn ||
@@ -3928,7 +3966,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   }
   if (pendingBrowserContext) return empty('native-input-control-needs-reconciliation');
   if (pendingAdoptedAbortNotice) return empty('native-input-control-unrecognized');
-  if (interrupted || update || chain || applied?.required || restartPrefixes || scan.restartObservation && !restarted) {
+  if (interrupted || update || chain || applied?.required || restartPrefixes || unsealedTriplet?.restart || scan.restartObservation && !restarted) {
     return empty('native-input-update-unproven');
   }
   if (guidance) return empty('native-input-control-unrecognized');
@@ -4078,7 +4116,8 @@ async function verifyLongInput(source, publish) {
   const extendRange = size - tailOffset > limit && (end => {
     limit = Math.min(MAX_ROLLOUT_CHAIN_BYTES, end - tailOffset + MAX_LONG_BYTES);
   });
-  const advance = split && scan.checkpointExtension && scan.nextBasis;
+  const eligible = scan.verifiedSpan && scan.checkpointExtension && scan.nextBasis;
+  let advance = split && eligible;
   const descriptorIdentity = () => statIdentity(fs.fstatSync(fd, {bigint: true}));
   const stable = () => canonical(descriptorIdentity()) === canonical(checkedIdentity) && sourceUnchanged(checkedIdentity);
   const hashes = new Map(), checkpoints = [scan.retainedCursor.endOffset, scan.growthSeal?.cursor.endOffset,
@@ -4125,9 +4164,11 @@ async function verifyLongInput(source, publish) {
     let header;
     const from = Math.max(0, tailOffset - HEAD_BYTES);
     const readHeader = () => readSlice(fd, from, tailOffset - from);
+    const startRoot = () => { nextDigest = crypto.createHash('sha256'); };
     const stream = {rows: readRows, hashAt: end => hashes.get(end), extendRange,
       rootStart: context => sealedRootStart(header = readHeader(), from, context, binding),
-      startRoot: advance && (() => { nextDigest = crypto.createHash('sha256'); })};
+      startRoot: advance && startRoot,
+      restartRoot: eligible && (() => { advance = true; stream.startRoot = startRoot; startRoot(); })};
     const scanRows = scanInputRows(null, {length: size - tailOffset}, tailOffset, binding, scan, identity, headHash, sourceRef, stream);
     let step;
     while (!(step = scanRows.next()).done) {

@@ -764,19 +764,25 @@ An in-turn deadline refresh in persistent mode consists of a host message
 and the immediately following deadline digest. Both stay in the evidence.
 They add no user input and change no task permission.
 
-In dev.18, a Desktop update can interrupt a long task and start another
+In the 3.3.21 candidate, a Desktop update can interrupt a long task and start another
 turn without a user message. The Codex reader checks the old root, the
 ordered restart notices, the new context and the reference to the specific
 notice. It checks the updated prefix list against a complete rebuild with
 the original permission instructions. An inspection can then locate the
 interruption. It returns no usable cursor, keeps effects unverified and
-leaves the writer and pause unchanged. Only a subsequent, independently
-matched user turn can carry this history into a new binding. A reviewed
-rebuild can extend a read span within the existing total limit.
+leaves the writer and pause unchanged. A reviewed rebuild can extend a
+read span within the existing total limit.
+
+From dev.19, a user can also reply while the resumed turn is running.
+For each reply the reader checks the original message, its completion and
+the matching Hook receipt in order. After a complete rebuild it can move
+the read origin to the context preceding the first reply. The latest
+receipt still identifies the current input. A missing or conflicting
+record keeps the old checkpoint intact.
 [Recovery behavior](task-state-clients.md#desktop-restart-3321)
 
-A bind may move the origin to the next ordinary turn only after the old
-root closes and the new prompt can be proved independently. The new proof
+For a separate ordinary turn, a bind can move the origin only after the
+old root closes and the new prompt can be proved independently. The new proof
 stays within 96 MiB. Optional checkpoint data in `originPermissions` binds
 a comparison digest to the proof so a later compaction can check its
 permissions against the last verified snapshot. It confers no permission.
