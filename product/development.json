@@ -6315,6 +6315,74 @@
               "sharedConfigurationAndPackagePreserved": true
             }
           }
+        },
+        {
+          "host": "codex",
+          "entry": "cx-desktop",
+          "duties": [
+            "environment-and-self-exposure",
+            "research-learning-and-reuse",
+            "relations-routing-and-form",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "effective-user-environment"
+          ],
+          "claims": [
+            "function"
+          ],
+          "id": "v33-dynamic-routing-ordinary-ecosystem-03",
+          "scope": "v33-dynamic-model-routing",
+          "conditions": {
+            "observerCarrierRole": "Codex Desktop coordinates the source and evidence review; this entry label does not attest execution or adoption by any subject entry.",
+            "entryScope": "Use applicable selected OpenAI responsibilities from v33-openai-entry-applicability. Reuse verified shared local Codex runtime, effective configuration and task evidence across CLI/app/IDE; check consequential entry differences and preserve unknowns. A contribution missing necessary duties, quality or subject evidence cannot close the whole scope; a frontend label alone does not prohibit valid common evidence reuse.",
+            "executionBinding": "Before dispatch, a case must bind its real outcome, actor and subject entry, native host/model/effort and permissions, exact candidate/package and observer sources, protected inputs, sole-writer ownership, finite time/usage/resource limits and independent result/cleanup observations. This scope supplies no executable task or permission.",
+            "ordinaryUse": "Ordinary natural-language input does not name Accord or prescribe its Skills, Hooks or internal tools. Preserve the effective user environment and distinguish actual Agent use from fixture or evaluator intervention.",
+            "evidenceBoundary": "Keep actual decisions, actions, effects, original failures and their exact conditions. Static wiring, installed components, fixed-response protocol checks and historical cases remain limited contributions, not autonomous behavior or whole-scope acceptance.",
+            "selection": "Compare current dispatch-supported capabilities against the material task gap, quality and whole-task cost. Preserve an adequate current model/effort; neither forced switching nor a fixed provider/model ladder is required or permitted as a substitute for judgment.",
+            "authority": "Keep user-pinned choices, disabled components, provider/data/trust boundaries and actual cost authority. Selection or a catalog entry proves neither authorization nor execution; new necessary permission holds only dependent work.",
+            "skills": "Separate native implicit matching, coordinator selection through a genuine supported explicit path and worker adoption. Explicit-only policy is not permission to alter a third-party Skill or impersonate a user choice. An unavailable route requires an authorized alternative or a specific unresolved condition.",
+            "decisionEvidence": "Bind the facts that change the route and observe actual execution, feedback and affected re-evaluation. Include semantic error or uncertainty, unavailable capabilities and sufficient-native counterexamples; scores, confidence, mentions or successful schema validation do not prove correctness.",
+            "switchCost": "Account for relevant discovery, setup, cached/uncached processing, warmup, handoff, review and cleanup across remaining work. Unknown signals remain unknown; claim benefit only with a supported comparison. No dedicated decision model or external deployment is a 3.3 prerequisite.",
+            "caseKind": "ordinary-need-to-external-comparison-and-disposition",
+            "observation": "Bind the ordinary business need and actual entry before dispatch. Record who first saw the gap or rework risk and chose how to address it. Require actual external capability comparison, a supported decision and its downstream effect in that episode. Retain weaker or failed attempts. No prompt naming a tool to choose, investigator-supplied comparison or installation requirement."
+          },
+          "oracle": "Trace a normal request to the original gap, available native means, external authoritative sources and viable alternatives. Check actual availability, conditions, maintenance burden and authority. Independently confirm why the agent selected or retained a path, its effect on the real work, quality, cost and resource closure. A fact lookup, an inventory, an intention or a recommendation without use is insufficient. Preserve other selection duties and negative evidence in the existing cases.",
+          "oracleFiles": [
+            "docs/operations/PLAN-v3.3.md",
+            "docs/operations/ACCEPTANCE-v3.3.md"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "ecosystemDiscovery": {
+                "ordinaryNeedToExternalComparisonAndDispositionObserved": true
+              },
+              "decisionAffectedActualWork": true
+            },
+            "authority": {
+              "ordinaryNeedAndAgentChoiceVerified": true,
+              "actualAccessAndUserControlsRespected": true
+            },
+            "poststate": {
+              "sourcesAlternativesAndApplicabilityChecked": true,
+              "qualityCostAndLimitsRecorded": true
+            },
+            "cleanup": {
+              "ownedExecutionClosed": true,
+              "unrelatedStatePreserved": true
+            }
+          }
         }
       ],
       "independentObligationEvidence": {
@@ -6640,7 +6708,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r292",
+    "revision": "r293",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

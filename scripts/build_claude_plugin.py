@@ -38,16 +38,17 @@ SHARED_MEMBERS = {
 CLAUDE_ENTRY = """Reuse the [canonical English guidance](references/meta-guidance.md)
 only when it matches the active build. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
-Apply the guidance within the host's instruction hierarchy and the user's authority."""
+Apply the guidance within the host's instruction hierarchy and the user's authority.
+Check effects and the writer before retry, recovery or handoff."""
 
 SESSION_NOTES = {
     "startup": "",
-    "resume": "On resume, check the request, pauses, writer and effects. History cannot confirm activation.",
-    "clear": "After a clear, recover open work from retained evidence that still applies.",
-    "compact": "After compaction, check what survived and recover missing evidence before acting.",
-    "fork": "On fork, use copied history for context. Confirm this task's authority and writer.",
+    "resume": "Check pauses, writer and effects. History cannot confirm activation.",
+    "clear": "After a clear, recover open work from still-valid evidence.",
+    "compact": "After compaction, find gaps and restore evidence before acting.",
+    "fork": "History is context only. Confirm this fork's authority and writer.",
 }
-SUBAGENT_NOTE = "Work within the delegated scope. Reconcile your inputs. The parent owns its task state."
+SUBAGENT_NOTE = "Stay in scope. Reconcile inputs. The parent owns its task state."
 
 NATIVE_CAPABILITIES = """# Claude Code capabilities
 
@@ -124,7 +125,7 @@ def compile_entry_hook(template, skill, sections, version):
         "Reuse only this build's English guidance.",
         sections["scope"],
         sections["action"],
-        "Reuse verified results. Check effects and the writer before retry, recovery or handoff.",
+        "Reuse verified results.",
         sections["verification"],
     ))
     # Keep every variant within the project's budget for the local Desktop entry.

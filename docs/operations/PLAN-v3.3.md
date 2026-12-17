@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r292 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r293 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -13,6 +13,15 @@
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。[从共用职责追到实际入口](#guidance-impact-3321)，分清[内容与写出路径](#entry-build-3321)，核对交接中可单独使用的片段。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。当前发布步骤见[本版发版审查](#blocked-route-3321)。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
+
+<a id="routing-3321"></a>
+
+### r293 · 2026-12-17 · 查清一次选路怎样改变交付
+
+[上轮候选](#freeze-3321)的 ChatGPT/Codex 包已在维护者桌面加载并续接。普通 CLI 核稿遇阻后改用随任务提供的原文，说明未能自行核对版本差异。主 agent 核过差异后采用了回退段落。该次交付能说明遇阻后的处理，不能证明做过外部能力比较。
+
+- A02 旧案保留原先的未决判断。曾列作证据的两次后续行动来自其他任务。按[能力选择判据](ACCEPTANCE-v3.3.md#ordinary-discovery)在同一范围另登记一项普通业务。执行前固定目标、角色、入口、权限、成本和观察条件。由 agent 自己识别缺口，比较可用手段，核到选择在这一任务中实际改变了什么。同步核对人和 agent 的负担。原 19 个案例、17 个范围和 52 项结果义务不变，新增案例也须独立通过。
+- [托管回归](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/50067244746)发现，共享的遇阻指导增大了 Claude Code 的事件提示。恢复会话时提示长达 1,873 字节。精简该宿主的附言，在完整 Skill 保留重试、恢复和交接前的核对职责。继续按 1,800 字节检查六个事件与共用来源。Codex 的 30 个文件未变，重核有影响的入口及新提交上的整版检查。
 
 <a id="freeze-3321"></a>
 
