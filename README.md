@@ -36,7 +36,7 @@ The source previews are for developers. Each report describes the versions and c
 
 | Icon | Your application | What you can do today |
 | :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.20.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Released plugin · 3.3.21.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** [Local build for developers](docs/architecture.md#local-claude-code-candidate) · [CLI startup and resume](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Earlier Windows desktop startup test](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
 | <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Ask your agent to [prepare a trial file from source or check one you have](docs/architecture.md#local-pi-extension). Have it check for an active copy before loading the extension for one session. [Skill discovery](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** No released adapter. [Windows headless trial requirements](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [Paired task results](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
@@ -44,7 +44,7 @@ The source previews are for developers. Each report describes the versions and c
 
 <a id="install-codex"></a>
 
-### Install the 3.3.20 release for ChatGPT/Codex
+### Install the 3.3.21 release for ChatGPT/Codex
 
 When you enable the input Hook, Accord stores your task input on this computer for recovery. It may include sensitive text. [Review what is kept after a session](docs/user-guide.md#input-retention-and-privacy) before you decide.
 
@@ -61,12 +61,12 @@ For a task run both ways, compare what each agent delivered and the time and tok
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
 
-For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). For 3.3.20, use Codex in the ChatGPT desktop app or Codex CLI. Work Local and the combined Chat and Work experience have yet to be verified. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). For 3.3.21, use Codex in the ChatGPT desktop app or Codex CLI. Work Local and the combined Chat and Work experience have yet to be verified. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
-1. **Check before changing anything.** If plugins are disallowed or you want Accord to stay off, stop here. In the Codex profile you intend to use, check the `yiyuan-accord` source and any installed version. If either points to another release, follow the [update guide](docs/user-guide.md#troubleshooting-updates-and-exit). If v3.3.20 is registered, go to step 2. Only add a missing source, using that same profile. For the previous release, see the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
+1. **Check before changing anything.** If plugins are disallowed or you want Accord to stay off, stop here. In the Codex profile you intend to use, check the `yiyuan-accord` source and any installed version. If either points to another release, follow the [update guide](docs/user-guide.md#troubleshooting-updates-and-exit). If v3.3.21 is registered, go to step 2. Only add a missing source, using that same profile. For the previous release, see the [3.3.19 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.md#get-started).
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
    ```
 
 2. **Install only if needed.** If **YIYUAN Accord** is missing, install it from the marketplace in the CLI’s `/plugins` menu or from the desktop plugin catalog. If Accord is already on, leave it on. In the CLI, `Space` toggles the selected plugin. Press it once only if Accord is off and you want it on. On desktop, check both global plugin access and Accord in the scope you use.
@@ -95,7 +95,7 @@ Accord helps the agent decide when another tool would help, how to combine it wi
 
 Accord’s design is independent of any one vendor or model. Each host has its own integration requirements. You can review the result and its evidence in plain language. Where the host supports it, agents can also read structured goals, inputs and unfinished work to pick up a task.
 
-Version 3.3.20 adds a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+Version 3.3.20 introduced a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
 You can delegate the choice of an enabled Skill, including one that usually needs to be named. On a supported host and with the author's permission, the agent can find the workflow from your request, load the original instructions into the task, and check how they contributed to the result. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [Further reading](docs/user-guide.md#principles-and-further-reading)
 

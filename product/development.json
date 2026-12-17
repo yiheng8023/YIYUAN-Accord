@@ -2,7 +2,7 @@
   "schema": "yiyuan-accord-development/v5",
   "productId": "yiyuan-accord",
   "phase": "whole-system-optimization-and-functional-closure",
-  "status": "in-development",
+  "status": "candidate-frozen",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
     "basis": "The maintainer selected 3.3.21 from the published 3.3.20 baseline and authorized publication after acceptance and release review. Qualify the five selected host adaptations separately. Preserve user settings, trust choices and previous release identities.",
@@ -48,7 +48,7 @@
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
     "targetVersion": "3.3.21",
-    "versionState": "development-target-not-published",
+    "versionState": "final-candidate-not-publication-proof",
     "existingHosts": [
       "codex"
     ],
@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.21-dev.21",
+    "version": "3.3.21",
     "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.21-dev.21",
-        "packageSha256": "bc23847825ca902f66e991161d38a1bcd8dfdcd6c9cfe0b287502f1578e509fa",
+        "packageVersion": "3.3.21",
+        "packageSha256": "e628a92c05bcd13c4dadf3ba302ecf24b8066fadc883d456f250bb69dbfd73c5",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -6654,7 +6654,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r290",
+    "revision": "r291",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

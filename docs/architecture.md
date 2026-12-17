@@ -6,7 +6,7 @@
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
-distinguishes the 3.3.20 ChatGPT/Codex release from previews and observations.
+distinguishes the 3.3.21 ChatGPT/Codex package from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
 [Qualification](operations/ACCEPTANCE-v3.3.md#host-qualification) applies separately to each host.
 
@@ -37,7 +37,7 @@ See the [reader-facing example](../README.md#how-it-works) and the [detailed sys
 
 In Codex, events such as task startup give Accord an opportunity to supply
 guidance. The host model interprets the user's goal and decides whether a
-workflow would help. The 3.3.20 Codex adapter can search the host's installed
+workflow would help. The Codex adapter can search the host's installed
 catalog by words in workflow names and descriptions, including workflows omitted
 from the model's initial list. It can also show enabled descriptions for
 semantic comparison across languages. For an explicit-only workflow, the
@@ -59,7 +59,7 @@ The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
 the selected VS Code extension path reuse applicable common mechanisms. Work
 Local can use these mechanisms when its orchestration and execution are local.
-Its formal acceptance is deferred for 3.3.20. Reconcile upstream IDE plugin
+Work Local remains outside the 3.3.21 release scope. Reconcile upstream IDE plugin
 restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
@@ -769,7 +769,7 @@ An in-turn deadline refresh in persistent mode consists of a host message
 and the immediately following deadline digest. Both stay in the evidence.
 They add no user input and change no task permission.
 
-In the 3.3.21 candidate, a Desktop update can interrupt a long task and start another
+In 3.3.21, a Desktop update can interrupt a long task and start another
 turn without a user message. The Codex reader checks the old root, the
 ordered restart notices, the new context and the reference to the specific
 notice. It checks the updated prefix list against a complete rebuild with
@@ -783,7 +783,10 @@ For each reply the reader checks the original message, its completion and
 the matching Hook receipt in order. After a complete rebuild it can move
 the read origin to the context preceding the first reply. The latest
 receipt still identifies the current input. A missing or conflicting
-record keeps the old checkpoint intact.
+record keeps the old checkpoint intact. After a second rebuild, the reader
+checks the restart against the original attribution and permissions. Before a
+rollback, try the older reader on an isolated copy. It may display a pause
+without being able to bind the next message.
 [Recovery behavior](task-state-clients.md#desktop-restart-3321)
 
 For a separate ordinary turn, a bind can move the origin only after the

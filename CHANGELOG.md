@@ -1,17 +1,23 @@
 # 更新日志
 
-## 未发布
+## 3.3.21
+
+本版分发 [ChatGPT/Codex 插件](docs/user-guide.md#当前入口与运行条件)。如果你在长任务中改了主意，agent 可以在重启或上下文重建后核对你补充的要求，再继续手头的事。升级后请按宿主提示审阅发生变化的 Hook。其他宿主的变化见下方预览记录。
+
+### 使用与升级
 
 - Codex 桌面更新或长聊天多次重建后，agent 可以核对同一回合里追加的消息和图片，保留原来的暂停与未完事项。回退前请先让 agent [在副本里检查旧版能否接续](docs/task-state-clients.md#restart-origin-3321)。
 - 对接 Codex CLI 0.178.0 的交接请求格式。外部接收方在源端放手后还要核对实际收到的输入。只要求交文件时可以静默交付，仍须独立核对成品。
-- [两份实际核稿](research/evaluations/accord-toggle-v1.md#blocked-route-3321)说明了遇阻时如何换用现成材料、何时需要独立接手，以及额外尝试的成本。Pi 预览的可选空答补交只适用于纯文本，遇到图片不再追加续问。Pi 自身的重试仍可能再次发送输入。
-
-- 从 3.3.21-dev.2 起，Accord 以[英文元指导](product/skill-sources/meta-guidance.md)为准，提供[中文译文](product/skill-sources/meta-guidance.zh-CN.md)。元指导的判断原则保持不变。
+- [两份实际核稿](research/evaluations/accord-toggle-v1.md#blocked-route-3321)记录了遇阻时如何换用现成材料、何时需要独立接手，以及额外尝试的成本。没有证据表明启用后总能减少重试或用时。
+- Accord 以[英文元指导](product/skill-sources/meta-guidance.md)为准，提供[中文译文](product/skill-sources/meta-guidance.zh-CN.md)。元指导的判断原则保持不变。
 - 修复 Codex 检索 Skill 时短描述命中却显示为空的问题。匹配结果超出预览时，提示如何缩小范围或浏览更多描述。共享指引加入原生能力、Skill、MCP 和获准联网来源的按需比较。
 
-- 修正 Claude Code 和 Antigravity 预览包的开发版本排序。Pi 单文件扩展保留元指导来源说明，移除指向未打包文件的链接。DeepSeek Harness 的[装配示例](research/reviews/2026-11-19-multi-host-adapter-boundaries.md)从实际加载的入口定位随附元指导。
-
 - 修复 Codex 在同一轮中刷新工作区 `AGENTS.md` 后，长聊天可能无法核对下一条用户输入的问题。读取器分别核实宿主刷新记录和用户输入回执，保留已有暂停与未决事项。[兼容性说明](docs/task-state-clients.md#同一轮中的工作区指引刷新)
+
+### 源码预览与宿主观察
+
+- 修正 Claude Code 和 Antigravity 预览包的开发版本排序。DeepSeek Harness 的[装配示例](research/reviews/2026-11-19-multi-host-adapter-boundaries.md)从实际加载的入口定位随附元指导。
+- Pi 单文件扩展保留元指导来源说明，移除指向未打包文件的链接。可选空答补交只适用于纯文本，遇到图片不再追加续问。Pi 自身的重试仍可能再次发送输入。
 
 ## 3.3.20
 

@@ -36,7 +36,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 | 图&NoBreak;标 | 你使用的应用 | 现在能做什么 |
 | :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.20**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.21**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
 | <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。请 agent [从源码生成试用文件，或核对已有文件](docs/architecture.md#local-pi-extension)（英文说明）。先查有无已加载的副本，再按需试用一个会话。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
@@ -44,7 +44,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 <a id="install-codex"></a>
 
-### 安装 ChatGPT/Codex 正式版插件 3.3.20
+### 安装 ChatGPT/Codex 正式版插件 3.3.21
 
 启用输入 Hook 后，Accord 会在这台电脑上保留任务输入，方便恢复工作，其中可能包含敏感文字。请先了解[会话结束后会保留什么](docs/user-guide.md#输入保存与隐私)。
 
@@ -61,12 +61,12 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
 
-安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.20 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.21 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.20 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
+1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.21 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需旧版，请参阅 [3.3.19 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/README.zh-CN.md#开始使用)。
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
    ```
 
 2. **按需安装。** 若未安装 **YIYUAN Accord**，在 CLI 的 `/plugins` 中选择来源安装，或从桌面端插件目录安装。已启用时无需切换。在 CLI 中，`Space` 会切换所选插件的状态。仅在 Accord 已停用且想启用时按一次。在桌面端，分别核对全局插件开关和目标范围内的 Accord 开关。

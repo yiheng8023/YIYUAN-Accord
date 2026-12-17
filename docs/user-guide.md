@@ -8,9 +8,9 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.20 的验收范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。仓库另提供 Claude Code 与 Antigravity 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。下方命令安装 ChatGPT/Codex 插件。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.21 的发行范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。仓库另提供 Claude Code 与 Antigravity 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。下方命令安装 ChatGPT/Codex 插件。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.20 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
+**找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.21 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
 
 以下入口条件最初于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
@@ -18,7 +18,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
 | VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| 桌面本地任务（Work Local） | 3.3.20 暂未纳入正式支持。编排和执行均在本机的 Work 任务仍可使用原有 Hook。由 agent 核实当前任务实际加载了哪些插件。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
+| 桌面本地任务（Work Local） | 3.3.21 暂未纳入正式支持。编排和执行均在本机的 Work 任务仍可使用原有 Hook。由 agent 核实当前任务实际加载了哪些插件。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
 | 云端编排（含 Synced Work） | 即使工具能在所连电脑上执行，云端编排也不会加载 Accord 插件自带的 Hook。只有符合条件的工作区可使用管理员配置的全局 MCP Hook。[云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | 手机 Remote 与所连电脑 | 手机上发送提示、处理审批、查看结果。电脑运行 Accord，执行任务并保留权限与恢复状态。重连后可在手机核对同一任务的结果。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
@@ -41,7 +41,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 2. 已登记目标来源就跳过这条命令。缺少来源时，你或已获授权的 agent 可用宿主的插件管理入口登记。若用终端，先确认它和目标入口使用同一 Codex 配置目录，包括自定义的 `CODEX_HOME`。如需旧版，请参阅 [3.3.19 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
    ```
 
    确认目标入口能看到 `yiyuan-accord`。仅在缺少 YIYUAN Accord 时，从 CLI 的 `/plugins` 中选择该来源安装，或在桌面插件目录中安装。登记仓库来源不代表已进入官方公共目录。
@@ -106,15 +106,17 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 | Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让 agent 或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。[首用实测](operations/PLAN-v3.3.md#r180-work) |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
 | 显示旧版本或更新后无变化 | agent 核对安装来源、安装包和原聊天当前应答的进程版本。 |
-| 升级后旧聊天还能回复，agent 却打不开原来的工作流 | 先让 agent 在原聊天核对实际加载的版本，从当前目录查找工作流。3.3.20 也能用桌面自带的 Codex 内核查询。若工作流已停用或卸载，agent 可以用现有工具继续不受影响的工作。若所需 Hook 仍待审，由你决定是否允许。 |
+| 升级后旧聊天还能回复，agent 却打不开原来的工作流 | 先让 agent 在原聊天核对实际加载的版本，从当前目录查找工作流。3.3.21 也能用桌面自带的 Codex 内核查询。若工作流已停用或卸载，agent 可以用现有工具继续不受影响的工作。若所需 Hook 仍待审，由你决定是否允许。 |
 | 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。agent 可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由 agent 说明具体用途。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
 
+**准备回退到 3.3.20 或更早版本时**，请先让 agent 在副本里确认旧版能读完原消息、保留暂停和未完事项，并能接上下一条输入。长聊天在桌面更新后形成的检查点可能超出旧版能力。核实前请勿让旧版接收新消息。[重启后的回退与恢复](task-state-clients.md#restart-origin-3321)
+
 回退到 3.3.19 前，在兼容版本中逐项核对并处置超额未决，减到 32 项及以下。先确认旧版能读检查点，再核对旧版能否续接实际输入。长转录仍受旧版读取上限约束。[检查点回退条件](task-state-clients.md#retained-unresolved)
 
-如果使用交权记录器且需要保留回退路径，请在 3.3.20 首次写入前，创建并核验一份纳入已提交 WAL 数据的 v1 数据库快照。首次成功写入会升级为 v2。恢复 v1 快照前须另行核清此后的交权与文件写入。[记录器兼容说明](task-state-clients.md#写权属摘要与图投影边界)
+如果使用交权记录器且需要保留回退路径，请在使用 3.3.20 或更高版本首次写入前，创建并核验一份纳入已提交 WAL 数据的 v1 数据库快照。首次成功写入会升级为 v2。恢复 v1 快照前须另行核清此后的交权与文件写入。[记录器兼容说明](task-state-clients.md#写权属摘要与图投影边界)
 
 ### 版本与证据
 
@@ -153,7 +155,7 @@ Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 
 
 agents 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
 
-3.3.20 通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。入口加载英文元指导，该版以中文原文为准。从 3.3.21-dev.2 起，Accord 以[英文原文](../product/skill-sources/meta-guidance.md)为准，按需查阅[中文译文](../product/skill-sources/meta-guidance.zh-CN.md)。你可以用自己的语言或混合语种描述目标。元指导不改变宿主指令的优先级，也不要求你创建或替换 `AGENTS.md`。
+3.3.21 通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。Accord 以[英文原文](../product/skill-sources/meta-guidance.md)为准，按需查阅[中文译文](../product/skill-sources/meta-guidance.zh-CN.md)。你可以用自己的语言或混合语种描述目标。元指导不改变宿主指令的优先级，也不要求你创建或替换 `AGENTS.md`。
 
 状态工具读取已存根任务状态和输入，评估有界工作段，并管理 Accord 自有检查点；它们不重放输入、不写业务文件、不改变宿主模式、不派发交接。共享处理器在已有所属执行来源失效时可能保护性停止该执行并留证。单独的 `coordinate_task_execution` 提供能力库存、受托 Skill 准备及受当前根任务约束的有限目标，默认只读；范围写入另需实际原生限制、来源静止、写者归属及独立核验。它不控制已有 GUI 线程或自动替换根 agent。详见[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)和[交接接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)。
 
@@ -179,9 +181,9 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. Acceptance for 3.3.20 covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The repository also provides adapter previews for Claude Code and Antigravity, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. The commands below install the ChatGPT/Codex plugin. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. The 3.3.21 release covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The repository also provides adapter previews for Claude Code and Antigravity, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. The commands below install the ChatGPT/Codex plugin. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.20, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
+**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.21, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
 
 We first checked these entry conditions on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
@@ -189,7 +191,7 @@ We first checked these entry conditions on **2026-11-14** using the official [pl
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
 | Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| Local desktop tasks (Work Local) | Work Local remains outside the 3.3.20 release scope. Work retains its existing Hooks when both orchestration and execution run locally. The agent should check which plugins loaded for the task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
+| Local desktop tasks (Work Local) | Work Local remains outside the 3.3.21 release scope. Work retains its existing Hooks when both orchestration and execution run locally. The agent should check which plugins loaded for the task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
 | Cloud orchestration (including Synced Work) | Cloud orchestration does not load Accord’s bundled Hooks, even when a tool runs on a connected computer. Only eligible workspaces can use administrator-configured Global MCP Hooks. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | Mobile Remote and the connected computer | Send prompts, respond to approvals and read results on the phone. The computer runs Accord, executes the task and keeps its permissions and recovery state. After reconnecting, check the result in the same chat. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
@@ -212,7 +214,7 @@ Complete **installation, enablement and Hook trust** separately, then verify act
 2. Skip the command if the intended source is already registered. If it is missing, you or an authorized agent can add it through the plugin manager. Before using the terminal, make sure it uses the same Codex configuration directory as the target entry, including any custom `CODEX_HOME`. For the previous release, see the [3.3.19 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/f9eae894ca87f188cf39dff250a0e2b100070f62/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.20
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
    ```
 
    Verify that `yiyuan-accord` appears in the target entry. If YIYUAN Accord is missing, install it from that source in CLI `/plugins` or the desktop plugin catalog. Adding a repository marketplace does not list it in the official directory.
@@ -282,15 +284,17 @@ When changing a fixed source revision, if the host reports an existing different
 | Codex CLI 0.171.0 replies, but a tool reports `Code Mode` and `host executable was not found` | Have the agent or installer check whether the active Codex package includes the matching Code Mode host. In the Ubuntu first-use check, the official full package of the same version let the same task read the file. [First-use observation](operations/PLAN-v3.3.md#r180-work) |
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
 | Old version shown or update has no effect | The agent checks the installation source, package and version of the process answering in the original chat. |
-| The chat still replies after an update, but the agent cannot open a workflow at its old path | Ask the agent to check the version loaded in that chat and look up the workflow in the current catalog. Version 3.3.20 can also use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the agent can continue unaffected work with the available tools. You decide whether to approve any required Hook still awaiting review. |
+| The chat still replies after an update, but the agent cannot open a workflow at its old path | Ask the agent to check the version loaded in that chat and look up the workflow in the current catalog. Version 3.3.21 can also use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the agent can continue unaffected work with the available tools. You decide whether to approve any required Hook still awaiting review. |
 | A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The agent checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).
 
+**Before going back to 3.3.20 or earlier**, ask your agent to check a copy with the older version. It must read the original messages, preserve pauses and unfinished work, and bind the next input. An older reader may be unable to resume a long conversation after a Desktop update. Keep new messages on the compatible version until this check passes. [Restart recovery and rollback](task-state-clients.md#restart-origin-3321)
+
 Before rolling back to 3.3.19, use a compatible release to verify and resolve outstanding items until the checkpoint contains at most 32. Then verify that 3.3.19 can read the checkpoint and resume the actual input. Long transcripts remain subject to the older reader's limit. [Checkpoint rollback conditions](task-state-clients.md#retained-unresolved)
 
-If you use the handoff recorder and need a rollback path, create and verify a consistent v1 database snapshot including committed WAL data before the first write with 3.3.20. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界) · [SDK recorder contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
+If you use the handoff recorder and need a rollback path, create and verify a consistent v1 database snapshot including committed WAL data before the first write with 3.3.20 or later. The first successful write upgrades the database to v2. Reconcile later handoffs and file writes before restoring the v1 snapshot. [Recorder compatibility](task-state-clients.md#写权属摘要与图投影边界) · [SDK recorder contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#use-the-sdk-source-session-and-durable-recorder)
 
 ### Versions and evidence
 
@@ -329,7 +333,7 @@ Current guidance asks the agent to retrieve relevant authorized host memory or t
 
 Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities through supported MCP interfaces. See the [task state client guide](task-state-clients.md) for scope, identity checks and recovery.
 
-Version 3.3.20 combines one coordination Skill, four specialist Skills, native Hooks and optional state mechanisms. It loads the English translation of the Chinese original. Starting with 3.3.21-dev.2, Accord uses the [English original](../product/skill-sources/meta-guidance.md) and offers a [Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md) on demand. You can describe your goal in your own language or mix languages. The guidance preserves host instruction priority. You can leave your `AGENTS.md` as it is.
+Version 3.3.21 combines one coordination Skill, four specialist Skills, native Hooks and optional state mechanisms. Accord uses the [English original](../product/skill-sources/meta-guidance.md) and offers a [Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md) on demand. You can describe your goal in your own language or mix languages. The guidance preserves host instruction priority. You can leave your `AGENTS.md` as it is.
 
 State tools read saved root state/input, assess a bounded work span and manage Accord checkpoints. They do not replay input, write business files, change host modes or dispatch handoff. Their shared handler may protectively stop owned execution when its source becomes invalid and retain evidence. The separate `coordinate_task_execution` provides inventory, delegated Skill preparation and bounded targets under the current root task. It defaults to read-only; scoped writes additionally need verified effective native restrictions, source quiescence, writer ownership and independent checks. It does not control existing GUI threads or automatically replace the root agent. See the [capability](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) and [handoff](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) interfaces.
 

@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r290 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r291 · 2026-12-17。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -13,6 +13,16 @@
 - **P0 · 分发与维护。** 优先核 ChatGPT/Codex 与 Antigravity 的真实任务。保留已核对的[依赖修正](#coverage-3321)及[宿主与包的区分](#scenario-coverage-3321)。宿主更新时复查受影响的入口、替代成本与回退路径。[各宿主下一步](#host-work-3321) · [准入与冻结](ACCEPTANCE-v3.3.md#host-qualification)
 - **P1 · 并行。** Claude Code、Pi、DeepSeek Harness 各补当前版本缺口。Pi 同时承担精简入口对照。[从共用职责追到实际入口](#guidance-impact-3321)，分清[内容与写出路径](#entry-build-3321)，核对交接中可单独使用的片段。默认不打扰，按需解释，接受纠正。另行推进[演示视频](LAUNCH-v3.3.md)、[开放议题和图试验](#research-3321)。
 - **协作。** [PR #35 分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/35#issuecomment-7670991314)已确认。Codex 负责共享层、Pi 对照、Codex 续作与审批、独立复核和集成。Antigravity 在独立分支核自己的适配，向开发分支提草稿 PR。双方交换去除分组标记的成品，交叉盲审。当前发布步骤见[本版发版审查](#blocked-route-3321)。文案和 CI 维护审过可先合入，运行时变更进开发候选。保留独有成果、在用分支及可追溯原件。[云端 #13](https://github.com/yiheng8023/YIYUAN-Accord/pull/13) 保持实验。
+
+<a id="freeze-3321"></a>
+
+### r291 · 2026-12-17 · 3.3.21 候选范围
+
+沿用 3.3.20 的 ChatGPT/Codex 分发范围。本次冻结的 [Codex 包](../../product/development.json)有 30 个文件，摘要为 `e628a92c05bcd13c4dadf3ba302ecf24b8066fadc883d456f250bb69dbfd73c5`。安装示例对应待发标签。正式发布前，普通用户继续用 [3.3.20](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)。本页冻结记录不授予发布资格。
+
+- 按[准入条件](ACCEPTANCE-v3.3.md#host-qualification)核对改动、实载和退出。重点看[重启后接续与回退](../task-state-clients.md#restart-origin-3321)、[能力选择和独立交接](../../research/evaluations/accord-toggle-v1.md#blocked-route-3321)。保留 Windows 默认沙箱、Work Local 及云端入口的已知边界。
+- 其他四个宿主的本版工作见[逐项跟进](#host-work-3321)。保留源码预览或观察。跨宿主复用指导，分别验证实际效果。[暂停范围实验](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7767281477)仍需处理新旧接收方的分歧，继续隔离。
+- 用 [#35](https://github.com/yiheng8023/YIYUAN-Accord/pull/35) 记录精确提交、独审、CI 和 Antigravity 审查。按[维护者授权与停点](#blocked-route-3321)执行。代码与测试共 6,248,348 字节，在 6,578,176 字节预算中保留 5% 后尚余 919 字节。文件数 256，沿用既有上限。新增兼容逻辑随宿主变化复审。
 
 <a id="host-work-3321"></a>
 

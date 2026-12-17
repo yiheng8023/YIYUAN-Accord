@@ -22,10 +22,16 @@ and [active-root cache check](https://github.com/openai/codex/blob/rust-v0.154.0
 alongside the current [Hook trust rules](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks) and
 [App Server refresh interfaces](https://learn.chatgpt.com/docs/app-server).
 
-When upgrading a v1 handoff recorder to 3.3.20, check whether the caller needs
-to retain a rollback path to 3.3.19. For that path, create and verify a
-consistent v1 SQLite snapshot with committed WAL data before the first 3.3.20
-write. The first successful write upgrades the recorder to v2.
+Before rolling back a session that used Desktop restart recovery, preserve
+the working runtime and its matching checkpoint, input receipt and transcript.
+Test full input inspection and rebinding on a copy before the older runtime
+receives any new input. A visible pause alone does not prove recovery.
+If verification fails, keep the compatible reader and all pending duties.
+
+When upgrading a v1 handoff recorder to 3.3.20 or later, check whether the
+caller needs to retain a rollback path to 3.3.19. For that path, create and
+verify a consistent v1 SQLite snapshot with committed WAL data before the
+first write. The first successful write upgrades the recorder to v2.
 
 Before rolling back to 3.3.19, verify and resolve checkpoint `unresolved` items
 down to at most 32, then verify 3.3.19 can read the checkpoint and resume the
