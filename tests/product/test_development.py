@@ -1260,7 +1260,8 @@ class ReleaseGraphTests(unittest.TestCase):
         source = "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs"
         view = self._view(focus=source)
         revision = view["subject"]["revision"]
-        raw = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{source}"])
+        raw = subprocess.check_output(["git", "show", f"{revision}:{source}"], cwd=ROOT,
+                                      env=owned_git_environment(), timeout=30)
         self.assertEqual(view["sources"]["focusedFile"], {
             "locator": f"{revision}:{source}", "sha256": hashlib.sha256(raw).hexdigest()})
         policy = self._contract(revision)["acceptance"]["admission"]
