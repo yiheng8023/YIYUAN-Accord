@@ -181,9 +181,20 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
         self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
         self.assertIn("- **Lightweight & one-shot delivery:** " + DELIVERY + "\n", text)
-        self.assertIn("never `run_command` to read, list, verify, or alongside edits", DELIVERY)
-        self.assertIn("if a named source is missing, report it without guessing or editing", DELIVERY)
-        self.assertIn("Never auto-invoke or read bodies of `disable-model-invocation: true` skills or assume unlisted `/<name>` exists", text)
+        low = text.lower()
+        for duty in (
+            "never bypass permissions",
+            "verify digests from bytes",
+            "verified launch suffices",
+            "match requested brevity",
+            "skip optional `run_command`",
+            "needed authorized command checks",
+            "creating a requested new file is fine",
+            "allow host-expanded `/<name>`",
+            "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
+            "honor bans/exclusions",
+        ):
+            self.assertIn(duty, low)
         self.assertIn("server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)
