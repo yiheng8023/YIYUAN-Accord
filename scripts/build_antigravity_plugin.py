@@ -129,7 +129,7 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
 - **Skills (`read_file`):**
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
-  - `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
+  - Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Coordination/capability/subagent: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - **Host boundaries:** Allow host-expanded `/<name>`; never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills; leave unlisted unknown (no extra search); honor bans/exclusions; keep `config.json` user-owned; verify state, not exit codes.
 

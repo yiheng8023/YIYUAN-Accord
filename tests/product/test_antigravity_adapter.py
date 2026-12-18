@@ -183,19 +183,14 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("- **Lightweight & one-shot delivery:** " + DELIVERY + "\n", text)
         low = text.lower()
         for duty in (
-            "never bypass permissions",
-            "verify digests from bytes",
-            "verified launch suffices",
-            "match requested brevity",
-            "skip optional `run_command`",
-            "needed authorized command checks",
-            "creating a requested new file is fine",
-            "allow host-expanded `/<name>`",
+            "never bypass permissions", "verify digests from bytes", "verified launch suffices",
+            "match requested brevity", "skip optional `run_command`", "never pair it with edits",
+            "needed authorized command checks", "creating a requested new file is fine",
+            "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
-            "honor bans/exclusions",
         ):
             self.assertIn(duty, low)
-        self.assertIn("server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
+        self.assertIn("Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)
 
