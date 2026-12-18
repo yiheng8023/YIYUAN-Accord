@@ -113,15 +113,14 @@ approval, sandbox, or recovery behavior separately.
 ANTIGRAVITY_LIFECYCLE = """
 ## Antigravity entry conditions
 
-Use project-local `.agents/plugins/` for isolated workspace verification, or `~/.gemini/config/plugins/`
-and the Agent Marketplace for persistent user-level setups within user authority.
+Project `.agents/plugins/` alone does not guarantee isolation; check active source when a same-name
+install exists. Use `~/.gemini/config/plugins/` or Marketplace within user authority.
 
-Validate plugin directories with `agy plugin validate <path> --strict --json` before relying
-on them. Manage Desktop plugin toggles through the UI Customizations view rather than hand-editing
-`~/.gemini/config/config.json` while the Desktop Language Server holds the file lock.
+Validate with `agy plugin validate <path> --strict --json`. Toggle Desktop plugins in UI
+Customizations instead of editing `~/.gemini/config/config.json`. On Windows in-use replace locks,
+stop overwriting; exit Desktop and Language Server normally before checks, install, or rollback.
 
-Verify actual plugin loading, Skill discovery, permission preset compatibility, and post-state
-after installation, reload, or removal. Do not overwrite user-owned MCP servers, hooks, or rules.
+Verify loading, Skill discovery, preset fit, and post-state; keep user MCP, hooks, and rules.
 """
 
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
@@ -199,11 +198,11 @@ def build_package_files():
         "README.md": (
             "# YIYUAN Accord for Google Antigravity\n\n"
             f"This workspace-portable Antigravity candidate packages Accord {version} guidance "
-            "(5 shared Skills plus a lightweight plain-Markdown `rules/AGENTS.md` entry rule with "
-            "zero blocking hooks or Node.js subprocesses) from the shared `product/skill-sources/` inputs.\n\n"
-            "Place this directory under `.agents/plugins/yiyuan-accord-antigravity/` for isolated "
-            "project-level discovery, validate it with `agy plugin validate <dir> --strict --json`, "
-            "and preserve user-owned global rules, settings, and personal permissions.\n"
+            "(5 shared Skills plus a lightweight `rules/AGENTS.md` entry rule, zero blocking hooks "
+            "or Node.js subprocesses) from shared `product/skill-sources/`.\n\n"
+            "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
+            "not guarantee isolation; verify active source with same-name installs), run "
+            "`agy plugin validate <dir> --strict --json`, and preserve user rules and permissions.\n"
         ).encode("utf-8"),
         ENTRY_RULE: ANTIGRAVITY_ENTRY_RULE.encode("utf-8"),
     }
