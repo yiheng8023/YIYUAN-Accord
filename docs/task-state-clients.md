@@ -283,7 +283,10 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 在 3.3.20 中，对已有合同和有效输入回执，`bind` 可在 15 秒内从原始锚点流式核验最多 96 MiB，请求可取消。[开发版对已绑定长回合的处理](#active-growth-3321)。首次恢复保留原目标、输入、输出、`canContinue`、暂停及既有未决项。回执已绑定后，可按[未决处置条件](#retained-unresolved)另行提交有据减项。运行时逐次核对回合衔接、模型、权限和输入回执。若宿主重新载入工作区指引，保留两处原件以供核其影响。缺少可核的衔接时，检查点保留原修订。[主线程九回合的读取记录](operations/PLAN-v3.3.md#r227-input-recovery)
 
-普通检查仍可能报告输入覆盖未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。媒体审阅限于返回的来源范围。
+同一回合的 `bind` 返回 `native-input-content-coverage-unknown` 时，先查看完整响应。仅凭这个原因无法判断能否补读，也无法断定附件超限。
+
+- **有审阅定位。** 从 `structuredContent.nativeInputEvidence` 取 `cursor` 和 `enrichments`。仅审阅返回的来源范围。沿用同一 `expectedReceiptEpoch`，按各页游标及原始记录定位逐项读 `sourcePart`。如有下一页，把首个 `next` 原样传给 `read_task_input` 的 `reviewPage`，之后沿用 `structuredContent.input.mediaReview.next`。核完原件后用审阅游标调用 `reconcile-input`，再按新 epoch 复查当前输入和原合同并重绑。
+- **没有可用定位。** 核对来源、格式和[每条消息的附件总量](#png-budget)。覆盖不明时保留原检查点、暂停和未明效果，停住依赖该输入的动作。条件未变时不重复绑定。
 
 r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。如果原生记录能证明前一回合结束、同模型的新回合启动及其工作目录，读取器可沿原锚点核对新输入。新回合内出现压缩时，还须核对恢复前后的权限、线程设置和压缩完成记录。消息标记属于另一回合、原记录缺失或附件尚待审阅时，应保留相应的未决状态。[实测与已知边界](operations/PLAN-v3.3.md#current-work)
 
@@ -385,7 +388,11 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 r192 也处理当前轮次在保存检查点后收到的新普通输入。显式状态查询会核对旧前缀、轮次、模型及新增输入的顺序。查询只读。保存进度时，须用最新收据和原修订执行 `bind`。如果新输入带有待审附件，按原部件读取，使用返回的游标显式 `reconcile-input`，再持新收据保存。此前的暂停及未决责任继续有效。[新收据与附件实例](operations/PLAN-v3.3.md#r192-work)
 
-`read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`；必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。受支持的单个 inline PNG 可作为临时图像内容返回，受既有 8 MiB 输入字节预算约束；不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断，不产生回执写入或解除隔离。[读取 schema 与 guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs)。
+`read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`。必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。
+
+<a id="png-budget"></a>
+
+**每次读一张，按消息合计。** 同一条原生消息内，所有内嵌 PNG 经 Base64 解码后的文件字节合计最多 8 MiB。这个上限与回执文件的大小限制分别核算。读取器临时返回选中的图，不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断。读取不写回执，也不解除隔离。[读取接口](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs) · [计量实现](../plugins/yiyuan-accord-codex/runtime/codex-context.cjs) · [单条与多条消息对照](../research/evaluations/accord-toggle-v1.md#png-budget-3322)
 
 从开发版 r190 起，普通文字轮次沿用同一输入起点和会话原件时，已核过的附件可以直接复用。运行时按来源、记录偏移、原始摘要和各部件核对。若整份观察为 `observed` 且 `latestNativeInputsComplete` 为真，客户端可按当前 epoch 和 revision 续绑已有合同。同一张图作为新消息再次发送时，按新记录核对。旧附件从有效核验范围内消失或内容改变时，依赖它的续绑须等待原件核清。暂停和未决事项随原合同保留。[跨轮续绑的回归和桌面实测](operations/PLAN-v3.3.md#r190-work)
 
