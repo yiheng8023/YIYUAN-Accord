@@ -23,11 +23,7 @@ from scripts import build_antigravity_plugin as builder
 
 
 BAD = ("Settings → Hooks", "claude --plugin-dir", "read_task_input")
-DELIVERY = (
-    "Skip optional reads only for low-risk tasks with enough evidence. Keep required release, completion, evidence and recovery checks even without file edits. "
-    "Use native read/edit tools for named files. In print mode, never use `run_command` or delegate to list files without approval. If no read-only listing tool is callable, immediately give a brief limited answer naming the missing evidence. Never bypass permissions. Verify digests from bytes. "
-    "Deliver supported results this turn. Empty replies, blocked attempts and unverified outcomes are incomplete. For launch-only requests, verified launch suffices. Report execution separately."
-)
+DELIVERY = builder.ANTIGRAVITY_DELIVERY_RULE
 EXPECTED_SKILLS = (
     "deliver-demand-driven-outcome",
     "coordinate-capabilities",
@@ -185,6 +181,9 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
         self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
         self.assertIn("- **Lightweight & one-shot delivery:** " + DELIVERY + "\n", text)
+        self.assertIn("never `run_command` to read, list, verify, or alongside edits", DELIVERY)
+        self.assertIn("if a named source is missing, report it without guessing or editing", DELIVERY)
+        self.assertIn("Never auto-invoke or read bodies of `disable-model-invocation: true` skills or assume unlisted `/<name>` exists", text)
         self.assertIn("server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)
