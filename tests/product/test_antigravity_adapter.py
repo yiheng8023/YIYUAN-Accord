@@ -134,9 +134,10 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("may still be active", continuity)
         self.assertIn("writer termination", continuity)
         self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
-        reference = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
-        self.assertIn("before releasing responsibility", reference)
-        self.assertIn("exposes. " + DELIVERY + "\n", reference)
+        ref = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text("utf-8")
+        for s in ("before releasing responsibility", f"exposes. {DELIVERY}\n", "`Request Review`, `Auto`, `Turbo`", "`accept-edits`"):
+            self.assertIn(s, ref)
+        self.assertNotIn("(`Default`,", ref)
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
@@ -180,16 +181,14 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertIn(rel, text)
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
         self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
-        self.assertIn("- **Lightweight & one-shot delivery:** " + DELIVERY + "\n", text)
-        low = text.lower()
+        self.assertIn(f"- **Lightweight & one-shot delivery:** {DELIVERY}\n", text)
         for duty in (
-            "never bypass permissions", "verify digests from bytes", "verified launch suffices",
-            "match requested brevity", "skip optional `run_command`", "never pair it with edits",
-            "needed authorized command checks", "creating a requested new file is fine",
-            "allow host-expanded `/<name>`", "honor bans/exclusions",
+            "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
+            "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
+            "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):
-            self.assertIn(duty, low)
+            self.assertIn(duty, text.lower())
         self.assertIn("Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)

@@ -61,9 +61,10 @@ built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
 
 Respect `disable-model-invocation: true` Skills (allow explicit host-expanded `/<name>`, never
 auto-invoke or read hidden bodies to bypass omission), leave unlisted skills unknown without
-widening search, and independently honor author bans and user exclusions. Keep personal permissions
-(`Default`, `Auto`, `Request Review`, `Turbo`), trusted folders, and `~/.gemini/config/config.json`
-user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
+widening search, and independently honor author bans and user exclusions. Keep personal permissions (Desktop presets: `Request Review`, `Auto`, `Turbo` — with `Default`
+merged into `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`, and
+`toolPermission`: `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted
+folders, and `~/.gemini/config/config.json` user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
 CLI overrides (`~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`), active tools/MCP, or
 `search_marketplace` without silently installing, claiming `/<name>` works unless verified, or
 editing user settings; fall back to available host tools or report the gap explicitly.
