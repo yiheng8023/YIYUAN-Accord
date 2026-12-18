@@ -1292,6 +1292,28 @@ two endpoints remain in the view. Query results can include isolated nodes.
   separately from the Claude wording that script supplies. These links guide
   a source review. They do not imply that a host loads the helper at run time.
 
+  <a id="planning-3322"></a>
+
+  The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) use five
+  scenario nodes. For example, run
+  `python -B -m yiyuan_accord release-graph --revision HEAD --focus scenario:save-before-loss --json`.
+  Inspect the trigger, required effect, failure oracle and linked duties.
+  Follow a duty with `--focus duty:context-and-task-continuity` to compare
+  saving with staying in place and transferring responsibility.
+
+  | Decision to review | Scenario key | Evidence to seek |
+  | --- | --- | --- |
+  | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
+  | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
+  | Change writers | `transfer-writer` | Failed in-place recovery, an authorized successor and one verified writer |
+  | Qualify a single entry | `single-entry-qualification` | [Isolation, permissions, lifecycle and impact on other entries](operations/ACCEPTANCE-v3.3.md#entry-3322) |
+  | Compare entry costs and outcomes | `matched-entry-comparison` | [Fresh paired histories and separate switch tests](operations/PLAN-v3.3.md#toggle-3322) |
+
+  These nodes come from `environmentControl.adaptationScenarios`. A duty
+  link identifies what to check. Only an explicit scope or case selection
+  establishes direct coverage. Keep unselected scenarios visible without
+  attaching a verdict or changing the released package.
+
   To follow a host over time, compare `--label host=pi` at two Git
   revisions. Each view uses that revision's declarations. In 3.3.20 Pi
   was a candidate for distribution. The 3.3.21 plan selected it for

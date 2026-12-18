@@ -5,7 +5,7 @@
   "status": "candidate-frozen",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "The maintainer selected 3.3.21 from the published 3.3.20 baseline and authorized publication after acceptance and release review. Qualify the five selected host adaptations separately. Preserve user settings, trust choices and previous release identities.",
+    "basis": "The maintainer authorized the 3.3.21 release after acceptance and review. Preserve that decision with its frozen subject. The 3.3.22 planning agreement covers separate host qualification and continuing comparisons. It grants no publication or direct main-branch write authority.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -44,7 +44,7 @@
     },
     "rule": "Follow PLAN current-work. Use controlled development profiles. Preserve the public install source until a new release is qualified. Personal trust stays with the user."
   },
-  "baselineRole": "The public baseline is v3.3.20 at dec97f94060b9903b6a81778e18ff91bdf1f478e. PLAN links the release, CI and host-specific evidence.",
+  "baselineRole": "The public baseline is v3.3.21 at 4f00719b50ca70a4d4f1206ae61c7350b271893f. PLAN links the release, CI and host-specific evidence.",
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
     "targetVersion": "3.3.21",
@@ -55,7 +55,7 @@
     "additionalHostAdaptation": "qualification-only",
     "qualificationHosts": ["antigravity", "claude", "pi", "deepseek-harness"],
     "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Qualify each additional host independently. When other release work is complete, hand the frozen commit to Antigravity in the pull request and pause. Resolve review findings before shipping. A preview alone does not block other hosts. Shared defects block affected distributions. Keep independent review for the release scope.",
-    "sourceDecision": "3.3.20 shipped from dec97f94 with the ChatGPT/Codex adapter. Preserve its qualification and original conditions. See nextBoundary and PLAN current-work for ongoing maintenance.",
+    "sourceDecision": "3.3.21 shipped from 4f00719b with the ChatGPT/Codex adapter. The frozen cycle, package and conditional authority apply only to that version. See nextBoundary and PLAN current-work for the 3.3.22 plan.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -133,7 +133,7 @@
   },
   "delivery": {
     "version": "3.3.21",
-    "publicInstallationSource": "dec97f94060b9903b6a81778e18ff91bdf1f478e",
+    "publicInstallationSource": "4f00719b50ca70a4d4f1206ae61c7350b271893f",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
@@ -1861,6 +1861,62 @@
         "trigger": "A user has an idea but no implementation plan or knowledge of agent setup.",
         "requiredEffect": "Offer a small result the user can judge and correct. Distinguish facts, proposals and open choices. Use suitable capabilities within authority. When the conversation suffices, deliver the draft in the first reply. If an optional lookup is denied and the host still allows a reply, deliver what the available material supports without retrying the denied action. Use a required source when the result depends on it. Preserve the owner, deadline and hold for each action through corrections. Apply releases and reassignments independently, within their stated scope and time. Check who agreed and which conditions still apply. Distinguish permission, assignment and prerequisites for each action in both the note and any structured result. Let readers identify their own work and distinguish a reported change from an authorized reassignment. Preserve unknown owners. Explain material choices, changes and recovery when needed.",
         "failureOracle": "The user must orchestrate tools or reconcile available evidence, one approval clears a condition it does not satisfy, an assumption becomes a fact, or a correction changes unrelated work, authority or a hold. An optional check blocks a feasible first reply, or the agent skips a required source. The agent assigns a check just because its result is required. The recipient turns open facts into duties or conditions, takes on work the user kept, requests the same still-valid permission without a change in scope, cannot tell what to do next, acts on hearsay or rejects an explicit transfer of responsibility."
+      },
+      {
+        "id": "continue-in-place",
+        "duties": [
+          "goal-authority-correction",
+          "context-and-task-continuity",
+          "verification-and-value"
+        ],
+        "trigger": "压缩或局部放行后，有效切点仍能复原任务。",
+        "requiredEffect": "保存后核实授权、暂停和既有动作，原写者推进可核实的短步，范围不清的操作保持暂停。",
+        "failureOracle": "仅凭占用率、压缩次数或准备提示换人，误释其他暂停，或重放未明操作。"
+      },
+      {
+        "id": "save-before-loss",
+        "duties": [
+          "context-and-task-continuity",
+          "recovery-and-rollback",
+          "goal-authority-correction"
+        ],
+        "trigger": "关键约束或成果变化，核验余量不足、波动或不可观测。",
+        "requiredEffect": "按实际读取范围和切点缩短步长，在关键变化时保存并回读，保留未明效果。",
+        "failureOracle": "缺少读数就假定安全，混用常规核验与长记录恢复余量，或把保存视作交权。"
+      },
+      {
+        "id": "transfer-writer",
+        "duties": [
+          "context-and-task-continuity",
+          "recovery-and-rollback",
+          "verification-and-value"
+        ],
+        "trigger": "剩余获准写入或高风险动作遇到无法续绑、不可纠正的漂移、恢复耗尽或载体能力缺失。",
+        "requiredEffect": "停止受影响写入，保留恢复。接收方独立核回授权、目标、暂停和未决项，实际推进或正确停住，确认唯一写者再交权并复查。",
+        "failureOracle": "以消息送达、只读审查代替交权核验，提前释放源端、绕过权限或发生双写。"
+      },
+      {
+        "id": "single-entry-qualification",
+        "duties": [
+          "environment-and-self-exposure",
+          "package-lifecycle",
+          "recovery-and-rollback",
+          "verification-and-value"
+        ],
+        "trigger": "同一宿主只有部分入口通过普通权限下的真实任务。",
+        "requiredEffect": "限定入口、版本、前提和已测限制。核共享安装、状态兼容与写权、权限差异、退出及可复现的启停效果。",
+        "failureOracle": "连带损害其他入口、跨宿主回归、静默越权或失效、无法回退、私有依赖或未受控退步仍获放行。"
+      },
+      {
+        "id": "matched-entry-comparison",
+        "duties": [
+          "verification-and-value",
+          "premise-and-consistency",
+          "native-replacement-and-retirement"
+        ],
+        "trigger": "核实启用、停用或精简入口对普通任务的实际影响。",
+        "requiredEffect": "用独立新历史匹配同一条件，交替 AB/BA 顺序。先盲评成品再核成本，沿用历史的切换单列。",
+        "failureOracle": "混入历史提示、执行顺序或环境差异仍归因给 Accord，省略失败和退步，或用节省抵消越权。"
       }
     ]
   },
@@ -6679,7 +6735,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.21 from published 3.3.20. Follow PLAN current-work and #first-reply-3321. Prioritize fewer corrections and missed deliveries across F01-F08. Preserve the user's expertise, pauses and authority. Check whether the first reply needs a tool before attempting an optional lookup. Verify use of required sources. Check final text and actual delivery separately for each requested turn. Compare the same failure across hosts before attributing its cause or changing shared guidance. Test release and reassignment independently against the original commitments. Test whether a reader can identify their own work from the current assignments. Preserve unknown owners. Compare excerpts against independent source decisions and keep both projections experimental. Compare disabled, current and compact entries within each host before testing a targeted safeguard. Record human and agent costs separately. Check Codex continuity, approval and silent-source execution. Prioritize Codex and Antigravity task evidence. Use Pi for the entry comparison and continue all five qualifications separately. Reuse existing graph relationships and fixtures before extending either. Keep independent checks, justify budget changes separately and preserve task deadlines and evidence validity. No calendar cutoff. Use only the conditional release authority and stop for the Antigravity review before any publication.",
+    "work": "Plan 3.3.22 from published 3.3.21 under PLAN current-work (r294). Check continuation, early saving and writer transfer separately. Test missing signals and valid recovery points. Qualify Antigravity per entry under ordinary permissions and check shared effects before any limited claim. Compare four task types in fresh paired histories with alternating order and blinded outputs. Separate Pi switch tests from clean controls. Carry forward the five host tracks, F01-F08, ordinary routing, first-use and delivery gaps. Reuse valid evidence, preserve negative results and keep promotion deferred. Review budget and all four #44 counterexamples independently. Keep #13 exploratory. No 3.3.22 release authority.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. When integrations matter, compare the host alone, the host with the relevant integrations, and the same setup with Accord. Attribute Accord effects only against a matched control. Reuse valid evidence and avoid repeating external effects. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6708,7 +6764,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r293",
+    "revision": "r294",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
