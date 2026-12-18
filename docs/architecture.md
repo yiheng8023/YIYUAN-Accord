@@ -1305,7 +1305,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | --- | --- | --- |
   | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
-  | Change writers | `transfer-writer` | Failed in-place recovery, an authorized successor and one verified writer |
+  | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
   | Qualify a single entry | `single-entry-qualification` | [Isolation, permissions, lifecycle and impact on other entries](operations/ACCEPTANCE-v3.3.md#entry-3322) |
   | Compare entry costs and outcomes | `matched-entry-comparison` | [Fresh paired histories and separate switch tests](operations/PLAN-v3.3.md#toggle-3322) |
 
