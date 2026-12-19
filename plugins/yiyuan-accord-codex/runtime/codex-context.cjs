@@ -3611,7 +3611,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       continue;
     }
     const expectedSource = supplement || scan.restartObservation && !update && !restarted ? binding : suffix;
-    const expectedRoot = freshRoot ? rootEdge?.turnId : expectedSource.turnId;
+    const expectedRoot = supplement ? sealedPreviousTurn : freshRoot ? rootEdge?.turnId : expectedSource.turnId;
     const expectedModel = freshRoot ? rootEdge?.candidateModel : expectedSource.model;
     if (sameTurnFrom !== null && row.offset >= sameTurnFrom &&
         (line.type === 'turn_context' && (payload?.turn_id !== expectedRoot || payload?.model !== expectedModel) ||

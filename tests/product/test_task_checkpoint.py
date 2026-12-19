@@ -4950,9 +4950,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             self.assertEqual(self.read_checkpoint(), saved)
             self._truncate_at(transcript, size)
 
-        self.assertTrue(renew(revision - 1)['isError'])
+        self.assert_mcp_failure(renew(revision - 1))
         original = self._rw_at(transcript, padding, b'Y')
-        self.assertTrue(renew(revision)['isError'])
+        self.assert_mcp_failure(renew(revision))
         self._rw_at(transcript, padding, original)
 
     def assert_moved_origin(self, saved, current):
@@ -4973,6 +4973,17 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
 
     def _replace_rows(self, path, offset, rows):
         self._replace_tail(path, offset, b''.join(json.dumps(row).encode() + b'\n' for row in rows))
+
+    def receipt_epoch(self):
+        return self.read_receipt()['epoch']
+
+    def assert_paused(self, state, prior, turn=None):
+        self.assertEqual((state['mode'], state['unresolved']), ('paused', prior['unresolved']))
+        if turn is not None:
+            self.assertEqual(state['nativeInputOriginProof']['inputBasis']['source']['turnId'], turn)
+
+    def assert_incomplete_inputs(self, evidence):
+        self.assertFalse(evidence.get('latestNativeInputsComplete'))
 
     def input_snapshot(self, call):
         return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
@@ -5009,7 +5020,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         record = evidence['records'][-1]
         index = next(i for i, part in enumerate(record['parts']) if part['type'] == 'image')
         opened = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
-        self.assertFalse(opened['isError'], opened)
+        self.assert_mcp_success(opened)
         image, = [p for p in opened['content'] if p['type'] == 'image']
         self.assertEqual(base64.b64decode(image['data']), self.png_fixture())
 
@@ -5017,7 +5028,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         transcript, old, settings, call, bind = self.paused_growth('Unresolved operation')
 
         append_assistant_padding(transcript, 192)
-        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        self.assert_mcp_success(bind(self.receipt_epoch(), 2))
         append_assistant_padding(transcript, 212)
         turn = 'new-turn'
         photo = self.wrapped_png(self.png_fixture(), text='Read current PNG.')
@@ -5028,21 +5039,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rollout_event('token_count', info=dict(last_token_usage=dict(total_tokens=888),
                 total_token_usage=dict(total_tokens=999), model_context_window=10000))])
         earlier = self.read_checkpoint()
-        epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 3)
+        epoch = self.review_captured_media(call, bind, self.receipt_epoch(), 3)
         self.assertEqual(earlier, self.read_checkpoint())
         result = bind(epoch, 3)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         after = self.read_checkpoint()
-        self.assertEqual(after['nativeInputOriginProof']['inputBasis']['source']['turnId'], turn)
-        self.assertEqual((after['mode'], after['unresolved']), ('paused', earlier['unresolved']))
+        self.assert_paused(after, earlier, turn)
         status = self._sc(call('inspect_task_state', includeNativeInputs=True, includeContext=True))
         self.assertEqual(status['context']['lastResponseTokens'], 888)
         evidence = status['checkpoint']['snapshot']['nativeInputEvidence']
-        self.assertTrue(evidence['latestNativeInputsComplete'])
+        self.assert_complete_inputs(evidence)
         self.check_png(call, evidence, epoch)
         self.submit_turn(turn, 'Keep the pause.', [rollout_text_message('Keep the pause.')])
-        result = bind(self.read_receipt()['epoch'], 4)
-        self.assertFalse(result['isError'], result)
+        result = bind(self.receipt_epoch(), 4)
+        self.assert_mcp_success(result)
 
     def deadline_pair(self, turn):
         note = self.native_message(turn, '<developer_instructions>The task deadline is 2036-12-31 01:02:03 UTC. '
@@ -5057,7 +5067,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         rows[2]['payload'].update(effort='persistent', collaboration_mode=mode)
         self.write_rollout(transcript, rows)
         contract = output_contract('Keep the result', 'Review the original')
-        epoch = self.read_receipt()['epoch']
+        epoch = self.receipt_epoch()
         self.assert_bound_and_paused(epoch, contract, reason='Wait')
         before = self.input_evidence()
         start = transcript.stat().st_size
@@ -5065,7 +5075,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         raw = self._read_tail(transcript, start)
         message, directory = raw.splitlines(keepends=True)
         ev = self.input_evidence()
-        self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
+        self.assert_complete_inputs(ev)
         assert_fields(self, ev, {'records': before['records'], 'pendingInputs': []})
         control = ev['controls'][-1]
         self.assertEqual(control['section'], 'persistent_turn_budget')
@@ -5124,8 +5134,11 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_abrupt_long_restart_with_later_input_keeps_the_original_anchor(self):
         self.check_desktop_restart(True, abrupt=True, input_first=False)
 
+    def test_paused_restart_reduces_retained_effects_then_checks_both_sides_of_the_turn(self):
+        self.check_desktop_restart(True, abrupt=True, input_first=False, pending=True)
+
     def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False,
-                              legacy=False, abrupt=False, input_first=True):
+                              legacy=False, abrupt=False, input_first=True, pending=False):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
         settings.update(reasoning_effort='persistent')
@@ -5142,7 +5155,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.write_rollout(transcript, [dict(row, ordinal=i) for i, row in enumerate(rows)])
         self.next_ordinal = len(rows)
         contract = output_contract('Keep the result', 'Verify before continuing', unresolved=['Unknown prior effect'])
-        epoch = self.read_receipt()['epoch']
+        if pending:
+            contract['unresolved'].extend(f'Pending {i}' for i in range(31))
+        epoch = self.receipt_epoch()
         self.assert_bound_and_paused(epoch, contract, reason='Wait for the owner')
         def pad(count):
             self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * count)
@@ -5192,12 +5207,12 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             item = completed_user_input(self.turn_metadata['thread_id'], restart, uid, text, 1, 2, *files)
             reply = self.submit_turn(restart, text, [row, item])
             if check_pending:
-                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                self.assert_incomplete_inputs(inspect())
             self.append_numbered([self.native_message(restart, hook_context(reply),
                                                       'hooks.additional_context', hook_input_provenance())])
         if abrupt and input_first:
             new_input()
-            self.assertFalse(inspect().get('latestNativeInputsComplete'))
+            self.assert_incomplete_inputs(inspect())
         follow = 'after-restart'
         def next_turn(text='Check again without lifting the pause.'):
             self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
@@ -5222,23 +5237,23 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 data = [json.loads(row) for row in tail.splitlines()]
                 data[index]['payload'][key] = bad
                 self._replace_rows(transcript, pos, data)
-                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                self.assert_incomplete_inputs(inspect())
                 self.assertEqual(self.state_snapshot(), saved)
             self._replace_tail(transcript, pos, tail)
             evidence = inspect()
-            self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence['reason'])
+            self.assert_complete_inputs(evidence)
             directory = next(c for c in evidence['controls'] if c.get('section') == 'permissions')
             self.check_restart_reply(call, inspect, contract, directory, old, [restart], abrupt=True)
             self.append_numbered(self.deadline_pair(restart))
-            self.assertTrue(inspect().get('latestNativeInputsComplete'))
+            self.assert_complete_inputs(inspect())
             if not short and not input_first:
                 # The original root still owns the anchor after an abrupt restart.
                 contract.update(unresolved=self.read_checkpoint()['unresolved'])
                 def bind(epoch, revision):
                     return call('manage_task_state', action='bind', epoch=epoch, expectedRevision=revision, **contract)
                 new_input('Review this.', 'image', image=True)
-                epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 3)
-                self.assertFalse(bind(epoch, 3)['isError'])
+                epoch = self.review_captured_media(call, bind, self.receipt_epoch(), 3)
+                self.assert_mcp_success(bind(epoch, 3))
                 seal = self.read_checkpoint()['nativeInputOriginProof']['cursor']
                 pad(260)
                 compact()
@@ -5248,20 +5263,33 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 before = self.state_snapshot()
                 self.assertEqual([r['turnId'] for r in inspect()['records']], [old] + [restart]*4)
                 self.assert_unchanged(before)
-                self.assertFalse(bind(self.read_receipt()['epoch'], 4)['isError'])
+                self.assert_mcp_success(bind(self.receipt_epoch(), 4))
                 stored = self.read_checkpoint()
                 self.assertEqual(stored['originWindow']['seal']['cursor'], seal)
-                self.assertEqual((stored['mode'], stored['unresolved']), ('paused', contract['unresolved']))
-                self.assertTrue(inspect()['latestNativeInputsComplete'])
+                self.assert_paused(stored, contract)
+                self.assert_complete_inputs(inspect())
+                if pending:
+                    self.assertEqual(len(stored['unresolved']), 33)
+                    contract['unresolved'] = stored['unresolved'][1:]
+                    epoch = self.receipt_epoch()
+                    before = self.state_snapshot()
+                    self.assertEqual(self._sc(bind(epoch, 5))['reason'], 'changed-unresolved-conditions-need-reason')
+                    self.assert_unchanged(before)
+                    contract['revisionReason'] = 'Verified the first prior effect'
+                    self.assert_mcp_success(bind(epoch, 5))
+                    del contract['revisionReason']
+                    new_input('Check the dates.', 'ui-4')
                 next_turn()
-                self.assertFalse(bind(self.read_receipt()['epoch'], 5)['isError'])
+                if pending:
+                    self.submit_turn(follow, 'Again', [rollout_text_message('Again')])
+                    self.assertEqual([r['turnId'] for r in inspect()['records']], [old] + [restart]*5 + [follow]*2)
+                self.assert_mcp_success(bind(self.receipt_epoch(), 6 if pending else 5))
                 after = self.read_checkpoint()
-                self.assertEqual(after['nativeInputOriginProof']['inputBasis']['source']['turnId'], follow)
-                self.assertEqual((after['mode'], after['unresolved']), ('paused', stored['unresolved']))
+                self.assert_paused(after, contract, follow)
             return
         evidence = inspect()
         assert_fields(self, evidence, {'reason': 'native-input-update-review-required', 'state': 'unknown'})
-        self.assertFalse(evidence.get('latestNativeInputsComplete'))
+        self.assert_incomplete_inputs(evidence)
         self.assertNotIn('cursor', evidence)
         self.assertFalse(evidence['sourceReleaseAllowed'])
         assert_fields(self, evidence, {
@@ -5282,8 +5310,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 cut = transcript.stat().st_size
                 saved = self.state_snapshot()
                 self.append_numbered([completed_user_input(thread, restart, 'extra', 'Stop', 3, 4)])
-                denied = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'], expectedRevision=2, **contract)
-                self.assertTrue(denied['isError'])
+                denied = call('manage_task_state', action='bind', epoch=self.receipt_epoch(), expectedRevision=2, **contract)
+                self.assert_mcp_failure(denied)
                 self.assert_unchanged(saved)
                 self._truncate_at(transcript, cut)
                 self.next_ordinal -= 1
@@ -5305,10 +5333,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 prior = self.read_checkpoint()
                 if legacy:
                     store_legacy(prior)
-                    self.assertTrue(inspect().get('latestNativeInputsComplete'))
+                    self.assert_complete_inputs(inspect())
                 contract.update(unresolved=prior['unresolved'])
                 def bind():
-                    return call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'],
+                    return call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
                                 expectedRevision=3, **contract)
                 for frame in (completed_user_input(thread, restart, 'extra', 'Stop', 3, 4),
                               rollout_record('turn_context', dict(context, thread_id='other')),
@@ -5316,14 +5344,14 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                               self.workspace_state()):
                     self.append_numbered([frame])
                     with self.subTest(frame=frame['type']):
-                        self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                        self.assert_incomplete_inputs(inspect())
                         self.assertEqual(self.read_checkpoint(), prior)
                     self._truncate_at(transcript, cut)
                     self.next_ordinal = ordinal
                 text = 'Keep going.'
                 reply = self.submit_turn(restart, text, [
                     self.native_message(restart, text, 'user.text', {'provenance': {'type': 'user'}})])
-                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                self.assert_incomplete_inputs(inspect())
                 cut = transcript.stat().st_size
                 self.append_numbered([completed_user_input(thread, restart, 'ui-3', text, 3, 4),
                     self.native_message(restart, hook_context(reply),
@@ -5332,13 +5360,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self._replace_tail(transcript, cut, matched.replace(text.encode(), b'Stop now.', 1))
                 for growth in (0, 130):
                     pad(growth)
-                    self.assertFalse(inspect().get('latestNativeInputsComplete'))
-                    self.assertTrue(bind()['isError'])
+                    self.assert_incomplete_inputs(inspect())
+                    self.assert_mcp_failure(bind())
                     self.assertEqual(self.read_checkpoint(), prior)
                 self._replace_tail(transcript, cut, matched)
-                self.assertFalse(bind()['isError'])
+                self.assert_mcp_success(bind())
                 self.assertEqual(self.read_checkpoint()['mode'], 'paused')
-                self.assertTrue(inspect().get('latestNativeInputsComplete'))
+                self.assert_complete_inputs(inspect())
                 return
             if short:
                 checkpoint = self.checkpoint_path()
@@ -5380,10 +5408,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                     self.assert_unchanged(saved)
                 self._replace_tail(transcript, at, original)
                 fresh = inspect()
-                self.assertTrue(fresh.get('latestNativeInputsComplete'), fresh.get('reason'))
+                self.assert_complete_inputs(fresh)
                 self.assertEqual([r['turnId'] for r in fresh['records']], [restart, restart, follow])
                 follow_contract = dict(contract, unresolved=stored['unresolved'])
-                reply = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'],
+                reply = call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
                              expectedRevision=3, **follow_contract)
                 self.assertFalse(reply['isError'], self._sc(reply))
                 current = self.read_checkpoint()
@@ -5397,10 +5425,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 else:
                     self.assertEqual(proof['inputBasis']['source']['turnId'], follow)
                     self.assertIsNone(pinned)
-                self.assertTrue(inspect().get('latestNativeInputsComplete'))
+                self.assert_complete_inputs(inspect())
             return
         denied = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, **contract)
-        self.assertTrue(denied['isError'])
+        self.assert_mcp_failure(denied)
         self.assert_unchanged(saved)
         original = self._read_tail(transcript, pos)
         for part, new in ((b'Check what interrupted', b'Retry what interrupted'),
@@ -5453,7 +5481,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def check_restart_reply(self, call, inspect, contract, directory, old, replies, abrupt=False):
         current = self.read_receipt()
         ev = inspect()
-        self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
+        self.assert_complete_inputs(ev)
         self.assertEqual([r['turnId'] for r in ev['records']], [old, *replies])
         bound = call('manage_task_state', action='bind', epoch=current['epoch'], expectedRevision=2, **contract)
         self.assertFalse(bound['isError'], self._sc(bound))
@@ -5462,13 +5490,12 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertIn(directory['sourceRef'], review)
         checkpoint = self.read_checkpoint()
         self.assertEqual((checkpoint['mode'], checkpoint['revision']), ('paused', 3))
-        self.assertEqual(len(checkpoint['unresolved']), 2)
-        self.assertIn('Unknown prior effect', checkpoint['unresolved'])
+        self.assertEqual(checkpoint['unresolved'][:-1], contract['unresolved'])
         self.assertIn('Codex interrupted' if abrupt else 'Desktop update interrupted', checkpoint['unresolved'][-1])
         if abrupt:
             self.assertIn('No separate interruption notice observed', checkpoint['unresolved'][-1])
         reread = inspect()
-        self.assertTrue(reread.get('latestNativeInputsComplete'), reread['reason'])
+        self.assert_complete_inputs(reread)
         # Input before the permissions rebuild still depends on the old origin.
         self.assertEqual([r['turnId'] for r in reread['records']], [old, *replies] if abrupt else replies)
 
@@ -5522,7 +5549,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             for _ in range(3):
                 rebuild(ctx, rows[2])
         contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
-        self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
         call = self.direct_state_caller(timeout=25)
         append_assistant_padding(transcript, 135)
         start = transcript.stat().st_size
@@ -5536,7 +5563,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         if split:
             self.assertEqual(original.count(b'read-only'), 2)
             self._replace_tail(transcript, start, original.replace(b'read-only', b'workspace-write', 1))
-            self.assertFalse(self.input_snapshot(call)['nativeInputEvidence'].get('latestNativeInputsComplete'))
+            self.assert_incomplete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
             self._replace_tail(transcript, start, original)
             with transcript.open('rb') as f:
                 pos, line = len(f.readline()), f.readline()
@@ -5545,7 +5572,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             bad = json.dumps(foreign, separators=(',', ':')).encode()
             self.assertLess(len(bad), len(line))
             self._rw_at(transcript, pos, bad.ljust(len(line)-1) + b'\n')
-            self.assertFalse(self.input_snapshot(call)['nativeInputEvidence'].get('latestNativeInputsComplete'))
+            self.assert_incomplete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
             self._rw_at(transcript, pos, line)
         for key in keys:
             with self.subTest(key=key):
@@ -5589,8 +5616,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rebuild(encoded[-2]['payload'], boundary[-1])
             self.append_numbered(self.deadline_pair(turn))
             self.append_context_usage(888)
-        result = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'], expectedRevision=2, **contract)
-        self.assertFalse(result['isError'], result)
+        result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(), expectedRevision=2, **contract)
+        self.assert_mcp_success(result)
         self.assertEqual(self.read_checkpoint()['mode'], 'paused')
         self.assertIn('Unknown effect', self.read_checkpoint()['unresolved'])
         if split:
@@ -5604,13 +5631,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 pos = start + original.index(key)
                 saved = self._rw_at(transcript, pos, b'?')
                 try:
-                    self.assertFalse(self.input_snapshot(call)['nativeInputEvidence'].get('latestNativeInputsComplete'))
+                    self.assert_incomplete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
                     self.assert_unchanged(before)
                 finally:
                     self._rw_at(transcript, pos, saved)
         observed = self.input_snapshot(call)
         ev = observed['nativeInputEvidence']
-        self.assertTrue(ev.get('latestNativeInputsComplete'), ev.get('reason'))
+        self.assert_complete_inputs(ev)
 
     def check_successor_rebuild(self, transcript, evidence, turn, settings):
         size, ordinal = transcript.stat().st_size, self.next_ordinal
@@ -5630,7 +5657,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 stream.seek(interrupted)
                 at = interrupted + stream.readline().index(b'changed permissions')
             self._rw_at(transcript, at, b'fixture permissions')
-            self.assertTrue(evidence()['latestNativeInputsComplete'])
+            self.assert_complete_inputs(evidence())
         finally:
             self._truncate_at(transcript, size)
             self.next_ordinal = ordinal
@@ -5638,7 +5665,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def paused_growth(self, pending='Unknown effect'):
         transcript, old, _, settings = self.reviewed_origin()
         contract = output_contract('Keep the result', 'Review the original', unresolved=[pending])
-        self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
         call = self.direct_state_caller(timeout=25)
 
         def bind(epoch, revision):
@@ -5651,12 +5678,12 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.submit_turn('new', 'First', [*self.ordinary_root_boundary(old, 'new', settings, 1),
             rollout_record('turn_context', dict(turn_id='new', root_turn_id='new', **settings)), rollout_text_message('First')])
         self.submit_turn('new', 'Second', [rollout_text_message('Second')])
-        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        self.assert_mcp_success(bind(self.receipt_epoch(), 2))
 
     def test_verified_in_turn_supplements_before_the_next_root_are_not_lost(self):
         transcript, old, settings, call, bind = self.paused_growth()
         append_assistant_padding(transcript, 80)
-        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        self.assert_mcp_success(bind(self.receipt_epoch(), 2))
         before = self.read_checkpoint()
         append_assistant_padding(transcript, 324)
         self.append_numbered([rollout_item('message', role='assistant', content='Working.')])
@@ -5675,7 +5702,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.submit_turn(turn, text, [*self.ordinary_root_boundary(old, turn, settings, 1),
             rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)),
             self.native_message(turn, text, 'user.text', owner)])
-        epoch = self.read_receipt()['epoch']
+        epoch = self.receipt_epoch()
         tail = self._read_tail(transcript, first)
         for field in ['timestamp', 'ordinal', 'turn_id', 'content_item_metadata']:
             self.assertIn(f'"{field}"'.encode(), tail)
@@ -5693,22 +5720,21 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         checked = self.review_captured_media(call, bind, epoch, 3)
         self.assertEqual(self.read_checkpoint(), before)
         result = bind(checked, 3)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         final = self.read_checkpoint()
-        self.assertEqual(final['nativeInputOriginProof']['inputBasis']['source']['turnId'], turn)
-        self.assertEqual((final['mode'], final['unresolved']), ('paused', before['unresolved']))
+        self.assert_paused(final, before, turn)
         snapshot = self.input_snapshot(call)
         self.assertTrue(snapshot['currentInputReconciled'])
-        self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
+        self.assert_complete_inputs(snapshot['nativeInputEvidence'])
 
     def test_pre_growth_image_proof_resumes_after_a_long_in_turn_reply(self):
         transcript, old, _, call, bind = self.paused_growth()
         append_assistant_padding(transcript, 160)
         photo = self.wrapped_png(self.png_fixture(), text='Review this image.')
         self.submit_turn(old, photo['content'][0]['text'], [rollout_record('response_item', photo)])
-        epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 2)
+        epoch = self.review_captured_media(call, bind, self.receipt_epoch(), 2)
         reply = bind(epoch, 2)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         prior = self.read_checkpoint()
         # A dev.15 proof has no separate locator for the reviewed Hook.
         self.assertEqual(set(prior['nativeInputOriginProof']),
@@ -5717,34 +5743,34 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         write_fixture_json(self.checkpoint_path(), prior)
         append_assistant_padding(transcript, 244)
         self.submit_turn(old, 'Keep the original.', [rollout_text_message('Keep the original.')])
-        reply = bind(self.read_receipt()['epoch'], 3)
-        self.assertFalse(reply['isError'], reply)
+        reply = bind(self.receipt_epoch(), 3)
+        self.assert_mcp_success(reply)
         snapshot = self.input_snapshot(call)
         self.assertTrue(snapshot['currentInputReconciled'])
-        self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
+        self.assert_complete_inputs(snapshot['nativeInputEvidence'])
 
     def test_paused_in_turn_image_rebind_keeps_both_seals_and_source_parts(self):
         transcript, old, _, call, bind = self.paused_growth()
         append_assistant_padding(transcript, 80)
-        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        self.assert_mcp_success(bind(self.receipt_epoch(), 2))
         append_assistant_padding(transcript, 324)
         photo = self.wrapped_png(self.png_fixture(), text='Check this photo.')
         self.submit_turn(old, photo['content'][0]['text'], [rollout_record('response_item', photo)])
         before = self.read_checkpoint()
-        epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 3)
+        epoch = self.review_captured_media(call, bind, self.receipt_epoch(), 3)
         self.assertEqual(self.read_checkpoint(), before)
         reply = bind(epoch, 3)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         snapshot = self.input_snapshot(call)
         self.assertTrue(snapshot['currentInputReconciled'])
         evidence = snapshot['nativeInputEvidence']
-        self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence.get('reason'))
+        self.assert_complete_inputs(evidence)
         self.check_png(call, evidence, epoch)
         self.submit_turn(old, 'Keep it paused.', [rollout_text_message('Keep it paused.')])
-        after = bind(self.read_receipt()['epoch'], 4)
-        self.assertFalse(after['isError'], after)
+        after = bind(self.receipt_epoch(), 4)
+        self.assert_mcp_success(after)
         current = self.read_checkpoint()
-        self.assertEqual((current['mode'], current['unresolved']), ('paused', before['unresolved']))
+        self.assert_paused(current, before)
 
     def test_same_turn_followups_preserve_the_first_seal_until_an_adjacent_root(self):
         transcript, old, settings, call, bind = self.paused_growth()
@@ -5753,7 +5779,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             return self.input_snapshot(call)
 
         append_assistant_padding(transcript, 192)
-        self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
+        self.assert_mcp_success(bind(self.receipt_epoch(), 2))
         first = self.read_checkpoint()
         seal = first['nativeInputOriginProof']['cursor']
         pad = append_assistant_padding(transcript, 212)
@@ -5764,10 +5790,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             snapshot = inspect()
             self.assertFalse(snapshot['currentInputReconciled'])
             evidence = snapshot['nativeInputEvidence']
-            self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence.get('reason'))
+            self.assert_complete_inputs(evidence)
             self.assert_unchanged(before)
-            reply = bind(self.read_receipt()['epoch'], revision)
-            self.assertFalse(reply['isError'], reply)
+            reply = bind(self.receipt_epoch(), revision)
+            self.assert_mcp_success(reply)
             current = self.read_checkpoint()
             self.assertEqual((current['revision'], current['mode'], current['unresolved']),
                              (revision + 1, 'paused', first['unresolved']))
@@ -5790,8 +5816,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.submit_turn(turn, message, [*self.ordinary_root_boundary(old, turn, settings, 1),
             rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, **settings)),
             rollout_text_message(message)])
-        reply = bind(self.read_receipt()['epoch'], 5)
-        self.assertFalse(reply['isError'], reply)
+        reply = bind(self.receipt_epoch(), 5)
+        self.assert_mcp_success(reply)
         self.assertGreater(self.read_checkpoint()['nativeInputOriginProof']['cursor']['anchorOffset'], end)
         self.assertTrue(inspect()['nativeInputEvidence']['latestNativeInputsComplete'])
 
@@ -5820,20 +5846,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         applied = applied_settings(thread, settings)
         permissions = {'instructions': 'fixture permissions', 'approved_command_prefixes': []}
         self.append_numbered([applied, rollout_record('world_state', {'full': True, 'state': {'permissions': permissions}})])
-        epoch = self.read_receipt()['epoch']
+        epoch = self.receipt_epoch()
         contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
         self.assert_bound_and_paused(epoch, contract, reason='Wait')
         call = self.direct_state_caller(timeout=25)
 
         def bind(revision):
-            return call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'],
+            return call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
                         expectedRevision=revision, **contract)
 
         def evidence():
             return self.input_snapshot(call)['nativeInputEvidence']
 
         pad = append_assistant_padding(transcript, 192)
-        self.assertFalse(bind(2)['isError'])
+        self.assert_mcp_success(bind(2))
         sealed = self.read_checkpoint()
         cursor = sealed['nativeInputOriginProof']['cursor']
         append_assistant_padding(transcript, 244)
@@ -5841,8 +5867,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         limit = 96 * 1024 * 1024
         self.assertGreater(end - cursor['anchorOffset'], limit)
         if not rebind:
-            self.assertTrue(evidence()['latestNativeInputsComplete'])
-            self.assertTrue(bind(3)['isError'])  # No oversized replacement of the same seal.
+            self.assert_complete_inputs(evidence())
+            self.assert_mcp_failure(bind(3))  # No oversized replacement of the same seal.
             append_assistant_padding(transcript, 150)
             self.assertGreater(transcript.stat().st_size - cursor['endOffset'], limit)
             self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
@@ -5855,11 +5881,11 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         if rebind:
             message = 'Keep the pause.'
             self.submit_turn(old, message, [rollout_text_message(message)])
-            self.assertFalse(bind(3)['isError'])
+            self.assert_mcp_success(bind(3))
             current = self.read_checkpoint()
             self.assertEqual(current['originWindow']['seal']['cursor'], cursor)
             self.assertGreater(current['nativeInputOriginProof']['cursor']['endOffset'], rebuild_end)
-            self.assertEqual((current['mode'], current['unresolved']), ('paused', sealed['unresolved']))
+            self.assert_paused(current, sealed)
         saved = self.state_snapshot()
         # Exactly 96 MiB after the final CRLF. One extra byte needs another complete rebuild.
         overhead = len(json.dumps(rollout_item('message', role='assistant', content='')).encode()) + 1
@@ -5868,7 +5894,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         append_assistant_padding(transcript, 1, width=limit // 384 - overhead - reply_bytes)
         self.assertEqual(transcript.stat().st_size - rebuild_end, limit)
         result = evidence()
-        self.assertTrue(result.get('latestNativeInputsComplete'), result.get('reason'))
+        self.assert_complete_inputs(result)
         with transcript.open('ab') as stream:
             stream.write(b'\n')
         self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
@@ -5896,12 +5922,12 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         before = self.state_snapshot()
         original = self._rw_at(transcript, pad, b'y')
         self.assertEqual(evidence()['reason'], 'native-input-evidence-changed')
-        self.assertTrue(bind(3)['isError'])
+        self.assert_mcp_failure(bind(3))
         self._rw_at(transcript, pad, original)
-        self.assertTrue(evidence()['latestNativeInputsComplete'])
+        self.assert_complete_inputs(evidence())
         self.assert_unchanged(before)
         receipt = self.read_receipt()
-        self.assertFalse(bind(3)['isError'])
+        self.assert_mcp_success(bind(3))
         state = self.read_checkpoint()
         self.assertEqual((state['revision'], state['mode'], state['unresolved']), (4, 'paused', sealed['unresolved']))
         self.assertEqual(self.read_receipt(), receipt)
@@ -5910,7 +5936,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         anchor = proof['cursor']['anchorOffset']
         self.assertGreater(anchor, end)
         self.assertEqual(proof['cursor']['prefixSha256'], hashlib.sha256(self._read_tail(transcript, anchor)).hexdigest())
-        self.assertTrue(evidence()['latestNativeInputsComplete'])
+        self.assert_complete_inputs(evidence())
 
         changed = copy.deepcopy(state)
         changed['originPermissions']['digest'] = '0' * 64
@@ -5926,14 +5952,14 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             *self.read_exchange(new, 'before-new-input'), self.native_message(new, follow, 'user.text', user)])
         photo = self.wrapped_png(self.png_fixture(), text='Read current PNG.')
         self.submit_turn(new, photo['content'][0]['text'], [rollout_record('response_item', photo)])
-        self.review_captured_media(call, lambda epoch, revision: bind(revision), self.read_receipt()['epoch'], 4)
+        self.review_captured_media(call, lambda epoch, revision: bind(revision), self.receipt_epoch(), 4)
         interruption = self._sc(bind(4))['observation']['interruptedTurn']
         self.assertEqual((interruption['previousTurnId'], interruption['turnId']), (turn, new))
         state = self.read_checkpoint()
         self.assertEqual((state['revision'], state['mode'], state['unresolved']), (5, 'paused', sealed['unresolved']))
-        self.assertTrue(evidence()['latestNativeInputsComplete'])
+        self.assert_complete_inputs(evidence())
         append_assistant_padding(transcript, 135)
-        self.assertTrue(evidence()['latestNativeInputsComplete'])
+        self.assert_complete_inputs(evidence())
 
     def test_over_budget_origin_can_renew_sealed_prefix_then_bind(self):
         self.check_reviewed_attachment_next_turn('renew-origin')
@@ -5977,10 +6003,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         for record in media['enrichments']:
             for index in range(len(record['parts'])):
                 opened = call('read_task_input', sourcePart=source_part(media, record, index), expectedReceiptEpoch=epoch)
-                self.assertFalse(opened['isError'], opened)
+                self.assert_mcp_success(opened)
         reply = call('manage_task_state', action='reconcile-input', epoch=epoch,
                      expectedRevision=revision, evidenceCursor=media['cursor'])
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         return self._sc(reply)['observation']['epoch']
 
     def workspace_state(self):

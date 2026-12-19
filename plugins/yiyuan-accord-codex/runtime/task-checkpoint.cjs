@@ -860,9 +860,10 @@ function checkpointExtension(input, request, state, basis, entries) {
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
   // An ordinary next turn can arrive before the final message of this
   // turn was bound. The reader must locate every such message before closure.
-  const supplements = previousTurn === basis.source.turnId && exactBoundary >= 0 &&
-    suffix.length > 1 && firstCurrent === entries.length - 1 && suffix.slice(0, -1).every(item => item.turnId === previousTurn)
-    ? suffix.length - 1 : 0;
+  const split = firstCurrent - boundary - 1;
+  const supplements = previousTurn && exactBoundary >= 0 && split > 0 &&
+    (previousTurn === basis.source.turnId || state.originWindow?.seal && state.originWindow.hookEpoch === hookEpoch) &&
+    suffix.every((item, i) => item.turnId === (i < split ? previousTurn : input.turnId)) ? split : 0;
   return {cursor: proof.cursor, hookEpoch, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}),
     continued, supplements, multipleRoots: multipleRoots && !supplements};
 }
@@ -1570,6 +1571,7 @@ function requireRetainedContract(request, prior, reason, {allowReduction, refres
       !refresh && canonical(request.outputs) !== canonical(prior.outputs) ||
       canonical(request.inputs) !== canonical(prior.inputs.map(item => item.path)) ||
       unresolved && !reduced && inherited.some(item => !unresolved.includes(item))) fail(reason);
+  return reduced;
 }
 
 function reconciledReceipt(raw, input, checked, basis) {
@@ -1983,7 +1985,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   if (adopting) return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash, adoptedProof}, check, publishing);
   // Preserve the first long bind. A subsequent digest revision is separate
   // from input changes and from disposing of retained interruption effects.
-  let refresh = false;
+  let refresh = false, reduced = false;
   if (request.op === 'bind') {
     const reviewed = boundOrigin && !request.inputRevisions?.length;
     const outputs = request.outputs;
@@ -1996,13 +1998,13 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
           canonical({...o, sha256: old.sha256}) === canonical(old);
       });
     }
-    requireRetainedContract(request, prior, 'long-recovery-disposition-required', {
+    reduced = requireRetainedContract(request, prior, 'long-recovery-disposition-required', {
       refresh, allowReduction: reviewed && !refresh && savedUnresolved(prior).length > UNRESOLVED_LIMIT});
   }
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check,
     {advance: !watchExecutionSource, restartObservation,
-      revision: refresh || request.op === 'bind' && request.inputRevisions?.length});
+      revision: refresh || reduced || request.op === 'bind' && request.inputRevisions?.length});
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
   return proof.verify(async (evidence, verifyPrefix, sourceUnchanged, nextOrigin, growthSeal) => {
     check();
