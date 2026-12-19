@@ -69,12 +69,12 @@ skills unknown without widening search, and honor disabled items, author bans, a
 Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default` merged into
 `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
 `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted folders, and
-`~/.gemini/config/config.json` user-owned. When missing, check `.agents/skills/`, `.agents/plugins/`,
-`~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or `search_marketplace`;
-`agy plugin list` covers global installs only, and menu visibility proves neither model visibility nor
-rule loading. Verify active source per entry without installing, assuming fixed precedence across
-entries, claiming `/<name>` works unverified, or editing user settings; fall back to available tools
-or report the gap.
+`~/.gemini/config/config.json` user-owned. When a capability is missing, check `.agents/skills/`,
+`.agents/plugins/`, `~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or
+`search_marketplace`; `agy plugin list` covers global installs only, and menu visibility proves
+neither model visibility nor rule loading. Verify active source per entry without installing,
+assuming fixed precedence across entries, claiming `/<name>` works unverified, or editing user
+settings; fall back to available tools or report the gap.
 
 Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors;
 verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
