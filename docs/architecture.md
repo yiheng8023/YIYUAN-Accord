@@ -1294,8 +1294,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
 
   <a id="planning-3322"></a>
 
-  The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) use five
-  scenario nodes. For example, run
+  The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) and
+  [five additional choices](operations/PLAN-v3.3.md#choices-3322) share the
+  scenario nodes below. For example, run
   `python -B -m yiyuan_accord release-graph --revision HEAD --focus scenario:save-before-loss --json`.
   Inspect the trigger, required effect, failure oracle and linked duties.
   Follow a duty with `--focus duty:context-and-task-continuity` to compare
@@ -1306,8 +1307,11 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
-  | Qualify a single entry | `single-entry-qualification` | [Isolation, permissions, lifecycle and impact on other entries](operations/ACCEPTANCE-v3.3.md#entry-3322) |
-  | Compare entry costs and outcomes | `matched-entry-comparison` | [Fresh paired histories and separate switch tests](operations/PLAN-v3.3.md#toggle-3322) |
+  | Select a Skill on behalf of a user | `conditional-alignment-and-discovery` | [Source policy, permitted caller and actual recipient](operations/ACCEPTANCE-v3.3.md#selection-3322) |
+  | Review changes to a host adapter | `mid-task-host-drift` | [Shared code, adapters, tests and generated files under the same total budget](operations/ACCEPTANCE-v3.3.md#cost-3322) |
+  | Qualify a single entry | `single-entry-qualification` | [Case and package identity](operations/ACCEPTANCE-v3.3.md#case-3322), then [shared risks](operations/ACCEPTANCE-v3.3.md#entry-3322) |
+  | Compare entry costs and outcomes | `matched-entry-comparison` | [Light-task overhead and high-risk outcomes in matched histories](operations/PLAN-v3.3.md#toggle-3322) |
+  | Locate current guidance after edits | `guidance-source-change` | [Stable anchors, consumers and open duties](operations/PLAN-v3.3.md#choices-3322) |
   | Reuse host capabilities and release task resources | `task-exposure-and-reuse` | [Owned allocations released, shared consumers still served, active writers and recovery material protected](operations/ACCEPTANCE-v3.3.md#resources-3322) |
 
   These nodes come from `environmentControl.adaptationScenarios`. A duty

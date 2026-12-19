@@ -2,6 +2,8 @@
 
 本记录是[持续对照与真实观察](../../docs/operations/PLAN-v3.3.md#持续对照与真实观察)的现有入口，按2026-11-13共识随相关事实维护。记录方式统一，历史结果仍绑定原版本和条件；具体配对完成不结束持续核查职责。当前工作与下一步统一见[计划当前入口](../../docs/operations/PLAN-v3.3.md#current-work)，不将下方旧案改签为新版本效果。
 
+[3.3.22 续作](#persistent-reader-3322) · [资源回收](#resources-3322) · [显式代选](#selection-3322) · [Pi 启停](#pi-pairs-3322) · [ACP 对照](#acp-pairs-3322)
+
 2026-10-29初版。本文、[六份合成任务材料](../../evals/comparisons/accord-toggle-v1.json)、[文件检查工具](../../scripts/grade_accord_comparison.py)及其[校准反例](../../tests/product/test_accord_comparison.py)共同构成开发期初版，用来校准任务、判分和记录方式。初版建立时尚未执行真实双组运行；随后已完成[2026-10-30首轮有限试行](#2026-10-30-首轮有限试行)。**两对小样本不支持普遍产品增益结论**。工程与产品主线见[当前计划](../../docs/operations/PLAN-v3.3.md#后续候选适配与对照展示)。
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
@@ -76,6 +78,26 @@ Pi 1.10.0 在独立的内存会话中处理同一份值班编辑交接要求。�
 **Pi 1.10.0 离线对照。** 生成文件从 14,635 降至 14,632 字节。在同一宿主依次加载现行、停用和开发版，再按反序各测一次。复用扩展加载器、会话和请求组装逻辑。两种 Responses 请求格式各三轮，六个位置相对停用组增加的指令正文均从 7,963 降至 7,959 字节。启用时每次只出现一份完整指导，停用时没有，业务对话一致。把只释放本任务占用改成释放每个任务的占用，长度相同，原文核对仍能识别。未发出模型请求，不能据此推算 token、成本或成品质量。下文旧版启停结果只对应原样本。
 
 与 [Antigravity 的独立提交](https://github.com/yiheng8023/YIYUAN-Accord/commit/463be33bd38db5f860f78814a9b03a9a3a95dc7c)组合后，相对该提交单独生成的包，13 个文件中的清单、说明、任务入口和收尾 Skill 有变化。其余 9 个文件逐字节一致。严格校验通过。以上是生成物和本机受控检查，各入口是否实际加载、能否准入仍需单独核实。
+
+<a id="selection-3322"></a>
+
+### Antigravity 允许谁显式选择 Skill（2026-12-19）
+
+[插件字段表](https://antigravity.google/docs/build-plugins/#agent-skills)规定 `disable-model-invocation: true` 禁止模型自动调用，保留显式 `/名称`。[斜杠命令](https://antigravity.google/docs/slash-commands/)中的 `disable-slash-command: true` 关闭菜单和命令解析，仍允许自动发现。[发现清单](https://antigravity.google/docs/customization-discovery/)中的路径和筛选规则不授予调用权限。
+
+Windows `agy 1.6.1` 的 Google 签名有效，SHA-512 与[官方安装脚本](https://antigravity.google/cli/install.ps1)指向的 Windows x64 清单一致。用宿主命令 `agy plugin validate <目录> --strict --json` 检查以下本地目录。每个自建插件只含清单和一个 Skill，无安装、调用或模型请求。
+
+| 输入 | 退出码 | 能说明什么 |
+| --- | --- | --- |
+| [3b280fff 与 463be33b 的组合包](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7861218448) | 0 | 13 个文件逐件核对，加载器接受 |
+| 无开关、只禁模型自动调用、只禁斜杠命令、同时禁止两者 | 各 0 | 声明可被接受，不能据此判定运行时还有哪条路径 |
+| 把 `disable-model-invocation` 写成列表、另一样本缺少说明 | 各 1 | 严格校验拒绝这两个对照 |
+
+验证后文件未变，临时目录已回收，未留 `agy` 进程。[1.6.0 的 S3、S4 与 I2](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7862038656)用工作区独立 Skill。显式命令由外部调用方传入。新版校验和旧版展开都不能证明会话内协调者可代选插件 Skill。按[实际调用者](../../docs/operations/ACCEPTANCE-v3.3.md#selection-3322)保留待证。
+
+### Pi 的比较单位
+
+[构建器](../../scripts/build_pi_extension.py)将英文元指导、共享职责和宿主说明放入同一扩展。按[模板](../../plugins/yiyuan-accord-pi/extension.mjs)处理内联链接后，开发版每轮增加 7,959 字节，其中英文元指导占 5,747 字节。Antigravity 的 1,973 字节只计常驻规则。将 2,000 字节作为试验变量时，须另核同一宿主已供应的全文、触发后的实际读取、漏守约束和[成品结果](#pi-pairs-3322)。
 
 <a id="png-budget-3322"></a>
 
