@@ -1357,6 +1357,21 @@ def read_delivery_package(root, host):
     return subject, _declared_packages(root, revision, delivery, check_checkout=True)[host]
 
 
+def _focused_file(root, revision, path, snapshots):
+    locator = f"{revision}:{path}"
+    for package in snapshots.values():
+        if path in package["files"]:
+            if "sources" in package:
+                locator = "generated:" + locator
+            return locator, package["files"][path]
+    entry = _git(root, "ls-tree", "-z", revision, "--", path)
+    metadata, _, name = entry.partition(b"\t")
+    if (name != path.encode() + b"\0"
+            or metadata.split()[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"])):
+        raise ValueError("focused file must be a regular Git blob at the selected revision")
+    return locator, _git(root, "cat-file", "blob", locator)
+
+
 def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                         readback_sha256=None, focus=None, labels=()):
     """Derive a read-only maintenance view from one Git subject and optional pinned evidence."""
@@ -1383,7 +1398,8 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         if contract["schema"] != V5_SCHEMA or contract["acceptance"]["admission"]["schema"] != CURRENT_SCHEMA:
             raise ValueError("the Git subject uses an unsupported development or acceptance format")
         delivery = contract["delivery"]
-        packages = {k: v["sha256"] for k, v in _declared_packages(root, subject["revision"], delivery).items()}
+        snapshots = _declared_packages(root, subject["revision"], delivery)
+        packages = {k: v["sha256"] for k, v in snapshots.items()}
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         admission = readback = None
         if run is not None:
@@ -1414,14 +1430,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                           and rel["type"] == "case-in-scope"}
                 selected.update(rel["from"] for rel in edges if rel["to"] in scopes
                                 and rel["type"] == "obligation-in-scope")
-                filename = nodes[focal]["key"]
-                locator = f"{subject['revision']}:{filename}"
-                entry = _git(root, "ls-tree", "-z", subject["revision"], "--", filename)
-                metadata, _, entry_path = entry.partition(b"\t")
-                if (entry_path != filename.encode() + b"\0"
-                        or metadata.split()[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"])):
-                    raise ValueError("focused file must be a regular Git blob at the selected revision")
-                raw = _git(root, "cat-file", "blob", locator)
+                locator, raw = _focused_file(root, subject["revision"], nodes[focal]["key"], snapshots)
                 sources["focusedFile"] = {"locator": locator, "sha256": sha256(raw).hexdigest()}
                 nodes[focal]["sourceRefs"].append({"source": "focusedFile", "pointer": ""})
             elif nodes[focal]["kind"] != "scenario":

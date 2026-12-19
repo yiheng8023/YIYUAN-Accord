@@ -1450,6 +1450,11 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertTrue(check_static())
             view = self._view(root)
             self.assertEqual(view["subject"]["packageSha256ByHost"]["antigravity"], digest.hexdigest())
+            for path in [projection["manifest"], *projection["referenceFiles"]]:
+                focused = self._view(root, focus=path)
+                raw = files[path.removeprefix(package + "/")]
+                self.assertEqual(focused["sources"]["focusedFile"], {
+                    "locator": f"generated:{original}:{path}", "sha256": hashlib.sha256(raw).hexdigest()})
             with patch.object(ag, "ROOT", root):
                 built = ag.build(root / "release", delivery=True)
                 self.assertEqual({p.relative_to(built).as_posix(): p.read_bytes()
@@ -1472,7 +1477,8 @@ class ReleaseGraphTests(unittest.TestCase):
             write(root / package / "plugin.json", manifest)
             commit(renderer)
             self.assertFalse(query_release_graph(root)["valid"])
-            self.assertEqual(self._view(root, revision=original)["subject"], view["subject"])
+            historical = self._view(root, revision=original, focus=projection["manifest"])
+            self.assertEqual(historical["subject"], view["subject"])
 
     def _two_packages(self, root, contract, write):
         hosts = contract["delivery"]["hostProjections"]
@@ -1801,13 +1807,27 @@ class SuccessorDevelopmentTests(ContractTestCase):
         patch = max(int(v.split(".")[-1]) for v in (*SELECTED_PATCHES, self.contract["cycle"]["targetVersion"]))
         return f"3.3.{patch + 1}"
 
+    def _check_release_projection(self, candidate, *, frozen):
+        cycle = candidate['cycle']
+        release = candidate['authority']['conditionalRelease']
+        claims = candidate['claimCeiling']
+        release['decision'] = 'user-authorized-after-acceptance'
+        claims['releaseIntent'] = 'conditional-v3.3-release-after-acceptance'
+        candidate['status'] = 'candidate-frozen' if frozen else 'in-development'
+        cycle['versionState'] = ('final-candidate-not-publication-proof'
+                                 if frozen else 'development-target-not-published')
+        version = cycle['targetVersion'] if frozen else cycle['targetVersion'] + '-dev.1'
+        candidate['delivery']['version'] = version
+        candidate['delivery']['hostProjections'][0]['packageVersion'] = version
+        self.assertEqual(self.errors(candidate), [])
+        self.assertFalse(release['ready'])
+        self.assertFalse(claims['functionalCompletion'])
+        self.assertFalse(claims['candidateEligible'])
+
     def test_selected_targets_retain_unversioned_future_and_unqualified_claims(self):
         for target, frozen in product(SELECTED_PATCHES, (False, True)):
             with self.subTest(target=target, frozen=frozen):
                 candidate = copy.deepcopy(self.contract)
-                candidate['status'] = 'candidate-frozen' if frozen else 'in-development'
-                candidate['cycle']['versionState'] = ('final-candidate-not-publication-proof'
-                    if frozen else 'development-target-not-published')
                 candidate['cycle']['targetVersion'] = target
                 if target not in ('3.3.21', '3.3.22'):
                     candidate['cycle'].pop('qualificationHosts')
@@ -1815,31 +1835,14 @@ class SuccessorDevelopmentTests(ContractTestCase):
                     scope = candidate['authority']['scope']
                     scope[scope.index('selected-host-qualification')] = 'conditional-v3.3-release'
                 candidate['authority']['conditionalRelease']['target'] = target
-                candidate['authority']['conditionalRelease']['decision'] = 'user-authorized-after-acceptance'
-                candidate['claimCeiling']['releaseIntent'] = 'conditional-v3.3-release-after-acceptance'
-                version = target if frozen else target+'-dev.1'
-                candidate['delivery']['version'] = version
-                candidate['delivery']['hostProjections'][0]['packageVersion'] = version
-                self.assertEqual(self.errors(candidate), [])
-                self.assertFalse(candidate['authority']['conditionalRelease']['ready'])
-                self.assertFalse(candidate['claimCeiling']['functionalCompletion'])
-                self.assertFalse(candidate['claimCeiling']['candidateEligible'])
+                self._check_release_projection(candidate, frozen=frozen)
                 candidate['cycle']['futureAdaptationVersion'] = '3.4'
                 self.assertIn('future candidates must retain their version-bound planning status, not current delivery',
                               self.errors(candidate))
 
     def test_authorized_v33_final_freeze_preserves_unqualified_claims(self):
         candidate = copy.deepcopy(self.contract)
-        candidate['authority']['conditionalRelease']['decision'] = 'user-authorized-after-acceptance'
-        candidate['claimCeiling']['releaseIntent'] = 'conditional-v3.3-release-after-acceptance'
-        candidate['status'] = 'candidate-frozen'
-        candidate['cycle']['versionState'] = 'final-candidate-not-publication-proof'
-        candidate['delivery']['version'] = candidate['cycle']['targetVersion']
-        candidate['delivery']['hostProjections'][0]['packageVersion'] = candidate['cycle']['targetVersion']
-        self.assertEqual(self.errors(candidate), [])
-        self.assertFalse(candidate['authority']['conditionalRelease']['ready'])
-        self.assertFalse(candidate['claimCeiling']['functionalCompletion'])
-        self.assertFalse(candidate['claimCeiling']['candidateEligible'])
+        self._check_release_projection(candidate, frozen=True)
         for kind in ('missing-authority', 'unauthorized', 'wrong-authority', 'ready', 'complete', 'eligible',
                      'target', 'unselected-patch', 'published', 'state', 'status', 'dev-version', 'final-build', 'projection'):
             altered = copy.deepcopy(candidate)
