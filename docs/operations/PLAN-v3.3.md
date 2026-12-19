@@ -75,7 +75,7 @@ flowchart LR
 
 **预算与独立试验。** 3.3.21 跟踪文件 256/256，代码与测试 6,252,988 / 6,582,272 字节。留足 5% 后仅余 170 字节。r294 的维护图测试改用已有的隔离 Git 环境，避免 Windows 恢复空配置值后原件读取失败。净增 72 字节后还余 98 字节。先复用夹具，保留能改变放行决定的反例。拆分文档不释放这项预算。[#44 独立原型](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7767281477)（`5d327685`）须核预算、逐组解决四组反例并独立审查，未通过不采用，不阻塞其他工作。[#13 云端探索](https://github.com/yiheng8023/YIYUAN-Accord/pull/13)继续分开。
 
-**3.3.22-dev.1 验证中。** [原地续作](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3322)已在一个桌面任务核到新起点、旧客户端回读和未决项更新。[资源回收与 Pi 请求对照](../../research/evaluations/accord-toggle-v1.md#resources-3322)保留初次失败和实际适用范围。开发包仍须按入口验证行为，旧版本的审批样本不能代替新版验证。复用测试夹具后，代码与测试共 6,252,830 字节，留足 5% 后还余 328 字节。
+**3.3.22-dev.1 验证中。** [原地续作](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3322)已在一个桌面任务核到新起点、旧客户端回读和未决项更新。[资源回收与 Pi 请求对照](../../research/evaluations/accord-toggle-v1.md#resources-3322)保留初次失败和实际适用范围。开发包仍须按入口验证行为，旧版本的审批样本不能代替新版验证。复用测试夹具后，代码与测试共 6,252,844 字节，留足 5% 后还余 314 字节。
 
 <a id="release-3.3.21"></a>
 

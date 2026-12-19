@@ -1366,7 +1366,7 @@ def _successor_navigation_errors(root, node, cycle=None):
             continue
         text = data.decode("utf-8")
         if name == "PLAN":
-            if cycle and cycle["targetVersion"] == "3.3.21":
+            if cycle and cycle["targetVersion"] in _QUALIFICATION_TARGETS:
                 def names(anchor):
                     section = text.partition(f'<a id="{anchor}">')[2].partition('<a id=')[0]
                     return sorted(re.findall(r"^\|\s*([^|\n]+?)\s*\|", section, re.M)[2:])
