@@ -95,7 +95,6 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
             and all(row['criterion'] == criteria[row['id']] for row in rows)
             and (not continuity or witness['knownFailuresAndLimits']))
     sources = witness['sources']
-    require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
     refs = _source_references(sources, require)
 
     execution = witness['execution']
@@ -268,8 +267,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and native['dependenciesLoaded'] is True)
         require(set(adoption) == identity_fields | {'useful', 'actualEffect'}
                 and adoption['useful'] is True and a._text(adoption['actualEffect']))
-        require(set(cleanup) == identity_fields | {'resourcesReleased', 'poststate'}
-                and cleanup['resourcesReleased'] is True and a._text(cleanup['poststate']))
+        require(_released(cleanup, identity_fields, a._text))
         eligible = {'a02-delegated-managed-selection': independent_selection and not preselected and binding_at < first_at,
                     'a02-explicit-policy-native-adoption': explicit}
         supported = [oid for oid in selected if eligible[oid]]
@@ -326,8 +324,7 @@ def _continuity_chain(chain, roles, sources, refs, require):
             and a._text(use['actualEffect']) and a._text(use['turn']) and use['turn'] != delivery['turn'])
     require(all(row['writer'] == writer and row['output'] == delivery['output'] for row in (delivery, release, use))
             and all(refs(row['observations']) for row in (proposal, delivery, release, use)))
-    require(set(cleanup) == identity | {'resourcesReleased', 'poststate'}
-            and cleanup['resourcesReleased'] is True and refs(cleanup['poststate']))
+    require(_released(cleanup, identity, refs))
 
 
 def _coordinator_invocation(material, execution, original, origin, sources, refs, require):
@@ -408,8 +405,7 @@ def _goal_chain(chain, execution, identity_fields, sources, refs, require):
     require(set(adopted) == identity_fields | {'requirements', 'output', 'useSources', 'useful'}
             and same_artifact(adopted['requirements'], requirements) and same_artifact(adopted['output'], applied['output'])
             and refs(adopted['useSources']) and adopted['useful'] is True)
-    require(set(cleanup) == identity_fields | {'resourcesReleased', 'poststate'}
-            and cleanup['resourcesReleased'] is True and refs(cleanup['poststate']))
+    require(_released(cleanup, identity_fields, refs))
 
 
 def _correction(root, witness, contract, subject, budget, now, candidate_time):
@@ -433,7 +429,6 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     require(witness['obligation'] == obligation and obligation['scope'] == 'v33-systemic-correction'
             and obligation['claim'] == 'function' and obligation['expected'] is True)
     sources = witness['sources']
-    require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
     refs = _source_references(sources, require)
 
     execution = witness['execution']
@@ -522,8 +517,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
                 names.add(row['target'])
             require(any(row['disposition'] == 'corrected-and-verified' for row in affected))
         else:
-            require(set(facts) == {'resourcesReleased', 'poststate'}
-                    and facts['resourcesReleased'] is True and refs(facts['poststate']))
+            require(_released(facts, set(), refs))
     require(previous <= observed and used == revisions)
     _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], [oid], refs, require)
     digest = a._evidence_review(witness, policy, subject, now, observed.timestamp(), require)
@@ -581,7 +575,13 @@ def _differences(actual, expected, field, refs, require):
         seen.add(name)
 
 
+def _released(facts, identity_fields, valid_poststate):
+    return (set(facts) == identity_fields | {'resourcesReleased', 'poststate'}
+            and facts['resourcesReleased'] is True and valid_poststate(facts['poststate']))
+
+
 def _source_references(sources, require):
+    require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
     for key, row in sources.items():
         require(a._text(key) and isinstance(row, dict) and set(row) == {'sourceRef', 'sha256', 'kind'}
                 and a._text(row['sourceRef']) and isinstance(row['sha256'], str)
