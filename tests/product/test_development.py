@@ -1445,6 +1445,14 @@ class ReleaseGraphTests(unittest.TestCase):
                 self.assertEqual(details["behaviorEvidenceState"], "unverified")
                 return errors
             self.assertFalse(check_static())
+            shadow = root / package
+            shadow.mkdir()
+            self.assertTrue(check_static())
+            self._view(root, revision=original)
+            with patch.object(ag, "ROOT", root), self.assertRaisesRegex(ValueError, "shadow"):
+                ag.build(root / "shadowed", delivery=True)
+            self.assertFalse((root / "shadowed").exists())
+            shadow.rmdir()
             skill = root / ag.ENTRY_SOURCE
             skill.write_bytes(skill.read_bytes() + b"Changed duty\n")
             self.assertTrue(check_static())
@@ -1578,11 +1586,36 @@ class ReleaseGraphTests(unittest.TestCase):
                     "current": {"subject": readback["subject"], "packageSha256": packages["codex"]}}}
                 self.assertFalse(view()["valid"])
                 del evidence["obligationEvidence"]
+                evidence["obligationEvidence"] = {"extra": {"entry": "unknown",
+                    "current": {"subject": readback["subject"], "packageSha256": packages["codex"]}}}
+                self.assertIn("undeclared entry", view()["error"])
+                del evidence["obligationEvidence"]
                 readback["obligationToCase"]["result"] = ["claude-code"]
                 self.assertFalse(view()["valid"])
                 readback["obligationToCase"]["result"] = ["codex"]
                 del report["hostChecks"]["claude-code"]
                 self.assertFalse(view()["valid"])
+
+            hosts.pop()
+            policy["cases"].pop()
+            policy["requiredHosts"] = ["codex"]
+            report, readback = self._observation(commit(), contract["delivery"]["version"],
+                                                 {"codex": packages["codex"]}, ["codex"])
+            self.assertTrue(view()["valid"])
+            readback["obligationToCase"] = {"result": ["codex"]}  # Single-host 3.3.21
+            self.assertTrue(view()["valid"])
+            report["evidenceAdmission"]["obligationToCase"] = {"result": ["claude-code"]}
+            self.assertFalse(view()["valid"])
+            del report["evidenceAdmission"]["obligationToCase"]
+            readback["obligationToCase"]["result"] = ["claude-code"]
+            self.assertFalse(view()["valid"])
+            readback["obligationToCase"]["result"] = ["codex"]
+            readback["caseBindings"] = {"codex": bindings["codex"]}
+            self.assertFalse(view()["valid"])
+            report["evidenceAdmission"]["caseBindings"] = readback["caseBindings"]
+            self.assertTrue(view()["valid"])
+            readback["caseBindings"] = {"codex": bindings["claude-code"]}
+            self.assertFalse(view()["valid"])
 
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
         with self._graph_repository() as (root, contract, write, commit):

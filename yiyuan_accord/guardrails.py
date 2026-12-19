@@ -861,10 +861,18 @@ def validate_projection_package(
     return digest, errors
 
 
-def check_generated_projection(projection, files, digest, version):
-    builder = package_builder(projection_package(projection))
+def check_generated_projection(projection, files, digest, version, *, checkout=None):
+    package = projection_package(projection)
+    builder = package_builder(package)
     if builder is None:
         return
+    if checkout is not None:
+        try:
+            (Path(checkout) / package).lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError(f"generated package is shadowed by {package}")
     expected = builder.delivery_projection(version, digest)
     skills = [expected["skill"], *expected["supportingSkills"]]
     members = {expected["manifest"], expected["contract"], *skills, *expected["legalFiles"],
@@ -888,10 +896,9 @@ def _generated_host(root, projection, identity, errors):
         _, manifest, _, members = builder.build_package_files(inputs, delivery=True)
         files = {f"{package}/{name}": data for name, data in members.items()}
         digest = package_content_sha256(files, files.__getitem__)
-        check_generated_projection(projection, files, digest, manifest["version"])
-        if (manifest["name"] != projection["packageId"] or (root / package).exists()
-                or (root / package).is_symlink() or manifest["repository"] != identity["repository"]):
-            raise ValueError("generated package is shadowed or belongs to another source")
+        check_generated_projection(projection, files, digest, manifest["version"], checkout=root)
+        if manifest["name"] != projection["packageId"] or manifest["repository"] != identity["repository"]:
+            raise ValueError("generated package belongs to another source")
         hashes = {key + "Sha256": sha256(files[projection[key]]).hexdigest()
                   for key in ("manifest", "contract", "skill")}
         details.update(staticReady=True, identity={**hashes, "packageSha256": digest},

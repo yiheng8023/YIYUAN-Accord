@@ -922,7 +922,7 @@ def _graph_root_is_bound(receipt, version, legacy_192):
             and type(receipt.get("inputCount")) is int and receipt["inputCount"] > 0)
 
 
-def _check_case_bindings(contract, packages, admission, readback):
+def _check_case_bindings(contract, packages, admission, readback, pinned):
     """Compare both pinned views with the original case, scope and entry owners."""
     policy = contract["acceptance"]["admission"]
     cases = {row["id"]: row for row in policy["cases"]}
@@ -930,15 +930,18 @@ def _check_case_bindings(contract, packages, admission, readback):
     rows = contract["capabilityMap"]["entrySurfaces"]["rows"]
     entries = {row["id"]: row["host"] for row in rows}
     accepted = case_bindings(cases, admission["acceptedCases"], packages)
-    if (len(entries) != len(rows) or len(cases) != len(policy["cases"]) or len(scopes) != len(policy["scopes"])
+    if (not _strings(admission["acceptedCases"], empty=True)
+            or len(entries) != len(rows) or len(cases) != len(policy["cases"]) or len(scopes) != len(policy["scopes"])
             or any(entries[c["entry"]] != c["host"] or any(
                 c[k] != scopes[c["scope"]][k] for k in ("host", "entry")) for c in cases.values())
-            or admission.get("caseBindings") != accepted or readback.get("caseBindings") != accepted
+            or pinned and any(view.get("caseBindings") != accepted for view in (admission, readback))
             or admission["candidateEligible"] and {v["host"] for v in accepted.values()} != packages.keys()):
         raise ValueError("observed case differs from its declared host, entry or package")
     criteria = {o["id"]: o for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
-    mapping = readback["obligationToCase"]
-    if (mapping.keys() != set(readback["observedObligations"]) or any(
+    mapping = readback.get("obligationToCase")
+    if (not isinstance(mapping, dict) or not _strings(readback["observedObligations"], empty=True)
+            or admission.get("obligationToCase", mapping) != mapping
+            or mapping.keys() != set(readback["observedObligations"]) or any(
             not _strings(keys) or any(key not in accepted or cases[key]["scope"] != criteria[oid]["scope"]
                 or criteria[oid]["claim"] not in cases[key]["claims"] for key in keys)
             for oid, keys in mapping.items())):
@@ -991,13 +994,18 @@ def _graph_run(run, pins, subject, contract, packages):
         readback["requirementA01"] != admission["acceptanceRequirements"]["A01"]
     ):
         raise ValueError("the historical A01 readback disagrees with the official report")
-    if len(packages) > 1:
-        accepted, entries = _check_case_bindings(contract, packages, admission, readback)
+    # Single-host readbacks can predate explicit case pins but still assert obligation links.
+    pinned = len(packages) > 1 or any("caseBindings" in view for view in (admission, readback))
+    linked = pinned or any("obligationToCase" in view for view in (admission, readback))
+    if linked:
+        accepted, entries = _check_case_bindings(contract, packages, admission, readback, pinned)
     for section in ("currentApplicability", "currentParentApplicability", "obligationEvidence"):
         for key, item in admission.get(section, {}).items():
             current = item["current"]
-            if len(packages) > 1:
+            if linked:
                 if section == "obligationEvidence":
+                    if "baseCase" not in item and item.get("entry") not in entries:
+                        raise ValueError("observation cites an undeclared entry")
                     host = accepted[item["baseCase"]]["host"] if "baseCase" in item else entries[item["entry"]]
                 else:
                     host = accepted[key]["host"]
@@ -1269,7 +1277,7 @@ def _release_relations(contract, admission, readback):
     return nodes, edges
 
 
-def _declared_packages(root, revision, delivery):
+def _declared_packages(root, revision, delivery, *, check_checkout=False):
     """Verify every declared package under one read budget, before narrowing the view."""
     projections = delivery["hostProjections"]
     if not isinstance(projections, list) or not _strings([p["id"] for p in projections]):
@@ -1283,7 +1291,8 @@ def _declared_packages(root, revision, delivery):
             raise ValueError("host package trees overlap")
         paths.update(snapshot["files"])
         manifest = _strict_json_object(snapshot["files"][projection["manifest"]].decode("utf-8"))
-        check_generated_projection(projection, snapshot["files"], snapshot["sha256"], manifest["version"])
+        check_generated_projection(projection, snapshot["files"], snapshot["sha256"], manifest["version"],
+                                   checkout=root if check_checkout else None)
         if (snapshot["sha256"] != projection["packageSha256"]
                 or projection["packageId"] != manifest.get("name")
                 or projection["packageVersion"] != manifest["version"]
@@ -1315,7 +1324,7 @@ def read_delivery_package(root, host):
             or not _strings(previews, empty=True) or not set(required).isdisjoint(previews)
             or set(required) != {row["id"] for row in delivery["hostProjections"]}):
         raise ValueError("host is outside the declared delivery scope")
-    return subject, _declared_packages(root, revision, delivery)[host]
+    return subject, _declared_packages(root, revision, delivery, check_checkout=True)[host]
 
 
 def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
