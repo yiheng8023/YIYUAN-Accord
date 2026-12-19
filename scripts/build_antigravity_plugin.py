@@ -234,7 +234,7 @@ def build_package_files(sources=None, *, delivery=False):
     ).encode("utf-8")
     files[LIFECYCLE_SKILL] = compose_lifecycle(
         sources[LIFECYCLE_SOURCE],
-        b"Antigravity's native plugin loader or agy plugin",
+        b"a prior installation of Accord",
         ANTIGRAVITY_LIFECYCLE.encode("utf-8"),
     )
     return metadata, manifest, sources, files

@@ -114,6 +114,9 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertIsNotNone(fm, f"missing frontmatter in {skill}")
             self.assertEqual(fm.get("name"), skill)
             self.assertTrue(fm.get("description"))
+            if skill == "manage-plugin-lifecycle":
+                self.assertIn("Setup can proceed without a prior installation of Accord.", text)
+                self.assertIn("agy plugin validate <path> --strict --json", text)
             for f in (*BAD, "<!-- accord:", "<!-- /accord", "{{setup_mechanism}}"):
                 self.assertNotIn(f, text)
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)", text):
