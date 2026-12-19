@@ -813,12 +813,17 @@ function checkpointExtension(input, request, state, basis, entries) {
   const last = entries.at(-1), review = input.nativeInputReconciliation;
   // A short checkpoint from an older reader may predate originWindow. Only
   // reuse a reviewed Hook if its image and cursor are inside the saved proof.
-  let hookEpoch = crossTurn ? proof.epoch : state.originWindow?.hookEpoch ?? proof.epoch;
-  if (!crossTurn && !state.originWindow && review && !entries.some(item => item.epoch === hookEpoch) &&
+  let hookEpoch = state.originWindow?.hookEpoch ?? proof.epoch;
+  if (!state.originWindow && review && !entries.some(item => item.epoch === hookEpoch) &&
       ['anchorOffset', 'sourceId', 'headSha256'].every(k => review.cursor?.[k] === proof.cursor[k]) &&
       review.cursor.endOffset <= proof.cursor.endOffset && review.recordCoverage?.some(record =>
         record.recordOffset >= proof.cursor.anchorOffset && record.recordOffset < review.cursor.endOffset &&
         record.parts?.some(part => part.type === 'image'))) hookEpoch = review.previousEpoch;
+  // A resumed turn can still depend on the interrupted root. Split at its
+  // own sealed Hook, retaining the original root for the full replay.
+  const continued = crossTurn && entries.some(item => item.epoch === hookEpoch &&
+    item.turnId === input.turnId && item.source === 'native-input-event' && !item.nativeEvidence?.recordSha256);
+  if (crossTurn && !continued && !state.originWindow?.seal) hookEpoch = proof.epoch;
   const exactBoundary = entries.findIndex(item => item.epoch === hookEpoch);
   const firstCurrent = entries.findIndex(item => item.turnId === input.turnId);
   // A reviewed image can advance the receipt without appending a Hook entry.
@@ -859,7 +864,7 @@ function checkpointExtension(input, request, state, basis, entries) {
     suffix.length > 1 && firstCurrent === entries.length - 1 && suffix.slice(0, -1).every(item => item.turnId === previousTurn)
     ? suffix.length - 1 : 0;
   return {cursor: proof.cursor, hookEpoch, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}),
-    supplements, multipleRoots: multipleRoots && !supplements};
+    continued, supplements, multipleRoots: multipleRoots && !supplements};
 }
 function selectedInputOrigin(input, request, state) {
   const proof = checkpointOriginProof(input, request, state), renewal = state?.originRenewal;
@@ -992,17 +997,19 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     ? capturedInputBasis(input) : null;
   // The last receipt identifies the current input. Start at the first one
   // in that root so two replies arriving before a bind are both verified.
-  const adjacent = execution && extension && !extension.multipleRoots && extension.previousTurn === basis.source.turnId;
+  const selectedProof = currentProof ?? historical;
+  const originState = selectedProof === state?.nativeInputOriginProof ? state : null;
+  const window = originState?.originWindow;
+  const adjacent = execution && extension?.previousTurn && !extension.multipleRoots &&
+    (extension.previousTurn === basis.source.turnId || window?.seal && window.hookEpoch === extension.hookEpoch);
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === epoch &&
     sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) &&
     (adjacent || entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch)
     ? adjacent ? currentRootInputBasis(input) : next : null;
   // The first short seal stays fixed across in-turn replies. The most recent
   // proof still locates the Hook split and must pass a separate byte check.
-  const selectedProof = currentProof ?? historical;
-  const originState = selectedProof === state?.nativeInputOriginProof ? state : null;
-  const window = originState?.originWindow;
-  const sameTurn = advance && !crossTurn && extension && extension.prefixInputs !== null;
+  const sameTurn = advance && extension && extension.prefixInputs !== null &&
+    (!crossTurn || execution && originState && extension.continued);
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
     (['status', 'read-native-input'].includes(request.op) && checkpointCursor || sameTurn && extension.cursor ||
       adjacent && nextBasis && extension.cursor);
