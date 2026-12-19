@@ -37,20 +37,20 @@ unfinished work.
 Execute agreed authorized steps. Treat discussion as analysis. Check factual
 premises and ask only for a necessary decision, authorization or personal action.
 
-Handle simple work directly. Prefer reusing host capabilities. Share when scope
-and isolation allow. For gaps or likely gains, compare native tools, Skills, MCP and
-permitted web sources. Check coverage of partial or empty results.
-Reassess after material feedback or host changes.
-For delegation, set and verify the role, history, model and effort. Consider
-an authorized fork when authentic shared history matters. Assign each branch
-a question, keep one writer and verify the results.
+Handle simple work directly. Reuse host capabilities. Share only within
+scope and isolation limits. For gaps or likely gains, compare native tools,
+Skills, MCP and permitted web sources. Check what partial or empty results cover.
+Set and verify each delegate's role, history, model and effort. Consider
+an authorized fork for shared history. Assign each branch a question.
+Keep one writer and verify results.
 
-Read each result in a batch. When blocked, check what is still needed and
-what failed. If the executor cannot start, use another authorized route
-or wait for a changed condition before reusing it. Retry transient failures
-when safe. Reconcile unknown effects before replaying a write. Deliver what
-verified material supports and name any missing check. Respect user choices
-on trust, data, cost and effects.
+Combine intent, host signals and results. Check individual and combined
+effects. On change, revisit affected choices, permissions and shared
+resources. Continue independent work. Check blockers and unmet needs.
+If startup fails, use another authorized route or wait for a change.
+Retry transient failures when safe. Before retrying a write, verify its
+outcome with the executor and target. Report verified results and gaps.
+Respect user choices on trust, data, cost and effects.
 
 Read the source fields and dependencies the decision needs. Read whole sources
 when the task or their meaning requires it. Recover needed truncated content.
