@@ -15,6 +15,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 METADATA_SOURCE = "product/plugin-metadata.json"
 PACKAGE = "yiyuan-accord-antigravity"
+PREVIEW_SUFFIX = "antigravity-dev.2"
 ENTRY_RULE = "rules/AGENTS.md"
 LIFECYCLE_SKILL = "skills/manage-plugin-lifecycle/SKILL.md"
 CONTINUITY_SKILL = "skills/maintain-task-continuity/SKILL.md"
@@ -34,8 +35,9 @@ SHARED_MEMBERS = {
 }
 
 ANTIGRAVITY_ENTRY = """Antigravity discovers workspace and user plugins from `.agents/plugins/` and `~/.gemini/config/plugins/`.
+Check the active package path and manifest version.
 Reuse the [canonical English guidance](references/meta-guidance.md) if
-the active source supplies the same version. Otherwise read it before applying these duties.
+its contents match this copy. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Apply the guidance within Antigravity's instruction hierarchy and the user's effective permission preset.
 Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`, Orchestrator)
@@ -116,8 +118,16 @@ adoption, approval, sandbox, recovery, and owned process/resource boundaries on 
 
 """
 
-ANTIGRAVITY_LIFECYCLE = """
+PLUGIN_SCOPE = """Use `agy plugin list` to check global installs. Check the workspace copy separately.
+Before you disable by name, check for same-name copies. Stop if the scope is unclear or exceeds the request.
+Use documented arguments. In agy 1.6.1, `plugin uninstall` treats `--help` as a plugin name.
+After a global uninstall, check whether a workspace copy still loads in a fresh session."""
+
+ANTIGRAVITY_LIFECYCLE = f"""
 ## Antigravity entry conditions
+
+This package registers no hooks or MCP servers. Apply Hook checks only to components that use them.
+{PLUGIN_SCOPE}
 
 Project `.agents/plugins/` alone does not guarantee isolation; check active source when a same-name
 install exists. Use `~/.gemini/config/plugins/` or Marketplace within user authority.
@@ -127,9 +137,9 @@ Customizations view for the installed version. Keep `~/.gemini/config/config.jso
 On a Windows file lock, stop and verify the old copy. Have the user save work and close the
 owning app or editor normally before replacement, rollback or removal. Preserve shared services.
 
-Change only the identified installation through its owning interface. Preserve user MCP, hooks,
-Skills and transition rules. Check active rules, Skill discovery, permissions and behavior in
-fresh sessions on each affected entry. Recheck same-name copies after disabling or uninstalling.
+Change only the identified installation through its owning interface.
+Preserve user MCP, hooks, Skills and transition rules. Check active rules, Skill discovery,
+permissions and behavior in fresh sessions on each affected entry.
 """
 
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
@@ -171,8 +181,8 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
 RENDERERS = ("scripts/build_antigravity_plugin.py", "scripts/accord_skill_sources.py")
 PREVIEW_SOURCES = (*RENDERERS, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
                    "LICENSE", "NOTICE", *SHARED_MEMBERS.values())
-# Reuse the repository's square brand asset as data. The other adapter and its
-# installed package play no part in the build. Keep local previews unbranded.
+# Only the delivery render reads the tracked SVG from the Codex package tree.
+# Its bytes are a recorded build input. No installed adapter is required.
 LOGO = "assets/yiyuan-nexus-logo-light.svg"
 LOGO_SOURCE = f"plugins/yiyuan-accord-codex/{LOGO}"
 SOURCE_PATHS = (*PREVIEW_SOURCES, LOGO_SOURCE)
@@ -188,7 +198,7 @@ def build_package_files(sources=None, *, delivery=False):
         raise ValueError("Antigravity package inputs or renderer differ from the reviewed build")
     metadata = json.loads(sources[METADATA_SOURCE])
     version = metadata["version"]
-    preview = preview_version(version, "antigravity-dev.1")
+    preview = preview_version(version, PREVIEW_SUFFIX)
     manifest = {
         "name": PACKAGE,
         "displayName": "YIYUAN Accord",
@@ -219,9 +229,9 @@ def build_package_files(sources=None, *, delivery=False):
             "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
             "not guarantee isolation; verify active source with same-name installs), run "
             "`agy plugin validate <dir> --strict --json`, and preserve user rules and permissions.\n\n"
-            "Check the active rules in Desktop Plugins or Customizations. For CLI installs, use "
-            "`agy plugin list` or the interactive `/plugin` manager. Disable or uninstall only the "
-            "identified copy. Keep personal settings and transition rules. Verify the result in a new "
+            "Check the active rules in Desktop Plugins or Customizations. "
+            f"{PLUGIN_SCOPE}\n\n"
+            "Keep personal settings and transition rules. Verify the result in a new "
             "session in each affected app, terminal or editor.\n"
         ).encode("utf-8"),
         ENTRY_RULE: ANTIGRAVITY_ENTRY_RULE.encode("utf-8"),

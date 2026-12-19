@@ -125,7 +125,7 @@ def _guidance_size(root, path):
     try:
         metadata = json.loads(content(builder.ROOT, builder.METADATA_SOURCE))
         manifest = json.loads(content(root, package / "plugin.json"))
-        expected = builder.preview_version(metadata["version"], "antigravity-dev.1")
+        expected = builder.preview_version(metadata["version"], builder.PREVIEW_SUFFIX)
         identity = manifest["name"], manifest["version"]
     except (KeyError, TypeError, json.JSONDecodeError, UnicodeError) as error:
         raise ValueError("Invalid local preview metadata.") from error
