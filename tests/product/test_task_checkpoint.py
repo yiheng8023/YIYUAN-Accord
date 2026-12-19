@@ -1995,18 +1995,6 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             if read_fixture_json(path)['epoch'] == current['epoch'])
         return checkpoint, receipt
 
-    def append_origin_padding(self, size):
-        prefix = b'{"type":"response_item","payload":{"type":"message","role":"assistant","content":"'
-        suffix = b'"}}\n'
-        with self.transcript.open('ab') as stream:
-            while size:
-                amount = min(size, 1024*1024)
-                if 0 < size-amount < len(prefix)+len(suffix):
-                    amount -= len(prefix)+len(suffix)
-                self.assertGreaterEqual(amount, len(prefix)+len(suffix))
-                stream.write(prefix + b'x'*(amount-len(prefix)-len(suffix)) + suffix)
-                size -= amount
-
     def origin_evidence(self):
         return self.status(nativeInputEvidence=True, currentHost=self.native_host)
 

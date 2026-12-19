@@ -598,6 +598,19 @@ def append_assistant_padding(transcript, count, width=256 * 1024):
 
 
 class StoredTaskStateFixture:
+    def append_origin_padding(self, size, transcript=None):
+        prefix = b'{"type":"response_item","payload":{"type":"message","role":"assistant","content":"'
+        suffix = b'"}}\n'
+        overhead = len(prefix) + len(suffix)
+        with (transcript or self.transcript).open('ab') as stream:
+            while size:
+                amount = min(size, 1 << 20)
+                if 0 < size - amount < overhead:
+                    amount -= overhead
+                self.assertGreaterEqual(amount, overhead)
+                stream.write(prefix + b'x' * (amount - overhead) + suffix)
+                size -= amount
+
     def submit_prompt(self, prompt, **fields):
         return self.event('UserPromptSubmit', prompt=prompt, **fields)
 

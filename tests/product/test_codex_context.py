@@ -3724,14 +3724,16 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertEqual((evidence['state'], evidence['details']), ('observed', 'omitted-bounded-result'))
             self.assertEqual(evidence['counts'], {'records': 3, 'pendingInputs': 0, 'enrichments': 0, 'controls': 600})
             loc = evidence['detailRead']; full = self.json_output(self.run_node_json([loc['helperPath']], loc['request']))
-            self.assertEqual((full['epoch'], full['revision'], full['storage']), (current['epoch'], current['revision'], current['storage']))
-            det = full['nativeInputEvidence']; self.assertEqual((det['state'], det['latestNativeInputsComplete'], det['sourceReleaseAllowed']), ('observed', True, False))
+            assert_fields(self, full, {k: current[k] for k in ('epoch', 'revision', 'storage')})
+            det = full['nativeInputEvidence']
+            assert_fields(self, det, dict(state='observed', latestNativeInputsComplete=True, sourceReleaseAllowed=False))
             self.assertEqual((len(det['records']), len(det['controls']), det['cursor']), (3, 600, loc['request']['evidenceCursor'])); self.assertTrue(det['sourceRef'].endswith(transcript.name))
             for ov in ({'expectedRevision': current['revision'] + 1}, {'runtimeVersion': 'different-version'}, {'evidenceCursor': {**det['cursor'], 'prefixSha256': '0' * 64}}):
                 self.assertNotEqual(self.run_node_json([loc['helperPath']], {**loc['request'], **ov}).returncode, 0)
             self.assert_unchanged(before); return
-        self.assertEqual((current['epoch'], current['revision'], current['mode'], current['currentInputReconciled']), (receipt['epoch'], 3, 'paused', not new_receipt))
-        self.assertEqual((evidence['state'], evidence['latestInputReconciled'], evidence['latestNativeInputsComplete'], evidence['sourceReleaseAllowed'], evidence['currentTurnId']), ('observed', True, True, False, 'next-human-turn'))
+        assert_fields(self, current, dict(epoch=receipt['epoch'], revision=3, mode='paused', currentInputReconciled=not new_receipt))
+        assert_fields(self, evidence, dict(state='observed', latestInputReconciled=True, latestNativeInputsComplete=True,
+                                           sourceReleaseAllowed=False, currentTurnId='next-human-turn'))
         if new_receipt: self.assertEqual([row['itemId'] for row in evidence['records'][-2:]], ['fresh-user-0', 'fresh-user-1'])
         img_r = next(row for row in evidence['records'] if row['itemId'] == 'photo'); self.assertEqual(len(img_r['parts']), 4); sel = source_part(evidence, img_r, 2)
         ir = call('read_task_input', expectedReceiptEpoch=receipt['epoch'], sourcePart=sel); self.assertFalse(ir['isError'], ir)
@@ -3743,28 +3745,43 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             self.assertEqual(inspect_input(params=wrong)['nativeInputEvidence']['state'], 'unknown')
         self.assert_unchanged(before)
         args = dict(action='bind', epoch=receipt['epoch'], expectedRevision=3, **contract)
-        self.assertTrue(call('manage_task_state', **{**args, 'epoch': initial['epoch']})['isError'])
-        self.assertTrue(call('manage_task_state', **{**args, 'resumeReason': 'Unsupported resume'})['isError']); self.assert_unchanged(before)
+        def reject_bind(**changes):
+            self.assertTrue(call('manage_task_state', **{**args, **changes})['isError'])
+            self.assert_unchanged(before)
+
+        reject_bind(epoch=initial['epoch'])
+        reject_bind(resumeReason='Unsupported resume')
         with transcript.open('r+b') as s:
             s.seek(photo_offset); row = s.readline(); altered = photo_offset + row.index(base64.b64encode(self.png_fixture())) + 24
             s.seek(altered); byte = s.read(1); s.seek(altered); s.write(b'B' if byte == b'A' else b'A')
         self.assert_unknown(inspect_input()['nativeInputEvidence'], 'native-input-evidence-changed')
         self.assertTrue(call('read_task_input', expectedReceiptEpoch=receipt['epoch'], sourcePart=sel)['isError'])
-        self.assertTrue(call('manage_task_state', **args)['isError']); self.assert_unchanged(before)
+        reject_bind()
         with transcript.open('r+b') as s: s.seek(altered); s.write(byte)
         if new_receipt:
             length = transcript.stat().st_size
-            for reason in ('native-input-control-unrecognized', 'native-input-recovery-range-exceeded'):
-                if reason == 'native-input-control-unrecognized': self.append_rollout(transcript, world_delta({'unknown': {}}))
-                else:
-                    with transcript.open('r+b') as s: s.truncate(evidence['cursor']['anchorOffset'] + 96 * 1024 * 1024 + 1)
-                self.assertEqual(inspect_input()['nativeInputEvidence']['reason'], reason)
-                self.assertTrue(call('manage_task_state', **args)['isError']); self.assert_unchanged(before)
-                with transcript.open('r+b') as s: s.truncate(length)
+            span = 96 << 20
+            with transcript.open('r+b') as stream:
+                def reject(reason):
+                    self.assert_unknown(inspect_input()['nativeInputEvidence'], 'native-input-' + reason)
+                    reject_bind()
+                    stream.truncate(length)
+
+                self.append_rollout(transcript, world_delta({'unknown': {}}))
+                reject('control-unrecognized')
+                stream.truncate(evidence['cursor']['anchorOffset'] + span + 1)
+                reject('recovery-record-too-large')
+                # Measure new growth from the verified end.
+                limit = state['nativeInputOriginProof']['cursor']['endOffset'] + span
+                self.append_origin_padding(limit - length, transcript)
+                self.assertEqual(inspect_input()['nativeInputEvidence']['cursor']['endOffset'], limit)
+                stream.truncate(limit + 1)
+                reject('recovery-range-exceeded')
         result = call('manage_task_state', **args); self.assertFalse(result['isError'], result)
         saved = self.stored_status(session)
-        self.assertEqual((saved['epoch'], saved['revision'], saved['mode']), (receipt['epoch'], 4, 'paused'))
-        self.assertEqual((saved['checkpoint']['outputs'], saved['checkpoint']['unresolved'], self.read_receipt()), (contract['outputs'], contract['unresolved'], receipt))
+        assert_fields(self, saved, dict(epoch=receipt['epoch'], revision=4, mode='paused'))
+        assert_fields(self, saved['checkpoint'], {k: contract[k] for k in ('outputs', 'unresolved')})
+        self.assertEqual(self.read_receipt(), receipt)
         self.assertEqual(inspect_input()['nativeInputEvidence']['state'], 'observed')
         if new_receipt:
             edge_offset = transcript.stat().st_size
