@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r299 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r300 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -27,6 +27,8 @@
 **r298 · 2026-12-19。** [包和案例归属](ACCEPTANCE-v3.3.md#case-3322)现在按同一提交核对。适配器负责从该提交取包或重建文件，通用校验核实各文件、宿主、版本、入口与任务结果。两组样本调换顺序仍可回读，借用另一包的摘要或入口则拒绝。分发清单未变。真实跨宿主验收仍需各方原件。
 
 **r299 · 2026-12-19。** [独立 ACP 五组对照](../../research/evaluations/accord-toggle-v1.md#antigravity-blind-3322)中，启用组交付四份，停用组三份。双方都出现拒绝后空答，耗时和用量要连同未交付一起看。桌面、CLI 与 IDE 各自核实，暂留过渡规则。Codex 开发版已能[核对桌面意外重启前后的连续输入](../task-state-clients.md#persistent-restart-3322)，仍须先查清中断前的操作结果。[验收复核](ACCEPTANCE-v3.3.md#review-3322)保留旧报告兼容性与热更新遇到的信任要求。
+
+**r300 · 2026-12-19。** [独立 ACP 新对照](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)保留四次当轮空答。两组均能在另获明确指令后恢复订单核对。[隔离试验](../../research/evaluations/accord-toggle-v1.md#antigravity-isolation-3322)能按文件名排除两条合成规则，其他规则仍可用。按共同包名排除会一并隐藏两处来源，不能据此单独验证新版。先分清生效来源，再分入口核实普通任务和显式 Skill。保留[预览与交付渲染差异、Codex 隔离验证及未决](ACCEPTANCE-v3.3.md#r300-3322)。
 
 <a id="choices-3322"></a>
 
@@ -160,8 +162,8 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [各入口实测](../../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)按包版本和入口分别记录。已请 Antigravity [复核隔离与说明](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7864969758)。Codex 核实桌面、两种 CLI 和官方 VS Code 能否独立完成任务，保留来源不清和退出不全的结果。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
-| Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 保留精简反例。[独立 ACP](../../research/evaluations/accord-toggle-v1.md#antigravity-blind-3322)出现三次拒绝后空答。下一对用新材料区分命令受阻、整轮终止和可用替代路径。 | `matched-entry-comparison` |
+| Antigravity · 逐入口 | [各入口实测](../../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)按包版本和入口分别记录。Antigravity [已交回隔离与说明复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7865930855)。Codex 核实桌面、两种 CLI 和官方 VS Code 能否独立完成任务，保留来源不清和退出不全的结果。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 保留精简反例。[独立 ACP 补测](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)中，预先授权读取未能带来当轮交付。核对宿主在拒绝后是否仍提供响应机会，分别评价当轮报告与次轮恢复。 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 
 [按场景查图](../architecture.md#planning-3322)。Codex 维护共享层、Codex 续作与审批、Pi 对照、独立复核和集成。Antigravity 在独立工作树和分支维护适配 PR。双方交叉复核，不互写分支。经 PR 汇合，合入前核对目标和验收范围，冻结后由 Antigravity 共同审查。保留[五宿主后续工作](#host-work-3321)、[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)、[普通选路未决项](#routing-3321)和[长期研究](#research-3321)。沿用原有首次交付、纠正、恢复和复用判据，只重查受影响的结论。
@@ -170,7 +172,9 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 
 **3.3.22-dev.1 验证记录。** [原地续作](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3322)已在一个桌面任务核到新起点、旧客户端回读和未决项更新。[资源回收与 Pi 请求对照](../../research/evaluations/accord-toggle-v1.md#resources-3322)保留初次失败和实际适用范围。开发包仍须按入口验证行为，旧版本的审批样本不能代替新版验证。复用测试夹具后，代码与测试共 6,252,844 字节，留足 5% 后还余 314 字节。
 
-**3.3.22-dev.2 验证中。** 复用相同的字段检查后，原有断言逐条核对。到 `df242d2d`，跟踪文件 256 个，代码与测试 6,251,491 字节，留足 5% 后还余 1,667 字节。新增复核覆盖单包案例归属、开发包重建时的目录冲突与[桌面重启](ACCEPTANCE-v3.3.md#review-3322)。
+**3.3.22-dev.2 基线。** 复用相同的字段检查后，原有断言逐条核对。到 `df242d2d`，跟踪文件 256 个，代码与测试 6,251,491 字节，留足 5% 后还余 1,667 字节。新增复核覆盖单包案例归属、开发包重建时的目录冲突与[桌面重启](ACCEPTANCE-v3.3.md#review-3322)。
+
+**3.3.22-dev.3 验证中。** `78c1e8ab` 仍为 256 个文件，代码与测试 6,252,489 字节，留足 5% 后还余 669 字节。共享指导区分仅用户可选与允许代选的情形，Antigravity 按插件来源定位原件。继续核对[不同包与真实入口](ACCEPTANCE-v3.3.md#r300-3322)。
 
 <a id="release-3.3.21"></a>
 

@@ -248,6 +248,12 @@ installed plugin. If the host cannot identify the copy in use, keep the result
 unattributed. On Windows, save work and exit Desktop and its language server
 normally before replacing a loaded copy. If the host reports a lock, stop and
 verify the installed files and settings before any retry.
+Use the [discovery manifest](https://antigravity.google/docs/customization-discovery/)
+only at the scope it controls. Excluding a plugin by name can hide both
+copies. In [isolated ACP trials](../research/evaluations/accord-toggle-v1.md#antigravity-isolation-3322)
+we excluded two individual global rule files while retaining a third
+rule and the project's plugin commands. Verify other entries separately.
+
 [Desktop, CLI, VS Code and ACP results](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) ·
 [Loading and scope observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter)
 
@@ -1329,6 +1335,14 @@ two endpoints remain in the view. Query results can include isolated nodes.
   Only the plugin directory belongs to the installable package. The
   default command still builds a preview. The current projection keeps
   Antigravity in qualification, so the delivery command stops before writing.
+
+  At `78c1e8ab`, the local preview renders 13 files from 12 inputs. The
+  delivery renderer adds a packaged square logo and updates the manifest
+  and README. The extra input is the repository's existing brand asset,
+  pinned like other build inputs. The rendered plugin uses its own copy
+  and requires no Codex installation. Check each digest separately.
+  [Google's plugin guide](https://antigravity.google/docs/build-plugins/)
+  distinguishes local validation from marketplace requirements.
 
   The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) and
   [five additional choices](operations/PLAN-v3.3.md#choices-3322) share the
