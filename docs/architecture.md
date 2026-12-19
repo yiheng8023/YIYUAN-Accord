@@ -1308,6 +1308,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
   | Qualify a single entry | `single-entry-qualification` | [Isolation, permissions, lifecycle and impact on other entries](operations/ACCEPTANCE-v3.3.md#entry-3322) |
   | Compare entry costs and outcomes | `matched-entry-comparison` | [Fresh paired histories and separate switch tests](operations/PLAN-v3.3.md#toggle-3322) |
+  | Reuse host capabilities and release task resources | `task-exposure-and-reuse` | [Owned allocations released, shared consumers still served, active writers and recovery material protected](operations/ACCEPTANCE-v3.3.md#resources-3322) |
 
   These nodes come from `environmentControl.adaptationScenarios`. A duty
   link identifies what to check. Only an explicit scope or case selection

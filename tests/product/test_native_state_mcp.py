@@ -603,6 +603,9 @@ class StoredTaskStateFixture:
     def state_snapshot(self):
         return {p.name: p.read_bytes() for p in self.state.iterdir()}
 
+    def assert_unchanged(self, before):
+        self.assertEqual(self.state_snapshot(), before)
+
 
 class NativeStateMcpFixture(StoredTaskStateFixture):
     wire_entry = BRIDGE

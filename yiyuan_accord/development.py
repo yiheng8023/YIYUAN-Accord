@@ -23,9 +23,10 @@ from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_p
 DEVELOPMENT_FILE = "product/development.json"
 PLAN_FILE = "docs/operations/PLAN-v3.2.md"
 V5_SCHEMA = "yiyuan-accord-development/v5"
-# Reviewed source-contract generations through the 3.3.21 development target.
+# Reviewed source-contract generations through the 3.3.22 development target.
 # This finite set describes compatibility, not release authority or readiness.
-_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(22))
+_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(23))
+_QUALIFICATION_TARGETS = ("3.3.21", "3.3.22")
 PREVIOUS_DEVELOPMENT = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json"
 V5_DOCUMENTS = {name: f"docs/operations/{name}-v3.3.md"
                 for name in ("BASELINE", "PLAN", "PROCEDURE", "ACCEPTANCE")}
@@ -292,7 +293,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
             }
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
                 build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
-                canonical = package_baseline == "3.3.21" and package_version.partition("+")[0] != "3.3.21-dev.1"
+                canonical = package_baseline in _QUALIFICATION_TARGETS and package_version.partition("+")[0] != "3.3.21-dev.1"
                 if canonical:
                     en = "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c", 5871
                     zh = "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64", 4369
@@ -452,7 +453,7 @@ def development_contract_errors(contract, golden_task_ids):
             and cycle.get("versionState") in ("development-target-not-published",
                                               "final-candidate-not-publication-proof"),
             "a declared version is not publication evidence")
-    qualifying = successor and cycle.get("targetVersion") == "3.3.21"
+    qualifying = successor and cycle.get("targetVersion") in _QUALIFICATION_TARGETS
     if successor:
         granted.add("selected-host-qualification" if qualifying else "conditional-v3.3-release")
         require(cycle.get("targetVersion") in _V33_REVIEWED_TARGETS

@@ -1058,6 +1058,7 @@ function turnProofBasis(input, request, evidence, state = null) {
       .map(item => item.promptSha256),
     sourceScan: {anchorHash: basis.promptSha256, expectedCursor: evidence.cursor,
       retainedCursor: retainedOriginCursor(input, request, state),
+      permissionBaseline: basis === state?.nativeInputOriginProof?.inputBasis && state.originPermissions?.digest || null,
       recoveredControl: input.nativeControlRecovery,
       coverage: reviewedRecords(input, state, evidence.cursor),
        captured: evidence.records.map(({promptSha256, turnId, recordSha256, sourceRef, sourceCategory, hookMatched}) =>

@@ -42,10 +42,10 @@ premises and ask only for a necessary decision, authorization or personal action
 <!-- /accord -->
 
 <!-- accord:action -->
-Handle simple work directly. For a material gap or likely gain, compare
-native tools, Skills, MCP and permitted web sources as relevant. If a result
-is empty or partial, check what the source covers before ruling out options.
-Reassess when feedback or host changes challenge the choice.
+Handle simple work directly. Prefer reusing host capabilities. Share when scope
+and isolation allow. For gaps or likely gains, compare native tools, Skills, MCP and
+permitted web sources. Check coverage of partial or empty results.
+Reassess after material feedback or host changes.
 For delegation, set and verify the role, history, model and effort. Consider
 an authorized fork when authentic shared history matters. Assign each branch
 a question, keep one writer and verify the results.
@@ -81,10 +81,11 @@ verify the receiver's useful work or required pause and sole writer against
 the original.
 
 <!-- accord:verification -->
-Verify the actual consequence from original observations and bind the verdict
-to subject, time and scope. Correct affected artifacts. Protect originals,
-release owned resources and check the resulting state. Judge completion,
-release and value on their own evidence. Archive only with user authorization.
+Verify effects by subject, time and scope. Protect and check originals. Correct
+artifacts. At expiry, recheck dependencies. Release only this task's allocations.
+Verify release and continued service for others. Check completion, release
+and value separately.
+Archive only with explicit user authorization.
 <!-- /accord -->
 
 ## Reach the relevant specialist before dependent action
