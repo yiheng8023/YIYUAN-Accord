@@ -946,7 +946,17 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
             or admission.get("obligationToCase", mapping) != mapping
             or mapping.keys() != set(readback["observedObligations"])):
         raise ValueError("observed obligations differ")
-    facts = {**admission.get("currentApplicability", {}), **admission.get("currentParentApplicability", {})}
+    direct, parents = admission.get("currentApplicability", {}), admission.get("currentParentApplicability", {})
+    if direct.keys() & parents.keys():
+        raise ValueError("ambiguous applicability owner")
+    facts = direct | parents
+    for case, item in facts.items():
+        derived = item.get("contemporary", {}).get("derivedOutcomes", [])
+        supported = {row["obligation"] for row in derived if row["case"] == case
+                     and row.get("disposition", "current-applicable") == "current-applicable"
+                     and row["criterion"] == criteria[row["obligation"]]["source"]}
+        if not set(item.get("derivedOutcomes", [])) <= supported:
+            raise ValueError("derived obligation lacks a matching source")
     extra = admission.get("obligationEvidence", {})
     standalone = []
     for row in extra.values():

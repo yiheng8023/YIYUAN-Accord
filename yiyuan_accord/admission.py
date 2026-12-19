@@ -500,15 +500,18 @@ def _entry_selection(policy, entries, mode_catalog=None):
         _validate_entry_effects(case, expected_key, expected, required_modes)
     selected_modes = {key: {mode for mode, value in modes.get(key, {}).items()
                             if value["status"] == "selected"} for key in selected}
-    for case in coverage_cases:
+    for case in [*coverage_cases, *selected_cases]:
         declared = case["conditions"].get("subjectEntries")
         declared_modes = case["conditions"].get("selectedModes")
-        expected = case.get("expected", {}).get("effect", {}).get("entryCapabilityCoverage")
         if (not _refs(declared, set(entries)) or set(declared) != selected
                 or not isinstance(declared_modes, dict) or set(declared_modes) != selected
                 or any(not _refs(declared_modes[key], selected_modes[key])
-                       or set(declared_modes[key]) != selected_modes[key] for key in selected)
-                or not isinstance(expected, dict) or set(expected) != selected
+                       or set(declared_modes[key]) != selected_modes[key] for key in selected)):
+            raise ValueError("selected-subject case must bind selected subjects and modes")
+        if case["scope"] != _ENTRY_COVERAGE_SCOPE:
+            continue
+        expected = case.get("expected", {}).get("effect", {}).get("entryCapabilityCoverage")
+        if (not isinstance(expected, dict) or set(expected) != selected
                 or any(not isinstance(row, dict) for row in expected.values())):
             raise ValueError("entry coverage case must preserve selected subjects, modes and necessary effects")
         _validate_entry_effects(case, "entryCapabilityCoverage", expected, selected_modes)
@@ -518,14 +521,6 @@ def _entry_selection(policy, entries, mode_catalog=None):
                       if item["scope"] == _ENTRY_COVERAGE_SCOPE and item["claim"] == "function"}
             if actual != _entry_obligation_pointers(selected_modes):
                 raise ValueError("A02 obligations must bind the selected entry, responsibility and exact consequence")
-    for case in selected_cases:
-        declared = case["conditions"].get("subjectEntries")
-        declared_modes = case["conditions"].get("selectedModes")
-        if (not _refs(declared, set(entries)) or set(declared) != selected
-                or not isinstance(declared_modes, dict) or set(declared_modes) != selected
-                or any(not _refs(declared_modes[key], selected_modes[key])
-                       or set(declared_modes[key]) != selected_modes[key] for key in selected)):
-            raise ValueError("selected-subject case must bind selected subjects and modes")
     pending = any(row["status"] == "pending" for row in dispositions.values())
     pending_modes = {key: sorted(mode for mode, value in values.items() if value["status"] == "pending")
                      for key, values in modes.items()}
@@ -714,6 +709,11 @@ def declaration_case_binding_summary(contract):
     return _case_binding_summary(policy)
 
 
+def _joint_scopes(policy):
+    rule = next(row for row in policy["acceptanceRequirements"] if row["id"] == "A08")
+    return set(rule["requiredCoverage"].get("function", []))
+
+
 def _case_binding_summary(policy):
     """Compute declarations for a policy already accepted by its caller."""
     cases = {row["id"]: row for row in policy["cases"]}
@@ -721,8 +721,7 @@ def _case_binding_summary(policy):
     required_pairs = {(claim, scope) for claim, ids in policy["requiredCoverage"].items() for scope in ids}
     defined_pairs = {(claim, scope_id) for claim, scope_id in required_pairs
                      if scope_id in scopes and claim in scopes[scope_id]["claims"]}
-    joint_scopes = set(next(row for row in policy["acceptanceRequirements"] if row["id"] == "A08")
-                       ["requiredCoverage"].get("function", []))
+    joint_scopes = _joint_scopes(policy)
     dimensions = ("duties", "qualityAxes", "scenarios")
     binding_gaps, without_cases = {}, set()
     for claim, scope_id in sorted(required_pairs & defined_pairs):
@@ -1123,7 +1122,6 @@ def _impact_comparison(original_contract, original, contract, case):
 def _impact_eligible(contract, case):
     policy = contract["acceptance"]["admission"]
     scope = next(row for row in policy["scopes"] if row["id"] == case["scope"])
-    a08 = next(row for row in policy["acceptanceRequirements"] if row["id"] == "A08")
 
     def aggregate(value):
         if isinstance(value, dict):
@@ -1136,7 +1134,7 @@ def _impact_eligible(contract, case):
             and case["claims"] == ["function"] and scope["claims"] == ["function"]
             and case["scope"] not in {*_ENTRY_PARENT_SCOPES, _ENTRY_COVERAGE_SCOPE,
                                       _HOST_LIFECYCLE_SCOPE, "v33-system-integration"}
-            and case["scope"] not in a08["requiredCoverage"].get("function", [])
+            and case["scope"] not in _joint_scopes(policy)
             and not aggregate([case, scope]))
 
 
@@ -2157,9 +2155,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                  for claim in bound}
     # A08 integration requires one complete episode, not a union of unrelated
     # successes. Case admission already checks all facets against its episode.
-    joint_scopes = (set(next(r for r in policy["acceptanceRequirements"] if r["id"] == "A08")
-                        ["requiredCoverage"].get("function", []))
-                    if policy["schema"] == CURRENT_SCHEMA else set())
+    joint_scopes = _joint_scopes(policy) if policy["schema"] == CURRENT_SCHEMA else set()
     if policy["schema"] == CURRENT_SCHEMA:
         report["unjoinedCoverage"] = {"function": []}
     report["productCoverage"] = {}

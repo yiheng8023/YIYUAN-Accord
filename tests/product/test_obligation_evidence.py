@@ -1,6 +1,7 @@
 """Synthetic public admission tests; these are not native execution evidence."""
 import copy
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import hashlib
 from pathlib import Path
 import unittest
@@ -9,6 +10,11 @@ from unittest.mock import patch
 from tests.product import test_admission as fixtures
 from tests.product.test_admission import with_fixture_history
 from yiyuan_accord import admission as a, development as d
+
+
+def obligation(contract, key):
+    requirements = contract['acceptance']['admission']['acceptanceRequirements']
+    return next(o for r in requirements for o in r['outcomeObligations'] if o['id'] == key)
 
 
 def refresh_node_source(witness, node):
@@ -239,9 +245,8 @@ class ObligationEvidenceTests(unittest.TestCase):
     def bind_case(self, witness, contract, case, ids, result, basis):
         record = next(r for r in result['records'] if r['case'] == case['id'])
         witness['base'] = {'case': case['id'], 'recordSha256': a._hash(record)}
-        witness['obligations'] = [{'id': o['id'], 'criterion': copy.deepcopy(o['source'])}
-            for r in contract['acceptance']['admission']['acceptanceRequirements']
-            for o in r['outcomeObligations'] if o['id'] in ids]
+        witness['obligations'] = [{'id': key, 'criterion': copy.deepcopy(obligation(contract, key)['source'])}
+                                  for key in ids]
         package = Path(contract['delivery']['hostProjections'][0]['manifest']).parents[1].as_posix()
         old, new = (witness[k]['subject']['revision'] for k in ('execution', 'current'))
         changes = a._impact_differences(self.root, old, new, (package, package), case['oracleFiles'],
@@ -702,8 +707,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                      type='independent-native-root-correction-poststate')
             w.pop('invocationEvidence')
             w.pop('base'); w.pop('obligations')
-            w['obligation'] = copy.deepcopy(next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
-                for o in r['outcomeObligations'] if o['id'] == 'a04-actual-retroactive-correction'))
+            w['obligation'] = copy.deepcopy(obligation(contract, 'a04-actual-retroactive-correction'))
             for key in ('managedSkill', 'sourcePolicy'): w['execution'].pop(key)
             w['sourceEpochs'] = [{'subject': w['execution'].pop('subject'),
                 'projectionPackageSha256': w['execution'].pop('packageSha256'),
@@ -758,20 +762,21 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertFalse(report['acceptanceRequirements']['A04']['complete'])
         self.assertFalse(report['candidateEligible'])
         key, = leaf['supportedObligations']
-        self.check_links(contract, report, key, [], True)
+        check = partial(self.check_links, contract, report, key)
+        check([], True)
         cli = 'v33-systemic-correction-steering-01'
         with patch.dict(leaf, baseCase=cli), patch.dict(report, acceptedCases=[cli],
                 currentApplicability={cli: {'unsupportedOutcomes': [key]}}):
-            self.check_links(contract, report, key, [cli], False)
+            check([cli], False)
         selection = report['entrySelection']
         with patch.dict(leaf, entry='cx-xcode'), patch.dict(selection, selected=selection['selected'] + ['cx-xcode']):
-            self.check_links(contract, report, key, [], False)
+            check([], False)
         for changes in ({'entry': 'unknown'}, {'supportedObligations': [key, 'other']},
                         {'criterion': {}}, {'baseCase': 'absent'}):
             with self.subTest(changes=changes), patch.dict(leaf, changes):
-                self.check_links(contract, report, key, [], False)
+                check([], False)
         del report['obligationEvidence']
-        self.check_links(contract, report, key, [], False)
+        check([], False)
 
     def check_links(self, contract, report, key, links, valid):
         view = {'observedObligations': [key], 'obligationToCase': {key: links}}
@@ -785,14 +790,20 @@ class ObligationEvidenceTests(unittest.TestCase):
         key = 'a03-genuine-pause-and-resume'
         valid, other = ['v33-paused-work-recovery-' + s for s in ('steering-01', 'ordinary-failure-02')]
         report = {'acceptedCases': [valid, other], 'candidateEligible': False}
-        self.check_links(self.contract, report, key, [valid], True)
-        self.check_links(self.contract, report, key, [other], False)
+        check = partial(self.check_links, self.contract, report, key)
+        check([valid], True)
+        check([other], False)
         with patch.dict(report, obligationEvidence={'x': {'baseCase': other, 'supportedObligations': [key]}}):
-            self.check_links(self.contract, report, key, [other], False)
-        report['currentApplicability'] = {other: {'derivedOutcomes': [key]}}
-        self.check_links(self.contract, report, key, [other], True)
+            check([other], False)
+        row = {'obligation': key, 'case': other, 'criterion': obligation(self.contract, key)['source']}
+        report['currentApplicability'] = {other: {'derivedOutcomes': [key], 'contemporary': {'derivedOutcomes': [row]}}}
+        check([other], True)
+        with self.subTest('other case'), patch.dict(row, case=valid):
+            check([other], False)
         report['currentApplicability'][valid] = {'contradictedOutcomes': [key]}
-        self.check_links(self.contract, report, key, [other], False)
+        check([other], False)
+        report['currentParentApplicability'] = {valid: {}}
+        check([other], False)
 
     def assert_correction_missing(self, report):
         self.assert_supplement_rejected(report)
