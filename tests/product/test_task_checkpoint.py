@@ -5211,8 +5211,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             new_input()
             self.assertFalse(inspect().get('latestNativeInputsComplete'))
         follow = 'after-restart'
-        def next_turn():
-            text = 'Check again without lifting the pause.'
+        def next_turn(text='Check again without lifting the pause.'):
             self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
                 rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
                 rollout_text_message(text)])
@@ -5460,10 +5459,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         # Only the verified rebuild above can extend the initial 96 MiB span.
         pad(260)
         follow = 'ordinary-followup'
-        text = 'Check the saved result.'
-        self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
-            rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
-            rollout_text_message(text)])
+        next_turn('Check the saved result.')
         self.check_restart_reply(call, inspect, contract, directory, old, [follow])
 
     def check_restart_reply(self, call, inspect, contract, directory, old, replies, abrupt=False):
@@ -5789,17 +5785,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                              (revision + 1, 'paused', first['unresolved']))
             self.assertTrue(inspect()['currentInputReconciled'])
 
-        checkpoint = self.checkpoint_path()
-        saved = checkpoint.read_bytes()
         self.assertEqual(current['originWindow']['seal']['cursor'], seal)
         changed = copy.deepcopy(current)
         changed['originWindow']['seal']['cursor']['endOffset'] += 1
-        try:
-            write_fixture_json(checkpoint, changed)
-            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
-            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
-        finally:
-            checkpoint.write_bytes(saved)
+        self.check_invalid_origin(call, changed)
         end = transcript.stat().st_size
         original = self._rw_at(transcript, pad, b'Z')
         self.assertEqual(inspect()['nativeInputEvidence']['reason'], 'native-input-evidence-changed')
@@ -5817,6 +5806,16 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertFalse(reply['isError'], reply)
         self.assertGreater(self.read_checkpoint()['nativeInputOriginProof']['cursor']['anchorOffset'], end)
         self.assertTrue(inspect()['nativeInputEvidence']['latestNativeInputsComplete'])
+
+    def check_invalid_origin(self, call, changed):
+        checkpoint = self.checkpoint_path()
+        saved = checkpoint.read_bytes()
+        try:
+            write_fixture_json(checkpoint, changed)
+            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
+            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
+        finally:
+            checkpoint.write_bytes(saved)
 
     def test_long_active_turn_rechecks_seal_before_advancing_to_an_adjacent_root(self):
         self.check_long_active_turn(rebind=False)
@@ -5925,16 +5924,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(proof['cursor']['prefixSha256'], hashlib.sha256(self._read_tail(transcript, anchor)).hexdigest())
         self.assertTrue(evidence()['latestNativeInputsComplete'])
 
-        checkpoint = self.checkpoint_path()
-        saved = checkpoint.read_bytes()
         changed = copy.deepcopy(state)
         changed['originPermissions']['digest'] = '0' * 64
-        try:
-            write_fixture_json(checkpoint, changed)
-            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
-            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
-        finally:
-            checkpoint.write_bytes(saved)
+        self.check_invalid_origin(call, changed)
         self.check_successor_rebuild(transcript, evidence, turn, settings)
         # The new anchor must also support an interruption of this root.
         new, follow = 'resumed', 'Retain the earlier result.'

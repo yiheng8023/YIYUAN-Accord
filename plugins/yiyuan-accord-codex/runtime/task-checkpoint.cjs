@@ -803,7 +803,7 @@ function checkpointExtension(input, request, state, basis, entries) {
   const proof = state?.nativeInputOriginProof, source = input.nativeContextSource;
   const crossTurn = basis.source.turnId !== input.turnId;
   if (!proof || proof.epoch === input.epoch || needsInput(input) || input.interrupted ||
-      !['status', 'bind', 'read-native-input', 'reconcile-native-input', 'review-long-media-page'].includes(request.op) ||
+      !['status', 'bind', 'pause', 'read-native-input', 'reconcile-native-input', 'review-long-media-page'].includes(request.op) ||
       (request.epoch ?? request.expectedReceiptEpoch) !== input.epoch ||
       !source || request.currentHost?.threadId !== request.session_id || source.sessionId !== request.session_id ||
       request.currentHost.turnId !== input.turnId || source.turnId !== input.turnId ||
@@ -920,7 +920,7 @@ function capturedForScan(entries) {
 }
 
 function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null,
-    recover = null, {advance = false, bindAppendRetry = false, restartObservation = false} = {}) {
+    recover = null, {advance = false, bindAppendRetry = false, restartObservation = false, revision = false} = {}) {
   const {proof: currentProof, basis, pending} = selectedInputOrigin(input, request, state);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
@@ -1011,8 +1011,8 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const sameTurn = advance && extension && extension.prefixInputs !== null &&
     (!crossTurn || execution && originState && extension.continued);
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
-    (['status', 'read-native-input'].includes(request.op) && checkpointCursor || sameTurn && extension.cursor ||
-      adjacent && nextBasis && extension.cursor);
+    ((['status', 'pause', 'read-native-input'].includes(request.op) || revision && window?.seal) && checkpointCursor ||
+      sameTurn && extension.cursor || adjacent && nextBasis && extension.cursor);
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
@@ -2001,7 +2001,8 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   }
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check,
-    {advance: !watchExecutionSource, restartObservation});
+    {advance: !watchExecutionSource, restartObservation,
+      revision: refresh || request.op === 'bind' && request.inputRevisions?.length});
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
   return proof.verify(async (evidence, verifyPrefix, sourceUnchanged, nextOrigin, growthSeal) => {
     check();

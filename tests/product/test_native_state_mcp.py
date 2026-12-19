@@ -4238,8 +4238,7 @@ try {
 
     def test_active_long_bind_can_refresh_only_reverified_output_digests(self):
         self.native_context()
-        self.append_native_message(text='Keep the same outputs.')
-        self.reconcile_initial_input()
+        self.submit_native_text('Keep the same outputs.')
         epoch = self.native_input_preview()['epoch']
         doc = self.work / 'report.txt'
         pending = self.work / 'pending.txt'
@@ -4255,10 +4254,7 @@ try {
         contract = output_contract('Review', 'Check', can_continue=True, unresolved=['External write'])
         contract.update(inputs=[spec.name], outputs=write(b'first'))
         self.assert_bound(epoch, 0, **contract)
-        row = json.dumps(rollout_item('message', role='assistant', content='x' * 262144)).encode() + b'\n'
-        with self.rollout_path().open('ab') as stream:
-            for _ in range(132):
-                stream.write(row)
+        append_assistant_padding(self.rollout_path(), 132)
         new = write(b'reviewed')
         revised = dict(contract, outputs=new, revisionReason='Reviewed the corrected report.')
         call = self.direct_state_caller()
@@ -4279,7 +4275,8 @@ try {
         (self.work / 'other').write_bytes(doc.read_bytes())
         spec.write_bytes(b'new')
         observed = dict(present=True, sha256=hashlib.sha256(spec.read_bytes()).hexdigest())
-        self.assertEqual(reject(2, inputRevisions=[dict(path='spec', observed=observed, reason='Updated')]), stop)
+        revisions = [dict(path=spec.name, observed=observed, reason='Updated')]
+        self.assertEqual(reject(2, inputRevisions=revisions), stop)
         spec.write_bytes(b'original')
         for changes in [dict(outputs=[{'path': doc.name}, new[1]]), dict(outputs=[dict(new[0], path='other'), new[1]]),
                         dict(outputs=[dict(new[0], sha256='0' * 64), new[1]]), dict(unresolved=[]),
@@ -4294,29 +4291,44 @@ try {
         saved = self.read_checkpoint()
         for key in ('outputs', 'revisionReason', 'unresolved'):
             self.assertEqual(saved[key], revised[key])
+
+        # Cross 96 MiB with new input, then revise only a verified output.
+        append_assistant_padding(self.rollout_path(), 260)
+        self.submit_native_text('Continue the review.')
+        epoch = self.read_receipt()['epoch']
+        self.assert_mcp_success(bind(3, **revised))
+        seal = self.read_checkpoint()['originWindow']['seal']
+        spec.write_bytes(b'new')
+        new = write(b'checked')
+        self.assertEqual(reject(4, outputs=new, inputRevisions=revisions), stop)
+        self.assert_mcp_success(bind(4, **revised, inputRevisions=revisions))
+        revised['outputs'] = new
+        self.assert_mcp_success(bind(5, **revised))
+        saved = self.read_checkpoint()
+        self.assertEqual(saved['originWindow']['seal'], seal)
         # A renewed receipt needs its own first bind. Pausing must not
         # reconcile it or replace the old proof with the latest input.
         self.submit_native_text('Hold the reviewed release.')
         epoch = self.read_receipt()['epoch']
         self.assertNotEqual(epoch, saved['epoch'])
         revised['outputs'] = write(b'next')
-        self.assertEqual(reject(3), stop)
-        pause = dict(action='pause', epoch=epoch, expectedRevision=3, reason='Hold')
+        self.assertEqual(reject(6), stop)
+        pause = dict(action='pause', epoch=epoch, expectedRevision=6, reason='Hold')
         before = self.state_snapshot()
-        for invalid in [dict(epoch=saved['epoch']), dict(expectedRevision=2), dict(reason='')]:
+        for invalid in [dict(epoch=saved['epoch']), dict(expectedRevision=5), dict(reason='')]:
             self.assert_mcp_failure(call('manage_task_state', **{**pause, **invalid}))
             self.assert_unchanged(before)
-        self.assertEqual(self.pause_checkpoint(epoch, 3, reason='Hold')['value']['effect'], 'not-requested')
+        self.assertEqual(self.pause_checkpoint(epoch, 6, reason='Hold')['value']['effect'], 'not-requested')
         self.assert_unchanged(before)
         cancelled = call('manage_task_state', cancel=True, **pause)
         self.assertEqual(cancelled['structuredContent']['reason'], 'native-input-recovery-cancelled')
         self.assert_unchanged(before)
         self.assert_mcp_success(call('manage_task_state', **pause))
-        self.assertEqual(self.read_checkpoint(), {**saved, 'mode': 'paused', 'revision': 4, 'reason': 'Hold'})
-        self.assertEqual(reject(4), stop)
-        self.assert_mcp_success(bind(4, **{**revised, 'outputs': new}))
+        self.assertEqual(self.read_checkpoint(), {**saved, 'mode': 'paused', 'revision': 7, 'reason': 'Hold'})
+        self.assertEqual(reject(7), stop)
+        self.assert_mcp_success(bind(7, **{**revised, 'outputs': new}))
         self.assertEqual(self.read_checkpoint()['mode'], 'paused')
-        self.assertEqual(reject(5), stop)
+        self.assertEqual(reject(8), stop)
 
     def test_long_same_turn_bind_delivers_cancellation_interrupt_and_preserves_contract(self):
         self.native_context()
@@ -4328,12 +4340,8 @@ try {
             output='note.txt', unresolved=['Remote effect remains unknown'])
         self.assert_bound_and_paused(epoch, contract, reason='Wait for disposition')
         original = self.state_snapshot()
-        row = json.dumps(rollout_item('message', role='assistant',
-            content='x' * (256 * 1024))).encode() + b'\n'
-        with self.rollout_path().open('ab') as file:
-            first_row = file.tell()
-            for _ in range(144):
-                file.write(row)
+        append_assistant_padding(self.rollout_path(), 143)
+        offset = append_assistant_padding(self.rollout_path(), 1)
         trigger = self.root / 'append-at-fsync'
         interrupt = self.root / 'interrupt-during-proof'
         preload = self.root / 'transcript-races.cjs'
@@ -4388,7 +4396,6 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertEqual(json.loads(before_interrupt)['unresolved'], contract['unresolved'])
         # The receipt still points to an older prefix. The checkpoint just committed
         # also binds its longer prefix, even when all human/control signals survive.
-        offset = first_row + len(row) * 143 + row.index(b'xxx')
         with self.rollout_path().open('r+b') as file:
             file.seek(offset)
             file.write(b'y')
