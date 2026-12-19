@@ -1413,8 +1413,16 @@ two endpoints remain in the view. Query results can include isolated nodes.
   matching `caseBindings` from the admission report and independent readback
   for every admitted case whenever multiple packages participate or either
   record declares these bindings. Verify `host`, `entry` and `packageSha256`.
-  The readback maps each observed obligation to admitted cases through
-  `obligationToCase`. Their scope and claim must match the criterion.
+  The readback uses `obligationToCase` for each observed obligation. Check
+  every cited case against its scope, claim, criterion file and the outcome
+  predicate used by admission. A derived result must cite the same case and
+  criterion. Direct and parent observations cannot claim the same case.
+  A contrary current result blocks attribution even if another case fits.
+
+  Check supplemental evidence against its declared case and policy. A
+  continuity supplement needs the full handoff. An independently verified
+  correction can stand alone with an empty case list. Check its criterion,
+  selected entry, subject and package. It grants no case or scope completion.
   Verify ownership before filtering. The graph rejects `--run` if the selection
   is empty or contains only planning nodes. Assess release eligibility
   separately.
