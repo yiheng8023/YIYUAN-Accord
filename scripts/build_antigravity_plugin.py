@@ -59,9 +59,10 @@ Use Antigravity's native tools, workspace `.agents/plugins/`, `.agents/skills/`,
 built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
 `search_marketplace`, and Orchestrator/Executor controls when authorized.
 
-Respect `disable-model-invocation: true` Skills (allow explicit host-expanded `/<name>`, never
-auto-invoke or read hidden bodies to bypass omission), leave unlisted skills unknown without
-widening search, and independently honor author bans and user exclusions. Keep personal permissions (Desktop presets: `Request Review`, `Auto`, `Turbo` — with `Default`
+Keep supported explicit Skill invocation (such as host-expanded `/<name>`) distinct from
+sending literal `/<name>` text to a subagent (`invoke_subagent` does not establish expansion);
+never auto-invoke or read hidden `disable-model-invocation: true` bodies, leave unlisted skills
+unknown without widening search, and honor disabled items, author bans, and user exclusions. Keep personal permissions (Desktop presets: `Request Review`, `Auto`, `Turbo` — with `Default`
 merged into `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`, and
 `toolPermission`: `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted
 folders, and `~/.gemini/config/config.json` user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
@@ -69,7 +70,10 @@ CLI overrides (`~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`), active
 `search_marketplace` without silently installing, claiming `/<name>` works unless verified, or
 editing user settings; fall back to available host tools or report the gap explicitly.
 
-For delegated or one-shot turns, match what the active entry (CLI, Desktop App, or IDE ACP) exposes. {ANTIGRAVITY_DELIVERY_RULE}
+Treat the official VS Code extension's per-window managed `agy` service separately from
+editors running `agy acp`, and verify permissions, adoption, recovery, and resource ownership
+on the active entry (`agy` CLI, Desktop App, official VS Code extension, or `agy acp` editor).
+For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
 
 ## Transfer responsibility
 
@@ -104,9 +108,11 @@ Class B observable local or remote targets only after confirming the prior write
 active and reading back actual target state; hold Class C non-idempotent external writes with
 narrow target-scoped locks while independent safe work continues.
 
-For cross-entry reuse across `agy` CLI, Desktop App, and VS Code ACP (`agy acp`), reuse core
-evidence only when execution backend and permissions match, and verify entry-specific adoption,
-approval, sandbox, or recovery behavior separately.
+Separate the official VS Code extension's per-window managed `agy` service from editors using
+`agy acp`. Across `agy` CLI, Desktop App, official VS Code extension, and `agy acp` editors,
+reuse core evidence only when execution backend and permissions match, and verify permissions,
+adoption, approval, sandbox, recovery, and owned process/resource boundaries on the active entry
+(do not treat a window-hosted extension service as task-owned residue).
 
 """
 
