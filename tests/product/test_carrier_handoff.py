@@ -412,6 +412,12 @@ class CarrierHandoffTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def assert_no_calls(self, result, *forbidden):
+        self.assertFalse(
+            any(call['method'] in forbidden for call in result['calls']),
+            f'unexpected call among {forbidden}',
+        )
+
     def recovery_case(self, mode):
         return self.run_case('lost-continuation-ack',reconcile=mode,rpcFailureRef={
             'connectionId':'test-connection','hostVersion':'fixture-host',
@@ -578,6 +584,10 @@ class CarrierHandoffTests(unittest.TestCase):
         self.assertFalse(any(m in self.FORBIDDEN_RECOVERY_METHODS for m in methods), methods)
         return methods
 
+    def assert_recovery_reads(self, calls, count):
+        methods = self.assert_recovery_never_replays(calls)
+        self.assertEqual(methods, ['thread/read'] * count)
+
     def release_failure_record(self, result):
         return [s for s in result['snapshots']
                 if s.get('phase') == 'release-authorized' and s.get('failure')][-1]
@@ -607,8 +617,7 @@ class CarrierHandoffTests(unittest.TestCase):
         self.assertEqual(final['subscriptionRelease']['nativeStatus'],'notSubscribed')
         self.assertNotIn('receiptDigest',final['subscriptionRelease'])
         self.assertEqual(rr['second']['result']['status'],'already-finalized')
-        methods=self.assert_recovery_never_replays(rr['calls'])
-        self.assertEqual(methods,['thread/read','thread/read'])
+        self.assert_recovery_reads(rr['calls'], 2)
         self.assertEqual(rr['ledgerAfterFirst']['state']['phase'],
                          'source-subscription-released')
         self.assertIsNone(rr['ledgerAfterFirst']['state']['pendingEffect'])
@@ -624,8 +633,7 @@ class CarrierHandoffTests(unittest.TestCase):
         self.assertEqual(held['releaseObservation']['nativeStatus'],
                          'dispatched-no-recognized-receipt')
         self.assertEqual(rr['second']['result']['status'],'held')
-        methods=self.assert_recovery_never_replays(rr['calls'])
-        self.assertEqual(methods,['thread/read']*4)
+        self.assert_recovery_reads(rr['calls'], 4)
         ledger=rr['ledgerAfterFirst']['state']
         self.assertEqual(ledger['phase'],'release-authorized')
         self.assertEqual(ledger['failure']['code'],'UNSUBSCRIBE_OUTCOME_UNKNOWN')
@@ -649,8 +657,7 @@ class CarrierHandoffTests(unittest.TestCase):
         self.assertEqual(final['subscriptionRelease']['evidenceRef'],
                          'release-recovery-fresh-evidence')
         self.assertEqual(final['subscriptionRelease']['nativeStatus'],'unsubscribed')
-        methods=self.assert_recovery_never_replays(rr['calls'])
-        self.assertEqual(methods,['thread/read','thread/read'])
+        self.assert_recovery_reads(rr['calls'], 2)
         self.assertEqual(rr['second']['result']['status'],'already-finalized')
 
     def test_release_recovery_accepts_native_request_ids_and_preserves_exact_identity(self):
@@ -804,8 +811,7 @@ async function observe(requestId, corruption) {
         rr=r['releaseRecovery']
         self.assertEqual(rr['first']['error']['code'],'RECORDER_COMMIT_UNKNOWN')
         self.assertEqual(rr['second']['result']['status'],'already-finalized')
-        methods=self.assert_recovery_never_replays(rr['calls'])
-        self.assertEqual(methods,['thread/read','thread/read'])
+        self.assert_recovery_reads(rr['calls'], 2)
 
     def test_release_unknown_cross_controller_recovery_uses_prior_close_evidence(self):
         r=self.run_case('release-unknown-status', releaseRecovery='cross-controller')
@@ -816,8 +822,7 @@ async function observe(requestId, corruption) {
         self.assertEqual(release['kind'],'prior-controller-closed')
         self.assertEqual(release['originalIntentKind'],'native-unsubscribe')
         self.assertIsNone(release['receiptDigest'])
-        methods=self.assert_recovery_never_replays(rr['calls'])
-        self.assertEqual(methods,['thread/read','thread/read'])
+        self.assert_recovery_reads(rr['calls'], 2)
         self.assertEqual(rr['ledgerAfterFirst']['state']['phase'],
                          'source-subscription-released')
 
@@ -841,8 +846,7 @@ async function observe(requestId, corruption) {
                 self.assertEqual(r['error']['code'],'UNSUBSCRIBE_OUTCOME_UNKNOWN')
                 rr=r['releaseRecovery']
                 self.assertEqual(rr['first']['error']['code'],code)
-                methods=self.assert_recovery_never_replays(rr['calls'])
-                self.assertEqual(methods,['thread/read']*reads)
+                self.assert_recovery_reads(rr['calls'], reads)
                 ledger=rr['ledgerAfterFirst']['state']
                 self.assertEqual(ledger['phase'],phase)
                 self.assertEqual(ledger['failure']['code'],'UNSUBSCRIBE_OUTCOME_UNKNOWN')
@@ -945,7 +949,7 @@ async function observe(requestId, corruption) {
                 self.assertIsNotNone(r['error'])
                 self.assertTrue(r['error']['reconciliationRequired'])
                 self.assertEqual(r['proposal']['releaseCount'], 1)
-                self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+                self.assert_no_calls(r, 'thread/start')
                 self.assertIsNone(r['result'])
 
     def test_event_channel_remains_attached_through_intake_verification(self):
@@ -953,7 +957,7 @@ async function observe(requestId, corruption) {
         self.assertIsNotNone(r['error'])
         self.assertEqual(r['proposal']['releaseCount'], 1)
         self.assertEqual(sum(c['method']=='turn/start' for c in r['calls']), 1)
-        self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/unsubscribe')
 
     def test_listener_release_failure_retains_completed_transfer_not_retry_permission(self):
         r = self.run_case('proposal-event-release-error')
@@ -1018,7 +1022,7 @@ async function observe(requestId, corruption) {
         self.assertEqual(r['snapshots'][0]['plan']['target']['effort'],'medium')
         r=self.run_case('lost-continuation-ack',targetEffort='high')
         self.assertEqual(r['error']['state']['pendingEffect']['params']['effort'],'high')
-        self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/unsubscribe')
         r=self.run_case()
         self.assertTrue(all('effort' not in c['params'] for c in r['calls']))
 
@@ -1033,7 +1037,7 @@ async function observe(requestId, corruption) {
         turns=[c['params'] for c in r['calls'] if c['method']=='turn/start']
         self.assertEqual(len(turns),1)
         self.assertEqual(turns[0]['effort'],'host-specific-effort')
-        self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/unsubscribe')
 
     def test_history_retention_uses_current_native_metadata_not_generic_recovery(self):
         for scenario, expected in (('success', True), ('ephemeral-source', False),
@@ -1050,7 +1054,7 @@ async function observe(requestId, corruption) {
     def test_conflicting_source_persistence_requires_reconciliation_before_release(self):
         r=self.run_case('source-persistence-changed')
         self.assertIsNotNone(r['error'])
-        self.assertFalse(any(c['method'] in ('thread/start','thread/unsubscribe') for c in r['calls']))
+        self.assert_no_calls(r, 'thread/start', 'thread/unsubscribe')
 
     def test_unknown_denied_or_partial_results_never_release_source(self):
         for scenario in ('duplicate','wrong-source','wrong-authority','same-target','ambiguous-start',
@@ -1059,12 +1063,12 @@ async function observe(requestId, corruption) {
             with self.subTest(scenario=scenario):
                 r=self.run_case(scenario)
                 self.assertIsNotNone(r['error'])
-                self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+                self.assert_no_calls(r, 'thread/unsubscribe')
                 self.assertLessEqual(sum(c['method']=='thread/start' for c in r['calls']),1)
                 if scenario in ('duplicate','wrong-source','wrong-authority'):
-                    self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+                    self.assert_no_calls(r, 'thread/start')
                 if scenario in ('invalid-settings','same-target'):
-                    self.assertFalse(any(c['method']=='turn/start' for c in r['calls']))
+                    self.assert_no_calls(r, 'turn/start')
                 if scenario in ('ambiguous-commit','changed-authority'):
                     self.assertEqual(sum(c['method']=='turn/start' for c in r['calls']),1)
 
@@ -1082,7 +1086,7 @@ async function observe(requestId, corruption) {
                 r=self.run_case(scenario, beforeContinuationDelayMs=200 if scenario=='late-cas-active' else 0)
                 self.assertIsNotNone(r['error'])
                 self.assertTrue(r['error']['reconciliationRequired'])
-                self.assertFalse(any(c['method'] in ('turn/interrupt','thread/unsubscribe') for c in r['calls']))
+                self.assert_no_calls(r, 'turn/interrupt', 'thread/unsubscribe')
                 if scenario in ('late-cas-active','malformed-cas-active'):
                     self.assertEqual(r['snapshots'][-1]['phase'],'continuation-started')
                 if scenario == 'late-cas-active':
@@ -1098,7 +1102,7 @@ async function observe(requestId, corruption) {
     def test_failed_terminal_is_not_interrupted_again_and_unknown_is_not_success(self):
         r=self.run_case('continuation-failed')
         self.assertIsNotNone(r['error'])
-        self.assertFalse(any(c['method']=='turn/interrupt' for c in r['calls']))
+        self.assert_no_calls(r, 'turn/interrupt')
         for scenario in ('unknown-terminal','reused-turn','invalid-unsubscribe'):
             with self.subTest(scenario=scenario):
                 r=self.run_case(scenario)
@@ -1113,7 +1117,7 @@ async function observe(requestId, corruption) {
         self.assertEqual(r['snapshots'][-1]['pendingEffect']['method'],'turn/start')
         self.assertIsNone(r['error']['state']['targetTurnId'])
         self.assertFalse(r['error']['state']['targetTurnTerminal'])
-        self.assertFalse(any(c['method']=='turn/interrupt' for c in r['calls']))
+        self.assert_no_calls(r, 'turn/interrupt')
 
     def test_unknown_effect_keeps_only_a_matching_native_request_reference(self):
         reference={'connectionId':'test-connection','hostVersion':'fixture-host',
@@ -1122,7 +1126,7 @@ async function observe(requestId, corruption) {
         self.assertEqual(r['snapshots'][-1]['pendingEffect']['requestRef'],reference)
         self.assertEqual(r['error']['state']['pendingEffect']['requestRef'],reference)
         self.assertEqual(r['error']['details']['original']['requestRef'],reference)
-        self.assertFalse(any(c['method'] in ('turn/interrupt','thread/unsubscribe') for c in r['calls']))
+        self.assert_no_calls(r, 'turn/interrupt', 'thread/unsubscribe')
         for change in ({'connectionId':'foreign'},{'hostVersion':'foreign'},
                        {'method':'thread/start'},{'requestId':''},{'requestId':True},
                        {'requestId':'x'*4097},
@@ -1138,7 +1142,7 @@ async function observe(requestId, corruption) {
     def test_monotonic_budget_rejects_late_callback_but_ignores_wall_clock_jump(self):
         r=self.run_case('late-verifier')
         self.assertIsNotNone(r['error'])
-        self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/start')
         r=self.run_case('clock-jump')
         self.assertIsNone(r['error'])
 
@@ -1146,7 +1150,7 @@ async function observe(requestId, corruption) {
         r=self.run_case('stalled-verifier')
         self.assertEqual(r['verdicts'], ['prepare'])
         self.assertEqual(r['error']['code'], 'VERIFIER_FAILED')
-        self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/start')
 
     def test_additional_intake_stays_read_only_and_requires_current_authority(self):
         r=self.run_case('extra-context')
@@ -1158,10 +1162,10 @@ async function observe(requestId, corruption) {
         r=self.run_case('bad-extra-context')
         self.assertIsNotNone(r['error'])
         self.assertEqual(sum(c['method']=='turn/start' for c in r['calls']),1)
-        self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/unsubscribe')
         r=self.run_case('reuse-first-intake')
         self.assertIsNotNone(r['error'])
-        self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/unsubscribe')
 
     def test_same_scope_concurrent_transfers_cannot_both_dispatch(self):
         r=self.run_case('same-scope-concurrent')
@@ -1171,11 +1175,11 @@ async function observe(requestId, corruption) {
     def test_startup_and_non_filesystem_intake_effects_need_independent_clearance(self):
         r=self.run_case('unsafe-startup')
         self.assertIsNotNone(r['error'])
-        self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/start')
         r=self.run_case('unknown-intake-effect')
         self.assertIsNotNone(r['error'])
         self.assertEqual(sum(c['method']=='turn/start' for c in r['calls']),1)
-        self.assertFalse(any(c['method']=='thread/unsubscribe' for c in r['calls']))
+        self.assert_no_calls(r, 'thread/unsubscribe')
 
     def test_repository_entry_loads_the_same_independent_packaged_handoff(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1208,7 +1212,7 @@ async function observe(requestId, corruption) {
         self.assertEqual(before['phase'], 'proposal-response-pending')
         self.assertEqual(before['writerThreadId'], 'source-1')
         self.assertEqual(r['result']['status'], 'handed-off')
-        self.assertFalse(any(c['method']=='turn/interrupt' for c in r['calls']))
+        self.assert_no_calls(r, 'turn/interrupt')
 
     def test_proposal_requires_its_exact_native_receipts_and_current_binding(self):
         for scenario in ('proposal-foreign-request', 'proposal-foreign-namespace', 'proposal-injected-authority', 'proposal-wrong-tool',
@@ -1249,7 +1253,7 @@ async function observe(requestId, corruption) {
                         self.assertIsNone(r['error'])
                     else:
                         self.assertIsNotNone(r['error'])
-                        self.assertFalse(any(c['method'] == 'thread/start' for c in r['calls']))
+                        self.assert_no_calls(r, 'thread/start')
 
     def test_proposal_rejects_invalid_lifecycle_metadata_and_unknown_item_fields(self):
         for field in ('startedAtMs', 'completedAtMs'):
@@ -1257,7 +1261,7 @@ async function observe(requestId, corruption) {
                 with self.subTest(field=field, value=value):
                     r = self.run_case('proposal-event-success', proposalItemMetadata={field: value})
                     self.assertIsNotNone(r['error'])
-                    self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+                    self.assert_no_calls(r, 'thread/start')
         r = self.run_case('proposal-success', proposalItemMetadata={'unrecognizedTime': 0})
         self.assertIsNotNone(r['error'])
         self.assertEqual(r['calls'], [])
@@ -1270,7 +1274,7 @@ async function observe(requestId, corruption) {
                 r = self.run_case(scenario, proposalItemMetadata={
                     'startedAtMs': 1793615521000, 'completedAtMs': 1793615521001})
                 self.assertIsNotNone(r['error'])
-                self.assertFalse(any(c['method']=='thread/start' for c in r['calls']))
+                self.assert_no_calls(r, 'thread/start')
 
 
 def proposal_fixture_item(body, ordinal, state):

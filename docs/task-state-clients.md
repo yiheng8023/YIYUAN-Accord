@@ -136,6 +136,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 
 这条分支不新增sourceCategory。既有generic摘要可能指向最后的非Goal来源：环境后于人工输入时，对账可更新generic摘要，但不能把该记录称为人工决定；人工输入更晚时保留较晚人工摘要。原Hook历史、inputBasis、合同结果、暂停与恢复标志继续保持，图片必须另核部件及字节覆盖；来源对账与完整合同重绑分别执行。Goal专用类别及其不替换人工摘要的规则不因此扩展为所有环境记录的保证。
 
+<a id="source-caller-3322"></a>
+
 当前已核source-built caller helper读取、对账和bind，只证明该调用者在受保护来源／轮次／epoch／revision及写前复核下的有限效果。实际调用身份字段必须来自新鲜原生观察，不能省略nativeTurnId或编造currentHost；helper不代MCP调用来源认证。`currentInputReconciled`的stored-epoch范围也不能代替`nativeInputEvidence`最新完整性，已装实例仍unknown时须保留该区别。
 
 ## 宿主伴随页空选区
@@ -283,7 +285,10 @@ function bindParams(latest, absoluteWorkspace, reviewedContract) {
 
 在 3.3.20 中，对已有合同和有效输入回执，`bind` 可在 15 秒内从原始锚点流式核验最多 96 MiB，请求可取消。[开发版对已绑定长回合的处理](#active-growth-3321)。首次恢复保留原目标、输入、输出、`canContinue`、暂停及既有未决项。回执已绑定后，可按[未决处置条件](#retained-unresolved)另行提交有据减项。运行时逐次核对回合衔接、模型、权限和输入回执。若宿主重新载入工作区指引，保留两处原件以供核其影响。缺少可核的衔接时，检查点保留原修订。[主线程九回合的读取记录](operations/PLAN-v3.3.md#r227-input-recovery)
 
-普通检查仍可能报告输入覆盖未知。若绑定要求审阅媒体，使用 `structuredContent.nativeInputEvidence` 中的初始位置。首次分页把该对象的 `next` 原样传给 `read_task_input` 的 `reviewPage`，后续使用 `structuredContent.input.mediaReview.next`。每次沿用同一 `expectedReceiptEpoch`，用相应页面的 `cursor` 和原始记录定位逐项读 `sourcePart`。提交 `reconcile-input` 时使用该审阅游标，再按新 epoch 复查当前输入和原合同并重绑。媒体审阅限于返回的来源范围。
+同一回合的 `bind` 返回 `native-input-content-coverage-unknown` 时，先查看完整响应。仅凭这个原因无法判断能否补读，也无法断定附件超限。
+
+- **有审阅定位。** 从 `structuredContent.nativeInputEvidence` 取 `cursor` 和 `enrichments`。仅审阅返回的来源范围。沿用同一 `expectedReceiptEpoch`，按各页游标及原始记录定位逐项读 `sourcePart`。如有下一页，把首个 `next` 原样传给 `read_task_input` 的 `reviewPage`，之后沿用 `structuredContent.input.mediaReview.next`。核完原件后用审阅游标调用 `reconcile-input`，再按新 epoch 复查当前输入和原合同并重绑。
+- **没有可用定位。** 核对来源、格式和[每条消息的附件总量](#png-budget)。覆盖不明时保留原检查点、暂停和未明效果，停住依赖该输入的动作。条件未变时不重复绑定。
 
 r213 也能从已绑定的长检查点恢复紧邻的下一次普通根回合。如果原生记录能证明前一回合结束、同模型的新回合启动及其工作目录，读取器可沿原锚点核对新输入。新回合内出现压缩时，还须核对恢复前后的权限、线程设置和压缩完成记录。消息标记属于另一回合、原记录缺失或附件尚待审阅时，应保留相应的未决状态。[实测与已知边界](operations/PLAN-v3.3.md#current-work)
 
@@ -296,6 +301,30 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 对已绑定、可核对的原生输入，读取器从原起点复算已保存的摘要，再连续检查新增记录。每段最多 96 MiB，完整范围最多 256 MiB，仍受 15 秒和取消条件限制。超过第一段时，要有同一回合的完整压缩记录，逐项核对模型、权限、设置、顺序和完成时间。读取器保留前段未结的工具调用，不从压缩后的摘要推断操作结果。
 
 进入紧邻的普通新回合后，按原任务约定提交 `bind`。只有旧回合已结束、新输入能独立定位且新范围不超过 96 MiB，才可把起点移到新回合。持久模式下区分首次启用和刷新时限。新回合若被中断，按回执复核恢复过程。图片仍需逐项读取和对账。对同一超长回合的只读复核不会移动起点。缺少切点或仍超限时保留上次检查点、暂停、未决事项及原写权，不重复提交相同请求。
+
+<a id="persistent-reader-3322"></a>
+
+**3.3.22-dev.1 开发验证。** 桌面持久模式可能在回合设置和开始事件中报告协作模式，原始 `turn_context` 没有这一项。读取器只在用户正常发起回合、相邻记录能互证时采用这个模式。它核对会话、模型、推理强度、权限、序号和时间，保留原始上下文供重建比对。命令会话与 Skill 同时刷新时，还要对上时限通知和对应的目录变化。缺失、矛盾或多出的未识别字段都可能中止这条路径。
+
+常规核验从起点读取最多 32 MiB。进入长读取后，即使尚未达到 96 MiB，紧邻的新回合满足上面的独立定位条件且权限基线可核时，也可以在续绑时前移起点。首次长续绑保留原约定和未决项。随后用原生入口再次核对输入完整性、上下文、暂停与成品，再按实际结果更新已解决的事项。读取器不会因前移起点自动消除未决项。只读查看不移动起点，保存也不转移写权。见[桌面原件与对照](../research/evaluations/accord-toggle-v1.md#persistent-reader-3322)。
+
+<a id="persistent-restart-3322"></a>
+
+**3.3.22-dev.2 开发验证。** 持久模式下，Codex 桌面可能在旧回合结束前退出，重开时只有 `resume_interrupted_task`，没有单独的中断通知。读取器从已核起点比对保存的前缀、设置、命令会话与工具目录，检查恢复顺序。若用户在权限上下文重建前已发来消息，须等原生完整记录能核实权限和指引后再确认。缺少必要记录或内容不符时，保留原检查点。不能补造中断通知，或把恢复消息算作新的用户许可。
+
+- 先用 `inspect_task_state(includeNativeInputs=true)` 查到末尾。逐条核实原消息和收据，再查中断前操作的实际结果。即使所有调用都有回复，仍要在目标处核对写入、审批与资源占用。
+- 长读取也可用 `pause` 保存暂停原因。使用当前收据和预期修订，提交前再次复核。暂停保留原核验起点，下一次续绑仍须检查其后的变化。
+- 首次长续绑保留原约定。已绑定的同一收据覆盖超过 32 MiB 且任务仍可继续时，如需更新已核成品的 SHA-256，单独提交 `bind`，在 `revisionReason` 说明依据。保持原输入、输出顺序、路径、其他检查条件和未决项。输入须未变，新摘要必须匹配文件。不得同时处理新中断、替换输入或借此解除暂停。
+
+**3.3.22-dev.3 · 重启后在原处续做。** 在一个真实桌面任务里，3.3.21 的首次续绑报告 `native-input-current-turn-conflict`，原修订未变。使用刚取得的原生调用观察，由工作区源码调用长读取接口，复核到 21 条记录且无待对账输入。第一次续绑保留 16 条未决和原来的 3 项输出检查，登记 3 份输入的变动，另存 3 条进展及 1 条待核中断。第二次另核原路径与文件内容，只刷新 3 份成果的摘要，20 条未决仍在。
+
+已装实例能读回新修订和匹配的文件，但独立查询最新输入仍报 `native-input-control-unrecognized`。这证明[源码调用者](#source-caller-3322)能接续本例。旧实例能读存量检查点，不足以说明它能解读后来所有宿主记录。
+
+<a id="continued-input-3322"></a>
+
+**3.3.22-dev.5 · 重启后又收到补充。** 原始起点可能仍在被中断的回合。先核当前回合的输入回执与此前保存的完整区段，区分同一回合的补充和紧邻的新回合。核过图片后也要对上原始输入。只有证据完整才分段续核，仍适用每段 96 MiB、总计 256 MiB、15 秒和取消限制。
+
+暂停保留原起点，不消费其后的输入。已有检查点若跨段，已核实的前段也可用于按原约定登记确实变化的输入，或按上面的条件单独更新成品摘要。两项不能合在一次提交。保留原暂停和未决影响，回读输入、成品和新修订。缺失回执、原件改变或超限时保留最后一次成功的检查点，查清原因后再继续。[本机失败与复核记录](../research/evaluations/accord-toggle-v1.md#continued-input-3322)。
 
 <a id="desktop-restart-3321"></a>
 
@@ -385,7 +414,11 @@ r228 也能识别已核对的午夜日期更新和桌面客户端更新中断。
 
 r192 也处理当前轮次在保存检查点后收到的新普通输入。显式状态查询会核对旧前缀、轮次、模型及新增输入的顺序。查询只读。保存进度时，须用最新收据和原修订执行 `bind`。如果新输入带有待审附件，按原部件读取，使用返回的游标显式 `reconcile-input`，再持新收据保存。此前的暂停及未决责任继续有效。[新收据与附件实例](operations/PLAN-v3.3.md#r192-work)
 
-`read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`；必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。受支持的单个 inline PNG 可作为临时图像内容返回，受既有 8 MiB 输入字节预算约束；不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断，不产生回执写入或解除隔离。[读取 schema 与 guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs)。
+`read_task_input` 可用该观察的 `nativeInputEvidence.cursor`，结合记录的 `recordOffset`、`recordSha256` 和有序 part 的索引读取 `sourcePart`。必须提供同次 `snapshot.epoch` 作为 `expectedReceiptEpoch`，不能同时传 `index`。文本按 Unicode 字符分页，`maxChars` 默认 4000、最大 16000，后续使用返回的 `next`。
+
+<a id="png-budget"></a>
+
+**每次读一张，按消息合计。** 同一条原生消息内，所有内嵌 PNG 经 Base64 解码后的文件字节合计最多 8 MiB。这个上限与回执文件的大小限制分别核算。读取器临时返回选中的图，不读取包装路径或抓取远程 URL。读取、字节覆盖、理解和授权分别判断。读取不写回执，也不解除隔离。[读取接口](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs) · [计量实现](../plugins/yiyuan-accord-codex/runtime/codex-context.cjs) · [单条与多条消息对照](../research/evaluations/accord-toggle-v1.md#png-budget-3322)
 
 从开发版 r190 起，普通文字轮次沿用同一输入起点和会话原件时，已核过的附件可以直接复用。运行时按来源、记录偏移、原始摘要和各部件核对。若整份观察为 `observed` 且 `latestNativeInputsComplete` 为真，客户端可按当前 epoch 和 revision 续绑已有合同。同一张图作为新消息再次发送时，按新记录核对。旧附件从有效核验范围内消失或内容改变时，依赖它的续绑须等待原件核清。暂停和未决事项随原合同保留。[跨轮续绑的回归和桌面实测](operations/PLAN-v3.3.md#r190-work)
 

@@ -10,38 +10,40 @@ already available, first read the [brief entry](../deliver-demand-driven-outcome
 Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
-Use the host to interpret the user's language and choose a workflow for the
-engineering stage. Query enabled metadata by task meaning and the author's
-vocabulary. Review descriptions when literal results are insufficient. Use
-visible enabled options if lookup is unavailable. Recheck source, enablement
-and effects when they change.
+Combine intent, host signals, policy and upstream results. A turn may need
+no extra action, one or several, together or over time. Events can satisfy
+conditions but cannot grant permission. Keep the host's order. Distinguish
+references, directed messages, method choices and direct actions by entry,
+position and target. Even quoted commands may expand. Check what each
+recipient received, used and produced.
 
-Own Skill selection within the user's delegation; users need not name Skills or
-time invocation. Reuse the manager and host inventory; distinguish installed,
-enabled, discovered, implicitly matched, selected and executed states. An explicit-only
-default limits implicit matching; it alone does not forbid authorized coordination.
-Apply an enabled Skill within the current delegation. Load a reviewed original
-in this task or attach native Skill input when dispatching. Retain the original
-request, delegation and observed selection. Verify control of the recipient.
-Respect source policy, management ownership, disabled components and user restrictions.
-Existing scoped delegation needs no repeated approval. Read or wrap content only
-through an authorized route. If unavailable, choose a suitable permitted alternative
-or surface the missing condition. Check workflow fit and verify effects; selection
-is not delivery. Use the [native interface](references/native-capabilities.md) for
-inventory, deliberate input preparation or missing delegation receipts; reuse
-still-current source observations.
+Search enabled metadata by task and author terms. Compare descriptions
+when literal matches fail. Fall back to visible enabled options. Reuse the
+host's inventory and current checks. Recheck source and enablement changes.
+User-only Skills require the user's own selection. For Skills excluded from
+implicit matching by default, check that user, host and author all allow
+delegated selection. Honor exclusions, prohibitions and disabled components.
+Reuse valid delegation. Withdrawal stops only work that depends on it.
+Recheck cached choices. Verify authority for each effect separately.
 
-Bind a selected capability to its current managed source and applicable scope,
-not its display name alone. Compare responsibilities and effects: identical
-names may denote different behavior, while different names may overlap. Reuse
-sufficient compatible guidance and assign missing or complementary work,
-preserving source policies, ownership and necessary independent safeguards.
-Keep a default matching preference distinct from a source-defined invocation
-prohibition or user exclusion; delegation cannot bypass the latter restrictions.
-Resolve conflicts by host priority and the user's bound choices before dependent
-action. A shared Hook event name identifies a lifecycle point, not its component
-or behavior. Retain unresolved meaning, policy or target control; hold only the
-dependent route while suitable authorized work continues.
+Distinguish installation, enablement, discovery, matching, selection, use
+and outcomes. Read, wrap or dispatch a reviewed original only through an
+authorized route. Attach native Skill input when supported. Preserve the
+request, delegation and observed selection. Verify recipient control.
+Use the [native interface](references/native-capabilities.md) for inventory,
+input preparation or missing receipts. If blocked, use an authorized
+alternative or report the missing condition.
+
+Compare managed sources, scope, ownership and effects across names. Reuse
+compatible guidance. Preserve distinct duties and independent checks.
+Resolve conflicts by host priority and user choice. A Hook event identifies
+a lifecycle point. Verify which component acted and how.
+
+Independent work may run in parallel. If steps wait on each other, find
+the missing prerequisite. Recheck affected dependencies, authority and
+shared resources on change. Until pending effects are known, hold retries,
+conflicting work and dependent actions. A missing file alone cannot rule
+out a pending write. Withdrawal alone cannot authorize a rollback.
 
 Compare maintained external options for a
 material gap, uncertainty, domain shift or plausible net benefit, even if native

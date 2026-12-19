@@ -812,12 +812,12 @@ function manageTaskState(params, recover = null) {
   try { return success(operate(request)); }
   catch (error) {
     const diagnostic = nativeInputDiagnostic(error);
-    if (recover && ['bind', 'reconcile-native-input'].includes(request.op) && diagnostic?.stage === 'initial-validation' &&
+    if (recover && ['bind', 'pause', 'reconcile-native-input'].includes(request.op) && diagnostic?.stage === 'initial-validation' &&
         (needsRecoveryScan(diagnostic.readerReason) || diagnostic.readerReason === 'native-adopted-history-review-required')) {
       return recoverState();
     }
-    // A bind's native input proof runs before checkpoint publication.
-    const beforePublish = request.op === 'bind' &&
+    // Both operations check native input before publishing the checkpoint.
+    const beforePublish = ['bind', 'pause'].includes(request.op) &&
       ['initial-validation', 'commit-recheck'].includes(diagnostic?.stage);
     return failure(error, beforePublish ? 'not-requested' : 'unknown-check-post-state');
   }

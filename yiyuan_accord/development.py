@@ -15,17 +15,19 @@ from urllib.parse import urlsplit
 
 from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_object,
                        external_product_references_errors)
-from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _revision_package_snapshot,
-                        admission_contract_errors, declaration_case_binding_summary, entry_evidence_role,
+from .guardrails import check_generated_projection, projection_package
+from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
+                        admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject)
 
 
 DEVELOPMENT_FILE = "product/development.json"
 PLAN_FILE = "docs/operations/PLAN-v3.2.md"
 V5_SCHEMA = "yiyuan-accord-development/v5"
-# Reviewed source-contract generations through the 3.3.21 development target.
+# Reviewed source-contract generations through the 3.3.22 development target.
 # This finite set describes compatibility, not release authority or readiness.
-_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(22))
+_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(23))
+_QUALIFICATION_TARGETS = ("3.3.21", "3.3.22")
 PREVIOUS_DEVELOPMENT = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json"
 V5_DOCUMENTS = {name: f"docs/operations/{name}-v3.3.md"
                 for name in ("BASELINE", "PLAN", "PROCEDURE", "ACCEPTANCE")}
@@ -133,6 +135,8 @@ def _strings(value, *, empty=False):
 
 def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None, startup_entry=False, carrier_handoff=False, native_state_mcp=False, carrier_session=False, meta_guidance=False, input_state_notice=False, native_onboarding=False, tool_failure_feedback=False, desktop_runtime_launcher=False, package_version=None):
     """Describe this development package, not a mandatory product mechanism."""
+    if adapter_id == "antigravity":
+        return None  # The host reads the generated rule directly.
     package_baseline = (package_version.split("+")[0].split("-")[0]
                         if isinstance(package_version, str) else None)
     contract = {
@@ -292,7 +296,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
             }
             if package_baseline in _V33_REVIEWED_TARGETS and package_baseline != "3.3.0":
                 build = re.match(r"3\.3\.20-dev\.(\d+)(?:\+|$)", package_version)
-                canonical = package_baseline == "3.3.21" and package_version.partition("+")[0] != "3.3.21-dev.1"
+                canonical = package_baseline in _QUALIFICATION_TARGETS and package_version.partition("+")[0] != "3.3.21-dev.1"
                 if canonical:
                     en = "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c", 5871
                     zh = "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64", 4369
@@ -338,7 +342,7 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
     return contract
 
 
-def _entry_surface_errors(entries):
+def _entry_surface_errors(entries, additional=()):
     """Validate a revisable review inventory, never cross-entry admission."""
     if not isinstance(entries, dict):
         return ["entry surface review must be an object"]
@@ -357,6 +361,7 @@ def _entry_surface_errors(entries):
     domains = {"codex": {"learn.chatgpt.com", "developers.openai.com", "help.openai.com"},
                "claude-code": {"code.claude.com", "platform.claude.com",
                                "support.claude.com", "academy.claude.com"}}
+    domains.update(additional)
     ids, hosts = set(), set()
     for row in rows:
         if not isinstance(row, dict) or not all(_text(row.get(field)) for field in (
@@ -378,7 +383,7 @@ def _entry_surface_errors(entries):
         if row.get("currentEffect") != "unverified":
             errors.append("shared engine, documentation or installation is not entry effect evidence")
     if hosts != set(domains):
-        errors.append("entry review must cover the two bound families without adding vendors")
+        errors.append("entry review must cover exactly the bound host families")
     return errors
 
 
@@ -452,7 +457,13 @@ def development_contract_errors(contract, golden_task_ids):
             and cycle.get("versionState") in ("development-target-not-published",
                                               "final-candidate-not-publication-proof"),
             "a declared version is not publication evidence")
-    qualifying = successor and cycle.get("targetVersion") == "3.3.21"
+    qualifying = successor and cycle.get("targetVersion") in _QUALIFICATION_TARGETS
+    additional = {}
+    selected_hosts = cycle.get("existingHosts")
+    if (successor and cycle.get("targetVersion") == "3.3.22"
+            and _strings(selected_hosts) and "antigravity" in selected_hosts):
+        additional["antigravity"] = {"antigravity.google", "www.antigravity.google"}
+    existing = ["codex", *additional] if successor else ["codex", "claude-code"]
     if successor:
         granted.add("selected-host-qualification" if qualifying else "conditional-v3.3-release")
         require(cycle.get("targetVersion") in _V33_REVIEWED_TARGETS
@@ -473,9 +484,10 @@ def development_contract_errors(contract, golden_task_ids):
         candidate_ids = {row["id"] for row in candidates} if not candidate_errors else set()
         if qualifying:
             hosts = cycle.get("qualificationHosts")
-            require(_strings(hosts) and len(hosts) == 4 and set(hosts) <= candidate_ids,
+            require(_strings(hosts) and len(hosts) + len(additional) == 4 and set(hosts).isdisjoint(existing)
+                    and set(hosts).union(additional) <= candidate_ids,
                     "each selected preview must reference a distinct host candidate")
-        require(cycle.get("priorityHosts") == ["chatgpt", "codex"]
+        require(cycle.get("priorityHosts") == ["chatgpt", *existing]
                 and (cycle.get("claudeAdaptation") == "cancelled-by-user" and "claude" not in candidate_ids
                      or cycle.get("claudeAdaptation") == ("candidate-only" if unversioned_future else "candidate-for-v3.4")
                      and "claude" in candidate_ids),
@@ -499,7 +511,7 @@ def development_contract_errors(contract, golden_task_ids):
                 and user.get("modePrerequisites") == []
                 and user.get("modeActivation") == "explicit-user-selection-or-request-only",
                 "ordinary users cannot supply technical orchestration or rescue acceptance")
-    require(cycle.get("existingHosts") == (["codex"] if successor else ["codex", "claude-code"])
+    require(_strings(selected_hosts) and set(selected_hosts) == set(existing)
             and cycle.get("additionalHostAdaptation") == ("qualification-only" if qualifying else "deferred"),
             "delivery hosts must match the authorized version scope")
     delivery = section("delivery", ("rule",))
@@ -522,7 +534,7 @@ def development_contract_errors(contract, golden_task_ids):
                 and cycle.get("versionState") == "final-candidate-not-publication-proof"),
             "delivery version and source phase must agree without claiming publication")
     projections = delivery.get("hostProjections")
-    delivery_hosts = {"codex"} if successor else {"codex", "claude-code"}
+    delivery_hosts = set(existing)
     require(isinstance(projections, list) and len(projections) == len(delivery_hosts)
             and all(isinstance(item, dict) and isinstance(item.get("id"), str)
                     and item.get("packageVersion") == version
@@ -665,7 +677,7 @@ def development_contract_errors(contract, golden_task_ids):
     capability_map = section("capabilityMap", (
         "representation", "refreshRule", "allocationRule", "runtimeGap",
     ))
-    errors.extend(_entry_surface_errors(capability_map.get("entrySurfaces")))
+    errors.extend(_entry_surface_errors(capability_map.get("entrySurfaces"), additional))
     require(capability_map.get("scope") == "existing-host-development-review-not-runtime-admission",
             "capability inventory cannot establish runtime admission")
     try:
@@ -681,7 +693,7 @@ def development_contract_errors(contract, golden_task_ids):
             errors.append("capability observation must bind subject, method and claim limit")
             continue
         require(observation["id"] not in observation_ids
-                and observation["host"] in ("codex", "claude-code"), "capability observation identity is invalid")
+                and observation["host"] in ("codex", "claude-code", *additional), "capability observation identity is invalid")
         observation_ids.add(observation["id"])
     require(isinstance(observations, list) and bool(observation_ids), "capability local observations are missing")
     native = capability_map.get("native")
@@ -696,7 +708,7 @@ def development_contract_errors(contract, golden_task_ids):
         require(capability.get("layer") in ("model", "host-runtime", "model-api-composition"),
                 "model, host runtime and API composition must remain distinct")
         domains = {"codex": {"learn.chatgpt.com", "developers.openai.com", "help.openai.com"},
-                   "claude-code": {"code.claude.com", "platform.claude.com"}}
+                   "claude-code": {"code.claude.com", "platform.claude.com"}, **additional}
         try:
             url = urlsplit(capability["officialSource"])
             official = (url.scheme == "https" and url.hostname in domains.get(capability["host"], set())
@@ -910,13 +922,44 @@ def _graph_root_is_bound(receipt, version, legacy_192):
             and type(receipt.get("inputCount")) is int and receipt["inputCount"] > 0)
 
 
-def _graph_run(run, pins, subject, contract, projection):
+def _check_case_bindings(contract, packages, admission, readback, pinned):
+    """Compare both pinned views with the original case, scope and entry owners."""
+    policy = contract["acceptance"]["admission"]
+    cases = {row["id"]: row for row in policy["cases"]}
+    scopes = {row["id"]: row for row in policy["scopes"]}
+    rows = contract["capabilityMap"]["entrySurfaces"]["rows"]
+    entries = {row["id"]: row["host"] for row in rows}
+    accepted = case_bindings(cases, admission["acceptedCases"], packages)
+    if (not _strings(admission["acceptedCases"], empty=True)
+            or len(entries) != len(rows) or len(cases) != len(policy["cases"]) or len(scopes) != len(policy["scopes"])
+            or any(entries[c["entry"]] != c["host"] or any(
+                c[k] != scopes[c["scope"]][k] for k in ("host", "entry")) for c in cases.values())
+            or pinned and any(view.get("caseBindings") != accepted for view in (admission, readback))
+            or admission["candidateEligible"] and {v["host"] for v in accepted.values()} != packages.keys()):
+        raise ValueError("observed case differs from its declared host, entry or package")
+    criteria = {o["id"]: o for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
+    mapping = readback.get("obligationToCase")
+    if (not isinstance(mapping, dict) or not _strings(readback["observedObligations"], empty=True)
+            or admission.get("obligationToCase", mapping) != mapping
+            or mapping.keys() != set(readback["observedObligations"]) or any(
+            not _strings(keys) or any(key not in accepted or cases[key]["scope"] != criteria[oid]["scope"]
+                or criteria[oid]["claim"] not in cases[key]["claims"] for key in keys)
+            for oid, keys in mapping.items())):
+        raise ValueError("observed obligation differs from its admitted case")
+    return accepted, entries
+
+
+def _graph_run(run, pins, subject, contract, packages):
+    policy = contract["acceptance"]["admission"]
+    if len(packages) > 1 and (not _strings(policy.get("requiredHosts"))
+                              or set(policy["requiredHosts"]) != packages.keys()):
+        raise ValueError("multi-host observations require host-specific admission evidence")
     report, readback = [
         _strict_json_object(_graph_evidence(run / f"{name}.json", digest).decode("utf-8-sig"))
         for name, digest in pins.items()
     ]
     admission = report["evidenceAdmission"]
-    package_sha = projection["packageSha256"]
+    package_sha = next(iter(packages.values()))
     version = contract["delivery"]["version"]
     legacy_193 = version == "3.3.20-dev.47+r193"
     legacy_192 = version == "3.3.20-dev.46+r192"
@@ -925,7 +968,7 @@ def _graph_run(run, pins, subject, contract, projection):
     receipt = phases[0]["root"]
     if (report["valid"] is not True or report["productId"] != contract["productId"]
             or report["release"] != version
-            or report["hostChecks"][projection["id"]]["identity"]["packageSha256"] != package_sha
+            or {k: v["identity"]["packageSha256"] for k, v in report["hostChecks"].items()} != packages
             or readback["subject"] != subject or readback["reportSha256"] != pins["report"]
             or [phase["phase"] for phase in phases] != ["observe", "recheck"]
             or receipt != phases[1]["root"] or not _graph_root_is_bound(receipt, version, legacy_192)
@@ -951,9 +994,22 @@ def _graph_run(run, pins, subject, contract, projection):
         readback["requirementA01"] != admission["acceptanceRequirements"]["A01"]
     ):
         raise ValueError("the historical A01 readback disagrees with the official report")
+    # Single-host readbacks can predate explicit case pins but still assert obligation links.
+    pinned = len(packages) > 1 or any("caseBindings" in view for view in (admission, readback))
+    linked = pinned or any("obligationToCase" in view for view in (admission, readback))
+    if linked:
+        accepted, entries = _check_case_bindings(contract, packages, admission, readback, pinned)
     for section in ("currentApplicability", "currentParentApplicability", "obligationEvidence"):
-        for item in admission.get(section, {}).values():
+        for key, item in admission.get(section, {}).items():
             current = item["current"]
+            if linked:
+                if section == "obligationEvidence":
+                    if "baseCase" not in item and item.get("entry") not in entries:
+                        raise ValueError("observation cites an undeclared entry")
+                    host = accepted[item["baseCase"]]["host"] if "baseCase" in item else entries[item["entry"]]
+                else:
+                    host = accepted[key]["host"]
+                package_sha = packages[host]
             if current["subject"] != subject or current["packageSha256"] != package_sha:
                 raise ValueError("an admitted observation belongs to a different subject or package")
     return admission, None if legacy_192 or legacy_193 else readback
@@ -1221,7 +1277,7 @@ def _release_relations(contract, admission, readback):
     return nodes, edges
 
 
-def _graph_packages(root, revision, delivery):
+def _declared_packages(root, revision, delivery, *, check_checkout=False):
     """Verify every declared package under one read budget, before narrowing the view."""
     projections = delivery["hostProjections"]
     if not isinstance(projections, list) or not _strings([p["id"] for p in projections]):
@@ -1229,24 +1285,46 @@ def _graph_packages(root, revision, delivery):
     budget = {"calls": 0, "files": 0, "bytes": 0}
     packages, paths = {}, set()
     for projection in projections:
-        directory = Path(projection["manifest"]).parent
-        package = directory.parent if directory.name.startswith(".") else directory
-        snapshot = _revision_package_snapshot(root, revision, package.as_posix(), budget)
+        package = projection_package(projection)
+        snapshot = _revision_package_snapshot(root, revision, package, budget)
         if not paths.isdisjoint(snapshot["files"]):
             raise ValueError("host package trees overlap")
         paths.update(snapshot["files"])
         manifest = _strict_json_object(snapshot["files"][projection["manifest"]].decode("utf-8"))
+        check_generated_projection(projection, snapshot["files"], snapshot["sha256"], manifest["version"],
+                                   checkout=root if check_checkout else None)
         if (snapshot["sha256"] != projection["packageSha256"]
+                or projection["packageId"] != manifest.get("name")
                 or projection["packageVersion"] != manifest["version"]
                 or projection["packageVersion"] != delivery["version"]):
             raise ValueError("Git package contents or version disagree with the development declaration")
-        for field in _PACKAGE_LINKS:
+        for field in ("skill", "contract"):
+            if field in projection and projection[field] not in snapshot["files"]:
+                raise ValueError(f"host {field} is outside its package")
+        for field in _PROJECTION_FILE_FIELDS:
             members = projection.get(field, [])
             if (not isinstance(members, list)
                     or any(not isinstance(path, str) or path not in snapshot["files"] for path in members)):
                 raise ValueError(f"host projection member in {field} is absent from the Git package")
-        packages[projection["id"]] = snapshot["sha256"]
+        packages[projection["id"]] = snapshot
     return packages
+
+
+def read_delivery_package(root, host):
+    """Build only from declared Git bytes. Packaging grants no release or installation."""
+    subject = evidence_subject(root)
+    revision = subject["revision"]
+    contract = _strict_json_object(_git(root, "show", f"{revision}:{DEVELOPMENT_FILE}").decode("utf-8"))
+    delivery = contract["delivery"]
+    required = contract["acceptance"]["admission"]["requiredHosts"]
+    selected = contract["cycle"]["existingHosts"]
+    previews = contract["cycle"]["qualificationHosts"]
+    if (contract.get("schema") != V5_SCHEMA or contract["acceptance"]["admission"]["schema"] != CURRENT_SCHEMA
+            or not _strings(selected) or not _strings(required) or host not in required or set(required) != set(selected)
+            or not _strings(previews, empty=True) or not set(required).isdisjoint(previews)
+            or set(required) != {row["id"] for row in delivery["hostProjections"]}):
+        raise ValueError("host is outside the declared delivery scope")
+    return subject, _declared_packages(root, revision, delivery, check_checkout=True)[host]
 
 
 def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
@@ -1275,14 +1353,12 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         if contract["schema"] != V5_SCHEMA or contract["acceptance"]["admission"]["schema"] != CURRENT_SCHEMA:
             raise ValueError("the Git subject uses an unsupported development or acceptance format")
         delivery = contract["delivery"]
-        packages = _graph_packages(root, subject["revision"], delivery)
+        packages = {k: v["sha256"] for k, v in _declared_packages(root, subject["revision"], delivery).items()}
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         admission = readback = None
         if run is not None:
             run = Path(run).absolute()
-            if len(packages) != 1:
-                raise ValueError("multi-host observations require host-specific admission evidence")
-            admission, readback = _graph_run(run, pins, subject, contract, delivery["hostProjections"][0])
+            admission, readback = _graph_run(run, pins, subject, contract, packages)
             for name, digest in pins.items():
                 sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
         nodes, edges = _release_relations(contract, admission, readback)
@@ -1340,7 +1416,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                      subject={**subject, "version": delivery["version"], **identity}, sources=sources,
                      nodes=[node for key, node in nodes.items() if key in selected],
                      edges=[rel for rel in edges if rel["from"] in selected and rel["to"] in selected],
-                     acceptance=({"host": next(iter(packages)),
+                     acceptance=({**({"host": next(iter(packages))} if len(packages) == 1 else {"hosts": sorted(packages)}),
                                   **{key: admission[key] for key in ("progress", "candidateEligible")},
                                   "obligationsRechecked": readback is not None} if admission else None))
     except ValueError as error:
@@ -1365,13 +1441,13 @@ def _successor_navigation_errors(root, node, cycle=None):
             continue
         text = data.decode("utf-8")
         if name == "PLAN":
-            if cycle and cycle["targetVersion"] == "3.3.21":
+            if cycle and cycle["targetVersion"] in _QUALIFICATION_TARGETS:
                 def names(anchor):
                     section = text.partition(f'<a id="{anchor}">')[2].partition('<a id=')[0]
                     return sorted(re.findall(r"^\|\s*([^|\n]+?)\s*\|", section, re.M)[2:])
 
                 hosts = {r["id"]: r["name"] for r in cycle["futureAdaptationCandidates"]}
-                selected = [hosts[k] for k in cycle["qualificationHosts"] if k in hosts]
+                selected = [hosts[k] for k in cycle["qualificationHosts"] + cycle["existingHosts"] if k in hosts]
                 if (names("host-work-3321") != sorted(["ChatGPT/Codex", *selected])
                         or names("host-candidates") != sorted(selected)):
                     errors.append("preview hosts differ between plan and machine projection")

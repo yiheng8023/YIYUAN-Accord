@@ -19,7 +19,7 @@ import subprocess
 from time import monotonic
 
 from .identity import RELEASE_RE, _bounded_git_bytes, _strict_json_object
-from .guardrails import clean_git_checkout
+from .guardrails import clean_git_checkout, package_builder, package_content_sha256, projection_package
 from .reviews import evaluate_review_bundle, review_policy_errors
 
 
@@ -323,7 +323,7 @@ def _sparse_package_files(contract, case):
     manifest = projection.get("manifest")
     if not isinstance(manifest, str):
         raise ValueError("package manifest is unavailable")
-    package = Path(manifest).parents[1].as_posix()
+    package = projection_package(projection)
     declared = _projection_package_files(projection)
     required = {manifest, projection.get("contract"), projection.get("skill")}
     if (not required <= set(files) or not set(files) <= declared
@@ -567,12 +567,24 @@ def admission_contract_errors(contract):
             "claims": claims,
         }
         entries = {v["id"]: v["host"] for v in contract["capabilityMap"]["entrySurfaces"]["rows"]}
-        hosts = {v["id"] for v in contract["delivery"]["hostProjections"]}
+        projections = contract["delivery"]["hostProjections"]
+        hosts = {v["id"] for v in projections}
         if current:
             if (contract.get("schema") != "yiyuan-accord-development/v5"
                     or contract["acceptance"].get("currentQualification") != "current-v3.3-policy-bound"
                     or not _refs(policy["requiredHosts"], hosts) or not policy["requiredHosts"]):
                 return ["current admission must bind the successor and its required delivery hosts"]
+            cycle = contract.get("cycle", {})
+            if not isinstance(cycle, dict):
+                return ["invalid development cycle"]
+            if cycle.get("targetVersion") == "3.3.22":
+                if (len(hosts) != len(projections) or hosts != set(policy["requiredHosts"])
+                        or not _refs(cycle["existingHosts"], hosts) or len(cycle["existingHosts"]) != len(hosts)
+                        or not hosts.isdisjoint(cycle["qualificationHosts"]) or len(entries) != len(
+                            contract["capabilityMap"]["entrySurfaces"]["rows"])):
+                    return ["each delivery host needs distinct admission and unambiguous entries outside preview"]
+                for projection in projections:
+                    projection_package(projection)
             requirements = policy["acceptanceRequirements"]
             if (not isinstance(requirements, list) or len(requirements) != 8
                     or any(not isinstance(r, dict) or not {"id", "requiredCoverage"} <= set(r)
@@ -665,6 +677,11 @@ def admission_contract_errors(contract):
     except (KeyError, TypeError, ValueError, RecursionError):
         return ["evidence admission dependencies or bounded JSON are invalid"]
     return []
+
+
+def case_bindings(cases, admitted, packages):
+    return {key: {"host": cases[key]["host"], "entry": cases[key]["entry"],
+                  "packageSha256": packages[cases[key]["host"]]} for key in sorted(admitted)}
 
 
 def declaration_case_binding_summary(contract):
@@ -864,17 +881,20 @@ def _batch_blobs(root, requests):
 
 def _revision_package_snapshot(root, revision, package, budget):
     """Read one complete revision package under per-tree and shared assessment bounds."""
+    builder = package_builder(package)
+    inputs = builder.SOURCE_PATHS if builder else ()
     if budget["calls"] + 1 > _PACKAGE_ASSESSMENT_CALLS:
         raise ValueError("package assessment call bound exceeded")
     budget["calls"] += 1
-    listing = _git(root, "ls-tree", "-r", "-z", revision, "--", package)
+    # Include the virtual output path too, so a tracked shadow cannot replace the build.
+    listing = _git(root, "ls-tree", "-r", "-z", revision, "--", package, *inputs)
     locators, modes = [], {}
     for row in (item for item in listing.split(b"\0") if item):
         metadata, separator, raw_locator = row.partition(b"\t")
         fields = metadata.split()
         locator = raw_locator.decode("utf-8")
         if (not separator or len(fields) != 3 or fields[0] not in {b"100644", b"100755"}
-                or fields[1] != b"blob" or not locator.startswith(package + "/")):
+                or fields[1] != b"blob" or not (locator in inputs if builder else locator.startswith(package + "/"))):
             raise ValueError("revision package tree is invalid")
         locators.append(locator)
         modes[locator] = fields[0].decode("ascii")
@@ -892,14 +912,22 @@ def _revision_package_snapshot(root, revision, package, budget):
     if total > _PACKAGE_TREE_BYTES:
         raise ValueError("package assessment byte bound exceeded")
     budget["bytes"] -= _PACKAGE_TREE_BYTES - total
-    digest = sha256()
-    files = {}
-    for locator, content in zip(sorted(locators), blobs, strict=True):
-        digest.update(locator.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(sha256(content).digest())
-        files[locator] = content
-    return {"sha256": digest.hexdigest(), "files": files, "modes": modes}
+    files = dict(zip(sorted(locators), blobs, strict=True))
+    snapshot = {}
+    if builder:
+        snapshot["sources"] = {name: sha256(data).hexdigest() for name, data in files.items()}
+        _, _, _, members = builder.build_package_files(files, delivery=True)
+        size = sum(map(len, members.values()))
+        if (len(members) > _PACKAGE_TREE_FILES or size > _PACKAGE_TREE_BYTES
+                or any(len(data) > _PACKAGE_BLOB_BYTES for data in members.values())
+                or budget["files"] + len(members) > _PACKAGE_ASSESSMENT_FILES
+                or budget["bytes"] + size > _PACKAGE_ASSESSMENT_BYTES):
+            raise ValueError("generated package assessment bound exceeded")
+        budget["files"] += len(members)
+        budget["bytes"] += size
+        files = {f"{package}/{name}": data for name, data in members.items()}
+        modes = dict.fromkeys(files, "100644")
+    return {**snapshot, "sha256": package_content_sha256(files, files.__getitem__), "files": files, "modes": modes}
 
 
 def _assessment_package_snapshot(root, revision, package, budget, snapshots):
@@ -992,7 +1020,7 @@ def bind_evidence_execution(root, case_id, execution, package_files):
     if sha256(fixture).hexdigest() != execution.get("caseSha256"):
         raise ValueError("execution fixture differs from the committed candidate")
     projection = next(row for row in contract["delivery"]["hostProjections"] if row["id"] == case["host"])
-    package = Path(projection["manifest"]).parents[1].as_posix()
+    package = projection_package(projection)
     snapshot = _revision_package_snapshot(root, subject["revision"], package,
                                           {"calls": 0, "files": 0, "bytes": 0})
     expected_files = {path[len(package) + 1:]: sha256(raw).hexdigest()
@@ -1806,8 +1834,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     original_hosts = {v["id"]: v for v in prior[revision]["delivery"]["hostProjections"]}
                     original_host = original_hosts[original["host"]]
                     current_host = hosts[case["host"]]
-                    original_package = Path(original_host["manifest"]).parents[1].as_posix()
-                    current_package = Path(current_host["manifest"]).parents[1].as_posix()
+                    original_package = projection_package(original_host)
+                    current_package = projection_package(current_host)
                     original_snapshot = _assessment_package_snapshot(
                         root, revision, original_package, package_budget, package_snapshots)
                     current_snapshot = _assessment_package_snapshot(
@@ -2094,6 +2122,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                     "selectedModes": entry_selection["selectedModes"],
                                     "pendingModes": entry_selection["pendingModes"]}
     report["acceptedCases"] = sorted(admitted)
+    if successor and len(hosts) > 1:
+        report["caseBindings"] = case_bindings(
+            cases, admitted, {host: row["packageSha256"] for host, row in hosts.items()})
     supplemental = {key: value for key, value in supplemental.items()
         if (value.get("baseCase") in admitted or (_independent_obligation(value)
             and (entry_selection is None or value["entry"] in entry_selection["selected"])))}

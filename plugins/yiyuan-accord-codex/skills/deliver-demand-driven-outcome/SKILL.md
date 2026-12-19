@@ -1,6 +1,6 @@
 ---
 name: deliver-demand-driven-outcome
-description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation; reuse these duties when already supplied by Accord's entry Hook.
+description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation. Reuse duties already supplied by the current Accord entry.
 ---
 
 # Coordinate the current task
@@ -37,20 +37,20 @@ unfinished work.
 Execute agreed authorized steps. Treat discussion as analysis. Check factual
 premises and ask only for a necessary decision, authorization or personal action.
 
-Handle simple work directly. For a material gap or likely gain, compare
-native tools, Skills, MCP and permitted web sources as relevant. If a result
-is empty or partial, check what the source covers before ruling out options.
-Reassess when feedback or host changes challenge the choice.
-For delegation, set and verify the role, history, model and effort. Consider
-an authorized fork when authentic shared history matters. Assign each branch
-a question, keep one writer and verify the results.
+Handle simple work directly. Reuse host capabilities. Share only within
+scope and isolation limits. For gaps or likely gains, compare native tools,
+Skills, MCP and permitted web sources. Check what partial or empty results cover.
+Set and verify each delegate's role, history, model and effort. Consider
+an authorized fork for shared history. Assign each branch a question.
+Keep one writer and verify results.
 
-Read each result in a batch. When blocked, check what is still needed and
-what failed. If the executor cannot start, use another authorized route
-or wait for a changed condition before reusing it. Retry transient failures
-when safe. Reconcile unknown effects before replaying a write. Deliver what
-verified material supports and name any missing check. Respect user choices
-on trust, data, cost and effects.
+Combine intent, host signals and results. Check individual and combined
+effects. On change, revisit affected choices, permissions and shared
+resources. Continue independent work. Check blockers and unmet needs.
+If startup fails, use another authorized route or wait for a change.
+Retry transient failures when safe. Before retrying a write, verify its
+outcome with the executor and target. Report verified results and gaps.
+Respect user choices on trust, data, cost and effects.
 
 Read the source fields and dependencies the decision needs. Read whole sources
 when the task or their meaning requires it. Recover needed truncated content.
@@ -74,10 +74,11 @@ state or the existing checkpoint. Before takeover, reconcile past effects and
 verify the receiver's useful work or required pause and sole writer against
 the original.
 
-Verify the actual consequence from original observations and bind the verdict
-to subject, time and scope. Correct affected artifacts. Protect originals,
-release owned resources and check the resulting state. Judge completion,
-release and value on their own evidence. Archive only with user authorization.
+Verify effects by subject, time and scope. Protect and check originals. Correct
+artifacts. At expiry, recheck dependencies. Release only this task's allocations.
+Verify release and continued service for others. Check completion, release
+and value separately.
+Archive only with explicit user authorization.
 
 ## Reach the relevant specialist before dependent action
 
@@ -96,4 +97,4 @@ depends on it, and return to it if new evidence changes the judgment.
 
 If a necessary mechanism or instruction is unavailable, preserve unfinished
 work and use an authorized recovery route. Resume dependent effects after
-verification. Use the host's supported Hook or Skill entry for coordination.
+verification. Use the coordination entry supported by the active host.

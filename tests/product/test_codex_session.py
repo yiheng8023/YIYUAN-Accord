@@ -6,6 +6,11 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .test_native_state_mcp import assert_fields
+else:
+    from test_native_state_mcp import assert_fields
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "runtime" / "codex-session.cjs"
@@ -732,8 +737,7 @@ class CodexSourceSessionTests(unittest.TestCase):
             for point in ('before', 'receive', 'owner'):
                 with self.subTest(phase=phase, point=point):
                     result = self.run_case(f'fault-{phase}-{point}')
-                    self.assertEqual(result['snapshot']['status'], 'failed')
-                    self.assertEqual(result['second'], 'SESSION_FAILED')
+                    assert_fields(self, result, {'snapshot.status': 'failed', 'second': 'SESSION_FAILED'})
                     self.assertNotIn(request_id, {frame['id'] for frame in result['serverResponses']})
                     self.assertEqual(result['ownerCalls'], 2 if point == 'owner' else 1)
                     self.assertEqual(len(result['starts']), 1 if phase == 'source' else 2)
@@ -757,9 +761,10 @@ class CodexSourceSessionTests(unittest.TestCase):
                 self.assertEqual(result["code"], None if mode == "stable" else
                     "SOURCE_SCOPE_UNKNOWN" if mode.endswith("unknown") else "SOURCE_SCOPE_CHANGED")
                 if mode != "stable":
-                    self.assertEqual(result["retry"], "SESSION_FAILED")
-                    self.assertEqual(result["snapshot"]["status"], "failed")
-                    self.assertEqual(result["snapshot"]["pendingRequest"]["id"], 1)
+                    assert_fields(self, result, {
+                        'retry': 'SESSION_FAILED', 'snapshot.status': 'failed',
+                        'snapshot.pendingRequest.id': 1,
+                    })
 
     def run_case(self, mode, *, slow_record_ms=0, slow_release_ms=0,
                  handoff_work_ms=0, target_tools=None):
@@ -804,17 +809,16 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
 
     def test_owner_completed_turn_transfers_without_proposal_then_adopts_target(self):
         r = self.run_case("after-transfer")
-        self.assertEqual(r["first"]["status"], "transferred")
-        self.assertEqual(r["first"]["handoff"]["source"]["turnId"], None)
+        assert_fields(self, r, {'first.status': 'transferred', 'first.handoff.source.turnId': None})
         self.assertTrue(r["first"]["handoff"]["sourceRecoveryRetained"])
         self.assertEqual(r["first"]["record"]["state"]["ownerDecision"],
                          {"origin": "connection-owner", "decision": "handoff", "sourceThreadId": "source-1",
                           "turnId": "source-turn-1", "sourceRef": "owner:observed-result"})
-        self.assertEqual(r["first"]["ownerDecision"], r["first"]["record"]["state"]["ownerDecision"])
-        self.assertEqual(r["adopted"]["status"], "adopted")
-        self.assertEqual(r["afterAdoption"]["sourceThreadId"], "target-1")
-        self.assertEqual(r["afterAdoption"]["status"], "completed")
-        self.assertEqual(r["planCalls"], 0)
+        assert_fields(self, r, {
+            'first.ownerDecision': r['first']['record']['state']['ownerDecision'],
+            'adopted.status': 'adopted', 'afterAdoption.sourceThreadId': 'target-1',
+            'afterAdoption.status': 'completed', 'planCalls': 0,
+        })
         self.assertNotIn("turn/interrupt", [x.get("method") for x in r["sent"]])
         self.assertEqual(r["finalScope"]["writerThreadId"], "target-1")
         self.assertIsNone(r["finalScope"]["activeTransferId"])
@@ -837,10 +841,11 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 self.assertEqual(len(r["starts"]), 2 if created else 1)
                 if created:
                     state = r["activeRecord"]["state"]
-                    self.assertEqual(state["phase"], "reconciliation-required")
-                    self.assertEqual(state["ownerDecision"]["sourceRef"], "owner:observed-result")
-                    self.assertEqual(state["target"]["threadId"], "target-1")
-                    self.assertEqual(state["writer"], "target" if mode == "stage-denied" else "source")
+                    assert_fields(self, state, {
+                        'phase': 'reconciliation-required',
+                        'ownerDecision.sourceRef': 'owner:observed-result', 'target.threadId': 'target-1',
+                        'writer': 'target' if mode == 'stage-denied' else 'source',
+                    })
                 else:
                     self.assertIsNone(r["finalScope"]["activeTransferId"])
                 self.assertFalse(any(x.get("method") == "thread/unsubscribe" for x in r["sent"]))
@@ -850,39 +855,40 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         for window in ("response", "commit", "ack", "read"):
             with self.subTest(window=window):
                 result = self.run_case("after-release-" + window)
-                self.assertEqual(result["second"], "SESSION_FAILED")
-                self.assertEqual(result["finalScope"]["writerThreadId"], "target-1")
-                self.assertEqual(result["finalScope"]["activeTransferId"], "direct-after")
+                assert_fields(self, result, {
+                    'second': 'SESSION_FAILED', 'finalScope.writerThreadId': 'target-1',
+                    'finalScope.activeTransferId': 'direct-after',
+                })
                 state = result["activeRecord"]["state"]
-                self.assertEqual(state["phase"], "reconciliation-required")
-                self.assertEqual(state["failure"]["code"], "OWNER_BASIS_CHANGED")
-                self.assertEqual(state["releaseObservation"]["response"], {"status": "unsubscribed"})
+                assert_fields(self, state, {
+                    'phase': 'reconciliation-required', 'failure.code': 'OWNER_BASIS_CHANGED',
+                    'releaseObservation.response': {'status': 'unsubscribed'},
+                })
                 self.assertIsNone(state["pendingEffect"])
                 self.assertEqual(sum(x.get("method") == "thread/unsubscribe" for x in result["sent"]), 1)
 
     def test_owner_adoption_requires_current_source_and_cannot_be_settled_by_a_reader(self):
         peer = self.run_case("after-release-peer")
-        self.assertEqual(peer["peerSettleResult"], "OWNER_REVIEW_REQUIRED")
-        self.assertEqual(peer["adopted"]["status"], "adopted")
+        assert_fields(self, peer, {'peerSettleResult': 'OWNER_REVIEW_REQUIRED', 'adopted.status': 'adopted'})
         self.assertIsNone(peer["finalScope"]["activeTransferId"])
         changed = self.run_case("after-adoption-source-change")
         self.assertIn("adoptionError", changed)
         self.assertNotIn("afterAdoption", changed)
-        self.assertEqual(changed["finalScope"]["writerThreadId"], "target-1")
-        self.assertEqual(changed["finalScope"]["activeTransferId"], "direct-after")
-        self.assertEqual(changed["activeRecord"]["state"]["releaseObservation"]["nativeStatus"], "unsubscribed")
+        assert_fields(self, changed, {
+            'finalScope.writerThreadId': 'target-1', 'finalScope.activeTransferId': 'direct-after',
+            'activeRecord.state.releaseObservation.nativeStatus': 'unsubscribed',
+        })
 
     def test_retry_notification_continues_but_failed_terminal_locks_without_replay(self):
         result = self.run_case('retry-success')
-        self.assertEqual(result['first']['status'], 'completed')
-        self.assertEqual(result['ownerCalls'], 1)
+        assert_fields(self, result, {'first.status': 'completed', 'ownerCalls': 1})
         self.assertEqual([f['id'] for f in result['serverResponses']], [101])
         self.assertEqual(sum(f.get('method') == 'turn/start' for f in result['sent']), 1)
         self.assertEqual(result['snapshot']['turnCount'], 1)
         failed = self.run_case('retry-failed')
-        self.assertEqual(failed['error']['code'], 'TURN_NOT_COMPLETED')
-        self.assertEqual(failed['snapshot']['status'], 'failed')
-        self.assertEqual(failed['second'], 'SESSION_FAILED')
+        assert_fields(self, failed, {
+            'error.code': 'TURN_NOT_COMPLETED', 'snapshot.status': 'failed', 'second': 'SESSION_FAILED',
+        })
         self.assertEqual(sum(f.get('method') == 'turn/start' for f in failed['sent']), 1)
 
     def restore_case(self, mode, *, slow_record_ms=0):
@@ -903,14 +909,12 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             "threadId": "target-1", "ownedWriter": True,
             "automaticHandoffToolRegistered": True})
         self.assertFalse(result["first"]["sourceWritable"])
-        self.assertEqual(result["second"], "SOURCE_TRANSFERRED")
-        self.assertEqual(result["snapshot"]["status"], "transferred")
-        self.assertEqual(result["first"]["record"]["state"]["writerThreadId"], "target-1")
-        self.assertEqual(result["first"]["record"]["state"]["phase"],
-                         "source-subscription-released")
-        self.assertEqual(result["planCalls"], 1)
-        self.assertEqual(result["ownerCalls"], 1)
-        self.assertEqual(result["currentCalls"], 1)
+        assert_fields(self, result, {
+            'second': 'SOURCE_TRANSFERRED', 'snapshot.status': 'transferred',
+            'first.record.state.writerThreadId': 'target-1',
+            'first.record.state.phase': 'source-subscription-released', 'planCalls': 1, 'ownerCalls': 1,
+            'currentCalls': 1,
+        })
         self.assertEqual(result["verifyCalls"], ["prepare", "quiesced", "target-created",
                                                  "accepted", "continue", "continued", "release"])
         source_start = result["starts"][0]
@@ -926,8 +930,9 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         source_turn = next(frame for frame in result["sent"]
                            if frame.get("method") == "turn/start"
                            and frame["params"]["threadId"] == "source-1")
-        self.assertEqual(source_turn["params"]["effort"], "turn-owner-effort")
-        self.assertEqual(source_turn["params"]["sandboxPolicy"], {"type": "workspaceWrite"})
+        assert_fields(self, source_turn, {
+            'params.effort': 'turn-owner-effort', 'params.sandboxPolicy': {'type': 'workspaceWrite'},
+        })
         replies = {frame["id"]: frame for frame in result["serverResponses"]}
         self.assertTrue(replies[100]["result"]["success"])
         self.assertEqual(replies[101]["result"], {"decision": "denied-by-owner"})
@@ -981,8 +986,7 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                                handoff_work_ms=4000)
         self.assertEqual(result['error']['code'], 'SERVER_REQUEST_FAILED')
         cause = result['error']['state']['failure']['cause']
-        self.assertEqual(cause['code'], 'RECORDER_COMMIT_UNKNOWN')
-        self.assertEqual(cause['stage'], 'release')
+        assert_fields(self, cause, {'code': 'RECORDER_COMMIT_UNKNOWN', 'stage': 'release'})
         self.assertTrue(cause['state']['targetTurnTerminal'])
         self.assertEqual(sum(frame.get('method') == 'thread/unsubscribe'
                              for frame in result['sent']), 1)
@@ -1026,12 +1030,11 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
     def test_decline_does_not_consume_a_later_valid_handoff(self):
         result = self.run_case("decline-then-transfer")
         self.assertNotIn("error", result)
-        self.assertEqual(result["first"]["status"], "transferred")
-        self.assertEqual(result["planCalls"], 2)
-        self.assertEqual(result["snapshot"]["transferCount"], 1)
+        assert_fields(self, result, {
+            'first.status': 'transferred', 'planCalls': 2, 'snapshot.transferCount': 1,
+        })
         self.assertEqual(len(result["snapshot"]["transfers"]), 1)
-        self.assertEqual(result["second"], "SOURCE_TRANSFERRED")
-        self.assertEqual(result["finalScope"]["writerThreadId"], "target-1")
+        assert_fields(self, result, {'second': 'SOURCE_TRANSFERRED', 'finalScope.writerThreadId': 'target-1'})
         self.assertEqual(len(result["starts"]), 2)
 
     def test_decline_does_not_hide_invalid_decisions_or_unknown_effects(self):
@@ -1040,10 +1043,10 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
                 expected = "SOURCE_SCOPE_CHANGED" if mode == "decline-scope-change" else "SERVER_REQUEST_FAILED"
-                self.assertEqual(result["error"]["code"], expected)
-                self.assertEqual(result["second"], "SESSION_FAILED")
-                self.assertEqual(result["snapshot"]["pendingRequest"]["id"], 102)
-                self.assertEqual(result["snapshot"]["transferCount"], 0)
+                assert_fields(self, result, {
+                    'error.code': expected, 'second': 'SESSION_FAILED', 'snapshot.pendingRequest.id': 102,
+                    'snapshot.transferCount': 0,
+                })
                 self.assertEqual(len(result["starts"]), 1)
                 self.assertEqual(result["verifyCalls"], [])
                 self.assertIsNone(result["finalScope"]["activeTransferId"])
@@ -1066,17 +1069,16 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
                 self.assertEqual(result.get("error", {}).get("code"), "SERVER_REQUEST_FAILED")
-                self.assertEqual(result["planCalls"], 0)
-                self.assertEqual(result["second"], "SESSION_FAILED")
+                assert_fields(self, result, {'planCalls': 0, 'second': 'SESSION_FAILED'})
                 self.assertFalse(any(frame["id"] == 102 for frame in result["serverResponses"]))
                 self.assertEqual(len(result["starts"]), 1)
 
     def test_decline_rechecks_ownership_before_processing_following_work(self):
         result = self.run_case("decline-scope-after-send")
-        self.assertEqual(result["error"]["code"], "SOURCE_SCOPE_CHANGED")
-        self.assertEqual(result["error"]["phase"], "source-scope-after-decline")
-        self.assertEqual(result["ownerCalls"], 1)
-        self.assertEqual(result["second"], "SESSION_FAILED")
+        assert_fields(self, result, {
+            'error.code': 'SOURCE_SCOPE_CHANGED', 'error.phase': 'source-scope-after-decline',
+            'ownerCalls': 1, 'second': 'SESSION_FAILED',
+        })
         self.assertEqual(len([frame for frame in result["serverResponses"] if frame["id"] == 102]), 1)
 
     def test_changed_borrowed_binding_rejects_received_context_without_reply(self):
@@ -1084,26 +1086,21 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                      "binding-receive-callback"):
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
-                self.assertEqual(result["serverResponses"], [])
-                self.assertEqual(result["error"]["code"], "TURN_ACTIVITY_FAILED")
-                self.assertEqual(result["error"]["nativeRequest"]["id"], 100)
-                self.assertEqual(result["snapshot"]["pendingRequest"]["id"], 100)
-                self.assertEqual(result["snapshot"]["status"], "failed")
-                self.assertEqual(result["ownerCalls"], 0)
-                self.assertEqual(result["planCalls"], 0)
-                self.assertEqual(result["second"], "SESSION_FAILED")
+                assert_fields(self, result, {
+                    'serverResponses': [], 'error.code': 'TURN_ACTIVITY_FAILED',
+                    'error.nativeRequest.id': 100, 'snapshot.pendingRequest.id': 100,
+                    'snapshot.status': 'failed', 'ownerCalls': 0, 'planCalls': 0, 'second': 'SESSION_FAILED',
+                })
                 self.assertEqual(len(result["starts"]), 1)
 
     def test_binding_change_during_context_reply_retains_request_without_replay(self):
         result = self.run_case("binding-reply-id")
-        self.assertEqual(result["error"]["nativeRequest"]["id"], 100)
-        self.assertEqual(result["error"]["code"], "SERVER_REQUEST_FAILED")
-        self.assertEqual(result["snapshot"]["pendingRequest"]["id"], 100)
-        self.assertEqual(result["snapshot"]["status"], "failed")
+        assert_fields(self, result, {
+            'error.nativeRequest.id': 100, 'error.code': 'SERVER_REQUEST_FAILED',
+            'snapshot.pendingRequest.id': 100, 'snapshot.status': 'failed',
+        })
         self.assertEqual([frame["id"] for frame in result["serverResponses"]], [100])
-        self.assertEqual(result["ownerCalls"], 0)
-        self.assertEqual(result["planCalls"], 0)
-        self.assertEqual(result["second"], "SESSION_FAILED")
+        assert_fields(self, result, {'ownerCalls': 0, 'planCalls': 0, 'second': 'SESSION_FAILED'})
         self.assertEqual(len(result["starts"]), 1)
 
     def test_handoff_binding_changes_retain_the_actual_source_or_target_request(self):
@@ -1111,10 +1108,10 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             for point, replies in (("receive", 0), ("reply", 1)):
                 with self.subTest(side=side, point=point):
                     result = self.run_case(f"binding-handoff-{side}-{point}")
-                    self.assertEqual(result["error"]["nativeRequest"]["id"], request_id)
-                    self.assertEqual(result["snapshot"]["pendingRequest"]["id"], request_id)
-                    self.assertEqual(result["snapshot"]["status"], "failed")
-                    self.assertEqual(result["second"], "SESSION_FAILED")
+                    assert_fields(self, result, {
+                        'error.nativeRequest.id': request_id, 'snapshot.pendingRequest.id': request_id,
+                        'snapshot.status': 'failed', 'second': 'SESSION_FAILED',
+                    })
                     self.assertEqual(len(result["starts"]), starts)
                     self.assertEqual(len([r for r in result["serverResponses"]
                                           if r["id"] == request_id]), replies)
@@ -1124,21 +1121,18 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
 
     def test_binding_change_after_owner_reply_preserves_that_request_once(self):
         result = self.run_case("binding-owner-reply")
-        self.assertEqual(result["error"]["nativeRequest"]["id"], 101)
-        self.assertEqual(result["snapshot"]["pendingRequest"]["id"], 101)
+        assert_fields(self, result, {'error.nativeRequest.id': 101, 'snapshot.pendingRequest.id': 101})
         self.assertEqual([r["id"] for r in result["serverResponses"]], [100, 101])
-        self.assertEqual(result["second"], "SESSION_FAILED")
-        self.assertEqual(result["planCalls"], 0)
+        assert_fields(self, result, {'second': 'SESSION_FAILED', 'planCalls': 0})
         self.assertEqual(len(result["starts"]), 1)
 
     def test_source_start_ack_loss_is_not_retried_and_locks_the_session(self):
         result = self.run_case("start-loss")
-        self.assertEqual(result["error"]["code"], "SOURCE_START_UNKNOWN")
-        self.assertEqual(result["error"]["phase"], "source-start-unknown")
-        self.assertEqual(result["error"]["rpcRequest"]["method"], "thread/start")
-        self.assertEqual(result["error"]["state"]["failure"]["cause"]["rpcRequest"],
-                         result["error"]["rpcRequest"])
-        self.assertEqual(result["second"], "SESSION_FAILED")
+        assert_fields(self, result, {
+            'error.code': 'SOURCE_START_UNKNOWN', 'error.phase': 'source-start-unknown',
+            'error.rpcRequest.method': 'thread/start',
+            'error.state.failure.cause.rpcRequest': result['error']['rpcRequest'], 'second': 'SESSION_FAILED',
+        })
         self.assertEqual(sum(frame.get("method") == "thread/start" for frame in result["sent"]), 1)
 
     def test_unconfirmed_source_persistence_preserves_identity_without_dispatching_work(self):
@@ -1151,16 +1145,16 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 self.assertEqual(state["sourceThreadId"], "source-1")
                 self.assertEqual(state["lastSafeReceipt"]["thread"]["id"], "source-1")
                 self.assertNotIn("scope", state)
-                self.assertEqual(result["scopeReadCode"], "SCOPE_NOT_FOUND")
-                self.assertEqual(result["second"], "SESSION_FAILED")
+                assert_fields(self, result, {'scopeReadCode': 'SCOPE_NOT_FOUND', 'second': 'SESSION_FAILED'})
                 self.assertEqual(sum(frame.get("method") == "thread/start" for frame in result["sent"]), 1)
                 self.assertFalse(any(frame.get("method") == "turn/start" for frame in result["sent"]))
 
     def test_concurrent_run_is_rejected_without_poisoning_the_active_turn(self):
         result = self.run_case("concurrent")
-        self.assertEqual(result["concurrent"], "RUN_IN_PROGRESS")
-        self.assertEqual(result["first"]["status"], "completed")
-        self.assertEqual(result["secondOrdinary"]["status"], "completed")
+        assert_fields(self, result, {
+            'concurrent': 'RUN_IN_PROGRESS', 'first.status': 'completed',
+            'secondOrdinary.status': 'completed',
+        })
         self.assertTrue(result["first"]["sourceWritable"])
         self.assertEqual(result["snapshot"]["status"], "ready")
         self.assertEqual(sum(frame.get("method") == "thread/start" for frame in result["sent"]), 1)
@@ -1168,14 +1162,11 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
 
     def test_existing_scope_writer_blocks_source_creation(self):
         result = self.run_case("scope-conflict")
-        self.assertEqual(result["error"]["code"], "WRITER_CONFLICT")
-        self.assertEqual(result["sent"], [])
-        self.assertEqual(result["snapshot"]["status"], "failed")
+        assert_fields(self, result, {'error.code': 'WRITER_CONFLICT', 'sent': [], 'snapshot.status': 'failed'})
 
     def test_ordinary_session_does_not_require_unused_claim_capability(self):
         result = self.run_case("no-claim-recorder")
-        self.assertEqual(result["first"]["status"], "transferred")
-        self.assertEqual(result["second"], "SOURCE_TRANSFERRED")
+        assert_fields(self, result, {'first.status': 'transferred', 'second': 'SOURCE_TRANSFERRED'})
 
     def test_active_or_changed_scope_blocks_turn_or_writable_claim(self):
         before = self.run_case("scope-active")
@@ -1184,16 +1175,17 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         after = self.run_case("scope-after-terminal")
         self.assertEqual(after["error"]["code"], "SOURCE_SCOPE_CHANGED")
         self.assertEqual(sum(frame.get("method") == "turn/start" for frame in after["sent"]), 1)
-        self.assertEqual(after["snapshot"]["status"], "failed")
-        self.assertEqual(after["snapshot"]["lastSafeReceipt"]["method"], "turn/completed")
-        self.assertEqual(after["snapshot"]["lastSafeReceipt"]["params"]["turn"]["status"], "completed")
+        assert_fields(self, after, {
+            'snapshot.status': 'failed', 'snapshot.lastSafeReceipt.method': 'turn/completed',
+            'snapshot.lastSafeReceipt.params.turn.status': 'completed',
+        })
 
     def test_malformed_turn_ack_is_retained_and_never_retried(self):
         result = self.run_case("malformed-turn")
-        self.assertEqual(result["error"]["code"], "TURN_START_UNKNOWN")
-        self.assertEqual(result["error"]["state"]["lastSafeReceipt"],
-                         {"turn": {"status": "inProgress"}})
-        self.assertEqual(result["second"], "SESSION_FAILED")
+        assert_fields(self, result, {
+            'error.code': 'TURN_START_UNKNOWN',
+            'error.state.lastSafeReceipt': {'turn': {'status': 'inProgress'}}, 'second': 'SESSION_FAILED',
+        })
         self.assertEqual(sum(frame.get("method") == "turn/start" for frame in result["sent"]), 1)
 
     def test_reserved_dynamic_tool_conflict_is_rejected_before_native_work(self):
@@ -1224,9 +1216,7 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                     encoding="utf-8", timeout=5)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 result = json.loads(run.stdout)
-                self.assertEqual(result["requests"], [])
-                self.assertEqual(result["scopeWrites"], 0)
-                self.assertEqual(result["error"]["name"], "TypeError")
+                assert_fields(self, result, {'requests': [], 'scopeWrites': 0, 'error.name': 'TypeError'})
                 self.assertIn("threadStart.dynamicTools", result["error"]["message"])
                 self.assertTrue(result["inputUnchanged"])
 
@@ -1235,11 +1225,9 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             with self.subTest(name=name):
                 result = self.run_case("target-format", target_tools=tools)
                 self.assertEqual(len(result["starts"]), 1)
-                self.assertEqual(result["beginCalls"], 0)
-                self.assertEqual(result["planCalls"], 1)
+                assert_fields(self, result, {'beginCalls': 0, 'planCalls': 1})
                 self.assertNotIn("first", result)
-                self.assertEqual(result["snapshot"]["status"], "failed")
-                self.assertEqual(result["snapshot"]["pendingRequest"]["id"], 102)
+                assert_fields(self, result, {'snapshot.status': 'failed', 'snapshot.pendingRequest.id': 102})
                 self.assertFalse(any(frame["id"] == 102 for frame in result["serverResponses"]))
                 self.assertFalse(any(frame.get("method") in ("thread/resume", "thread/fork",
                     "thread/unsubscribe") for frame in result["sent"]))
@@ -1264,13 +1252,12 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         result = self.run_case("adopt-chain")
         self.assertEqual(result["first"]["target"]["threadId"], "target-1")
         self.assertTrue(result["first"]["target"]["automaticHandoffToolRegistered"])
-        self.assertEqual(result["adopted"]["status"], "adopted")
-        self.assertEqual(result["adopted"]["sourceThreadId"], "target-1")
-        self.assertEqual(result["secondTransfer"]["target"]["threadId"], "target-2")
+        assert_fields(self, result, {
+            'adopted.status': 'adopted', 'adopted.sourceThreadId': 'target-1',
+            'secondTransfer.target.threadId': 'target-2',
+        })
         self.assertTrue(result["secondTransfer"]["target"]["automaticHandoffToolRegistered"])
-        self.assertEqual(result["second"], "SOURCE_TRANSFERRED")
-        self.assertEqual(result["planCalls"], 2)
-        self.assertEqual(result["currentCalls"], 2)
+        assert_fields(self, result, {'second': 'SOURCE_TRANSFERRED', 'planCalls': 2, 'currentCalls': 2})
         self.assertEqual(len(result["starts"]), 3)
         self.assertEqual([item["settled"] for item in result["snapshot"]["transfers"]],
                          [True, False])
@@ -1295,30 +1282,29 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         for mode, code in cases.items():
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
-                self.assertEqual(result["first"]["status"], "transferred")
-                self.assertEqual(result["adoptionError"]["code"], code)
-                self.assertEqual(result["snapshot"]["status"], "transferred")
-                self.assertEqual(result["settleCalls"], 0)
-                self.assertEqual(result["snapshot"]["sourceThreadId"], "source-1")
-                self.assertEqual(result["snapshot"]["targetThreadId"], "target-1")
+                assert_fields(self, result, {
+                    'first.status': 'transferred', 'adoptionError.code': code,
+                    'snapshot.status': 'transferred', 'settleCalls': 0, 'snapshot.sourceThreadId': 'source-1',
+                    'snapshot.targetThreadId': 'target-1',
+                })
 
     def test_adoption_guard_runs_after_slow_completed_handoff(self):
         # A slow real SQLite transition must not turn this guard check into a
         # handoff-timeout test. Dedicated deadline tests retain their short clocks.
         result = self.run_case("adopt-old-lease", slow_record_ms=4200)
-        self.assertEqual(result["first"]["status"], "transferred")
-        self.assertEqual(result["adoptionError"]["code"], "TARGET_RECORD_STALE")
-        self.assertEqual(result["snapshot"]["status"], "transferred")
-        self.assertEqual(result["settleCalls"], 0)
+        assert_fields(self, result, {
+            'first.status': 'transferred', 'adoptionError.code': 'TARGET_RECORD_STALE',
+            'snapshot.status': 'transferred', 'settleCalls': 0,
+        })
 
     def test_unknown_or_malformed_settle_locks_without_replay(self):
         for mode in ("adopt-settle-loss", "adopt-bad-settle"):
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
-                self.assertEqual(result["adoptionError"]["code"], "TARGET_SETTLE_UNKNOWN")
-                self.assertEqual(result["snapshot"]["status"], "failed")
-                self.assertEqual(result["retry"], "SESSION_FAILED")
-                self.assertEqual(result["settleCalls"], 1)
+                assert_fields(self, result, {
+                    'adoptionError.code': 'TARGET_SETTLE_UNKNOWN', 'snapshot.status': 'failed',
+                    'retry': 'SESSION_FAILED', 'settleCalls': 1,
+                })
                 adoption = result["adoptionError"]["state"]["adoption"]
                 self.assertIn("targetRead", adoption)
                 self.assertTrue(adoption["verdict"]["adoptionAuthorized"])
@@ -1329,12 +1315,11 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
 
     def test_deadline_before_settle_invocation_remains_retryable(self):
         result = self.run_case("adopt-deadline-before-settle")
-        self.assertEqual(result["adoptionError"]["code"], "TARGET_ADOPTION_FAILED")
-        self.assertEqual(result["settleCallsAfterDeadline"], 0)
-        self.assertEqual(result["statusAfterDeadline"], "transferred")
-        self.assertEqual(result["adopted"]["status"], "adopted")
-        self.assertEqual(result["settleCalls"], 1)
-        self.assertEqual(result["snapshot"]["status"], "ready")
+        assert_fields(self, result, {
+            'adoptionError.code': 'TARGET_ADOPTION_FAILED', 'settleCallsAfterDeadline': 0,
+            'statusAfterDeadline': 'transferred', 'adopted.status': 'adopted', 'settleCalls': 1,
+            'snapshot.status': 'ready',
+        })
 
     def test_repository_entries_share_the_packaged_library_instances(self):
         code = """
@@ -1377,13 +1362,12 @@ for (const name of ['codex-connection', 'codex-session']) {
         result = self.restore_case("success")
         self.assertEqual(result["effects"], ["claim", "resume"])
         self.assertEqual((result["claimCalls"], result["resumeCalls"]), (1, 1))
-        self.assertEqual(result["restored"]["status"], "ready")
-        self.assertEqual(result["restored"]["sourceThreadId"], "target-1")
+        assert_fields(self, result, {'restored.status': 'ready', 'restored.sourceThreadId': 'target-1'})
         self.assertNotEqual(result["basis"]["token"], result["currentScope"]["token"])
-        self.assertEqual(result["turn"]["status"], "completed")
-        self.assertEqual(result["restoredTurnStarts"], 1)
-        self.assertEqual(result["oldWriter"], "SOURCE_SCOPE_CHANGED")
-        self.assertEqual(result["oldWriterExtraTurns"], 0)
+        assert_fields(self, result, {
+            'turn.status': 'completed', 'restoredTurnStarts': 1, 'oldWriter': 'SOURCE_SCOPE_CHANGED',
+            'oldWriterExtraTurns': 0,
+        })
         self.assertEqual(result["resumeParamsSeen"], {"threadId": "target-1", "excludeTurns": True, "cwd": "C:/restored",
             "sandbox": "read-only", "approvalPolicy": "never", "model": "restored-model",
             "modelProvider": "fixture", "config": {"model_reasoning_effort": "high"}})
@@ -1399,18 +1383,16 @@ for (const name of ['codex-connection', 'codex-session']) {
     def test_ordinary_source_restores_without_fabricating_a_transfer_or_new_thread(self):
         result = self.restore_case("source-success")
         self.assertNotIn("error", result)
-        self.assertEqual(result["original"]["status"], "completed")
-        self.assertEqual(result["restored"]["sourceThreadId"], "source-1")
-        self.assertEqual(result["restored"]["transfers"], [])
+        assert_fields(self, result, {
+            'original.status': 'completed', 'restored.sourceThreadId': 'source-1', 'restored.transfers': [],
+        })
         self.assertIsNone(result["adopted"])
-        self.assertEqual(result["resumeCalls"], 1)
-        self.assertEqual(result["claimCalls"], 1)
-        self.assertEqual(result["restoredTurnStarts"], 1)
-        self.assertEqual(result["effects"], ["claim", "resume"])
-        self.assertEqual(result["restoreReadParams"], [{"threadId": "source-1"}, {"threadId": "source-1"}])
+        assert_fields(self, result, {
+            'resumeCalls': 1, 'claimCalls': 1, 'restoredTurnStarts': 1, 'effects': ['claim', 'resume'],
+            'restoreReadParams': [{'threadId': 'source-1'}, {'threadId': 'source-1'}],
+        })
         self.assertEqual(sum(x["method"] == "thread/start" for x in result["oldCalls"]), 1)
-        self.assertEqual(result["oldWriterExtraTurns"], 0)
-        self.assertEqual(result["oldWriter"], "SOURCE_SCOPE_CHANGED")
+        assert_fields(self, result, {'oldWriterExtraTurns': 0, 'oldWriter': 'SOURCE_SCOPE_CHANGED'})
 
     def test_source_restore_requires_identity_origin_and_native_quiescence_before_claim(self):
         for mode in ("wrong-id", "same-connection", "ambiguous-origin", "origin-unverified", "origin-ref-missing",
@@ -1418,20 +1400,17 @@ for (const name of ['codex-connection', 'codex-session']) {
             with self.subTest(mode=mode):
                 result = self.restore_case("source-" + mode)
                 self.assertIn("error", result)
-                self.assertEqual(result["claimCalls"], 0)
-                self.assertEqual(result["resumeCalls"], 0)
-                self.assertEqual(result["restoredTurnStarts"], 0)
+                assert_fields(self, result, {'claimCalls': 0, 'resumeCalls': 0, 'restoredTurnStarts': 0})
 
     def test_source_restore_uncertain_effects_consume_the_old_basis_without_replay(self):
         for mode, code, resumes in (("claim-loss", "RESTORE_CLAIM_UNKNOWN", 0),
                                     ("resume-loss", "RESTORE_RESUME_UNKNOWN", 1)):
             with self.subTest(mode=mode):
                 result = self.restore_case("source-" + mode)
-                self.assertEqual(result["error"]["code"], code)
-                self.assertEqual(result["retry"], "RESTORE_PRECONDITION_FAILED")
-                self.assertEqual(result["claimCalls"], 1)
-                self.assertEqual(result["resumeCalls"], resumes)
-                self.assertEqual(result["restoredTurnStarts"], 0)
+                assert_fields(self, result, {
+                    'error.code': code, 'retry': 'RESTORE_PRECONDITION_FAILED', 'claimCalls': 1,
+                    'resumeCalls': resumes, 'restoredTurnStarts': 0,
+                })
                 self.assertNotEqual(result["basis"]["token"], result["currentScope"]["token"])
 
     def test_source_restore_post_verification_holds_tools_and_concurrent_scope_changes(self):
@@ -1439,50 +1418,46 @@ for (const name of ['codex-connection', 'codex-session']) {
                            ("scope-changed", "RESTORE_SCOPE_CHANGED")):
             with self.subTest(mode=mode):
                 result = self.restore_case("source-" + mode)
-                self.assertEqual(result["error"]["code"], code)
-                self.assertEqual(result["failedSession"]["status"], "failed")
-                self.assertEqual(result["resumeCalls"], 1)
-                self.assertEqual(result["restoredTurnStarts"], 0)
-                self.assertEqual(result["locked"], "SESSION_FAILED")
+                assert_fields(self, result, {
+                    'error.code': code, 'failedSession.status': 'failed', 'resumeCalls': 1,
+                    'restoredTurnStarts': 0, 'locked': 'SESSION_FAILED',
+                })
 
     def test_unknown_resume_claims_first_then_old_basis_cannot_replay(self):
         result = self.restore_case("resume-loss")
-        self.assertEqual(result["error"]["code"], "RESTORE_RESUME_UNKNOWN")
-        self.assertEqual(result["locked"], "SESSION_FAILED")
-        self.assertEqual(result["effects"], ["claim", "resume"])
-        self.assertEqual(result["retry"], "RESTORE_PRECONDITION_FAILED")
-        self.assertEqual(result["resumeCalls"], 1)
+        assert_fields(self, result, {
+            'error.code': 'RESTORE_RESUME_UNKNOWN', 'locked': 'SESSION_FAILED',
+            'effects': ['claim', 'resume'], 'retry': 'RESTORE_PRECONDITION_FAILED', 'resumeCalls': 1,
+        })
 
     def test_unknown_claim_rotates_fence_and_same_basis_cannot_replay_or_resume(self):
         result = self.restore_case("claim-loss")
-        self.assertEqual(result["error"]["code"], "RESTORE_CLAIM_UNKNOWN")
-        self.assertEqual(result["locked"], "SESSION_FAILED")
-        self.assertEqual(result["effects"], ["claim"])
-        self.assertEqual(result["retry"], "RESTORE_PRECONDITION_FAILED")
-        self.assertEqual(result["resumeCalls"], 0)
+        assert_fields(self, result, {
+            'error.code': 'RESTORE_CLAIM_UNKNOWN', 'locked': 'SESSION_FAILED', 'effects': ['claim'],
+            'retry': 'RESTORE_PRECONDITION_FAILED', 'resumeCalls': 0,
+        })
 
     def test_claim_loss_guard_runs_after_slow_completed_handoff(self):
         result = self.restore_case("claim-loss", slow_record_ms=4200)
-        self.assertEqual(result["original"]["status"], "transferred")
-        self.assertEqual(result["error"]["code"], "RESTORE_CLAIM_UNKNOWN")
-        self.assertEqual(result["claimCalls"], 1)
+        assert_fields(self, result, {
+            'original.status': 'transferred', 'error.code': 'RESTORE_CLAIM_UNKNOWN', 'claimCalls': 1,
+        })
         self.assertNotEqual(result["basis"]["token"], result["currentScope"]["token"])
-        self.assertEqual(result["retry"], "RESTORE_PRECONDITION_FAILED")
-        self.assertEqual(result["resumeCalls"], 0)
+        assert_fields(self, result, {'retry': 'RESTORE_PRECONDITION_FAILED', 'resumeCalls': 0})
 
     def test_native_tool_evidence_denial_after_resume_keeps_restored_executor_failed(self):
         result = self.restore_case("tools-denied")
-        self.assertEqual(result["error"]["code"], "RESTORE_POSTCHECK_DENIED")
-        self.assertEqual(result["failedSession"]["status"], "failed")
-        self.assertEqual(result["locked"], "SESSION_FAILED")
-        self.assertEqual(result["effects"], ["claim", "resume"])
+        assert_fields(self, result, {
+            'error.code': 'RESTORE_POSTCHECK_DENIED', 'failedSession.status': 'failed',
+            'locked': 'SESSION_FAILED', 'effects': ['claim', 'resume'],
+        })
 
     def test_scope_change_during_post_verification_prevents_ready_state(self):
         result = self.restore_case("scope-changed")
-        self.assertEqual(result["error"]["code"], "RESTORE_SCOPE_CHANGED")
-        self.assertEqual(result["failedSession"]["status"], "failed")
-        self.assertEqual(result["locked"], "SESSION_FAILED")
-        self.assertEqual(result["effects"], ["claim", "resume", "verifier-claim"])
+        assert_fields(self, result, {
+            'error.code': 'RESTORE_SCOPE_CHANGED', 'failedSession.status': 'failed',
+            'locked': 'SESSION_FAILED', 'effects': ['claim', 'resume', 'verifier-claim'],
+        })
         self.assertNotEqual(result["error"]["state"]["scope"]["token"],
                             result["error"]["state"]["finalScope"]["token"])
 
@@ -1490,42 +1465,41 @@ for (const name of ['codex-connection', 'codex-session']) {
         for mode in ("invalid-restore", "expired-restore"):
             with self.subTest(mode=mode):
                 result = self.restore_case(mode)
-                self.assertEqual(result["error"]["code"], "TypeError")
-                self.assertEqual(result["failedSession"]["status"], "restore-required")
-                self.assertEqual(result["locked"], "RESTORE_REQUIRED")
+                assert_fields(self, result, {
+                    'error.code': 'TypeError', 'failedSession.status': 'restore-required',
+                    'locked': 'RESTORE_REQUIRED',
+                })
                 self.assertEqual((result["claimCalls"], result["resumeCalls"]), (0, 0))
                 self.assertEqual(result["restoreReadParams"], [])
 
 
     def test_reentrant_owner_callback_failure_locks_outer_run(self):
         result = self.run_case('owner-reentrant')
-        self.assertEqual(result['error']['state']['status'], 'failed')
-        self.assertEqual(result['error']['code'], 'SERVER_REQUEST_FAILED')
-        self.assertEqual(result['snapshot']['failure']['cause']['code'], 'RUN_IN_PROGRESS')
-        self.assertEqual(result['snapshot']['pendingRequest']['method'], 'approval/request')
-        self.assertEqual(result['second'], 'SESSION_FAILED')
+        assert_fields(self, result, {
+            'error.state.status': 'failed', 'error.code': 'SERVER_REQUEST_FAILED',
+            'snapshot.failure.cause.code': 'RUN_IN_PROGRESS',
+            'snapshot.pendingRequest.method': 'approval/request', 'second': 'SESSION_FAILED',
+        })
         self.assertEqual(sum(frame.get('method') == 'turn/start' for frame in result['sent']), 1)
 
     def test_same_class_restore_verifier_error_cannot_authorize_a_turn(self):
         for mode in ('verifier-session-error', 'source-verifier-session-error'):
             with self.subTest(mode=mode):
                 result = self.restore_case(mode)
-                self.assertEqual(result['failedSession']['status'], 'failed')
-                self.assertEqual(result['locked'], 'SESSION_FAILED')
-                self.assertEqual(result['failedSession']['failure']['cause']['code'], 'CALLBACK_FAILURE')
-                self.assertEqual(result['claimCalls'], 1)
-                self.assertEqual(result['resumeCalls'], 1)
-                self.assertEqual(result['restoredTurnStarts'], 0)
+                assert_fields(self, result, {
+                    'failedSession.status': 'failed', 'locked': 'SESSION_FAILED',
+                    'failedSession.failure.cause.code': 'CALLBACK_FAILURE', 'claimCalls': 1, 'resumeCalls': 1,
+                    'restoredTurnStarts': 0,
+                })
                 self.assertEqual(result['failedSession']['lastSafeReceipt']['thread']['id'],
                                  'source-1' if mode.startswith('source-') else 'target-1')
 
     def test_same_class_settle_error_does_not_allow_settle_replay(self):
         result = self.run_case('adopt-session-error')
-        self.assertEqual(result['snapshot']['status'], 'failed')
-        self.assertEqual(result['snapshot']['failure']['cause']['code'], 'CALLBACK_FAILURE')
-        self.assertEqual(result['retry'], 'SESSION_FAILED')
-        self.assertEqual(result['settleCalls'], 1)
-        self.assertEqual(result['snapshot']['adoption']['transferId'], 'transfer-1')
+        assert_fields(self, result, {
+            'snapshot.status': 'failed', 'snapshot.failure.cause.code': 'CALLBACK_FAILURE',
+            'retry': 'SESSION_FAILED', 'settleCalls': 1, 'snapshot.adoption.transferId': 'transfer-1',
+        })
         self.assertNotIn('settleReceipt', result['snapshot']['adoption'])
         self.assertIsNone(result['finalScope']['activeTransferId'])
 

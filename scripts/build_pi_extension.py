@@ -20,7 +20,8 @@ NATIVE_CAPABILITIES = """## Coordinate in the active Pi session
 Use active tools and enabled Skills. Check `.pi/skills/` and `.agents/skills/`
 in trusted projects. RPC `get_commands` can lag edits. After a relevant change
 or resume, check the chosen Skill's current policy, text and needed files at
-its source. Use `/skill:name` for explicit-only Skills when authorized.
+its source. Leave user-only Skills to the user. For other explicit Skills,
+use `/skill:name` only with user delegation and permission from both Pi and the author.
 Try enabled alternatives and report gaps.
 
 Use `/resume` or `--session <path|id>` to resume saved work. For an independent

@@ -27,10 +27,14 @@ _MCP_FIXTURE_ROOT = Path(__file__).resolve().parents[2]
 if str(_MCP_FIXTURE_ROOT) not in sys.path:
     sys.path.insert(0, str(_MCP_FIXTURE_ROOT))
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
+    assert_fields, NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, completed_user_input, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
     hook_input_provenance, host_input_provenance, input_text, rollout_text_message, applied_settings, started_root, task_started,
 )
+
+
+def hook_context(reply):
+    return reply['hookSpecificOutput']['additionalContext']
 
 
 def expected_version_fields(snapshot):
@@ -69,13 +73,16 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         key = str(self.work).lower() if os.name == 'nt' else str(self.work)
         return self.state / (hashlib.sha256(key.encode()).hexdigest() + '.workspace-input-failure.json')
 
+    def assert_exit_ok(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def invoke(self, request, *, hook=False, success=True):
         request = {"session_id": getattr(self, 'session', 'test-session'), "cwd": str(self.work), **request}
         preload = ['--require', str(self.preload)] if hasattr(self, 'preload') else []
         result = self.run_node([*preload, str(RUNTIME), *(["--hook", request['hook_event_name']] if hook else [])],
             input_data=json.dumps(request))
         if success:
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_exit_ok(result)
             return json.loads(result.stdout)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         return result.stderr
@@ -83,8 +90,32 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
     def command(self, operation, *, success=True, **fields):
         return self.invoke({'op': operation, **fields}, success=success)
 
+    def read_native_input(self, **fields):
+        return self.command('read-native-input', **fields)
+
+    def command_at(self, operation, snapshot, **fields):
+        return self.command(operation, **expected_version_fields(snapshot), **fields)
+
     def event(self, name, **fields):
         return self.invoke({"hook_event_name": name, **fields}, hook=True)
+
+    def assert_empty_stop(self, **fields):
+        self.assertEqual(self.event('Stop', **fields), {})
+
+    def resume_session(self):
+        return self.event('SessionStart', source='resume')
+
+    def lock_receipt(self):
+        lock = Path(str(self.receipt_path()) + '.lock')
+        write_fixture_json(lock, {'pid': os.getpid()})
+        return lock
+
+    def reject_locked_prompt(self, prompt):
+        lock = self.lock_receipt()
+        try:
+            self.rejected_prompt(prompt)
+        finally:
+            lock.unlink()  # This test owns the still-live competing lock.
 
     def rejected_prompt(self, prompt, **fields):
         return self.invoke({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt, **fields},
@@ -109,8 +140,8 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
                 self.write_outputs(total=total)
             before = self.state_snapshot()
             for fields in ({}, {'stop_hook_active': True}, {'turn_id': 'a-different-turn'}):
-                self.assertEqual(self.event('Stop', **fields), {})
-            self.assertEqual(self.state_snapshot(), before)
+                self.assert_empty_stop(**fields)
+            self.assert_unchanged(before)
         receipt = self.read_receipt()
         self.assertNotIn('stopBudget', receipt)
         self.assertNotIn('stopContinuationHistory', receipt)
@@ -129,13 +160,13 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         write_fixture_json(receipt_file, receipt)
         before = self.state_snapshot()
         self.assertEqual(self.submit_prompt(reason, turn_id='old-callback'), {})
-        self.assertEqual(self.event('Stop'), {})
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_empty_stop()
+        self.assert_unchanged(before)
         self.submit_prompt('A genuine new decision.', turn_id='human-turn')
         current = self.status()
         after = self.state_snapshot()
         self.assertEqual(self.submit_prompt(reason), {})
-        self.assertEqual(self.state_snapshot(), after)
+        self.assert_unchanged(after)
         self.assertEqual(self.status(), current)
         saved = read_fixture_json(receipt_file)
         self.assertEqual(saved['stopBudget'], old_budget)
@@ -143,6 +174,9 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
 
     def status(self, *, success=True, **fields):
         return self.command('status', success=success, **fields)
+
+    def needs_native_replay(self):
+        return self.status()['needsNativeReplay']
 
     def test_status_distinguishes_missing_stored_receipt_from_failure_watermarks(self):
         receipt = self.receipt_path()
@@ -164,7 +198,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
                 self.assertTrue(current['needsNativeReplay'])
                 self.assertFalse(current['recoveryInputs']['available'])
                 self.assertNotIn('private-', json.dumps(current))
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
                 self.assertIn('native-replay', self.command('bind', epoch=current['epoch'],
                     expectedRevision=0, success=False))
 
@@ -206,12 +240,12 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.assertTrue(current['needsNativeReplay'])
         self.assertFalse(current['currentInputReconciled'])
         self.assertEqual(current['mode'], 'unbound')
-        page = self.command('read-native-input', session_id='fresh-session')
+        page = self.read_native_input(session_id='fresh-session')
         self.assertTrue(page['inputStatus']['needsNativeReplay'])
         self.assertEqual(page['entries'][0]['text'], prompt)
         self.assertEqual(page['entries'][0]['promptSha256'], hashlib.sha256(prompt.encode()).hexdigest())
         self.assertEqual(page['entries'][0]['source'], 'native-input-event')
-        notice = hint['hookSpecificOutput']['additionalContext']
+        notice = hook_context(hint)
         self.assertIn('quarantin', notice.lower())
         self.assertIn("the host's current native user input supplies the complete request", notice)
         self.assertIn('the required materials are available', notice)
@@ -220,7 +254,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
                         notice.index('When work depends on unresolved input'))
         self.assertLess(notice.index('hold the dependent steps'), notice.index('inspect_task_state/status'))
         self.assertIn('recovery token', notice)
-        self.assertEqual(self.event('Stop', session_id='fresh-session'), {})
+        self.assert_empty_stop(session_id='fresh-session')
         self.assertIn('native-replay', self.command('bind', session_id='fresh-session',
             epoch=current['epoch'], expectedRevision=0, success=False))
         self.assertEqual({name: (self.state/name).read_bytes() for name in prior_files}, prior_files)
@@ -228,18 +262,18 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.assertEqual(self.status()['epoch'], existing['epoch'])
         self.event('UserPromptSubmit', session_id='fresh-session', turn_id='fresh-turn', prompt=prompt,
             recovery_epoch=current['epoch'])
-        replayed = self.command('read-native-input', session_id='fresh-session')
+        replayed = self.read_native_input(session_id='fresh-session')
         self.assertFalse(replayed['inputStatus']['needsNativeReplay'])
         self.assertEqual([x['text'] for x in replayed['entries']], [prompt, prompt])
         self.assertEqual(replayed['entries'][1]['source'], 'retained-native-replay')
         self.assertEqual(replayed['entries'][1]['recoveryEpoch'], current['epoch'])
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.assertEqual(self.status()['mode'], 'paused')
 
     def test_quarantined_capture_preserves_pause_and_interruption_flags(self):
         self.bind()
         self.pause()
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         self.event('Interrupt')
         receipt = self.receipt_path()
         marker = write_failure_marker(receipt, 'lost-native-input')
@@ -249,7 +283,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         marker_bytes = marker.read_bytes()
         self.submit_prompt('Explain progress only; keep the pause.', turn_id='new-turn')
         current = self.status()
-        flags = self.command('read-native-input')['inputStatus']
+        flags = self.read_native_input()['inputStatus']
         for name in ('needsNativeReplay', 'needsResumeReconciliation', 'interrupted'):
             self.assertTrue(flags[name])
         self.assertFalse(current['hostObservationCurrent'])
@@ -261,7 +295,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.assertIn('native-replay-conflict', self.rejected_prompt('Earlier retained text',
             recovery_epoch=before['epoch']))
         self.assertEqual(self.status()['epoch'], current['epoch'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_delayed_startup_cannot_acknowledge_unidentified_input_loss(self):
         # Native run_turn error paths can submit/record input before consuming
@@ -281,17 +315,16 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
             input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup',
                 'session_id': target, 'cwd': str(self.work),
                 'model': 'test-model', 'turn_id': 'later-turn'}))
-        self.assertEqual(startup.returncode, 0, startup.stderr)
-        self.assertIn('Accord task entry:', json.loads(startup.stdout)['hookSpecificOutput']['additionalContext'])
+        self.assert_exit_ok(startup)
+        self.assertIn('Accord task entry:', hook_context(json.loads(startup.stdout)))
         self.assertEqual(self.state_snapshot(),
                          {**old_files, marker.name: marker_bytes})
         prompt = 'Continue; the earlier request still applies.'
         self.event('UserPromptSubmit', session_id=target, turn_id='later-turn', prompt=prompt)
         current = self.status(session_id=target)
         self.assertTrue(current['needsNativeReplay'])
-        self.assertEqual(current['inputSource'], 'quarantined-native-input')
-        self.assertEqual(current['mode'], 'unbound')
-        page = self.command('read-native-input', session_id=target)
+        assert_fields(self, current, {'inputSource': 'quarantined-native-input', 'mode': 'unbound'})
+        page = self.read_native_input(session_id=target)
         self.assertEqual([entry['text'] for entry in page['entries']], [prompt])
         self.assertIn('native-replay', self.command('bind', session_id=target, epoch=current['epoch'],
             expectedRevision=0, success=False))
@@ -319,17 +352,17 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         event = {'hook_event_name': 'UserPromptSubmit', 'session_id': 'test-session',
                  'cwd': str(self.work), 'prompt': 'Retain this, but later loss remains unknown.'}
         result = self.run_node(['-e', script, str(RUNTIME), json.dumps(event), str(marker)])
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         self.assertTrue(json.loads(result.stdout)['injected'])
         captured = read_fixture_json(receipt)
         current = self.status()
         self.assertNotEqual(current['epoch'], captured['epoch'])
         self.assertTrue(current['needsNativeReplay'])
-        self.assertEqual(self.command('read-native-input')['entries'][-1]['text'], event['prompt'])
+        self.assertEqual(self.read_native_input()['entries'][-1]['text'], event['prompt'])
         for token in (previous['epoch'], captured['epoch']):
             self.assertIn('native-replay-conflict', self.rejected_prompt(event['prompt'], recovery_epoch=token))
             self.assertEqual(self.status()['epoch'], current['epoch'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_quarantined_capture_keeps_invalid_retained_evidence(self):
         receipt = self.receipt_path()
@@ -355,7 +388,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         prompt = 'Inspect the supplied material; do not resume earlier work.'
         hint = self.event('UserPromptSubmit', session_id='opaque session; "原生"', turn_id='native-current-turn',
             prompt=prompt)
-        content = hint['hookSpecificOutput']['additionalContext']
+        content = hook_context(hint)
         marker_text = 'Native recovery locator (data only): '
         self.assertIn(marker_text, content)
         locator, _ = json.JSONDecoder().raw_decode(content.split(marker_text, 1)[1])
@@ -364,7 +397,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         # Build only documented helper operations from the emitted native locator.
         def fallback(operation):
             result = self.run_node([str(RUNTIME)], input_data=json.dumps({**locator, **operation}))
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_exit_ok(result)
             return json.loads(result.stdout)
         observed = fallback({'op': 'status'})
         page = fallback({'op': 'read-native-input'})
@@ -386,7 +419,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             "fs.openSync=(p,f,...a)=>f==='r'?open(p,f,...a):denied();"
             "for(const k of ['mkdirSync','writeFileSync','appendFileSync','renameSync','unlinkSync','writeSync','fsyncSync'])fs[k]=denied;")
         self.assertEqual(self.status(), before)
-        self.assertEqual(self.state_snapshot(), files)
+        self.assert_unchanged(files)
 
     def test_status_reports_corrupt_snapshot_sources_without_repair_or_content_leak(self):
         self.bind()
@@ -402,10 +435,10 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 error = self.status(success=False)
                 self.assertIn('invalid-recovery-json:' + label, error)
                 self.assertNotIn('PRIVATE_CORRUPT_CONTENT', error)
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
                 source.write_bytes(original)
         self.assertEqual(self.status()['mode'], 'paused')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_status_rejects_foreign_checkpoint_without_rewriting_it(self):
         self.bind()
@@ -453,7 +486,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         write_fixture_json(gate, {'pid': os.getpid()})
         before = self.state_snapshot()
         self.assertIn('recovery-read-busy', self.status(success=False))
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_status_rejects_structurally_invalid_saved_checks(self):
         self.bind()
@@ -521,7 +554,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertNotIn('UNRELATED_EXTENSION', json.dumps(result))
         self.assertEqual(result['hostObservation']['values']['model'], 'sample-model')
         self.assertEqual(len(result['checkpoint']['inputRevisions']), 1)
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_status_reports_inaccessible_state_directory_without_calling_it_missing(self):
         self.bind()
@@ -550,14 +583,14 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                     "fs.lstatSync=(p,...a)=>{if(String(p)===target)throw Object.assign(Error('denied'),{code:'EACCES'});return stat(p,...a)};")
                 try:
                     self.assertIn('EACCES', self.status(success=False))
-                    self.assertEqual(self.state_snapshot(), before)
+                    self.assert_unchanged(before)
                 finally:
                     del self.preload
                     lock.unlink()
 
     def pause(self, reason='User paused.'):
         current = self.status()
-        return self.command('pause', **expected_version_fields(current), reason=reason)
+        return self.command_at('pause', current, reason=reason)
 
     def bind(self, **fields):
         current = self.status()
@@ -573,8 +606,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
     def startup_guidance(self, source):
         result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
             input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': source}))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        self.assert_exit_ok(result)
+        return hook_context(json.loads(result.stdout))
 
     def test_compact_entry_reassesses_unfinished_work_without_waiting_for_user_input(self):
         label = 'Accord compaction review:'
@@ -601,7 +634,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertIn('do not adopt or retire parent task evidence', context)
         self.assertIn('confirm-takeover-and-single-writer-before-source-allocation-release', context)
         self.assertIn('receipt-is-not-takeover', context)
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         current = self.status()
         self.assertEqual(current['mode'], 'paused')
         self.assertTrue(current['needsNativeReplay'])
@@ -645,8 +678,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 
     def packaged_context(self, package, source):
         result = self.run_packaged_entry(package, source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        self.assert_exit_ok(result)
+        return hook_context(json.loads(result.stdout))
 
     def assert_specialist_links(self, package, context):
         entry = package / COORDINATION_ENTRY
@@ -665,7 +698,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         text = entry.read_text(encoding='utf-8')
         entry.write_text(text + '\nEntry-source-counterexample.\n', encoding='utf-8')
         result = self.read_packaged_guidance(package)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         context = result.stdout.decode('utf-8')
         self.assertIn('Entry-source-counterexample.', context)
         for name in SPECIALISTS:
@@ -722,7 +755,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 result = self.run_packaged_entry(package, 'fork')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b'', 'never emit a truncated foundation or entry')
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
 
     def test_long_multibyte_package_root_keeps_resolvable_skill_links(self):
         package = self.root / ('维护' * 36) / ('候选' * 36)
@@ -759,7 +792,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(hashlib.sha256(original).hexdigest(),
                          'eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c')
         result = self.read_packaged_guidance(package)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         self.assertEqual(result.stdout.count(original), 1)
         chinese = foundation.with_name('meta-guidance.zh-CN.md').read_bytes()
         self.assertNotIn(chinese, result.stdout, 'Chinese translation remains demand-driven')
@@ -777,11 +810,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         original = (CODEX_PACKAGE / FOUNDATION).read_bytes().decode('utf-8')
         startup = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
             input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
-        self.assertEqual(startup.returncode, 0, startup.stderr)
-        entry = json.loads(startup.stdout)['hookSpecificOutput']['additionalContext']
+        self.assert_exit_ok(startup)
+        entry = hook_context(json.loads(startup.stdout))
         self.assertEqual(entry.count(original), 1)
         for text in ('First actual request.', 'A changed request with current guidance.'):
-            notice = self.submit_prompt(text)['hookSpecificOutput']['additionalContext']
+            notice = hook_context(self.submit_prompt(text))
             self.assertEqual(notice.count(original), 0, 'state capture must not repeat the foundation')
             self.assertNotIn('# Coordinate the current task', notice)
             self.assertIn('does not establish', notice)
@@ -789,7 +822,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertIn('missing or changed', notice)
             self.assertIn('Native input receipt:', notice)
             self.assertIn('deliver-demand-driven-outcome', notice)
-            self.assertEqual(self.command('read-native-input')['entries'][-1]['text'], text)
+            self.assertEqual(self.read_native_input()['entries'][-1]['text'], text)
 
     def test_missing_or_invalid_guidance_does_not_corrupt_input_capture(self):
         package = shutil.copytree(CODEX_PACKAGE, self.root / 'independent-input-package')
@@ -803,11 +836,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             result = self.run_node([str(module), '--hook', 'UserPromptSubmit'],
                 input_data=json.dumps({'hook_event_name': 'UserPromptSubmit', 'session_id': 'test-session',
                     'cwd': str(self.work), 'prompt': 'Preserve this actual input.'}))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('does not establish', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
+            self.assert_exit_ok(result)
+            self.assertIn('does not establish', hook_context(json.loads(result.stdout)))
             observed = self.status()
             self.assertFalse(observed['needsNativeReplay'])
-            self.assertEqual(self.command('read-native-input')['entries'][-1]['text'], 'Preserve this actual input.')
+            self.assertEqual(self.read_native_input()['entries'][-1]['text'], 'Preserve this actual input.')
             entry = self.run_node([str(package / 'runtime/accord-hook.cjs')],
                 input_data=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
             self.assertNotEqual(entry.returncode, 0)
@@ -819,7 +852,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         checkpoint = state_file.read_bytes()
         marker = self.workspace_failure_marker()
         write_fixture_json(marker, {'schema': 1, 'generation': 'prior-loss'})
-        notice = self.submit_prompt('Inspect only; do not resume.')['hookSpecificOutput']['additionalContext']
+        notice = hook_context(self.submit_prompt('Inspect only; do not resume.'))
         self.assertNotIn('# Idea-Driven Long-Term Evolution Meta-Guidance Framework', notice)
         self.assertNotIn('# Coordinate the current task', notice)
         self.assertIn('does not establish', notice)
@@ -842,20 +875,20 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
                 input_data=json.dumps(event))
             if identity.get('agent_id'):
-                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_exit_ok(result)
                 output = json.loads(result.stdout)['hookSpecificOutput']
                 self.assertEqual(output['hookEventName'], 'SubagentStart')
                 self.assertEqual(output['additionalContext'].count(original), 1)
                 self.assertIn('leave the parent checkpoint unchanged', output['additionalContext'])
             else:
                 self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(self.state_snapshot(), before)
+            self.assert_unchanged(before)
         blocked = self.root / 'not-state-storage'
         blocked.write_bytes(b'original unrelated file')
         self.environment['YIYUAN_ACCORD_TASK_STATE_DIR'] = str(blocked)
         result = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],
             input_data=json.dumps({'hook_event_name':'SubagentStart','agent_id':'synthetic-child','agent_type':'worker'}))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         self.assertEqual(blocked.read_bytes(), b'original unrelated file')
 
     def test_meta_payload_limits_are_positive_for_each_full_entry_handler(self):
@@ -872,7 +905,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             "const m=require(process.argv[1]); console.log(m.limitEntryContext('x'.repeat(16000)).length); "
             "try {m.limitEntryContext('x'.repeat(16001));process.exit(2)}catch(e){if(e.message!=='entry-guidance-unavailable')throw e}",
             str(RUNTIME)], capture_output=True, text=True, cwd=self.work, timeout=10)
-        self.assertEqual(result.returncode,0,result.stderr)
+        self.assert_exit_ok(result)
         self.assertEqual(result.stdout.strip(),'16000')
         # Oversized Skill bytes fail before the entry emits partial guidance.
         package = shutil.copytree(CODEX_PACKAGE, self.root / 'large-entry')
@@ -905,18 +938,18 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 input=json.dumps({'hook_event_name': 'SessionStart', 'source': source}),
                 text=True, encoding='utf-8', capture_output=True, env=self.environment,
                 cwd=self.work, timeout=10)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('Accord task entry:', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
+            self.assert_exit_ok(result)
+            self.assertIn('Accord task entry:', hook_context(json.loads(result.stdout)))
         error = self.rejected_prompt('Continue.')
         self.assertIn('unbound-native-input', error)
         self.assertIn('freshness is unknown', error)
         del self.preload
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         self.command('recover-lock', lock='input')
         current = self.status()
         self.assertTrue(current['needsNativeReplay'])
         self.assertEqual(current['checkpoint'], before_checkpoint)
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_subagent_user_input_preserves_root_receipt_and_paused_checkpoint(self):
         self.bind(unresolved=['Root approval is still required.'])
@@ -925,11 +958,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         for child in ['child-one', 'child-two']:
             self.event('UserPromptSubmit', agent_id=child, agent_type='worker',
                        turn_id='child-turn', prompt='Deliver the child task only.')
-            self.assertEqual(self.state_snapshot(), before)
+            self.assert_unchanged(before)
         current = self.status()
         self.assertEqual(current['mode'], 'paused')
         self.assertEqual(current['checkpoint']['unresolved'], ['Root approval is still required.'])
-        self.assertNotIn('child', json.dumps(self.command('read-native-input')))
+        self.assertNotIn('child', json.dumps(self.read_native_input()))
 
     def test_subagent_user_input_does_not_create_root_state_at_its_cwd(self):
         child_work = self.root / 'child-work'
@@ -937,11 +970,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         before = self.state_snapshot()
         self.event('UserPromptSubmit', cwd=str(child_work), agent_id='child-one',
                    agent_type='worker', prompt='Work independently in this child directory.')
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_unknown_subagent_identity_cannot_be_captured_as_fresh_root_input(self):
         self.bind(unresolved=['Root work remains.'])
-        before = self.command('read-native-input')
+        before = self.read_native_input()
         for identity in [{'agent_type': 'worker'}, {'agent_id': 'child-one'},
                          {'agent_id': 'child-one', 'agent_type': ' '},
                          {'agent_id': 'child-one', 'agent_type': 1}]:
@@ -952,7 +985,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 current = self.status()
                 self.assertTrue(current['needsNativeReplay'])
                 self.assertEqual(current['checkpoint']['unresolved'], ['Root work remains.'])
-                after = self.command('read-native-input')
+                after = self.read_native_input()
                 self.assertEqual(after['entries'], before['entries'])
                 self.assertNotEqual(after['receiptEpoch'], before['receiptEpoch'])
 
@@ -974,7 +1007,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b'')
                 self.assertIn(b'invalid-utf8-input', result.stderr)
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
 
     def test_malformed_utf8_input_hook_preserves_original_and_marks_loss(self):
         self.bind()
@@ -990,7 +1023,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertIn(b'invalid-utf8-input', result.stderr)
         self.assertEqual(checkpoint.read_bytes(), before_state)
         self.assertEqual(receipt.read_bytes(), before_input)
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_entry_hook_rejects_malformed_utf8_without_guidance_or_state_write(self):
         before = self.state_snapshot()
@@ -1000,7 +1033,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b'')
         self.assertIn(b'invalid entry hook input', result.stderr)
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_malformed_utf8_saved_state_is_rejected_without_rewriting_it(self):
         self.bind(result='BYTE-MARKER')
@@ -1009,7 +1042,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         before = self.state_snapshot()
         error = self.status(success=False)
         self.assertIn('invalid-recovery-json:checkpoint', error)
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_malformed_utf8_output_json_cannot_satisfy_a_predicate(self):
         self.bind()
@@ -1027,7 +1060,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                  'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}
         result = self.run_node([str(RUNTIME), '--hook', 'UserPromptSubmit'],
             input_data=json.dumps(event, ensure_ascii=False).encode('utf-8'), encoding=None)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         receipt = self.read_receipt()
         self.assertEqual(receipt['nativeInputs'][-1]['prompt'], prompt)
 
@@ -1041,7 +1074,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         result = self.submit_with_preload(preload)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.assertNotIn('private-transport-detail', result.stderr)
         self.assertEqual(checkpoint.read_bytes(), before)
         self.assertNotEqual(self.event('Stop').get('decision'), 'block')
@@ -1053,7 +1086,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         result = self.submit_with_preload(preload)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.assertNotEqual(self.event('Stop').get('decision'), 'block')
 
     def test_non_hook_stream_failure_does_not_invalidate_native_input(self):
@@ -1068,7 +1101,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                 result = self.run_node(['--require', str(preload), str(RUNTIME)], input_data='{}')
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn('private-transport-detail', result.stderr)
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
 
     def test_failed_hook_stream_ignores_late_data_and_reports_loss_once(self):
         receipt = self.receipt_path()
@@ -1087,7 +1120,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(result.stderr.count('native-input-read-failed'), 1)
         self.assertNotIn('private-transport-detail', result.stderr)
         self.assertEqual(receipt.read_bytes(), before)
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_interactive_stdin_fails_promptly_without_waiting_or_mutating_task_state(self):
         preload = self.root / 'interactive-stdin.cjs'
@@ -1105,7 +1138,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             if process.poll() is None:
                 process.kill()
                 process.communicate()
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         help_result = self.run_node(['--require', str(preload), str(RUNTIME), '--help'], timeout=3)
         self.assertEqual(help_result.returncode, 0)
         self.assertIn('status', json.loads(help_result.stdout))
@@ -1120,14 +1153,14 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.submit_prompt(correction)
         before = self.state_snapshot()
         self.event('SessionStart', source='compact')
-        page = self.command('read-native-input')
+        page = self.read_native_input()
         self.assertEqual([row['text'] for row in page['entries']][1:], [goal, correction])
         self.assertIsNone(page['next'])
         status = self.status()
         self.assertEqual(status['mode'], 'paused')
         self.assertFalse(status['currentInputReconciled'])
         self.assertEqual(status['checkpoint']['unresolved'], ['Await the requested review.'])
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_native_text_read_needs_no_filesystem_writes(self):
         self.bind(unresolved=['Decision pending.'])
@@ -1139,11 +1172,11 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             "const deny=()=>{throw Object.assign(new Error('read-only filesystem'),{code:'EROFS'});};"
             "fs.openSync=(p,f,...a)=>f==='r'?open(p,f,...a):deny();"
             "for(const k of ['writeSync','writeFileSync','mkdirSync','renameSync','unlinkSync'])fs[k]=deny;")
-        page = self.command('read-native-input')
+        page = self.read_native_input()
         self.assertTrue(page['available'])
         self.assertEqual(page['entries'][0]['text'],
                          'Deliver both files from the source and preserve the input.')
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_native_text_read_preserves_existing_publication_locks(self):
         receipt = self.receipt_path()
@@ -1152,8 +1185,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             with self.subTest(lock=lock.name):
                 write_fixture_json(lock, {'pid': os.getpid()})
                 before = self.state_snapshot()
-                self.assertIn('input-read-busy', self.command('read-native-input', success=False))
-                self.assertEqual(self.state_snapshot(), before)
+                self.assertIn('input-read-busy', self.read_native_input(success=False))
+                self.assert_unchanged(before)
                 lock.unlink()
 
     def test_native_text_read_rejects_changed_receipt_or_failure_evidence(self):
@@ -1170,9 +1203,9 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
                        "fs.writeFileSync(failure,JSON.stringify({schema:1,generation:'concurrent-failure'}));")
                     + "}return b;};")
                 self.assertIn('input-changed-during-read',
-                              self.command('read-native-input', success=False))
+                              self.read_native_input(success=False))
         del self.preload
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.assertEqual(json.loads(failure.read_text())['generation'], 'concurrent-failure')
 
     def test_native_text_read_rejects_publication_started_during_read(self):
@@ -1183,7 +1216,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             f"const target={json.dumps(str(receipt))},lock={json.dumps(str(lock))};"
             "fs.readFileSync=(p,...a)=>{const b=read(p,...a);if(String(p)===target)"
             "fs.writeFileSync(lock,JSON.stringify({pid:process.pid}));return b;};")
-        self.assertIn('input-read-busy', self.command('read-native-input', success=False))
+        self.assertIn('input-read-busy', self.read_native_input(success=False))
         self.assertTrue(lock.exists())
 
     def test_native_text_paging_preserves_unicode_and_captured_order(self):
@@ -1207,7 +1240,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertIn('invalid-input-page', self.invoke({'op': 'read-native-input', **fields}, success=False))
 
     def test_helper_input_cursor_pins_the_receipt_across_corrections(self):
-        first = self.command('read-native-input', maxChars=1)
+        first = self.read_native_input(maxChars=1)
         cursor = first['next']
         self.assertEqual(cursor['expectedReceiptEpoch'], first['receiptEpoch'])
         request = {'op': 'read-native-input', **cursor, 'maxChars': 1}
@@ -1216,10 +1249,10 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.submit_prompt('Hold the next operation.')
         before = self.state_snapshot()
         self.assertIn('captured-input-basis-changed', self.invoke(request, success=False))
-        latest = self.command('read-native-input', index=1)
+        latest = self.read_native_input(index=1)
         self.assertEqual(latest['entries'][0]['text'], 'Hold the next operation.')
         self.assertNotEqual(latest['receiptEpoch'], first['receiptEpoch'])
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_legacy_receipt_does_not_invent_missing_native_text(self):
         path = self.receipt_path()
@@ -1227,25 +1260,25 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         del legacy['nativeInputs']
         write_fixture_json(path, legacy)
         before = path.read_bytes()
-        page = self.command('read-native-input')
+        page = self.read_native_input()
         self.assertFalse(page['available'])
         self.assertEqual(page['entries'], [])
         self.assertEqual(path.read_bytes(), before)
         self.submit_prompt('A newly captured side question.')
-        page = self.command('read-native-input')
+        page = self.read_native_input()
         self.assertEqual(page['coverage'], 'captured-hook-inputs-only')
         self.assertEqual([row['text'] for row in page['entries']], ['A newly captured side question.'])
 
     def test_host_continuation_is_not_retained_as_a_new_user_request(self):
         self.bind()
         continuation = self.legacy_callback()
-        original = self.command('read-native-input')['entries']
+        original = self.read_native_input()['entries']
         self.submit_prompt(continuation)
-        self.assertEqual(self.command('read-native-input')['entries'], original)
-        self.event('SessionStart', source='resume')
+        self.assertEqual(self.read_native_input()['entries'], original)
+        self.resume_session()
         recovery_epoch = self.status()['epoch']
         self.submit_prompt('Actual retained native input.', recovery_epoch=recovery_epoch)
-        page = self.command('read-native-input')
+        page = self.read_native_input()
         self.assertEqual(page['entries'][-1]['source'], 'retained-native-replay')
         self.assertEqual(page['entries'][-1]['text'], 'Actual retained native input.')
         self.assertEqual(page['entries'][-1]['recoveryEpoch'], recovery_epoch)
@@ -1266,16 +1299,16 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(path.read_bytes(), before)
         self.assertIn('recovery-read-busy', self.status(success=False))
         self.command('recover-lock', lock='input')
-        page = self.command('read-native-input', index=2, maxChars=1)
+        page = self.read_native_input(index=2, maxChars=1)
         self.assertEqual(page['entries'][0]['text'], 'b')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.submit_prompt('Finish the approved delivery.', recovery_epoch=self.status()['epoch'])
         self.bind()
         self.event('SessionEnd')
         self.assertEqual(self.status()['recoveryInputs']['count'], 4)
         self.write_outputs()
         current = self.status()
-        self.command('retire', **expected_version_fields(current))
+        self.command_at('retire', current)
         self.assertFalse(list(self.state.glob('*.input.json')))
 
     def test_corrupt_retained_text_is_not_returned_or_repaired_by_readback(self):
@@ -1284,13 +1317,13 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         value['nativeInputs'][0]['prompt'] = 'Corrupted goal and authority.'
         write_fixture_json(path, value)
         before = path.read_bytes()
-        self.assertIn('invalid-retained-input', self.command('read-native-input', success=False))
+        self.assertIn('invalid-retained-input', self.read_native_input(success=False))
         self.assertEqual(path.read_bytes(), before)
         value['nativeInputs'][0]['promptSha256'] = hashlib.sha256(value['nativeInputs'][0]['prompt'].encode()).hexdigest()
         value['nativeInputs'][0]['recoveryEpoch'] = 'contradictory-replay-identity'
         write_fixture_json(path, value)
         before = path.read_bytes()
-        self.assertIn('invalid-retained-input', self.command('read-native-input', success=False))
+        self.assertIn('invalid-retained-input', self.read_native_input(success=False))
         self.assertEqual(path.read_bytes(), before)
 
     def test_full_input_receipt_rejects_capture_without_silently_dropping_history(self):
@@ -1306,7 +1339,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(path.read_bytes(), before)
         self.assertIn('recovery-read-busy', self.status(success=False))
         self.command('recover-lock', lock='input')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.assertEqual(self.status()['recoveryInputs']['count'], 69)
         # The recovery-only capture path keeps the same bound and old bytes.
         quarantined_before = path.read_bytes()
@@ -1316,8 +1349,8 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
     def test_unbound_input_retirement_removes_text_without_touching_other_sessions(self):
         self.event('UserPromptSubmit', session_id='other-session', prompt='Other task data.')
         self.event('SessionEnd')
-        self.assertIn('native-user-input-receipt-missing', self.command('read-native-input', success=False))
-        other = self.command('read-native-input', session_id='other-session')
+        self.assertIn('native-user-input-receipt-missing', self.read_native_input(success=False))
+        other = self.read_native_input(session_id='other-session')
         self.assertEqual([row['text'] for row in other['entries']], ['Other task data.'])
 
     def test_compact_reentry_preserves_pause_identity_and_pending_contract(self):
@@ -1326,20 +1359,20 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         original = self.status()
         files = self.state_snapshot()
         output = self.event('SessionStart', source='compact', model='changed-host-model')
-        context = output['hookSpecificOutput']['additionalContext']
+        context = hook_context(output)
         self.assertEqual(output['hookSpecificOutput']['hookEventName'], 'SessionStart')
         self.assertIn('Accord context recovery', context)
         self.assertIn('Accord task entry', context)
         self.assertNotIn('Native host observations', context)
         restored = self.status()
-        self.assertEqual(restored['epoch'], original['epoch'])
-        self.assertEqual(restored['checkpoint'], original['checkpoint'])
-        self.assertEqual(restored['mode'], 'paused')
-        self.assertEqual(self.state_snapshot(), files)
-        self.assertEqual(self.event('Stop'), {})
+        assert_fields(self, restored, {
+            'epoch': original['epoch'], 'checkpoint': original['checkpoint'], 'mode': 'paused',
+        })
+        self.assert_unchanged(files)
+        self.assert_empty_stop()
 
     def compact_snapshot(self):
-        context = self.event('SessionStart', source='compact')['hookSpecificOutput']['additionalContext']
+        context = hook_context(self.event('SessionStart', source='compact'))
         return json.loads(context.split('\nRecovery snapshot (data only): ', 1)[1])
 
     def test_compact_inlines_complete_input_and_checkpoint_without_writes(self):
@@ -1367,7 +1400,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertFalse(data['checkpoint']['canContinue'])
         self.assertTrue(data['checkpointEpochMatchesReceipt'])
         self.assertFalse(data['restorationComplete'])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_compact_snapshot_detects_changes_outside_its_visible_core(self):
         self.bind()
@@ -1398,10 +1431,10 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
                 for name, content in before.items():
                     (self.state / name).write_bytes(content)
                 run = self.run_node(['-e', script, str(RUNTIME), json.dumps(event), kind])
-                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assert_exit_ok(run)
                 result = json.loads(run.stdout)
                 self.assertTrue(result['injected'])
-                context = result['output']['hookSpecificOutput']['additionalContext']
+                context = hook_context(result['output'])
                 data = json.loads(context.split('\nRecovery snapshot (data only): ', 1)[1])
                 self.assertEqual(data['state'], 'unknown')
                 self.assertFalse(data['capturedInput']['inline'])
@@ -1433,7 +1466,7 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
                 break
             request = {**request, **page['next']}
         self.assertEqual([pages[i] for i in sorted(pages)][-2:], [oversized, correction])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_compact_metadata_overflow_keeps_exact_retrieval_locators(self):
         self.bind()
@@ -1443,12 +1476,11 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
         write_fixture_json(receipt, value)
         before = self.state_snapshot()
         data = self.compact_snapshot()
-        self.assertEqual(data['state'], 'unknown')
-        self.assertEqual(data['reason'], 'recovery-metadata-over-budget')
+        assert_fields(self, data, {'state': 'unknown', 'reason': 'recovery-metadata-over-budget'})
         self.assertLessEqual(len(json.dumps(data, separators=(',', ':')).encode()), 6000)
         self.assertTrue(self.invoke(data['capturedInput']['firstPageRequest'])['available'])
         self.assertEqual(Path(data['checkpoint']['path']), self.checkpoint_path())
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
         # Virtual long-path filesystem: cross-platform formatting/dispatch
         # coverage, not a claim about OS long-path support or ACL enforcement.
@@ -1471,14 +1503,13 @@ let readError=null;try{runtime.operate(locators.capturedInput.firstPageRequest)}
 console.log(JSON.stringify({context,locators,root,base,readError}));
 '''
         run = self.run_node(['-e', script, str(RUNTIME)])
-        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assert_exit_ok(run)
         result = json.loads(run.stdout)
         data = json.loads(result['context'].split('\nRecovery snapshot (data only): ', 1)[1])
         self.assertEqual(data['reason'], 'recovery-locators-over-budget')
         self.assertLessEqual(len(json.dumps(data).encode()), 6000)
         request = result['locators']['capturedInput']['firstPageRequest']
-        self.assertEqual(request['cwd'], result['root'])
-        self.assertEqual(request['session_id'], 'long-session')
+        assert_fields(self, request, {'cwd': result['root'], 'session_id': 'long-session'})
         self.assertEqual(Path(result['locators']['checkpoint']['path']).parent, Path(result['base']))
         self.assertEqual(result['readError'], 'native-user-input-receipt-missing')
 
@@ -1491,31 +1522,26 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertFalse(data['checkpointEpochMatchesReceipt'])
         self.assertFalse(data['capturedInput']['inline'])
         self.assertFalse(data['checkpoint']['canContinue'])
-        self.assertEqual(before, self.state_snapshot())
-        self.event('SessionStart', source='resume')
+        self.assert_unchanged(before)
+        self.resume_session()
         data = self.compact_snapshot()
         self.assertTrue(data['inputFlags']['needsResumeReconciliation'])
         self.assertFalse(data['checkpointEpochMatchesReceipt'])
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid':os.getpid()})
-        try:
-            self.rejected_prompt('Uncaptured change.')
-        finally:
-            lock.unlink()
+        self.reject_locked_prompt('Uncaptured change.')
         before = self.state_snapshot()
         data = self.compact_snapshot()
         self.assertTrue(data['inputFlags']['needsNativeReplay'])
         self.assertFalse(data['capturedInput']['inline'])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_compact_without_input_receipt_does_not_manufacture_state(self):
         files = self.state_snapshot()
         output = self.event('SessionStart', source='compact', session_id='new-unbound-session')
-        context = output['hookSpecificOutput']['additionalContext']
+        context = hook_context(output)
         self.assertIn('Accord context recovery', context)
         self.assertIn('unknown', context)
         self.assertNotIn('Native input receipt:', context)
-        self.assertEqual(self.state_snapshot(), files)
+        self.assert_unchanged(files)
 
     def test_compact_reentry_does_not_clear_an_interruption(self):
         self.bind()
@@ -1523,56 +1549,51 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         files = self.state_snapshot()
         original = self.status()
         self.event('SessionStart', source='compact')
-        self.assertEqual(self.state_snapshot(), files)
+        self.assert_unchanged(files)
         self.assertEqual(self.status(), original)
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_compact_read_failure_does_not_fabricate_native_input_loss(self):
         self.bind()
         self.pause()
         files = self.state_snapshot()
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid':os.getpid()})
+        lock = self.lock_receipt()
         try:
             output = self.event('SessionStart', source='compact')
-            self.assertIn('unknown', output['hookSpecificOutput']['additionalContext'])
+            self.assertIn('unknown', hook_context(output))
         finally:
             lock.unlink()
-        self.assertEqual(self.state_snapshot(), files)
-        self.assertFalse(self.status()['needsNativeReplay'])
+        self.assert_unchanged(files)
+        self.assertFalse(self.needs_native_replay())
 
     def test_compact_reentry_preserves_existing_input_loss_quarantine(self):
         self.bind()
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid':os.getpid()})
-        try:
-            self.rejected_prompt('Changed scope.')
-        finally:
-            lock.unlink()
+        self.reject_locked_prompt('Changed scope.')
         original = self.status()
         self.assertTrue(original['needsNativeReplay'])
         files = self.state_snapshot()
-        context = self.event('SessionStart', source='compact')['hookSpecificOutput']['additionalContext']
+        context = hook_context(self.event('SessionStart', source='compact'))
         self.assertIn('unknown', context)
         self.assertNotIn('Native input receipt:', context)
-        self.assertEqual(self.state_snapshot(), files)
+        self.assert_unchanged(files)
         self.assertEqual(self.status(), original)
 
     def test_rebinding_after_side_question_preserves_pause_and_unfinished_contract(self):
         self.bind(unresolved=['Operating facts still need confirmation.'])
         self.pause('User paused execution pending review.')
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         self.submit_prompt('Explain progress and adjust the plan to 70; execution remains paused.')
         outputs = [{'path': 'summary.json', 'json': {'/total': 70}}, {'path': 'details.csv'}]
         rebound = self.bind(outputs=outputs, revisionReason='The user corrected the planned total; the pause remains in force.')
         self.assertEqual(rebound['mode'], 'paused')
         checked = self.status()
-        self.assertEqual(checked['mode'], 'paused')
-        self.assertEqual(checked['checkpoint']['reason'], 'User paused execution pending review.')
-        self.assertEqual(checked['checkpoint']['outputs'], outputs)
-        self.assertEqual(checked['checkpoint']['unresolved'], ['Operating facts still need confirmation.'])
+        assert_fields(self, checked, {
+            'mode': 'paused', 'checkpoint.reason': 'User paused execution pending review.',
+            'checkpoint.outputs': outputs,
+            'checkpoint.unresolved': ['Operating facts still need confirmation.'],
+        })
         self.assertTrue(checked['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.event('SessionEnd')
         self.assertEqual(self.status()['checkpoint'], checked['checkpoint'])
         self.assertFalse((self.work / 'summary.json').exists())
@@ -1583,16 +1604,15 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.pause()
         paused = self.status()
         before = self.state_snapshot()
-        self.assertIn('paused-task', self.command('retire', **expected_version_fields(paused), success=False))
-        self.assertEqual(self.state_snapshot(), before)
+        self.assertIn('paused-task', self.command_at('retire', paused, success=False))
+        self.assert_unchanged(before)
         self.submit_prompt('Resume the approved work and finish the verified local delivery.')
         reason = 'The current user input explicitly resumes this paused local delivery.'
         self.assertEqual(self.bind(resumeReason=reason)['mode'], 'active')
         resumed = self.status()
-        self.assertEqual(resumed['mode'], 'active')
-        self.assertEqual(resumed['checkpoint']['resumeReason'], reason)
+        assert_fields(self, resumed, {'mode': 'active', 'checkpoint.resumeReason': reason})
         self.assertIsNone(resumed['checkpoint']['reason'])
-        self.assertTrue(self.command('retire', **expected_version_fields(resumed))['retired'])
+        self.assertTrue(self.command_at('retire', resumed)['retired'])
         self.assertEqual(list(self.state.iterdir()), [])
 
     def test_invalid_resume_disposition_preserves_existing_state(self):
@@ -1603,7 +1623,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                        outputs=active['checkpoint']['outputs'], nextAction='Continue if allowed', canContinue=True)
         before = self.state_snapshot()
         self.assertIn('resume', self.invoke({**request, 'resumeReason': 'No pause exists.'}, success=False))
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         self.pause()
         paused = self.status()
         request['expectedRevision'] = paused['revision']
@@ -1611,17 +1631,16 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         for reason in ('', ' ', None, False, 'x' * 2049):
             with self.subTest(reason=repr(reason)[:20]):
                 self.assertIn('resume', self.invoke({**request, 'resumeReason': reason}, success=False))
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
 
     def test_recorded_unresolved_work_survives_green_files_and_prevents_retirement(self):
         question = 'Verify the operating instructions against the actual tool.'
         self.bind(unresolved=[question])
         self.write_outputs()
         current = self.status()
-        self.assertEqual(current['checkpoint']['unresolved'], [question])
-        self.assertEqual(current['inspection']['status'], 'unresolved')
+        assert_fields(self, current, {'checkpoint.unresolved': [question], 'inspection.status': 'unresolved'})
         self.assertTrue(all(row['matched'] for row in current['inspection']['outputs']))
-        self.assertIn('unmet-output-cannot-retire', self.command('retire', **expected_version_fields(current),
+        self.assertIn('unmet-output-cannot-retire', self.command_at('retire', current,
             success=False))
         first = self.event('Stop')
         self.assertEqual(first, {})
@@ -1636,11 +1655,11 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         contexts = [self.startup_guidance(source) for source in ('startup', 'clear', 'resume', 'compact')]
         self.event('SessionStart', source='compact')
         self.assertEqual(self.compact_snapshot()['checkpoint']['value']['unresolved'], [gap])
-        self.assertEqual(self.state_snapshot(), before)
-        self.event('SessionStart', source='resume')
-        notice = self.submit_prompt(
+        self.assert_unchanged(before)
+        self.resume_session()
+        notice = hook_context(self.submit_prompt(
             'Apply the revised acceptance baseline to the existing release and its consumers.'
-        )['hookSpecificOutput']['additionalContext']
+        ))
         self.assertIn('Reuse applicable guidance already supplied', notice)
         self.assertIn('missing or changed guidance', notice)
         self.assertIn('existing unfinished checkpoint remains', notice)
@@ -1655,21 +1674,19 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.bind()  # A refreshed input cannot silently drop the inherited impact gap.
         current = self.status()
         self.assertTrue(all(row['matched'] for row in current['inspection']['outputs']))
-        self.assertEqual(current['inspection']['status'], 'unresolved')
-        self.assertEqual(current['checkpoint']['unresolved'], [gap])
-        self.assertIn('unmet-output-cannot-retire', self.command('retire', **expected_version_fields(current),
+        assert_fields(self, current, {'inspection.status': 'unresolved', 'checkpoint.unresolved': [gap]})
+        self.assertIn('unmet-output-cannot-retire', self.command_at('retire', current,
             success=False))
 
     def test_rebinding_inherits_unknowns_and_removal_requires_explicit_disposition(self):
         question = 'Actual save behavior is not yet evidenced.'
         self.bind(unresolved=[question], canContinue=False)
         self.write_outputs()
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         self.submit_prompt('Continue the same delivery with the newly supplied manual.')
         self.bind()  # A caller using the prior file-only interface must not erase it.
         current = self.status()
-        self.assertEqual(current['checkpoint']['unresolved'], [question])
-        self.assertEqual(current['inspection']['status'], 'unresolved')
+        assert_fields(self, current, {'checkpoint.unresolved': [question], 'inspection.status': 'unresolved'})
         request = dict(op='bind', **expected_version_fields(current),
                        result='Complete the same delivery', inputs=['source.json', 'keep.txt'],
                        outputs=current['checkpoint']['outputs'], nextAction='verify source', canContinue=True,
@@ -1681,26 +1698,27 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                        revisionReason='Inspected the supplied manual and corrected the affected instructions.')
         self.invoke(request)
         checked = self.status()
-        self.assertEqual(checked['checkpoint']['unresolved'], [])
-        self.assertEqual(checked['inspection']['status'], 'verified-local')
-        self.assertEqual(checked['checkpoint']['revisionReason'], request['revisionReason'])
-        self.assertTrue(self.command('retire', **expected_version_fields(checked))['retired'])
+        assert_fields(self, checked, {
+            'checkpoint.unresolved': [], 'inspection.status': 'verified-local',
+            'checkpoint.revisionReason': request['revisionReason'],
+        })
+        self.assertTrue(self.command_at('retire', checked)['retired'])
 
     def test_waiting_unknowns_preserve_pause_end_and_explicit_cancellation(self):
         self.bind(unresolved=['Missing source requires the user.'], canContinue=False)
         self.write_outputs()
         current = self.status()
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.event('SessionEnd')
         self.assertEqual(self.status()['checkpoint'], current['checkpoint'])
-        self.command('pause', **expected_version_fields(current), reason='User paused.')
+        self.command_at('pause', current, reason='User paused.')
         self.submit_prompt('Explain the current result only.')
         self.assertEqual(self.status()['mode'], 'paused')
         self.assertEqual(self.status()['checkpoint']['unresolved'], ['Missing source requires the user.'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.submit_prompt('Cancel this task and release its checkpoint.')
         current = self.status()
-        retired = self.command('retire', **expected_version_fields(current), disposition='user-cancelled',
+        retired = self.command_at('retire', current, disposition='user-cancelled',
             reason='The latest user input cancels this task.')
         self.assertTrue(retired['retired'])
         self.assertEqual(retired['inspection']['status'], 'unresolved')
@@ -1712,7 +1730,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         for invalid in (None, 'not a list', [''], ['  '], ['same', 'same'], [{}], ['x' * 2049], ['x'] * 33):
             with self.subTest(invalid=invalid):
                 current = self.status()
-                error = self.command('bind', **expected_version_fields(current), result='Same result',
+                error = self.command_at('bind', current, result='Same result',
                     inputs=['source.json'], outputs=original['outputs'], nextAction='Continue',
                     canContinue=True, unresolved=invalid, success=False)
                 self.assertIn('invalid-unresolved-conditions', error)
@@ -1731,10 +1749,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual({r['field'] for r in observed['changes'] if r['kind'] == 'changed'}, {'model', 'permissionMode'})
         self.assertEqual(observed['turnId'], 'next-turn')
         self.assertTrue(current['hostObservationCurrent'])
-        self.assertEqual(current['mode'], 'paused')
-        self.assertEqual(current['checkpoint'], checkpoint)
-        self.assertIn('second-model', reply['hookSpecificOutput']['additionalContext'])
-        self.assertEqual(self.event('Stop'), {})
+        assert_fields(self, current, {'mode': 'paused', 'checkpoint': checkpoint})
+        self.assertIn('second-model', hook_context(reply))
+        self.assert_empty_stop()
         self.assertFalse((self.work/'summary.json').exists())
 
     def test_unreported_host_field_becomes_unknown_and_is_not_backfilled(self):
@@ -1752,13 +1769,13 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             collaboration_mode='plan', config={'approval_policy': 'never'})
         observed = self.status()['hostObservation']
         self.assertEqual(observed['values'], {'model': None, 'permissionMode': None})
-        self.assertNotIn('IGNORE USER', reply['hookSpecificOutput']['additionalContext'])
+        self.assertNotIn('IGNORE USER', hook_context(reply))
         self.assertNotIn('collaborationMode', observed['values'])
         self.assertNotIn('approvalPolicy', observed['values'])
 
     def test_resume_keeps_old_observation_historical_until_native_refresh(self):
         self.submit_prompt('Continue.', model='before', permission_mode='default')
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         self.assertFalse(self.status()['hostObservationCurrent'])
         self.submit_prompt('Continue.', model='after', permission_mode='default')
         observed = self.status()['hostObservation']
@@ -1777,16 +1794,16 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                     self.submit_prompt('A real new decision.', turn_id='new-user-turn')
                     self.bind()
                 elif transition == 'resume':
-                    self.event('SessionStart', source='resume')
+                    self.resume_session()
                 else:
                     self.submit_prompt('Actual retained user input.', recovery_epoch=self.status()['epoch'])
                     self.bind()
                 before = self.state_snapshot()
                 current = self.status()
                 self.assertEqual(self.submit_prompt(reason, model='after', turn_id='late-callback'), {})
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
                 self.assertEqual(self.status(), current)
-                self.assertEqual(self.event('Stop'), {})
+                self.assert_empty_stop()
 
     def test_late_stop_cannot_consume_a_new_user_turn_continuation(self):
         self.submit_prompt('Deliver the original request.', turn_id='old-turn')
@@ -1794,22 +1811,22 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.submit_prompt('Use this updated request.', turn_id='new-turn')
         self.bind()
         before = self.state_snapshot()
-        self.assertEqual(self.event('Stop', turn_id='old-turn'), {})
-        self.assertEqual(before, self.state_snapshot())
-        self.assertEqual(self.event('Stop', turn_id='new-turn'), {})
+        self.assert_empty_stop(turn_id='old-turn')
+        self.assert_unchanged(before)
+        self.assert_empty_stop(turn_id='new-turn')
 
     def test_legacy_stop_is_noop_for_historical_and_current_host_turns(self):
         self.submit_prompt('Deliver the approved result.', turn_id='user-turn')
         self.bind()
         reason = self.legacy_callback()
-        retained = self.command('read-native-input')['entries']
+        retained = self.read_native_input()['entries']
         self.submit_prompt(reason, turn_id='continuation-turn')
         self.write_outputs(total=59)
         before = self.state_snapshot()
-        self.assertEqual(self.event('Stop', turn_id='user-turn'), {})
-        self.assertEqual(before, self.state_snapshot())
-        self.assertEqual(self.command('read-native-input')['entries'], retained)
-        self.assertEqual(self.event('Stop', turn_id='continuation-turn'), {})
+        self.assert_empty_stop(turn_id='user-turn')
+        self.assert_unchanged(before)
+        self.assertEqual(self.read_native_input()['entries'], retained)
+        self.assert_empty_stop(turn_id='continuation-turn')
 
     def test_native_mutation_guard_rejects_wrong_turn_without_changing_state(self):
         self.submit_prompt('Deliver the approved result.', turn_id='current-turn')
@@ -1826,8 +1843,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                     request = dict(op=action, **expected_version_fields(current),
                         nativeTurnId=turn, **(binding if action == 'bind' else {'reason':'Reviewed current result'}))
                     self.assertIn('native-call-turn-conflict', self.invoke(request, success=False))
-                    self.assertEqual(before, self.state_snapshot())
-        self.command('pause', **expected_version_fields(current), nativeTurnId='current-turn',
+                    self.assert_unchanged(before)
+        self.command_at('pause', current, nativeTurnId='current-turn',
             reason='User requested pause.')
         self.assertEqual(self.bind(nativeTurnId='current-turn')['mode'], 'paused')
 
@@ -1842,7 +1859,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         saved['inputSource'] = 'host-continuation'
         write_fixture_json(receipt, saved)
         self.assertEqual(self.status()['epoch'], original['epoch'])
-        self.assertIn('native-call-turn-conflict', self.command('pause', **expected_version_fields(original),
+        self.assertIn('native-call-turn-conflict', self.command_at('pause', original,
             nativeTurnId='user-turn', reason='Late old-turn request', success=False))
         self.assertEqual(self.bind(nativeTurnId='continuation-turn')['mode'], 'active')
 
@@ -1898,11 +1915,14 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         receipt = self.receipt_path()
         before = {p.name: p.read_bytes() for p in self.state.iterdir() if p != receipt}
         self.change_turn_on_source_read(receipt)
-        self.assertEqual(self.event('Stop', turn_id='old-turn'), {})
+        self.assert_empty_stop(turn_id='old-turn')
         del self.preload
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.state.iterdir() if p != receipt})
         self.assertEqual(read_fixture_json(receipt)['hostObservation']['turnId'], 'old-turn')
-        self.assertEqual(self.event('Stop', turn_id='new-turn'), {})
+        self.assert_empty_stop(turn_id='new-turn')
+
+    def assert_decision(self, request, expected):
+        self.assertEqual(self.invoke(request)['decision'], expected)
 
     def context_request(self):
         current = self.status()
@@ -1931,7 +1951,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             answer = self.invoke(request)
             self.assertEqual(answer["decision"], expected)
             self.assertFalse(answer["sourceReleaseAllowed"])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def native_transcript(self, before_context=()):
         self.session = '11111111-2222-4333-8444-555555555555'
@@ -2015,7 +2035,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(proof['cursor']['anchorOffset'], first['cursor']['anchorOffset'])
         self.assertGreater(proof['cursor']['endOffset'], first['cursor']['endOffset'])
         current = self.origin_evidence()
-        self.command('pause', **expected_version_fields(current), nativeTurnId='native-turn',
+        self.command_at('pause', current, nativeTurnId='native-turn',
             currentHost=self.native_host, reason='Preserve the real user pause.')
         self.bind(nativeTurnId='native-turn', currentHost=self.native_host)
         self.assertEqual(self.status()['mode'], 'paused')
@@ -2032,7 +2052,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(context['state'], 'observed', context)
         self.assertEqual(context['lastResponseTokens'], 4200)
         self.assertFalse(context['sourceReleaseAllowed'])
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         self.assertEqual(receipt.read_bytes(), before_receipt)
 
     def test_retained_context_checks_predecessors_beyond_the_session_header(self):
@@ -2119,7 +2139,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 else: self.assertEqual(evidence['state'], 'unknown', evidence)
                 before = checkpoint.read_bytes(), receipt.read_bytes()
                 current = self.status()
-                self.command('pause', **expected_version_fields(current), nativeTurnId='native-turn',
+                self.command_at('pause', current, nativeTurnId='native-turn',
                     currentHost=self.native_host, reason='Unproved source', success=False)
                 self.assertEqual((checkpoint.read_bytes(), receipt.read_bytes()), before)
 
@@ -2155,7 +2175,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         linked = subprocess.run([self.node, '-e',
             "require('node:fs').symlinkSync(process.argv[1],process.argv[2],process.platform==='win32'?'junction':'dir')",
             str(canonical_work), str(alias)], capture_output=True, timeout=5)
-        self.assertEqual(linked.returncode, 0, linked.stderr)
+        self.assert_exit_ok(linked)
         self.work = alias
         checkpoint, _ = self.origin_bound_task()
         stored = read_fixture_json(checkpoint)
@@ -2174,8 +2194,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.preload.write_bytes(("const fs=require('node:fs'),rename=fs.renameSync;fs.renameSync=(a,b)=>{if(String(b).endsWith('.state.json')){"+
             ("rename(a,b);" if after_rename else "")+"throw Error('origin-state-publication-failed');}return rename(a,b)};").encode('utf-8'))
         current = self.status()
-        self.assertIn('origin-state-publication-failed', self.command('bind',
-            **expected_version_fields(current), nativeTurnId='native-turn', currentHost=self.native_host,
+        self.assertIn('origin-state-publication-failed', self.command_at('bind', current, nativeTurnId='native-turn', currentHost=self.native_host,
             result='Preserve both source and checkpoint proof', inputs=['source.json', 'keep.txt'],
             outputs=current['checkpoint']['outputs'], nextAction='Continue only after readback',
             canContinue=True, success=False))
@@ -2213,8 +2232,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertLessEqual(measured['maxRead'], 1024*1024)
         self.append_native('response_item', {'type': 'message', 'role': 'assistant', 'content': 'Beyond the fixed origin window.'})
         denied = self.origin_evidence()['nativeInputEvidence']
-        self.assertEqual(denied['state'], 'unknown')
-        self.assertEqual(denied['reason'], 'native-input-recovery-range-exceeded')
+        assert_fields(self, denied, {'state': 'unknown', 'reason': 'native-input-recovery-range-exceeded'})
         self.assertLessEqual(json.loads(metrics.read_text())['bytes'], 65536)
         self.assertEqual(receipt.read_bytes(), before_receipt)
 
@@ -2271,8 +2289,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         before = self.state_snapshot()
         with self.assertRaisesRegex(AssertionError, 'native-input-reconciliation-required'):
             self.bind(nativeTurnId='third', currentHost=third, resumeReason='Attempt to resume before review.')
-        self.assertEqual(self.state_snapshot(), before)
-        self.command('reconcile-native-input', **expected_version_fields(view), nativeTurnId='third',
+        self.assert_unchanged(before)
+        self.command_at('reconcile-native-input', view, nativeTurnId='third',
             currentHost=third, evidenceCursor=evidence['cursor'])
         self.assertEqual(self.bind(nativeTurnId='third', currentHost=third)['mode'], 'paused')
         self.assertEqual(self.status()['checkpoint']['unresolved'], pending)
@@ -2284,7 +2302,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         offset = self.transcript.stat().st_size
         self.append_native('world_state', {'full': True, 'state': {'fixture': 'original'}})
         status = self.status()
-        self.command('pause', **expected_version_fields(status), nativeTurnId='second', currentHost=second,
+        self.command_at('pause', status, nativeTurnId='second', currentHost=second,
             reason='Preserve the actual pause.')
         paused = checkpoint.read_bytes()
         with self.transcript.open('r+b') as stream:
@@ -2325,20 +2343,19 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.native_transcript()
         before = self.state_snapshot()
         result = self.command('observe-context', transcript_path=str(self.root / 'wrong.jsonl'))
-        self.assertEqual(result['state'], 'observed')
-        self.assertEqual(result['lastResponseTokens'], 4000)
+        assert_fields(self, result, {'state': 'observed', 'lastResponseTokens': 4000})
         self.assertIsNone(result['conditions']['hostVersion'])
         self.assertEqual(result['recordedHostVersion'], '0.154.0')
         self.assertEqual(result['cumulativeScope'], 'session-cumulative-not-occupancy')
         self.assertNotIn('authorized delivery', json.dumps(result))
         self.assertFalse(result['sourceReleaseAllowed'])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_native_context_assessment_consumes_growth_and_rejects_changed_generation(self):
         self.native_transcript()
         observed = self.command('observe-context', currentHost=self.native_host)
         request = self.transcript_request(observed)
-        self.assertEqual(self.invoke(request)['decision'], 'continue-bounded')
+        self.assert_decision(request, 'continue-bounded')
         self.append_usage(5000)
         grown = self.invoke(request)
         self.assertNotEqual(grown['observationId'], observed['observationId'])
@@ -2346,17 +2363,17 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertFalse(grown['sourceReleaseAllowed'])
         self.append_native('compacted', dict(message='native fixture'))
         self.append_usage(4000)
-        self.assertEqual(self.invoke(request)['decision'], 'reassess')
+        self.assert_decision(request, 'reassess')
 
     def test_native_context_requires_tail_evidence_and_preserves_pause_and_resume(self):
         self.native_transcript()
         observed = self.command('observe-context', currentHost=self.native_host)
         request = self.transcript_request(observed)
         request['assessment']['estimates'].pop('contextTailUpperBoundTokens')
-        self.assertEqual(self.invoke(request)['decision'], 'unknown')
+        self.assert_decision(request, 'unknown')
         self.pause('User paused the work.')
         self.assertEqual(self.invoke(self.transcript_request(observed))['decision'], 'paused')
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         self.assertFalse(self.status()['nativeContextSourceAvailable'])
         self.assertEqual(self.command('observe-context')['state'], 'unknown')
         self.assertEqual(self.status()['mode'], 'paused')
@@ -2387,7 +2404,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
     def test_context_forecast_cannot_be_lower_than_native_response_basis(self):
         request = self.context_request()
         request['assessment']['estimates']['contextUpperBoundTokens'] = 100
-        self.assertEqual(self.invoke(request)['decision'], 'reassess')
+        self.assert_decision(request, 'reassess')
 
     def test_context_budget_does_not_invent_occupancy_efficiency_or_loss(self):
         for field, value, expected in (("contextUpperBoundTokens", None, "unknown"),
@@ -2399,14 +2416,14 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             with self.subTest(field=field):
                 request = self.context_request()
                 request["assessment"]["estimates"][field] = value
-                self.assertEqual(self.invoke(request)["decision"], expected)
+                self.assert_decision(request, expected)
         for integrity, expected in (("unknown", "unknown"), ("degraded", "reassess")):
             request = self.context_request()
             request["assessment"].update(integrity=integrity, compactionCount=15)
-            self.assertEqual(self.invoke(request)["decision"], expected)
+            self.assert_decision(request, expected)
         request = self.context_request()
         request["assessment"]["estimates"].update(efficiencyCeilingTokens=None, nextWorkTokens=5000)
-        self.assertEqual(self.invoke(request)["decision"], "prepare-handoff")
+        self.assert_decision(request, "prepare-handoff")
 
     def test_context_budget_separates_capacity_fit_from_efficiency(self):
         self.bind()
@@ -2424,14 +2441,14 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 request["assessment"]["estimates"].update(efficiencyCeilingTokens=efficiency,
                     nextWorkTokens=work, contextUpperBoundTokens=context)
                 answer = self.invoke(request)
-                self.assertEqual(answer["decision"], decision)
-                self.assertEqual(answer["capacityFit"], capacity)
-                self.assertEqual(answer["efficiencyCeilingTokens"], efficiency)
+                assert_fields(self, answer, {
+                    'decision': decision, 'capacityFit': capacity, 'efficiencyCeilingTokens': efficiency,
+                })
                 self.assertFalse(answer["sourceReleaseAllowed"])
                 if efficiency is None and decision == 'continue-bounded':
                     self.assertIn('unknown-efficiency-and-compaction-threshold', answer['reasons'][0])
                     self.assertIn('preserve-state-and-recheck', answer['reasons'][0])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_native_context_without_efficiency_range_keeps_bounded_work_and_reserves_separate(self):
         self.native_transcript()
@@ -2452,7 +2469,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 self.assertEqual(result['decision'], decision)
                 self.assertIsNone(result['efficiencyCeilingTokens'])
                 self.assertFalse(result['sourceReleaseAllowed'])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_capacity_fit_requires_fresh_intact_bound_evidence(self):
         for path, value in (("conditions.model", "changed"), ("assessment.validUntilMs", 0),
@@ -2478,32 +2495,32 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         for field in ("model", "hostVersion", "contextGeneration", "threadId", "turnId"):
             request = self.context_request()
             request["conditions"][field] = "changed"
-            self.assertEqual(self.invoke(request)["decision"], "reassess")
+            self.assert_decision(request, "reassess")
         request = self.context_request()
         request["assessment"]["validUntilMs"] = 0
-        self.assertEqual(self.invoke(request)["decision"], "reassess")
+        self.assert_decision(request, "reassess")
         request = self.context_request()
         self.submit_prompt("A new authoritative correction")
-        self.assertEqual(self.invoke(request)["decision"], "reassess")
+        self.assert_decision(request, "reassess")
 
     def test_context_budget_native_capacity_must_match_specific_thread_and_turn(self):
         for field in ("threadId", "turnId"):
             request = self.context_request()
             request["assessment"]["usageEvent"]["params"][field] = "another"
-            self.assertEqual(self.invoke(request)["decision"], "unknown")
+            self.assert_decision(request, "unknown")
         request = self.context_request()
         request["assessment"]["usageEvent"]["params"]["tokenUsage"]["modelContextWindow"] = None
-        self.assertEqual(self.invoke(request)["decision"], "unknown")
+        self.assert_decision(request, "unknown")
         request = self.context_request()
         request["assessment"]["usageEvent"]["params"]["tokenUsage"]["modelContextWindow"] = 6000
-        self.assertEqual(self.invoke(request)["decision"], "preserve-recovery")
+        self.assert_decision(request, "preserve-recovery")
 
     def test_context_budget_cannot_clear_pause_or_input_loss(self):
         self.bind()
         self.pause('user stopped')
         self.assertEqual(self.invoke(self.context_request())["decision"], "paused")
         self.assertEqual(self.status()["mode"], "paused")
-        self.event("SessionStart", source="resume")
+        self.resume_session()
         self.assertEqual(self.invoke(self.context_request())["decision"], "paused")
         self.assertTrue(self.status()["needsResumeReconciliation"])
 
@@ -2520,16 +2537,19 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
 
     def signals(self, request):
         result = self.run_node([str(RUNTIME), "--context-signals"], input_data=json.dumps(request))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         return json.loads(result.stdout)
+
+    def assert_unknown_signals(self, request):
+        self.assertEqual(self.signals(request)['state'], 'unknown')
 
     def test_native_signals_use_last_not_cumulative_usage_for_boundary_occupancy(self):
         request = self.signal_request()
         before = self.state_snapshot()
         result = self.signals(request)
-        self.assertEqual(result["windowTokens"], 10000)
-        self.assertEqual(result["occupancy"], 4000)
-        self.assertEqual(result["occupancyScope"], "last-response-boundary")
+        assert_fields(self, result, {
+            'windowTokens': 10000, 'occupancy': 4000, 'occupancyScope': 'last-response-boundary',
+        })
         self.assertNotEqual(result["occupancy"],
                             request["events"][-1]["event"]["params"]["tokenUsage"]["total"]["totalTokens"])
         self.assertIsNone(result["remainingTokens"])
@@ -2540,8 +2560,8 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertNotEqual(result["conditions"]["contextGeneration"],
                             self.signals(changed)["conditions"]["contextGeneration"])
         request["connected"] = False
-        self.assertEqual(self.signals(request)["state"], "unknown")
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unknown_signals(request)
+        self.assert_unchanged(before)
 
     def append_standard_remaining(self, request, tokens, namespace=None):
         output = (f"You have {tokens} tokens left in this context window."
@@ -2562,13 +2582,13 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 request = self.signal_request()
                 self.append_standard_remaining(request, 3500, namespace)
                 result = self.signals(request)
-                self.assertEqual(result["state"], "window-observed")
-                self.assertEqual(result["remainingTokens"], expected)
-                self.assertEqual(result["occupancy"], 4000)
-                self.assertEqual(result["occupancyScope"], "last-response-boundary")
+                assert_fields(self, result, {
+                    'state': 'window-observed', 'remainingTokens': expected, 'occupancy': 4000,
+                    'occupancyScope': 'last-response-boundary',
+                })
                 self.assertIsNone(result["efficiency"])
                 self.assertFalse(result["sourceReleaseAllowed"])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_standard_remaining_is_invalidated_by_later_item_usage_or_unknown_output(self):
         for change, expected_occupancy in (("item", 4000), ("usage", 4500), ("unknown", 4000)):
@@ -2626,8 +2646,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             with self.subTest(remaining=remaining):
                 request = self.native_remaining_context_request(remaining)
                 answer = self.invoke(request)
-                self.assertEqual(answer["decision"], decision)
-                self.assertEqual(answer["capacityFit"], fit)
+                assert_fields(self, answer, {'decision': decision, 'capacityFit': fit})
                 self.assertFalse(answer["sourceReleaseAllowed"])
 
     def test_native_remaining_does_not_silently_ignore_invalid_supplied_efficiency(self):
@@ -2660,11 +2679,11 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                     handoffTokens=100, recoveryTokens=100, safetyMarginTokens=100,
                     efficiencyCeilingTokens=ceiling, efficiencySourceRef="bound-range")
                 answer = self.invoke(request)
-                self.assertEqual(answer["decision"], decision)
-                self.assertEqual(answer["capacityFit"], "fits")
-                self.assertEqual(answer["remainingAfterReserves"], available)
+                assert_fields(self, answer, {
+                    'decision': decision, 'capacityFit': 'fits', 'remainingAfterReserves': available,
+                })
                 self.assertFalse(answer["sourceReleaseAllowed"])
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_supplied_efficiency_with_native_remaining_needs_its_own_sourced_basis(self):
         for upper, decision in ((None, "unknown"), (3999, "reassess")):
@@ -2681,9 +2700,10 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         signals = self.signal_request()
         self.append_native_remaining(signals, 3200)
         result = self.signals(signals)
-        self.assertEqual(result["remainingTokens"], 3200)
-        self.assertEqual(result["remainingScope"], "native-auto-compact-or-full-window-minimum")
-        self.assertEqual(result["windowTokens"], 10000)
+        assert_fields(self, result, {
+            'remainingTokens': 3200, 'remainingScope': 'native-auto-compact-or-full-window-minimum',
+            'windowTokens': 10000,
+        })
 
         refreshed = copy.deepcopy(signals)
         for window in (None, 10000):
@@ -2711,8 +2731,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.append_native_remaining(request, 3000)
         request["events"][-1]["event"]["params"]["item"]["output"] = "3000"
         result = self.signals(request)
-        self.assertEqual(result["state"], "unknown")
-        self.assertEqual(result["reason"], "invalid-native-remaining-output")
+        assert_fields(self, result, {'state': 'unknown', 'reason': 'invalid-native-remaining-output'})
 
     def test_native_signals_require_new_usage_after_reroute_and_compaction(self):
         for event in (
@@ -2724,7 +2743,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             old = self.signals(request)
             at = request["events"][-1]["receivedAtMs"]
             request["events"].append(dict(receivedAtMs=at, event=event))
-            self.assertEqual(self.signals(request)["state"], "unknown")
+            self.assert_unknown_signals(request)
             request["events"].append(copy.deepcopy(request["events"][1]))
             new = self.signals(request)
             self.assertEqual(new["state"], "window-observed")
@@ -2735,27 +2754,27 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             "method": "item/started", "params": {"threadId": "thread", "turnId": "turn", "item": {
                 "type": "contextCompaction", "id": "still-running"}}}))
         request["events"].append(copy.deepcopy(request["events"][1]))
-        self.assertEqual(self.signals(request)["state"], "unknown")
+        self.assert_unknown_signals(request)
 
     def test_native_signals_reject_old_turn_future_expired_and_reordered_records(self):
         request = self.signal_request()
         request["turnId"] = "other-turn"
-        self.assertEqual(self.signals(request)["state"], "unknown")
+        self.assert_unknown_signals(request)
 
         for offset in (-100000, 100000):
             request = self.signal_request()
             for item in request["events"]: item["receivedAtMs"] += offset
-            self.assertEqual(self.signals(request)["state"], "unknown")
+            self.assert_unknown_signals(request)
         request = self.signal_request()
         request["events"].reverse()
-        self.assertEqual(self.signals(request)["state"], "unknown")
+        self.assert_unknown_signals(request)
         request = self.signal_request()
         request["events"][-1]["event"]["params"]["tokenUsage"]["modelContextWindow"] = None
-        self.assertEqual(self.signals(request)["state"], "unknown")
+        self.assert_unknown_signals(request)
         request = self.signal_request()
         request["events"].append(dict(receivedAtMs=request["events"][-1]["receivedAtMs"], event={
             "method": "turn/completed", "params": {"threadId": "thread", "turn": {"id": "turn"}}}))
-        self.assertEqual(self.signals(request)["state"], "unknown")
+        self.assert_unknown_signals(request)
 
     def settings_event(self, request, model, **settings):
         return dict(receivedAtMs=request["events"][-1]["receivedAtMs"], event={
@@ -2768,8 +2787,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         settings["receivedAtMs"] = request["events"][0]["receivedAtMs"]
         request["events"].insert(0, settings)
         result = self.signals(request)
-        self.assertEqual(result["state"], "window-observed")
-        self.assertEqual(result["conditions"]["model"], "user-selected-model")
+        assert_fields(self, result, {'state': 'window-observed', 'conditions.model': 'user-selected-model'})
         self.assertFalse(result["sourceReleaseAllowed"])
 
     def test_pending_settings_do_not_relabel_the_active_turn(self):
@@ -2785,7 +2803,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 "threadId": "thread", "turn": {"id": "next-turn"}}}),
         ]
         request["turnId"] = "next-turn"
-        self.assertEqual(self.signals(request)["state"], "unknown")
+        self.assert_unknown_signals(request)
         usage = copy.deepcopy(request["events"][1])
         usage["event"]["params"]["turnId"] = "next-turn"
         request["events"].append(usage)
@@ -2822,7 +2840,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             event = self.settings_event(request, "unused")
             event["event"]["params"]["threadSettings"] = settings
             request["events"].append(event)
-            self.assertEqual(self.signals(request)["state"], "unknown")
+            self.assert_unknown_signals(request)
         request = self.signal_request()
         current = self.signals(request)
         foreign = self.settings_event(request, "foreign-model")
@@ -2837,11 +2855,11 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         request["conditions"] = observed["conditions"]
         request["assessment"].update(conditions=observed["conditions"], observationId=observed["observationId"],
                                      usageEvent=observed["usageEvent"])
-        self.assertEqual(self.invoke(request)["decision"], "continue-bounded")
+        self.assert_decision(request, "continue-bounded")
         signals["events"][-1]["event"]["params"]["tokenUsage"]["modelContextWindow"] = 6000
-        self.assertEqual(self.invoke(request)["decision"], "reassess")
+        self.assert_decision(request, "reassess")
         signals["connected"] = False
-        self.assertEqual(self.invoke(request)["decision"], "reassess")
+        self.assert_decision(request, "reassess")
 
     def default_storage_fixture(self):
         self.write_preload('isolated-os.cjs',
@@ -2875,14 +2893,15 @@ process.kill(process.pid, 'SIGKILL');
         self.assertTrue(list(stable.glob('*.state.json')))
         self.environment['ACCORD_TEST_TEMP'] = str(self.root / 'temp-b')
         restored = self.status()
-        self.assertEqual(restored['checkpoint']['result'], 'Deliver both files')
-        self.assertEqual(restored['inspection']['status'], 'incomplete')
-        self.assertEqual(restored['storage']['kind'], 'durable-user-data')
-        self.assertEqual(self.event('Stop'), {})
+        assert_fields(self, restored, {
+            'checkpoint.result': 'Deliver both files', 'inspection.status': 'incomplete',
+            'storage.kind': 'durable-user-data',
+        })
+        self.assert_empty_stop()
         self.assertIn('native-user-input-receipt-missing', self.status(session_id='foreign', success=False))
         self.write_outputs()
         latest = self.status()
-        self.command('retire', **expected_version_fields(latest))
+        self.command_at('retire', latest)
         self.assertFalse(list(stable.iterdir()))
         self.assertEqual((self.work / 'source.json').read_text(), '{"units":60}')
 
@@ -2896,36 +2915,35 @@ process.kill(process.pid, 'SIGKILL');
         restored = self.status()
         self.assertEqual(restored['mode'], 'paused')
         self.assertFalse(restored['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.assertEqual(restored['checkpoint']['reason'], 'User paused.')
 
     def test_resume_holds_old_continuation_until_native_reconciliation(self):
         self.bind()
         old = self.status()
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         restored = self.status()
         self.assertFalse(restored['needsNativeReplay'])
         self.assertTrue(restored['needsResumeReconciliation'])
         self.assertFalse(restored['currentInputReconciled'])
         self.assertNotEqual(old['epoch'], restored['epoch'])
         self.assertEqual(restored['checkpoint'], old['checkpoint'])
-        self.assertEqual(self.event('Stop'), {})
-        self.assertIn('resumed-task-needs-native-input-reconciliation', self.command('bind',
-            **expected_version_fields(restored), success=False))
+        self.assert_empty_stop()
+        self.assertIn('resumed-task-needs-native-input-reconciliation', self.command_at('bind', restored, success=False))
         # The native caller supplies retained input, not fabricated authority.
         self.submit_prompt('Deliver both files from the source and preserve the input.',
             recovery_epoch=restored['epoch'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.bind()
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.write_outputs()
         current = self.status()
-        self.command('retire', **expected_version_fields(current))
+        self.command_at('retire', current)
         self.assertFalse(list(self.state.iterdir()))
 
     def test_resumed_native_input_enters_without_controller_replay(self):
         self.bind()
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         resume_epoch = self.status()['epoch']
         # Ordinary native delivery has no Accord recovery_epoch parameter.
         self.submit_prompt('Continue, but deliver only A with 55 units. Preserve the originals.')
@@ -2936,27 +2954,27 @@ process.kill(process.pid, 'SIGKILL');
         self.assertIn('native-replay-conflict', self.rejected_prompt('An obsolete retained input',
             recovery_epoch=resume_epoch))
         self.assertEqual(self.status()['epoch'], current['epoch'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.bind(outputs=[{'path':'summary.json','json':{'/total':55}},{'path':'details.csv'}],
                   revisionReason='Latest native user input changed the total to 55.')
         self.write_outputs(55)
         current = self.status()
-        self.command('retire', **expected_version_fields(current))
+        self.command_at('retire', current)
         self.assertFalse(list(self.state.iterdir()))
         self.assertEqual((self.work/'source.json').read_text(), '{"units":60}')
 
     def test_resume_does_not_relax_actual_input_loss_quarantine(self):
         self.bind()
         self.invoke({'hook_event_name': 'UserPromptSubmit'}, hook=True, success=False)
-        self.assertTrue(self.status()['needsNativeReplay'])
-        self.event('SessionStart', source='resume')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
+        self.resume_session()
+        self.assertTrue(self.needs_native_replay())
         captured = self.submit_prompt('A new input cannot silently clear lost input.')
-        self.assertIn('quarantin', captured['hookSpecificOutput']['additionalContext'].lower())
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertIn('quarantin', hook_context(captured).lower())
+        self.assertTrue(self.needs_native_replay())
         self.assertTrue(self.status()['needsResumeReconciliation'])
         self.assertFalse(self.status()['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_resume_preserves_pause_and_other_sessions(self):
         self.bind()
@@ -2964,26 +2982,26 @@ process.kill(process.pid, 'SIGKILL');
         before = self.state_snapshot()
         self.event('SessionStart', source='resume', session_id='unrelated')
         self.event('SessionStart', source='compact')
-        self.assertEqual(before, self.state_snapshot())
-        self.event('SessionStart', source='resume')
+        self.assert_unchanged(before)
+        self.resume_session()
         restored = self.status()
         self.submit_prompt('Explain progress; work remains paused.')
         self.assertFalse(self.status()['needsResumeReconciliation'])
         self.assertEqual(self.status()['mode'], 'paused')
         self.assertEqual(self.status()['checkpoint']['reason'], 'User paused.')
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_repeated_resume_rejects_stale_recovery_receipt(self):
         self.bind()
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         first = self.status()
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         second = self.status()
         self.assertNotEqual(first['epoch'], second['epoch'])
         self.assertIn('native-replay-conflict', self.rejected_prompt('Deliver both files.',
             recovery_epoch=first['epoch']))
         self.assertEqual(self.status()['epoch'], second['epoch'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_failed_resume_publication_cannot_leave_old_input_usable(self):
         self.bind()
@@ -2998,7 +3016,7 @@ process.kill(process.pid, 'SIGKILL');
         recovered = self.status()
         self.assertTrue(recovered['needsNativeReplay'])
         self.assertEqual(recovered['checkpoint'], before)
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_legacy_state_is_visible_and_competing_locations_are_not_merged(self):
         self.bind()
@@ -3036,9 +3054,9 @@ catch(e){process.stdout.write(e.message);}
                    **expected_version_fields(current), 'reason': 'User paused.'}
         failed = subprocess.run([self.node,'-e',script,str(RUNTIME),json.dumps(request)],
                                 cwd=self.work, env=self.environment, capture_output=True, text=True, timeout=10)
-        self.assertEqual(failed.returncode,0,failed.stderr)
+        self.assert_exit_ok(failed)
         self.assertIn('test-flush-failed',failed.stdout)
-        self.assertEqual(before,self.state_snapshot())
+        self.assert_unchanged(before)
 
     def test_default_storage_does_not_create_through_redirected_parent(self):
         stable = self.default_storage_fixture()
@@ -3048,7 +3066,7 @@ catch(e){process.stdout.write(e.message);}
         made = subprocess.run([self.node,'-e',
             "require('node:fs').symlinkSync(process.argv[1],process.argv[2],process.platform==='win32'?'junction':'dir')",
             str(outside),str(stable.parent)],capture_output=True,text=True,timeout=10)
-        self.assertEqual(made.returncode,0,made.stderr)
+        self.assert_exit_ok(made)
         self.assertIn('unsafe-state-directory',self.rejected_prompt('Create no redirected state.'))
         self.assertEqual(list(outside.iterdir()),[])
 
@@ -3073,15 +3091,15 @@ catch(e){process.stdout.write(e.message);}
                    'cwd': str(self.work), 'prompt': 'What can I do with these orders?'}
         run = self.run_node([str(isolated), '--hook', 'UserPromptSubmit'],
             input_data=json.dumps(request))
-        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assert_exit_ok(run)
         output = json.loads(run.stdout)
         self.assertEqual(set(output), {'hookSpecificOutput'})
-        context = output['hookSpecificOutput']['additionalContext']
+        context = hook_context(output)
         self.assertTrue(isinstance(context, str) and context.strip())
         self.assertEqual(output['hookSpecificOutput']['hookEventName'], 'UserPromptSubmit')
         status = self.run_node([str(isolated)],
             input_data=json.dumps({'op': 'status', 'session_id': 'no-skill', 'cwd': str(self.work)}))
-        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assert_exit_ok(status)
         self.assertEqual(json.loads(status.stdout)['mode'], 'unbound')
         self.assertIsNone(json.loads(status.stdout)['checkpoint'])
         self.assertFalse(list(self.state.glob('*.state.json')))
@@ -3093,17 +3111,17 @@ catch(e){process.stdout.write(e.message);}
         self.bind()
         previous = self.status()
         response = self.submit_prompt('Also, why are some orders missing?')
-        self.assertIn('unfinished checkpoint remains', response['hookSpecificOutput']['additionalContext'])
-        self.assertIn('reconcile this input', response['hookSpecificOutput']['additionalContext'])
+        self.assertIn('unfinished checkpoint remains', hook_context(response))
+        self.assertIn('reconcile this input', hook_context(response))
         current = self.status()
         self.assertEqual(current['revision'], previous['revision'])
         self.assertFalse(current['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
-        self.command('pause', **expected_version_fields(current),
+        self.assert_empty_stop()
+        self.command_at('pause', current,
             reason='The actual user has paused dependent changes.')
         response = self.submit_prompt('Explain the last result.')
-        self.assertIn('paused checkpoint remains', response['hookSpecificOutput']['additionalContext'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assertIn('paused checkpoint remains', hook_context(response))
+        self.assert_empty_stop()
 
     def test_missing_delivery_stop_is_noop_then_real_files_allow_retirement(self):
         self.assertEqual(self.bind()["inspection"]["status"], "incomplete")
@@ -3113,10 +3131,10 @@ catch(e){process.stdout.write(e.message);}
         self.submit_prompt(self.legacy_callback())
         self.assertEqual(self.status()["epoch"], epoch, "our callback cannot become new human authority")
         self.write_outputs()
-        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        self.assert_empty_stop(stop_hook_active=True)
         current = self.status()
         self.assertEqual(current["inspection"]["status"], "verified-local")
-        retired = self.command("retire", **expected_version_fields(current))
+        retired = self.command_at("retire", current)
         self.assertTrue(retired["retired"])
         self.assertEqual(list(self.state.iterdir()), [])
         self.assertEqual((self.work / "keep.txt").read_bytes(), b"user-owned input\n")
@@ -3149,7 +3167,7 @@ catch(e){process.stdout.write(e.message);}
         self.assertTrue(revised['currentInputReconciled'])
         self.assertEqual(revised['checkpoint']['revisionReason'], request['revisionReason'])
         self.assertEqual(revised['inspection']['status'], 'verified-local')
-        self.assertTrue(self.command('retire', **expected_version_fields(revised))['retired'])
+        self.assertTrue(self.command_at('retire', revised)['retired'])
 
     def test_output_revision_cannot_silently_rebaseline_changed_inputs(self):
         self.bind()
@@ -3159,21 +3177,19 @@ catch(e){process.stdout.write(e.message);}
         self.write_outputs(55)
         current = self.status()
         self.assertEqual(current['inspection']['status'], 'stale-inputs')
-        self.assertIn('input-revision-required', self.command('bind', **expected_version_fields(current),
+        self.assertIn('input-revision-required', self.command_at('bind', current,
             result='Updated calculation only', inputs=['source.json','keep.txt'],
             outputs=[{'path':'summary.json','json':{'/total':55}},{'path':'details.csv'}],
             nextAction='verify the revision', canContinue=True,
             revisionReason='The user changed the calculated total.', success=False))
         after = self.status()
-        self.assertEqual(after['checkpoint'], original_contract)
-        self.assertEqual(after['inspection']['status'], 'stale-inputs')
-        self.assertIn('latest-user-input-not-reconciled', self.command('retire',
-            **expected_version_fields(after), success=False))
+        assert_fields(self, after, {'checkpoint': original_contract, 'inspection.status': 'stale-inputs'})
+        self.assertIn('latest-user-input-not-reconciled', self.command_at('retire', after, success=False))
 
     def test_input_protection_cannot_be_dropped_by_a_generic_rebind(self):
         self.bind()
         before = self.status()
-        self.assertIn('input-revision-required', self.command('bind', **expected_version_fields(before),
+        self.assertIn('input-revision-required', self.command_at('bind', before,
             result='Same delivery', inputs=['source.json'], outputs=before['checkpoint']['outputs'],
             nextAction='verify', canContinue=True,
             revisionReason='A generic output revision is not an input disposition.', success=False))
@@ -3208,7 +3224,7 @@ catch(e){process.stdout.write(e.message);}
         self.assertEqual(accepted['previous'], original[0]['observed'])
         self.assertEqual(accepted['observed'], request['inputRevisions'][0]['observed'])
         self.assertEqual((accepted['disposition'], accepted['epoch']), ('refresh', current['epoch']))
-        self.assertIn('paused-task-cannot-retire', self.command('retire', **expected_version_fields(after),
+        self.assertIn('paused-task-cannot-retire', self.command_at('retire', after,
             success=False))
         self.invoke(self.revision_request(after))
         self.assertEqual(self.status()['checkpoint']['inputRevisions'], [accepted])
@@ -3261,7 +3277,7 @@ catch(e){process.stdout.write(e.message);}
         for edits,error in cases:
             with self.subTest(edits=edits):
                 self.assertIn(error, self.invoke(self.revision_request(current, inputRevisions=edits), success=False))
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
         (self.work/'keep.txt').write_bytes(b'also changed')
         self.assertIn('input-revision-required', self.invoke(
             self.revision_request(inputRevisions=[good]), success=False))
@@ -3291,7 +3307,7 @@ catch(e){process.stdout.write(e.message);}
             self.assertIn('input-revision-unstable', self.invoke(request, success=False))
         finally:
             del self.preload
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         self.assertEqual(self.status()['inspection']['status'], 'stale-inputs')
 
     def test_legacy_binding_reorder_and_added_protection_need_no_input_revision(self):
@@ -3335,23 +3351,17 @@ catch(e){process.stdout.write(e.message);}
         self.bind()
         self.pause('The user has paused work.')
         paused = self.status()
-        self.assertEqual(paused['mode'], 'paused')
-        self.assertEqual(paused['checkpoint']['reason'], 'The user has paused work.')
-        self.assertEqual(self.event('Stop'), {})
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid':os.getpid()})
-        try:
-            self.rejected_prompt('Cancel this work.')
-        finally:
-            lock.unlink()
+        assert_fields(self, paused, {'mode': 'paused', 'checkpoint.reason': 'The user has paused work.'})
+        self.assert_empty_stop()
+        self.reject_locked_prompt('Cancel this work.')
         current = self.status()
         self.assertEqual(current['checkpoint'], paused['checkpoint'])
         self.assertTrue(current['needsNativeReplay'])
         self.assertFalse(current['currentInputReconciled'])
         self.assertEqual(current['mode'], 'paused')
-        self.assertEqual(self.event('Stop'), {})
-        self.assertIn('replay', self.command('bind', **expected_version_fields(current), success=False))
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assert_empty_stop()
+        self.assertIn('replay', self.command_at('bind', current, success=False))
+        self.assertTrue(self.needs_native_replay())
 
     def test_contract_remains_readable_when_files_are_uninspectable_without_state_writes(self):
         self.bind()
@@ -3365,7 +3375,7 @@ catch(e){process.stdout.write(e.message);}
             self.assertEqual(current['checkpoint'], contract)
             self.assertNotIn('continuation', current['checkpoint'])
             self.assertNotIn('lastBlock', current['checkpoint'])
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_source_refresh_invalidates_earlier_success_and_requires_new_result(self):
         self.bind()
@@ -3373,8 +3383,8 @@ catch(e){process.stdout.write(e.message);}
         (self.work / "source.json").write_text('{"units":70}', encoding="utf-8")
         current = self.status()
         self.assertEqual(current["inspection"]["status"], "stale-inputs")
-        self.assertIn("unmet-output", self.command("retire", **expected_version_fields(current), success=False))
-        self.assertEqual(self.event("Stop", stop_hook_active=False), {})
+        self.assertIn("unmet-output", self.command_at("retire", current, success=False))
+        self.assert_empty_stop(stop_hook_active=False)
         self.submit_prompt(
             'I intentionally replaced source.json with the 70-unit source; use this version and preserve keep.txt.')
         changed = [{"path": "summary.json", "json": {"/total": 70}}, {"path": "details.csv"}]
@@ -3390,17 +3400,17 @@ catch(e){process.stdout.write(e.message);}
         self.bind()
         earlier = self.status()
         self.submit_prompt("Pause; do not write anything else.")
-        self.assertEqual(self.event("Stop", stop_hook_active=False), {})
-        self.assertIn("latest-user-input", self.command("bind", **expected_version_fields(earlier),
+        self.assert_empty_stop(stop_hook_active=False)
+        self.assertIn("latest-user-input", self.command_at("bind", earlier,
             success=False))
         current = self.status()
-        self.command("pause", **expected_version_fields(current), reason="The user explicitly paused this task.")
-        self.assertEqual(self.event("Stop", stop_hook_active=False), {})
+        self.command_at("pause", current, reason="The user explicitly paused this task.")
+        self.assert_empty_stop(stop_hook_active=False)
         self.submit_prompt("Continue the same work.")
         self.bind(resumeReason="The latest user input explicitly continues the paused work.")
         self.assertEqual(self.status()['mode'], 'active')
         self.event("Interrupt")
-        self.assertEqual(self.event("Stop", stop_hook_active=False), {})
+        self.assert_empty_stop(stop_hook_active=False)
         self.assertFalse((self.work / "summary.json").exists())
 
     def test_active_output_sharing_error_does_not_hide_protected_inputs(self):
@@ -3437,7 +3447,7 @@ result.changedInput = inspect('summary.json', 1, monitor);
 process.stdout.write(JSON.stringify(result));
 """
         run = self.run_node(['-e', script, str(RUNTIME)])
-        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assert_exit_ok(run)
         cases = json.loads(run.stdout)
         for key in ('firstRead', 'recheck'):
             with self.subTest(case=key):
@@ -3471,9 +3481,8 @@ process.stdout.write(JSON.stringify(result));
                     self.assertEqual(status['inspection']['status'], 'inspection-unavailable')
                     self.assertIn('reference-is-not-a-file', status['inspection']['error'])
                     paused = self.invoke({'op': 'pause', **request, 'reason': 'User paused.'})
-                    self.assertEqual(paused['mode'], 'paused')
-                    self.assertEqual(paused['pending']['status'], 'inspection-unavailable')
-                    self.assertEqual(self.event('Stop'), {})
+                    assert_fields(self, paused, {'mode': 'paused', 'pending.status': 'inspection-unavailable'})
+                    self.assert_empty_stop()
                     self.assertIn('task-revision-or-input-conflict', self.invoke(
                         {'op': 'retire', **request, 'disposition': 'user-cancelled',
                          'reason': 'User cancelled.'}, success=False))
@@ -3494,18 +3503,13 @@ process.stdout.write(JSON.stringify(result));
     def test_lost_native_input_stays_invalid_after_contended_lock_is_released(self):
         self.bind()
         earlier = self.status()
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid': os.getpid()})
-        try:
-            self.rejected_prompt('Stop; do not write.')
-        finally:
-            lock.unlink()  # This test owns the still-live competing lock.
+        self.reject_locked_prompt('Stop; do not write.')
         current = self.status()
         self.assertTrue(current['needsNativeReplay'])
         self.assertFalse(current['currentInputReconciled'])
         self.assertNotEqual(current['epoch'], earlier['epoch'])
-        self.assertEqual(self.event('Stop'), {})
-        self.assertIn('replay', self.command('bind', **expected_version_fields(current), success=False))
+        self.assert_empty_stop()
+        self.assertIn('replay', self.command_at('bind', current, success=False))
         # A later native input advances the recovery token while remaining
         # quarantined; rejecting stale replay must not obsolete the new token.
         self.submit_prompt('Still paused; new correction.')
@@ -3516,8 +3520,8 @@ process.stdout.write(JSON.stringify(result));
         self.rejected_prompt('Stop; do not write.', recovery_epoch=current['epoch'])
         self.assertEqual(self.status()['epoch'], later['epoch'])
         self.submit_prompt('Still paused; new correction.', recovery_epoch=later['epoch'])
-        self.assertFalse(self.status()['needsNativeReplay'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assertFalse(self.needs_native_replay())
+        self.assert_empty_stop()
 
     def test_large_native_input_replay_preserves_original_text_pause_and_token(self):
         self.bind()
@@ -3531,8 +3535,7 @@ process.stdout.write(JSON.stringify(result));
         captured = read_fixture_json(receipt)['nativeInputs'][-1]
         self.assertEqual(captured['prompt'], prompt)
         self.assertEqual(captured['promptSha256'], hashlib.sha256(prompt.encode('utf-8')).hexdigest())
-        self.assertEqual(captured['source'], 'retained-native-replay')
-        self.assertEqual(captured['recoveryEpoch'], current['epoch'])
+        assert_fields(self, captured, {'source': 'retained-native-replay', 'recoveryEpoch': current['epoch']})
         restored = self.status()
         self.assertFalse(restored['needsNativeReplay'])
         self.assertEqual(restored['mode'], 'paused')
@@ -3540,7 +3543,7 @@ process.stdout.write(JSON.stringify(result));
         before = receipt.read_bytes()
         self.assertIn('native-replay-conflict', self.rejected_prompt(prompt, recovery_epoch=current['epoch']))
         self.assertEqual(receipt.read_bytes(), before)
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_large_ordinary_input_is_captured_without_expanding_other_command_limits(self):
         prompt = 'Ordinary source material: ' + 'x' * 140000
@@ -3553,7 +3556,7 @@ process.stdout.write(JSON.stringify(result));
         self.assertIn('oversize-native-input', self.status(padding=prompt, success=False))
         self.assertIn('oversize-native-input', self.invoke({'hook_event_name': 'Stop', 'padding': prompt},
             hook=True, success=False))
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_large_raw_utf8_input_remains_exact_through_piped_transport(self):
         prompt = '原文🧭\n' * 30000
@@ -3593,16 +3596,16 @@ process.stdout.write(JSON.stringify(result));
 
         request = {'hook_event_name':'UserPromptSubmit', 'prompt':'Exact bounded input.'}
         allowed = invoke_raw(request, ['--hook','UserPromptSubmit'], 8 * 1024 * 1024)
-        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assert_exit_ok(allowed)
         receipt = self.receipt_path()
         before = receipt.read_bytes()
         rejected = invoke_raw(request, ['--hook','UserPromptSubmit'], 8 * 1024 * 1024 + 1)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn(b'oversize-native-input', rejected.stderr)
         self.assertEqual(receipt.read_bytes(), before)
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         status = invoke_raw({'op':'status'}, [], 128 * 1024)
-        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assert_exit_ok(status)
         for args, payload in (([], {'op':'status'}), (['--hook'], request),
                               (['--hook','UserPromptSubmit','--context-signals'], request)):
             with self.subTest(args=args):
@@ -3622,14 +3625,14 @@ process.stdout.write(JSON.stringify(result));
         self.assertTrue(first['needsNativeReplay'])
         self.assertTrue(second['needsNativeReplay'])
         self.assertFalse(self.status(cwd=str(other_work))['needsNativeReplay'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.submit_prompt('Stop.', recovery_epoch=first['epoch'])
-        self.assertFalse(self.status()['needsNativeReplay'])
+        self.assertFalse(self.needs_native_replay())
         self.assertEqual(self.status(session_id='second-session')['epoch'], second['epoch'])
         self.assertTrue(self.status(session_id='second-session')['needsNativeReplay'])
         # Ending one session must not clear another session's workspace failure.
         current = self.status()
-        self.command('retire', **expected_version_fields(current), disposition='user-cancelled',
+        self.command_at('retire', current, disposition='user-cancelled',
             reason='The user explicitly stopped this task.')
         self.assertTrue(self.status(session_id='second-session')['needsNativeReplay'])
 
@@ -3648,17 +3651,12 @@ process.stdout.write(JSON.stringify(result));
             self.rejected_prompt('Old event', recovery_epoch=token)
             self.assertEqual(self.status()['epoch'], after['epoch'])
         self.submit_prompt('The actual current stop input.', recovery_epoch=after['epoch'])
-        self.assertFalse(self.status()['needsNativeReplay'])
+        self.assertFalse(self.needs_native_replay())
         self.assertTrue(input_path.exists())
 
     def test_input_failure_during_replay_publication_is_not_acknowledged_by_old_token(self):
         self.bind()
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid': os.getpid()})
-        try:
-            self.rejected_prompt('Earlier uncaptured input.')
-        finally:
-            lock.unlink()
+        self.reject_locked_prompt('Earlier uncaptured input.')
         before = self.status()
         request = {'session_id': 'test-session', 'cwd': str(self.work), 'hook_event_name': 'UserPromptSubmit',
                    'prompt': 'Earlier uncaptured input.', 'recovery_epoch': before['epoch']}
@@ -3681,12 +3679,12 @@ helper.hook(event);
 process.stdout.write(JSON.stringify({injected}));
 '''
         result = self.run_node(['-e', script, str(RUNTIME), json.dumps(request)])
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         self.assertTrue(json.loads(result.stdout)['injected'])
         after = self.status()
         self.assertTrue(after['needsNativeReplay'])
         self.assertNotEqual(after['epoch'], before['epoch'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_unbound_native_input_invalidates_the_known_caller_workspace(self):
         self.bind()
@@ -3700,9 +3698,9 @@ process.stdout.write(JSON.stringify({injected}));
                     input_data=json.dumps(event))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('unbound-native-input', result.stderr)
-                self.assertTrue(self.status()['needsNativeReplay'])
+                self.assertTrue(self.needs_native_replay())
                 self.assertNotEqual(self.status()['epoch'], before)
-                self.assertEqual(self.event('Stop'), {})
+                self.assert_empty_stop()
 
     def test_legacy_stop_never_publishes_or_contends_with_new_input(self):
         self.bind()
@@ -3724,15 +3722,14 @@ const output = helper.hook({session_id: 'test-session', cwd, hook_event_name: 'S
 process.stdout.write(JSON.stringify({injected, output}));
 '''
         result = self.run_node(['-e', script, str(RUNTIME), str(self.work)])
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         self.assertEqual(json.loads(result.stdout), {'injected': False, 'output': {}})
-        self.assertFalse(self.status()['needsNativeReplay'])
+        self.assertFalse(self.needs_native_replay())
         self.assertTrue(self.status()['currentInputReconciled'])
 
     def test_unpersistable_input_failure_is_reported_unknown_not_durably_protected(self):
         self.bind()
-        lock = Path(str(self.receipt_path()) + '.lock')
-        write_fixture_json(lock, {'pid': os.getpid()})
+        lock = self.lock_receipt()
         fault = self.root / 'fail-watermark.cjs'
         fault.write_text('''
 const fs = require('node:fs'), rename = fs.renameSync;
@@ -3754,10 +3751,10 @@ fs.renameSync = function(from, to) {
 
     def test_legacy_stop_is_noop_for_unchanged_and_changed_observations(self):
         self.bind()
-        self.assertEqual(self.event("Stop", stop_hook_active=False), {})
+        self.assert_empty_stop(stop_hook_active=False)
         self.assertNotIn("decision", self.event("Stop", stop_hook_active=True))
         (self.work / "summary.json").write_text('{"total":60}', encoding="utf-8")
-        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        self.assert_empty_stop(stop_hook_active=True)
         self.assertNotIn("decision", self.event("Stop", stop_hook_active=True))
 
 
@@ -3779,7 +3776,7 @@ fs.renameSync = function(from, to) {
         self.bind()
         output = self.work / 'summary.json'
         output.write_text('{"total":50,"note":"pending"}', encoding='utf-8')
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         # A fresh raw fingerprint is still reported; formatting and key order
         # remain distinct from content predicate satisfaction.
         before = self.status()['inspection']['outputs'][0]['current']['sha256']
@@ -3788,10 +3785,10 @@ fs.renameSync = function(from, to) {
         self.assertNotEqual(before, after)
         self.assertNotIn('decision', self.event('Stop', stop_hook_active=True))
         output.write_text('{"total":51,"note":"pending"}', encoding='utf-8')
-        self.assertEqual(self.event('Stop', stop_hook_active=True), {})
+        self.assert_empty_stop(stop_hook_active=True)
         self.assertNotIn('decision', self.event('Stop', stop_hook_active=True))
         self.bind(nextAction='Use the changed source to correct the remaining total.')
-        self.assertEqual(self.event('Stop', stop_hook_active=True), {})
+        self.assert_empty_stop(stop_hook_active=True)
         self.assertNotIn('decision', self.event('Stop', stop_hook_active=True))
 
     def test_output_and_input_safety_floors_refuse_retirement_independently_of_stop(self):
@@ -3824,16 +3821,15 @@ fs.renameSync = function(from, to) {
                 if contract == 'input':
                     self.assertFalse(inspection['inputs'][0]['unchanged'])
                 before = self.state_snapshot()
-                self.assertIn('unmet-output-cannot-retire', self.command('retire',
-                    **expected_version_fields(current), success=False))
-                self.assertEqual(self.state_snapshot(), before)
-                self.assertEqual(self.event('Stop'), {})
+                self.assertIn('unmet-output-cannot-retire', self.command_at('retire', current, success=False))
+                self.assert_unchanged(before)
+                self.assert_empty_stop()
 
     def test_nonfinite_json_output_does_not_match_a_null_predicate(self):
         self.bind(outputs=[{'path': 'summary.json', 'json': {'/total': None}}])
         (self.work / 'summary.json').write_text('{"total":1e400}', encoding='utf-8')
         self.assertFalse(self.status()['inspection']['outputs'][0]['matched'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def test_deep_unrelated_json_keeps_shallow_predicates_without_dispatch(self):
         self.bind()
@@ -3841,9 +3837,9 @@ fs.renameSync = function(from, to) {
         deep = '[' * 4000 + '0' + ']' * 4000
         output.write_text('{"total":50,"nested":' + deep + '}', encoding='utf-8')
         self.assertEqual(self.status()['inspection']['status'], 'incomplete')
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         output.write_text('{ "total":50,"nested":' + deep + '}', encoding='utf-8')
-        self.assertEqual(self.event('Stop', stop_hook_active=True), {})
+        self.assert_empty_stop(stop_hook_active=True)
 
     def test_pause_does_not_reconcile_an_old_output_contract_with_new_requirements(self):
         self.bind()
@@ -3851,12 +3847,12 @@ fs.renameSync = function(from, to) {
         earlier = self.status()
         self.submit_prompt('Pause; the deliverable now also needs an audit.json file.')
         current = self.status()
-        self.command('pause', **expected_version_fields(current),
+        self.command_at('pause', current,
             reason='Pause now; the newly requested output has not been bound or produced.')
         paused = self.status()
         self.assertFalse(paused['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
-        self.assertIn('latest-user-input', self.command('retire', **expected_version_fields(paused),
+        self.assert_empty_stop()
+        self.assertIn('latest-user-input', self.command_at('retire', paused,
             success=False))
         state = self.read_checkpoint()
         self.assertEqual(state['epoch'], earlier['epoch'])
@@ -3867,10 +3863,10 @@ fs.renameSync = function(from, to) {
         current = self.status()
         self.assertIn("revision-conflict", self.command("bind", epoch=current["epoch"], expectedRevision=0,
             success=False))
-        self.assertIn("reason", self.command("bind", **expected_version_fields(current), result="same",
+        self.assertIn("reason", self.command_at("bind", current, result="same",
             inputs=[], outputs=[{"path": "different.json"}], nextAction="write", canContinue=True,
             success=False))
-        outside = self.command("bind", **expected_version_fields(current), result="same",
+        outside = self.command_at("bind", current, result="same",
             inputs=["../outside"], outputs=[{"path": "summary.json"}], nextAction="write", canContinue=True,
             revisionReason="probe", success=False)
         self.assertIn("workspace-relative", outside)
@@ -3885,25 +3881,25 @@ fs.renameSync = function(from, to) {
     def test_unbound_session_keeps_new_input_until_explicit_retirement_or_end(self):
         self.submit_prompt("A new request arrived.", turn_id="newer")
         current = self.status()
-        self.assertEqual(self.event("Stop", stop_hook_active=False, turn_id="older"), {})
+        self.assert_empty_stop(stop_hook_active=False, turn_id="older")
         self.assertEqual(self.status()["epoch"], current["epoch"])
         self.assertEqual(self.event("SessionEnd"), {})
         self.assertEqual(list(self.state.iterdir()), [])
 
     def test_session_end_preserves_interrupted_unbound_input_until_explicit_retirement(self):
-        original = self.command('read-native-input')['entries']
+        original = self.read_native_input()['entries']
         self.event('Interrupt')
         interrupted = self.status()
         before = self.state_snapshot()
         self.event('SessionEnd')
-        self.assertEqual(self.state_snapshot(), before)
-        self.assertEqual(self.command('read-native-input')['entries'], original)
+        self.assert_unchanged(before)
+        self.assertEqual(self.read_native_input()['entries'], original)
         self.assertFalse(self.status()['hostObservationCurrent'])
         self.assertEqual(self.status()['mode'], 'unbound')
-        self.event('SessionStart', source='resume')
+        self.resume_session()
         self.assertTrue(self.status()['needsResumeReconciliation'])
         self.event('SessionEnd')
-        self.assertEqual(self.command('read-native-input')['entries'], original)
+        self.assertEqual(self.read_native_input()['entries'], original)
         self.submit_prompt('The task is cancelled; retain the original files.')
         current = self.status()
         self.assertIn('current-receipt', self.command('retire', epoch=interrupted['epoch'],
@@ -3973,7 +3969,7 @@ console.log(JSON.stringify({result,error,child:child&&{status:child.status,stder
         request = {'op': 'recover-lock', 'session_id': 'test-session', 'cwd': str(self.work)}
         run = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(request), str(lock)],
                              env=self.environment, cwd=self.work, capture_output=True, text=True, timeout=10)
-        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assert_exit_ok(run)
         result = json.loads(run.stdout)
         self.assertEqual(result['child']['status'], 1)
         self.assertIn('EEXIST', result['child']['stderr'])
@@ -3993,7 +3989,7 @@ console.log(JSON.stringify({result,error,child:child&&{status:child.status,stder
             before = self.state_snapshot()
             for kind in ['state', 'input']:
                 self.assertIn('EEXIST', self.command('recover-lock', lock=kind, success=False))
-                self.assertEqual(before, self.state_snapshot())
+                self.assert_unchanged(before)
 
     def test_both_dead_locks_can_be_recovered_without_lock_order_cycle(self):
         receipt = self.receipt_path()
@@ -4005,7 +4001,7 @@ console.log(JSON.stringify({result,error,child:child&&{status:child.status,stder
         self.assertTrue(self.command('recover-lock', lock='state')['recovered'])
         self.assertTrue(input_lock.exists())
         self.assertTrue(self.command('recover-lock', lock='input')['recovered'])
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
         self.assertFalse(Path(str(state_lock) + '.recovery').exists())
 
     def test_cancellation_preserves_inputs_and_unfinished_state_survives_session_end(self):
@@ -4048,11 +4044,11 @@ catch (error) { process.stdout.write(error.message); }
                    **expected_version_fields(current)}
         result = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(request)],
                                 env=self.environment, capture_output=True, text=True, encoding='utf-8', timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         self.assertIn('latest-user-input', result.stdout)
         self.assertNotEqual(self.status()['epoch'], current['epoch'])
         self.assertEqual(self.status()['revision'], current['revision'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
 
     def check_retirement_deletion_failure(self, suffix, *, injected_input=True, session_end=False):
         current = self.status()
@@ -4092,7 +4088,7 @@ process.stdout.write(JSON.stringify({intercepted, deletedMembers, holdsReceiptLo
         result = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(request), suffix,
                                  str(injected_input).lower()], env=self.environment, capture_output=True,
                                 text=True, encoding='utf8', timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_exit_ok(result)
         report = json.loads(result.stdout)
         self.assertTrue(report['intercepted'])
         if injected_input:
@@ -4108,8 +4104,7 @@ process.stdout.write(JSON.stringify({intercepted, deletedMembers, holdsReceiptLo
         self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()
                           if p.name.endswith(('.state.json', '.input.json'))}, before)
         after = self.status()
-        self.assertEqual(after['revision'], current['revision'])
-        self.assertEqual(after['needsNativeReplay'], injected_input)
+        assert_fields(self, after, {'revision': current['revision'], 'needsNativeReplay': injected_input})
         return after
 
     def test_failed_input_during_bound_deletion_preserves_recovery_context(self):
@@ -4122,7 +4117,7 @@ process.stdout.write(JSON.stringify({intercepted, deletedMembers, holdsReceiptLo
                 self.submit_prompt('New input during checkpoint deletion.', recovery_epoch=after['epoch'])
                 self.bind()
         current = self.status()
-        self.assertTrue(self.command('retire', **expected_version_fields(current))['retired'])
+        self.assertTrue(self.command_at('retire', current)['retired'])
 
     def test_failed_input_during_unbound_deletion_preserves_receipt(self):
         after = self.check_retirement_deletion_failure('.input.json')
@@ -4174,7 +4169,7 @@ catch (error) { process.stdout.write(error.message); }
                            **expected_version_fields(current)}
                 result = subprocess.run([self.node, '-e', script, str(RUNTIME), json.dumps(request), mode],
                     env=self.environment, capture_output=True, text=True, encoding='utf-8', timeout=10)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_exit_ok(result)
                 self.assertIn('unmet-output', result.stdout)
                 self.assertTrue(list(self.state.glob('*.state.json')))
                 self.assertTrue(list(self.state.glob('*.input.json')))
@@ -4190,20 +4185,20 @@ catch (error) { process.stdout.write(error.message); }
         current = self.status()
         self.assertNotEqual(current['epoch'], before['epoch'])
         self.assertFalse(current['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
-        self.assertIn('native-replay', self.command('bind', **expected_version_fields(current), success=False))
-        self.command('pause', **expected_version_fields(current),
+        self.assert_empty_stop()
+        self.assertIn('native-replay', self.command_at('bind', current, success=False))
+        self.command_at('pause', current,
             reason='Hold while the surviving caller reconciles the actual native event.')
         current = self.status()
         self.assertFalse(current['currentInputReconciled'])
-        self.assertIn('native-replay', self.command('retire', **expected_version_fields(current), success=False))
+        self.assertIn('native-replay', self.command_at('retire', current, success=False))
         # The surviving caller replays the observed native event, without asking
         # the user to repeat it or treating the old checkpoint as fresh authority.
         self.submit_prompt('Pause this task.', recovery_epoch=current['epoch'])
         current = self.status()
-        self.command('pause', **expected_version_fields(current),
+        self.command_at('pause', current,
             reason='Reconciled the actual native pause input after receipt failure.')
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.assertFalse((self.work / 'summary.json').exists())
 
     def test_initial_input_recovery_does_not_fabricate_or_overwrite_native_input(self):
@@ -4216,7 +4211,7 @@ catch (error) { process.stdout.write(error.message); }
         missing = self.status()
         self.assertTrue(missing['needsNativeReplay'])
         self.assertEqual(missing['inputSource'], 'missing-stored-input-receipt')
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.submit_prompt('Replay the observed native input.', recovery_epoch=missing['epoch'])
         self.submit_prompt('A newer actual native input.')
         current = self.status()
@@ -4245,15 +4240,15 @@ fs.renameSync = function(from, to) {
         self.assertIn('EPERM', result.stderr)
         self.assertTrue(list(self.state.glob('*.input.json.lock')))
         self.assertIn('recovery-read-busy', self.status(success=False))
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.command('recover-lock', lock='input')
         current = self.status()
         self.assertTrue(current['needsNativeReplay'])
         self.assertFalse(current['currentInputReconciled'])
-        self.assertEqual(self.event('Stop'), {})
+        self.assert_empty_stop()
         self.submit_prompt(event['prompt'], recovery_epoch=current['epoch'])
         current = self.status()
-        self.command('retire', **expected_version_fields(current), disposition='user-cancelled',
+        self.command_at('retire', current, disposition='user-cancelled',
             reason='Replayed the actual native cancellation.')
         self.assertEqual(len(list(self.state.glob('*.input-failure.json'))), 1)
         self.assertEqual(len(list(self.state.glob('*.retired-input-ack.json'))), 1)
@@ -4294,7 +4289,7 @@ fs.renameSync = function(from, to) {
         write_fixture_json(marker, {'schema': 1, 'generation': 'new'})
         self.submit_prompt('later genuine input')
         self.assertEqual(self.status()['inputSource'], 'quarantined-native-input')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_invalid_retired_ack_fails_closed(self):
         receipt = self.receipt_path()
@@ -4305,7 +4300,7 @@ fs.renameSync = function(from, to) {
         write_fixture_json(ack, {'schema': 1, 'failures': {'workspace': 5}})
         self.assertIn('invalid-retired-input-ack', self.status(success=False))
         ack.unlink()
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
 
     def test_failure_arriving_during_fresh_capture_is_not_acknowledged(self):
@@ -4324,7 +4319,7 @@ fs.readFileSync=function(file,...args) {
         self.environment['TEST_MARKER'] = str(marker)
         self.submit_prompt('fresh')
         del self.preload
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_retirement_ack_write_failure_restores_receipt(self):
         receipt, marker, current = self.seed_retirement_failure()
@@ -4342,7 +4337,7 @@ fs.renameSync=function(a,b) {
         del self.preload
         self.assertEqual(receipt.read_bytes(), before)
         self.assertFalse(list(self.state.glob('*.retired-input-ack.json')))
-        self.assertFalse(self.status()['needsNativeReplay'])
+        self.assertFalse(self.needs_native_replay())
 
 
     def retirement_fault_fixture(self, mode):
@@ -4384,9 +4379,9 @@ fs.readFileSync = function(file, ...args) {
             self.assertEqual(receipt.read_bytes(), before)
             self.assertEqual(ack.read_bytes() if ack.exists() else None, prior)
         del self.preload
-        self.assertFalse(self.status()['needsNativeReplay'])
+        self.assertFalse(self.needs_native_replay())
         receipt.unlink()
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_failed_retire_restore_failure_publishes_loss(self):
         receipt, marker, ack, current = self.retirement_fault_fixture(1)
@@ -4395,7 +4390,7 @@ fs.readFileSync = function(file, ...args) {
         self.assertFalse(receipt.exists())
         self.assertFalse(ack.exists())
         self.assertNotEqual(json.loads(marker.read_text())['generation'], 'old')
-        self.assertTrue(self.status()['needsNativeReplay'])
+        self.assertTrue(self.needs_native_replay())
 
     def test_failed_compensation_and_marker_publication_retains_input_lock(self):
         for mode in (2, 3):
@@ -4424,7 +4419,7 @@ fs.readFileSync = function(file, ...args) {
                 self.assertTrue(status['needsNativeReplay'])
                 self.assertEqual(status['inputSource'], 'quarantined-native-input')
                 self.submit_prompt('new current input', recovery_epoch=status['epoch'])
-                self.assertFalse(self.status()['needsNativeReplay'])
+                self.assertFalse(self.needs_native_replay())
 
 
 class WorkspaceGuidanceFixture(NativeStateMcpFixture):
@@ -4550,8 +4545,7 @@ class ApprovalPrefixDirectoryNativeTests(WorkspaceGuidanceFixture, unittest.Test
         new_turn = self.native_input_preview()
         evidence = new_turn['nativeInputEvidence']
         self.assertFalse(evidence['latestNativeInputsComplete'], evidence)
-        self.assertEqual(evidence['currentTurnId'], meta['turn_id'])
-        self.assertEqual(evidence['controls'], [control])
+        assert_fields(self, evidence, {'currentTurnId': meta['turn_id'], 'controls': [control]})
         missed, = evidence['pendingInputs']
         self.assertEqual(missed['turnId'], 'missed')
         self.assertEqual((new_turn['revision'], new_turn['mode']), (2, 'paused'))
@@ -4580,7 +4574,7 @@ class ApprovalPrefixDirectoryNativeTests(WorkspaceGuidanceFixture, unittest.Test
         for pair in ([before_pair, *rows[-2:]], [rows[-2]], [rows[-2], dict(rows[-1], ordinal=48)]):
             self.write_rollout(transcript, [*rows[:-2], *pair, message()])
             self.assertTrue(self.bind_checkpoint(epoch, 2, **contract)['isError'])
-            self.assertEqual(self.state_snapshot(), before)
+            self.assert_unchanged(before)
         for tail in ([message('other')], [message(timestamp=early)], [message(timestamp=None)],
                      [message(identity={'thread_id': 'foreign'})], [message(identity={'root_turn_id': 'other'})],
                      [message(origin='agents_md')], [message(ordinal=44)], [close, message()],
@@ -4590,7 +4584,7 @@ class ApprovalPrefixDirectoryNativeTests(WorkspaceGuidanceFixture, unittest.Test
             with self.subTest(tail=tail):
                 self.write_rollout(transcript, rows + tail)
                 self.assertTrue(self.bind_checkpoint(epoch, 2, **contract)['isError'])
-                self.assertEqual(self.state_snapshot(), before)
+                self.assert_unchanged(before)
         parts = rollout_text_message(prompt)
         parts['payload'].update(content=[input_text('Keep '), input_text('the pause.')],
             internal_chat_message_metadata_passthrough={'turn_id': turn, 'content_item_kinds': ['user.text'] * 2})
@@ -4992,6 +4986,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def _replace_rows(self, path, offset, rows):
         self._replace_tail(path, offset, b''.join(json.dumps(row).encode() + b'\n' for row in rows))
 
+    def input_snapshot(self, call):
+        return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+
     def _sc(self, reply):
         return reply['structuredContent']
 
@@ -5007,14 +5004,29 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_reviewed_attachment_checkpoint_rejects_changed_app_server_permissions(self):
         self.check_reviewed_attachment_next_turn('app-server-changed-permissions')
 
-    def test_first_image_on_a_new_root_after_long_growth(self):
-        transcript, old, _, settings = self.reviewed_origin()
-        contract = output_contract('Keep the result', 'Review the original', unresolved=['Unresolved operation'])
-        self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
-        call = self.direct_state_caller(timeout=25)
+    def rebuild_rows(self, context, settings, start):
+        from tests.product.test_codex_context import LongCheckpointRecoveryTests
+        at = datetime.now(timezone.utc)
+        rows = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(self, 'valid', context, settings, start, at)
+        return [dict(row, timestamp=at.isoformat()) for row in rows]
 
-        def bind(epoch, revision):
-            return call('manage_task_state', action='bind', epoch=epoch, expectedRevision=revision, **contract)
+    def media_row(self, turn, payload, timestamp):
+        provenance = {'turn_id': turn, 'create_time': timestamp,
+            'content_item_kinds': ['user.text', 'user.text', 'user.image', 'user.text'],
+            'content_item_metadata': [{'provenance': {'type': 'user'}}] * 4}
+        return dict(rollout_record('response_item', {**payload, 'internal_chat_message_metadata_passthrough': provenance}),
+                    metadata=dict(client_authored=False, history_sequence=1, sampled_through_sequence=1))
+
+    def check_png(self, call, evidence, epoch):
+        record = evidence['records'][-1]
+        index = next(i for i, part in enumerate(record['parts']) if part['type'] == 'image')
+        opened = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
+        self.assertFalse(opened['isError'], opened)
+        image, = [p for p in opened['content'] if p['type'] == 'image']
+        self.assertEqual(base64.b64decode(image['data']), self.png_fixture())
+
+    def test_first_image_on_a_new_root_after_long_growth(self):
+        transcript, old, settings, call, bind = self.paused_growth('Unresolved operation')
 
         append_assistant_padding(transcript, 192)
         self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
@@ -5039,12 +5051,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(status['context']['lastResponseTokens'], 888)
         evidence = status['checkpoint']['snapshot']['nativeInputEvidence']
         self.assertTrue(evidence['latestNativeInputsComplete'])
-        record = evidence['records'][-1]
-        index = next(i for i, p in enumerate(record['parts']) if p['type'] == 'image')
-        opened = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
-        self.assertFalse(opened['isError'], opened)
-        image, = [p for p in opened['content'] if p['type'] == 'image']
-        self.assertEqual(base64.b64decode(image['data']), self.png_fixture())
+        self.check_png(call, evidence, epoch)
         self.submit_turn(turn, 'Keep the pause.', [rollout_text_message('Keep the pause.')])
         result = bind(self.read_receipt()['epoch'], 4)
         self.assertFalse(result['isError'], result)
@@ -5071,8 +5078,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         message, directory = raw.splitlines(keepends=True)
         ev = self.input_evidence()
         self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
-        self.assertEqual(ev['records'], before['records'])
-        self.assertEqual(ev['pendingInputs'], [])
+        assert_fields(self, ev, {'records': before['records'], 'pendingInputs': []})
         control = ev['controls'][-1]
         self.assertEqual(control['section'], 'persistent_turn_budget')
         self.assertIn('messageSha256', control)
@@ -5118,8 +5124,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_legacy_restart_checks_later_input_and_permissions(self):
         self.check_desktop_restart(True, short=True, rebuild_before_seal=False, append_after_bind=True, legacy=True)
 
-    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False, legacy=False):
-        from tests.product.test_codex_context import LongCheckpointRecoveryTests
+    def test_abrupt_desktop_restart_preserves_pause_until_effect_review(self):
+        self.check_desktop_restart(True, abrupt=True)
+
+    def test_abrupt_short_restart_holds_early_input_until_permission_rebuild(self):
+        self.check_desktop_restart(True, short=True, abrupt=True)
+
+    def test_abrupt_short_restart_with_later_input_keeps_the_original_anchor(self):
+        self.check_desktop_restart(True, short=True, abrupt=True, input_first=False)
+
+    def test_abrupt_long_restart_with_later_input_keeps_the_original_anchor(self):
+        self.check_desktop_restart(True, abrupt=True, input_first=False)
+
+    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False,
+                              legacy=False, abrupt=False, input_first=True):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
         settings.update(reasoning_effort='persistent')
@@ -5128,6 +5146,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         stamp = rows[0]['timestamp']
         rows[1:2] = [dict(row, timestamp=stamp) for row in (settings_frame, started_root(old, 'composer', 1))]
         rows[3]['payload'].update(effort='persistent', collaboration_mode=settings['collaboration_mode'])
+        if abrupt:
+            del rows[3]['payload']['collaboration_mode']
         permissions = {'instructions': 'a'*40, 'approved_command_prefixes': [['git', 'status']]}
         rows.append(dict(self.workspace_state(), timestamp=stamp))
         rows[-1]['payload']['state']['permissions'] = permissions
@@ -5164,26 +5184,102 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rollout_record('turn_context', context), notice,
             delta(additional_context={'app_update_resume': ['d'*40, 'msg_restart']})]
         pos = transcript.stat().st_size
+        if abrupt:
+            start = started_root(restart, 'resume_interrupted_task', 2)
+            meta['content_item_kinds'][0] = 'exec.command_sessions'
+            meta['content_item_metadata'][0] = host_input_provenance()
+            state = frames[5]['payload']['state']
+            del state['host_skills'], state['top_level_tools']
+            frames = [settings_frame, start, *frames[3:7]]
         self.append_numbered(frames)
         self.turn_metadata['turn_id'] = restart  # No new Hook.
         call = self.direct_state_caller(timeout=25)
         saved = self.state_snapshot()
         def inspect():
-            return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']['nativeInputEvidence']
-        stamp = datetime.now(timezone.utc)
-        rebuilt = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(
-            self, 'valid', context, settings_frame, start, stamp)
-        rebuilt[1]['payload']['state']['permissions'] = dict(permissions, **added)
-        self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rebuilt])
+            return self.input_snapshot(call)['nativeInputEvidence']
+        def new_input(text='Keep the previous pause.', uid='ui-1', *, image=False, check_pending=False):
+            row = (self.media_row(restart, self.wrapped_png(self.png_fixture(), text=text), 1.0) if image else
+                   self.native_message(restart, text, 'user.text', {'provenance': {'type': 'user'}}))
+            files = [{'type': 'local_image', 'path': r'C:\not-authorized\missing.png'}] if image else []
+            item = completed_user_input(self.turn_metadata['thread_id'], restart, uid, text, 1, 2, *files)
+            reply = self.submit_turn(restart, text, [row, item])
+            if check_pending:
+                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+            self.append_numbered([self.native_message(restart, hook_context(reply),
+                                                      'hooks.additional_context', hook_input_provenance())])
+        if abrupt and input_first:
+            new_input()
+            self.assertFalse(inspect().get('latestNativeInputsComplete'))
+        follow = 'after-restart'
+        def next_turn(text='Check again without lifting the pause.'):
+            self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
+                rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
+                rollout_text_message(text)])
+
+        def compact():
+            frames = self.rebuild_rows(context, settings_frame, start)
+            frames[1]['payload']['state']['permissions'] = dict(permissions, **added)
+            self.append_numbered(frames)
+            return frames
+        rebuilt = compact()
+        if abrupt:
+            if not input_first:
+                new_input()
+            saved = self.state_snapshot()
+            tail = self._read_tail(transcript, pos)
+            for index, key, bad in [(1, 'root_turn_id', 'other'), (3, 'role', 'user'),
+                                    (5, 'model', 'other'), (7 if input_first else 13, 'turn_id', old),
+                                    (8 if input_first else 14, 'role', 'user'),
+                                    (10 if input_first else 7, 'state', {'permissions': permissions})]:
+                data = [json.loads(row) for row in tail.splitlines()]
+                data[index]['payload'][key] = bad
+                self._replace_rows(transcript, pos, data)
+                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                self.assertEqual(self.state_snapshot(), saved)
+            self._replace_tail(transcript, pos, tail)
+            evidence = inspect()
+            self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence['reason'])
+            directory = next(c for c in evidence['controls'] if c.get('section') == 'permissions')
+            self.check_restart_reply(call, inspect, contract, directory, old, [restart], abrupt=True)
+            self.append_numbered(self.deadline_pair(restart))
+            self.assertTrue(inspect().get('latestNativeInputsComplete'))
+            if not short and not input_first:
+                # The original root still owns the anchor after an abrupt restart.
+                contract.update(unresolved=self.read_checkpoint()['unresolved'])
+                def bind(epoch, revision):
+                    return call('manage_task_state', action='bind', epoch=epoch, expectedRevision=revision, **contract)
+                new_input('Review this.', 'image', image=True)
+                epoch = self.review_captured_media(call, bind, self.read_receipt()['epoch'], 3)
+                self.assertFalse(bind(epoch, 3)['isError'])
+                seal = self.read_checkpoint()['nativeInputOriginProof']['cursor']
+                pad(260)
+                compact()
+                pad(140)
+                for n in (2, 3):
+                    new_input(f'Hold {n}.', f'ui-{n}', check_pending=True)
+                before = self.state_snapshot()
+                self.assertEqual([r['turnId'] for r in inspect()['records']], [old] + [restart]*4)
+                self.assert_unchanged(before)
+                self.assertFalse(bind(self.read_receipt()['epoch'], 4)['isError'])
+                stored = self.read_checkpoint()
+                self.assertEqual(stored['originWindow']['seal']['cursor'], seal)
+                self.assertEqual((stored['mode'], stored['unresolved']), ('paused', contract['unresolved']))
+                self.assertTrue(inspect()['latestNativeInputsComplete'])
+                next_turn()
+                self.assertFalse(bind(self.read_receipt()['epoch'], 5)['isError'])
+                after = self.read_checkpoint()
+                self.assertEqual(after['nativeInputOriginProof']['inputBasis']['source']['turnId'], follow)
+                self.assertEqual((after['mode'], after['unresolved']), ('paused', stored['unresolved']))
+            return
         evidence = inspect()
-        self.assertEqual(evidence['reason'], 'native-input-update-review-required')
-        self.assertEqual(evidence['state'], 'unknown')
+        assert_fields(self, evidence, {'reason': 'native-input-update-review-required', 'state': 'unknown'})
         self.assertFalse(evidence.get('latestNativeInputsComplete'))
         self.assertNotIn('cursor', evidence)
         self.assertFalse(evidence['sourceReleaseAllowed'])
-        self.assertEqual(evidence['interruption']['previousTurnId'], old)
-        self.assertEqual(evidence['interruption']['turnId'], restart)
-        self.assertEqual(evidence['interruption']['businessEffects'], 'unverified')
+        assert_fields(self, evidence, {
+            'interruption.previousTurnId': old, 'interruption.turnId': restart,
+            'interruption.businessEffects': 'unverified',
+        })
         directory = evidence['interruption']['permissionDirectory']
         self.assertEqual(directory['controlDisposition'], 'host-approved-prefix-directory-requires-review')
         if in_place:
@@ -5193,29 +5289,18 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             for n, text in enumerate(('Check the saved result.', 'Keep the previous pause.')):
                 self.append_numbered([self.deferred_tools(restart),
                     delta(tools={}, top_level_tools={'local': {'inspect': 'a'*40}}), *self.deadline_pair(restart)])
-                reply = self.submit_turn(restart, text, [
-                    self.native_message(restart, text, 'user.text', {'provenance': {'type': 'user'}}),
-                    completed_user_input(thread, restart, f'ui-{n}', text, 1, 2)])
-                self.assertFalse(inspect().get('latestNativeInputsComplete'))
-                self.append_numbered([self.native_message(restart, reply['hookSpecificOutput']['additionalContext'],
-                                                          'hooks.additional_context', hook_input_provenance())])
+                new_input(text, f'ui-{n}', check_pending=True)
             if short:
                 cut = transcript.stat().st_size
                 saved = self.state_snapshot()
                 self.append_numbered([completed_user_input(thread, restart, 'extra', 'Stop', 3, 4)])
                 denied = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'], expectedRevision=2, **contract)
                 self.assertTrue(denied['isError'])
-                self.assertEqual(self.state_snapshot(), saved)
+                self.assert_unchanged(saved)
                 self._truncate_at(transcript, cut)
                 self.next_ordinal -= 1
                 # A retained context can lie beyond task_started. Old checkpoints
                 # need a second rebuild before the seal to prove its attribution.
-                def compact():
-                    now = datetime.now(timezone.utc)
-                    sequence = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(
-                        self, 'valid', context, settings_frame, start, now)
-                    sequence[1]['payload']['state']['permissions'] = dict(permissions, **added)
-                    self.append_numbered([dict(row, timestamp=now.isoformat()) for row in sequence])
                 if rebuild_before_seal:
                     compact()
             self.check_restart_reply(call, inspect, contract, directory, old, [restart, restart])
@@ -5253,7 +5338,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self.assertFalse(inspect().get('latestNativeInputsComplete'))
                 cut = transcript.stat().st_size
                 self.append_numbered([completed_user_input(thread, restart, 'ui-3', text, 3, 4),
-                    self.native_message(restart, reply['hookSpecificOutput']['additionalContext'],
+                    self.native_message(restart, hook_context(reply),
                                         'hooks.additional_context', hook_input_provenance())])
                 matched = self._read_tail(transcript, cut)
                 self._replace_tail(transcript, cut, matched.replace(text.encode(), b'Stop now.', 1))
@@ -5294,11 +5379,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 pad(130)
                 at = transcript.stat().st_size
                 compact()
-                follow = 'after-restart'
-                text = 'Check again without lifting the pause.'
-                self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
-                    rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
-                    rollout_text_message(text)])
+                next_turn()
                 original = self._read_tail(transcript, at)
                 self.assertEqual(bool(inspect().get('latestNativeInputsComplete')), rebuild_before_seal)
                 if not rebuild_before_seal:
@@ -5308,7 +5389,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                     self.assertIn(field, original)
                     self._replace_tail(transcript, at, original.replace(field, b'x' * len(field), 1))
                     self.assertFalse(inspect().get('latestNativeInputsComplete'), field)
-                    self.assertEqual(self.state_snapshot(), saved)
+                    self.assert_unchanged(saved)
                 self._replace_tail(transcript, at, original)
                 fresh = inspect()
                 self.assertTrue(fresh.get('latestNativeInputsComplete'), fresh.get('reason'))
@@ -5332,7 +5413,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             return
         denied = call('manage_task_state', action='bind', epoch=epoch, expectedRevision=2, **contract)
         self.assertTrue(denied['isError'])
-        self.assertEqual(self.state_snapshot(), saved)
+        self.assert_unchanged(saved)
         original = self._read_tail(transcript, pos)
         for part, new in ((b'Check what interrupted', b'Retry what interrupted'),
                          (b'"msg_restart"]', b'"msg_unpaired"]'),
@@ -5345,7 +5426,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self.assertNotEqual(original, tampered)
                 self._replace_tail(transcript, pos, tampered)
                 self.assertNotIn('interruption', inspect())
-                self.assertEqual(self.state_snapshot(), saved)
+                self.assert_unchanged(saved)
         actual = [json.loads(line) for line in original.splitlines()]
         changed = dict(rebuilt[1], payload={'full': True, 'state': {'permissions': dict(permissions, instructions='e'*40)}})
         request, reply = self.read_exchange(old, 'old-call')
@@ -5372,19 +5453,16 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 for n, row in enumerate(candidate, actual[0]['ordinal'])))
             with self.subTest(index=index, event=extra[-1]['payload'].get('type', extra[-1]['type'])):
                 self.assertNotIn('interruption', inspect())
-                self.assertEqual(self.state_snapshot(), saved)
+                self.assert_unchanged(saved)
         self._replace_tail(transcript, pos, original)
 
         # Only the verified rebuild above can extend the initial 96 MiB span.
         pad(260)
         follow = 'ordinary-followup'
-        text = 'Check the saved result.'
-        self.submit_turn(follow, text, [*self.ordinary_root_boundary(restart, follow, settings, 3),
-            rollout_record('turn_context', dict(context, turn_id=follow, root_turn_id=follow)),
-            rollout_text_message(text)])
+        next_turn('Check the saved result.')
         self.check_restart_reply(call, inspect, contract, directory, old, [follow])
 
-    def check_restart_reply(self, call, inspect, contract, directory, old, replies):
+    def check_restart_reply(self, call, inspect, contract, directory, old, replies, abrupt=False):
         current = self.read_receipt()
         ev = inspect()
         self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
@@ -5398,56 +5476,108 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual((checkpoint['mode'], checkpoint['revision']), ('paused', 3))
         self.assertEqual(len(checkpoint['unresolved']), 2)
         self.assertIn('Unknown prior effect', checkpoint['unresolved'])
-        self.assertIn('Desktop update interrupted', checkpoint['unresolved'][-1])
+        self.assertIn('Codex interrupted' if abrupt else 'Desktop update interrupted', checkpoint['unresolved'][-1])
+        if abrupt:
+            self.assertIn('No separate interruption notice observed', checkpoint['unresolved'][-1])
         reread = inspect()
         self.assertTrue(reread.get('latestNativeInputsComplete'), reread['reason'])
-        self.assertEqual([r['turnId'] for r in reread['records']], replies)
+        # Input before the permissions rebuild still depends on the old origin.
+        self.assertEqual([r['turnId'] for r in reread['records']], [old, *replies] if abrupt else replies)
 
     def test_retained_turn_requires_the_paired_persistent_deadline(self):
+        self.check_persistent_deadline(False)
+
+    def test_retained_persistent_root_with_split_mode_and_bundled_directory(self):
+        self.check_persistent_deadline(True)
+
+    def check_persistent_deadline(self, split):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
         settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
-        rows[2]['payload'].update(effort='persistent', collaboration_mode=settings['collaboration_mode'])
-        self.write_rollout(transcript, rows)
-        contract = output_contract('Keep the result', 'Review the original')
-        self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
-        call = self.direct_state_caller(timeout=25)
-        append_assistant_padding(transcript, 135)
+        ctx = rows[2]['payload']
+        ctx.update(effort='persistent', collaboration_mode=settings['collaboration_mode'])
+        applied = dict(settings, reasoning_effort='persistent')
         turn, text = 'new-root', 'Check the result.'
-        boundary = self.ordinary_root_boundary(old, turn, dict(settings, reasoning_effort='persistent'), 1)
+        boundary = self.ordinary_root_boundary(old, turn, applied, 1)
         refresh = self.native_message(turn, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
         budget = self.native_message(turn, 'Updated', 'persistent_mode.turn_budget', host_input_provenance())
-        delta = rollout_record('world_state', {'full': False, 'state': {'host_skills': {'entries': {}},
-            'persistent_turn_budget': {'instructions': 'a' * 40, 'deadline': 'b' * 40}}})
-        start = transcript.stat().st_size
-        self.submit_turn(turn, text, [*boundary, refresh, budget, delta,
-            rollout_record('turn_context', dict(turn_id=turn, root_turn_id=turn, effort='persistent', **settings)),
-            rollout_text_message(text)])
-        original = self._read_tail(transcript, start)
-        before = self.state_snapshot()
-        for key in (b'persistent_mode.turn_budget', b'host_skills.instructions', b'b' * 40, b'persistent_turn_budget'):
-            with self.subTest(key=key):
-                self.assertEqual(original.count(key), 1)
-                self._replace_tail(transcript, start, original.replace(key, b'?'))
-                failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
-                self.assertEqual(failed['nativeInputEvidence']['reason'], 'native-input-current-turn-conflict')
-                self.assertEqual(before, self.state_snapshot())
-        stamp = datetime.now(timezone.utc).isoformat()
-        model = self.native_message(turn, '<model_instructions>Updated</model_instructions>', 'model.instructions',
-                                    host_input_provenance())
-        mode = self.native_message(turn, 'Enabled', 'persistent_mode.instructions', host_input_provenance())
-        skills = delta['payload']['state']['host_skills']
-        deadline = delta['payload']['state']['persistent_turn_budget']
 
         def directory(**values):
             return rollout_record('world_state', {'full': False, 'state': values})
 
-        skill_dir = directory(host_skills=skills)
+        skills = {'entries': {}}
+        deadline = {'instructions': 'a' * 40, 'deadline': 'b' * 40}
+        delta = directory(host_skills=skills, persistent_turn_budget=deadline)
         budget_dir = directory(persistent_turn_budget=deadline)
+        changes = [refresh, budget, delta]
+        keys = [b'persistent_mode.turn_budget', b'host_skills.instructions', b'b' * 40, b'persistent_turn_budget']
+        if split:
+            ctx.pop('collaboration_mode')
+            rows[1:2] = [applied_settings(self.turn_metadata['thread_id'], applied), started_root(old, 'composer', 1),
+                         self.native_message(old, 'Updated', 'persistent_mode.turn_budget', host_input_provenance()), budget_dir]
+            rows = [dict(row, ordinal=i, timestamp=rows[0]['timestamp']) for i, row in enumerate(rows)]
+            bundle = copy.deepcopy(refresh)
+            p = bundle['payload']
+            p['content'].insert(0, input_text('<command_sessions>none</command_sessions>'))
+            meta = p['internal_chat_message_metadata_passthrough']
+            meta['content_item_kinds'].insert(0, 'exec.command_sessions')
+            meta['content_item_metadata'].insert(0, host_input_provenance())
+            combined = directory(**delta['payload']['state'], environments={'subagents': 'agents'})
+            changes = [bundle, budget, combined]
+            keys.extend((b'exec.command_sessions', b'subagents', b'collaboration_mode_kind', b'skills"}'))
+        self.write_rollout(transcript, rows)
+
+        def rebuild(context, start):
+            self.append_numbered(self.rebuild_rows(context, boundary[1], start))
+
+        if split:
+            for _ in range(3):
+                rebuild(ctx, rows[2])
+        contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
+        self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
+        call = self.direct_state_caller(timeout=25)
+        append_assistant_padding(transcript, 135)
+        start = transcript.stat().st_size
+        self.append_numbered([*boundary, *changes,
+            rollout_record('turn_context', dict(ctx, turn_id=turn, root_turn_id=turn)), rollout_text_message(text)])
+        self.turn_metadata['turn_id'] = turn
+        source = '\\\\?\\' + str(transcript).swapcase() if split and os.name == 'nt' else transcript
+        self.submit_native_prompt(text, source, self.turn_metadata)
+        original = self._read_tail(transcript, start)
+        before = self.state_snapshot()
+        if split:
+            self.assertEqual(original.count(b'read-only'), 2)
+            self._replace_tail(transcript, start, original.replace(b'read-only', b'workspace-write', 1))
+            self.assertFalse(self.input_snapshot(call)['nativeInputEvidence'].get('latestNativeInputsComplete'))
+            self._replace_tail(transcript, start, original)
+            with transcript.open('rb') as f:
+                pos, line = len(f.readline()), f.readline()
+            foreign = json.loads(line)
+            foreign['payload']['session_id'] = 'other'
+            bad = json.dumps(foreign, separators=(',', ':')).encode()
+            self.assertLess(len(bad), len(line))
+            self._rw_at(transcript, pos, bad.ljust(len(line)-1) + b'\n')
+            self.assertFalse(self.input_snapshot(call)['nativeInputEvidence'].get('latestNativeInputsComplete'))
+            self._rw_at(transcript, pos, line)
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertEqual(original.count(key), 1)
+                self._replace_tail(transcript, start, original.replace(key, b'?' + key[1:]))
+                failed = self.input_snapshot(call)
+                self.assertEqual(failed['nativeInputEvidence']['reason'], 'native-input-current-turn-conflict')
+                self.assert_unchanged(before)
+        stamp = datetime.now(timezone.utc).isoformat()
+        model = self.native_message(turn, '<model_instructions>Updated</model_instructions>', 'model.instructions',
+                                    host_input_provenance())
+        mode = self.native_message(turn, 'Enabled', 'persistent_mode.instructions', host_input_provenance())
+        skill_dir = directory(host_skills=skills)
         full = directory(model={'instructions': 'a' * 40}, host_skills=skills, persistent_turn_budget=deadline)
         enabled = directory(persistent_mode={'instructions': 'a' * 40}, persistent_turn_budget=deadline)
         encoded = [json.loads(row) for row in original.splitlines()]
+        extra = [([bundle, budget, delta], False), ([refresh, budget, combined], False),
+                 ([bundle, combined], False)] if split else []
         for frames, valid in (
+            *extra,
             ([budget, budget_dir], True),
             ([refresh, skill_dir, budget, budget_dir], True),
             ([budget, budget_dir, refresh, skill_dir], True),
@@ -5462,31 +5592,49 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             raw = b''.join(json.dumps(dict(row, timestamp=stamp, ordinal=i)).encode() + b'\n'
                            for i, row in enumerate(changed, encoded[0]['ordinal']))
             self._replace_tail(transcript, start, raw)
-            view = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+            view = self.input_snapshot(call)
             proof = view['nativeInputEvidence']
             self.assertEqual(bool(proof.get('latestNativeInputsComplete')), valid, (list(frames[-1]['payload']['state']), proof['reason']))
-        self.assertEqual(before, self.state_snapshot())
+        self.assert_unchanged(before)
         self._replace_tail(transcript, start, original)
+        if split:
+            rebuild(encoded[-2]['payload'], boundary[-1])
+            self.append_numbered(self.deadline_pair(turn))
+            self.append_context_usage(888)
         result = call('manage_task_state', action='bind', epoch=self.read_receipt()['epoch'], expectedRevision=2, **contract)
         self.assertFalse(result['isError'], result)
         self.assertEqual(self.read_checkpoint()['mode'], 'paused')
-        observed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
-        self.assertTrue(observed['nativeInputEvidence']['latestNativeInputsComplete'])
+        self.assertIn('Unknown effect', self.read_checkpoint()['unresolved'])
+        if split:
+            proof = self.read_checkpoint()['nativeInputOriginProof']
+            self.assertEqual(proof['inputBasis']['source']['turnId'], turn)
+            status = self._sc(call('inspect_task_state', includeNativeInputs=True, includeContext=True))
+            self.assertEqual(status['context']['lastResponseTokens'], 888)
+            # The new cursor starts after these notices. Recheck them on short reads.
+            before = self.state_snapshot()
+            for key in (b'collaboration_mode_kind', b'exec.command_sessions', b'subagents'):
+                pos = start + original.index(key)
+                saved = self._rw_at(transcript, pos, b'?')
+                try:
+                    self.assertFalse(self.input_snapshot(call)['nativeInputEvidence'].get('latestNativeInputsComplete'))
+                    self.assert_unchanged(before)
+                finally:
+                    self._rw_at(transcript, pos, saved)
+        observed = self.input_snapshot(call)
+        ev = observed['nativeInputEvidence']
+        self.assertTrue(ev.get('latestNativeInputsComplete'), ev.get('reason'))
 
     def check_successor_rebuild(self, transcript, evidence, turn, settings):
-        from tests.product.test_codex_context import LongCheckpointRecoveryTests
         size, ordinal = transcript.stat().st_size, self.next_ordinal
-        stamp = datetime.now(timezone.utc)
         context = dict(turn_id=turn, root_turn_id=turn, **settings)
         applied = applied_settings(self.turn_metadata['thread_id'], settings)
-        rows = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(
-            self, 'valid', context, applied, started_root(turn, 'composer', 2), stamp)
+        rows = self.rebuild_rows(context, applied, started_root(turn, 'composer', 2))
         # An unchanged late snapshot cannot undo an intervening permission change.
         append_assistant_padding(transcript, 150)
         interrupted = transcript.stat().st_size
         self.append_timed_rows([rollout_record('world_state', {'full': True, 'state': {'permissions': {
             'instructions': 'changed permissions', 'approved_command_prefixes': []}}})])
-        self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rows])
+        self.append_numbered(rows)
         append_assistant_padding(transcript, 240)
         try:
             self.assertEqual(evidence()['reason'], 'native-input-current-turn-conflict')
@@ -5499,9 +5647,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             self._truncate_at(transcript, size)
             self.next_ordinal = ordinal
 
-    def paused_growth(self):
+    def paused_growth(self, pending='Unknown effect'):
         transcript, old, _, settings = self.reviewed_origin()
-        contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
+        contract = output_contract('Keep the result', 'Review the original', unresolved=[pending])
         self.assert_bound_and_paused(self.read_receipt()['epoch'], contract, reason='Wait')
         call = self.direct_state_caller(timeout=25)
 
@@ -5561,7 +5709,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         final = self.read_checkpoint()
         self.assertEqual(final['nativeInputOriginProof']['inputBasis']['source']['turnId'], turn)
         self.assertEqual((final['mode'], final['unresolved']), ('paused', before['unresolved']))
-        snapshot = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        snapshot = self.input_snapshot(call)
         self.assertTrue(snapshot['currentInputReconciled'])
         self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
 
@@ -5583,7 +5731,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.submit_turn(old, 'Keep the original.', [rollout_text_message('Keep the original.')])
         reply = bind(self.read_receipt()['epoch'], 3)
         self.assertFalse(reply['isError'], reply)
-        snapshot = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        snapshot = self.input_snapshot(call)
         self.assertTrue(snapshot['currentInputReconciled'])
         self.assertTrue(snapshot['nativeInputEvidence']['latestNativeInputsComplete'])
 
@@ -5599,16 +5747,11 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(self.read_checkpoint(), before)
         reply = bind(epoch, 3)
         self.assertFalse(reply['isError'], reply)
-        snapshot = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        snapshot = self.input_snapshot(call)
         self.assertTrue(snapshot['currentInputReconciled'])
         evidence = snapshot['nativeInputEvidence']
         self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence.get('reason'))
-        record = evidence['records'][-1]
-        index = next(i for i, part in enumerate(record['parts']) if part['type'] == 'image')
-        opened = call('read_task_input', sourcePart=source_part(evidence, record, index), expectedReceiptEpoch=epoch)
-        self.assertFalse(opened['isError'], opened)
-        image, = [p for p in opened['content'] if p['type'] == 'image']
-        self.assertEqual(base64.b64decode(image['data']), self.png_fixture())
+        self.check_png(call, evidence, epoch)
         self.submit_turn(old, 'Keep it paused.', [rollout_text_message('Keep it paused.')])
         after = bind(self.read_receipt()['epoch'], 4)
         self.assertFalse(after['isError'], after)
@@ -5619,7 +5762,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         transcript, old, settings, call, bind = self.paused_growth()
 
         def inspect():
-            return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+            return self.input_snapshot(call)
 
         append_assistant_padding(transcript, 192)
         self.assertFalse(bind(self.read_receipt()['epoch'], 2)['isError'])
@@ -5634,7 +5777,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             self.assertFalse(snapshot['currentInputReconciled'])
             evidence = snapshot['nativeInputEvidence']
             self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence.get('reason'))
-            self.assertEqual(self.state_snapshot(), before)
+            self.assert_unchanged(before)
             reply = bind(self.read_receipt()['epoch'], revision)
             self.assertFalse(reply['isError'], reply)
             current = self.read_checkpoint()
@@ -5642,17 +5785,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                              (revision + 1, 'paused', first['unresolved']))
             self.assertTrue(inspect()['currentInputReconciled'])
 
-        checkpoint = self.checkpoint_path()
-        saved = checkpoint.read_bytes()
         self.assertEqual(current['originWindow']['seal']['cursor'], seal)
         changed = copy.deepcopy(current)
         changed['originWindow']['seal']['cursor']['endOffset'] += 1
-        try:
-            write_fixture_json(checkpoint, changed)
-            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
-            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
-        finally:
-            checkpoint.write_bytes(saved)
+        self.check_invalid_origin(call, changed)
         end = transcript.stat().st_size
         original = self._rw_at(transcript, pad, b'Z')
         self.assertEqual(inspect()['nativeInputEvidence']['reason'], 'native-input-evidence-changed')
@@ -5671,6 +5807,16 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertGreater(self.read_checkpoint()['nativeInputOriginProof']['cursor']['anchorOffset'], end)
         self.assertTrue(inspect()['nativeInputEvidence']['latestNativeInputsComplete'])
 
+    def check_invalid_origin(self, call, changed):
+        checkpoint = self.checkpoint_path()
+        saved = checkpoint.read_bytes()
+        try:
+            write_fixture_json(checkpoint, changed)
+            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
+            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
+        finally:
+            checkpoint.write_bytes(saved)
+
     def test_long_active_turn_rechecks_seal_before_advancing_to_an_adjacent_root(self):
         self.check_long_active_turn(rebind=False)
 
@@ -5678,7 +5824,6 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.check_long_active_turn(rebind=True)
 
     def check_long_active_turn(self, *, rebind):
-        from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()
         thread = self.turn_metadata['thread_id']
         _, rows = self.read_current_rollout()
@@ -5697,7 +5842,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                         expectedRevision=revision, **contract)
 
         def evidence():
-            return self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']['nativeInputEvidence']
+            return self.input_snapshot(call)['nativeInputEvidence']
 
         pad = append_assistant_padding(transcript, 192)
         self.assertFalse(bind(2)['isError'])
@@ -5714,9 +5859,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             self.assertGreater(transcript.stat().st_size - cursor['endOffset'], limit)
             self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
             self._truncate_at(transcript, end)
-        stamp = datetime.now(timezone.utc)
-        rebuilt = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(self, 'valid', rows[2]['payload'], applied, rows[1], stamp)
-        self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rebuilt])
+        rebuilt = self.rebuild_rows(rows[2]['payload'], applied, rows[1])
+        self.append_numbered(rebuilt)
         frames = self._read_tail(transcript, end).replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
         self._replace_tail(transcript, end, frames)
         rebuild_end = transcript.stat().st_size
@@ -5740,7 +5884,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         with transcript.open('ab') as stream:
             stream.write(b'\n')
         self.assertEqual(evidence()['reason'], 'native-input-recovery-range-exceeded')
-        self.assertEqual(self.state_snapshot(), saved)
+        self.assert_unchanged(saved)
         if rebind:
             return
         turn, text = 'adjacent', 'Continue the review.'
@@ -5767,7 +5911,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertTrue(bind(3)['isError'])
         self._rw_at(transcript, pad, original)
         self.assertTrue(evidence()['latestNativeInputsComplete'])
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
         receipt = self.read_receipt()
         self.assertFalse(bind(3)['isError'])
         state = self.read_checkpoint()
@@ -5780,22 +5924,15 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(proof['cursor']['prefixSha256'], hashlib.sha256(self._read_tail(transcript, anchor)).hexdigest())
         self.assertTrue(evidence()['latestNativeInputsComplete'])
 
-        checkpoint = self.checkpoint_path()
-        saved = checkpoint.read_bytes()
         changed = copy.deepcopy(state)
         changed['originPermissions']['digest'] = '0' * 64
-        try:
-            write_fixture_json(checkpoint, changed)
-            failed = self._sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']
-            self.assertEqual(failed.get('reason'), 'invalid-native-input-origin-proof')
-        finally:
-            checkpoint.write_bytes(saved)
+        self.check_invalid_origin(call, changed)
         self.check_successor_rebuild(transcript, evidence, turn, settings)
         # The new anchor must also support an interruption of this root.
         new, follow = 'resumed', 'Retain the earlier result.'
         self.submit_turn(new, follow, [
             completed_user_input(thread, turn, 'ui-user', text, 1, 2),
-            *self.interrupted_turn(turn, received['hookSpecificOutput']['additionalContext'], settings, 1000),
+            *self.interrupted_turn(turn, hook_context(received), settings, 1000),
             started_root(new, 'resume_interrupted_task', 4), self.deferred_tools(new), directory,
             rollout_record('turn_context', dict(turn_id=new, root_turn_id=new, **settings)),
             *self.read_exchange(new, 'before-new-input'), self.native_message(new, follow, 'user.text', user)])
@@ -5975,7 +6112,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             start_offset = transcript.stat().st_size
             received = submit_turn(interrupted, prompt, [*root_boundary(old_turn, interrupted), catalog(interrupted),
                 directory, root_context(interrupted), native_message(interrupted, prompt, 'user.text', user)])
-            notice = received['hookSpecificOutput']['additionalContext']
+            notice = hook_context(received)
             thread = self.turn_metadata['thread_id']
             complete = completed_user_input(thread, interrupted, 'ui-user', prompt, 1, 2)
             start = started_root(resumed, 'resume_interrupted_task', 4)
@@ -6188,7 +6325,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rebound = seal(rev + 1, epoch)
             eq((rebound['mode'], rebound['reason']), ('paused', 'Wait for the owner'))
             eq(rebound['unresolved'], saved['unresolved'])
-            reread = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+            reread = self.input_snapshot(call)
             isT(reread['nativeInputEvidence']['latestNativeInputsComplete'])
             if variant == 'renew-origin':
                 return
@@ -6199,7 +6336,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             eq(seal(rebound['revision'])['unresolved'], saved['unresolved'])
             return
         def refresh_controls():
-            proof = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']['nativeInputEvidence']
+            proof = self.input_snapshot(call)['nativeInputEvidence']
             isT(proof['latestNativeInputsComplete'], proof)
             isF(proof['sourceReleaseAllowed'])
             isT(proof['records'][-1]['hookMatched'])
@@ -6610,14 +6747,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         def boundary_rows(prev, cur, used_settings=settings, completed_at=1):
             return self.ordinary_root_boundary(prev, cur, used_settings, completed_at)
         producer = dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)
-        user_prov, non_hook = {'provenance': {'type': 'user'}}, host_input_provenance()
-
-        def media_row(turn, payload, timestamp):
-            provenance = {'turn_id': turn, 'create_time': timestamp,
-                'content_item_kinds': ['user.text', 'user.text', 'user.image', 'user.text'],
-                'content_item_metadata': [user_prov] * 4}
-            return dict(rr('response_item', {**payload, 'internal_chat_message_metadata_passthrough': provenance}),
-                        metadata=producer)
+        non_hook = host_input_provenance()
 
         native_message = self.native_message
         catalog = self.deferred_tools
@@ -6649,8 +6779,8 @@ fs.readSync = function(fd, data, pos, count, offset) {
         t_abort, t_cap1, t_cap2, t_abort2, t_sol = 'media-abort', 'cap-retry-1', 'cap-retry-2', 'abort-retry', 'sol-resumed'
         p_abort = self.wrapped_png(png, text='Inspect aborted capture.')
         received = submit(t_abort, p_abort['content'][0]['text'], [*boundary_rows(anchor_prev, t_abort), catalog(t_abort), directory, ctx(t_abort),
-            media_row(t_abort, p_abort, 1.0)])
-        hook_notice = received['hookSpecificOutput']['additionalContext']
+            self.media_row(t_abort, p_abort, 1.0)])
+        hook_notice = hook_context(received)
         sol_model = 'gpt-6.2-sol'
         sol_settings = {**settings, 'model': sol_model, 'collaboration_mode': {'mode': 'default', 'settings': {'model': sol_model}}}
         delta = rr('world_state', {'full': False, 'state': {'cloud_skills': {'allocation': {'totalBudget': {'tokens': 10000}, 'cloudLimit': 7500}},
@@ -6699,7 +6829,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         delta = rr('world_state', dict(full=False, state=dict(tools={}, environments=dict(current_date=day))))
         submit(t_media, p_cur['content'][0]['text'], [*boundary_rows(t_text, t_media, used_settings=sol_settings, completed_at=13),
             dict(tools, metadata=producer), dict(rr('response_item', date), metadata=producer), catalog(t_media), delta, ctx(t_media, sol_settings),
-            media_row(t_media, p_cur, 2.0)])
+            self.media_row(t_media, p_cur, 2.0)])
         epoch = rcpt()['epoch']
         if renew:
             agt(transcript.stat().st_size - saved['nativeInputOriginProof']['cursor']['anchorOffset'], 96 * 1024 * 1024)
@@ -6738,7 +6868,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
                 eq(denied.get('nativeInputDiagnostic', {}).get('readerReason', denied.get('reason')), expected_reason, denied)
                 eq(ckpt(), saved)
             self._replace_tail(transcript, start_offset, raw_tail)
-        inspect = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        inspect = self.input_snapshot(call)
         ev = inspect['nativeInputEvidence']
         eq((ev['state'], ev['reason']), ('observed', 'bound-native-input-prefix'))
         effects = [c['businessEffects'] for c in ev['controls'] if c['type'] == 'host-interruption']
@@ -6759,7 +6889,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         eq((final['mode'], final['reason']), ('paused', 'Wait for the owner'))
         eq(final['unresolved'][:-1], contract['unresolved'])
         ain('Codex capacity failure stopped', final['unresolved'][-1])
-        snapshot = sc(call('inspect_task_state', includeNativeInputs=True))['checkpoint']['snapshot']
+        snapshot = self.input_snapshot(call)
         eq(snapshot['nativeInputEvidence']['state'], 'observed', snapshot['nativeInputEvidence'].get('reason'))
         eq(snapshot['checkpoint']['unresolved'], final['unresolved'])
         if not renew:

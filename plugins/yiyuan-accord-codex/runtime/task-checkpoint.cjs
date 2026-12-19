@@ -13,11 +13,11 @@ const {TextDecoder} = require('node:util');
 // Loading code here performs no transcript read; missing optional code is still
 // reported only when a context operation actually needs it.
 let nativeContextReader, nativeTurnAssociation, nativeInputReader, nativeRolloutRotation, nativeRolloutAncestor,
-  advanceAdoptedChainProof, validAdoptedProofShape, nativeContextLoadError, toolRecoveryNotice;
+  advanceAdoptedChainProof, validAdoptedProofShape, nativeContextLoadError, toolRecoveryNotice, beyondRetainedRange;
 try { ({observeNativeTranscript: nativeContextReader, associateNativeTurn: nativeTurnAssociation,
   inspectNativeInputs: nativeInputReader, inspectNativeRolloutRotation: nativeRolloutRotation,
   readNativeRolloutAncestor: nativeRolloutAncestor, advanceAdoptedChainProof, validAdoptedProofShape,
-  toolRecoveryNotice} = require('./codex-context.cjs')); }
+  toolRecoveryNotice, beyondRetainedRange} = require('./codex-context.cjs')); }
 catch (error) { nativeContextLoadError = error; }
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const canonical = (value) => JSON.stringify(value, function (_, child) {
@@ -803,7 +803,7 @@ function checkpointExtension(input, request, state, basis, entries) {
   const proof = state?.nativeInputOriginProof, source = input.nativeContextSource;
   const crossTurn = basis.source.turnId !== input.turnId;
   if (!proof || proof.epoch === input.epoch || needsInput(input) || input.interrupted ||
-      !['status', 'bind', 'read-native-input', 'reconcile-native-input', 'review-long-media-page'].includes(request.op) ||
+      !['status', 'bind', 'pause', 'read-native-input', 'reconcile-native-input', 'review-long-media-page'].includes(request.op) ||
       (request.epoch ?? request.expectedReceiptEpoch) !== input.epoch ||
       !source || request.currentHost?.threadId !== request.session_id || source.sessionId !== request.session_id ||
       request.currentHost.turnId !== input.turnId || source.turnId !== input.turnId ||
@@ -813,12 +813,17 @@ function checkpointExtension(input, request, state, basis, entries) {
   const last = entries.at(-1), review = input.nativeInputReconciliation;
   // A short checkpoint from an older reader may predate originWindow. Only
   // reuse a reviewed Hook if its image and cursor are inside the saved proof.
-  let hookEpoch = crossTurn ? proof.epoch : state.originWindow?.hookEpoch ?? proof.epoch;
-  if (!crossTurn && !state.originWindow && review && !entries.some(item => item.epoch === hookEpoch) &&
+  let hookEpoch = state.originWindow?.hookEpoch ?? proof.epoch;
+  if (!state.originWindow && review && !entries.some(item => item.epoch === hookEpoch) &&
       ['anchorOffset', 'sourceId', 'headSha256'].every(k => review.cursor?.[k] === proof.cursor[k]) &&
       review.cursor.endOffset <= proof.cursor.endOffset && review.recordCoverage?.some(record =>
         record.recordOffset >= proof.cursor.anchorOffset && record.recordOffset < review.cursor.endOffset &&
         record.parts?.some(part => part.type === 'image'))) hookEpoch = review.previousEpoch;
+  // A resumed turn can still depend on the interrupted root. Split at its
+  // own sealed Hook, retaining the original root for the full replay.
+  const continued = crossTurn && entries.some(item => item.epoch === hookEpoch &&
+    item.turnId === input.turnId && item.source === 'native-input-event' && !item.nativeEvidence?.recordSha256);
+  if (crossTurn && !continued && !state.originWindow?.seal) hookEpoch = proof.epoch;
   const exactBoundary = entries.findIndex(item => item.epoch === hookEpoch);
   const firstCurrent = entries.findIndex(item => item.turnId === input.turnId);
   // A reviewed image can advance the receipt without appending a Hook entry.
@@ -859,7 +864,7 @@ function checkpointExtension(input, request, state, basis, entries) {
     suffix.length > 1 && firstCurrent === entries.length - 1 && suffix.slice(0, -1).every(item => item.turnId === previousTurn)
     ? suffix.length - 1 : 0;
   return {cursor: proof.cursor, hookEpoch, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}),
-    supplements, multipleRoots: multipleRoots && !supplements};
+    continued, supplements, multipleRoots: multipleRoots && !supplements};
 }
 function selectedInputOrigin(input, request, state) {
   const proof = checkpointOriginProof(input, request, state), renewal = state?.originRenewal;
@@ -915,7 +920,7 @@ function capturedForScan(entries) {
 }
 
 function inputEvidence(input, request, expectedCursor = null, readPart = null, state = null, resumeControl = null,
-    recover = null, {advance = false, bindAppendRetry = false, restartObservation = false} = {}) {
+    recover = null, {advance = false, bindAppendRetry = false, restartObservation = false, revision = false} = {}) {
   const {proof: currentProof, basis, pending} = selectedInputOrigin(input, request, state);
   if (!basis) return {state: 'unknown', reason: input?.nativeContextSource || input?.nativeInputBasis
     ? 'native-input-basis-unavailable' : 'native-input-source-unbound', pendingInputs: []};
@@ -992,20 +997,22 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     ? capturedInputBasis(input) : null;
   // The last receipt identifies the current input. Start at the first one
   // in that root so two replies arriving before a bind are both verified.
-  const adjacent = execution && extension && !extension.multipleRoots && extension.previousTurn === basis.source.turnId;
+  const selectedProof = currentProof ?? historical;
+  const originState = selectedProof === state?.nativeInputOriginProof ? state : null;
+  const window = originState?.originWindow;
+  const adjacent = execution && extension?.previousTurn && !extension.multipleRoots &&
+    (extension.previousTurn === basis.source.turnId || window?.seal && window.hookEpoch === extension.hookEpoch);
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === epoch &&
     sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) &&
     (adjacent || entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch)
     ? adjacent ? currentRootInputBasis(input) : next : null;
   // The first short seal stays fixed across in-turn replies. The most recent
   // proof still locates the Hook split and must pass a separate byte check.
-  const selectedProof = currentProof ?? historical;
-  const originState = selectedProof === state?.nativeInputOriginProof ? state : null;
-  const window = originState?.originWindow;
-  const sameTurn = advance && !crossTurn && extension && extension.prefixInputs !== null;
+  const sameTurn = advance && extension && extension.prefixInputs !== null &&
+    (!crossTurn || execution && originState && extension.continued);
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
-    (['status', 'read-native-input'].includes(request.op) && checkpointCursor || sameTurn && extension.cursor ||
-      adjacent && nextBasis && extension.cursor);
+    ((['status', 'pause', 'read-native-input'].includes(request.op) || revision && window?.seal) && checkpointCursor ||
+      sameTurn && extension.cursor || adjacent && nextBasis && extension.cursor);
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
@@ -1058,6 +1065,7 @@ function turnProofBasis(input, request, evidence, state = null) {
       .map(item => item.promptSha256),
     sourceScan: {anchorHash: basis.promptSha256, expectedCursor: evidence.cursor,
       retainedCursor: retainedOriginCursor(input, request, state),
+      permissionBaseline: basis === state?.nativeInputOriginProof?.inputBasis && state.originPermissions?.digest || null,
       recoveredControl: input.nativeControlRecovery,
       coverage: reviewedRecords(input, state, evidence.cursor),
        captured: evidence.records.map(({promptSha256, turnId, recordSha256, sourceRef, sourceCategory, hookMatched}) =>
@@ -1506,6 +1514,13 @@ function binding(request, where, prior, currentInput, recoveredUnresolved) {
     ...(text(prior?.continuation) ? {continuation: prior.continuation} : {})};
 }
 
+function preparePause({reason}, where, prior) {
+  if (!text(reason)) fail('pause-reason-required');
+  const revision = prior.revision + 1, mode = 'paused';
+  return {state: {...prior, revision, mode, reason},
+    observation: {revision, mode, pending: inspectDiagnostic(where, prior)}};
+}
+
 function prepareBinding(request, where, prior, currentInput, recoveredUnresolved) {
   const state = binding(request, where, prior, currentInput, recoveredUnresolved);
   const inspection = inspect(where, state);
@@ -1547,12 +1562,12 @@ function noteNewControls(observation, prior, evidence) {
     'Check the source records. These updates grant no task or command authority.'].filter(Boolean).join(' ');
 }
 
-function requireRetainedContract(request, prior, reason, allowReduction = false) {
+function requireRetainedContract(request, prior, reason, {allowReduction, refresh} = {}) {
   const inherited = savedUnresolved(prior), unresolved = request.unresolved;
   const reduced = allowReduction && Array.isArray(unresolved) && unresolved.length < inherited.length &&
     unresolved.every(item => inherited.includes(item));
   if (request.result !== prior.result || request.canContinue !== prior.canContinue || request.resumeReason ||
-      canonical(request.outputs) !== canonical(prior.outputs) ||
+      !refresh && canonical(request.outputs) !== canonical(prior.outputs) ||
       canonical(request.inputs) !== canonical(prior.inputs.map(item => item.path)) ||
       unresolved && !reduced && inherited.some(item => !unresolved.includes(item))) fail(reason);
 }
@@ -1867,8 +1882,10 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   const paging = request.op === 'review-long-media-page';
   const reading = paging || request.op === 'read-native-input', reconciling = request.op === 'reconcile-native-input';
   const inspecting = request.op === 'status';
-  const renewing = request.op === 'renew-input-origin';
-  if (!where || !renewing && !reading && !reconciling && !inspecting && request.op !== 'bind') fail('native-input-recovery-basis-required');
+  const renewing = request.op === 'renew-input-origin', pausing = request.op === 'pause';
+  if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
+  if (pausing && !text(request.reason)) fail('pause-reason-required');
+  if (!where || !renewing && !reading && !reconciling && !inspecting && !pausing && request.op !== 'bind') fail('native-input-recovery-basis-required');
   const {input, state: prior, inputHash, stateHash, adoptedProof, adoptedProofHash} = recoveryBasis(where);
   validateRecoveryIdentity(request, where, input, prior);
   // A Desktop update can start a new host turn without a user Hook. Only a
@@ -1964,16 +1981,28 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash, adoptedProof}, check);
   }
   if (adopting) return recoverAdoptedInput(request, where, {input, state: prior, inputHash, stateHash, adoptedProof}, check, publishing);
-  // The first recovery preserves all effects. A later bind on an already
-  // verified receipt can review away retained overflow without reopening scope.
+  // Preserve the first long bind. A subsequent digest revision is separate
+  // from input changes and from disposing of retained interruption effects.
+  let refresh = false;
   if (request.op === 'bind') {
-    const afterRecovery = savedUnresolved(prior).length > UNRESOLVED_LIMIT && !request.inputRevisions?.length &&
-      Boolean(checkpointOriginProof(input, request, prior));
-    requireRetainedContract(request, prior, 'long-recovery-disposition-required', afterRecovery);
+    const reviewed = boundOrigin && !request.inputRevisions?.length;
+    const outputs = request.outputs;
+    if (reviewed && prior.mode === 'active' && prior.canContinue && beyondRetainedRange?.(boundOrigin.cursor) &&
+        text(request.revisionReason) && request.revisionReason.length <= 2048 &&
+        Array.isArray(outputs) && outputs.length === prior.outputs.length) {
+      refresh = outputs.some((o, i) => o?.sha256 !== prior.outputs[i].sha256) && outputs.every((o, i) => {
+        const old = prior.outputs[i];
+        return canonical(o) === canonical(old) || text(old.sha256) && text(o?.sha256) &&
+          canonical({...o, sha256: old.sha256}) === canonical(old);
+      });
+    }
+    requireRetainedContract(request, prior, 'long-recovery-disposition-required', {
+      refresh, allowReduction: reviewed && !refresh && savedUnresolved(prior).length > UNRESOLVED_LIMIT});
   }
   const selected = request.sourcePart;
   const proof = inputEvidence(input, request, selected?.evidenceCursor ?? request.reviewPage?.evidenceCursor ?? request.evidenceCursor, selected, prior, null, check,
-    {advance: !watchExecutionSource, restartObservation});
+    {advance: !watchExecutionSource, restartObservation,
+      revision: refresh || request.op === 'bind' && request.inputRevisions?.length});
   if (!proof.verify) failNativeInput('initial-validation', proof.reason);
   return proof.verify(async (evidence, verifyPrefix, sourceUnchanged, nextOrigin, growthSeal) => {
     check();
@@ -2017,7 +2046,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         catch (_) { return false; }
       }};
     }
-    if (reading || request.op === 'bind' && evidence.enrichments.length) {
+    if (reading || (pausing || request.op === 'bind') && evidence.enrichments.length) {
       if (reading && !paging) {
         const record = evidence.selectedPart?.record;
         const covered = record && reviewedRecords(input, prior, evidence.cursor)?.some(item => item.recordOffset === record.recordOffset &&
@@ -2046,18 +2075,24 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     if (reconciling) {
       if (!evidence.enrichments.length) fail('native-input-no-pending-input');
       receipt = reconciledReceipt(input, input, evidence, basis);
+    } else if (pausing) {
+      // Verify through the current end but leave the bound cursor in place.
+      // The next bind still needs to account for intervening controls.
+      ({state, observation} = preparePause(request, where, prior));
     } else {
       const inherited = savedUnresolved(prior);
       const unresolved = [...(Object.hasOwn(request, 'unresolved')
         ? unresolvedConditions(request.unresolved, {maxItems: inherited.length}) : inherited)];
       for (const event of evidence.controls.filter(item => item.type === 'host-interruption' &&
           item.businessEffects !== 'no-tool-execution-observed' && item.recordOffset >= prior.nativeInputOriginProof.cursor.endOffset)) {
+        if (refresh) fail('long-recovery-disposition-required');
         const call = event.lastCall;
         const cause = event.section === 'app_update_resume' ? 'Desktop update interrupted' :
           event.endReason === 'server_overloaded' ? 'Codex capacity failure stopped' : 'Codex interrupted';
         const note = `${cause} turn ${event.previousTurnId} before ${event.turnId}. ` +
           `Review the old root from ${evidence.sourceRef}#byte=${event.previousStartOffset} up to ${event.startRef}. ` +
-          `Native interruption notice ${event.messageSourceRef} (SHA-256 ${event.messageSha256}). ` +
+          (event.messageSourceRef ? `Native interruption notice ${event.messageSourceRef} (SHA-256 ${event.messageSha256}). ` :
+            `Native restart SHA-256 ${event.startSha256}. No separate interruption notice observed. `) +
           (call ? `Last request at byte ${call.requestOffset}, ${call.replyOffset == null ? 'no paired reply' : 'transport reply at byte ' + call.replyOffset}. ` : '') +
           (event.unansweredCalls.length ? 'Requests without a paired reply at bytes ' + event.unansweredCalls.map(item => item.requestOffset).join(', ') + '. ' : '') +
           'Check each affected target before retry or transfer. Tool returns do not establish business effects.';
@@ -2065,12 +2100,16 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
       }
       unresolvedConditions(unresolved, {retained: true, reason: 'interrupted-effect-review-capacity-exceeded'});
       ({state, observation} = prepareBinding(request, where, prior, input, unresolved));
+      if (refresh && (observation.inspection.inputs.some(item => !item.unchanged) ||
+          observation.inspection.outputs.some((item, i) => !item.matched && state.outputs[i].sha256 !== prior.outputs[i].sha256))) {
+        fail('long-recovery-disposition-required');
+      }
       Object.assign(state, originProofForCommit(input, request, nextOrigin?.cursor ?? evidence.cursor, prior, where.root,
         nextOrigin?.inputBasis, nextOrigin, growthSeal));
       const interruption = evidence.controls.findLast(item => item.type === 'host-interruption');
       if (interruption) {
         observation.interruptedTurn = interruption;
-        if (state.unresolved.some(item => item.includes(interruption.messageSourceRef))) {
+        if (state.unresolved.some(item => item.includes(interruption.messageSourceRef ?? interruption.startRef))) {
           observation.reviewAffectedWork = (observation.reviewAffectedWork ? observation.reviewAffectedWork + ' ' : '') +
             'Review the interrupted turn and verify each affected target before retrying. The saved unresolved condition identifies the native sources.';
         }
@@ -2093,7 +2132,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
         return reconciliationObservation(receipt.epoch, prior, evidence);
       }
       await atomicAsync(where.state, state, undefined, beforeRename);
-      return afterBinding(where, observation);
+      return pausing ? observation : afterBinding(where, observation);
     }, reconciling, false));
   });
 }
@@ -2271,17 +2310,16 @@ function operate(request, inspectionOptions) {
       fail('task-revision-or-input-conflict');
     }
     if (request.op === 'pause') {
-      if (!text(request.reason)) fail('pause-reason-required');
-      const pending = inspectDiagnostic(where, prior);
+      const {state, observation} = preparePause(request, where, prior);
       return inputLocked(where, () => {
         // A pause may still refer to an old output contract. Do not attach a
         // current-epoch proof to that older checkpoint or silently reconcile it.
-        const {nativeInputOriginProof: oldProof, originWindow, ...paused} = prior;
+        const {nativeInputOriginProof: oldProof, originWindow, ...paused} = state;
         const proof = prior.epoch === currentInput.epoch ? originProofForCommit(currentInput, request, nativeCursor, prior, where.root)
           : oldProof ? {nativeInputOriginProof: oldProof, ...(originWindow ? {originWindow} : {})} : {};
-        publishCheckpoint(where.state, {...paused, ...proof, revision: prior.revision + 1, mode: 'paused', reason: request.reason},
+        publishCheckpoint(where.state, {...paused, ...proof},
           () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior));
-        return {mode: 'paused', revision: prior.revision + 1, pending};
+        return observation;
       });
     }
     if (request.op === 'retire') {
