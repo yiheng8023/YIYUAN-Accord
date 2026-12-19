@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r297 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r298 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -23,6 +23,8 @@
 1. **准备与实测。** 复用现有构建器，按同一提交分别核包、来源、入口和案例。先排除过渡规则做干净对照，再查共存、升级与恢复。按[接管分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7863600813)交叉复核。现有分支的 CI 和旧包实测只覆盖对应版本。
 2. **独审与共审。** 逐宿主列明已验范围、限制、反例和未决。所有拟发内容齐备后冻结候选，核同一提交的 CI 与独立审查，再把精确提交、包摘要和验收结果交给 Antigravity，在 PR 等待其发版审查。处理发现后重核受影响结论。
 3. **发布与回读。** 确认最终目标、授权条件和发布说明一致后再发版。核标签、分发原件、安装来源、新会话采用、资源归还和回退条件。每份过渡规则须逐项证明替代效果并核实变更权限。正式版本号本身不能触发清理。
+
+**r298 · 2026-12-19。** [包和案例归属](ACCEPTANCE-v3.3.md#case-3322)现在按同一提交核对。适配器负责从该提交取包或重建文件，通用校验核实各文件、宿主、版本、入口与任务结果。两组样本调换顺序仍可回读，借用另一包的摘要或入口则拒绝。分发清单未变。真实跨宿主验收仍需各方原件。
 
 <a id="choices-3322"></a>
 
@@ -156,7 +158,7 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [#64 的适配复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7861218448)已完成。[代选仍待证](../../research/evaluations/accord-toggle-v1.md#selection-3322)。分别保留 ACP、非交互 CLI、交互 CLI、桌面与实际 IDE 集成结果。组合包送验时，按实际权限分开核桌面拒绝后停止、资源释放、启停效果。Windows 复用宿主命令和生命周期说明 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Antigravity · 逐入口 | [独立对照](../../research/evaluations/accord-toggle-v1.md#entry-probes-3322)中，两组均能调度子代理。向子代理发送显式命令的样本未展开。按[最新分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7863876924)，Antigravity 补按需指引及 CLI 差异，Codex 查桌面与官方 VS Code。独立 ACP 结果单列。保留拒绝、退出与恢复的待验项 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
 | Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 已有现版启停和精简反例。下一组优先检验按需读取是否保住暂停和完整交付 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 

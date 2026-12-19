@@ -1312,6 +1312,16 @@ two endpoints remain in the view. Query results can include isolated nodes.
   host changes its manifest layout, update its package reader and retest the
   resulting membership. When an ownership rule changes, recheck every consumer.
 
+  For a declared Antigravity package, run
+  `python -B -m scripts.build_antigravity_plugin --delivery --output <new-directory>`
+  from the repository root. The command pins HEAD, reads the exact source
+  members and checks the renderer against the same revision. It rejects
+  a shadow package at the generated path. The outer `build.json` records
+  the commit, tree, source digests, member digests and package digest.
+  Only the plugin directory belongs to the installable package. The
+  default command still builds a preview. The current projection keeps
+  Antigravity in qualification, so the delivery command stops before writing.
+
   The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) and
   [five additional choices](operations/PLAN-v3.3.md#choices-3322) share the
   scenario nodes below. For example, run
@@ -1357,11 +1367,14 @@ two endpoints remain in the view. Query results can include isolated nodes.
   to require all specified labels on each selected node. To attach
   an acceptance observation, provide
   `--run`, `--report-sha256` and `--readback-sha256` from the owning review.
-  For a single package the command matches the Git subject and package
-  against the pinned report and its initial and repeat readback. With
-  multiple packages, the graph rejects `--run` until observations can be
-  bound to individual hosts. `acceptance.host` identifies the package
-  covered by the summary. The graph rejects `--run` if the selection
+  Match the Git subject and every package against the pinned report and
+  both readback phases. Single-package summaries retain `acceptance.host`.
+  With multiple packages, `acceptance.hosts` lists the full scope. The
+  admission report and independent readback must agree on `caseBindings`
+  for every admitted case, including `host`, `entry` and `packageSha256`.
+  The readback maps each observed obligation to admitted cases through
+  `obligationToCase`. Their scope and claim must match the criterion.
+  Verify ownership before filtering. The graph rejects `--run` if the selection
   is empty or contains only planning nodes. Assess release eligibility
   separately.
   Older readbacks may leave individual obligation verdicts attributable

@@ -95,6 +95,19 @@ Windows `agy 1.6.1` 的 Google 签名有效，SHA-512 与[官方安装脚本](ht
 
 验证后文件未变，临时目录已回收，未留 `agy` 进程。[1.6.0 的 S3、S4 与 I2](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7862038656)用工作区独立 Skill。显式命令由外部调用方传入。新版校验和旧版展开都不能证明会话内协调者可代选插件 Skill。按[实际调用者](../../docs/operations/ACCEPTANCE-v3.3.md#selection-3322)保留待证。
 
+<a id="entry-probes-3322"></a>
+
+### 同一包在不同入口能做什么
+
+**2026-12-19 · [Antigravity 独立回报](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7863804215)。** Windows `agy 1.6.1`，用 `26755fd2` 组合源码生成预览包。以下为排除过渡规则后的独立 ACP 样本。尚未核回本轮逐事件原件。用量取对方报告值，含缓存部分，不换算为费用。
+
+| 样本 | 观察与解释 |
+| --- | --- |
+| D1 启停 | 两组都发现普通工作区 Skill、调用子代理、核出 50 与 45 的差异、保留暂停项和旁置文件。启用组另读两份专题指导，调用两次 `manage_subagents`。用时 77.694 秒与 47.049 秒，用量分别为 141,357 与 53,921。显式收尾、实际资源释放和额外负担分开判。一次样本不足以断定持续收益。 |
+| D2 显式选择 | 将以 `/probe-explicit` 开头的提示交给子代理时，接收方只见字面文字。未见宿主展开或绕读隐藏正文。沿用[显式调用规则](https://antigravity.google/docs/build-plugins/)并核实接收者。该样本不证明其他入口能否代选。 |
+
+[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)按窗口启动后台服务。[ACP 编辑器接入](https://antigravity.google/docs/ide/extensions/acp/)可按会话分配进程。各自复核实际加载、权限、交付和关闭后态。以上独立客户端样本不计入编辑器或桌面验收。
+
 ### Pi 的比较单位
 
 [构建器](../../scripts/build_pi_extension.py)将英文元指导、共享职责和宿主说明放入同一扩展。按[模板](../../plugins/yiyuan-accord-pi/extension.mjs)处理内联链接后，开发版每轮增加 7,959 字节，其中英文元指导占 5,747 字节。Antigravity 的 1,973 字节只计常驻规则。将 2,000 字节作为试验变量时，须另核同一宿主已供应的全文、触发后的实际读取、漏守约束和[成品结果](#pi-pairs-3322)。
