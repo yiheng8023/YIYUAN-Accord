@@ -159,25 +159,25 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
     return shared.rstrip() + b"\n\n" + appendix.lstrip()
 
 
-def build_package_files():
-    """Render the Antigravity plugin members and collect their source digests."""
-    source_paths = [
-        "scripts/build_antigravity_plugin.py",
-        "scripts/accord_skill_sources.py",
-        METADATA_SOURCE,
-        ENTRY_SOURCE,
-        LIFECYCLE_SOURCE,
-        "LICENSE",
-        "NOTICE",
-        *SHARED_MEMBERS.values(),
-    ]
-    sources = {name: (ROOT / name).read_bytes() for name in source_paths}
+RENDERERS = ("scripts/build_antigravity_plugin.py", "scripts/accord_skill_sources.py")
+SOURCE_PATHS = (*RENDERERS, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
+                "LICENSE", "NOTICE", *SHARED_MEMBERS.values())
+
+
+def build_package_files(sources=None, *, delivery=False):
+    """Render from one source set. Never run a renderer supplied by a Git revision."""
+    if sources is None:
+        sources = {name: (ROOT / name).read_bytes() for name in SOURCE_PATHS}
+    elif (sources.keys() != set(SOURCE_PATHS)
+          or any(sources[name] != (ROOT / name).read_bytes() for name in RENDERERS)):
+        raise ValueError("Antigravity package inputs or renderer differ from the reviewed build")
     metadata = json.loads(sources[METADATA_SOURCE])
     version = metadata["version"]
+    preview = preview_version(version, "antigravity-dev.1")
     manifest = {
         "name": PACKAGE,
         "displayName": "YIYUAN Accord",
-        "version": preview_version(version, "antigravity-dev.1"),
+        "version": version if delivery else preview,
         "description": metadata["description"],
         "author": metadata["author"],
         "homepage": metadata["homepage"],
@@ -197,7 +197,7 @@ def build_package_files():
         "NOTICE": sources["NOTICE"],
         "README.md": (
             "# YIYUAN Accord for Google Antigravity\n\n"
-            f"This workspace-portable Antigravity candidate packages Accord {version} guidance "
+            f"This workspace-portable Antigravity {'plugin' if delivery else 'candidate'} packages Accord {version} guidance "
             "(5 shared Skills plus a lightweight `rules/AGENTS.md` entry rule, zero blocking hooks "
             "or Node.js subprocesses) from shared `product/skill-sources/`.\n\n"
             "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
@@ -234,19 +234,46 @@ def build_package_files():
     return metadata, manifest, sources, files
 
 
-def build(output):
+def delivery_projection(version, digest):
+    """Describe the rule and Skills consumed by the native loader."""
+    prefix = f"plugins/{PACKAGE}/"
+    return {
+        "id": "antigravity", "packageId": PACKAGE, "packageVersion": version,
+        "packageSha256": digest, "manifest": prefix + "plugin.json",
+        "contract": prefix + ENTRY_RULE, "skill": f"{prefix}skills/{ENTRY}/SKILL.md",
+        "legalFiles": [prefix + name for name in ("LICENSE", "NOTICE")],
+        "metadataFiles": [prefix + "README.md"], "mechanismFiles": [],
+        "referenceFiles": [prefix + name for name in (
+            *FOUNDATION, "skills/coordinate-capabilities/references/native-capabilities.md")],
+        "supportingSkills": [f"{prefix}skills/{name}/SKILL.md" for name in (*SKILLS, "manage-plugin-lifecycle")],
+        "maxSkillBytes": 10500,
+    }
+
+
+def build(output, *, delivery=False):
     """Write a new build output directory containing build.json and the Antigravity plugin."""
     output = Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
-    metadata, manifest, sources, files = build_package_files()
+    if delivery:
+        if not __package__:
+            raise ValueError("For delivery, run python -m scripts.build_antigravity_plugin from the repository")
+        from yiyuan_accord.development import read_delivery_package
+        subject, package = read_delivery_package(ROOT, "antigravity")
+        files = {name.removeprefix(f"plugins/{PACKAGE}/"): data for name, data in package["files"].items()}
+        manifest = json.loads(files["plugin.json"])
+        provenance = {"subject": subject, "packageSha256": package["sha256"],
+                      "sources": package["sources"], "accordSourceVersion": manifest["version"]}
+    else:
+        metadata, manifest, sources, files = build_package_files()
+        provenance = {"accordSourceVersion": metadata["version"],
+                      "sources": {name: sha256(data).hexdigest() for name, data in sources.items()}}
     written = {
         **{f"plugins/{PACKAGE}/{name}": data for name, data in files.items()},
         "build.json": json_bytes({
-            "accordSourceVersion": metadata["version"],
+            **provenance,
             "candidateVersion": manifest["version"],
             "hostAdapter": "antigravity",
-            "sources": {name: sha256(data).hexdigest() for name, data in sources.items()},
             "packageFiles": {name: sha256(data).hexdigest() for name, data in files.items()},
         }),
     }
@@ -271,9 +298,13 @@ def main():
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output", type=Path, help="A new output directory for build.json and plugins/")
     destination.add_argument("--plugin-dir", type=Path, help="A new standalone Antigravity plugin directory")
+    parser.add_argument("--delivery", action="store_true", help="Build the declared HEAD package with --output")
     args = parser.parse_args()
+    if args.delivery and args.plugin_dir is not None:
+        parser.error("--delivery requires --output to retain build.json")
     try:
-        target = build_plugin_dir(args.plugin_dir) if args.plugin_dir is not None else build(args.output)
+        target = (build_plugin_dir(args.plugin_dir) if args.plugin_dir is not None
+                  else build(args.output, delivery=args.delivery))
         print(target)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"{error}\n")

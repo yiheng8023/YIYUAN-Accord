@@ -280,16 +280,44 @@ def clean_git_checkout(root):
     return not status and not hidden_index_state
 
 
-def package_sha256(root, locators):
+_HOST_MANIFESTS = {
+    "codex": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
+    "claude-code": "plugins/yiyuan-accord-claude/.claude-plugin/plugin.json",
+    "antigravity": "plugins/yiyuan-accord-antigravity/plugin.json",
+}
+
+
+def projection_package(projection):
+    """Bind host, package and manifest without assuming a common manifest depth."""
+    manifest = _HOST_MANIFESTS.get(projection["id"])
+    if (not manifest or projection["manifest"] != manifest
+            or projection["packageId"] != manifest.split("/")[1]):
+        raise ValueError("package manifest does not belong to its host")
+    return "plugins/" + projection["packageId"]
+
+
+def package_builder(package):
+    if package == _HOST_MANIFESTS["antigravity"].rsplit("/", 1)[0]:
+        from scripts import build_antigravity_plugin
+        return build_antigravity_plugin
+    return None
+
+
+def package_content_sha256(locators, read):
+    """Bind member paths and contents identically for tracked and generated packages."""
     digest = sha256()
     for locator in sorted(locators):
+        digest.update(locator.encode("utf-8") + b"\0" + sha256(read(locator)).digest())
+    return digest.hexdigest()
+
+
+def package_sha256(root, locators):
+    def read(locator):
         path = repository_relative_path(root, locator)
         if path is None or path.is_symlink() or not path.is_file():
             raise OSError(f"package declared file is unsafe: {locator}")
-        digest.update(locator.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(sha256(_owned_bytes(path)).digest())
-    return digest.hexdigest()
+        return _owned_bytes(path)
+    return package_content_sha256(locators, read)
 
 
 def codex_metadata_errors(path, skill_name):
@@ -833,12 +861,54 @@ def validate_projection_package(
     return digest, errors
 
 
+def check_generated_projection(projection, files, digest, version):
+    builder = package_builder(projection_package(projection))
+    if builder is None:
+        return
+    expected = builder.delivery_projection(version, digest)
+    skills = [expected["skill"], *expected["supportingSkills"]]
+    members = {expected["manifest"], expected["contract"], *skills, *expected["legalFiles"],
+               *expected["referenceFiles"], *expected["metadataFiles"], *expected["mechanismFiles"]}
+    if (projection != expected or members != files.keys()
+            or any(len(files[path]) > expected["maxSkillBytes"] for path in skills)):
+        raise ValueError("generated package differs from the declared host projection")
+
+
+def _generated_host(root, projection, identity, errors):
+    details = {"id": projection["id"], "staticReady": False, "behaviorEvidenceState": "unverified"}
+    try:
+        package = projection_package(projection)
+        builder = package_builder(package)
+        inputs = {}
+        for name in builder.SOURCE_PATHS:
+            path = repository_relative_path(root, name)
+            if path is None:
+                raise ValueError("invalid package source")
+            inputs[name] = _owned_bytes(path)
+        _, manifest, _, members = builder.build_package_files(inputs, delivery=True)
+        files = {f"{package}/{name}": data for name, data in members.items()}
+        digest = package_content_sha256(files, files.__getitem__)
+        check_generated_projection(projection, files, digest, manifest["version"])
+        if (manifest["name"] != projection["packageId"] or (root / package).exists()
+                or (root / package).is_symlink() or manifest["repository"] != identity["repository"]):
+            raise ValueError("generated package is shadowed or belongs to another source")
+        hashes = {key + "Sha256": sha256(files[projection[key]]).hexdigest()
+                  for key in ("manifest", "contract", "skill")}
+        details.update(staticReady=True, identity={**hashes, "packageSha256": digest},
+                       skillBytes=len(files[projection["skill"]]), manifest=projection["manifest"])
+    except (KeyError, ValueError, TypeError, OSError) as exc:
+        errors.append(f"generated adapter validation failed: {exc}")
+    return details
+
+
 def validate_host_projection(
     root, projection, contract_ids, product_id, identity, errors, read_json,
     golden_tasks_file, *, expected_contract=None, retained_checkpoint_revision=None, unified_name=False,
 ):
     initial_error_count = len(errors)
     adapter_id = projection.get("id")
+    if adapter_id == "antigravity":
+        return _generated_host(root, projection, identity, errors)
     prefix = f"adapter {adapter_id}"
     projection_fields = {
         "codex": {"marketplace", "interfaceDefaultPrompt"},
