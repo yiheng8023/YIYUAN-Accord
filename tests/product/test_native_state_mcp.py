@@ -4236,6 +4236,88 @@ try {
                     self.assertEqual(diagnostic['readerReason'], 'transcript-path-changed-after-read')
                     self.assertEqual(case.state_snapshot(), original)
 
+    def test_active_long_bind_can_refresh_only_reverified_output_digests(self):
+        self.native_context()
+        self.append_native_message(text='Keep the same outputs.')
+        self.reconcile_initial_input()
+        epoch = self.native_input_preview()['epoch']
+        doc = self.work / 'report.txt'
+        pending = self.work / 'pending.txt'
+        pending.write_bytes(b'not reviewed')
+        spec = self.work / 'spec'
+        spec.write_bytes(b'original')
+
+        def write(data):
+            doc.write_bytes(data)
+            return [{'path': doc.name, 'sha256': hashlib.sha256(data).hexdigest()},
+                    {'path': pending.name, 'sha256': hashlib.sha256(b'approved').hexdigest()}]
+
+        contract = output_contract('Review', 'Check', can_continue=True, unresolved=['External write'])
+        contract.update(inputs=[spec.name], outputs=write(b'first'))
+        self.assert_bound(epoch, 0, **contract)
+        row = json.dumps(rollout_item('message', role='assistant', content='x' * 262144)).encode() + b'\n'
+        with self.rollout_path().open('ab') as stream:
+            for _ in range(132):
+                stream.write(row)
+        new = write(b'reviewed')
+        revised = dict(contract, outputs=new, revisionReason='Reviewed the corrected report.')
+        call = self.direct_state_caller()
+
+        def bind(revision, **data):
+            return call('manage_task_state', action='bind', epoch=epoch, expectedRevision=revision, **data)
+
+        def reject(revision, **changes):
+            before = self.state_snapshot()
+            denied = bind(revision, **{**revised, **changes})
+            self.assert_mcp_failure(denied)
+            self.assert_unchanged(before)
+            return denied['structuredContent']['reason']
+
+        stop = 'long-recovery-disposition-required'
+        self.assertEqual(reject(1), stop)
+        self.assert_mcp_success(bind(1, **contract))
+        (self.work / 'other').write_bytes(doc.read_bytes())
+        spec.write_bytes(b'new')
+        observed = dict(present=True, sha256=hashlib.sha256(spec.read_bytes()).hexdigest())
+        self.assertEqual(reject(2, inputRevisions=[dict(path='spec', observed=observed, reason='Updated')]), stop)
+        spec.write_bytes(b'original')
+        for changes in [dict(outputs=[{'path': doc.name}, new[1]]), dict(outputs=[dict(new[0], path='other'), new[1]]),
+                        dict(outputs=[dict(new[0], sha256='0' * 64), new[1]]), dict(unresolved=[]),
+                        dict(revisionReason=''), dict(canContinue=False), dict(outputs=[dict(new[0], json={}), new[1]])]:
+            with self.subTest(changes=changes):
+                reject(2, **changes)
+        refreshed = bind(2, **revised)
+        self.assert_mcp_success(refreshed)
+        checks = refreshed['structuredContent']['observation']['inspection']
+        self.assertEqual([row['matched'] for row in checks['outputs']], [True, False])
+        self.assertNotEqual(checks['status'], 'verified-local')
+        saved = self.read_checkpoint()
+        for key in ('outputs', 'revisionReason', 'unresolved'):
+            self.assertEqual(saved[key], revised[key])
+        # A renewed receipt needs its own first bind. Pausing must not
+        # reconcile it or replace the old proof with the latest input.
+        self.submit_native_text('Hold the reviewed release.')
+        epoch = self.read_receipt()['epoch']
+        self.assertNotEqual(epoch, saved['epoch'])
+        revised['outputs'] = write(b'next')
+        self.assertEqual(reject(3), stop)
+        pause = dict(action='pause', epoch=epoch, expectedRevision=3, reason='Hold')
+        before = self.state_snapshot()
+        for invalid in [dict(epoch=saved['epoch']), dict(expectedRevision=2), dict(reason='')]:
+            self.assert_mcp_failure(call('manage_task_state', **{**pause, **invalid}))
+            self.assert_unchanged(before)
+        self.assertEqual(self.pause_checkpoint(epoch, 3, reason='Hold')['value']['effect'], 'not-requested')
+        self.assert_unchanged(before)
+        cancelled = call('manage_task_state', cancel=True, **pause)
+        self.assertEqual(cancelled['structuredContent']['reason'], 'native-input-recovery-cancelled')
+        self.assert_unchanged(before)
+        self.assert_mcp_success(call('manage_task_state', **pause))
+        self.assertEqual(self.read_checkpoint(), {**saved, 'mode': 'paused', 'revision': 4, 'reason': 'Hold'})
+        self.assertEqual(reject(4), stop)
+        self.assert_mcp_success(bind(4, **{**revised, 'outputs': new}))
+        self.assertEqual(self.read_checkpoint()['mode'], 'paused')
+        self.assertEqual(reject(5), stop)
+
     def test_long_same_turn_bind_delivers_cancellation_interrupt_and_preserves_contract(self):
         self.native_context()
         self.append_native_message(text='Keep the original pause.')

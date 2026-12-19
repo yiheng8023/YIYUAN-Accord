@@ -5114,7 +5114,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_legacy_restart_checks_later_input_and_permissions(self):
         self.check_desktop_restart(True, short=True, rebuild_before_seal=False, append_after_bind=True, legacy=True)
 
-    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False, legacy=False):
+    def test_abrupt_desktop_restart_preserves_pause_until_effect_review(self):
+        self.check_desktop_restart(True, abrupt=True)
+
+    def test_abrupt_short_restart_holds_early_input_until_permission_rebuild(self):
+        self.check_desktop_restart(True, short=True, abrupt=True)
+
+    def test_abrupt_short_restart_with_later_input_keeps_the_original_anchor(self):
+        self.check_desktop_restart(True, short=True, abrupt=True, input_first=False)
+
+    def test_abrupt_long_restart_with_later_input_keeps_the_original_anchor(self):
+        self.check_desktop_restart(True, abrupt=True, input_first=False)
+
+    def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False,
+                              legacy=False, abrupt=False, input_first=True):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5124,6 +5137,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         stamp = rows[0]['timestamp']
         rows[1:2] = [dict(row, timestamp=stamp) for row in (settings_frame, started_root(old, 'composer', 1))]
         rows[3]['payload'].update(effort='persistent', collaboration_mode=settings['collaboration_mode'])
+        if abrupt:
+            del rows[3]['payload']['collaboration_mode']
         permissions = {'instructions': 'a'*40, 'approved_command_prefixes': [['git', 'status']]}
         rows.append(dict(self.workspace_state(), timestamp=stamp))
         rows[-1]['payload']['state']['permissions'] = permissions
@@ -5160,17 +5175,56 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rollout_record('turn_context', context), notice,
             delta(additional_context={'app_update_resume': ['d'*40, 'msg_restart']})]
         pos = transcript.stat().st_size
+        if abrupt:
+            start = started_root(restart, 'resume_interrupted_task', 2)
+            meta['content_item_kinds'][0] = 'exec.command_sessions'
+            meta['content_item_metadata'][0] = host_input_provenance()
+            state = frames[5]['payload']['state']
+            del state['host_skills'], state['top_level_tools']
+            frames = [settings_frame, start, *frames[3:7]]
         self.append_numbered(frames)
         self.turn_metadata['turn_id'] = restart  # No new Hook.
         call = self.direct_state_caller(timeout=25)
         saved = self.state_snapshot()
         def inspect():
             return self.input_snapshot(call)['nativeInputEvidence']
+        def new_input():
+            text = 'Keep the previous pause.'
+            reply = self.submit_turn(restart, text, [
+                self.native_message(restart, text, 'user.text', {'provenance': {'type': 'user'}}),
+                completed_user_input(self.turn_metadata['thread_id'], restart, 'ui-1', text, 1, 2)])
+            self.append_numbered([self.native_message(restart, hook_context(reply),
+                                                      'hooks.additional_context', hook_input_provenance())])
+        if abrupt and input_first:
+            new_input()
+            self.assertFalse(inspect().get('latestNativeInputsComplete'))
         stamp = datetime.now(timezone.utc)
         rebuilt = LongCheckpointRecoveryTests.checkpoint_rebuild_rows(
             self, 'valid', context, settings_frame, start, stamp)
         rebuilt[1]['payload']['state']['permissions'] = dict(permissions, **added)
         self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rebuilt])
+        if abrupt:
+            if not input_first:
+                new_input()
+            saved = self.state_snapshot()
+            tail = self._read_tail(transcript, pos)
+            for index, key, bad in [(1, 'root_turn_id', 'other'), (3, 'role', 'user'),
+                                    (5, 'model', 'other'), (7 if input_first else 13, 'turn_id', old),
+                                    (8 if input_first else 14, 'role', 'user'),
+                                    (10 if input_first else 7, 'state', {'permissions': permissions})]:
+                data = [json.loads(row) for row in tail.splitlines()]
+                data[index]['payload'][key] = bad
+                self._replace_rows(transcript, pos, data)
+                self.assertFalse(inspect().get('latestNativeInputsComplete'))
+                self.assertEqual(self.state_snapshot(), saved)
+            self._replace_tail(transcript, pos, tail)
+            evidence = inspect()
+            self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence['reason'])
+            directory = next(c for c in evidence['controls'] if c.get('section') == 'permissions')
+            self.check_restart_reply(call, inspect, contract, directory, old, [restart], abrupt=True)
+            self.append_numbered(self.deadline_pair(restart))
+            self.assertTrue(inspect().get('latestNativeInputsComplete'))
+            return
         evidence = inspect()
         assert_fields(self, evidence, {'reason': 'native-input-update-review-required', 'state': 'unknown'})
         self.assertFalse(evidence.get('latestNativeInputsComplete'))
@@ -5380,7 +5434,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rollout_text_message(text)])
         self.check_restart_reply(call, inspect, contract, directory, old, [follow])
 
-    def check_restart_reply(self, call, inspect, contract, directory, old, replies):
+    def check_restart_reply(self, call, inspect, contract, directory, old, replies, abrupt=False):
         current = self.read_receipt()
         ev = inspect()
         self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
@@ -5394,10 +5448,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual((checkpoint['mode'], checkpoint['revision']), ('paused', 3))
         self.assertEqual(len(checkpoint['unresolved']), 2)
         self.assertIn('Unknown prior effect', checkpoint['unresolved'])
-        self.assertIn('Desktop update interrupted', checkpoint['unresolved'][-1])
+        self.assertIn('Codex interrupted' if abrupt else 'Desktop update interrupted', checkpoint['unresolved'][-1])
+        if abrupt:
+            self.assertIn('No separate interruption notice observed', checkpoint['unresolved'][-1])
         reread = inspect()
         self.assertTrue(reread.get('latestNativeInputsComplete'), reread['reason'])
-        self.assertEqual([r['turnId'] for r in reread['records']], replies)
+        # Input before the permissions rebuild still depends on the old origin.
+        self.assertEqual([r['turnId'] for r in reread['records']], [old, *replies] if abrupt else replies)
 
     def test_retained_turn_requires_the_paired_persistent_deadline(self):
         self.check_persistent_deadline(False)

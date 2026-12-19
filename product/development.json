@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.22-dev.1",
+    "version": "3.3.22-dev.2",
     "publicInstallationSource": "4f00719b50ca70a4d4f1206ae61c7350b271893f",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.22-dev.1",
-        "packageSha256": "ffcb9811e775a7d2537f33339fce616e0ab334c287c5952260a46cdd26e6774a",
+        "packageVersion": "3.3.22-dev.2",
+        "packageSha256": "ea155b69b26b2443ad053fa0c605b9585ed2eea1ead0dbe1ec8e90c45aff6e2c",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",

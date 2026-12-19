@@ -13,6 +13,7 @@ const MAX_TAIL_BYTES = 16 * TAIL_BYTES;
 // budget. It is neither an anonymous history search nor model capacity.
 const MAX_LONG_BYTES = 96 * TAIL_BYTES;
 const MAX_RETAINED_BYTES = 32 * TAIL_BYTES;
+const beyondRetainedRange = (cursor, end = cursor.endOffset) => end - cursor.anchorOffset > MAX_RETAINED_BYTES;
 const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt byte budget.
 // 多页续绑上限：保留页之后最多 16 个物理页，累计校验字节不超过 256 MiB；
 // 单页仍受 MAX_LONG_BYTES 约束，页边界逐页校验，不做一次性全跨度读取。
@@ -1068,13 +1069,14 @@ function pairedContext(p, settings, mode) {
 }
 
 function checkpointRootContext(edge, line, binding, previous) {
-  const paired = edge.attribution?.turn_trigger === 'composer' && previous?.effort === 'persistent' &&
+  const original = line.payload;
+  const paired = (edge.abrupt || edge.attribution?.turn_trigger === 'composer') && previous?.effort === 'persistent' &&
     !Object.hasOwn(previous, 'collaboration_mode') && previous.model === edge.candidateModel;
   if (paired) line = {...line, payload: pairedContext(line.payload, edge.settings, edge.mode)};
   const strictPermissions = paired || edge.multipleRoots || edge.catalogOrdinal != null || edge.updated;
   return composerModelContext({...edge, changed: edge.candidateModel}, line, binding) &&
     (!edge.settings || checkpointPermissionsMatch(line.payload, edge.settings, strictPermissions ? 'settings' : null)) &&
-    (!edge.direct || sameCheckpointSettings(previous, line.payload)) &&
+    (!edge.direct || sameCheckpointSettings(previous, original)) &&
     (!strictPermissions || checkpointPermissionsMatch(previous, line.payload, 'context') &&
       (!edge.settings || composerCollaborationMatches(edge.settings.collaboration_mode, edge.mode, edge.candidateModel)));
 }
@@ -1252,13 +1254,14 @@ function desktopRestartFrame(update, line, binding, previous) {
   const notice = (...kinds) => hostInstructionMessage(line, update.turnId, kinds, true);
   const delta = line.type === 'world_state' && producerKeys(line, ['ordinal','timestamp','type','payload']) &&
     producerKeys(p, ['full', 'state']) && p.full === false;
-  switch (line.ordinal - update.startOrdinal) {
+  switch (line.ordinal - update.startOrdinal + (update.abrupt ? 1 : 0)) {
     case 1: return notice('tools.removed_definition');
-    case 2: return notice('host_skills.instructions', 'permissions.approved_command_prefix_saved', 'tools.deferred_namespaces');
+    case 2: return notice(update.abrupt ? 'exec.command_sessions' : 'host_skills.instructions',
+      'permissions.approved_command_prefix_saved', 'tools.deferred_namespaces');
     case 3: return notice('persistent_mode.turn_budget');
     case 4: {
-      if (!delta || !producerKeys(state, ['environments', 'host_skills', 'permissions', 'persistent_turn_budget',
-          'tools', 'top_level_tools'])) return false;
+      if (!delta || !producerKeys(state, ['environments', 'permissions', 'persistent_turn_budget', 'tools',
+          ...update.abrupt ? [] : ['host_skills', 'top_level_tools']])) return false;
       const {permissions, persistent_turn_budget: budget, ...catalog} = state;
       const split = state => ({...line, payload: {full: false, state}});
       return producerKeys(budget, ['instructions','deadline']) && instructionDigest(budget.instructions) &&
@@ -1282,8 +1285,8 @@ function desktopRestartFrame(update, line, binding, previous) {
 function interruptionRecord(update, sourceRef, recordOffset, recordSha256) {
   return {section: update.trigger, type: 'host-interruption', controlDisposition: 'review-interrupted-effects',
     turnId: update.turnId, previousTurnId: update.previousTurn, previousStartOffset: update.previousStartOffset,
-    startRef: update.startRef, startSha256: update.startHash, messageSourceRef: update.noticeRef,
-    messageSha256: update.noticeHash, sourceRef, recordOffset, recordSha256,
+    startRef: update.startRef, startSha256: update.startHash, sourceRef, recordOffset, recordSha256,
+    ...(update.noticeRef ? {messageSourceRef: update.noticeRef, messageSha256: update.noticeHash} : {}),
     ...(update.receiptAbsent ? {receiptAbsent: true, permissionDirectory: update.permissionDirectory} : {}),
     ...(update.abortRef ? {abortSourceRef: update.abortRef, abortSha256: update.abortHash} : {}),
     lastCall: update.lastCall, unansweredCalls: update.unanswered, businessEffects: update.businessEffects ?? 'unverified'};
@@ -1294,7 +1297,7 @@ function updateFrame(update, line, binding) {
   if (!at || at < update.at || line.ordinal !== update.ordinal + 1 || line.ordinal - update.startOrdinal > 16) return false;
   const previous = {ordinal: update.ordinal, at: update.at};
   update.at = at; update.ordinal = line.ordinal;
-  if (update.receiptAbsent) return desktopRestartFrame(update, line, binding, previous);
+  if (update.receiptAbsent || update.abrupt) return desktopRestartFrame(update, line, binding, previous);
   if (update.context) {
     if (kind === UPDATE_NOTICE && hostInstructionMessage(line, update.turnId, [kind], true) &&
         p.content[0].text === UPDATE_TEXT) { update.notice = true; return true; }
@@ -2664,10 +2667,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const freshRoot = afterSeal && !supplement;
     const precedingStamp = previousOrdinal !== null && priorStamp;
     priorStamp = line.timestamp;
+    const trigger = line.type === 'event_msg' && payload?.type === 'task_started' && payload.turn_attribution?.turn_trigger;
+    const abrupt = trigger === RESUME_TRIGGER && !interrupted && !pendingResume && !scan.adoptedReceipts &&
+      !chain && applied?.settings?.reasoning_effort === 'persistent' &&
+      hooks[inputIndex]?.turnId === payload.turn_id;
     if (!stream && scan.host && scan.host.turnId !== turn && turn === binding.turnId &&
         scan.retainedCursor &&
         (hostInstructionMessage(line, turn, ['generic.turn_aborted'], true) ||
-         line.type === 'event_msg' && payload?.type === 'task_started' && payload.turn_attribution?.turn_trigger === UPDATE_TRIGGER)) {
+         trigger === UPDATE_TRIGGER || abrupt)) {
       return empty('native-input-interrupted-root-review-required');
     }
     // A second close or another control cannot discard a partially matched pair.
@@ -3186,7 +3193,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     // The context itself still goes through the ordinary identity checks.
     // Old updates can also remove tools. Only the paired catalogue selects
     // the persistent restart format when a later receipt shares this root.
-    if (update?.canRestart && !update.receiptAbsent) {
+    if (update?.canRestart && !update.receiptAbsent && !update.abrupt) {
       if (line.ordinal === update.startOrdinal + 1 && desktopRestartFrame(update, line, binding)) {
         update.first = [row.offset, digest];
       } else if (line.ordinal === update.startOrdinal + 2 && update.first &&
@@ -3195,11 +3202,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         update.receiptAbsent = true;
       }
     }
-    if (update?.receiptAbsent && line.type !== 'turn_context') {
+    if ((update?.receiptAbsent || update?.abrupt) && line.type !== 'turn_context') {
       if (gap || !updateFrame(update, line, binding)) return empty('native-input-update-unproven');
       signals.push([row.offset, digest]);
       if (payload.state?.permissions) {
-        restartPrefixes = sha(payload.state.permissions.approved_command_prefixes);
+        restartPrefixes = {hash: sha(payload.state.permissions.approved_command_prefixes), abrupt: update.abrupt};
         update.permissionDirectory = {turnId: update.turnId, type: 'world_state', section: 'permissions',
           sourceRef: location, recordOffset: row.offset, recordSha256: digest, controlDisposition: APPROVED_PREFIX_REVIEW};
         controls.push(update.permissionDirectory);
@@ -3227,7 +3234,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const body = fingerprint && producerKeys(permission, ['instructions', 'approved_command_prefixes'])
         ? sha(permission.instructions) : null;
       if (restartPrefixes) {
-        if (!body || body !== permissionBody || sha(permission.approved_command_prefixes) !== restartPrefixes ||
+        if (!body || body !== permissionBody || sha(permission.approved_command_prefixes) !== restartPrefixes.hash ||
             rebuild?.step !== 1) return empty('native-input-update-unproven');
         restartPrefixes = null;
         permissionsHash = fingerprint;
@@ -3271,8 +3278,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         permissionsHash = null;
       }
     }
-    const trigger = event === 'task_started' && payload.turn_attribution?.turn_trigger;
-    const startingUpdate = trigger === UPDATE_TRIGGER || trigger === RESUME_TRIGGER && interrupted?.phase === 'start';
+    const startingUpdate = trigger === UPDATE_TRIGGER || abrupt || trigger === RESUME_TRIGGER && interrupted?.phase === 'start';
     const preparingUpdate = event === 'thread_settings_applied' && (interrupted?.phase === 'settings' ||
       freshRoot && !rootEdge && activeContextAt !== null);
     // A second settings record or a queued root also rules out an adjacent
@@ -3338,13 +3344,17 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         !hooks.some(hook => hook.turnId === payload.turn_id);
       const nextAfterRestart = freshRoot && !extension.multipleRoots && next?.turnId === suffix.turnId &&
         turn === sealedPreviousTurn;
-      const canRestart = trigger === UPDATE_TRIGGER && !restarted && !restartConflict && !interrupted && !scan.adoptedReceipts &&
+      const canRestart = (trigger === UPDATE_TRIGGER || abrupt) && !restarted && !restartConflict && !interrupted && !scan.adoptedReceipts &&
         applied?.at >= hookAt && applied.at >= activeContextAt &&
         (nextAfterRestart || sealed && next || scan.restartObservation && !next && payload.turn_id === scan.expectedTurnId) &&
         (next?.turnId === payload.turn_id || !hooks.some(hook => hook.turnId === payload.turn_id)) &&
         turn === binding.turnId && (sealed || row.offset >= sameTurnFrom) && permissionsHash && permissionBody && !permissionsChanged &&
-        settings?.reasoning_effort === 'persistent' && previousContext && lastPersistentModel({context: previousContext}) === model;
+        settings?.reasoning_effort === 'persistent' && previousContext &&
+        lastPersistentModel({context: abrupt && pairedView?.turn_id === turn ? pairedView : previousContext}) === model;
       const receiptAbsent = canRestart && next?.turnId !== payload.turn_id;
+      // An abrupt Desktop restart has no abort pair. Its exact producer frames,
+      // a real new receipt and a corroborating full permissions snapshot are mandatory.
+      if (abrupt && (!canRestart || receiptAbsent)) return empty('native-input-update-unproven');
       if (!stream || update || !applied?.unchanged || !at || at < applied.at || applied.ordinal + 1 !== line.ordinal ||
           !activeContextAt || !hookAt || activeRootOffset === null || lastOrdinalGap >= activeRootOffset ||
           ambiguousCalls || lastComposerClosure === turn ||
@@ -3378,7 +3388,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         signals.push([row.offset, digest]);
         continue;
       }
-      update = {trigger, canRestart, receiptAbsent, turnId: payload.turn_id, candidateModel: model, mode: turnMode, settings, multipleRoots: true, direct: true,
+      update = {trigger, canRestart, receiptAbsent, abrupt, turnId: payload.turn_id, candidateModel: model, mode: turnMode, settings, multipleRoots: true, direct: true,
         attribution: payload.turn_attribution, previousContext, previousTurn: turn,
         previousStartOffset: activeRootOffset, lastCall, unanswered: [...unanswered.values()],
         startRef: location, startHash: digest, startOrdinal: line.ordinal, at, ordinal: line.ordinal,
@@ -3407,6 +3417,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (line.type === 'turn_context') { update.complete = true; update.context = payload; }
       if (update.notice && update.trigger === UPDATE_TRIGGER) {
         update.noticeRef = location; update.noticeHash = digest;
+      }
+      if (update.abrupt) {
+        controls.push(interruptionRecord(update, location, row.offset, digest));
+        restarted = update.turnId;
+        update = null;
       }
     }
     if (update?.trigger === RESUME_TRIGGER && update.notice && !verifyingUpdate && !user) {
@@ -3450,7 +3465,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
-      if (context && inRestart && hookAt === null && stream?.restartRoot && hooks[inputIndex]?.turnId === turn &&
+      if (context && inRestart && !rootEdge.abrupt && hookAt === null && stream?.restartRoot && hooks[inputIndex]?.turnId === turn &&
           !unanswered.size && !ambiguousCalls && !unresolvedBoundary) {
         const next = {...binding, turnId: turn, model}, promptSha256 = hooks[inputIndex].promptSha256;
         stream.restartRoot();
@@ -3676,7 +3691,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       model = payload.model; contextAt = Date.parse(line.timestamp);
       const root = taskStart?.payload;
       pairedView = (stream?.rootStart || scan.permissionBaseline && header?.length) && root?.turn_id === turn &&
-        ordinaryRootStart(root, binding, {mode: latestSettings?.collaboration_mode?.mode}, 'composer')
+        ordinaryRootStart(root, binding, {mode: latestSettings?.collaboration_mode?.mode},
+          restarted === turn && root.turn_attribution?.turn_trigger === RESUME_TRIGGER ? RESUME_TRIGGER : 'composer')
         ? pairedContext(payload, latestSettings, root.collaboration_mode_kind) : null;
       turnMode = executionIdsMatch(payload, binding.sessionId, turn, turn) ? (pairedView ?? payload).collaboration_mode?.mode : null;
       activeContextAt = rolloutUtcTime(line.timestamp);
@@ -3806,7 +3822,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
       if (checkRestart && !hostContext) {
-        if (!hookMatch || !boundedText(expected.epoch, 200) || restartPrefixes || rebuild || gap ||
+        if (!hookMatch || !boundedText(expected.epoch, 200) || restartPrefixes && !restartPrefixes.abrupt || rebuild || gap ||
             rolloutUtcTime(line.timestamp) < activeContextAt) return empty('native-input-update-unproven');
         unsealedTriplet = {rows: [row], receipt: expected, binding: {...binding, turnId: turn, model}, restart: true};
       }
@@ -5994,7 +6010,7 @@ async function parentWindow(snapshot, base, scan, prior) {
 }
 
 function parentControls(evidence) {
-  return evidence.controls.filter(i => i.messageSourceRef || i.permissionDirectoryDisposition ||
+  return evidence.controls.filter(i => i.type === 'host-interruption' || i.messageSourceRef || i.permissionDirectoryDisposition ||
     i.controlDisposition === 'host-approved-prefix-directory-requires-review');
 }
 
@@ -6908,7 +6924,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         return empty('native-input-evidence-changed');
       }
     }
-    const exceedsRetainedRange = retained && size - retained.anchorOffset > MAX_RETAINED_BYTES;
+    const exceedsRetainedRange = retained && beyondRetainedRange(retained, size);
     if (inputScan?.renewedSourceSize !== undefined && (!integer(inputScan.renewedSourceSize) || physicalSize < inputScan.renewedSourceSize)) {
       return empty('native-input-evidence-changed');
     }
@@ -7324,5 +7340,5 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   });
 }
 
-module.exports = {observeNativeTranscript, associateNativeTurn, inspectNativeInputs, inspectNativeRolloutRotation,
+module.exports = {observeNativeTranscript, associateNativeTurn, inspectNativeInputs, inspectNativeRolloutRotation, beyondRetainedRange,
   readNativeRolloutAncestor, advanceAdoptedChainProof, validAdoptedProofShape, toolRecoveryNotice};
