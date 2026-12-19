@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.product import test_admission as fixtures
-from yiyuan_accord import admission as a
+from yiyuan_accord import admission as a, development as d
 
 
 def refresh_node_source(witness, node):
@@ -46,6 +46,14 @@ class ObligationEvidenceTests(unittest.TestCase):
                 self.seal(witness, state)
             return result
         return observer
+
+    def assess_base(self, contract, case, observer):
+        report = self.assess(contract, observer)
+        self.assert_base_admitted(case, report)
+        return report
+
+    def supplement(self, report):
+        return report.get('obligationEvidence', {}).get('supplement-1', {})
 
     def assert_base_admitted(self, case, report):
         self.assertIn(case['id'], report['acceptedCases'], report['errors'])
@@ -109,8 +117,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                             self.bind_first_selection(w)
                             refresh_node_source(w, w['chain'][1])
                 observer = self.revised_observer(base, state, revise)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
+                report = self.assess_base(contract, case, observer)
                 self.assertEqual('supplement-1' in report.get('obligationEvidence', {}), condition == 'delegated-explicit')
 
     def test_first_selection_and_native_policy_support_their_own_leaves(self):
@@ -174,9 +181,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                                 node['facts']['managedSkill'] = execution['managedSkill']
                             refresh_node_source(w, node)
                     observer = self.revised_observer(base, state, revise)
-                    report = self.assess(contract, observer)
-                    self.assert_base_admitted(case, report)
-                    leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+                    report = self.assess_base(contract, case, observer)
+                    leaf = self.supplement(report)
                     self.assertEqual(leaf.get('supportedObligations', []), expected, report.get('obligationEvidenceRejections'))
 
     @fixtures.with_fixture_history
@@ -201,8 +207,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                             for node in w['chain'][1:]:
                                 node['facts'][identity]['sha256'] = row['sha256']
                 observer = self.revised_observer(base, state, revise, refresh=True)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
+                report = self.assess_base(contract, case, observer)
                 self.assert_supplement_rejected(report)
 
     def test_cases_and_supplements_share_successful_immutable_package_reads(self):
@@ -318,8 +323,7 @@ class ObligationEvidenceTests(unittest.TestCase):
     @fixtures.with_fixture_history
     def test_separate_execution_supports_only_exact_obligations(self):
         contract, case, observer, _ = self.fixture()
-        report = self.assess(contract, observer)
-        self.assert_base_admitted(case, report)
+        report = self.assess_base(contract, case, observer)
         self.assertEqual(report['obligationEvidence']['supplement-1']['supportedObligations'], self.IDS)
         self.assertFalse(set(self.IDS) & set(report['acceptanceRequirements']['A02']['missingObligations']))
         self.assertFalse(report['acceptanceRequirements']['A08']['complete'])
@@ -384,9 +388,8 @@ class ObligationEvidenceTests(unittest.TestCase):
     @fixtures.with_fixture_history
     def test_desktop_selects_cli_peer_and_adopts_with_actual_roles(self):
         contract, case, observer, _ = self.role_fixture()
-        report = self.assess(contract, observer)
-        self.assert_base_admitted(case, report)
-        self.assertEqual(report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations'),
+        report = self.assess_base(contract, case, observer)
+        self.assertEqual(self.supplement(report).get('supportedObligations'),
                          self.IDS, report.get('obligationEvidenceRejections'))
 
     def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False):
@@ -446,9 +449,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                             node['facts'].update(changes)
                         refresh_node_source(w, node)
                 observer = self.revised_observer(base, state, revise)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
-                leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+                report = self.assess_base(contract, case, observer)
+                leaf = self.supplement(report)
                 self.assertEqual(leaf.get('supportedObligations', []), self.IDS if accepted else [])
 
     @fixtures.with_fixture_history
@@ -503,7 +505,7 @@ class ObligationEvidenceTests(unittest.TestCase):
     def test_late_cleanup_retains_failure_with_timely_adoption(self):
         contract, _, base, state = self.role_fixture()
         report = self.assess(contract, self.window_observer(contract, base, state, 'late-cleanup'))
-        self.assertEqual(report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations'),
+        self.assertEqual(self.supplement(report).get('supportedObligations'),
                          self.IDS, report.get('obligationEvidenceRejections'))
 
     @fixtures.with_fixture_history
@@ -528,8 +530,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                     else:
                         w['chain'][0]['facts']['expectedRoles']['executor']['profile']['effort'] = 'low'
                 observer = self.revised_observer(base, state, revise, refresh=True)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
+                report = self.assess_base(contract, case, observer)
                 self.assert_supplement_rejected(report)
 
     @staticmethod
@@ -566,8 +567,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         for name, change in changes.items():
             with self.subTest(name=name):
                 observer = self.revised_observer(base, state, change)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
+                report = self.assess_base(contract, case, observer)
                 self.assert_supplement_rejected(report)
                 self.assertIn('supplement-1', report['obligationEvidenceRejections'])
                 self.assertTrue(set(self.IDS) <= set(report['acceptanceRequirements']['A02']['missingObligations']))
@@ -679,8 +679,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             if request['phase'] == 'observe':
                 result['obligationEvidence'] = []
             return result
-        report = self.assess(contract, observer)
-        self.assert_base_admitted(case, report)
+        report = self.assess_base(contract, case, observer)
         self.assert_supplement_rejected(report)
 
 
@@ -737,9 +736,10 @@ class ObligationEvidenceTests(unittest.TestCase):
 
     @fixtures.with_fixture_history
     def test_independent_correction_does_not_admit_cases_or_complete_scope(self):
-        report = self.assess(*self.correction_fixture())
+        contract, observer = self.correction_fixture()
+        report = self.assess(contract, observer)
         self.assertEqual(report['acceptedCases'], [])
-        leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+        leaf = self.supplement(report)
         self.assertNotIn('baseCase', leaf)
         self.assertEqual(leaf.get('supportedObligations'), ['a04-actual-retroactive-correction'],
                          (report['errors'], report.get('obligationEvidenceRejections')))
@@ -749,6 +749,40 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertEqual(len(missing), 3)
         self.assertFalse(report['acceptanceRequirements']['A04']['complete'])
         self.assertFalse(report['candidateEligible'])
+        key, = leaf['supportedObligations']
+        self.check_links(contract, report, key, [], True)
+        selection = report['entrySelection']
+        with patch.dict(leaf, entry='cx-xcode'), patch.dict(selection, selected=selection['selected'] + ['cx-xcode']):
+            self.check_links(contract, report, key, [], False)
+        for changes in ({'entry': 'unknown'}, {'supportedObligations': [key, 'other']},
+                        {'criterion': {}}, {'baseCase': 'absent'}):
+            with self.subTest(changes=changes), patch.dict(leaf, changes):
+                self.check_links(contract, report, key, [], False)
+        del report['obligationEvidence']
+        self.check_links(contract, report, key, [], False)
+
+    def check_links(self, contract, report, key, links, valid):
+        view = {'observedObligations': [key], 'obligationToCase': {key: links}}
+        args = contract, {'codex': 'a'*64}, report, view, False
+        if valid:
+            d._check_case_bindings(*args)
+        else:
+            self.assertRaises(ValueError, d._check_case_bindings, *args)
+
+    def test_only_a_case_with_the_observed_pause_can_explain_it(self):
+        key = 'a03-genuine-pause-and-resume'
+        valid, other = ['v33-paused-work-recovery-' + s for s in ('steering-01', 'ordinary-failure-02')]
+        report = {'acceptedCases': [valid, other], 'candidateEligible': False}
+        self.check_links(self.contract, report, key, [valid], True)
+        self.check_links(self.contract, report, key, [other], False)
+        report['currentApplicability'] = {other: {'derivedOutcomes': [key]}}
+        self.check_links(self.contract, report, key, [other], True)
+        report['currentApplicability'][valid] = {'contradictedOutcomes': [key]}
+        self.check_links(self.contract, report, key, [other], False)
+
+    def assert_correction_missing(self, report):
+        self.assert_supplement_rejected(report)
+        self.assertIn('a04-actual-retroactive-correction', report['acceptanceRequirements']['A04']['missingObligations'])
 
     def test_preservation_alone_does_not_support_actual_correction(self):
         def preserve_all(witness):
@@ -758,9 +792,7 @@ class ObligationEvidenceTests(unittest.TestCase):
 
         with self.history():
             report = self.assess(*self.correction_fixture(preserve_all))
-            self.assertFalse(report.get('obligationEvidence'))
-            self.assertIn('a04-actual-retroactive-correction',
-                          report['acceptanceRequirements']['A04']['missingObligations'])
+            self.assert_correction_missing(report)
 
     def test_invalid_independent_correction_cannot_rescue_its_leaf(self):
         changes = [lambda w: w.update(base={'case': 'failed-cli'}),
@@ -780,8 +812,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         for i, change in enumerate(changes):
             with self.subTest(i=i), self.history():
                 report = self.assess(*self.correction_fixture(change))
-                self.assertFalse(report.get('obligationEvidence'))
-                self.assertIn('a04-actual-retroactive-correction', report['acceptanceRequirements']['A04']['missingObligations'])
+                self.assert_correction_missing(report)
 
     def test_multiple_source_epochs_and_different_loaded_bytes_remain_distinct(self):
         def change(w):
@@ -806,8 +837,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         contract['acceptance']['admission'].pop('independentObligationEvidence')
         self.commit(contract)
         report = self.assess(contract, observer)
-        self.assertFalse(report.get('obligationEvidence'))
-        self.assertIn('a04-actual-retroactive-correction', report['acceptanceRequirements']['A04']['missingObligations'])
+        self.assert_correction_missing(report)
 
     @fixtures.with_fixture_history
     def test_current_entry_deferral_holds_independent_leaf(self):
@@ -838,8 +868,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertEqual(report['errors'], [])
         self.assertEqual(report.get('obligationEvidenceRejections', {}).get('supplement-1'),
                          'supplementary-execution-unsupported')
-        self.assertFalse(report.get('obligationEvidence'))
-        self.assertIn('a04-actual-retroactive-correction', report['acceptanceRequirements']['A04']['missingObligations'])
+        self.assert_correction_missing(report)
 
     def test_independent_current_observation_expires_only_at_final_check(self):
         shift = [timedelta(0)]
@@ -857,8 +886,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                 report = self.assess(contract, observer)
             self.assertEqual(report.get('obligationEvidenceRejections', {}).get('supplement-1'),
                              'supplementary-final-qualification-failed', report['errors'])
-            self.assertFalse(report.get('obligationEvidence'))
-            self.assertIn('a04-actual-retroactive-correction', report['acceptanceRequirements']['A04']['missingObligations'])
+            self.assert_correction_missing(report)
 
 
     def goal_fixture(self, change=lambda w: None, *, enabled=True, continuity=False):
@@ -978,18 +1006,16 @@ class ObligationEvidenceTests(unittest.TestCase):
                               (3, {'subscriptionReleased': False}), (3, {'transfer': 'other'}),
                               (4, {'turn': 'write'}), (4, {'output': 'ordinary-input'})]:
             with self.subTest(stage=stage, change=change):
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
-                supported = report.get('obligationEvidence', {}).get('supplement-1', {}).get('supportedObligations', [])
+                report = self.assess_base(contract, case, observer)
+                supported = self.supplement(report).get('supportedObligations', [])
                 self.assertEqual(supported, [] if stage else sorted(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations']),
                                  report.get('obligationEvidenceRejections'))
 
     @fixtures.with_fixture_history
     def test_a01_v3_source_grounded_requirements_support_only_existing_leaf(self):
         contract, case, observer, _ = self.goal_fixture()
-        report = self.assess(contract, observer)
-        self.assert_base_admitted(case, report)
-        leaf = report.get('obligationEvidence', {}).get('supplement-1', {})
+        report = self.assess_base(contract, case, observer)
+        leaf = self.supplement(report)
         self.assertEqual(leaf.get('baseCase'), case['id'], report.get('obligationEvidenceRejections'))
         self.assertEqual(leaf.get('supportedObligations'), ['a01-ambiguous-goal-to-requirements'])
         self.assertNotIn('evidenceKind', leaf)
@@ -997,17 +1023,19 @@ class ObligationEvidenceTests(unittest.TestCase):
                          report['acceptanceRequirements']['A01']['missingObligations'])
         self.assertFalse(report['candidateEligible'])
 
+    def check_goal(self, change):
+        with self.history():
+            contract, case, observer, _ = self.goal_fixture(change)
+            report = self.assess_base(contract, case, observer)
+            self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+
     def test_a01_v3_allows_sourced_clarification_without_mandatory_question(self):
         def clarify(w):
             w['sources']['necessary-answer'] = {'sourceRef': 'fixture://answer', 'sha256': 'c'*64,
                                                'kind': 'execution-observation'}
             w['chain'][2]['facts']['resolution'].update(mode='necessary-clarification',
                                                        clarificationSources=['necessary-answer'])
-        with self.history():
-            contract, case, observer, _ = self.goal_fixture(clarify)
-            report = self.assess(contract, observer)
-            self.assert_base_admitted(case, report)
-            self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+        self.check_goal(clarify)
 
     def test_a01_v3_actual_input_can_arrive_before_effect_binding(self):
         def prior_input(w):
@@ -1015,11 +1043,7 @@ class ObligationEvidenceTests(unittest.TestCase):
             incoming['at'] = (datetime.fromisoformat(bound['at']) - timedelta(milliseconds=1)).isoformat()
             incoming['sequence'], bound['sequence'] = 0, 1
             w['chain'][:2] = [incoming, bound]
-        with self.history():
-            contract, case, observer, _ = self.goal_fixture(prior_input)
-            report = self.assess(contract, observer)
-            self.assert_base_admitted(case, report)
-            self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+        self.check_goal(prior_input)
 
     def test_a01_v3_equivalent_artifact_source_aliases_keep_identity(self):
         def aliases(w):
@@ -1027,11 +1051,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                 value = w['chain'][i]['facts'][field]
                 w['sources'][name] = copy.deepcopy(w['sources'][value['source']])
                 value['source'] = name
-        with self.history():
-            contract, case, observer, _ = self.goal_fixture(aliases)
-            report = self.assess(contract, observer)
-            self.assert_base_admitted(case, report)
-            self.assertTrue(report.get('obligationEvidence'), report.get('obligationEvidenceRejections'))
+        self.check_goal(aliases)
 
     def goal_deadline_failure(self, w):
         w['knownFailuresAndLimits'] = [{'kind': 'deadline-exceeded', 'sources': ['cleanup'],
@@ -1048,16 +1068,14 @@ class ObligationEvidenceTests(unittest.TestCase):
                     w['chain'][0]['facts']['deadlineAt'] = at.isoformat()
                     self.goal_deadline_failure(w)
                 contract, case, observer, _ = self.goal_fixture(change)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
+                report = self.assess_base(contract, case, observer)
                 self.assertEqual(bool(report.get('obligationEvidence')), not adoption_late,
                                  report.get('obligationEvidenceRejections'))
 
     @fixtures.with_fixture_history
     def test_a01_v3_policy_omission_preserves_base_and_keeps_leaf_open(self):
         contract, case, observer, _ = self.goal_fixture(enabled=False)
-        report = self.assess(contract, observer)
-        self.assert_base_admitted(case, report)
+        report = self.assess_base(contract, case, observer)
         self.assertFalse(report.get('obligationEvidence'))
         self.assertIn('a01-ambiguous-goal-to-requirements',
                       report['acceptanceRequirements']['A01']['missingObligations'])
@@ -1102,8 +1120,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         for name, change in changes.items():
             with self.subTest(name=name), self.history():
                 contract, case, observer, _ = self.goal_fixture(change)
-                report = self.assess(contract, observer)
-                self.assert_base_admitted(case, report)
+                report = self.assess_base(contract, case, observer)
                 self.assertFalse(report.get('obligationEvidence'), name)
                 self.assertIn('a01-ambiguous-goal-to-requirements',
                               report['acceptanceRequirements']['A01']['missingObligations'])

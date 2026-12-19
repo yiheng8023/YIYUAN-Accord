@@ -18,7 +18,8 @@ from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_
 from .guardrails import check_generated_projection, projection_package
 from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
-                        evidence_subject)
+                        evidence_subject, obligation_sources, _entry_selection, _independent_obligation,
+                        _INDEPENDENT_OBLIGATION_POLICY)
 
 
 DEVELOPMENT_FILE = "product/development.json"
@@ -927,7 +928,8 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
     policy = contract["acceptance"]["admission"]
     cases = {row["id"]: row for row in policy["cases"]}
     scopes = {row["id"]: row for row in policy["scopes"]}
-    rows = contract["capabilityMap"]["entrySurfaces"]["rows"]
+    surfaces = contract["capabilityMap"]["entrySurfaces"]
+    rows = surfaces["rows"]
     entries = {row["id"]: row["host"] for row in rows}
     accepted = case_bindings(cases, admission["acceptedCases"], packages)
     if (not _strings(admission["acceptedCases"], empty=True)
@@ -941,11 +943,23 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
     mapping = readback.get("obligationToCase")
     if (not isinstance(mapping, dict) or not _strings(readback["observedObligations"], empty=True)
             or admission.get("obligationToCase", mapping) != mapping
-            or mapping.keys() != set(readback["observedObligations"]) or any(
-            not _strings(keys) or any(key not in accepted or cases[key]["scope"] != criteria[oid]["scope"]
-                or criteria[oid]["claim"] not in cases[key]["claims"] for key in keys)
-            for oid, keys in mapping.items())):
-        raise ValueError("observed obligation differs from its admitted case")
+            or mapping.keys() != set(readback["observedObligations"])):
+        raise ValueError("observed obligations differ")
+    facts = {**admission.get("currentApplicability", {}), **admission.get("currentParentApplicability", {})}
+    extra = admission.get("obligationEvidence", {})
+    standalone = [row for row in extra.values() if "baseCase" not in row]
+    if standalone:
+        rule = _INDEPENDENT_OBLIGATION_POLICY
+        declared = _entry_selection(policy, entries, surfaces.get("modeCatalog"))
+        if (not declared or policy.get("independentObligationEvidence") != rule or any(
+                row.get("entry") not in declared["selected"] or row["entry"] not in admission["entrySelection"]["selected"]
+                or not _independent_obligation(row, criteria[rule["obligation"]]) for row in standalone)):
+            raise ValueError("independent observation cites an undeclared entry or criterion")
+    contradicted = {oid for key in accepted for oid in facts.get(key, {}).get("contradictedOutcomes", [])}
+    for oid, keys in mapping.items():
+        sources, _, independent = obligation_sources(cases, accepted, criteria[oid], facts, extra)
+        if oid in contradicted or not _strings(keys, empty=independent) or not set(keys) <= sources:
+            raise ValueError("observed obligation lacks matching evidence")
     return accepted, entries
 
 
@@ -1004,8 +1018,6 @@ def _graph_run(run, pins, subject, contract, packages):
             current = item["current"]
             if linked:
                 if section == "obligationEvidence":
-                    if "baseCase" not in item and item.get("entry") not in entries:
-                        raise ValueError("observation cites an undeclared entry")
                     host = accepted[item["baseCase"]]["host"] if "baseCase" in item else entries[item["entry"]]
                 else:
                     host = accepted[key]["host"]

@@ -640,15 +640,26 @@ if (args.join(' ') === 'plugin marketplace list --json') {
         self.assertTrue(report["sourceManifestJsonValid"])
 
 
-class DevelopmentContractTests(unittest.TestCase):
+class ContractTestCase(unittest.TestCase):
     def setUp(self):
-        self.contract = historical_development()
         self.tasks = [task["id"] for task in json.loads(
             (ROOT / "evals/golden-tasks.json").read_text(encoding="utf-8")
         )["tasks"]]
 
     def errors(self, contract):
         return development_contract_errors(contract, self.tasks)
+
+    @contextmanager
+    def rejected_change(self):
+        altered = copy.deepcopy(self.contract)
+        yield altered
+        self.assertTrue(self.errors(altered))
+
+
+class DevelopmentContractTests(ContractTestCase):
+    def setUp(self):
+        super().setUp()
+        self.contract = historical_development()
 
     def test_current_mapping_is_valid_but_not_behavior_or_release(self):
         for name in ("program", "acceptance", "reshaping-guidance"):
@@ -669,12 +680,10 @@ class DevelopmentContractTests(unittest.TestCase):
         self.assertEqual(report["releaseIntent"], expected_intent)
 
     def test_conditional_release_requires_commit_push_and_remaining_evidence(self):
-        altered = copy.deepcopy(self.contract)
-        altered["authority"]["conditionalRelease"]["ready"] = True
-        self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(self.contract)
-        altered["authority"]["conditionalRelease"]["conditions"] = ["some-check"]
-        self.assertTrue(self.errors(altered))
+        with self.rejected_change() as altered:
+            altered["authority"]["conditionalRelease"]["ready"] = True
+        with self.rejected_change() as altered:
+            altered["authority"]["conditionalRelease"]["conditions"] = ["some-check"]
         for condition in self.contract["authority"]["conditionalRelease"]["conditions"]:
             with self.subTest(removed=condition):
                 altered = copy.deepcopy(self.contract)
@@ -700,10 +709,8 @@ class DevelopmentContractTests(unittest.TestCase):
             ("native", []), ("accord", []),
         ]
         for field, value in cases:
-            with self.subTest(field=field, value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field, value=value), self.rejected_change() as altered:
                 altered["capabilityMap"][field] = value
-                self.assertTrue(self.errors(altered))
         for collection, field, value in (
             ("native", "officialSource", "https://unrelated.example/capability"),
             ("native", "officialSource", "https://[invalid"),
@@ -716,34 +723,28 @@ class DevelopmentContractTests(unittest.TestCase):
             ("accord", "assessment", "verified"),
             ("localObservations", "subject", ""), ("localObservations", "claimLimit", ""),
         ):
-            with self.subTest(collection=collection, field=field, value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(collection=collection, field=field, value=value), self.rejected_change() as altered:
                 altered["capabilityMap"][collection][0][field] = value
-                self.assertTrue(self.errors(altered))
         for collection in ("native", "accord", "localObservations"):
-            altered = copy.deepcopy(self.contract)
-            altered["capabilityMap"][collection].append(copy.deepcopy(altered["capabilityMap"][collection][0]))
-            self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["capabilityMap"][collection].append(copy.deepcopy(altered["capabilityMap"][collection][0]))
 
     def test_entry_surfaces_cannot_promote_shared_engine_or_installation_to_effect(self):
         for field, value in (("rule", ""), ("reviewedAt", "yesterday"),
                              ("reviewedAt", "2026-09-05T00:00:00"), ("rows", []),
                              ("rows", None), ("rows", [None])):
-            altered = copy.deepcopy(self.contract)
-            altered["capabilityMap"]["entrySurfaces"][field] = value
-            self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["capabilityMap"]["entrySurfaces"][field] = value
         for field, value in (("host", "new-vendor"), ("host", []),
                              ("officialSource", "https://unrelated.example"),
                              ("officialSource", "https://[invalid"),
                              ("execution", ""), ("environment", ""),
                              ("observation", ""), ("currentEffect", "verified")):
-            altered = copy.deepcopy(self.contract)
-            altered["capabilityMap"]["entrySurfaces"]["rows"][0][field] = value
-            self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(self.contract)
-        rows = altered["capabilityMap"]["entrySurfaces"]["rows"]
-        rows.append(copy.deepcopy(rows[0]))
-        self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["capabilityMap"]["entrySurfaces"]["rows"][0][field] = value
+        with self.rejected_change() as altered:
+            rows = altered["capabilityMap"]["entrySurfaces"]["rows"]
+            rows.append(copy.deepcopy(rows[0]))
 
     def test_entry_surface_set_is_revisable_and_visible_from_one_source(self):
         altered = copy.deepcopy(self.contract)
@@ -766,23 +767,19 @@ class DevelopmentContractTests(unittest.TestCase):
         altered["capabilityMap"]["accord"][0]["role"] = "No sufficient native candidate demonstrated; inspect the gap."
         self.assertEqual(self.errors(altered), [])
         for field, value in (("runtimeRequirement", ""),):
-            altered = copy.deepcopy(self.contract)
-            altered["implementation"][field] = value
-            self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(self.contract)
-        altered["implementation"]["modelSelection"]["capabilityRefs"] = ["missing"]
-        self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["implementation"][field] = value
+        with self.rejected_change() as altered:
+            altered["implementation"]["modelSelection"]["capabilityRefs"] = ["missing"]
 
     def test_plan_mapping_cannot_lose_a_function_or_an_acceptance_exit(self):
         for field, value in (("duties", ["unknown-function"]), ("procedure", ""),
                              ("exit", ""), ("state", "published")):
-            altered = copy.deepcopy(self.contract)
-            altered["systemOptimization"]["workSequence"][0][field] = value
-            self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(self.contract)
-        for stage in altered["systemOptimization"]["workSequence"]:
-            stage["duties"] = [item for item in stage["duties"] if item != "verification-and-value"]
-        self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["systemOptimization"]["workSequence"][0][field] = value
+        with self.rejected_change() as altered:
+            for stage in altered["systemOptimization"]["workSequence"]:
+                stage["duties"] = [item for item in stage["duties"] if item != "verification-and-value"]
 
     def test_work_sequence_can_change_shape_without_losing_acceptance(self):
         altered = copy.deepcopy(self.contract)
@@ -854,16 +851,12 @@ class DevelopmentContractTests(unittest.TestCase):
     def test_quality_mapping_rejects_missing_malformed_or_unknown_references(self):
         for value in (None, {}, [], ["unknown-quality"], [["nested"]],
                       ["functional-coverage", "functional-coverage"]):
-            with self.subTest(value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(value=value), self.rejected_change() as altered:
                 altered["systemOptimization"]["workSequence"][0]["qualityAxes"] = value
-                self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(self.contract)
-        del altered["systemOptimization"]["workSequence"][0]["qualityAxes"]
-        self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(self.contract)
-        altered["systemOptimization"]["qualityAxes"][0]["name"] = ""
-        self.assertTrue(self.errors(altered))
+        with self.rejected_change() as altered:
+            del altered["systemOptimization"]["workSequence"][0]["qualityAxes"]
+        with self.rejected_change() as altered:
+            altered["systemOptimization"]["qualityAxes"][0]["name"] = ""
 
     def test_quality_plan_follows_source_floor_and_stage_allocation(self):
         altered = copy.deepcopy(self.contract)
@@ -882,9 +875,8 @@ class DevelopmentContractTests(unittest.TestCase):
         for field, value in (("cleanHostRequiredForProduct", True),
                              ("evaluationRule", ""), ("selfUseBoundary", ""),
                              ("arms", []), ("adaptationScenarios", [])):
-            altered = copy.deepcopy(self.contract)
-            altered["environmentControl"][field] = value
-            self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["environmentControl"][field] = value
 
     def test_visible_plan_is_derived_and_stale_progress_is_rejected(self):
         original = development._bounded_regular_bytes
@@ -935,10 +927,8 @@ class DevelopmentContractTests(unittest.TestCase):
                              ("existingHosts", ["codex"]),
                              ("existingHosts", ["codex", "claude-code", "new-host"]),
                              ("additionalHostAdaptation", "enabled")):
-            with self.subTest(field=field, value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field, value=value), self.rejected_change() as altered:
                 altered["cycle"][field] = value
-                self.assertTrue(self.errors(altered))
 
     def test_final_candidate_freeze_keeps_external_qualification_required(self):
         candidate = copy.deepcopy(self.contract)
@@ -1026,16 +1016,12 @@ class DevelopmentContractTests(unittest.TestCase):
         for field, value in (("aggregation", "weighted-average"),
                              ("qualityAxes", self.contract["systemOptimization"]["qualityAxes"][:-1]),
                              ("rule", "")):
-            with self.subTest(field=field):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field), self.rejected_change() as altered:
                 altered["systemOptimization"][field] = value
-                self.assertTrue(self.errors(altered))
         for field, value in (("id", []), ("id", {}), ("floor", ""),
                              ("assessment", "verified")):
-            with self.subTest(field=field, value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field, value=value), self.rejected_change() as altered:
                 altered["systemOptimization"]["qualityAxes"][0][field] = value
-                self.assertTrue(self.errors(altered))
 
     def test_local_strategy_cannot_become_a_global_invariant(self):
         altered = copy.deepcopy(self.contract)
@@ -1048,10 +1034,8 @@ class DevelopmentContractTests(unittest.TestCase):
         for field, value in (("class", "global"), ("precondition", ""),
                              ("subtraction", ""), ("restraint", ""),
                              ("fallback", ""), ("gapFilling", "")):
-            with self.subTest(field=field):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field), self.rejected_change() as altered:
                 altered["supportingPrinciples"][field] = value
-                self.assertTrue(self.errors(altered))
 
     def test_form_bias_and_cost_before_function_are_rejected(self):
         for field, value in (("runtimeEligible", False), ("formNeutral", False),
@@ -1060,10 +1044,8 @@ class DevelopmentContractTests(unittest.TestCase):
                              ("selectionOrder", list(reversed(
                                  self.contract["implementation"]["selectionOrder"]))),
                              ("modes", ["accord-contained"])):
-            with self.subTest(field=field, value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field, value=value), self.rejected_change() as altered:
                 altered["implementation"][field] = value
-                self.assertTrue(self.errors(altered))
 
     def test_accounting_stop_function_outcome_and_value_stay_distinct(self):
         for state in self.contract["source"]["successStates"]:
@@ -1076,9 +1058,8 @@ class DevelopmentContractTests(unittest.TestCase):
         for field, value in (("roles", ["main-agent"]), ("selection", ""),
                              ("authority", ""), ("nativeReplacement", ""),
                              ("verification", ""), ("failureOracle", "")):
-            altered = copy.deepcopy(self.contract)
-            altered["implementation"]["modelSelection"][field] = value
-            self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["implementation"]["modelSelection"][field] = value
 
     def test_every_inherited_function_requires_a_disposition_even_if_tasks_overlap(self):
         for duty in self.contract["acceptance"]["duties"]:
@@ -1124,10 +1105,8 @@ class DevelopmentContractTests(unittest.TestCase):
                              ("dependsOn", ["missing-duty"]),
                              ("dependsOn", ["goal-authority-correction"]),
                              ("goldenTasks", ["GT-unknown"])):
-            with self.subTest(field=field, value=value):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(field=field, value=value), self.rejected_change() as altered:
                 altered["acceptance"]["duties"][0][field] = value
-                self.assertTrue(self.errors(altered))
 
     def test_source_checks_cannot_promote_historical_passes_or_scope(self):
         mutations = [
@@ -1139,14 +1118,11 @@ class DevelopmentContractTests(unittest.TestCase):
             ("authority", "scope", self.contract["authority"]["scope"] + ["existing-codex-candidate-installation-and-recovery"]),
         ]
         for section, field, value in mutations:
-            with self.subTest(section=section, field=field):
-                altered = copy.deepcopy(self.contract)
+            with self.subTest(section=section, field=field), self.rejected_change() as altered:
                 altered[section][field] = value
-                self.assertTrue(self.errors(altered))
         for field, value in (("assessment", "verified"), ("evidence", ["historical-PASS"])):
-            altered = copy.deepcopy(self.contract)
-            altered["acceptance"]["duties"][0][field] = value
-            self.assertTrue(self.errors(altered))
+            with self.rejected_change() as altered:
+                altered["acceptance"]["duties"][0][field] = value
 
     def test_malformed_shapes_fail_without_crashing(self):
         for altered in (None, [], {}, {**self.contract, "source": []},
@@ -1566,6 +1542,8 @@ class ReleaseGraphTests(unittest.TestCase):
             packages = {p["id"]: p["packageSha256"] for p in hosts}
             policy["requiredHosts"] = list(packages)
             policy["cases"] = []
+            policy["acceptanceRequirements"][0]["outcomeObligations"][0].update(
+                pointer="/task/done", source={"path": DEVELOPMENT_FILE, "anchor": "ordinary"})
             bindings = {}
             entries = []
             for scope, host in zip(policy["scopes"], packages, strict=True):
@@ -1573,7 +1551,8 @@ class ReleaseGraphTests(unittest.TestCase):
                 entries.append({"id": entry, "host": host})
                 scope.update(host=host, entry=entry)
                 policy["cases"].append({"id": host, "scope": scope["id"], "host": host,
-                                        "entry": entry, "claims": ["function"]})
+                                        "entry": entry, "claims": ["function"],
+                                        "expected": {"task": {"done": True}}, "oracleFiles": [DEVELOPMENT_FILE]})
                 bindings[host] = {"host": host, "entry": entry, "packageSha256": packages[host]}
             contract["capabilityMap"] = {"entrySurfaces": {"rows": entries}}
             run = root / "run"
@@ -1710,14 +1689,10 @@ class ReleaseGraphTests(unittest.TestCase):
                 del host[field]
 
 
-class SuccessorDevelopmentTests(unittest.TestCase):
+class SuccessorDevelopmentTests(ContractTestCase):
     def setUp(self):
+        super().setUp()
         self.contract = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
-        self.tasks = [row["id"] for row in json.loads(
-            (ROOT / "evals/golden-tasks.json").read_text(encoding="utf-8"))["tasks"]]
-
-    def errors(self, contract):
-        return development_contract_errors(contract, self.tasks)
 
     def test_selected_package_does_not_inherit_other_hosts_coverage(self):
         from scripts import build_antigravity_plugin as ag
@@ -1996,30 +1971,24 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                 ("ordinaryUser", "modePrerequisites", ["goal"]),
                 ("ordinaryUser", "modeActivation", "automatic"),
                 ("ordinaryUser", "technicalOrchestration", "user-owned")):
-            with self.subTest(section=section, field=field):
-                changed = copy.deepcopy(self.contract)
+            with self.subTest(section=section, field=field), self.rejected_change() as changed:
                 changed[section][field] = value
-                self.assertTrue(self.errors(changed))
         for field, value in (("decision", "automatically-authorized"), ("ready", True)):
-            changed = copy.deepcopy(self.contract)
-            changed["authority"]["conditionalRelease"][field] = value
-            self.assertTrue(self.errors(changed))
+            with self.rejected_change() as changed:
+                changed["authority"]["conditionalRelease"][field] = value
 
     def test_previous_identity_and_current_scope_cannot_be_rewritten(self):
-        changed = copy.deepcopy(self.contract)
-        changed["previousDevelopmentSnapshot"] = "main:product/development.json"
-        self.assertTrue(self.errors(changed))
-        changed = copy.deepcopy(self.contract)
-        changed["delivery"]["hostProjections"].append(historical_development()["delivery"]["hostProjections"][1])
-        self.assertTrue(self.errors(changed))
+        with self.rejected_change() as changed:
+            changed["previousDevelopmentSnapshot"] = "main:product/development.json"
+        with self.rejected_change() as changed:
+            changed["delivery"]["hostProjections"].append(historical_development()["delivery"]["hostProjections"][1])
         for field, value in (("path", "docs/operations/BASELINE-v3.3.md"),
                              ("procedures", "docs/operations/PROCEDURE-v3.3.md"),
                              ("reviewState", "functionally-complete"),
                              ("id", None), ("id", "unbound"),
                              ("revision", None), ("revision", "r0")):
-            changed = copy.deepcopy(self.contract)
-            changed["consensusNode"][field] = value
-            self.assertTrue(self.errors(changed))
+            with self.rejected_change() as changed:
+                changed["consensusNode"][field] = value
 
     def test_future_host_removal_loses_plan_alignment(self):
         cycle = self.contract["cycle"]

@@ -237,11 +237,22 @@ _SUPPLEMENTAL_CONTINUITY_POLICY = {"schema": "yiyuan-accord-obligation-execution
 
 
 def _independent_obligation(row, obligation=None):
-    if row.get("evidenceKind") != _INDEPENDENT_OBLIGATION_POLICY["type"]:
+    policy = _INDEPENDENT_OBLIGATION_POLICY
+    if ("baseCase" in row or row.get("evidenceKind") != policy["type"]
+            or row.get("supportedObligations") != [policy["obligation"]]):
         return False
     return obligation is None or (row["scope"] == obligation["scope"]
         and row["claim"] == obligation["claim"] and row["criterion"] == obligation["source"]
         and obligation["id"] in row["supportedObligations"])
+
+
+def obligation_sources(cases, admitted, obligation, applicability, supplemental):
+    """Identify cases with the outcome, those citing its criterion, and independent support."""
+    candidates = [c for c in map(cases.get, admitted) if c["scope"] == obligation["scope"]
+                  and obligation["claim"] in c["claims"]
+                  and _case_supports_obligation(c, obligation, applicability, supplemental)]
+    sources = {c["id"] for c in candidates if obligation["source"]["path"] in c["oracleFiles"]}
+    return sources, bool(candidates), any(_independent_obligation(row, obligation) for row in supplemental.values())
 
 
 def _outcome_mapping_required(contract):
@@ -2040,13 +2051,10 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 for requirement in policy["acceptanceRequirements"]:
                     for obligation in requirement.get("outcomeObligations", []):
                         source_key = (obligation["source"]["path"], obligation["source"]["anchor"])
-                        independent = any(_independent_obligation(row, obligation) for row in supplemental.values())
-                        if source_key in criterion_sources or not (independent or any(
-                                key in admitted and case["scope"] == obligation["scope"]
-                                and obligation["claim"] in case["claims"]
-                                and obligation["source"]["path"] in case["oracleFiles"]
-                                and _case_supports_obligation(case, obligation, applicable, supplemental)
-                                for key, case in cases.items())):
+                        if source_key in criterion_sources:
+                            continue
+                        sources, _, independent = obligation_sources(cases, admitted, obligation, applicable, supplemental)
+                        if not sources and not independent:
                             continue
                         try:
                             locator = f"{subject['revision']}:{source_key[0]}"
@@ -2201,13 +2209,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 scope_id, claim = obligation["scope"], obligation["claim"]
                 coverage = report["openCoverage"][scope_id]["claims"][claim]
                 coverage.setdefault("outcomeObligations", [])
-                candidates = [case for key, case in cases.items() if key in admitted
-                    and case["scope"] == scope_id and claim in case["claims"]
-                    and _case_supports_obligation(case, obligation, derived_cases, supplemental)]
-                source_cases = [case for case in candidates
-                    if obligation["source"]["path"] in case["oracleFiles"]]
+                source_cases, candidates, independent = obligation_sources(
+                    cases, admitted, obligation, derived_cases, supplemental)
                 source_key = (obligation["source"]["path"], obligation["source"]["anchor"])
-                independent = any(_independent_obligation(row, obligation) for row in supplemental.values())
                 current_conflict = obligation["id"] in contradicted
                 supported = (not current_conflict and (bool(source_cases) or independent)
                              and criterion_sources.get(source_key, False))
