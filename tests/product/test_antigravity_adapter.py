@@ -154,7 +154,10 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "resource boundaries", "window-hosted extension service"), ("proof of execution cessation", "VS Code ACP")),
             (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md", ("before releasing responsibility", f"exposes. {DELIVERY}\n",
                 "`Request Review`, `Auto`, `Turbo`", "`accept-edits`", "literal `/<name>`", "establish expansion",
-                "disabled items", pw, "resource ownership"), ("(`Default`,", "IDE ACP")),
+                "disabled items", pw, "resource ownership", "current binary limit", "prose quotes/explanations",
+                "same-name built-ins", "chained leading commands", "`@` rule mentions", "leading `@subagent`",
+                "`agy plugin list` covers global installs only", "menu visibility proves neither", "fixed precedence across\nentries"),
+                ("(`Default`,", "IDE ACP", "workspace always overrides global", "always overrides global")),
             (builder.LIFECYCLE_SKILL, (*iso, "Windows file lock", "verify the old copy", "rollback",
                 "Preserve shared services", "registers no hooks or MCP servers"), ("isolated workspace",)),
             ("README.md", iso, ("isolated project-level", "Disable or uninstall only")),
@@ -165,30 +168,14 @@ class AntigravityAdapterTests(unittest.TestCase):
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
-        done = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                *(["-" + "O" * sys.flags.optimize] if sys.flags.optimize else []),
-                str(Path(builder.__file__)),
-                "--plugin-dir",
-                str(standalone),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        opt = ["-" + "O" * sys.flags.optimize] if sys.flags.optimize else []
+        done = subprocess.run([sys.executable, "-B", *opt, str(Path(builder.__file__)), "--plugin-dir", str(standalone)],
+                              capture_output=True, text=True, timeout=15, check=False)
         self.assertEqual(0, done.returncode, done.stderr)
-        def package_contents(directory):
-            return {p.relative_to(directory).as_posix(): p.read_bytes()
-                    for p in directory.rglob("*") if p.is_file()}
-
-        self.assertEqual(package_contents(self.package), package_contents(standalone))
-        with self.assertRaises(FileExistsError):
-            builder.build_plugin_dir(standalone)
-        with self.assertRaises(FileExistsError):
-            builder.build(self.build_root)
+        contents = lambda d: {p.relative_to(d).as_posix(): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+        self.assertEqual(contents(self.package), contents(standalone))
+        with self.assertRaises(FileExistsError): builder.build_plugin_dir(standalone)
+        with self.assertRaises(FileExistsError): builder.build(self.build_root)
 
     def test_native_entry_rule_is_lightweight_plain_markdown_and_references_packaged_skills(self):
         rule_path = self.package / builder.ENTRY_RULE
@@ -223,59 +210,41 @@ class AntigravityAdapterTests(unittest.TestCase):
         for mode, build in self.BUILD_MODES:
             with self.subTest(mode=mode):
                 target_root = self.root / f"exclusive-{mode}"
-
-                def inspect_staged_before_rename(staged, destination):
+                def inspect(staged, destination):
                     self.assertFalse(destination.exists())
                     pkg = staged if mode == "plugin-dir" else staged / "plugins" / builder.PACKAGE
-                    self.assertTrue((pkg / "plugin.json").is_file())
-                    self.assertTrue((pkg / builder.ENTRY_RULE).is_file())
-                    for skill in EXPECTED_SKILLS:
-                        self.assertTrue((pkg / "skills" / skill / "SKILL.md").is_file(), skill)
-                    if mode == "build":
-                        self.assertTrue((staged / "build.json").is_file())
+                    for rel in ("plugin.json", builder.ENTRY_RULE, *(f"skills/{s}/SKILL.md" for s in EXPECTED_SKILLS)):
+                        self.assertTrue((pkg / rel).is_file(), rel)
+                    if mode == "build": self.assertTrue((staged / "build.json").is_file())
                     return rename(staged, destination)
-
-                with patch.object(
-                    accord_skill_sources, "_rename_new_directory", side_effect=inspect_staged_before_rename
-                ) as publish:
+                with patch.object(accord_skill_sources, "_rename_new_directory", side_effect=inspect) as publish:
                     build(target_root)
                 publish.assert_called_once()
 
     def test_failed_member_write_publishes_no_manifest_and_allows_retry(self):
-        standalone = self.root / "failed-member-write"
-        write_bytes = Path.write_bytes
-
+        standalone, write_bytes = self.root / "failed-member-write", Path.write_bytes
         def fail_member(path, data):
             if path.name == "NOTICE":
                 self.assertFalse(standalone.exists())
                 raise OSError("simulated member write failure")
             return write_bytes(path, data)
-
-        with patch.object(Path, "write_bytes", fail_member):
-            with self.assertRaisesRegex(OSError, "simulated member write failure"):
-                builder.build_plugin_dir(standalone)
+        with patch.object(Path, "write_bytes", fail_member), self.assertRaisesRegex(OSError, "simulated member write failure"):
+            builder.build_plugin_dir(standalone)
         self.assertFalse(standalone.exists())
-
         rebuilt = builder.build_plugin_dir(standalone)
-        self.assertTrue((rebuilt / "plugin.json").is_file())
-        self.assertTrue((rebuilt / builder.ENTRY_RULE).is_file())
+        self.assertTrue((rebuilt / "plugin.json").is_file() and (rebuilt / builder.ENTRY_RULE).is_file())
 
     def test_failed_publication_leaves_destination_absent_and_allows_retry(self):
         for mode, build in self.BUILD_MODES:
             with self.subTest(mode=mode):
                 target_root = self.root / f"interrupted-{mode}"
-
                 def fail_publish(staged, destination):
                     self.assertFalse(destination.exists())
                     raise OSError("simulated publication failure")
-
-                with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish):
-                    with self.assertRaisesRegex(OSError, "simulated publication failure"):
-                        build(target_root)
+                with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish), self.assertRaisesRegex(OSError, "simulated publication failure"):
+                    build(target_root)
                 self.assertFalse(target_root.exists())
-
-                rebuilt = build(target_root)
-                self.assertTrue((rebuilt / "plugin.json").is_file())
+                self.assertTrue((build(target_root) / "plugin.json").is_file())
 
     def test_publication_preserves_concurrent_destination_file_and_directory(self):
         rename = accord_skill_sources._rename_new_directory
@@ -297,10 +266,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                             build(target_root)
 
                     if directory:
-                        self.assertEqual(
-                            (target_root / "other-process.txt").read_bytes(),
-                            b"other dir work",
-                        )
+                        self.assertEqual((target_root / "other-process.txt").read_bytes(), b"other dir work")
                         self.assertFalse((target_root / "plugin.json").exists())
                         self.assertFalse((target_root / "build.json").exists())
                     else:
