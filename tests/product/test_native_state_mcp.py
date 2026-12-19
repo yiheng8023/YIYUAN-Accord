@@ -109,6 +109,11 @@ def source_part(evidence, record, part_index):
     }
 
 
+def initialize_request(request_id, client):
+    return {'jsonrpc': '2.0', 'id': request_id, 'method': 'initialize', 'params': {
+        'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': client, 'version': '1'}}}
+
+
 def native_tool_result(call):
     reply = call.get('result') or {}
     value = reply.get('structuredContent')
@@ -572,6 +577,11 @@ def output_contract(result, next_action, *, output='report.txt', can_continue=Fa
                 canContinue=can_continue, **conditions)
 
 
+def report_contract(result, next_action):
+    return {'result': result, 'inputs': ['source.txt'], 'outputs': [{'path': 'report.txt'}],
+            'nextAction': next_action, 'canContinue': True}
+
+
 def append_assistant_padding(transcript, count, width=256 * 1024):
     row = json.dumps(rollout_item('message', role='assistant', content='x' * width)).encode() + b'\n'
     with transcript.open('ab') as stream:
@@ -614,6 +624,16 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def turn_metadata(self):
         return self.params['_meta']['x-codex-turn-metadata']
 
+    def raw_receipt(self):
+        receipt = self.receipt_path()
+        original = receipt.read_bytes()
+        return receipt, original
+
+    def parsed_receipt(self):
+        receipt = self.receipt_path()
+        original = read_fixture_json(receipt)
+        return receipt, original
+
     def rollout_path(self):
         return next(Path(self.env['CODEX_HOME']).rglob('rollout-*.jsonl'))
 
@@ -643,17 +663,23 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         with path.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(row) + '\n')
 
+    def reconcile_preview(self, snapshot, revision):
+        return self.reconcile_input(snapshot['epoch'], revision, snapshot['nativeInputEvidence']['cursor'])
+
     def reconcile_input(self, epoch, revision, cursor):
         return self.manage(action='reconcile-input', epoch=epoch, expectedRevision=revision, evidenceCursor=cursor)
 
     def assert_reconciled(self, epoch, revision, cursor):
         reply = self.reconcile_input(epoch, revision, cursor)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         return reply
+
+    def assert_preview_reconciled(self, snapshot, revision):
+        return self.assert_reconciled(snapshot['epoch'], revision, snapshot['nativeInputEvidence']['cursor'])
 
     def reconcile_initial_input(self):
         pending = self.native_input_preview()
-        self.assert_reconciled(pending['epoch'], 0, pending['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(pending, 0)
         return pending
 
     def bind_checkpoint(self, epoch, revision, **contract):
@@ -661,19 +687,34 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
 
     def assert_bound(self, epoch, revision, **contract):
         reply = self.bind_checkpoint(epoch, revision, **contract)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         return reply
 
     def assert_bound_and_paused(self, epoch, contract, *, reason):
         self.assert_bound(epoch, 0, **contract)
         self.assert_pause_applied(epoch, 1, reason=reason)
 
+    def pause_checkpoint(self, epoch, revision, *, reason):
+        return self.manage(action='pause', epoch=epoch, expectedRevision=revision, reason=reason)
+
     def assert_pause_applied(self, epoch, revision, *, reason):
-        paused = self.manage(action='pause', epoch=epoch, expectedRevision=revision, reason=reason)
-        self.assertFalse(paused['isError'], paused)
+        paused = self.pause_checkpoint(epoch, revision, reason=reason)
+        self.assert_mcp_success(paused)
+
+    def retire_checkpoint(self, snapshot):
+        return self.manage(action='retire', epoch=snapshot['epoch'], expectedRevision=snapshot['revision'])
+
+    def assert_mcp_failure(self, reply):
+        self.assertTrue(reply['isError'], reply)
+
+    def assert_mcp_success(self, reply):
+        self.assertFalse(reply['isError'], reply)
+
+    def assert_observed(self, evidence):
+        self.assertEqual(evidence['state'], 'observed', evidence)
 
     def assert_mcp_error(self, reply, reason):
-        self.assertTrue(reply['isError'], reply)
+        self.assert_mcp_failure(reply)
         self.assertEqual(reply['value']['reason'], reason, reply)
 
     def fresh_origin_rollout(self):
@@ -682,6 +723,12 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.native_context()
         transcript = self.rollout_path()
         return self.turn_metadata, transcript, self.read_rollout(transcript)
+
+    def start_native_session(self):
+        self.native_context()
+        session = self.turn_metadata['session_id']
+        status = self.stored_status(session)
+        return session, status
 
     def stored_status(self, session='current-thread'):
         return self.helper({'op': 'status'}, session=session)
@@ -697,7 +744,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.append_rollout(transcript, row)
         now = self.input_evidence()
         self.assertNotEqual(now['cursor']['signalsSha256'], preview['nativeInputEvidence']['cursor']['signalsSha256'])
-        rejected = self.reconcile_input(preview['epoch'], 2, preview['nativeInputEvidence']['cursor'])
+        rejected = self.reconcile_preview(preview, 2)
         self.assert_mcp_error(rejected, 'native-input-evidence-changed')
         self.assertEqual(self.stored_status(self.turn_metadata['thread_id'])['mode'], 'paused')
 
@@ -789,13 +836,18 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
                   'arguments': {**self.params['arguments'], **arguments}}
         return self.inspect(params, operation='readTaskInput')
 
+    def read_source_part(self, snapshot, evidence, record, index):
+        return self.read_input(expectedReceiptEpoch=snapshot['epoch'], sourcePart=source_part(evidence, record, index))
+
     def bind_output(self, epoch, *, result, next_action, output='report.txt', revision=0, can_continue=False):
         contract = output_contract(result, next_action, output=output, can_continue=can_continue)
         return self.bind_checkpoint(epoch, revision, **contract)
 
+    def manage_request(self, arguments):
+        return {**self.params, 'name': 'manage_task_state', 'arguments': arguments}
+
     def manage(self, **arguments):
-        params = {**self.params, 'name': 'manage_task_state',
-                  'arguments': {'cwd': str(self.work), **arguments}}
+        params = self.manage_request({'cwd': str(self.work), **arguments})
         return self.inspect(params, operation='manageTaskState')
 
     def receive_current_input(self, prompt='Continue this task.'):
@@ -884,11 +936,27 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         finally:
             case.doCleanups()
 
+    def preview_rollout(self, transcript, rows):
+        self.write_rollout(transcript, rows)
+        before = self.files()
+        snapshot, evidence = self.preview_with_evidence()
+        self.assertEqual(self.files(), before)
+        return before, snapshot, evidence
+
     def native_input_preview(self):
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeNativeInputs': True}}
         result = self.inspect(params)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         return result['value']['checkpoint']['snapshot']
+
+    def preview_with_evidence(self):
+        snapshot = self.native_input_preview()
+        evidence = snapshot['nativeInputEvidence']
+        return snapshot, evidence
+
+    def assert_complete_inputs(self, evidence):
+        self.assert_observed(evidence)
+        self.assertTrue(evidence['latestNativeInputsComplete'])
 
     def input_evidence(self):
         return self.native_input_preview()['nativeInputEvidence']
@@ -924,7 +992,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         before = self.files()
         params = {**self.params, 'arguments': {'cwd': str(self.work), 'includeNativeInputs': True}}
         result = self.inspect(params)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         self.assertLessEqual(len(json.dumps(result['value'], ensure_ascii=False).encode()), 128 * 1024)
         snapshot = result['value']['checkpoint']['snapshot']
         evidence = snapshot['nativeInputEvidence']
@@ -998,10 +1066,10 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         evidence = observed['checkpoint']['snapshot']['nativeInputEvidence']
         context = observed['context']
         self.assertEqual(self.files(), before)
-        self.assertEqual(evidence['state'], 'observed', evidence)
+        self.assert_observed(evidence)
         self.assertTrue(evidence['latestInputReconciled'])
         self.assertTrue(evidence['latestNativeInputsComplete'])
-        self.assertEqual(context['state'], 'observed', context)
+        self.assert_observed(context)
         return observed
 
     @staticmethod
@@ -1053,6 +1121,12 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.write_rollout(transcript, rows)
         return transcript
 
+    @contextmanager
+    def unchanged_files(self):
+        before = self.files()
+        yield
+        self.assertEqual(self.files(), before)
+
     def files(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
@@ -1092,6 +1166,26 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             records.insert(1, task_started(meta['turn_id'], meta['turn_id'], 'composer'))
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row})+'\n' for row in records), encoding='utf-8')
         self.submit_native_prompt('Continue this work.', transcript, meta, session=session)
+
+    def observed_context(self):
+        self.include_context()
+        context = self.inspect()['value']['context']
+        self.assert_observed(context)
+        return context
+
+    def current_assessment(self):
+        self.include_context()
+        inspection = self.inspect()['value']
+        assessment = self.context_assessment(inspection)
+        return assessment
+
+    def include_context(self):
+        self.params['arguments']['includeContext'] = True
+
+    def assert_changed_assessment(self, field, value, decision):
+        params = json.loads(json.dumps(self.params))
+        params['arguments']['contextAssessment'][field] = value
+        self.assertEqual(self.inspect(params)['value']['contextAssessment']['decision'], decision)
 
     def context_assessment(self, inspection, **changes):
         observation = inspection['context']
@@ -1219,14 +1313,16 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             return frame['result']
         return call
 
+    def bind_candidate_review(self, snapshot, revision, inputs, next_action):
+        self.assert_bound(snapshot['epoch'], revision, result='Review the authorized fixed candidate',
+            inputs=inputs, outputs=[{'path': 'review.json'}], nextAction=next_action, canContinue=True)
+
     def execution_contract(self):
         self.native_context()
         write_fixture_json(self.work / 'drain.json', {'fixture': True,
             'meaning': 'independently checked fixture has no concurrent business writer'})
         preview = self.native_input_preview()
-        self.assert_bound(preview['epoch'], 0,
-            result='Review the authorized fixed candidate', inputs=['drain.json'],
-            outputs=[{'path': 'review.json'}], nextAction='Perform the bounded review', canContinue=True)
+        self.bind_candidate_review(preview, 0, ['drain.json'], 'Perform the bounded review')
         status = self.native_input_preview()
         return dict(epoch=status['epoch'], expectedRevision=status['revision'], scopeRef='fixed-review',
             model='fixture', intake='Inspect this fixed candidate.', continuation='Review one portion.',
@@ -1243,11 +1339,14 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             'nativeClosed': {key: closed.get(key) for key in
                 ('closed', 'forced', 'exitCode', 'exitObserved', 'closeObserved')}}, sort_keys=True)
 
+    def execution_state(self, status):
+        return read_fixture_json(next(self.state.rglob(status['stateEvidence']['sha256'] + '.json')))
+
     def execution_until(self, call, operation_id, predicate, *, timeout=8):
         deadline = time.monotonic()+timeout
         while time.monotonic() < deadline:
             reply = call('inspect', operationId=operation_id)
-            self.assertFalse(reply['isError'], reply)
+            self.assert_mcp_success(reply)
             value = reply['structuredContent']
             if predicate(value):
                 return value
@@ -1285,7 +1384,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         review = waiting['reviewRequest']
         self.assertEqual(review['stage'], stage)
         result = self.execution_review(call, operation_id, review, 'allow', 'fixed-independent-review')
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         return waiting
 
     def start_minute_execution(self):
@@ -1300,12 +1399,15 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             'outputs': [{'path': 'review.json', 'expectedSha256': None, 'expectedEffect': 'Two fixed fixture writes'}]})
         return contract
 
+    def assert_no_native_wire(self):
+        self.assertFalse((self.root / 'native-wire.jsonl').exists())
+
     def execution_wire(self):
         return [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
 
     def execution_prepare(self, call, **arguments):
         reply = call('prepare', **arguments)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         return reply['structuredContent']['operationId']
 
     def execution_evidence(self, call, operation_id, evidence_id, **options):
@@ -1382,13 +1484,13 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             phase = 'held' if disposition == 'deny' else 'cancelled-held'
             self.execution_until(call, operation_id, lambda x: x['phase']==phase and not x['busy'])
         retained = call('inspect', operationId=first)
-        self.assertFalse(retained['isError'], retained)
+        self.assert_mcp_success(retained)
         self.assertEqual(retained['structuredContent']['phase'], phase)
         self.assertEqual(retained['structuredContent']['controllerState'], 'not-owned-current-process')
         locator = retained['structuredContent']['stateEvidence']
         evidence = call('read-evidence', operationId=first, evidenceId=locator['sha256'])
-        self.assertFalse(evidence['isError'], evidence)
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_mcp_success(evidence)
+        self.assert_no_native_wire()
 
     def check_unsettleable_execution(self, mode):
         contract = self.execution_contract()
@@ -1443,9 +1545,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         # resurrected and its plan/deadline are not rewritten for recovery.
         current = self.recovery_turn('current-recovery-turn',
             'Reconcile the stopped review and continue the same authorized scope.')
-        self.assert_bound(current['epoch'], current['revision'],
-            result='Review the authorized fixed candidate', inputs=['drain.json'], outputs=[{'path': 'review.json'}],
-            nextAction='Reconcile the stopped preparation', canContinue=True)
+        self.bind_candidate_review(
+            current, current['revision'], ['drain.json'], 'Reconcile the stopped preparation')
         current = self.native_input_preview()
         original_deadline = contract['deadlineMs']
         contract.update(epoch=current['epoch'], expectedRevision=current['revision'])
@@ -1467,17 +1568,17 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 str(next(self.state.rglob('carrier.sqlite'))), operation_id, scope], capture_output=True, timeout=5)
             self.assertEqual(changed.returncode, 0, changed.stderr)
         if mode == 'source-paused':
-            self.assertFalse(self.manage(action='pause', epoch=contract['epoch'],
-                expectedRevision=contract['expectedRevision'], reason='User paused before settlement.')['isError'])
+            self.assertFalse(self.pause_checkpoint(
+                contract['epoch'], contract['expectedRevision'], reason='User paused before settlement.')['isError'])
         decision = self.execution_review(fresh, operation_id, review, 'allow', 'independent-old-actor-and-resource-effect-review')
         if mode in ('record-change', 'source-paused'):
-            self.assertTrue(decision['isError'], decision)
+            self.assert_mcp_failure(decision)
             self.assertEqual(decision['structuredContent']['reason'],
                 'stopped-record-basis-changed' if mode == 'record-change' else 'current-source-not-executable')
             self.assertEqual((self.root/'native-wire.jsonl').read_bytes(), wire_before)
             self.assertIsNotNone(fresh('inspect', operationId=operation_id)['structuredContent']['reconciliationBasis'])
             return
-        self.assertFalse(decision['isError'], decision)
+        self.assert_mcp_success(decision)
         stopped = fresh('inspect', operationId=operation_id)['structuredContent']
         self.assertEqual(stopped['phase'], 'external-source-retained')
         evidence = fresh('read-evidence', operationId=operation_id,
@@ -1493,7 +1594,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             contract['deadlineMs'] = int(time.time()*1000)+20000
         self.assertEqual((self.root/'native-wire.jsonl').read_bytes(), wire_before)
         retried = fresh('prepare', **contract)
-        self.assertFalse(retried['isError'], retried)
+        self.assert_mcp_success(retried)
         retry_id = retried['structuredContent']['operationId']
         self.wait_for_execution_review(fresh, retry_id)
         self.assertEqual((self.root/'native-wire.jsonl').read_bytes(), wire_before)
@@ -1513,9 +1614,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 (self.work/name).write_text('Immutable fixture input %d' % index, encoding='utf-8')
                 protected_inputs.append(name)
             current = self.native_input_preview()
-            self.assert_bound(current['epoch'], current['revision'],
-                result='Review the authorized fixed candidate', inputs=protected_inputs,
-                outputs=[{'path': 'review.json'}], nextAction='Read-only intake at full capacity', canContinue=True)
+            self.bind_candidate_review(
+                current, current['revision'], protected_inputs, 'Read-only intake at full capacity')
             current = self.native_input_preview()
             self.assertEqual(len(current['checkpoint']['inputs']), 99)
             self.assertEqual(len(current['checkpoint']['outputs']), 1)
@@ -1570,7 +1670,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         reader_mode = mode.split('reader-', 1)[1] if 'reader-' in mode else None
         old_state = None
         if reader_mode:
-            old_state = read_fixture_json(next(self.state.rglob(old['stateEvidence']['sha256']+'.json')))
+            old_state = self.execution_state(old)
             if reader_mode in ('old-connection', 'prior-connection'):
                 connection = old_state['connection'] if reader_mode=='old-connection' else old_state['priorNative']['connection']
                 self.env['ACCORD_TEST_READER_CONNECTION_ID'] = connection['connectionId']
@@ -1636,7 +1736,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if mode == 'stale':
             args['recordRevision'] += 1
         if mode == 'paused':
-            self.assertFalse(self.manage(action='pause', epoch=current['epoch'], expectedRevision=current['revision'],
+            self.assertFalse(self.pause_checkpoint(
+                current['epoch'], current['revision'],
                 reason='Fixture user has not authorized resumption.')['isError'])
         before_turns = sum(row['method']=='turn/start' for row in self.execution_wire())
         reply = fresh('reconcile-target', **args)
@@ -1644,7 +1745,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                     'source-intake-capacity-input-change', 'source-intake-capacity-output-change',
                     'source-intake-capacity-effect-escape', 'source-intake-capacity-effect-symlink',
                     'source-intake-capacity-effect-hardlink'):
-            self.assertTrue(reply['isError'], reply)
+            self.assert_mcp_failure(reply)
             self.assertEqual(reply['structuredContent']['reason'], {'stale': 'stopped-record-basis-changed',
                 'unknown': 'target-effects-unresolved', 'late-effect-unknown': 'target-effects-unresolved', 'paused': 'current-source-not-executable',
                 'input-change': 'original-input-invariants-changed',
@@ -1656,7 +1757,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 'source-intake-capacity-effect-hardlink': 'unsafe-execution-evidence'}[mode])
             self.assertEqual(fresh('inspect', operationId=operation_id)['structuredContent']['writer'], original_writer)
             return
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         if reader_mode == 'start-cancel':
             marker = self.root/'native-wire.jsonl.reader-initializing'
             deadline = time.monotonic()+5
@@ -1709,7 +1810,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if reader_mode == 'drift':
             review = waiting['reviewRequest']
             rejected = self.execution_review(fresh, operation_id, review, 'allow', 'fixed-reader-review')
-            self.assertTrue(rejected['isError'], rejected)
+            self.assert_mcp_failure(rejected)
             stopped = fresh('inspect', operationId=operation_id)['structuredContent']
             self.assertEqual(stopped['writer'], original_writer)
             self.assertEqual(stopped['targetRecoveryResource']['state'], 'closed')
@@ -1728,7 +1829,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             try:
                 review = waiting['reviewRequest']
                 failed = self.execution_review(fresh, operation_id, review, 'allow', 'fixed-independent-effect-review')
-                self.assertTrue(failed['isError'], failed)
+                self.assert_mcp_failure(failed)
             finally:
                 with closing(sqlite3.connect(database)) as connection:
                     connection.execute('DROP TRIGGER fail_recovery_scope')
@@ -1766,7 +1867,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                     'source-intake-capacity-effect-source-drift'):
             review = waiting['reviewRequest']
             rejected = self.execution_review(fresh, operation_id, review, 'allow', 'stale-independent-judgment')
-            self.assertTrue(rejected['isError'], rejected)
+            self.assert_mcp_failure(rejected)
             held = self.execution_at_phase(fresh, operation_id, 'held', 'cancelled-held', timeout=phase_timeout)
             self.assertEqual(held['writer'], original_writer)
             self.assertEqual(held['targetRecoveryResource']['state'], 'closed')
@@ -1809,7 +1910,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if mode == 'target-retained':
             self.assertEqual(again['structuredContent']['reason'], 'WRITER_CONFLICT')
             return
-        self.assertFalse(again['isError'], again)
+        self.assert_mcp_success(again)
         fresh('cancel', operationId=again['structuredContent']['operationId'], reason='No business replay in fixture')
         if mode == 'reclaim':
             contract['deadlineMs'] = int(time.time()*1000)+60000
@@ -1819,7 +1920,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 self.execution_review(fresh, transient, request, 'deny', 'fixed-denial')
                 self.execution_until(fresh, transient, lambda x: x['phase']=='held' and not x['busy'], timeout=phase_timeout)
             following = fresh('prepare', **contract)
-            self.assertFalse(following['isError'], following)
+            self.assert_mcp_success(following)
             self.assertEqual(fresh('inspect', operationId=operation_id)['structuredContent']['controllerState'], 'not-owned-current-process')
             fresh('cancel', operationId=following['structuredContent']['operationId'], reason='capacity check complete')
 
@@ -2103,8 +2204,31 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
     def goal_evidence(self):
         return self.goal_preview()['nativeInputEvidence']
 
+    def assert_goal_unknown(self, reason):
+        with self.unchanged_files():
+            evidence = self.goal_evidence()
+            self.assertEqual(evidence['state'], 'unknown', evidence)
+            self.assertEqual(evidence['reason'], reason, evidence)
+
+    def observed_goal_with_evidence(self):
+        snapshot = self.goal_preview()
+        evidence = snapshot['nativeInputEvidence']
+        self.assert_observed(evidence)
+        return snapshot, evidence
+
+    def observed_goal_snapshot(self):
+        snapshot = self.goal_preview()
+        self.assertEqual(snapshot['nativeInputEvidence']['state'], 'observed')
+        return snapshot
+
     def goal_reconcile(self, s):
-        return self.reconcile_input(s['epoch'], s['revision'], s['nativeInputEvidence']['cursor'])
+        return self.reconcile_preview(s, s['revision'])
+
+    def assert_goal_prompt_preserved(self, snapshot, original):
+        self.assertFalse(self.goal_reconcile(snapshot)['isError'])
+        saved = self.read_receipt()
+        self.assertEqual(saved['promptSha256'], original['promptSha256'])
+        return saved
 
     def goal_auto_source(self, change=None, paused=False):
         self.goal_setup_source()
@@ -2115,23 +2239,21 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         s = self.goal_preview()
         r = self.bind_output(s['epoch'], result='Synthetic bound outcome',
             next_action='Review source', output='result.txt')
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         if paused:
-            self.assertFalse(self.manage(
-                action='pause',
-                epoch=s['epoch'],
-                expectedRevision=1,
-                reason='Synthetic explicit pause',
-            )['isError'])
+            self.assertFalse(self.pause_checkpoint(s['epoch'], 1, reason='Synthetic explicit pause')['isError'])
         complete = rollout_event('task_complete', turn_id=old, root_turn_id=old, error=None)
         start = task_started(new, old, 'goal', parent=old)
         context = rollout_record('turn_context', {'turn_id': new, 'cwd': str(self.work), 'model': 'observed-model'})
         g = self.goal_context_record(turn=new)
         edge = [complete, start, context, g]
+        self.append_goal_edge(edge, change, new)
+
+    def append_goal_edge(self, edge, change, turn):
         if change:
             change(edge)
         self.rows.extend(edge)
-        self.turn_metadata['turn_id'] = new
+        self.turn_metadata['turn_id'] = turn
         self.goal_write_source()
 
     def human_after_goal(self, goal, root, human, item_id, text):
@@ -2147,11 +2269,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         human = 'synthetic-human-turn'
         edge = self.human_after_goal('synthetic-goal-turn', 'current-turn', human,
                                     'synthetic-human', 'Synthetic later human input.')
-        if change:
-            change(edge)
-        self.rows.extend(edge)
-        self.turn_metadata['turn_id'] = human
-        self.goal_write_source()
+        self.append_goal_edge(edge, change, human)
 
     def goal_after_human(self, human, goal):
         return [
@@ -2165,11 +2283,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         self.goal_then_human_source()
         goal = 'synthetic-final-goal'
         edge = self.goal_after_human('synthetic-human-turn', goal)
-        if change:
-            change(edge)
-        self.rows.extend(edge)
-        self.turn_metadata['turn_id'] = goal
-        self.goal_write_source()
+        self.append_goal_edge(edge, change, goal)
 
     def user_goal_record(self, *, objective=None, status='active', clear=False, omitted=False):
         body = 'User cleared the goal.\n' if clear else (
@@ -2193,6 +2307,11 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 'status': status, 'tokensUsed': 12, 'timeUsedSeconds': 3,
                 'createdAt': 1793318400, 'updatedAt': 1793318401})
 
+    def user_goal_control(self):
+        self.user_goal_source()
+        control = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
+        return control
+
     def user_goal_source(self):
         self.goal_setup_source()
         human = next(r for r in self.rows if r['type'] == 'response_item' and r['payload'].get('role') == 'user')
@@ -2206,14 +2325,13 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
 class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
     def test_resumed_historical_interrupt_no_longer_blocks_current_input(self):
         original, _ = self._resume_control_resumed()
-        before = self.files()
-        preview = self.native_input_preview()
-        self.assertFalse(preview['needsResumeReconciliation'])
-        self.assertEqual(preview['nativeInputEvidence']['state'], 'observed', preview['nativeInputEvidence'])
-        self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'])
-        saved = self.read_receipt()
-        self.assertEqual(saved['nativeInputBasis'], original['nativeInputBasis'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            preview = self.native_input_preview()
+            self.assertFalse(preview['needsResumeReconciliation'])
+            self.assertEqual(preview['nativeInputEvidence']['state'], 'observed', preview['nativeInputEvidence'])
+            self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'])
+            saved = self.read_receipt()
+            self.assertEqual(saved['nativeInputBasis'], original['nativeInputBasis'])
 
     def test_native_human_turn_controls_are_not_erased(self):
         for edge in ('completed-before', 'completed-after', 'failed-complete', 'early-start', 'start-before-complete', 'wrong-root', 'ordered-start'):
@@ -2241,10 +2359,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 if edge == 'wrong-root': rows[0]['payload']['root_turn_id'] = 'foreign-turn'
                 case.append_timed_rows(rows); meta['turn_id'] = new
                 pending = case.native_input_preview(); before = case.files()
-                result = case.reconcile_input(pending['epoch'], pending['revision'],
-                    pending['nativeInputEvidence']['cursor'])
+                result = case.reconcile_preview(pending, pending['revision'])
                 if edge == 'ordered-start':
-                    self.assertFalse(result['isError'], result)
+                    self.assert_mcp_success(result)
                 else:
                     self.assertTrue(result['isError'], edge)
                     self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
@@ -2273,18 +2390,19 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 rounds = 2 if route in ('native', 'capacity', 'app') else 1
                 for index in range(rounds):
                     append(case, f'answer-{index}', route != 'missing-provenance')
-                    pending = case.native_input_preview(); evidence = pending['nativeInputEvidence']; before = case.files()
+                    pending, evidence = case.preview_with_evidence()
+                    before = case.files()
                     self.assertTrue(case.bind_checkpoint(pending['epoch'], pending['revision'], **contract)['isError'])
                     result = case.reconcile_input(pending['epoch'], pending['revision'], evidence['cursor'])
                     if route in ('missing-provenance', 'unproved-intermediate'):
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict'); self.assertEqual(case.files(), before); continue
-                    self.assertFalse(result['isError'], result)
+                    self.assert_mcp_success(result)
                     current = case.native_input_preview(); self.assertEqual(current['mode'], 'paused')
                     self.assertNotEqual(current['epoch'], pending['epoch'])
                     self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
                     case.append_context_usage(4500)
                     context = case.inspect({**case.params, 'arguments': {'cwd': str(case.work), 'includeContext': True}})['value']['context']
-                    self.assertEqual(context['state'], 'observed', context)
+                    self.assert_observed(context)
                     case.assert_bound(current['epoch'], current['revision'], revisionReason='Reviewed real source', **contract)
                     self.assertEqual(case.native_input_preview()['mode'], 'paused')
                 if route == 'native':
@@ -2297,7 +2415,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                      'before-human', 'late-human', 'failed', 'wrong-root', 'unproved', 'accepted-late', 'async-start', 'unknown-start', 'async-parent'):
             with self.subTest(mode=mode):
                 case = self._resume_control_fresh(); case.native_context()
-                receipt = case.receipt_path(); original = read_fixture_json(receipt)
+                receipt, original = case.parsed_receipt()
                 generation = 'acknowledged-chain-history'
                 marker = write_failure_marker(receipt, generation)
                 original['failures'] = {'session': generation}
@@ -2335,13 +2453,14 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 if mode == 'wrong-root': rows[0]['payload']['root_turn_id'] = 'foreign'
                 if mode == 'unproved': rows.insert(3, context('unproved'))
                 case.append_timed_rows(rows); meta['turn_id'] = 'third' if mode == 'three' else 'second'
-                pending = case.native_input_preview(); evidence = pending['nativeInputEvidence']; before = case.files()
-                self.assertEqual(evidence['state'], 'observed', evidence)
+                pending, evidence = case.preview_with_evidence()
+                before = case.files()
+                self.assert_observed(evidence)
                 result = case.reconcile_input(pending['epoch'], pending['revision'], evidence['cursor'])
                 if mode not in ('two', 'ambient', 'three', 'no-completion', 'async-start'):
                     self.assert_mcp_error(result, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before); continue
-                self.assertFalse(result['isError'], result)
+                self.assert_mcp_success(result)
                 saved = read_fixture_json(receipt); current = case.native_input_preview()
                 self.assertEqual(saved['nativeInputs'][:len(original['nativeInputs'])], original['nativeInputs'])
                 self.assertEqual(saved['failures'], original['failures']); self.assertTrue(marker.exists())
@@ -2363,7 +2482,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 else:
                     f.append_app_message_edge('after-recovery')
                 result = f._resume_control_bind_contract(epoch)
-                self.assertFalse(result['isError'], result)
+                self.assert_mcp_success(result)
                 seen = f.inspect({**f.params, 'arguments': {'cwd': str(f.work), 'includeContext': True}})
                 self.assertEqual(seen['value']['context']['state'], 'observed', seen)
 
@@ -2423,9 +2542,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         _, transcript = self._resume_control_resumed()
         original = transcript.read_bytes()
         transcript.write_bytes(original.replace(b'Continue this work.', b'Withdraw this work.'))
-        before = self.files()
-        self.assertEqual(self.input_evidence()['state'], 'unknown')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            self.assertEqual(self.input_evidence()['state'], 'unknown')
 
     def test_unresolved_intermediate_resume_start_is_not_silently_skipped(self):
         def intermediate(rows):
@@ -2444,7 +2562,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             epoch = f.native_input_preview()['epoch']
             self.assertFalse(f._resume_control_bind_contract(epoch)['isError'])
             result = f.manage(action='pause', epoch=epoch, expectedRevision=1, reason='Unknown prior effect; hold')
-            self.assertFalse(result['isError'], result)
+            self.assert_mcp_success(result)
             f.saved_state = f.checkpoint_path().read_bytes()
         self._resume_control_resumed(before=pause)
         preview = self.native_input_preview()
@@ -2454,8 +2572,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
 
     def test_input_loss_does_not_gain_historical_control_proof(self):
         def lost(f):
-            receipt = f.receipt_path()
-            data = read_fixture_json(receipt)
+            receipt, data = f.parsed_receipt()
             data['needsNativeReplay'] = True
             write_fixture_json(receipt, data)
         self._resume_control_resumed(before=lost)
@@ -2472,11 +2589,10 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             nextAction='Verify the artifacts', canContinue=False)
 
         def reject(request):
-            before = self.files()
-            reply = self.manage(**request)
-            self.assert_mcp_error(reply, 'invalid-task-state-binding')
-            self.assertEqual(reply['value']['effect'], 'not-requested')
-            self.assertEqual(self.files(), before)
+            with self.unchanged_files():
+                reply = self.manage(**request)
+                self.assert_mcp_error(reply, 'invalid-task-state-binding')
+                self.assertEqual(reply['value']['effect'], 'not-requested')
             return reply['value']
 
         hint = reject(dict(contract, outputs=[]))['recoveryHint']
@@ -2536,7 +2652,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         epoch = self.stored_status()['epoch']
         while cursor is not None:
             result = self.read_input(maxChars=2, **cursor)
-            self.assertFalse(result['isError'], result)
+            self.assert_mcp_success(result)
             self.assertEqual(result['value']['source']['threadId'], 'current-thread')
             page = result['value']['input']
             self.assertEqual(page['receiptEpoch'], epoch)
@@ -2583,45 +2699,38 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertFalse(self.state.exists())
         self.submit_prompt('ANCESTOR_PRIVATE', session='ancestor-root')
         self.turn_metadata['session_id'] = 'ancestor-root'
-        before = self.files()
-        result = self.read_input()
-        self.assertEqual(result['value']['reason'], 'shared-session-scope-requires-reconciliation')
-        self.assertNotIn('ANCESTOR_PRIVATE', json.dumps(result))
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            result = self.read_input()
+            self.assertEqual(result['value']['reason'], 'shared-session-scope-requires-reconciliation')
+            self.assertNotIn('ANCESTOR_PRIVATE', json.dumps(result))
         self.turn_metadata['thread_id'] = 'ancestor-root'
-        receipt = self.receipt_path()
-        data = read_fixture_json(receipt)
+        receipt, data = self.parsed_receipt()
         del data['nativeInputs']
         write_fixture_json(receipt, data)
-        before = self.files()
-        page = self.read_input()['value']['input']
-        self.assertFalse(page['available'])
-        self.assertEqual(page['entries'], [])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            page = self.read_input()['value']['input']
+            self.assertFalse(page['available'])
+            self.assertEqual(page['entries'], [])
 
     def test_captured_input_preserves_locks_quarantine_and_bounded_results(self):
         self.submit_prompt('Captured before interruption.')
-        receipt = self.receipt_path()
-        original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         lock = receipt.with_name(receipt.name + '.lock')
         write_fixture_json(lock, {'pid': os.getpid()})
-        before = self.files()
-        self.assertEqual(self.read_input()['value']['reason'], 'input-read-busy')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            self.assertEqual(self.read_input()['value']['reason'], 'input-read-busy')
         lock.unlink()
         failure = write_failure_marker(receipt, 'uncaptured-input')
-        before = self.files()
-        page = self.read_input()['value']['input']
-        self.assertTrue(page['inputStatus']['needsNativeReplay'])
-        self.assertEqual(page['entries'][0]['text'], 'Captured before interruption.')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            page = self.read_input()['value']['input']
+            self.assertTrue(page['inputStatus']['needsNativeReplay'])
+            self.assertEqual(page['entries'][0]['text'], 'Captured before interruption.')
         # Even valid captured text cannot cause an unbounded response via corrupt metadata.
         data = json.loads(original)
         data['nativeInputs'][0]['epoch'] = 'x' * (128*1024)
         write_fixture_json(receipt, data)
-        before = self.files()
-        self.assertEqual(self.read_input()['value']['reason'], 'bounded-input-result-exceeded')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            self.assertEqual(self.read_input()['value']['reason'], 'bounded-input-result-exceeded')
 
     def test_quarantined_native_capture_is_readable_but_not_ready_through_mcp(self):
         self.receive_current_input('Earlier captured input.')
@@ -2663,27 +2772,24 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                   "fs.readFileSync=(p,...a)=>{let b=read(p,...a);if(String(p)===process.argv[2]&&++n===2){"
                   "const v=JSON.parse(b);v.epoch='changed';b=Buffer.from(JSON.stringify(v));}return b;};"
                   "process.stdout.write(JSON.stringify(m.readTaskInput(JSON.parse(read(0,'utf8')))));" )
-        before = self.files()
-        p = self.run_node_json(['-e', script, str(BRIDGE), str(receipt)], params)
-        self.assertEqual(self.json_output(p)['value']['reason'], 'input-changed-during-read')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            p = self.run_node_json(['-e', script, str(BRIDGE), str(receipt)], params)
+            self.assertEqual(self.json_output(p)['value']['reason'], 'input-changed-during-read')
 
     def test_manage_bind_pause_inheritance_explicit_resume_and_verified_retirement(self):
         source = self.work / 'source.txt'
         output = self.work / 'report.txt'
         source.write_text('protected input', encoding='utf-8')
         status = self.receive_current_input('Create and verify the report.')
-        contract = {'result': 'Deliver the verified report', 'inputs': ['source.txt'],
-                    'outputs': [{'path': 'report.txt'}], 'nextAction': 'Create and verify report.txt',
-                    'canContinue': True}
+        contract = report_contract('Deliver the verified report', 'Create and verify report.txt')
         bound = self.assert_bound(status['epoch'], status['revision'], **contract)
         self.assertEqual(bound['value']['observation']['mode'], 'active')
         self.assertEqual(bound['value']['observation']['inspection']['status'], 'incomplete')
         self.assertFalse(output.exists())
 
         current = self.receive_current_input('Pause this task and preserve its unfinished state.')
-        paused = self.manage(action='pause', epoch=current['epoch'], expectedRevision=current['revision'],
-                             reason='The user explicitly paused this task.')
+        paused = self.pause_checkpoint(
+            current['epoch'], current['revision'], reason='The user explicitly paused this task.')
         self.assertEqual(paused['value']['observation']['mode'], 'paused')
         current = self.stored_status()
         inherited = self.assert_bound(current['epoch'], current['revision'], **contract)
@@ -2691,7 +2797,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         snapshot = self.stored_status()
         self.assertEqual(snapshot['mode'], 'paused')
         self.assertEqual(snapshot['checkpoint']['reason'], 'The user explicitly paused this task.')
-        blocked = self.manage(action='retire', epoch=snapshot['epoch'], expectedRevision=snapshot['revision'])
+        blocked = self.retire_checkpoint(snapshot)
         self.assert_mcp_error(blocked, 'paused-task-cannot-retire')
 
         resume = self.receive_current_input('Resume this task and complete the report now.')
@@ -2701,8 +2807,8 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(resumed['value']['observation']['mode'], 'active')
         output.write_text('verified result', encoding='utf-8')
         current = self.stored_status()
-        retired = self.manage(action='retire', epoch=current['epoch'], expectedRevision=current['revision'])
-        self.assertFalse(retired['isError'], retired)
+        retired = self.retire_checkpoint(current)
+        self.assert_mcp_success(retired)
         self.assertEqual(retired['value']['observation']['scope'], 'task-checkpoint-files-only')
         self.assertEqual(source.read_text(encoding='utf-8'), 'protected input')
         self.assertEqual(output.read_text(encoding='utf-8'), 'verified result')
@@ -2725,12 +2831,11 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             result = self.bind_checkpoint(saved['epoch'], saved['revision'], **contract)
             self.assertEqual('reviewAffectedWork' in result['value']['observation'], advance)
         current = self.stored_status()
-        self.assertEqual(self.manage(action='retire', epoch=current['epoch'],
-                                     expectedRevision=current['revision'])['value']['reason'],
+        self.assertEqual(self.retire_checkpoint(current)['value']['reason'],
                          'unmet-output-cannot-retire')
         (self.work / 'report.txt').write_text('local output exists', encoding='utf-8')
         current = self.stored_status()
-        unresolved = self.manage(action='retire', epoch=current['epoch'], expectedRevision=current['revision'])
+        unresolved = self.retire_checkpoint(current)
         self.assert_mcp_error(unresolved, 'unmet-output-cannot-retire')
         current = self.stored_status()
         self.assertEqual(current['inspection']['status'], 'unresolved')
@@ -2742,7 +2847,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                                 expectedRevision=cancellation['revision'],
                                 disposition='user-cancelled',
                                 reason='The latest user instruction explicitly cancels this scoped task.')
-        self.assertFalse(cancelled['isError'], cancelled)
+        self.assert_mcp_success(cancelled)
         self.assertEqual(cancelled['value']['observation']['inspection']['status'], 'unresolved')
         self.assertTrue((self.work / 'source.txt').exists())
         self.assertTrue((self.work / 'report.txt').exists())
@@ -2771,20 +2876,17 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             self.write_rollout(transcript, data)
         write(rows)
         self.submit_native_prompt(''.join(parts), transcript, meta)
-        current = self.native_input_preview()
-        evidence = current['nativeInputEvidence']
-        self.assertEqual(evidence['state'], 'observed', evidence)
+        current, evidence = self.preview_with_evidence()
+        self.assert_observed(evidence)
         self.assertFalse(evidence['latestNativeInputsComplete'])
         record, = evidence['enrichments']
         skill_record, = evidence['pendingInputs']
         self.assertEqual(skill_record['itemId'], 'selected-skill')
         frozen = self.files()
         for index, value in enumerate(parts):
-            reply = self.read_input(expectedReceiptEpoch=current['epoch'],
-                sourcePart=source_part(evidence, record, index))
+            reply = self.read_source_part(current, evidence, record, index)
             self.assertEqual(reply['value']['input']['text'], value)
-        reply = self.read_input(expectedReceiptEpoch=current['epoch'],
-            sourcePart=source_part(evidence, skill_record, 0))
+        reply = self.read_source_part(current, evidence, skill_record, 0)
         self.assertEqual(reply['value']['input']['text'], skill)
         self.assertEqual(frozen, self.files())
         for metadata in [{'turn_id': 'foreign'}, {'content_item_kinds': ['user.text']}]:
@@ -2799,16 +2901,14 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         changed[-1]['payload']['content'][0]['text'] = 'Replaced skill text'
         write(changed)
         changed_files = self.files()
-        self.assertTrue(self.read_input(expectedReceiptEpoch=current['epoch'],
-            sourcePart=source_part(evidence, skill_record, 0))['isError'])
+        self.assertTrue(self.read_source_part(current, evidence, skill_record, 0)['isError'])
         self.assertEqual(changed_files, self.files())
         changed = deepcopy(rows)
         changed[-2]['payload']['content'][0]['text'] = 'provenance'
         changed[-2]['payload']['content'][1]['text'] = '\nscope\n'
         write(changed)  # Same flat text, different part boundaries and source bytes.
         changed_files = self.files()
-        self.assertTrue(self.read_input(expectedReceiptEpoch=current['epoch'],
-            sourcePart=source_part(evidence, record, 0))['isError'])
+        self.assertTrue(self.read_source_part(current, evidence, record, 0)['isError'])
         self.assertEqual(changed_files, self.files())
         write(rows)
         self.assert_reconciled(current['epoch'], current['revision'], evidence['cursor'])
@@ -2823,7 +2923,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         pending = self.native_input_preview()
         self.assertFalse(pending['nativeInputEvidence']['records'][-1]['supported'])
         frozen = self.files()
-        reply = self.reconcile_input(pending['epoch'], pending['revision'], pending['nativeInputEvidence']['cursor'])
+        reply = self.reconcile_preview(pending, pending['revision'])
         self.assertTrue(reply['isError'])
         self.assertEqual(frozen, self.files())
         rows.pop()
@@ -2832,7 +2932,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         retry_skill = 'Selected Skill after retry retains its actual source.'
         self.append_native_message(text=retry_skill, id='retry-skill')
         retry = self.native_input_preview()
-        self.assert_reconciled(retry['epoch'], retry['revision'], retry['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(retry, retry['revision'])
         receipt = self.read_receipt()
         self.assertEqual(receipt['nativeInputReconciliation']['turnId'], 'retry-one')
         self.assertEqual(receipt['nativeInputs'][-1]['prompt'], retry_skill)
@@ -2841,7 +2941,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertTrue(retry['nativeInputEvidence']['latestNativeInputsComplete'])
         reply = self.bind_output(retry['epoch'], result='Keep pending report', next_action='Hold',
             revision=retry['revision'])
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         self.assertEqual(reply['value']['observation']['mode'], 'paused')
 
     def test_manage_rejects_corrupt_saved_checkpoint_before_any_mutation(self):
@@ -2873,7 +2973,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(status['mode'], 'unbound')
         retired = self.manage(action='retire', epoch=status['epoch'], expectedRevision=0,
                               reason='The current task has no bound checkpoint to preserve.')
-        self.assertFalse(retired['isError'], retired)
+        self.assert_mcp_success(retired)
         self.assertEqual(retired['value']['observation']['scope'], 'unbound-input-receipt-only')
         self.assertEqual(protected.read_text(encoding='utf-8'), 'preserve business data')
         self.assertFalse(any(p.name.endswith(('.state.json', '.input.json')) for p in self.state.iterdir()))
@@ -2890,7 +2990,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                      'canContinue': True}
         self.assertLess(len(json.dumps({'cwd': str(self.work), **arguments}).encode()), 128 * 1024)
         result = self.manage(**arguments)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         observation = result['value']['observation']
         self.assertEqual(observation['revision'], 1)
         self.assertEqual(observation['mode'], 'active')
@@ -2907,10 +3007,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(saved['checkpoint']['result'], 'Retain the bounded contract')
 
         # A successful write must remain inspectable through the same MCP entry.
-        before = self.files()
-        observed = self.inspect()
-        self.assertFalse(observed['isError'], observed)
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            observed = self.inspect()
+            self.assert_mcp_success(observed)
         projected = observed['value']['checkpoint']['snapshot']
         self.assertEqual(projected['epoch'], saved['epoch'])
         self.assertEqual(projected['revision'], saved['revision'])
@@ -2926,16 +3025,15 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(stored['unresolved'], unresolved)
         self.assertLess(len(json.dumps(observed['value'], ensure_ascii=False).encode()), 128 * 1024)
 
-        paused = self.manage(action='pause', epoch=saved['epoch'], expectedRevision=saved['revision'],
-                             reason='The user paused this unfinished task.')
-        self.assertFalse(paused['isError'], paused)
+        paused = self.pause_checkpoint(
+            saved['epoch'], saved['revision'], reason='The user paused this unfinished task.')
+        self.assert_mcp_success(paused)
         self.event('SessionStart', source='resume')
         resumed_basis = self.stored_status()
-        before = self.files()
-        self.params['arguments']['includeContext'] = True
-        resumed = self.inspect()
-        self.assertFalse(resumed['isError'], resumed)
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            self.include_context()
+            resumed = self.inspect()
+            self.assert_mcp_success(resumed)
         projected = resumed['value']['checkpoint']['snapshot']
         for key in ('epoch', 'revision', 'mode', 'currentInputReconciled', 'needsNativeReplay',
                     'needsResumeReconciliation', 'inputReceipt', 'inputSource', 'checkpointSource'):
@@ -2952,44 +3050,38 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         # A locator is useful only for the validated source; corrupting that
         # same large file must not fall through to a successful summary.
         Path(projected['checkpointSource']['path']).write_bytes(current_bytes[:-1])
-        before = self.files()
-        rejected = self.inspect()
-        self.assertEqual(rejected['value']['checkpoint']['state'], 'unavailable')
-        self.assertEqual(rejected['value']['checkpoint']['reason'], 'state-inspection-unavailable')
-        self.assertNotIn('detailRead', rejected['value'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            rejected = self.inspect()
+            self.assertEqual(rejected['value']['checkpoint']['state'], 'unavailable')
+            self.assertEqual(rejected['value']['checkpoint']['reason'], 'state-inspection-unavailable')
+            self.assertNotIn('detailRead', rejected['value'])
 
     def test_manage_rejects_stale_epoch_revision_and_native_turn_without_rebinding(self):
         (self.work / 'source.txt').write_text('protected input', encoding='utf-8')
         first = self.receive_current_input('Create report version one.')
-        contract = {'result': 'Deliver report version one', 'inputs': ['source.txt'],
-                    'outputs': [{'path': 'report.txt'}], 'nextAction': 'Create report.txt',
-                    'canContinue': True}
+        contract = report_contract('Deliver report version one', 'Create report.txt')
         self.assert_bound(first['epoch'], first['revision'], **contract)
         current = self.stored_status()
-        before = self.files()
-        stale_revision = self.manage(action='pause', epoch=current['epoch'], expectedRevision=0,
-                                     reason='Attempt using an old revision.')
-        self.assertEqual(stale_revision['value']['reason'], 'task-revision-or-input-conflict')
-        self.assertEqual(stale_revision['value']['effect'], 'unknown-check-post-state')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            stale_revision = self.pause_checkpoint(current['epoch'], 0, reason='Attempt using an old revision.')
+            self.assertEqual(stale_revision['value']['reason'], 'task-revision-or-input-conflict')
+            self.assertEqual(stale_revision['value']['effect'], 'unknown-check-post-state')
 
         second = self.receive_current_input('Create report version two.')
         before = self.files()
-        stale_epoch = self.manage(action='pause', epoch=current['epoch'], expectedRevision=current['revision'],
-                                  reason='Attempt using an old epoch.')
+        stale_epoch = self.pause_checkpoint(
+            current['epoch'], current['revision'], reason='Attempt using an old epoch.')
         self.assertEqual(stale_epoch['value']['reason'], 'task-revision-or-input-conflict')
         self.assertEqual(self.files(), before)
         self.turn_metadata['turn_id'] = 'different-current-turn'
-        turn_conflict = self.manage(action='pause', epoch=second['epoch'], expectedRevision=second['revision'],
-                                    reason='Attempt from a different native turn.')
+        turn_conflict = self.pause_checkpoint(
+            second['epoch'], second['revision'], reason='Attempt from a different native turn.')
         self.assertEqual(turn_conflict['value']['reason'], 'native-call-turn-conflict')
         self.assertEqual(self.files(), before)
 
     def test_app_message_continuation_binds_and_observes_without_human_input_replacement(self):
         session, status, contract = self.app_message_contract()
-        receipt = self.receipt_path()
-        original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         self.append_app_message_edge('message-turn')
         self.params['arguments'].update(includeContext=True, includeNativeInputs=True)
         inspected = self.inspect()['value']
@@ -2998,7 +3090,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(evidence['pendingInputs'], [])
         self.assertEqual(len(evidence['records']), 1)  # A tool record is not a human input.
         context = inspected['context']
-        self.assertEqual(context['state'], 'observed', context)
+        self.assert_observed(context)
         self.assertEqual(context['conditions']['turnId'], 'message-turn')
         self.assertEqual(context['lastResponseTokens'], 4500)
         self.assert_bound(status['epoch'], 1, **contract)
@@ -3015,12 +3107,12 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             with self.subTest(edges=edges):
                 with self.app_message_fixture() as case:
                     session, status, contract = case.app_message_contract()
-                    receipt = case.receipt_path(); original = receipt.read_bytes()
+                    receipt, original = case.raw_receipt()
                     for index, kind in enumerate(edges):
                         case.append_app_message_edge('edge-' + str(index), capacity=kind == 'capacity')
                     case.params['arguments'].update(includeContext=True, includeNativeInputs=True)
                     context = case.inspect()['value']['context']
-                    self.assertEqual(context['state'], 'observed', context)
+                    self.assert_observed(context)
                     self.assertEqual(context['conditions']['turnId'], 'edge-' + str(len(edges) - 1))
                     case.assert_bound(status['epoch'], 1, **contract)
                     self.assertEqual(receipt.read_bytes(), original)
@@ -3070,17 +3162,15 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.append_app_message_edge('message-turn')
         self.append_app_message_edge('retry-turn', capacity=True,
             alter=lambda rows: rows[0]['payload'].update(error=None))
-        before = self.files()
-        rejected = self.bind_checkpoint(status['epoch'], 1, **contract)
-        self.assert_mcp_error(rejected, 'native-call-turn-conflict')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            rejected = self.bind_checkpoint(status['epoch'], 1, **contract)
+            self.assert_mcp_error(rejected, 'native-call-turn-conflict')
 
     def test_app_message_continuation_preserves_pause_and_recovery_rejection(self):
         session, status, contract = self.app_message_contract()
-        paused = self.manage(action='pause', epoch=status['epoch'], expectedRevision=1,
-            reason='Actual user pause retained by the fixture.')
-        self.assertFalse(paused['isError'], paused)
-        receipt = self.receipt_path(); original = receipt.read_bytes()
+        paused = self.pause_checkpoint(status['epoch'], 1, reason='Actual user pause retained by the fixture.')
+        self.assert_mcp_success(paused)
+        receipt, original = self.raw_receipt()
         self.append_app_message_edge('message-turn')
         self.assert_bound(status['epoch'], 2, **contract)
         current = self.stored_status(session)
@@ -3089,10 +3179,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(receipt.read_bytes(), original)
         self.event('Interrupt', session=session)
         interrupted = self.stored_status(session)
-        before = self.files()
-        rejected = self.bind_checkpoint(interrupted['epoch'], 3, **contract)
-        self.assertTrue(rejected['isError'], rejected)
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            rejected = self.bind_checkpoint(interrupted['epoch'], 3, **contract)
+            self.assert_mcp_failure(rejected)
 
     def test_app_message_mixed_chain_rejects_invalid_capacity_edges_and_unread_input(self):
         variants = {
@@ -3182,10 +3271,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                       '<input>Changed scope must be reviewed.</input></codex_delegation>',
             internal_chat_message_metadata_passthrough={'turn_id': 'message-turn'})
         self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **late})
-        before = self.files()
-        rejected = self.reconcile_input(status['epoch'], 1, evidence['cursor'])
-        self.assert_mcp_error(rejected, 'native-input-evidence-changed')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            rejected = self.reconcile_input(status['epoch'], 1, evidence['cursor'])
+            self.assert_mcp_error(rejected, 'native-input-evidence-changed')
 
     def test_app_tool_cold_start_does_not_manufacture_a_human_receipt(self):
         meta = self.turn_metadata
@@ -3212,11 +3300,10 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         stamp = datetime.now(timezone.utc).isoformat()
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row}) + '\n' for row in rows),
             encoding='utf-8')
-        before = self.files()
-        result = self.bind_output('unbound-tool-event', result='No invented human input',
-            next_action='Keep cold-start receipt gap explicit')
-        self.assert_mcp_error(result, 'native-user-input-receipt-missing')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            result = self.bind_output('unbound-tool-event', result='No invented human input',
+                next_action='Keep cold-start receipt gap explicit')
+            self.assert_mcp_error(result, 'native-user-input-receipt-missing')
 
 
     def test_capacity_resume_retains_capacity_and_mixed_chain_guards(self):
@@ -3257,8 +3344,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.native_context(v2=True)
         preview = self.native_input_preview()
         self.assertEqual(preview['nativeInputEvidence']['state'], 'observed', preview['nativeInputEvidence'])
-        receipt = self.receipt_path()
-        original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         contract = output_contract('Keep original scope', 'Verify the result', can_continue=True)
         self.assert_bound(preview['epoch'], 0, **contract)
         # Rebinding consumes the retained cursor, whose anchor is after task_started.
@@ -3299,7 +3385,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     result = f.bind_checkpoint(status['epoch'], 0,
                         result='Preserve root ownership', inputs=[], outputs=[{'path': 'report.txt'}],
                         nextAction='Keep unproven identity unresolved', canContinue=False)
-                    self.assertTrue(result['isError'], result)
+                    self.assert_mcp_failure(result)
                     self.assertEqual(f.files(), before)
                 finally:
                     f.doCleanups()
@@ -3310,17 +3396,16 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         transcript, rows = self.read_current_rollout()
         rows[0]['payload'].update(multi_agent_version='v2', session_id='foreign-root-tree')
         self.write_rollout(transcript, rows)
-        before = self.files()
-        evidence = self.input_evidence()
-        self.assertEqual(evidence['reason'], 'capacity-retry-root-source-unproven')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            evidence = self.input_evidence()
+            self.assertEqual(evidence['reason'], 'capacity-retry-root-source-unproven')
 
     def test_v2_suffixed_root_retains_long_origin_and_rejects_child_retry(self):
         self.native_context(v2=True)
         preview = self.native_input_preview()
         contract = output_contract('Keep original scope', 'Verify the result')
         self.assert_bound(preview['epoch'], 0, **contract)
-        receipt = self.receipt_path(); original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         for _ in range(9):
             self.append_long_tail_and_repeated_context()
         evidence = self.assert_latest_context('v2-suffixed-retained-origin')['checkpoint']['snapshot']['nativeInputEvidence']
@@ -3330,41 +3415,33 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         rows = transcript.read_bytes().splitlines(keepends=True)
         start = json.loads(rows[-2]); start['payload']['turn_attribution']['initiating_agent_path'] = '/root/child'
         rows[-2] = json.dumps(start).encode()+b'\n'; transcript.write_bytes(b''.join(rows))
-        before = self.files()
-        result = self.bind_checkpoint(preview['epoch'], 1, **contract)
-        self.assert_mcp_error(result, 'native-call-turn-conflict')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            result = self.bind_checkpoint(preview['epoch'], 1, **contract)
+            self.assert_mcp_error(result, 'native-call-turn-conflict')
         self.assertEqual(receipt.read_bytes(), original)
 
     def test_manage_capacity_retry_uses_bound_native_proof_without_replacing_input(self):
-        self.native_context()
-        session = self.turn_metadata['session_id']
-        status = self.stored_status(session)
+        session, status = self.start_native_session()
         contract = output_contract(
             'Retain the bounded contract', 'Create and verify report.txt',
             can_continue=True)
         self.assert_bound(status['epoch'], 0, **contract)
-        receipt = self.receipt_path()
-        original_input = receipt.read_bytes()
+        receipt, original_input = self.raw_receipt()
         self.automatic_capacity_retry()
         self.append_context_usage(4500)
-        before = self.files()
-        self.assertFalse(self.inspect()['isError'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            self.assertFalse(self.inspect()['isError'])
         self.assert_bound(status['epoch'], 1, **contract)
         current = self.stored_status(session)
         self.assertEqual((current['epoch'], current['revision'], current['mode']),
                          (status['epoch'], 2, 'active'))
         self.assertEqual(receipt.read_bytes(), original_input)
-        before = self.files()
-        self.params['arguments']['includeContext'] = True
-        context = self.inspect()['value']['context']
-        self.assertEqual(context['state'], 'observed', context)
-        self.assertEqual(context['conditions']['turnId'], 'retry-turn')
-        self.assertEqual(context['lastResponseTokens'], 4500)
-        self.assertEqual(context['epoch'], status['epoch'])
-        self.assertFalse(context['sourceReleaseAllowed'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            context = self.observed_context()
+            self.assertEqual(context['conditions']['turnId'], 'retry-turn')
+            self.assertEqual(context['lastResponseTokens'], 4500)
+            self.assertEqual(context['epoch'], status['epoch'])
+            self.assertFalse(context['sourceReleaseAllowed'])
 
     def test_capacity_retry_remote_compact_failure_retains_provenance_guards(self):
         message = 'Error running remote compact task: Selected model is at capacity. Please try a different model.'
@@ -3381,7 +3458,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 f.assert_bound(status['epoch'], 0, **contract)
                 if variant == 'paused':
                     f.assert_pause_applied(status['epoch'], 1, reason='User pause')
-                receipt = f.receipt_path(); original_input = receipt.read_bytes()
+                receipt, original_input = f.raw_receipt()
                 trigger = {'manual': 'capacity_retry_manual', 'resume': 'resume_interrupted_task'}.get(
                     variant, 'capacity_retry_automatic')
                 f.automatic_capacity_retry('compact-retry', trigger)
@@ -3410,7 +3487,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 before = f.files()
                 result = f.bind_checkpoint(status['epoch'], 2 if variant == 'paused' else 1, **contract)
                 if variant in ('automatic', 'manual', 'resume', 'paused'):
-                    self.assertFalse(result['isError'], result)
+                    self.assert_mcp_success(result)
                     current = f.stored_status(meta['session_id'])
                     self.assertEqual((current['epoch'], current['revision']),
                                      (status['epoch'], 3 if variant == 'paused' else 2))
@@ -3478,15 +3555,12 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertEqual(f.files(), before)
 
     def test_capacity_retry_chain_extends_old_boundary_and_preserves_pause_after_compact(self):
-        self.native_context()
-        session = self.turn_metadata['session_id']
-        status = self.stored_status(session)
+        session, status = self.start_native_session()
         contract = output_contract(
             'Retain original task', 'Create report.txt',
             unresolved=['Retain this unmet condition'])
         self.assert_bound_and_paused(status['epoch'], contract, reason='User pause remains effective')
-        receipt = self.receipt_path()
-        original_input = receipt.read_bytes()
+        receipt, original_input = self.raw_receipt()
         transcript = self.rollout_path()
         self.append_rollout(transcript, rollout_item('message', role='assistant', content='x'*(2*1024*1024)))
         self.automatic_capacity_retry('retry-one')
@@ -3503,15 +3577,12 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(current['checkpoint']['reason'], 'User pause remains effective')
         self.assertEqual(current['checkpoint']['unresolved'], contract['unresolved'])
         self.assertEqual(receipt.read_bytes(), original_input)
-        before = self.files()
-        blocked = self.manage(action='retire', epoch=status['epoch'], expectedRevision=3)
-        self.assertEqual(blocked['value']['reason'], 'paused-task-cannot-retire')
-        self.params['arguments']['includeContext'] = True
-        context = self.inspect()['value']['context']
-        self.assertEqual(context['state'], 'observed', context)
-        self.assertEqual(context['turnAssociation']['retryCount'], 2)
-        self.assertEqual(context['turnAssociation']['originalTurnId'], 'current-turn')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            blocked = self.manage(action='retire', epoch=status['epoch'], expectedRevision=3)
+            self.assertEqual(blocked['value']['reason'], 'paused-task-cannot-retire')
+            context = self.observed_context()
+            self.assertEqual(context['turnAssociation']['retryCount'], 2)
+            self.assertEqual(context['turnAssociation']['originalTurnId'], 'current-turn')
 
     def test_capacity_retry_bounded_origin_and_recovery_flags_cannot_be_bypassed(self):
         meta = self.turn_metadata
@@ -3520,8 +3591,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 meta['turn_id'] = 'current-turn'
                 self.native_context()
                 status = self.stored_status(meta['session_id'])
-                receipt = self.receipt_path()
-                original_input = receipt.read_bytes()
+                receipt, original_input = self.raw_receipt()
                 if flag == 'origin-over-budget':
                     transcript = self.rollout_path()
                     self.append_rollout(transcript, {'type': 'response_item', 'payload': {
@@ -3531,11 +3601,10 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     value[flag] = True
                     write_fixture_json(receipt, value)
                 self.automatic_capacity_retry()
-                before = self.files()
-                rejected = self.bind_output(status['epoch'], result='Retain original task',
-                    next_action='Create report.txt', can_continue=True)
-                self.assertEqual(rejected['value']['reason'], 'native-call-turn-conflict')
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    rejected = self.bind_output(status['epoch'], result='Retain original task',
+                        next_action='Create report.txt', can_continue=True)
+                    self.assertEqual(rejected['value']['reason'], 'native-call-turn-conflict')
                 receipt.write_bytes(original_input)
 
     def test_capacity_retry_rechecks_receipt_failure_and_native_proof_before_write(self):
@@ -3548,13 +3617,12 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 self.reset_current_input(meta)
                 status = self.stored_status(meta['session_id'])
                 self.automatic_capacity_retry()
-                receipt = self.receipt_path()
-                original_input = receipt.read_bytes()
+                receipt, original_input = self.raw_receipt()
                 transcript = self.rollout_path()
-                params = {**self.params, 'name': 'manage_task_state', 'arguments': dict(
+                params = self.manage_request(dict(
                     cwd=str(self.work), action='bind', epoch=status['epoch'], expectedRevision=0,
                     result='Retain original task', inputs=['source.txt'],
-                    outputs=[{'path': 'report.txt'}], nextAction='Create report.txt', canContinue=True)}
+                    outputs=[{'path': 'report.txt'}], nextAction='Create report.txt', canContinue=True))
                 script = r"""
 const fs=require('node:fs'),path=require('node:path');
 const x=JSON.parse(fs.readFileSync(0,'utf8'));let changed=false;
@@ -3595,7 +3663,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 value = self.json_output(p)
                 self.assertTrue(value['changed'])
                 response = value['response']
-                self.assertTrue(response['isError'], response)
+                self.assert_mcp_failure(response)
                 self.assertIn(response['value']['reason'],
                               ('native-call-turn-conflict', 'latest-user-input-not-reconciled'))
                 self.assertFalse(any(self.state.glob('*.state.json')))
@@ -3613,10 +3681,9 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.native_context()
         self.automatic_capacity_retry()
         self.append_context_usage(4500)
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         transcript = self.rollout_path()
-        receipt = self.receipt_path()
-        original_input = receipt.read_bytes()
+        receipt, original_input = self.raw_receipt()
         script = r"""
 const fs=require('node:fs');const x=JSON.parse(fs.readFileSync(0,'utf8'));
 const stat=fs.lstatSync;let observations=0,changed=false;
@@ -3636,7 +3703,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         context = value['result']['value']['context']
         self.assertFalse(value['changed'] and context['state'] == 'observed', context)
         if not value['changed']:
-            self.assertEqual(context['state'], 'observed', context)
+            self.assert_observed(context)
             self.assertEqual(context['lastResponseTokens'], 4500)
         self.assertEqual(receipt.read_bytes(), original_input)
         self.assertFalse(any(self.state.glob('*.state.json')))
@@ -3651,17 +3718,13 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.check_large_native_evidence(control=True)
 
     def test_native_input_reconciliation_accepts_benign_append_and_preserves_pause_basis(self):
-        self.native_context()
-        session = self.turn_metadata['session_id']
-        first = self.stored_status(session)
+        session, first = self.start_native_session()
         contract = output_contract('Original authorized contract', 'Create and verify report')
         self.assert_bound_and_paused(first['epoch'], contract, reason='Preserve user pause')
-        receipt = self.receipt_path()
-        original = read_fixture_json(receipt)
+        receipt, original = self.parsed_receipt()
         # Repeating the original text is still a distinct human input.
         self.append_native_message(text='Continue this work.', id='steering-item')
-        preview = self.native_input_preview()
-        evidence = preview['nativeInputEvidence']
+        preview, evidence = self.preview_with_evidence()
         self.assertTrue(preview['storedInputEpochReconciled'])
         self.assertFalse(evidence['latestInputReconciled'])
         self.assertNotIn('prompt', evidence['pendingInputs'][0])
@@ -3693,9 +3756,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assertEqual(self.stored_status(session)['mode'], 'paused')
 
     def test_native_input_origin_host_context_and_mixed_retry_reuse_captured_prefix(self):
-        self.native_context()
-        session = self.turn_metadata['session_id']
-        status = self.stored_status(session)
+        session, status = self.start_native_session()
         transcript, rows = self.read_current_rollout()
         rows.insert(2, rollout_text_message('Host timezone context', role='developer'))
         self.write_rollout(transcript, rows)
@@ -3708,13 +3769,12 @@ process.stdout.write(JSON.stringify({result,changed}));
         rows = self.read_rollout(transcript)
         rows[-2]['payload']['turn_attribution']['turn_trigger'] = 'capacity_retry_manual'
         self.write_rollout(transcript, rows)
-        before = self.files()
-        preview = self.native_input_preview()
-        self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            preview = self.native_input_preview()
+            self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'])
         result = self.bind_output(status['epoch'], result='Keep the authorized contract',
             next_action='Create report', can_continue=True)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
 
     def test_native_origin_late_first_input_retains_control_and_pause_guards(self):
         variants = ('late', 'same-context', 'earlier-human', 'same-text', 'interrupt',
@@ -3793,7 +3853,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 result = f.bind_checkpoint(preview['epoch'], 2, **contract)
                 if kind in ('late', 'same-context'):
                     self.assertEqual(preview['nativeInputEvidence']['state'], 'observed', preview)
-                    self.assertFalse(result['isError'], result)
+                    self.assert_mcp_success(result)
                     self.assertEqual(f.stored_status(meta['session_id'])['mode'], 'paused')
                     self.assertEqual(f.receipt_path().read_bytes(),
                         before[f.receipt_path().relative_to(f.root).as_posix()])
@@ -3802,7 +3862,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                     transcript.write_text(raw.replace('"fixture": {}', '"fixture": {"changed": true}'), encoding='utf-8')
                     self.assertNotEqual(f.input_evidence()['state'], 'observed')
                 else:
-                    self.assertTrue(result['isError'], result)
+                    self.assert_mcp_failure(result)
                     self.assertEqual(f.files(), before)
 
     def test_native_origin_skips_typed_ambient_before_first_hook_input(self):
@@ -3814,9 +3874,9 @@ process.stdout.write(JSON.stringify({result,changed}));
                     internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
                         'content_item_kinds': ['additional_content.codex_apps_open_page']}))
                 self.write_rollout(transcript, rows)
-                receipt = self.receipt_path(); original = read_fixture_json(receipt)
-                preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
-                self.assertEqual(evidence['state'], 'observed', evidence)
+                receipt, original = self.parsed_receipt()
+                preview, evidence = self.preview_with_evidence()
+                self.assert_observed(evidence)
                 self.assertEqual([item['itemId'] for item in evidence['pendingInputs']], ['initial-ambient'])
                 reconciled = self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
                 saved = read_fixture_json(receipt)
@@ -3826,7 +3886,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 self.automatic_capacity_retry('retry-after-initial-ambient')
                 bound = self.bind_output(reconciled['value']['observation']['epoch'],
                     result='Preserve actual first user input', next_action='Continue safely')
-                self.assertFalse(bound['isError'], bound)
+                self.assert_mcp_success(bound)
                 shutil.rmtree(self.state)
 
     def test_configuration_control_origin_and_rejection(self):
@@ -3853,12 +3913,10 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'pause': inserts.append(rollout_event('task_interrupted'))
                 rows[2:2] = inserts
                 self.write_rollout(transcript, rows)
-                before = self.files()
-                evidence = self.input_evidence()
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    evidence = self.input_evidence()
                 if kind in ('valid', 'other-effort', 'custom', 'persistent', 'disabled', 'max-length'):
-                    self.assertEqual(evidence['state'], 'observed', evidence)
-                    self.assertTrue(evidence['latestNativeInputsComplete'])
+                    self.assert_complete_inputs(evidence)
                     self.assertEqual(len(evidence['records']), 1)
                     self.assertEqual(evidence['controls'][0]['reasoningEffort'], control['payload']['reasoning']['effort'])
                     self.assertEqual(evidence['controls'][0]['controlDisposition'], 'host-control-not-human-or-permission')
@@ -3878,12 +3936,11 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'untrusted': control['metadata']['harness_authored_configuration'] = False
                 if kind == 'wrong-type': control['payload']['reasoning']['effort'] = False
                 self.append_rollout(transcript, control)
-                before = self.files()
-                evidence = self.input_evidence()
-                self.assert_unknown(evidence, 'native-input-control-unrecognized')
-                result = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
-                self.assertTrue(result['isError'])
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    evidence = self.input_evidence()
+                    self.assert_unknown(evidence, 'native-input-control-unrecognized')
+                    result = self.reconcile_preview(preview, 0)
+                    self.assertTrue(result['isError'])
 
     def test_configuration_control_invalidates_cursor_and_preserves_pause(self):
         self.native_context()
@@ -3896,13 +3953,12 @@ process.stdout.write(JSON.stringify({result,changed}));
         control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
         control['timestamp'] = datetime.now(timezone.utc).isoformat()
         self.append_rollout(transcript, control)
-        before = self.files()
-        now = self.input_evidence()
-        self.assertEqual(now['controls'][0]['reasoningEffort'], 'future-custom')
-        self.assertNotEqual(now['cursor']['signalsSha256'], preview['nativeInputEvidence']['cursor']['signalsSha256'])
-        rejected = self.reconcile_input(preview['epoch'], 2, preview['nativeInputEvidence']['cursor'])
-        self.assert_mcp_error(rejected, 'native-input-evidence-changed')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            now = self.input_evidence()
+            self.assertEqual(now['controls'][0]['reasoningEffort'], 'future-custom')
+            self.assertNotEqual(now['cursor']['signalsSha256'], preview['nativeInputEvidence']['cursor']['signalsSha256'])
+            rejected = self.reconcile_preview(preview, 2)
+            self.assert_mcp_error(rejected, 'native-input-evidence-changed')
         self.assertEqual(self.stored_status(meta['thread_id'])['mode'], 'paused')
 
     def test_configuration_control_goal_edge_and_identity(self):
@@ -3947,19 +4003,14 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'interrupt':
                     inserts = [rollout_event('task_interrupted')]
                 rows[2:2] = inserts
-                self.write_rollout(transcript, rows)
-                before = self.files()
-                preview = self.native_input_preview()
-                evidence = preview['nativeInputEvidence']
-                self.assertEqual(self.files(), before)
+                before, preview, evidence = self.preview_rollout(transcript, rows)
                 if kind in ('count', 'usage', 'both'):
-                    self.assertEqual(evidence['state'], 'observed', evidence)
-                    self.assertTrue(evidence['latestNativeInputsComplete'])
+                    self.assert_complete_inputs(evidence)
                     self.automatic_capacity_retry('retry-after-usage')
                     bound = self.bind_output(preview['epoch'],
                         result='Preserve the actual input across usage records',
                         next_action='Continue safely')
-                    self.assertFalse(bound['isError'], bound)
+                    self.assert_mcp_success(bound)
                 else:
                     self.assertEqual(evidence['state'], 'unknown', evidence)
                     self.assertEqual(evidence['reason'], 'native-input-origin-unavailable')
@@ -3985,13 +4036,9 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'human': inserts.append(rollout_text_message('Earlier input'))
                 if kind == 'interrupt': inserts.append(rollout_event('task_interrupted'))
                 rows[2:2] = inserts
-                self.write_rollout(transcript, rows)
-                before = self.files()
-                preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
-                self.assertEqual(self.files(), before)
+                before, preview, evidence = self.preview_rollout(transcript, rows)
                 if kind == 'matching':
-                    self.assertEqual(evidence['state'], 'observed', evidence)
-                    self.assertTrue(evidence['latestNativeInputsComplete'])
+                    self.assert_complete_inputs(evidence)
                     self.assert_bound_and_paused(original['epoch'], contract, reason='Real user pause')
                     before = self.files()
                     rows.append(rollout_record('event_msg', {**payload,
@@ -4038,14 +4085,9 @@ process.stdout.write(JSON.stringify({result,changed}));
                 if kind == 'interrupt':
                     inserts.append(rollout_event('task_interrupted'))
                 rows[2:2] = inserts
-                self.write_rollout(transcript, rows)
-                before = self.files()
-                preview = self.native_input_preview()
-                evidence = preview['nativeInputEvidence']
-                self.assertEqual(self.files(), before)
+                before, preview, evidence = self.preview_rollout(transcript, rows)
                 if kind in ('matching', 'matching-turn'):
-                    self.assertEqual(evidence['state'], 'observed', evidence)
-                    self.assertTrue(evidence['latestNativeInputsComplete'])
+                    self.assert_complete_inputs(evidence)
                     payload['thread_settings']['reasoning_effort'] = 'medium'
                     self.write_rollout(transcript, rows)
                     changed = self.input_evidence()
@@ -4056,7 +4098,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                     bound = self.bind_output(preview['epoch'],
                         result='Preserve input across attributable settings',
                         next_action='Continue safely')
-                    self.assertFalse(bound['isError'], bound)
+                    self.assert_mcp_success(bound)
                 else:
                     self.assert_unknown(evidence, 'native-input-origin-unavailable')
                 shutil.rmtree(self.state)
@@ -4069,7 +4111,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assert_bound_and_paused(first['epoch'], contract, reason='User pause remains effective')
         self.append_native_message(text='Inspect the current conditions.', id='same-turn-steer')
         pending = self.native_input_preview()
-        self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(pending, 2)
         self.assert_latest_context('same-turn-short-control')
         self.append_long_tail_and_repeated_context()
         saved = self.stored_status(meta['session_id'])
@@ -4100,8 +4142,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.native_context()
         self.append_native_message(text='Preserve the original source order.', id='saved-steering')
         self.reconcile_initial_input()
-        receipt = self.receipt_path()
-        original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         for _ in range(9):
             self.append_long_tail_and_repeated_context()
         observed = self.assert_latest_context('receipt-located-origin-over-16MiB')
@@ -4111,14 +4152,13 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assertEqual(len(evidence['records']), 2)
         self.assertEqual(observed['context']['lastResponseTokens'], 4500)
         record = evidence['records'][1]
-        read = self.read_input(expectedReceiptEpoch=observed['checkpoint']['snapshot']['epoch'],
-            sourcePart=source_part(evidence, record, 0))
-        self.assertFalse(read['isError'], read)
+        read = self.read_source_part(observed['checkpoint']['snapshot'], evidence, record, 0)
+        self.assert_mcp_success(read)
         self.assertEqual(read['value']['input']['text'], 'Preserve the original source order.')
         bound = self.bind_output(observed['checkpoint']['snapshot']['epoch'],
             result='Preserve source-bound work', next_action='Continue bounded work',
             can_continue=True)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_mcp_success(bound)
         self.assertEqual(receipt.read_bytes(), original)
         for trigger, turn in (('capacity_retry_automatic', 'auto-long'), ('capacity_retry_manual', 'manual-long')):
             self.automatic_capacity_retry(turn, trigger)
@@ -4168,9 +4208,9 @@ try {
                 self.assertLess(source.st_size - anchor, 32 * 1024 * 1024)
                 preview = case.native_input_preview()
                 original = case.state_snapshot()
-                params = {**case.params, 'name': 'manage_task_state', 'arguments': {
+                params = case.manage_request({
                     'cwd': str(case.work), 'action': 'bind', 'epoch': preview['epoch'],
-                    'expectedRevision': 1, **contract, 'nextAction': 'Keep verifying protected work'}}
+                    'expectedRevision': 1, **contract, 'nextAction': 'Keep verifying protected work'})
                 row = rollout_item('message', role=role, content=[{'type': part_type, 'text': 'New record.'}])
                 row['timestamp'] = datetime.now(timezone.utc).isoformat()
                 run = case.run_node_json(['-e', script, str(BRIDGE)],
@@ -4182,10 +4222,10 @@ try {
                 self.assertGreater(after.st_size, source.st_size)
                 result = outcome['result']
                 if role == 'assistant':
-                    self.assertFalse(result['isError'], result)
+                    self.assert_mcp_success(result)
                     self.assertEqual(case.read_checkpoint()['revision'], 2)
                 else:
-                    self.assertTrue(result['isError'], result)
+                    self.assert_mcp_failure(result)
                     diagnostic = result['value']['nativeInputDiagnostic']
                     self.assertEqual(diagnostic['stage'], 'initial-validation')
                     self.assertEqual(diagnostic['readerReason'], 'transcript-path-changed-after-read')
@@ -4242,8 +4282,8 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             NODE_OPTIONS='--require "' + preload.as_posix() + '"')
         _, responses, send, _ = self.start_execution_wire(direct=True)
         def bind(revision):
-            return send('tools/call', {**self.params, 'name': 'manage_task_state',
-                'arguments': dict(cwd=str(self.work), action='bind', epoch=epoch, expectedRevision=revision, **contract)})
+            return send('tools/call', self.manage_request(dict(
+                cwd=str(self.work), action='bind', epoch=epoch, expectedRevision=revision, **contract)))
         def reply(ident):
             frame = responses.get(timeout=10)
             self.assertEqual(frame['id'], ident, frame)
@@ -4252,7 +4292,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         send('notifications/cancelled', {'requestId': attempt}, notification=True)
         cancelled = reply(attempt)['structuredContent']
         self.assertEqual((cancelled['reason'], cancelled['effect']), ('native-input-recovery-cancelled', 'not-requested'))
-        self.assertEqual(self.state_snapshot(), original)
+        self.assert_unchanged(original)
         accepted = bind(2)
         self.assertEqual(reply(send('ping')), {})
         committed = reply(accepted)['structuredContent']['observation']
@@ -4337,8 +4377,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 **rollout_record('compacted', {'replacement_history': ['x' * (2 * 1024 * 1024)]})})
         old_state = self.checkpoint_path().read_bytes()
         old_receipt = self.receipt_path().read_bytes()
-        snapshot = self.native_input_preview()
-        evidence = snapshot['nativeInputEvidence']
+        snapshot, evidence = self.preview_with_evidence()
         reason = 'native-input-evidence-changed' if switch_rollout else 'native-input-recovery-range-exceeded'
         self.assert_unknown(evidence, reason)
         self.assertEqual(snapshot['mode'], 'paused')
@@ -4428,12 +4467,11 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.native_context()
         self.append_native_message(id='saved-steering')
         self.reconcile_initial_input()
-        receipt = self.receipt_path()
-        original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         for _ in range(9):
             transcript = self.append_long_tail_and_repeated_context()
-        valid = self.native_input_preview()
-        evidence = valid['nativeInputEvidence']; record = evidence['records'][1]
+        valid, evidence = self.preview_with_evidence()
+        record = evidence['records'][1]
         baseline = transcript.read_bytes()
         for change in ('no-retained', 'sourceId', 'headSha256', 'anchorOffset', 'prefixSha256',
                        'signalsSha256', 'prefix-bytes', 'truncated', 'range',
@@ -4468,7 +4506,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 before = self.files()
                 current = self.input_evidence()
                 if change == 'human':
-                    self.assertEqual(current['state'], 'observed', current)
+                    self.assert_observed(current)
                     self.assertFalse(current['latestInputReconciled'])
                 else: self.assertEqual(current['state'], 'unknown', current)
                 reasons = {'no-retained': 'native-input-origin-unavailable',
@@ -4478,12 +4516,12 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 if change in reasons: self.assertEqual(current['reason'], reasons[change])
                 denied = self.bind_output(valid['epoch'], result='Keep source-bound work',
                     next_action='Hold changed evidence')
-                self.assertTrue(denied['isError'], denied)
+                self.assert_mcp_failure(denied)
                 if change in ('range', 'record'):
                     self.assertEqual(denied['value']['nativeInputDiagnostic'],
                         {'stage': 'initial-validation', 'readerReason': reasons[change]})
                 # An expected cursor supplied by the caller cannot enable located recovery.
-                self.assertTrue(self.read_input(expectedReceiptEpoch=valid['epoch'], sourcePart=source_part(evidence, record, 0))['isError'])
+                self.assertTrue(self.read_source_part(valid, evidence, record, 0)['isError'])
                 self.assertEqual(self.files(), before)
                 self.turn_metadata['model'] = 'observed-model'
 
@@ -4498,7 +4536,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         transcript.write_bytes(lines[0] + padding * 3 + b''.join(lines[1:]))
         self.append_native_message(id='source-before-long-tail')
         self.reconcile_initial_input()
-        receipt = self.receipt_path(); original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         anchor = json.loads(original)['nativeInputReconciliation']['cursor']['anchorOffset']
         limit = anchor + 32 * mib
         def inspect(**arguments):
@@ -4641,8 +4679,8 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         current = self.stored_status(meta['session_id'])
         bound = self.bind_output(current['epoch'], result='Keep the bound task',
             next_action='Continue', can_continue=True)
-        self.assertFalse(bound['isError'], bound)
-        self.params['arguments']['includeContext'] = True
+        self.assert_mcp_success(bound)
+        self.include_context()
         assessment = self.context_assessment(self.inspect()['value'])
         context = self.read_rollout(transcript)[1]
         with transcript.open('ab') as stream:
@@ -4697,18 +4735,18 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         decision = self.inspect()['value']['contextAssessment']
         self.assertEqual(decision['decision'], 'preserve-recovery')
         self.assertEqual(decision['reasons'], ['native-input-recovery-range-exceeded'])
-        self.assertEqual(self.state_snapshot(), before)
+        self.assert_unchanged(before)
 
     def test_retained_cursor_recovery_rechecks_read_derivation_and_commit_sources(self):
         transcript = self.replace_anchor_png(self.png_fixture())
         self.reconcile_initial_input()
-        receipt = self.receipt_path(); original = receipt.read_bytes()
+        receipt, original = self.raw_receipt()
         short_source = transcript.read_bytes()
         for _ in range(9): self.append_long_tail_and_repeated_context()
         current = self.assert_latest_context('complete-media-coverage-after-retained-recovery')
         evidence = current['checkpoint']['snapshot']['nativeInputEvidence']; record = evidence['records'][0]
-        image = self.read_input(expectedReceiptEpoch=json.loads(original)['epoch'], sourcePart=source_part(evidence, record, 2))
-        self.assertFalse(image['isError'], image)
+        image = self.read_source_part(json.loads(original), evidence, record, 2)
+        self.assert_mcp_success(image)
         self.assertEqual(base64.b64decode(image['imageContent']['data']), self.png_fixture())
         baseline = transcript.read_bytes()
         for change in ('short-read', 'append-read', 'replace-read', 'append-derive', 'append-commit',
@@ -4745,10 +4783,10 @@ const response=require(process.argv[1]).manageTaskState(x.params);
 if(x.change==='replace-read'){fs.unlinkSync(x.transcript);fs.renameSync(x.transcript+'.old',x.transcript);}
 process.stdout.write(JSON.stringify({response,changed}));
 """
-                params = {**self.params, 'name': 'manage_task_state', 'arguments': dict(cwd=str(self.work),
+                params = self.manage_request(dict(cwd=str(self.work),
                     action='bind', epoch=json.loads(original)['epoch'], expectedRevision=0,
                     result='Bind only the unchanged snapshot', inputs=[], outputs=[{'path': 'report.txt'}],
-                    nextAction='Hold source drift', canContinue=False)}
+                    nextAction='Hold source drift', canContinue=False))
                 request = dict(params=params, transcript=str(transcript), receipt=str(receipt), change=change,
                     anchor=evidence['cursor']['anchorOffset'], baseline='replacement fixture\n')
                 kind = change.split('-')[0]
@@ -4801,8 +4839,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     self.append_native_message(content=[{'type': 'input_audio', 'data': 'unsupported'}])
                 elif kind == 'unavailable':
                     transcript.unlink()
-                receipt = self.receipt_path()
-                before = receipt.read_bytes()
+                receipt, before = self.raw_receipt()
                 self.assertEqual(self.event('SessionEnd', session=meta['session_id']), {})
                 self.assertEqual(receipt.exists(), kind != 'complete')
                 if receipt.exists(): self.assertEqual(receipt.read_bytes(), before)
@@ -4862,9 +4899,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 elif kind == 'suffix': payload['content'][0]['text'] += '\nExtra instruction'
                 elif kind == 'nested': payload['content'][0]['text'] = body.replace('Current URL:', '<external_browser_tabs>Current URL:')
                 rows.insert(2, rollout_record('response_item', payload))
-                self.write_rollout(transcript, rows)
-                before = self.files(); preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
-                self.assertEqual(self.files(), before)
+                before, preview, evidence = self.preview_rollout(transcript, rows)
                 if kind not in ('valid', 'body-instruction'):
                     self.assert_unknown(evidence, 'native-input-origin-unavailable')
                     continue
@@ -4873,8 +4908,8 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertEqual(len(evidence['records']), 2)
                 self.assertEqual([r['itemId'] for r in evidence['pendingInputs']], ['browser-context'])
                 record = evidence['pendingInputs'][0]
-                read = self.read_input(expectedReceiptEpoch=preview['epoch'], sourcePart=source_part(evidence, record, 0))
-                self.assertFalse(read['isError'], read)
+                read = self.read_source_part(preview, evidence, record, 0)
+                self.assert_mcp_success(read)
                 self.assertEqual(read['value']['input']['text'], payload['content'][0]['text'])
                 self.assertFalse(self.input_evidence()['latestNativeInputsComplete'])
                 self.assertFalse(self.reconcile_input(preview['epoch'], 0, evidence['cursor'])['isError'])
@@ -4896,10 +4931,9 @@ process.stdout.write(JSON.stringify({response,changed}));
                 else:
                     self.append_rollout(transcript, rollout_event('thread_settings_applied',
                         thread_id=meta['thread_id']))
-                before = self.files()
-                denied = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
-                self.assertEqual(denied['value']['reason'], 'native-input-evidence-changed')
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    denied = self.reconcile_preview(preview, 0)
+                    self.assertEqual(denied['value']['reason'], 'native-input-evidence-changed')
 
     def test_native_input_reconciliation_holds_recovery_and_pending_attachments(self):
         meta = self.turn_metadata
@@ -4913,8 +4947,8 @@ process.stdout.write(JSON.stringify({response,changed}));
                     rows[-1]['payload']['content'].append({'type': 'input_image', 'image_url': 'data:image/png;base64,fixture'})
                     self.write_rollout(transcript, rows)
                 else:
-                    receipt = self.receipt_path()
-                    value = read_fixture_json(receipt); value[condition] = True
+                    receipt, value = self.parsed_receipt()
+                    value[condition] = True
                     write_fixture_json(receipt, value)
                 preview = self.native_input_preview()
                 before = self.files()
@@ -4952,11 +4986,10 @@ process.stdout.write(JSON.stringify({response,changed}));
                 'payload': {'turn_id': meta['turn_id'], 'cwd': str(self.work), 'model': meta['model']}})
         self.submit_native_prompt(
             'Continue this work.', transcript, meta, session=session, recovery_epoch=status['epoch'])
-        before = self.files()
-        preview = self.native_input_preview()
-        self.assertFalse(preview['needsResumeReconciliation'])
-        self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'], preview)
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            preview = self.native_input_preview()
+            self.assertFalse(preview['needsResumeReconciliation'])
+            self.assertTrue(preview['nativeInputEvidence']['latestInputReconciled'], preview)
         contract = output_contract('Retain the actual recovered contract', 'Create report', can_continue=True)
         self.assert_bound(preview['epoch'], 0, **contract)
         self.automatic_capacity_retry('capacity-after-resume')
@@ -4966,7 +4999,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.append_native_message(text='Actual same-turn post-resume steering', id='resume-steer')
         pending = self.native_input_preview()
         self.assertFalse(pending['nativeInputEvidence']['latestInputReconciled'])
-        reconciled = self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
+        reconciled = self.assert_preview_reconciled(pending, 2)
         saved = read_fixture_json(receipt)
         self.assertEqual([item['source'] for item in saved['nativeInputs']],
                          ['native-input-event', 'retained-native-replay', 'reconciled-native-input'])
@@ -4995,27 +5028,24 @@ process.stdout.write(JSON.stringify({response,changed}));
             {'type': 'input_image', 'image_url': 'data:image/png;base64,fixture'},
             input_text('</image>')])
         self.write_rollout(transcript, rows)
-        preview = self.native_input_preview()
-        evidence = preview['nativeInputEvidence']
-        self.assertEqual(evidence['state'], 'observed', evidence)
+        preview, evidence = self.preview_with_evidence()
+        self.assert_observed(evidence)
         self.assertTrue(evidence['latestInputReconciled'])
         self.assertFalse(evidence['latestNativeInputsComplete'])
-        before = self.files()
-        rejected = self.bind_output(preview['epoch'],
-            result='Text-only anchor does not verify image',
-            next_action='Hold attachment-dependent mutation')
-        self.assertEqual(rejected['value']['reason'], 'native-input-content-coverage-unknown')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            rejected = self.bind_output(preview['epoch'],
+                result='Text-only anchor does not verify image',
+                next_action='Hold attachment-dependent mutation')
+            self.assertEqual(rejected['value']['reason'], 'native-input-content-coverage-unknown')
 
     def test_native_input_reconciliation_cannot_attest_unproved_new_execution_turn(self):
         self.native_context()
         self.append_native_message(id='steer-on-original-turn')
         self.append_unproved_composer('unproved-new-turn')
         preview = self.native_input_preview()
-        before = self.files()
-        rejected = self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])
-        self.assertEqual(rejected['value']['reason'], 'native-call-turn-conflict')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            rejected = self.reconcile_preview(preview, 0)
+            self.assertEqual(rejected['value']['reason'], 'native-call-turn-conflict')
 
     def test_native_input_reconciliation_final_proof_rechecks_watermark_and_late_human(self):
         meta = self.turn_metadata
@@ -5027,11 +5057,11 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.native_context()
                 self.append_native_message(id='pending-steer')
                 preview = self.native_input_preview()
-                receipt = self.receipt_path(); original = receipt.read_bytes()
+                receipt, original = self.raw_receipt()
                 transcript = self.rollout_path()
-                params = {**self.params, 'name': 'manage_task_state', 'arguments': {
+                params = self.manage_request({
                     'cwd': str(self.work), 'action': 'reconcile-input', 'epoch': preview['epoch'],
-                    'expectedRevision': 0, 'evidenceCursor': preview['nativeInputEvidence']['cursor']}}
+                    'expectedRevision': 0, 'evidenceCursor': preview['nativeInputEvidence']['cursor']})
                 script = r"""
 const fs=require('node:fs');const x=JSON.parse(fs.readFileSync(0,'utf8'));
 const open=fs.openSync,close=fs.closeSync,read=fs.readSync;const fds=new Set();let reads=0,changed=false;
@@ -5064,20 +5094,19 @@ process.stdout.write(JSON.stringify({response,changed}));
     def test_native_png_initial_only_enrichment_retains_hook_count_and_source_read_is_readonly(self):
         png = self.png_fixture()
         self.replace_anchor_png(png)
-        receipt = self.receipt_path(); original = read_fixture_json(receipt)
-        preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
+        receipt, original = self.parsed_receipt()
+        preview, evidence = self.preview_with_evidence()
         self.assertFalse(evidence['latestNativeInputsComplete'])
         self.assertEqual(len(evidence['enrichments']), 1)
         record = evidence['records'][0]
         image = record['parts'][2]
         self.assertEqual((image['bytes'], image['sha256']), (len(png), hashlib.sha256(png).hexdigest()))
         selector = source_part(evidence, record, 2)
-        before = self.files()
-        read = self.read_input(sourcePart=selector, expectedReceiptEpoch=preview['epoch'])
-        self.assertFalse(read['isError'], read)
-        self.assertEqual(base64.b64decode(read['imageContent']['data']), png)
-        self.assertEqual(read['imageContent']['mimeType'], 'image/png')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            read = self.read_input(sourcePart=selector, expectedReceiptEpoch=preview['epoch'])
+            self.assert_mcp_success(read)
+            self.assertEqual(base64.b64decode(read['imageContent']['data']), png)
+            self.assertEqual(read['imageContent']['mimeType'], 'image/png')
         selector['partIndex'] = 1
         wrapper = self.read_input(sourcePart=selector, expectedReceiptEpoch=preview['epoch'])
         self.assertEqual(wrapper['value']['input']['text'], self.wrapped_png(png)['content'][1]['text'])
@@ -5101,12 +5130,12 @@ process.stdout.write(JSON.stringify({response,changed}));
         with transcript.open('a', encoding='utf-8') as stream:
             for item_id in ('second-image', 'repeated-image'):
                 stream.write(json.dumps(rollout_record('response_item', self.wrapped_png(second, item_id=item_id)))+'\n')
-        preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
+        preview, evidence = self.preview_with_evidence()
         self.assertEqual([item['itemId'] for item in evidence['pendingInputs']], ['ambient', 'second-image', 'repeated-image'])
         self.assertNotEqual(evidence['records'][0]['parts'][2]['sha256'], evidence['records'][2]['parts'][2]['sha256'])
         # No read call is required: structure coverage cannot stand for understanding.
         self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
-        receipt = self.receipt_path(); saved = read_fixture_json(receipt)
+        receipt, saved = self.parsed_receipt()
         self.assertEqual(len(saved['nativeInputs']), 4)
         self.assertEqual([item.get('nativeEvidence', {}).get('itemId') for item in saved['nativeInputs'][1:]],
                          ['ambient', 'second-image', 'repeated-image'])
@@ -5122,15 +5151,14 @@ process.stdout.write(JSON.stringify({response,changed}));
         args = {'cwd': str(self.work), 'expectedReceiptEpoch': preview['epoch'], 'sourcePart': source_part(preview['nativeInputEvidence'], record, 2)}
         request = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
             **self.params, 'name': 'read_task_input', 'arguments': args}}
-        handshake = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-            'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'isolated-image', 'version': '1'}}}
+        handshake = initialize_request(1, 'isolated-image')
         before = self.files()
         notification = {'jsonrpc': '2.0', 'method': 'notifications/initialized'}
         result = subprocess.run([self.node, str(BRIDGE)], input=json.dumps(handshake)+'\n'+json.dumps(notification)+'\n'+json.dumps(request)+'\n',
             capture_output=True, text=True, encoding='utf-8', env=self.env, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         response = json.loads(result.stdout.splitlines()[-1])['result']
-        self.assertFalse(response['isError'], response)
+        self.assert_mcp_success(response)
         images = [item for item in response['content'] if item['type'] == 'image']
         self.assertEqual(len(images), 1)
         self.assertEqual(base64.b64decode(images[0]['data']), png)
@@ -5144,9 +5172,9 @@ process.stdout.write(JSON.stringify({response,changed}));
         group[0]['text'] = group[0]['text'].replace('Image #1', 'Image #2')
         rows[2]['payload']['content'].extend(group)
         self.write_rollout(transcript, rows)
-        receipt = self.receipt_path(); original = read_fixture_json(receipt)
-        preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
-        self.assertEqual(evidence['state'], 'observed', evidence)
+        receipt, original = self.parsed_receipt()
+        preview, evidence = self.preview_with_evidence()
+        self.assert_observed(evidence)
         record = evidence['records'][0]
         self.assertEqual([part['partIndex'] for part in record['parts']], list(range(7)))
         images = [part for part in record['parts'] if part['type'] == 'image']
@@ -5154,11 +5182,10 @@ process.stdout.write(JSON.stringify({response,changed}));
                          [hashlib.sha256(data).hexdigest() for data in (first, second)])
         for part, data in zip(images, (first, second)):
             selected = source_part(evidence, record, part['partIndex'])
-            before = self.files()
-            read = self.read_input(sourcePart=selected, expectedReceiptEpoch=preview['epoch'])
-            self.assertFalse(read['isError'], read)
-            self.assertEqual(base64.b64decode(read['imageContent']['data']), data)
-            self.assertEqual(self.files(), before)
+            with self.unchanged_files():
+                read = self.read_input(sourcePart=selected, expectedReceiptEpoch=preview['epoch'])
+                self.assert_mcp_success(read)
+                self.assertEqual(base64.b64decode(read['imageContent']['data']), data)
         self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
         saved = read_fixture_json(receipt)
         self.assertEqual(saved['nativeInputs'], original['nativeInputs'])
@@ -5175,9 +5202,9 @@ process.stdout.write(JSON.stringify({response,changed}));
                 'content_item_kinds': ['additional_content.codex_apps_open_page']})
         transcript = self.append_native_message(text=prompt, id='current-human')
         self.submit_native_prompt(prompt, transcript, meta)
-        receipt = self.receipt_path(); original = read_fixture_json(receipt)
-        preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
-        self.assertEqual(evidence['state'], 'observed', evidence)
+        receipt, original = self.parsed_receipt()
+        preview, evidence = self.preview_with_evidence()
+        self.assert_observed(evidence)
         self.assertEqual([record['itemId'] for record in evidence['pendingInputs']], ['ambient'])
         self.assertTrue(self.bind_output(preview['epoch'], result='Cannot bind past missing input',
             next_action='Reconcile source')['isError'])
@@ -5194,7 +5221,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         current = self.native_input_preview()
         bound = self.bind_output(current['epoch'], result='Keep source order for retry proof',
             next_action='Continue safely')
-        self.assertFalse(bound['isError'], bound)
+        self.assert_mcp_success(bound)
 
     def test_native_multiple_png_second_image_must_meet_shape_and_total_budget(self):
         for kind in ('invalid-second-wrapper', 'remote-second-image', 'total-budget'):
@@ -5212,7 +5239,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 rows[2]['payload']['content'].extend(group)
                 self.write_rollout(transcript, rows)
                 before = self.files()
-                preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
+                preview, evidence = self.preview_with_evidence()
                 self.assertFalse(evidence.get('latestNativeInputsComplete', False))
                 if evidence['state'] == 'observed':
                     self.assertFalse(evidence['records'][0]['supported'])
@@ -5235,11 +5262,10 @@ process.stdout.write(JSON.stringify({response,changed}));
                     if kind != 'changed-old-human' else 'Changed old human input', **fields)
                 transcript = self.append_native_message(text='Later matching text')
                 self.submit_native_prompt('Later matching text', transcript, meta)
-                before = self.files()
-                evidence = self.input_evidence()
-                self.assertEqual(evidence['state'], 'unknown', evidence)
-                self.assertEqual(evidence['reason'], 'native-captured-input-prefix-mismatch')
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    evidence = self.input_evidence()
+                    self.assertEqual(evidence['state'], 'unknown', evidence)
+                    self.assertEqual(evidence['reason'], 'native-captured-input-prefix-mismatch')
                 shutil.rmtree(self.state)
 
     def test_native_reconciled_human_before_a_later_hook_keeps_source_binding(self):
@@ -5253,18 +5279,18 @@ process.stdout.write(JSON.stringify({response,changed}));
         transcript = self.append_native_message(text='Human C', id='human-c',
             internal_chat_message_metadata_passthrough=user_text_metadata(meta['turn_id']))
         preview = self.native_input_preview()
-        self.assert_reconciled(preview['epoch'], preview['revision'], preview['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(preview, preview['revision'])
         original = self.read_receipt()
         self.append_native_message(text='Human B', id='human-b')
         self.submit_native_prompt('Human B', transcript, meta)
-        current = self.native_input_preview(); evidence = current['nativeInputEvidence']
+        current, evidence = self.preview_with_evidence()
         self.assertTrue(evidence.get('latestNativeInputsComplete'), evidence)
         self.assertEqual([record['itemId'] for record in evidence['records']], [None, 'human-c', 'human-b'])
         saved = self.read_receipt()
         self.assertEqual(saved['nativeInputs'][:2], original['nativeInputs'])
         self.automatic_capacity_retry('retry-after-reconciled-human')
         bound = self.bind_output(current['epoch'], revision=current['revision'], **contract)
-        self.assertFalse(bound['isError'], bound)
+        self.assert_mcp_success(bound)
 
     def test_native_reconciliation_cursor_survives_same_turn_hook_and_holds_changed_media(self):
         first, second = self.png_fixture(), self.png_fixture(255)
@@ -5278,11 +5304,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual(saved['nativeInputReconciliation'], old['nativeInputReconciliation'])
         transcript.write_text(transcript.read_text(encoding='utf-8').replace(
             base64.b64encode(first).decode(), base64.b64encode(second).decode()), encoding='utf-8')
-        before = self.files()
-        evidence = self.input_evidence()
-        self.assertEqual(evidence['state'], 'unknown', evidence)
-        self.assertEqual(evidence['reason'], 'native-input-evidence-changed')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            evidence = self.input_evidence()
+            self.assertEqual(evidence['state'], 'unknown', evidence)
+            self.assertEqual(evidence['reason'], 'native-input-evidence-changed')
 
     def test_reviewed_image_stays_covered_on_a_later_text_turn(self):
         session, status, contract = self.app_message_contract(unresolved=['Await confirmation'])
@@ -5292,11 +5317,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.append_rollout(transcript, rollout_record('response_item', photo))
         self.submit_native_prompt('See attached', transcript, self.turn_metadata)
         pending = self.native_input_preview()
-        self.assert_reconciled(pending['epoch'], 2, pending['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(pending, 2)
         self.append_unproved_composer('next-human-turn')
         self.submit_native_text('Continue editing')
-        current = self.native_input_preview()
-        evidence = current['nativeInputEvidence']
+        current, evidence = self.preview_with_evidence()
         self.assertEqual(len(next(r for r in evidence['records'] if r['itemId'] == 'photo')['parts']), 4)
         self.assertEqual(evidence['enrichments'], [])
         self.assertTrue(evidence['latestNativeInputsComplete'])
@@ -5306,11 +5330,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         source = transcript.read_bytes()
         next(row for row in rows if row['payload'].get('id') == 'photo')['payload']['content'] = photo['content'][:1]
         self.write_rollout(transcript, rows)
-        before = self.files()
-        changed = self.input_evidence()
-        self.assert_unknown(changed, 'native-input-evidence-changed')
-        self.assertTrue(self.bind_checkpoint(current['epoch'], 2, **contract)['isError'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            changed = self.input_evidence()
+            self.assert_unknown(changed, 'native-input-evidence-changed')
+            self.assertTrue(self.bind_checkpoint(current['epoch'], 2, **contract)['isError'])
         transcript.write_bytes(source)
         self.assert_bound(current['epoch'], 2, **contract)
         saved = self.stored_status(session)
@@ -5334,11 +5357,11 @@ process.stdout.write(JSON.stringify({response,changed}));
                 elif kind == 'over-budget': payload['content'][2]['image_url'] = 'data:image/png;base64,'+base64.b64encode(b'\x89PNG\r\n\x1a\n'+b'\x00'*(8*1024*1024)).decode()
                 else: payload['content'][1]['text'] = 'Actual additional user instructions'
                 self.append_rollout(transcript, rollout_record('response_item', payload))
-                preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']
+                preview, evidence = self.preview_with_evidence()
                 self.assertFalse(evidence['pendingInputs'][0]['supported'])
                 record = evidence['pendingInputs'][0]; before = self.files()
-                denied = self.read_input(expectedReceiptEpoch=preview['epoch'], sourcePart=source_part(evidence, record, 2))
-                self.assertTrue(denied['isError'], denied)
+                denied = self.read_source_part(preview, evidence, record, 2)
+                self.assert_mcp_failure(denied)
                 self.assertTrue(self.reconcile_input(preview['epoch'], 0, evidence['cursor'])['isError'])
                 self.assertEqual(self.files(), before)
 
@@ -5349,7 +5372,8 @@ process.stdout.write(JSON.stringify({response,changed}));
                 for file in self.state.glob('*.input*.json'):
                     file.unlink()
                 transcript = self.replace_anchor_png(self.png_fixture())
-                preview = self.native_input_preview(); evidence = preview['nativeInputEvidence']; record = evidence['records'][0]
+                preview, evidence = self.preview_with_evidence()
+                record = evidence['records'][0]
                 args = {'expectedReceiptEpoch': preview['epoch'], 'sourcePart': source_part(evidence, record, 2)}
                 if change == 'epoch': args['expectedReceiptEpoch'] = 'different-epoch'
                 elif change == 'index': args['index'] = 0
@@ -5368,7 +5392,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     receipt = self.receipt_path()
                     write_fixture_json(receipt_sibling(receipt, '.input-failure.json'), {'schema': 1, 'generation': 'changed-watermark'})
                 before = self.files(); rejected = self.read_input(**args)
-                self.assertTrue(rejected['isError'], rejected)
+                self.assert_mcp_failure(rejected)
                 self.assertEqual(self.files(), before)
                 if change in ('missing-cursor', 'cursor-key'):
                     meta = self.turn_metadata
@@ -5389,7 +5413,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 transcript = self.replace_anchor_png(self.png_fixture())
                 preview = self.native_input_preview()
                 if operation == 'bind':
-                    self.assertFalse(self.reconcile_input(preview['epoch'], 0, preview['nativeInputEvidence']['cursor'])['isError'])
+                    self.assertFalse(self.reconcile_preview(preview, 0)['isError'])
                     preview = self.native_input_preview()
                 record = preview['nativeInputEvidence']['records'][0]
                 arguments = {'cwd': str(self.work)}
@@ -5429,8 +5453,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertFalse(any(self.state.glob('*.state.json')))
 
     def test_native_png_enrichment_preserves_pause_and_complete_mixed_retry(self):
-        self.native_context(); session = self.turn_metadata['session_id']
-        status = self.stored_status(session)
+        session, status = self.start_native_session()
         contract = output_contract('Retain task and pause', 'Wait for actual authorized continuation')
         self.assert_bound_and_paused(status['epoch'], contract, reason='User paused')
         transcript = self.rollout_path()
@@ -5443,7 +5466,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.write_rollout(transcript, rows)
         # New control invalidates the old preview; use a fresh source-bound cursor.
         preview = self.native_input_preview()
-        self.assert_reconciled(preview['epoch'], 2, preview['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(preview, 2)
         current = self.native_input_preview()
         self.assertEqual(current['mode'], 'paused')
         self.assert_bound(current['epoch'], 2, **contract)
@@ -5453,18 +5476,15 @@ process.stdout.write(JSON.stringify({response,changed}));
         source = self.work / 'source.txt'
         source.write_text('version one', encoding='utf-8')
         status = self.receive_current_input('Create the report from the current source.')
-        contract = {'result': 'Deliver report from the current source', 'inputs': ['source.txt'],
-                    'outputs': [{'path': 'report.txt'}], 'nextAction': 'Update and verify report.txt',
-                    'canContinue': True}
+        contract = report_contract('Deliver report from the current source', 'Update and verify report.txt')
         self.assert_bound(status['epoch'], status['revision'], **contract)
         source.write_text('version two', encoding='utf-8')
         current = self.receive_current_input('Use the inspected version two source and update the report.')
         observed = current['inspection']['inputs'][0]['current']
-        before = self.files()
-        missing = self.bind_checkpoint(current['epoch'], current['revision'],
-            revisionReason='The current source changed the affected result.', **contract)
-        self.assertEqual(missing['value']['reason'], 'input-revision-required')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            missing = self.bind_checkpoint(current['epoch'], current['revision'],
+                revisionReason='The current source changed the affected result.', **contract)
+            self.assertEqual(missing['value']['reason'], 'input-revision-required')
         accepted = self.assert_bound(current['epoch'], current['revision'],
             revisionReason='The latest user instruction adopts the inspected source revision.',
             inputRevisions=[{'path': 'source.txt', 'observed': observed,
@@ -5532,12 +5552,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         args['reason'] = 'PRIVATE_REASON'
         args['PRIVATE_TOKEN'] = 'PRIVATE_VALUE'
         messages = [
-            {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {},
-                'clientInfo': {'name': 'bounds', 'version': '1'}}},
+            initialize_request(0, 'bounds'),
             {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
             {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
-             'params': {**self.params, 'name': 'manage_task_state', 'arguments': args}}]
+             'params': self.manage_request(args)}]
         wire = ('\n'.join(map(json.dumps, messages)) + '\n').encode()
         self.assertLess(len(wire.splitlines()[-1]), 128 * 1024)
         for bridge in (BRIDGE, ROOT / 'runtime/native-state-mcp.cjs'):
@@ -5568,9 +5586,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         write_fixture_json(development, {'delivery': {'version': 'repository-fixture'}})
         manifest = package / '.codex-plugin/plugin.json'
         write_fixture_json(manifest, {'version': 'package-fixture'})
-        request = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-            'protocolVersion': '2025-06-18', 'capabilities': {},
-            'clientInfo': {'name': 'version', 'version': '1'}}}
+        request = initialize_request(1, 'version')
         script = "const m=require(process.argv[1]);const r=JSON.parse(process.argv[2]);process.stdout.write(JSON.stringify(m.createHandler()(r)));"
         for entry, expected in ((repo / 'runtime/native-state-mcp.cjs', 'repository-fixture'),
                                 (package / 'runtime/native-state-mcp.cjs', 'package-fixture')):
@@ -5619,17 +5635,15 @@ process.stdout.write(JSON.stringify({response,changed}));
 
     def test_manage_unsupported_fields_are_returned_over_real_stdio_without_state_effect(self):
         messages = [
-            {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-06-18', 'capabilities': {},
-                'clientInfo': {'name': 'diagnostic-test', 'version': '1'}}},
+            initialize_request(0, 'diagnostic-test'),
             {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
         ]
         for index, action in enumerate(('bind', 'pause', 'retire', 'reconcile-input', 'renew-input-origin'), 1):
             messages.append({'jsonrpc': '2.0', 'id': index, 'method': 'tools/call',
-                'params': {**self.params, 'name': 'manage_task_state', 'arguments': {
+                'params': self.manage_request({
                     'cwd': str(self.work), 'action': action, 'epoch': 'PRIVATE_EPOCH',
                     'expectedRevision': 0, 'session_id': 'PRIVATE_IDENTITY',
-                    'op': {'secret': 'PRIVATE_VALUE'}}}})
+                    'op': {'secret': 'PRIVATE_VALUE'}})})
         process = self.run_wire(('\n'.join(map(json.dumps, messages)) + '\n').encode())
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(process.stderr, b'')
@@ -5666,7 +5680,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     if action == 'bind': args.update(contract)
                     elif action == 'pause': args['reason'] = 'Explicit pause'
                     else: args.update(disposition='user-cancelled', reason='Explicit cancellation')
-                    params = {**f.params, 'name':'manage_task_state', 'arguments':args}
+                    params = f.manage_request(args)
                     transcript = f.rollout_path()
                     before = {p.name:p.read_bytes() for p in f.state.glob('*.json')}
                     if phase == 'initial-validation': transcript.unlink()
@@ -5705,8 +5719,8 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
 
     def test_forged_error_diagnostic_is_not_projected(self):
         status=self.receive_current_input()
-        params={**self.params,'name':'manage_task_state','arguments':dict(cwd=str(self.work),action='pause',
-            epoch=status['epoch'],expectedRevision=0,reason='Pause')}
+        params = self.manage_request(dict(cwd=str(self.work), action='pause',
+            epoch=status['epoch'], expectedRevision=0, reason='Pause'))
         script=r"""
 const fs=require('node:fs');const x=JSON.parse(fs.readFileSync(0,'utf8'));
 const checkpoint=require(process.argv[2]);checkpoint.operate=()=>{const e=new Error('native-input-evidence-unavailable');
@@ -5725,9 +5739,9 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
     def test_unknown_reader_reason_is_fixed_not_injected_text(self):
         self.native_context(); meta=self.turn_metadata
         status=self.stored_status(meta['session_id'])
-        params={**self.params,'name':'manage_task_state','arguments':dict(cwd=str(self.work),action='bind',
-            epoch=status['epoch'],expectedRevision=0,result='Keep task',inputs=[],outputs=[{'path':'report.txt'}],
-            nextAction='Continue',canContinue=True)}
+        params = self.manage_request(dict(cwd=str(self.work), action='bind', epoch=status['epoch'],
+            expectedRevision=0, result='Keep task', inputs=[], outputs=[{'path': 'report.txt'}],
+            nextAction='Continue', canContinue=True))
         script=r"""
 const fs=require('node:fs'),path=require('node:path');const x=JSON.parse(fs.readFileSync(0,'utf8'));
 require(path.join(path.dirname(process.argv[1]),'codex-context.cjs')).inspectNativeInputs=()=>({state:'unknown',reason:x.reason});
@@ -5745,9 +5759,9 @@ process.stdout.write(JSON.stringify(require(process.argv[1]).manageTaskState(x.p
         self.native_context(); meta=self.turn_metadata
         status=self.stored_status(meta['session_id'])
         self.rollout_path().unlink()
-        params={**self.params,'name':'manage_task_state','arguments':dict(cwd=str(self.work),action='bind',
-            epoch=status['epoch'],expectedRevision=0,result='Keep task',inputs=[],outputs=[{'path':'report.txt'}],
-            nextAction='Continue',canContinue=True)}
+        params = self.manage_request(dict(cwd=str(self.work), action='bind', epoch=status['epoch'],
+            expectedRevision=0, result='Keep task', inputs=[], outputs=[{'path': 'report.txt'}],
+            nextAction='Continue', canContinue=True))
         root=BRIDGE.parents[3]
         def help_output(entry):
             return subprocess.run([self.node, str(entry), '--help'], capture_output=True, check=True, timeout=10).stdout
@@ -5805,8 +5819,8 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         cached = self.root / 'cached-package'
         retired = self.root / 'retired-package'
         shutil.copytree(ROOT / 'plugins/yiyuan-accord-codex', cached)
-        self.params['arguments']['includeContext'] = True
-        state_before = {p.name: p.read_bytes() for p in self.state.iterdir()}
+        self.include_context()
+        state_before = self.state_snapshot()
         script = (
             "const fs=require('node:fs');const m=require(process.argv[1]);"
             "const request=JSON.parse(fs.readFileSync(0,'utf8'));"
@@ -5817,10 +5831,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             ['-e', script, str(cached / 'runtime/native-state-mcp.cjs'), str(cached), str(retired)],
             self.params, cwd=self.work)
         context = self.json_output(p)['value']['context']
-        self.assertEqual(context['state'], 'observed', context)
+        self.assert_observed(context)
         self.assertEqual(context['lastResponseTokens'], 4000)
         self.assertEqual(context['windowTokens'], 12000)
-        self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()}, state_before)
+        self.assert_unchanged(state_before)
 
     def test_missing_optional_reader_does_not_break_ordinary_status(self):
         self.native_context()
@@ -5851,7 +5865,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.native_context()
         before = self.files()
         self.assertNotIn('context', self.inspect()['value'])
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         result = self.inspect()['value']
         context = result['context']
         self.assertEqual(context['state'], 'observed')
@@ -5864,7 +5878,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(self.files(), before)
 
     def test_context_missing_stale_or_mismatched_remains_unknown(self):
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         self.assertEqual(self.inspect()['value']['context']['reason'], 'native-user-input-receipt-missing')
         self.native_context(age=120)
         expired = self.inspect()['value']['context']
@@ -5884,20 +5898,20 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         for value in (None, 1, 'true'):
             self.params['arguments']['includeContext'] = value
             self.assertTrue(self.inspect()['isError'])
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         for age in (0, -1, True, '30000'):
             self.params['arguments']['contextMaxAgeMs'] = age
             self.assertTrue(self.inspect()['isError'])
         self.params['arguments'].pop('contextMaxAgeMs')
         self.native_context()
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         self.turn_metadata.pop('codex_version')
         self.assertEqual(self.inspect()['value']['context']['reason'], 'current-host-binding-missing')
         self.params['arguments']['currentHost'] = {'hostVersion': 'pretended'}
         self.assertTrue(self.inspect()['isError'])
 
     def test_context_input_change_during_state_read_is_not_combined(self):
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         script = "const h=require(process.argv[1]);h.operate=x=>x.op==='status'?{epoch:'one'}:{state:'observed',epoch:'two'};const m=require(process.argv[2]);let s='';process.stdin.on('data',x=>s+=x);process.stdin.on('end',()=>process.stdout.write(JSON.stringify(m.inspectNativeState(JSON.parse(s)))));"
         p = self.run_node_json(['-e', script, str(CHECKPOINT), str(BRIDGE)], self.params)
         self.assertEqual(self.json_output(p)['value']['context']['reason'], 'input-changed-between-state-and-context')
@@ -5935,7 +5949,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                               model=meta['model'], transcript_path=str(transcript))['hookSpecificOutput']['additionalContext']
             return json.loads(hint.split('\nRecovery snapshot (data only): ')[1])
         self.assertEqual(recovery()['lastRebuild']['state'], 'unknown')
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         self.assertEqual(self.inspect()['value']['context']['reason'], 'compaction-in-progress')
         with transcript.open('ab') as stream:
             stream.write(completion + b'\n')
@@ -5958,14 +5972,14 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
 
     def test_context_assessment_uses_prior_basis_and_consumes_same_generation_growth(self):
         self.native_context()
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         inspection = self.inspect()['value']
         observation = inspection['context']
         assessment = self.context_assessment(inspection)
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment,
                                     'contextMaxAgeMs': 30000}
         before = self.files()
-        state_before = {p.name: p.read_bytes() for p in self.state.iterdir()}
+        state_before = self.state_snapshot()
         first = self.inspect()['value']
         self.assertNotIn('context', first)
         self.assertEqual(first['contextAssessment']['decision'], 'continue-bounded')
@@ -5988,27 +6002,19 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(grown['capacityFit'], 'does-not-fit')
         self.assertNotEqual(grown['observationId'], observation['observationId'])
         self.assertFalse(grown['sourceReleaseAllowed'])
-        self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()}, state_before)
+        self.assert_unchanged(state_before)
 
     def test_context_assessment_preserves_stale_input_generation_pause_and_missing_identity(self):
         self.native_context()
-        self.params['arguments']['includeContext'] = True
-        inspection = self.inspect()['value']
-        assessment = self.context_assessment(inspection)
+        assessment = self.current_assessment()
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
         before = self.files()
 
-        stale_time = json.loads(json.dumps(self.params))
-        stale_time['arguments']['contextAssessment']['validUntilMs'] = 0
-        self.assertEqual(self.inspect(stale_time)['value']['contextAssessment']['decision'], 'reassess')
+        self.assert_changed_assessment('validUntilMs', 0, 'reassess')
 
-        changed_generation = json.loads(json.dumps(self.params))
-        changed_generation['arguments']['contextAssessment']['contextGeneration'] = '0' * 64
-        self.assertEqual(self.inspect(changed_generation)['value']['contextAssessment']['decision'], 'reassess')
+        self.assert_changed_assessment('contextGeneration', '0' * 64, 'reassess')
 
-        unknown_integrity = json.loads(json.dumps(self.params))
-        unknown_integrity['arguments']['contextAssessment']['integrity'] = 'unknown'
-        self.assertEqual(self.inspect(unknown_integrity)['value']['contextAssessment']['decision'], 'unknown')
+        self.assert_changed_assessment('integrity', 'unknown', 'unknown')
 
         changed_model = json.loads(json.dumps(self.params))
         changed_model['_meta']['x-codex-turn-metadata']['model'] = 'rerouted-model'
@@ -6047,15 +6053,12 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         status = self.stored_status(session)
         self.helper({'op': 'pause', 'epoch': status['epoch'], 'expectedRevision': status['revision'],
                      'reason': 'User paused.'}, session=session)
-        self.params['arguments']['includeContext'] = True
-        inspection = self.inspect()['value']
-        assessment = self.context_assessment(inspection)
+        assessment = self.current_assessment()
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
-        before = self.files()
-        paused = self.inspect()['value']['contextAssessment']
-        self.assertEqual((paused['decision'], paused['capacityFit']), ('paused', 'unknown'))
-        self.assertFalse(paused['sourceReleaseAllowed'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            paused = self.inspect()['value']['contextAssessment']
+            self.assertEqual((paused['decision'], paused['capacityFit']), ('paused', 'unknown'))
+            self.assertFalse(paused['sourceReleaseAllowed'])
 
         for key, value in [('conditions', {'threadId': 'other'}), ('op', 'bind'),
                            ('efficiencyCeilingTokens', 12000)]:
@@ -6067,9 +6070,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
     def test_context_assessment_rejects_checkpoint_revision_change_with_same_input_epoch(self):
         self.native_context()
         session = self.turn_metadata['session_id']
-        self.params['arguments']['includeContext'] = True
-        inspection = self.inspect()['value']
-        assessment = self.context_assessment(inspection)
+        assessment = self.current_assessment()
         (self.work / 'source.txt').write_text('protected', encoding='utf-8')
         status = self.stored_status(session)
         self.assertEqual(status['epoch'], assessment['epoch'])
@@ -6078,12 +6079,12 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             'outputs': [{'path': 'report.txt'}], 'nextAction': 'Continue carefully',
             'canContinue': True}, session=session)
         self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
-        before = {p.name: p.read_bytes() for p in self.state.iterdir()}
+        before = self.state_snapshot()
         result = self.inspect()['value']['contextAssessment']
         self.assertEqual(result['decision'], 'reassess')
         self.assertIn('task-revision-or-input-conflict', result['reasons'])
         self.assertFalse(result['sourceReleaseAllowed'])
-        self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()}, before)
+        self.assert_unchanged(before)
 
     def test_missing_native_metadata_never_uses_argument_identity_or_creates_state(self):
         body = {'name': 'inspect_task_state', 'arguments': {'cwd': str(self.work)}}
@@ -6114,7 +6115,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
     def test_descendant_does_not_silently_adopt_shared_root_state(self):
         self.submit_prompt('Root responsibility.', session='ancestor-root')
         self.turn_metadata['session_id'] = 'ancestor-root'
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         before = self.files()
         value = self.inspect()['value']
         self.assertEqual(value['source']['threadId'], 'current-thread')
@@ -6158,7 +6159,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
     def test_absent_environment_selectors_preserve_unknown_without_default_state_writes(self):
         for key in ('YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME'):
             self.env.pop(key, None)
-        self.params['arguments']['includeContext'] = True
+        self.include_context()
         value = self.inspect()['value']
         self.assertEqual(value['checkpoint']['reason'], 'native-user-input-receipt-missing')
         self.assertEqual(value['context']['reason'], 'native-user-input-receipt-missing')
@@ -6215,7 +6216,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                 self.assertEqual(stopped['failure'], 'CANCELLED')
                 self.assertEqual(stopped['writer'], 'source')
                 self.assertIsNone(stopped['reconciliationBasis'])
-                state = read_fixture_json(next(self.state.rglob(stopped['stateEvidence']['sha256']+'.json')))
+                state = self.execution_state(stopped)
                 failure = state['nativeStartFailure']
                 self.assertEqual(failure['code'], 'CANCELLED')
                 self.assertTrue(failure['process']['exitObserved'])
@@ -6230,6 +6231,14 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                     self.assertTrue(failure['process']['forced'])
                 process.stdin.close(); process.wait(timeout=5)
         self.env.pop('CODEX_CLI_PATH', None)
+
+    def assert_native_start_timeout(self, state, contract):
+        self.assertEqual(state['nativeStartFailure']['code'], 'DEADLINE_EXCEEDED')
+        self.assertTrue(state['nativeStartFailure']['process']['closed'])
+        self.assertFalse(state['nativeStartFailure']['process']['forced'])
+        self.assertEqual(state['plan']['deadlineMs'], contract['deadlineMs'])
+        self.assertEqual(state['turnStarts'], 0)
+        self.assertEqual(state['pendingEffect']['kind'], 'owned-native-start')
 
     def test_execution_default_factory_deadline_stops_initializing_owner(self):
         contract = self.execution_contract()
@@ -6251,19 +6260,14 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         def owner_returned(value):
             if value['phase'] != 'held' or value['busy']:
                 return False
-            evidence = read_fixture_json(next(self.state.rglob(value['stateEvidence']['sha256']+'.json')))
+            evidence = self.execution_state(value)
             return evidence.get('nativeStartPending') is False
         stopped = self.execution_until(call, operation_id, owner_returned)
         self.assertEqual(stopped['failure'], 'DEADLINE_EXCEEDED')
         self.assertEqual(stopped['writer'], 'source')
         self.assertIsNone(stopped['reconciliationBasis'])
-        state = read_fixture_json(next(self.state.rglob(stopped['stateEvidence']['sha256']+'.json')))
-        self.assertEqual(state['nativeStartFailure']['code'], 'DEADLINE_EXCEEDED')
-        self.assertTrue(state['nativeStartFailure']['process']['closed'])
-        self.assertFalse(state['nativeStartFailure']['process']['forced'])
-        self.assertEqual(state['plan']['deadlineMs'], contract['deadlineMs'])
-        self.assertEqual(state['turnStarts'], 0)
-        self.assertEqual(state['pendingEffect']['kind'], 'owned-native-start')
+        state = self.execution_state(stopped)
+        self.assert_native_start_timeout(state, contract)
 
     def test_execution_initialize_transport_timeout_before_outer_deadline(self):
         contract = self.execution_contract()
@@ -6314,7 +6318,7 @@ global.clearTimeout=timer=>{if(polls.has(timer)){clearInterval(polls.get(timer))
         self.assertIn('codex-connection.cjs', ticks[0]['stack'])
         self.assertLess(ticks[0]['atMs'], contract['deadlineMs'])
         def evidence(value):
-            return read_fixture_json(next(self.state.rglob(value['stateEvidence']['sha256']+'.json')))
+            return self.execution_state(value)
         try:
             held = self.execution_until(call, operation_id, lambda value:
                 value['phase'] == 'held' and not value['busy'], timeout=15)
@@ -6328,12 +6332,7 @@ global.clearTimeout=timer=>{if(polls.has(timer)){clearInterval(polls.get(timer))
         self.assertEqual(stopped['writer'], 'source')
         self.assertIsNone(stopped['reconciliationBasis'])
         state = evidence(stopped)
-        self.assertEqual(state['nativeStartFailure']['code'], 'DEADLINE_EXCEEDED')
-        self.assertTrue(state['nativeStartFailure']['process']['closed'])
-        self.assertFalse(state['nativeStartFailure']['process']['forced'])
-        self.assertEqual(state['plan']['deadlineMs'], contract['deadlineMs'])
-        self.assertEqual(state['turnStarts'], 0)
-        self.assertEqual(state['pendingEffect']['kind'], 'owned-native-start')
+        self.assert_native_start_timeout(state, contract)
 
 
     def test_default_launcher_stop_preserves_reason_and_owned_exit(self):
@@ -6409,7 +6408,7 @@ vm.runInNewContext(fs.readFileSync(file,'utf8')+'\nmodule.exports.versionProbe=l
         fixture = self.delayed_capability_fixture()
         _, _, _, call = self.start_execution_wire(capability_cli=fixture)
         result = call('inventory')
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         self.assertFalse(result['structuredContent']['process']['forced'])
         events = [json.loads(row)['event'] for row in (self.work/'capability-close.jsonl').read_text().splitlines()]
         self.assertEqual(events, ['eof', 'natural-exit'])
@@ -6419,7 +6418,7 @@ vm.runInNewContext(fs.readFileSync(file,'utf8')+'\nmodule.exports.versionProbe=l
         self.env['CODEX_CLI_PATH'] = 'selected-cli.cjs'
         _, _, _, call = self.start_execution_wire(direct=True)
         result = call('inventory')
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         self.assertEqual(result['structuredContent']['skills'], [])
         self.assertFalse(result['structuredContent']['process']['forced'])
         self.assertTrue((self.work/'capability-close.jsonl').exists())
@@ -6580,7 +6579,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             intake='read', continuation='first', postRelease='last', deadlineMs=int(time.time()*1000)+1000,
             authoritySourceRef='not-proof', quiescenceSourceRef='not-proof')
         self.assertTrue(result['isError'])
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_wire_hash_bound_reviews_and_post_release_result(self):
         contract = self.execution_contract()
@@ -6600,13 +6599,13 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 stages.append(request['stage'])
                 evidence = call('read-evidence', operationId=operation_id,
                     evidenceId=request['observationSha256'], maxChars=16000)
-                self.assertFalse(evidence['isError'], evidence)
+                self.assert_mcp_success(evidence)
                 self.assertEqual(evidence['structuredContent']['sha256'], request['observationSha256'])
                 wrong = call('review', operationId=operation_id, reviewId=request['reviewId'],
                     observationSha256='0'*64, decision='allow', sourceRef='fixture-independent-review')
                 self.assertTrue(wrong['isError'])
                 accepted = self.execution_review(call, operation_id, request, 'allow', 'fixture-independent-review')
-                self.assertFalse(accepted['isError'], accepted)
+                self.assert_mcp_success(accepted)
             else:
                 action = 'commit' if value['phase'] == 'awaiting-intake-review' else 'release'
                 self.assertFalse(call(action, operationId=operation_id)['isError'])
@@ -6638,7 +6637,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             'observed': review['observationSha256'], 'release': 'still paused',
             'registration': 'original receipt unknown; reconcile before sending'})
         reply = self.execution_review(call, operation_id, review, 'deny', note.name)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual(held['writer'], 'source')
         self.assertEqual(held['sourceRecovery'], 'retained')
@@ -6662,10 +6661,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         recovery = reopened('reconcile-target', operationId=operation_id, epoch=contract['epoch'],
             expectedRevision=contract['expectedRevision'], deadlineMs=int(time.time()*1000)+12000,
             writerDisposition='source-current', effectSourceRef=effects.name, **basis)
-        self.assertFalse(recovery['isError'], recovery)
+        self.assert_mcp_success(recovery)
         review = self.wait_for_execution_review(reopened, operation_id, stage='external-known-stopped-target')['reviewRequest']
         refused = self.execution_review(reopened, operation_id, review, 'deny', 'receipt still outstanding')
-        self.assertFalse(refused['isError'], refused)
+        self.assert_mcp_success(refused)
         latest = refused['structuredContent']['lastDeniedReview']['sha256']
         denial = self.execution_evidence(reopened, operation_id, latest)
         self.assertEqual(denial['previousDenialSha256'], saved['lastDeniedReview']['sha256'])
@@ -6807,7 +6806,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         (self.work/'review.json').write_text('original', encoding='utf-8')
         rejected = call('prepare', **contract)
         self.assertEqual(rejected['structuredContent']['reason'], 'write-baseline-mismatch')
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_workspace_original_bytes_are_retained_for_independent_diff(self):
         contract = self.execution_write_contract()
@@ -6846,11 +6845,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIn('quiescence evidence', inventory['handoff']['beforePrepare'])
         self.assertIn('separate authorization', inventory['handoff']['authority'])
         reply = call('inventory', skillQuery='unused description')
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         self.assertEqual(reply['structuredContent']['totalMatches'], 2)
         self.assertEqual(reply['structuredContent']['handoff'], inventory['handoff'])
         alternative = call('inventory', skillQuery=['接续', 'unused description'])
-        self.assertFalse(alternative['isError'], alternative)
+        self.assert_mcp_success(alternative)
         self.assertEqual(alternative['structuredContent']['skills'], reply['structuredContent']['skills'])
         self.assertTrue(all(row['description'] == 'sensitive-unused-description'
                             for row in reply['structuredContent']['skills']))
@@ -6859,7 +6858,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         empty = call('inventory', skillQuery='no-such-native-match')['structuredContent']
         self.assertNotIn('skillUse', empty)
         self.assertIn('nextStep', empty)
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_shared_session_inventory_reuses_the_callers_own_metadata_executor(self):
         contract = self.execution_contract()
@@ -6868,7 +6867,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.turn_metadata['thread_id'] = 'child-review'
         before = self.files()
         reply = call('inventory', skillQuery='unused description')
-        self.assertTrue(reply['isError'], reply)
+        self.assert_mcp_failure(reply)
         result = reply['structuredContent']
         self.assertEqual(result['reason'], 'shared-session-scope-requires-reconciliation')
         route = result['inventoryRead']
@@ -6899,7 +6898,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             self.assertEqual(held['reason'], 'shared-session-scope-requires-reconciliation', held)
             self.assertNotIn('inventoryRead', held)
         self.assertEqual(self.files(), after_inventory)
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_shared_catalog_route_validates_the_request_without_inspecting_its_cwd(self):
         _, _, _, call = self.start_execution_wire()
@@ -6936,7 +6935,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         found = call('inventory', skillQuery='sample')['structuredContent']
         route = found['skillUse']['nativePreparation']
         prepared = call(route['action'], **{route['requestField']: request})
-        self.assertFalse(prepared['isError'], prepared)
+        self.assert_mcp_success(prepared)
         self.assertFalse(prepared['structuredContent']['cli']['available'])
         self.assertEqual(prepared['structuredContent']['origin']['invocationReview'], review)
         self.assertEqual(prepared['structuredContent']['origin']['firstSelection'], first)
@@ -6961,7 +6960,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         call, operation_id, _ = self.prepare_skill_execution(enabled=False)
         held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual(held['failure'], 'SKILL_DISABLED')
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_skill_batch_uses_one_snapshot_and_preserves_item_order(self):
         contract = self.execution_contract()
@@ -6993,7 +6992,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         operation_id = self.execution_prepare(call, **contract, skillRequests=requests)
         held = self.execution_at_phase(call, operation_id, 'held')
         self.assertEqual((held['failure'], held['writer']), ('SKILL_INVOCATION_REVIEW_REQUIRED', 'source'))
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_skill_batch_checks_companion_again_before_transfer(self):
         contract = self.execution_contract()
@@ -7019,7 +7018,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(skill['origin']['selection'], 'coordinator-dispatched')
         self.execution_review(call, operation_id, review, 'deny', 'source-body-restriction-reviewed')
         self.execution_at_phase(call, operation_id, 'held')
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_skill_changed_after_review_holds_before_intake(self):
         call, operation_id, request = self.prepare_skill_execution()
@@ -7039,7 +7038,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             stream.write("\nrl.on('close',()=>setTimeout(()=>fs.writeFileSync("+json.dumps(str(ended))+",JSON.stringify({fixture:true,pid:process.pid})),1300));\n")
         process, _, _, call = self.start_execution_wire(capability_cli=fixture)
         reply = call('prepare', **contract, skillRequest=request)
-        self.assertFalse(reply['isError'], reply)
+        self.assert_mcp_success(reply)
         deadline = time.monotonic()+5
         while time.monotonic() < deadline:
             log = self.work/'skill-query.jsonl'
@@ -7050,7 +7049,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         process.stdin.close(); process.wait(timeout=8)
         self.assertEqual(process.returncode, 0)
         self.assertTrue(ended.exists(), 'MCP exited while its metadata peer was still closing')
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_wire_source_change_invalidates_waiting_review(self):
         contract = self.execution_contract()
@@ -7063,7 +7062,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertTrue(rejected['isError'])
         held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertIsNone(held['reviewRequest'])
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_reclaims_only_durable_no_effect_denials_after_sixteen(self):
         self.check_prestart_slot_reclamation('deny')
@@ -7077,7 +7076,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         contract, call = self.start_minute_execution()
         for effort in [' ', '\t\r\n', '', None, 0, False, [], {}]*3:
             reply = call('prepare', **contract, effort=effort)
-            self.assertTrue(reply['isError'], reply)
+            self.assert_mcp_failure(reply)
             self.assertEqual(reply['structuredContent']['reason'], 'invalid-execution-plan')
             self.assertFalse((self.state/'native-executions').exists(), 'invalid effort allocated execution resources')
         for number in range(16):
@@ -7086,7 +7085,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             self.wait_for_execution_review(call, reply['structuredContent']['operationId'])
         capped = call('prepare', **{**contract, 'scopeRef': 'active-seventeenth'})
         self.assertEqual(capped['structuredContent']['reason'], 'execution-operation-limit')
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_deadline_expiry_after_validation_retains_prestart_failure_without_slot(self):
         contract = self.execution_contract()
@@ -7107,10 +7106,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         contract['deadlineMs'] = int(time.time()*1000)+60000
         for number in range(16):
             valid = call('prepare', **{**contract, 'scopeRef': 'valid-'+str(number)})
-            self.assertFalse(valid['isError'], valid)
+            self.assert_mcp_success(valid)
             self.wait_for_execution_review(call, valid['structuredContent']['operationId'])
         self.assertEqual(call('prepare', **contract)['structuredContent']['reason'], 'execution-operation-limit')
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_does_not_evict_sixteen_unsettled_closed_peers(self):
         contract, call = self.start_minute_execution()
@@ -7146,7 +7145,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             self.execution_review(call, operation_id, review, 'deny', 'fixed-denial')
             self.execution_until(call, operation_id, lambda x: x['phase']=='held' and not x['busy'])
         following = call('prepare', **{**contract, 'scopeRef': 'following-task'})
-        self.assertFalse(following['isError'], following)
+        self.assert_mcp_success(following)
         retained = call('inspect', operationId=completed_id)['structuredContent']
         self.assertEqual(retained['phase'], 'completed')
         self.assertEqual(retained['controllerState'], 'not-owned-current-process')
@@ -7159,16 +7158,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         _, responses, send, call = self.start_execution_wire()
         operation_id = self.execution_prepare(call, **contract)
         self.wait_for_execution_review(call, operation_id)
-        identifier = send('tools/call', {**self.params, 'name': 'manage_task_state',
-            'arguments': {'cwd': str(self.work), 'action': 'pause', 'epoch': contract['epoch'],
-                'expectedRevision': contract['expectedRevision'], 'reason': 'Fixture user paused the task.'}})
+        identifier = send('tools/call', self.manage_request({
+            'cwd': str(self.work), 'action': 'pause', 'epoch': contract['epoch'],
+            'expectedRevision': contract['expectedRevision'], 'reason': 'Fixture user paused the task.'}))
         paused = responses.get(timeout=5)
         self.assertEqual(paused['id'], identifier)
         self.assertFalse(paused['result']['isError'], paused)
         held = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held')
         self.assertEqual(held['failure'], 'current-source-not-executable')
         self.assertIsNone(held['reviewRequest'])
-        self.assertFalse((self.root/'native-wire.jsonl').exists())
+        self.assert_no_native_wire()
 
     def test_execution_wire_notification_cancel_and_eof_retain_held_record(self):
         contract = self.execution_contract()
@@ -7539,7 +7538,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     'host_skills': {'entries': {ident: {'fingerprint': 'a' * 64, 'shown': False}}}}}}
         self.append_rollout(transcript, full)
         self.append_native_message(id='old-pending')
-        preview = self.native_input_preview(); old = preview['nativeInputEvidence']
+        preview, old = self.preview_with_evidence()
         self.assertEqual(old['state'], 'observed')
         self.assertFalse(self.reconcile_input(preview['epoch'], 0, old['cursor'])['isError'])
         receipt = self.receipt_path(); source = transcript.read_bytes()
@@ -7573,10 +7572,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         rejected = self.reconcile_input(fresh['epoch'], 0, cursor)
         self.assert_mcp_error(rejected, 'native-input-evidence-changed')
         latest = self.native_input_preview(); self.assertEqual(latest['nativeInputEvidence']['state'], 'observed')
-        self.assert_reconciled(latest['epoch'], 0, latest['nativeInputEvidence']['cursor'])
+        self.assert_preview_reconciled(latest, 0)
         post = self.native_input_preview(); self.assertTrue(post['nativeInputEvidence']['latestInputReconciled'])
         bound = self.bind_output(post['epoch'], result='Synthetic', next_action='Review')
-        self.assertFalse(bound['isError'], bound)
+        self.assert_mcp_success(bound)
 
     def test_full_snapshot_cursor_invalidation(self):
         for kind in ('partial-append', 'prefix-change', 'append'):
@@ -7811,16 +7810,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.submit_native_text('Current human input.')
                 snapshot = self.state_snapshot()
                 evidence = self.input_evidence()
-                self.assertEqual(self.state_snapshot(), snapshot)
+                self.assert_unchanged(snapshot)
                 if change not in ('valid', 'valid-explicit-ids'):
                     self.assert_unknown(evidence, 'native-input-control-unrecognized')
                     if change == 'foreign-context':
                         rejected = self.bind_output(self.read_receipt()['epoch'], revision=1, result='Keep the task',
                             next_action='Verify the next legitimate input')
-                        self.assertTrue(rejected['isError'], rejected)
-                        self.assertEqual(self.state_snapshot(), snapshot)
+                        self.assert_mcp_failure(rejected)
+                        self.assert_unchanged(snapshot)
                     continue
-                self.assertEqual(evidence['state'], 'observed', evidence)
+                self.assert_observed(evidence)
                 self.assertTrue(evidence['latestInputReconciled'], evidence)
                 self.assertTrue(evidence['latestNativeInputsComplete'], evidence)
                 control, = [item for item in evidence['controls'] if item['section'] == 'composer-model-transition']
@@ -7832,7 +7831,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     epoch = self.read_receipt()['epoch']
                     accepted = self.bind_output(epoch, revision=1, result='Keep the task',
                         next_action='Verify the next legitimate input')
-                    self.assertFalse(accepted['isError'], accepted)
+                    self.assert_mcp_success(accepted)
                     saved = self.read_checkpoint()
                     self.assertEqual((saved['epoch'], saved['revision']), (epoch, 2))
 
@@ -7874,7 +7873,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             edge[2]['payload']['root_turn_id'] = start['turn_id']
         self.goal_auto_source(change=root)
         result = self.goal_reconcile(self.goal_preview())
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
 
     def test_tools_delta_origin_shape_and_cursor_pause(self):
         for placement in ('early', 'late'):
@@ -7968,12 +7967,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.goal_auto_source()
         self.rows.insert(5, self.goal_record_fixture('token'))
         self.goal_write_source()
-        before = self.files()
-        preview = self.goal_preview()
-        self.assertEqual(preview['nativeInputEvidence']['state'], 'observed')
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            preview = self.observed_goal_snapshot()
         result = self.goal_reconcile(preview)
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         self.assertEqual(self.read_receipt()['nativeInputReconciliation']['turnId'], 'synthetic-goal-turn')
 
     def test_goal_record_host_shapes_keep_native_attribution(self):
@@ -8061,7 +8058,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         result = self.bind_output(preview['epoch'], result='Synthetic snapshot association only',
             next_action='Review current permission independently', output='result.txt',
             revision=preview['revision'])
-        self.assertFalse(result['isError'], result)
+        self.assert_mcp_success(result)
         self.assertFalse(self.goal_preview()['checkpoint']['canContinue'])
 
     def test_goal_record_compaction_requires_available_attribution(self):
@@ -8114,22 +8111,19 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             with self.subTest(kind=kind):
                 self.setUp()
                 user = self.goal_late_human_source(kind)
-                before = self.files()
-                preview = self.goal_preview()
-                evidence = preview['nativeInputEvidence']
-                self.assertEqual(evidence['state'], 'observed', evidence)
-                self.assertEqual(evidence['records'][-1]['promptSha256'],
-                                 hashlib.sha256(user['payload']['content'][0]['text'].encode()).hexdigest())
-                self.assertEqual(len(evidence['pendingInputs']), 1)
-                self.assertEqual(evidence['pendingInputs'][0]['sourceCategory'], 'goal-runtime-context')
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    preview, evidence = self.observed_goal_with_evidence()
+                    self.assertEqual(evidence['records'][-1]['promptSha256'],
+                                     hashlib.sha256(user['payload']['content'][0]['text'].encode()).hexdigest())
+                    self.assertEqual(len(evidence['pendingInputs']), 1)
+                    self.assertEqual(evidence['pendingInputs'][0]['sourceCategory'], 'goal-runtime-context')
                 self.assertFalse(self.goal_reconcile(preview)['isError'])
                 after = self.goal_preview()
                 self.assertEqual(after['nativeInputEvidence']['pendingInputs'], [])
                 result = self.bind_output(after['epoch'], result='Synthetic late human accepted',
                     next_action='Respect source and permission boundaries', output='result.txt',
                     revision=after['revision'])
-                self.assertFalse(result['isError'], result)
+                self.assert_mcp_success(result)
 
     def test_goal_late_human_origin_does_not_skip_conflicts_or_earlier_input(self):
         variants = ('foreign', 'unknown-item', 'unknown-row', 'earlier-human', 'bad-goal', 'interrupted', 'context-root')
@@ -8153,10 +8147,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 elif mode == 'context-root':
                     self.rows[-4]['payload']['root_turn_id'] = 'foreign'
                 self.goal_write_source()
-                before = self.files()
-                preview = self.goal_preview()
-                self.assertEqual(preview['nativeInputEvidence']['state'], 'unknown', preview)
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    preview = self.goal_preview()
+                    self.assertEqual(preview['nativeInputEvidence']['state'], 'unknown', preview)
 
     def test_goal_origin_and_source_retention(self):
         self.goal_setup_source()
@@ -8164,9 +8157,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         g = self.goal_context_record()
         self.rows.insert(3, g)
         self.goal_write_source()
-        s = self.goal_preview()
-        e = s['nativeInputEvidence']
-        self.assertEqual(e['state'], 'observed', e)
+        s, e = self.observed_goal_with_evidence()
         pending = e['pendingInputs']
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]['sourceCategory'], 'goal-runtime-context')
@@ -8182,7 +8173,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             hashlib.sha256(g['payload']['content'][0]['text'].encode()).hexdigest(),
         )
         r = self.goal_reconcile(s)
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         saved = self.read_receipt()
         self.assertEqual(saved['promptSha256'], original['promptSha256'])
         self.assertEqual(saved['turnId'], original['turnId'])
@@ -8196,17 +8187,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertIn('goal-runtime-context', json.dumps(read))
         self.assertIn('requires-review', json.dumps(read))
         again = self.goal_evidence()
-        self.assertEqual(again['state'], 'observed', again)
+        self.assert_observed(again)
         self.assertEqual(again['pendingInputs'], [])
         self.assertEqual(again['records'][0]['sourceCategory'], 'goal-runtime-context')
 
     def test_goal_auto_continuity_and_recheck(self):
         self.goal_auto_source()
         original = self.read_receipt()
-        s = self.goal_preview()
-        self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+        s = self.observed_goal_snapshot()
         r = self.goal_reconcile(s)
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         saved = self.read_receipt()
         self.assertEqual(saved['promptSha256'], original['promptSha256'])
         self.assertEqual(saved['turnId'], original['turnId'])
@@ -8215,13 +8205,12 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             saved['nativeInputs'][-1]['nativeEvidence']['sourceCategory'],
             'goal-runtime-context',
         )
-        again = self.goal_preview()
-        self.assertEqual(again['nativeInputEvidence']['state'], 'observed')
+        again = self.observed_goal_snapshot()
         self.assertEqual(again['nativeInputEvidence']['pendingInputs'], [])
         bound = self.bind_output(again['epoch'], result='Synthetic bound outcome',
             next_action='Review Goal source controls; no permission inferred', output='result.txt',
             revision=again['revision'])
-        self.assertFalse(bound['isError'], bound)
+        self.assert_mcp_success(bound)
 
     def test_goal_shapes_reject_untrusted_prefixes(self):
         mutations = {
@@ -8267,7 +8256,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.rows.insert(3, g)
         self.goal_write_source()
         e = self.goal_evidence()
-        self.assertEqual(e['state'], 'observed', e)
+        self.assert_observed(e)
         self.assertFalse(e['records'][0]['captured'])
         self.assertTrue(e['records'][1]['captured'])
         self.assertEqual(len(e['pendingInputs']), 1)
@@ -8286,10 +8275,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     m = self.turn_metadata
                     self.submit_native_prompt('Second synthetic human.', self.transcript, m, session=m['thread_id'])
                 original = self.read_receipt()
-                s = self.goal_preview()
-                self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+                s = self.observed_goal_snapshot()
                 r = self.goal_reconcile(s)
-                self.assertFalse(r['isError'], r)
+                self.assert_mcp_success(r)
                 saved = self.read_receipt()
                 self.assertEqual(saved['promptSha256'], original['promptSha256'])
                 self.assertEqual(saved['nativeInputs'][-1]['prompt'], g['payload']['content'][0]['text'])
@@ -8309,17 +8297,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             sourcePart=source_part(s['nativeInputEvidence'], g, 0),
             expectedReceiptEpoch=s['epoch'],
         )
-        self.assertFalse(read['isError'], read)
+        self.assert_mcp_success(read)
         self.assertIn('Synthetic Goal control.', json.dumps(read))
         self.assertIn('goal-runtime-context', json.dumps(read))
         self.assertEqual(g['parts'][0]['type'], 'text')
         self.assertIn('codex_internal_context', g['textPreview'])
         self.rows[-1]['payload']['content'][0]['text'] = self.rows[-1]['payload']['content'][0]['text'].replace('Synthetic', 'Changed')
         self.goal_write_source()
-        before = self.files()
-        r = self.goal_reconcile(s)
-        self.assertTrue(r['isError'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            r = self.goal_reconcile(s)
+            self.assertTrue(r['isError'])
 
     def test_goal_auto_edge_rejects_unproved_chain(self):
         variants = {
@@ -8377,7 +8364,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.goal_write_source()
         s = self.goal_preview()
         r = self.goal_reconcile(s)
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         self.rows.append(rollout_text_message('Later synthetic human.'))
         self.goal_write_source()
         m = self.turn_metadata
@@ -8394,12 +8381,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         r = self.bind_output(s['epoch'], result='Synthetic outcome', next_action='Wait',
             output='result.txt')
         self.assertFalse(r['isError'])
-        self.assertFalse(self.manage(
-            action='pause',
-            epoch=s['epoch'],
-            expectedRevision=1,
-            reason='Explicit synthetic pause',
-        )['isError'])
+        self.assertFalse(self.pause_checkpoint(s['epoch'], 1, reason='Explicit synthetic pause')['isError'])
         self.rows.append(self.goal_context_record('Budget limit remains a control.'))
         self.goal_write_source()
         s = self.goal_preview()
@@ -8410,9 +8392,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         s = self.goal_preview()
         m = self.turn_metadata
         self.event('Interrupt', turn_id=m['turn_id'], session=m['thread_id'])
-        before = self.files()
-        self.assertTrue(self.goal_reconcile(s)['isError'])
-        self.assertEqual(self.files(), before)
+        with self.unchanged_files():
+            self.assertTrue(self.goal_reconcile(s)['isError'])
 
     def test_goal_legacy_receipt_classification_is_rederived(self):
         self.goal_setup_source()
@@ -8426,8 +8407,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         ev.pop('sourceCategory')
         ev.pop('controlDisposition')
         write_fixture_json(p, receipt)
-        s = self.goal_preview()
-        self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+        s = self.observed_goal_snapshot()
         self.assertEqual(s['nativeInputEvidence']['records'][-1]['sourceCategory'], 'goal-runtime-context')
 
     def test_goal_three_control_variants_remain_uninterpreted_and_complete(self):
@@ -8444,11 +8424,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.rows.append(g)
                 self.goal_write_source()
                 original = self.read_receipt()
-                s = self.goal_preview()
-                self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
-                self.assertFalse(self.goal_reconcile(s)['isError'])
-                saved = self.read_receipt()
-                self.assertEqual(saved['promptSha256'], original['promptSha256'])
+                s = self.observed_goal_snapshot()
+                saved = self.assert_goal_prompt_preserved(s, original)
                 self.assertEqual(saved['nativeInputs'][-1]['prompt'], g['payload']['content'][0]['text'])
                 self.assertEqual(
                     saved['nativeInputs'][-1]['nativeEvidence']['controlDisposition'],
@@ -8472,12 +8449,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     self.goal_write_source()
                 else:
                     self.turn_metadata.pop('turn_id')
-                before = self.files()
-                r = self.inspect({
-                    **self.params,
-                    'arguments': {'cwd': str(self.work), 'includeNativeInputs': True},
-                })
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    r = self.inspect({
+                        **self.params,
+                        'arguments': {'cwd': str(self.work), 'includeNativeInputs': True},
+                    })
                 e = r.get('value', {}).get('checkpoint', {}).get('snapshot', {}).get('nativeInputEvidence', {})
                 self.assertNotEqual(e.get('state'), 'observed')
 
@@ -8492,16 +8468,12 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         r = self.bind_output(s['epoch'], result='Synthetic bound outcome',
             next_action='No implicit resume', output='result.txt', revision=s['revision'],
             can_continue=True)
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         state = self.read_checkpoint()
         self.assertEqual(state['mode'], 'paused')
         self.assertEqual(state['reason'], 'Synthetic explicit pause')
         self.assertIsNone(state['resumeReason'])
-        self.assertTrue(self.manage(
-            action='retire',
-            epoch=state['epoch'],
-            expectedRevision=state['revision'],
-        )['isError'])
+        self.assertTrue(self.retire_checkpoint(state)['isError'])
 
     def test_goal_auto_time_and_final_source_change_rejected(self):
         for change in ('start-before-completion', 'goal-change-after-preview'):
@@ -8511,23 +8483,20 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 if change == 'start-before-completion':
                     self.rows[-3]['timestamp'] = '2026-10-29T00:00:00Z'
                     self.write_rollout(self.transcript, self.rows)
-                s = self.goal_preview()
-                self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+                s = self.observed_goal_snapshot()
                 if change == 'goal-change-after-preview':
                     self.rows[-1]['payload']['content'][0]['text'] = self.rows[-1]['payload']['content'][0]['text'].replace('Synthetic', 'Changed')
                     self.goal_write_source()
-                before = self.files()
-                self.assertTrue(self.goal_reconcile(s)['isError'])
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    self.assertTrue(self.goal_reconcile(s)['isError'])
 
     def test_goal_then_human_without_intermediate_receipt(self):
         self.goal_then_human_source()
         original = self.read_receipt()
-        s = self.goal_preview()
-        self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+        s = self.observed_goal_snapshot()
         self.assertEqual(len(s['nativeInputEvidence']['pendingInputs']), 2)
         r = self.goal_reconcile(s)
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         saved = self.read_receipt()
         self.assertEqual(saved['nativeInputs'][:1], original['nativeInputs'])
         self.assertEqual(
@@ -8538,8 +8507,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(saved['nativeInputs'][-1]['prompt'], 'Synthetic later human input.')
         self.assertEqual(saved['promptSha256'], saved['nativeInputs'][-1]['promptSha256'])
         self.assertEqual(saved['turnId'], 'synthetic-human-turn')
-        s = self.goal_preview()
-        self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+        s = self.observed_goal_snapshot()
         self.assertEqual(s['nativeInputEvidence']['pendingInputs'], [])
 
     def assert_goal_edge_rejected(self, name):
@@ -8575,9 +8543,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.rows[index]['timestamp'] = '2026-10-29T00:00:00Z'
                 self.write_rollout(self.transcript, self.rows)
                 s = self.goal_preview()
-                before = self.files()
-                self.assertTrue(self.goal_reconcile(s)['isError'])
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    self.assertTrue(self.goal_reconcile(s)['isError'])
 
     def test_goal_human_goal_composes_without_receipt_writes_between(self):
         self.goal_human_goal_source()
@@ -8586,7 +8553,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
         self.assertEqual(len(s['nativeInputEvidence']['pendingInputs']), 3)
         r = self.goal_reconcile(s)
-        self.assertFalse(r['isError'], r)
+        self.assert_mcp_success(r)
         saved = self.read_receipt()
         self.assertEqual(saved['nativeInputs'][:1], original['nativeInputs'])
         self.assertEqual(saved['nativeInputReconciliation']['turnId'], 'synthetic-final-goal')
@@ -8597,8 +8564,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             [e['nativeEvidence']['sourceCategory'] for e in saved['nativeInputs'] if e.get('nativeEvidence', {}).get('sourceCategory')],
             ['goal-runtime-context', 'goal-runtime-context'],
         )
-        s = self.goal_preview()
-        self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+        s = self.observed_goal_snapshot()
         self.assertEqual(s['nativeInputEvidence']['pendingInputs'], [])
 
     def test_goal_human_goal_does_not_hide_bad_edges_or_late_input(self):
@@ -8638,12 +8604,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     prior_root = human
                 self.turn_metadata['turn_id'] = prior_goal
                 self.goal_write_source()
-                s = self.goal_preview()
-                self.assertEqual(s['nativeInputEvidence']['state'], 'observed')
+                s = self.observed_goal_snapshot()
                 before = self.files()
                 r = self.goal_reconcile(s)
                 if count == 2:
-                    self.assertFalse(r['isError'], r)
+                    self.assert_mcp_success(r)
                     self.assertEqual(self.read_receipt()['nativeInputReconciliation']['turnId'], prior_goal)
                 else:
                     self.assert_mcp_error(r, 'native-call-turn-conflict')
@@ -8654,8 +8619,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_user_goal_actual_inject_origin_and_review(self):
         self.user_goal_source()
         original = self.read_receipt()
-        s = self.goal_preview(); e = s['nativeInputEvidence']
-        self.assertEqual(e['state'], 'observed', e)
+        s, e = self.observed_goal_with_evidence()
         self.assertFalse(e['latestInputReconciled'])
         self.assertEqual([r.get('sourceCategory') for r in e['records']],
                          ['user-goal-control', 'goal-state-observation', None])
@@ -8672,13 +8636,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             raw = self.transcript.read_bytes().splitlines()
             row = next(b for b in raw if hashlib.sha256(b).hexdigest() == r['recordSha256'])
             page = self.read_input(sourcePart=source_part(e, r, 0), expectedReceiptEpoch=s['epoch'])
-            self.assertFalse(page['isError'], page)
+            self.assert_mcp_success(page)
             value = page['value']['input']
             self.assertEqual(value['text'], row.decode() if r is event else
                 self.user_goal_record()['payload']['content'][0]['text'])
-        self.assertFalse(self.goal_reconcile(s)['isError'])
-        saved = self.read_receipt()
-        self.assertEqual(saved['promptSha256'], original['promptSha256'])
+        saved = self.assert_goal_prompt_preserved(s, original)
         self.assertEqual(saved['nativeInputs'][:1], original['nativeInputs'])
         self.assertEqual(saved['nativeInputs'][-2]['nativeEvidence']['sourceContextId'], 'auto-compact-2')
         self.assertEqual(saved['nativeInputs'][-2]['nativeEvidence']['sourceMetadata'], control['sourceMetadata'])
@@ -8695,8 +8657,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             with self.subTest(variant=variant):
                 self.setUp(); self.goal_setup_source()
                 row = self.user_goal_record(**variant); self.rows.append(row); self.goal_write_source()
-                original = self.read_receipt(); s = self.goal_preview(); e = s['nativeInputEvidence']
-                self.assertEqual(e['state'], 'observed', e)
+                original = self.read_receipt()
+                s, e = self.observed_goal_with_evidence()
                 record = e['pendingInputs'][0]
                 self.assertEqual(record['sourceCategory'], 'user-goal-control')
                 expected = row['payload']['content'][0]['text']
@@ -8707,9 +8669,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.assertEqual(semantic['objectiveEvidence'], 'omitted' if variant.get('omitted') else
                     'complete' if variant.get('objective') is not None and not variant.get('clear') else 'not-supplied')
                 self.assertNotIn('objective', semantic)
-                self.assertFalse(self.goal_reconcile(s)['isError'])
-                saved = self.read_receipt()
-                self.assertEqual(saved['promptSha256'], original['promptSha256'])
+                saved = self.assert_goal_prompt_preserved(s, original)
                 self.assertEqual(saved['nativeInputs'][-1]['prompt'], expected)
                 self.assertEqual(self.goal_evidence()['pendingInputs'], [])
 
@@ -8737,8 +8697,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         }
         for name, alter in variants.items():
             with self.subTest(variant=name):
-                self.setUp(); self.user_goal_source()
-                row = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
+                self.setUp()
+                row = self.user_goal_control()
                 alter(row); self.goal_write_source(); before = self.files()
                 e = self.goal_evidence()
                 self.assertEqual(e['state'], 'unknown', e)
@@ -8746,17 +8706,15 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 # A later repeated context cannot conceal the rejected control.
                 self.rows.extend([dict(self.rows[2]), self.rows[-1]])
                 self.goal_write_source()
-                before = self.files()
-                self.assertEqual(self.goal_evidence()['state'], 'unknown')
-                self.assertEqual(self.files(), before)
+                with self.unchanged_files():
+                    self.assertEqual(self.goal_evidence()['state'], 'unknown')
 
     def test_user_goal_state_only_requires_review_and_raw_json_paging(self):
         self.goal_setup_source(); state = self.user_goal_state('usageLimited')
         state['payload']['goal']['objective'] = 'Snapshot "data"\n' + '界'*2500
         state['payload']['goal']['tokenBudget'] = 100
         self.rows.append(state); self.goal_write_source(); original = self.read_receipt()
-        s = self.goal_preview(); e = s['nativeInputEvidence']
-        self.assertEqual(e['state'], 'observed', e)
+        s, e = self.observed_goal_with_evidence()
         self.assertFalse(e['latestInputReconciled'])
         record = e['pendingInputs'][0]
         self.assertEqual(record['goalState']['userOrigin'], 'unproven')
@@ -8766,7 +8724,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         selection = dict(sourcePart=source_part(e, record, 0), expectedReceiptEpoch=s['epoch'], maxChars=701)
         pages = []; before = self.files()
         while selection:
-            page = self.read_input(**selection); self.assertFalse(page['isError'], page)
+            page = self.read_input(**selection)
+            self.assert_mcp_success(page)
             pages.append(page['value']['input']['text']); selection = page['value']['input']['next']
         raw = self.transcript.read_bytes()[record['recordOffset']:].splitlines()[0]
         self.assertEqual(''.join(pages), raw.decode())
@@ -8775,9 +8734,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         blocked = self.bind_output(s['epoch'], result='Outcome', next_action='Review',
             output='result.txt')
         self.assertTrue(blocked['isError']); self.assertIn('reconciliation-required', blocked['value']['reason'])
-        self.assertFalse(self.goal_reconcile(s)['isError'])
-        saved = self.read_receipt()
-        self.assertEqual(saved['promptSha256'], original['promptSha256'])
+        saved = self.assert_goal_prompt_preserved(s, original)
         self.assertEqual(saved['nativeInputs'][-1]['prompt'], raw.decode())
         self.assertTrue(self.goal_evidence()['latestInputReconciled'])
 
@@ -8790,7 +8747,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     self.rows.append(rollout_text_message('Synthetic independent injected context.', role='developer'))
                 if variant != 'missing-event': self.rows.append(self.user_goal_state('active'))
                 self.goal_write_source(); e = self.goal_evidence()
-                self.assertEqual(e['state'], 'observed', e)
+                self.assert_observed(e)
                 self.assertEqual(len(e['pendingInputs']), 1 if variant in ('missing-event','state-only') else 2)
                 self.assertFalse(e['latestInputReconciled'])
                 for record in e['records']:
@@ -8810,11 +8767,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         for name, alter in variants.items():
             with self.subTest(variant=name):
                 self.setUp(); self.goal_setup_source(); row = self.user_goal_state()
-                alter(row['payload']); self.rows.append(row); self.goal_write_source(); before = self.files()
-                e = self.goal_evidence()
-                self.assertEqual(e['state'], 'unknown', e)
-                self.assertEqual(e['reason'], 'native-input-control-unrecognized', e)
-                self.assertEqual(self.files(), before)
+                alter(row['payload'])
+                self.rows.append(row)
+                self.goal_write_source()
+                self.assert_goal_unknown('native-input-control-unrecognized')
 
     def test_user_goal_each_late_control_invalidates_cursor_and_epoch(self):
         for kind in ('status', 'objective', 'omitted', 'clear', 'state'):
@@ -8854,7 +8810,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         p = self.receipt_path(); saved = json.loads(p.read_bytes())
         saved['nativeInputs'][-2]['nativeEvidence'].pop('sourceCategory')
         write_fixture_json(p, saved)
-        e = self.goal_evidence(); self.assertEqual(e['state'], 'observed', e)
+        e = self.goal_evidence()
+        self.assert_observed(e)
         self.assertEqual(e['records'][0]['sourceCategory'], 'user-goal-control')
         saved['nativeInputs'][-2]['nativeEvidence']['sourceCategory'] = 'goal-runtime-context'
         write_fixture_json(p, saved); before = self.files()
@@ -8881,17 +8838,15 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 elif kind == 'human-proof':
                     self.rows.extend([self.user_goal_record(), self.goal_record_fixture('user')])
                 else: self.rows.extend([self.user_goal_record(), self.user_goal_state()])
-                self.goal_write_source(); s = self.goal_preview(); e = s['nativeInputEvidence']
-                self.assertEqual(e['state'], 'observed', e)
+                self.goal_write_source()
+                s, e = self.observed_goal_with_evidence()
                 before = self.files(); result = self.goal_reconcile(s)
                 self.assertEqual(result['isError'], kind in ('needs-goal','human-proof'), result)
                 if result['isError']: self.assertEqual(self.files(), before)
                 else:
                     self.assertTrue(self.goal_evidence()['latestInputReconciled'])
                     self.append_context_usage(4500)
-                    self.params['arguments']['includeContext'] = True
-                    context = self.inspect()['value']['context']
-                    self.assertEqual(context['state'], 'observed', context)
+                    context = self.observed_context()
 
     def test_user_goal_controls_preserve_capacity_and_app_human_index(self):
         for kind in ('capacity', 'app'):
@@ -8909,13 +8864,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 with self.transcript.open('a',encoding='utf-8') as stream:
                     for row in (self.user_goal_record(), self.user_goal_state()):
                         stream.write(json.dumps({'timestamp':stamp,**row})+'\n')
-                s = self.goal_preview(); e = s['nativeInputEvidence']
-                self.assertEqual(e['state'], 'observed', e)
+                s, e = self.observed_goal_with_evidence()
                 self.assertFalse(self.goal_reconcile(s)['isError'])
                 self.append_context_usage(4500)
-                self.params['arguments']['includeContext'] = True
-                observed = self.inspect()['value']['context']
-                self.assertEqual(observed['state'], 'observed', observed)
+                observed = self.observed_context()
 
     def test_user_goal_same_text_does_not_consume_human_and_time_stays_bound(self):
         self.goal_setup_source(); control = self.user_goal_record()
@@ -8925,8 +8877,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.receipt_path().unlink()
         self.submit_native_prompt(text, self.transcript, m, session=m['thread_id'])
         self.rows.insert(3, control); self.goal_write_source()
-        s = self.goal_preview(); e = s['nativeInputEvidence']
-        self.assertEqual(e['state'], 'observed', e)
+        s, e = self.observed_goal_with_evidence()
         self.assertFalse(e['records'][0]['captured']); self.assertTrue(e['records'][1]['captured'])
         self.assertEqual(len(e['pendingInputs']), 1)
         # The same annotation before its execution context is not source proof.
@@ -8939,10 +8890,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             with self.subTest(kind=kind):
                 self.setUp(); self.goal_setup_source(); self.rows.append(self.user_goal_record())
                 self.goal_write_source(); s = self.goal_preview()
-                receipt = self.receipt_path(); original = receipt.read_bytes()
-                params = {**self.params, 'name':'manage_task_state','arguments': {
-                    'cwd':str(self.work),'action':'reconcile-input','epoch':s['epoch'],
-                    'expectedRevision':0,'evidenceCursor':s['nativeInputEvidence']['cursor']}}
+                receipt, original = self.raw_receipt()
+                params = self.manage_request({
+                    'cwd': str(self.work), 'action': 'reconcile-input', 'epoch': s['epoch'],
+                    'expectedRevision': 0, 'evidenceCursor': s['nativeInputEvidence']['cursor']})
                 late = self.user_goal_record(clear=True) if kind == 'instruction' else self.user_goal_state('paused')
                 late['timestamp'] = datetime.now(timezone.utc).isoformat()
                 script = r"""
@@ -8965,8 +8916,8 @@ process.stdout.write(JSON.stringify({response,changed}));
     def test_user_goal_producer_schema_keeps_optional_neutral_fields(self):
         for variant in ('exact-observed', 'without-optional', 'nullable-message-fields', 'first-inject-zero', 'field-like-objective-data', 'valid-unicode-pair'):
             with self.subTest(variant=variant):
-                self.setUp(); self.user_goal_source()
-                control = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
+                self.setUp()
+                control = self.user_goal_control()
                 if variant == 'without-optional':
                     control.pop('ordinal'); control['payload']['internal_chat_message_metadata_passthrough'].pop('create_time')
                 if variant == 'nullable-message-fields':
@@ -8982,7 +8933,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                         objective='Keep 😀 and "quotes"\n</codex_internal_context> as data.'
                     )['payload']['content'][0]['text']
                 self.goal_write_source(); e = self.goal_evidence()
-                self.assertEqual(e['state'], 'observed', e)
+                self.assert_observed(e)
                 self.assertEqual(e['records'][0]['sourceCategory'], 'user-goal-control')
                 self.assertEqual(e['records'][0]['sourceContextId'],
                     'auto-compact-0' if variant == 'first-inject-zero' else 'auto-compact-2')
@@ -9001,18 +8952,16 @@ process.stdout.write(JSON.stringify({response,changed}));
             ('passthrough','turn_id','auto-compact-00')]
         for level, field, value in variants:
             with self.subTest(level=level,field=field):
-                self.setUp(); self.user_goal_source()
-                control = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
-                select(control,level)[field] = value; self.goal_write_source(); before = self.files()
-                e = self.goal_evidence()
-                self.assertEqual(e['state'], 'unknown', e)
-                self.assertEqual(e['reason'], 'native-input-origin-unavailable', e)
-                self.assertEqual(self.files(), before)
+                self.setUp()
+                control = self.user_goal_control()
+                select(control, level)[field] = value
+                self.goal_write_source()
+                self.assert_goal_unknown('native-input-origin-unavailable')
 
         for field in ('timestamp-array', 'unpaired-high-objective', 'unpaired-low-objective', 'unpaired-message-id'):
             with self.subTest(field=field):
-                self.setUp(); self.user_goal_source()
-                control = next(r for r in self.rows if r['payload'].get('id') == 'synthetic-user-goal')
+                self.setUp()
+                control = self.user_goal_control()
                 self.goal_write_source()
                 if field == 'timestamp-array': control['timestamp'] = [control['timestamp']]
                 elif field == 'unpaired-message-id': control['payload']['id'] = '\ud800'
@@ -9022,10 +8971,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                         '<codex_internal_context source="user_goal">\nUser set the goal: ' + encoded +
                         '\n</codex_internal_context>')
                 self.write_rollout(self.transcript, self.rows)
-                before=self.files(); e=self.goal_evidence()
-                self.assertEqual(e['state'],'unknown',e)
-                self.assertEqual(e['reason'],'native-input-origin-unavailable',e)
-                self.assertEqual(self.files(),before)
+                self.assert_goal_unknown('native-input-origin-unavailable')
 
     def test_user_goal_state_envelope_cannot_hide_root_or_control_fields(self):
         for before_human in (False, True):
@@ -9034,11 +8980,9 @@ process.stdout.write(JSON.stringify({response,changed}));
                     self.setUp(); self.goal_setup_source(); event=self.user_goal_state()
                     event[field] = {'client_authored':False} if field == 'metadata' else 'foreign-control'
                     self.rows.insert(3,event) if before_human else self.rows.append(event)
-                    self.goal_write_source(); before=self.files(); e=self.goal_evidence()
-                    self.assertEqual(e['state'],'unknown',e)
-                    self.assertEqual(e['reason'], 'native-input-origin-unavailable' if before_human else
-                        'native-input-control-unrecognized',e)
-                    self.assertEqual(self.files(),before)
+                    self.goal_write_source()
+                    self.assert_goal_unknown('native-input-origin-unavailable' if before_human else
+                                             'native-input-control-unrecognized')
         for field in ('timestamp-array','unpaired-objective'):
             with self.subTest(field=field):
                 self.setUp(); self.goal_setup_source(); event=self.user_goal_state()
@@ -9046,10 +8990,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 if field == 'timestamp-array': event['timestamp']=[event['timestamp']]
                 else: event['payload']['goal']['objective']='\ud800'
                 self.write_rollout(self.transcript, self.rows)
-                before=self.files();e=self.goal_evidence()
-                self.assertEqual(e['state'],'unknown',e)
-                self.assertEqual(e['reason'],'native-input-control-unrecognized',e)
-                self.assertEqual(self.files(),before)
+                self.assert_goal_unknown('native-input-control-unrecognized')
 
 
 def _prepare_native_startup_catalogue(manifest, env, host, deadline):
