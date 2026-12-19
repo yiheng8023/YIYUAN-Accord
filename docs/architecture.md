@@ -1360,8 +1360,8 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
-  | Decide whether and how to use a Skill | `conditional-alignment-and-discovery` | [User intent, automatic or explicit choice, actual source, adoption, result and separately authorized effects](operations/ACCEPTANCE-v3.3.md#selection-3322) |
-  | Review changes to a host adapter | `mid-task-host-drift` | Recheck [affected choices](operations/PLAN-v3.3.md#entry-path-3322) when command precedence, delegation, policy or the loaded source changes. Check [costs by layer](operations/ACCEPTANCE-v3.3.md#cost-3322) under the same total budget |
+  | Interpret commands, mentions and Skill choices | `conditional-alignment-and-discovery` | [Skill selection, source and adoption](operations/ACCEPTANCE-v3.3.md#selection-3322). [Check each effect, recipient and permission, then the combined result and any remaining state](operations/ACCEPTANCE-v3.3.md#combinations-3322) |
+  | Review changes to a host adapter | `mid-task-host-drift` | Recheck [affected choices](operations/PLAN-v3.3.md#entry-path-3322) when command order, mention targets, precedence, delegation, policy or the loaded source changes. Check [costs by layer](operations/ACCEPTANCE-v3.3.md#cost-3322) under the same total budget |
   | Qualify a single entry | `single-entry-qualification` | [Case and package identity](operations/ACCEPTANCE-v3.3.md#case-3322), then [shared risks](operations/ACCEPTANCE-v3.3.md#entry-3322) |
   | Compare entry costs and outcomes | `matched-entry-comparison` | [Light-task overhead and high-risk outcomes in matched histories](operations/PLAN-v3.3.md#toggle-3322) |
   | Locate current guidance after edits | `guidance-source-change` | [Stable anchors, consumers and open duties](operations/PLAN-v3.3.md#choices-3322) |
