@@ -183,6 +183,14 @@
 
 [跨轮续作与隔离升级](../../research/evaluations/accord-toggle-v1.md#continued-input-3322)核到两边的补充、单独减项和暂停保留。[交互 CLI](../../research/evaluations/accord-toggle-v1.md#conditional-recall-3322)三组交接均需限定外发事实的范围。保留两种撤回措辞的不同结果，未证明现有过渡规则可以退出。
 
+<a id="r308-3322"></a>
+
+**r308 · 2026-12-20。** [双包试验](../../tests/product/test_development.py)中，整图能回读，却无法单查按需生成的清单。`69cc17a3` 改为从同一份已核验的包取文件。清单和三份参考资料逐一比对通过，工作区改动不会替换提交中的来源。旧摘要、渲染器不符和同名文件入库仍被拒绝。图与候选声明共 30 项本地回归通过。用法见[维护图](../architecture.md#planning-3322)。
+
+[适配修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871801999)在 `fda67675` 的 24 项测试通过。原文及三种等价排版通过，九种错误改写被拦，包括引文冒充调用、按输入顺序推断多项效果、提及自动发送和把菜单当作加载凭据。[同次托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/50517946532)中七项因代码和测试总量超限失败，另有两项通过、一项跳过。保留这次结果。对[撤回与交接样本](../../research/evaluations/accord-toggle-v1.md#undo-evidence-3322)分别核工具是否完成、文件后态和答复的事实范围。
+
+相对 `6a253e02`，共享校验减少 283 字节，图查询增加 234 字节，适配测试增加 82 字节，图和候选测试合计减少 205 字节。计入总量的净变化为减少 172 字节。适配构建脚本另增 305 字节。生成包的按需能力说明增至 3,299 字节，常驻规则仍为 1,967 字节。
+
 <a id="cost-3322"></a>
 
 ### 如何同时核预算和维护负担

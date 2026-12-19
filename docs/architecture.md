@@ -1403,6 +1403,12 @@ two endpoints remain in the view. Query results can include isolated nodes.
   from their pinned inputs. Use a checkout with the matching trusted renderer
   to review an earlier version. Local preview builds and untracked copies stay
   outside the historical view.
+  A file focus uses the same verified package snapshot. A tracked file keeps
+  its `<revision>:<path>` locator. For a generated manifest or reference,
+  `sources.focusedFile` gives `generated:<revision>:<path>` and the SHA-256
+  of the rendered bytes. Check the [two-package example](operations/ACCEPTANCE-v3.3.md#r308-3322)
+  before attributing a result to an installed copy.
+
   Omit the focus to see all nodes. Repeat `--label DIMENSION=VALUE`
   to require all specified labels on each selected node. To attach
   an acceptance observation, provide
