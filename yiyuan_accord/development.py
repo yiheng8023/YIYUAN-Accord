@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_object,
                        external_product_references_errors)
 from .guardrails import check_generated_projection, projection_package
+from .obligation_evidence import supplement_basis
 from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, _entry_selection, _independent_obligation,
@@ -947,7 +948,14 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
         raise ValueError("observed obligations differ")
     facts = {**admission.get("currentApplicability", {}), **admission.get("currentParentApplicability", {})}
     extra = admission.get("obligationEvidence", {})
-    standalone = [row for row in extra.values() if "baseCase" not in row]
+    standalone = []
+    for row in extra.values():
+        if "baseCase" not in row:
+            standalone.append(row)
+        elif "evidenceKind" in row or row["baseCase"] not in accepted:
+            raise ValueError("invalid supplementary base")
+        else:
+            supplement_basis(contract, cases[row["baseCase"]], row.get("supportedObligations"))
     if standalone:
         rule = _INDEPENDENT_OBLIGATION_POLICY
         declared = _entry_selection(policy, entries, surfaces.get("modeCatalog"))

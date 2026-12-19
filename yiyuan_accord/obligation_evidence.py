@@ -11,11 +11,39 @@ from pathlib import Path
 import re
 import subprocess
 
+from . import admission as a
+
 
 _ALLOWED = {
     'a02-delegated-managed-selection', 'a02-explicit-policy-native-adoption',
 }
-_SCOPE = 'v33-dynamic-model-routing'
+_MANAGED = 'yiyuan-accord-obligation-execution-evidence/v1'
+
+
+def supplement_basis(contract, case, selected):
+    """Bind supplementary claims to the original case and enabled declaration."""
+    policy = contract['acceptance']['admission']
+    goal, continuity = a._SUPPLEMENTAL_GOAL_POLICY, a._SUPPLEMENTAL_CONTINUITY_POLICY
+    key, scope = case['id'], case['scope']
+    if scope == 'v33-dynamic-model-routing':
+        schema, requirement, allowed = _MANAGED, 'A02', _ALLOWED
+    elif (scope == 'v33-goal-authority-correction' and key == goal['baseCase'] and case['entry'] == 'cx-cli'
+          and policy.get('supplementalGoalEvidence') == goal):
+        schema, requirement, allowed = goal['schema'], 'A01', {goal['obligation']}
+    elif (scope == 'v33-autonomous-continuity' and key == continuity['baseCase']
+          and policy.get('supplementalContinuityEvidence') == continuity):
+        schema, requirement, allowed = continuity['schema'], 'A05', set(continuity['obligations'])
+    else:
+        raise ValueError('undeclared supplementary base')
+    if (not selected or not a._refs(selected, allowed) or not a._impact_eligible(contract, case)
+            or requirement == 'A05' and set(selected) != allowed):
+        raise ValueError('unsupported supplementary outcome')
+    criteria = {o['id']: o['source'] for req in policy['acceptanceRequirements'] if req['id'] == requirement
+                for o in req['outcomeObligations'] if o['scope'] == scope and o['claim'] == 'function'
+                and o['source']['path'] in case['oracleFiles']}
+    if not set(selected) <= criteria.keys():
+        raise ValueError('supplementary criterion mismatch')
+    return schema, criteria
 
 
 def _selected_role_entry(contract, role):
@@ -38,10 +66,6 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     schema = witness.get('schema') if isinstance(witness, dict) else None
     if schema == 'yiyuan-accord-obligation-execution-evidence/v2':
         return _correction(root, witness, contract, subject, budget, now, candidate_time)
-    # Local import keeps the seam internal and reuses the existing bounded source
-    # readers, review policy and canonical identity rather than another verifier.
-    from . import admission as a
-
     def require(value, *codes):
         if not value:
             if codes:
@@ -51,9 +75,8 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     policy = contract['acceptance']['admission']
     goal = schema == a._SUPPLEMENTAL_GOAL_POLICY['schema']
     continuity = schema == a._SUPPLEMENTAL_CONTINUITY_POLICY['schema']
-    managed = schema == 'yiyuan-accord-obligation-execution-evidence/v1'
-    require(managed or goal and policy.get('supplementalGoalEvidence') == a._SUPPLEMENTAL_GOAL_POLICY
-            or continuity and policy.get('supplementalContinuityEvidence') == a._SUPPLEMENTAL_CONTINUITY_POLICY)
+    managed = schema == _MANAGED
+    require(managed or goal or continuity)
     fields = {'schema', 'base', 'obligations', 'execution', 'chain', 'sources', 'quality',
               'knownFailuresAndLimits', 'current', 'differences', 'normativeDifferences', 'reviewBundle'}
     require(set(witness) == (fields | {'invocationEvidence'} if managed else fields))
@@ -63,30 +86,14 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     require(isinstance(key, str) and key in cases and key in records)
     require(key in admitted, 'supplementary-base-case-not-admitted')
     case, record = cases[key], records[key]
-    if continuity:
-        require(key == a._SUPPLEMENTAL_CONTINUITY_POLICY['baseCase'])
-        scope, requirement, allowed = 'v33-autonomous-continuity', 'A05', set(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations'])
-    elif goal:
-        require(key == a._SUPPLEMENTAL_GOAL_POLICY['baseCase'] and case['entry'] == 'cx-cli')
-        scope, requirement, allowed = 'v33-goal-authority-correction', 'A01', {a._SUPPLEMENTAL_GOAL_POLICY['obligation']}
-    else:
-        scope, requirement, allowed = _SCOPE, 'A02', _ALLOWED
-    require(case['scope'] == scope and a._impact_eligible(contract, case) and base['recordSha256'] == a._hash(record))
-    obligations = {row['id']: row for req in policy['acceptanceRequirements'] if req['id'] == requirement
-                   for row in req['outcomeObligations']}
     rows = witness['obligations']
-    require(isinstance(rows, list) and 1 <= len(rows) <= len(allowed))
-    selected = []
-    for row in rows:
-        require(isinstance(row, dict) and set(row) == {'id', 'criterion'})
-        oid = row['id']
-        require(isinstance(oid, str) and oid in allowed and oid in obligations and oid not in selected)
-        obligation = obligations[oid]
-        require(obligation['scope'] == case['scope'] and obligation['claim'] == 'function'
-                and row['criterion'] == obligation['source'] and row['criterion']['path'] in case['oracleFiles'])
-        selected.append(oid)
-    if continuity:
-        require(set(selected) == allowed and witness['knownFailuresAndLimits'])
+    require(isinstance(rows, list) and 1 <= len(rows) <= 3
+            and all(isinstance(row, dict) and set(row) == {'id', 'criterion'} for row in rows))
+    selected = [row['id'] for row in rows]
+    expected, criteria = supplement_basis(contract, case, selected)
+    require(schema == expected and base['recordSha256'] == a._hash(record)
+            and all(row['criterion'] == criteria[row['id']] for row in rows)
+            and (not continuity or witness['knownFailuresAndLimits']))
     sources = witness['sources']
     require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
     refs = _source_references(sources, require)
@@ -281,7 +288,6 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
 
 
 def _historical_contract(root, old, subject, contract, require):
-    from . import admission as a
     require(isinstance(old, dict) and set(old) == {'revision', 'tree'}
             and isinstance(old['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', old['revision']))
     revision = old['revision']
@@ -293,7 +299,6 @@ def _historical_contract(root, old, subject, contract, require):
 
 
 def _continuity_chain(chain, roles, sources, refs, require):
-    from . import admission as a
     bound, proposal, delivery, release, use, cleanup = [node['facts'] for node in chain]
     identity = {'actor', 'host', 'entry', 'profile', 'permissions'}
     writer = roles['executor']['actor']
@@ -327,7 +332,6 @@ def _continuity_chain(chain, roles, sources, refs, require):
 
 def _coordinator_invocation(material, execution, original, origin, sources, refs, require):
     """Check retained bytes with the same parser that prepares native Skill input."""
-    from . import admission as a
     require(isinstance(material, dict) and set(material) == {
         'skillText', 'skillSource', 'policyText', 'policySource', 'permitsCoordinator', 'reviewSources'})
     require(material['permitsCoordinator'] is True and refs(material['reviewSources'], 'source-analysis'))
@@ -368,7 +372,6 @@ def _coordinator_invocation(material, execution, original, origin, sources, refs
 
 def _goal_chain(chain, execution, identity_fields, sources, refs, require):
     """Identity links do not establish genuine ambiguity or useful adoption."""
-    from . import admission as a
     facts = {n['type']: n['facts'] for n in chain}
     bound, incoming = facts['pre-effect-binding'], facts['ordinary-goal-input']
     interpretation, applied = facts['goal-interpretation'], facts['requirements-applied']
@@ -411,7 +414,6 @@ def _goal_chain(chain, execution, identity_fields, sources, refs, require):
 
 def _correction(root, witness, contract, subject, budget, now, candidate_time):
     """Independent consequence only: never a substitute case or CLI admission."""
-    from . import admission as a
 
     def require(value, *codes):
         if not value:
@@ -419,13 +421,14 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
                 raise a._CaseRejection(*codes)
             raise ValueError('unsupported independent correction')
 
-    require(contract['acceptance']['admission'].get('independentObligationEvidence')
-            == a._INDEPENDENT_OBLIGATION_POLICY)
+    policy = contract['acceptance']['admission']
+    rule = a._INDEPENDENT_OBLIGATION_POLICY
+    require(policy.get('independentObligationEvidence') == rule)
     require(set(witness) == {'schema', 'type', 'obligation', 'execution', 'chain', 'sources',
         'quality', 'knownFailuresAndLimits', 'current', 'sourceEpochs', 'reviewBundle'}
-        and witness['type'] == 'independent-native-root-correction-poststate')
-    oid = 'a04-actual-retroactive-correction'
-    obligation = next(o for r in contract['acceptance']['admission']['acceptanceRequirements']
+        and witness['type'] == rule['type'])
+    oid = rule['obligation']
+    obligation = next(o for r in policy['acceptanceRequirements']
                       if r['id'] == 'A04' for o in r['outcomeObligations'] if o['id'] == oid)
     require(witness['obligation'] == obligation and obligation['scope'] == 'v33-systemic-correction'
             and obligation['claim'] == 'function' and obligation['expected'] is True)
@@ -451,7 +454,6 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])
         return package
     current = witness['current']
-    policy = contract['acceptance']['admission']
     require(isinstance(current, dict) and set(current) == {'subject', 'packageSha256', 'context', 'observedAt', 'maxAgeSeconds'}
             and current['subject'] == subject and type(current['maxAgeSeconds']) is int
             and 0 < current['maxAgeSeconds'] <= policy['reviewMaxAgeSeconds']
@@ -531,7 +533,6 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
 
 
 def _quality(contract, quality, negatives, selected, refs, require):
-    from . import admission as a
     axes = {q['id'] for q in contract['systemOptimization']['qualityAxes']}
     require(isinstance(quality, list) and len(quality) == len(axes))
     seen = set()
@@ -562,7 +563,6 @@ def _quality(contract, quality, negatives, selected, refs, require):
 
 
 def _differences(actual, expected, field, refs, require):
-    from . import admission as a
     require(isinstance(actual, list) and len(actual) == len(expected))
     expected = {r[field]: r for r in expected}
     seen = set()
@@ -582,7 +582,6 @@ def _differences(actual, expected, field, refs, require):
 
 
 def _source_references(sources, require):
-    from . import admission as a
     for key, row in sources.items():
         require(a._text(key) and isinstance(row, dict) and set(row) == {'sourceRef', 'sha256', 'kind'}
                 and a._text(row['sourceRef']) and isinstance(row['sha256'], str)
