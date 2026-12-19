@@ -42,13 +42,15 @@ Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`,
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip optional reads only for low-risk tasks with enough evidence. Keep required release, "
-    "completion, evidence and recovery checks even without file edits. Use native read/edit tools for "
-    "named files. In print mode, never use `run_command` or delegate to list files without approval. "
-    "If no read-only listing tool is callable, immediately give a brief limited answer naming the "
-    "missing evidence. Never bypass permissions. Verify digests from bytes. Deliver supported results "
-    "this turn. Empty replies, blocked attempts and unverified outcomes are incomplete. For "
-    "launch-only requests, verified launch suffices. Report execution separately."
+    "Skip optional reads only on low-risk evidenced tasks; keep release/completion/evidence/recovery "
+    "checks without edits. Use native file tools on named files; skip optional `run_command` when "
+    "files suffice or commands are blocked, never pair it with edits, keeping needed authorized "
+    "command checks. Report missing required sources without guessing or editing targets (creating "
+    "a requested new file is fine). In print mode, never run commands or delegate to list unapproved; "
+    "without a listing tool, state missing evidence. Never bypass permissions; verify digests from "
+    "bytes. Match requested brevity without boilerplate. Deliver supported results now "
+    "(empty/blocked/unverified fails); report execution separately; verified launch suffices for "
+    "launch-only asks."
 )
 
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
@@ -57,13 +59,21 @@ Use Antigravity's native tools, workspace `.agents/plugins/`, `.agents/skills/`,
 built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
 `search_marketplace`, and Orchestrator/Executor controls when authorized.
 
-Respect `disable-model-invocation: true` Skills and keep personal permissions
-(`Default`, `Auto`, `Request Review`, `Turbo`), trusted folders, and `~/.gemini/config/config.json`
-user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
-active tools/MCP, or `search_marketplace` without silently installing or editing user settings;
-fall back to available host tools or report the gap explicitly.
+Keep supported explicit Skill invocation (such as host-expanded `/<name>`) distinct from
+sending literal `/<name>` text to a subagent (`invoke_subagent` does not establish expansion);
+never auto-invoke or read hidden `disable-model-invocation: true` bodies, leave unlisted skills
+unknown without widening search, and honor disabled items, author bans, and user exclusions. Keep personal permissions (Desktop presets: `Request Review`, `Auto`, `Turbo` — with `Default`
+merged into `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`, and
+`toolPermission`: `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted
+folders, and `~/.gemini/config/config.json` user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
+CLI overrides (`~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`), active tools/MCP, or
+`search_marketplace` without silently installing, claiming `/<name>` works unless verified, or
+editing user settings; fall back to available host tools or report the gap explicitly.
 
-For delegated or one-shot turns, match what the active entry (CLI, Desktop App, or IDE ACP) exposes. {ANTIGRAVITY_DELIVERY_RULE}
+Treat the official VS Code extension's per-window managed `agy` service separately from
+editors running `agy acp`, and verify permissions, adoption, recovery, and resource ownership
+on the active entry (`agy` CLI, Desktop App, official VS Code extension, or `agy acp` editor).
+For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
 
 ## Transfer responsibility
 
@@ -98,37 +108,36 @@ Class B observable local or remote targets only after confirming the prior write
 active and reading back actual target state; hold Class C non-idempotent external writes with
 narrow target-scoped locks while independent safe work continues.
 
-For cross-entry reuse across `agy` CLI, Desktop App, and VS Code ACP (`agy acp`), reuse core
-evidence only when execution backend and permissions match, and verify entry-specific adoption,
-approval, sandbox, or recovery behavior separately.
+Separate the official VS Code extension's per-window managed `agy` service from editors using
+`agy acp`. Across `agy` CLI, Desktop App, official VS Code extension, and `agy acp` editors,
+reuse core evidence only when execution backend and permissions match, and verify permissions,
+adoption, approval, sandbox, recovery, and owned process/resource boundaries on the active entry
+(do not treat a window-hosted extension service as task-owned residue).
 
 """
 
 ANTIGRAVITY_LIFECYCLE = """
 ## Antigravity entry conditions
 
-Use project-local `.agents/plugins/` for isolated workspace verification, or `~/.gemini/config/plugins/`
-and the Agent Marketplace for persistent user-level setups within user authority.
+Project `.agents/plugins/` alone does not guarantee isolation; check active source when a same-name
+install exists. Use `~/.gemini/config/plugins/` or Marketplace within user authority.
 
-Validate plugin directories with `agy plugin validate <path> --strict --json` before relying
-on them. Manage Desktop plugin toggles through the UI Customizations view rather than hand-editing
-`~/.gemini/config/config.json` while the Desktop Language Server holds the file lock.
+Validate with `agy plugin validate <path> --strict --json`. Toggle Desktop plugins in UI
+Customizations instead of editing `~/.gemini/config/config.json`. On Windows in-use replace locks,
+stop overwriting; exit Desktop and Language Server normally before checks, install, or rollback.
 
-Verify actual plugin loading, Skill discovery, permission preset compatibility, and post-state
-after installation, reload, or removal. Do not overwrite user-owned MCP servers, hooks, or rules.
+Verify loading, Skill discovery, preset fit, and post-state; keep user MCP, hooks, and rules.
 """
 
-ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity Entry Guidance
-
-Accord uses Antigravity tools while preserving user settings and permissions.
+ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
 
 - **Lightweight & one-shot delivery:** {ANTIGRAVITY_DELIVERY_RULE}
-- **Load Skill via `read_file`** (`<skills>` `yiyuan-accord-antigravity` path) on:
-  - Release readiness, completion claims, evidence review, or cleanup: `skills/verify-and-close-outcome/SKILL.md`
+- **Skills (`read_file`):**
+  - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
-  - Interruption recovery, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
-  - Multi-step coordination or capability/subagent choice: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
-- **Host boundaries:** Respect `disable-model-invocation: true`; never edit `~/.gemini/config/config.json` under lock; verify state, not exit codes.
+  - Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
+  - Coordination/capability/subagent: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
+- **Host boundaries:** Allow host-expanded `/<name>`; never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills; leave unlisted unknown (no extra search); honor bans/exclusions; keep `config.json` user-owned; verify state, not exit codes.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 
@@ -195,11 +204,11 @@ def build_package_files():
         "README.md": (
             "# YIYUAN Accord for Google Antigravity\n\n"
             f"This workspace-portable Antigravity candidate packages Accord {version} guidance "
-            "(5 shared Skills plus a lightweight plain-Markdown `rules/AGENTS.md` entry rule with "
-            "zero blocking hooks or Node.js subprocesses) from the shared `product/skill-sources/` inputs.\n\n"
-            "Place this directory under `.agents/plugins/yiyuan-accord-antigravity/` for isolated "
-            "project-level discovery, validate it with `agy plugin validate <dir> --strict --json`, "
-            "and preserve user-owned global rules, settings, and personal permissions.\n"
+            "(5 shared Skills plus a lightweight `rules/AGENTS.md` entry rule, zero blocking hooks "
+            "or Node.js subprocesses) from shared `product/skill-sources/`.\n\n"
+            "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
+            "not guarantee isolation; verify active source with same-name installs), run "
+            "`agy plugin validate <dir> --strict --json`, and preserve user rules and permissions.\n"
         ).encode("utf-8"),
         ENTRY_RULE: ANTIGRAVITY_ENTRY_RULE.encode("utf-8"),
     }
