@@ -1421,12 +1421,17 @@ class ReleaseGraphTests(unittest.TestCase):
         from scripts import build_antigravity_plugin as ag
         with self._graph_repository() as (root, contract, write, commit):
             version = contract["delivery"]["version"]
-            metadata, _, sources, _ = ag.build_package_files()
+            metadata, _, sources, _ = ag.build_package_files(delivery=True)
             sources[ag.METADATA_SOURCE] = ag.json_bytes({**metadata, "version": version})
             for path, data in sources.items():
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_bytes(data)
             _, manifest, _, files = ag.build_package_files(sources, delivery=True)
+            from yiyuan_accord.guardrails import package_sha256
+            codex = contract["delivery"]["hostProjections"][0]
+            codex["packageSha256"] = package_sha256(root, [codex["manifest"], ag.LOGO_SOURCE])
+            self.assertEqual(files[manifest["logo"]], sources[ag.LOGO_SOURCE])
+            self.assertNotIn("logo", ag.build_package_files()[1])
             self.assertEqual(manifest["version"], version)
             package = "plugins/" + ag.PACKAGE
             digest = hashlib.sha256()

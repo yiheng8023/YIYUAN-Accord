@@ -16,12 +16,12 @@ vocabulary. Review descriptions when literal results are insufficient. Use
 visible enabled options if lookup is unavailable. Recheck source, enablement
 and effects when they change.
 
-Own Skill selection within the user's delegation; users need not name Skills or
-time invocation. Reuse the manager and host inventory; distinguish installed,
-enabled, discovered, implicitly matched, selected and executed states. An explicit-only
-default limits implicit matching; it alone does not forbid authorized coordination.
-Apply an enabled Skill within the current delegation. Load a reviewed original
-in this task or attach native Skill input when dispatching. Retain the original
+Select enabled Skills within the user's delegation. User-only Skills require the user's own selection.
+For Skills excluded from implicit matching by default, verify that the host and
+author allow delegated selection. Reuse the manager and host inventory. Distinguish
+installed, enabled, discovered, implicitly matched, selected and executed states.
+Use a reviewed original through a permitted host interface. Attach native Skill
+input when dispatching if that entry supports it. Retain the original
 request, delegation and observed selection. Verify control of the recipient.
 Respect source policy, management ownership, disabled components and user restrictions.
 Existing scoped delegation needs no repeated approval. Read or wrap content only

@@ -1,6 +1,6 @@
 ---
 name: deliver-demand-driven-outcome
-description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation; reuse these duties when already supplied by Accord's entry Hook.
+description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation. Reuse duties already supplied by the current Accord entry.
 ---
 
 # Coordinate the current task
@@ -105,4 +105,4 @@ depends on it, and return to it if new evidence changes the judgment.
 
 If a necessary mechanism or instruction is unavailable, preserve unfinished
 work and use an authorized recovery route. Resume dependent effects after
-verification. Use the host's supported Hook or Skill entry for coordination.
+verification. Use the coordination entry supported by the active host.

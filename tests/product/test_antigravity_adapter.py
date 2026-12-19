@@ -114,7 +114,14 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertIsNotNone(fm, f"missing frontmatter in {skill}")
             self.assertEqual(fm.get("name"), skill)
             self.assertTrue(fm.get("description"))
+            if skill == builder.ENTRY:
+                self.assertNotIn("entry Hook", text)
+                self.assertIn("current Accord entry", text)
+            if skill == "coordinate-capabilities":
+                self.assertIn("User-only Skills require the user's own selection", text)
             if skill == "manage-plugin-lifecycle":
+                self.assertIn("only the identified installation", text)
+                self.assertIn("transition rules", text)
                 self.assertIn("Setup can proceed without a prior installation of Accord.", text)
                 self.assertIn("agy plugin validate <path> --strict --json", text)
             for f in (*BAD, "<!-- accord:", "<!-- /accord", "{{setup_mechanism}}"):
@@ -134,8 +141,9 @@ class AntigravityAdapterTests(unittest.TestCase):
             (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md", ("before releasing responsibility", f"exposes. {DELIVERY}\n",
                 "`Request Review`, `Auto`, `Turbo`", "`accept-edits`", "literal `/<name>`", "establish expansion",
                 "disabled items", pw, "resource ownership"), ("(`Default`,", "IDE ACP")),
-            (builder.LIFECYCLE_SKILL, (*iso, "replace locks", "rollback"), ("isolated workspace",)),
-            ("README.md", iso, ("isolated project-level",)),
+            (builder.LIFECYCLE_SKILL, (*iso, "Windows file lock", "verify the old copy", "rollback",
+                "Preserve shared services"), ("isolated workspace",)),
+            ("README.md", (*iso, "agy plugin list", "Disable or uninstall only"), ("isolated project-level",)),
         ):
             t = (self.package / p).read_text("utf-8")
             for s in must: self.assertIn(s, t)
@@ -187,6 +195,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         for duty in (
             "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
+            "enabled paths", "plugin-relative", "verify the active source",
             "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):

@@ -35,22 +35,21 @@ SHARED_MEMBERS = {
 
 ANTIGRAVITY_ENTRY = """Antigravity discovers workspace and user plugins from `.agents/plugins/` and `~/.gemini/config/plugins/`.
 Reuse the [canonical English guidance](references/meta-guidance.md) if
-already present in your rules. Otherwise read it before applying these duties.
+the active source supplies the same version. Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Apply the guidance within Antigravity's instruction hierarchy and the user's effective permission preset.
 Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`, Orchestrator)
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip optional reads only on low-risk evidenced tasks; keep release/completion/evidence/recovery "
-    "checks without edits. Use native file tools on named files; skip optional `run_command` when "
-    "files suffice or commands are blocked, never pair it with edits, keeping needed authorized "
-    "command checks. Report missing required sources without guessing or editing targets (creating "
-    "a requested new file is fine). In print mode, never run commands or delegate to list unapproved; "
-    "without a listing tool, state missing evidence. Never bypass permissions; verify digests from "
-    "bytes. Match requested brevity without boilerplate. Deliver supported results now "
-    "(empty/blocked/unverified fails); report execution separately; verified launch suffices for "
-    "launch-only asks."
+    "Skip optional reads only for low-risk tasks with evidence. Keep release/completion/evidence/recovery "
+    "checks even without edits. Read named files directly. Skip optional `run_command` when blocked or "
+    "files suffice. Never pair it with edits. Keep needed authorized command checks. Report missing "
+    "required sources without guessing or editing targets (creating a requested new file is fine). "
+    "In print mode, never use commands or delegation for unapproved listings. Report missing listing "
+    "tools. Never bypass permissions. Verify digests from "
+    "bytes. Match requested brevity. Deliver verified results now. Report execution separately. "
+    "Verified launch suffices for launch-only asks."
 )
 
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
@@ -59,6 +58,7 @@ Use Antigravity's native tools, workspace `.agents/plugins/`, `.agents/skills/`,
 built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
 `search_marketplace`, and Orchestrator/Executor controls when authorized.
 
+Leave `disable-model-invocation: true` Skills to the user.
 Keep supported explicit Skill invocation (such as host-expanded `/<name>`) distinct from
 sending literal `/<name>` text to a subagent (`invoke_subagent` does not establish expansion);
 never auto-invoke or read hidden `disable-model-invocation: true` bodies, leave unlisted skills
@@ -122,17 +122,20 @@ ANTIGRAVITY_LIFECYCLE = """
 Project `.agents/plugins/` alone does not guarantee isolation; check active source when a same-name
 install exists. Use `~/.gemini/config/plugins/` or Marketplace within user authority.
 
-Validate with `agy plugin validate <path> --strict --json`. Toggle Desktop plugins in UI
-Customizations instead of editing `~/.gemini/config/config.json`. On Windows in-use replace locks,
-stop overwriting; exit Desktop and Language Server normally before checks, install, or rollback.
+Validate with `agy plugin validate <path> --strict --json`. Use the Desktop Plugins or
+Customizations view for the installed version. Keep `~/.gemini/config/config.json` user-owned.
+On a Windows file lock, stop and verify the old copy. Have the user save work and close the
+owning app or editor normally before replacement, rollback or removal. Preserve shared services.
 
-Verify loading, Skill discovery, preset fit, and post-state; keep user MCP, hooks, and rules.
+Change only the identified installation through its owning interface. Preserve user MCP, hooks,
+Skills and transition rules. Check active rules, Skill discovery, permissions and behavior in
+fresh sessions on each affected entry. Recheck same-name copies after disabling or uninstalling.
 """
 
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
 
 - **Lightweight & one-shot delivery:** {ANTIGRAVITY_DELIVERY_RULE}
-- **Skills (`read_file`):**
+- **Skills:** Verify the active source. Match host-listed enabled paths to these plugin-relative files.
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
   - Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
@@ -166,15 +169,21 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
 
 
 RENDERERS = ("scripts/build_antigravity_plugin.py", "scripts/accord_skill_sources.py")
-SOURCE_PATHS = (*RENDERERS, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
-                "LICENSE", "NOTICE", *SHARED_MEMBERS.values())
+PREVIEW_SOURCES = (*RENDERERS, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
+                   "LICENSE", "NOTICE", *SHARED_MEMBERS.values())
+# Reuse the repository's square brand asset as data. The other adapter and its
+# installed package play no part in the build. Keep local previews unbranded.
+LOGO = "assets/yiyuan-nexus-logo-light.svg"
+LOGO_SOURCE = f"plugins/yiyuan-accord-codex/{LOGO}"
+SOURCE_PATHS = (*PREVIEW_SOURCES, LOGO_SOURCE)
 
 
 def build_package_files(sources=None, *, delivery=False):
     """Render from one source set. Never run a renderer supplied by a Git revision."""
+    paths = SOURCE_PATHS if delivery else PREVIEW_SOURCES
     if sources is None:
-        sources = {name: (ROOT / name).read_bytes() for name in SOURCE_PATHS}
-    elif (sources.keys() != set(SOURCE_PATHS)
+        sources = {name: (ROOT / name).read_bytes() for name in paths}
+    elif (sources.keys() != set(paths)
           or any(sources[name] != (ROOT / name).read_bytes() for name in RENDERERS)):
         raise ValueError("Antigravity package inputs or renderer differ from the reviewed build")
     metadata = json.loads(sources[METADATA_SOURCE])
@@ -189,6 +198,7 @@ def build_package_files(sources=None, *, delivery=False):
         "homepage": metadata["homepage"],
         "repository": metadata["repository"],
         "license": metadata["license"],
+        **({"logo": LOGO} if delivery else {}),
         "keywords": [*metadata["keywords"], "antigravity"],
         "suggestedPrompts": [
             "Review open workspace evidence and verify whether release readiness criteria are met",
@@ -208,9 +218,14 @@ def build_package_files(sources=None, *, delivery=False):
             "or Node.js subprocesses) from shared `product/skill-sources/`.\n\n"
             "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
             "not guarantee isolation; verify active source with same-name installs), run "
-            "`agy plugin validate <dir> --strict --json`, and preserve user rules and permissions.\n"
+            "`agy plugin validate <dir> --strict --json`, and preserve user rules and permissions.\n\n"
+            "Check the active rules in Desktop Plugins or Customizations. For CLI installs, use "
+            "`agy plugin list` or the interactive `/plugin` manager. Disable or uninstall only the "
+            "identified copy. Keep personal settings and transition rules. Verify the result in a new "
+            "session in each affected app, terminal or editor.\n"
         ).encode("utf-8"),
         ENTRY_RULE: ANTIGRAVITY_ENTRY_RULE.encode("utf-8"),
+        **({LOGO: sources[LOGO_SOURCE]} if delivery else {}),
     }
     for name, source in SHARED_MEMBERS.items():
         files[name] = sources[source]
@@ -248,7 +263,7 @@ def delivery_projection(version, digest):
         "packageSha256": digest, "manifest": prefix + "plugin.json",
         "contract": prefix + ENTRY_RULE, "skill": f"{prefix}skills/{ENTRY}/SKILL.md",
         "legalFiles": [prefix + name for name in ("LICENSE", "NOTICE")],
-        "metadataFiles": [prefix + "README.md"], "mechanismFiles": [],
+        "metadataFiles": [prefix + "README.md", prefix + LOGO], "mechanismFiles": [],
         "referenceFiles": [prefix + name for name in (
             *FOUNDATION, "skills/coordinate-capabilities/references/native-capabilities.md")],
         "supportingSkills": [f"{prefix}skills/{name}/SKILL.md" for name in (*SKILLS, "manage-plugin-lifecycle")],
