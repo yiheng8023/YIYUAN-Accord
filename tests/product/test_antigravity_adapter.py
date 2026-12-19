@@ -23,11 +23,7 @@ from scripts import build_antigravity_plugin as builder
 
 
 BAD = ("Settings → Hooks", "claude --plugin-dir", "read_task_input")
-DELIVERY = (
-    "Skip optional reads only for low-risk tasks with enough evidence. Keep required release, completion, evidence and recovery checks even without file edits. "
-    "Use native read/edit tools for named files. In print mode, never use `run_command` or delegate to list files without approval. If no read-only listing tool is callable, immediately give a brief limited answer naming the missing evidence. Never bypass permissions. Verify digests from bytes. "
-    "Deliver supported results this turn. Empty replies, blocked attempts and unverified outcomes are incomplete. For launch-only requests, verified launch suffices. Report execution separately."
-)
+DELIVERY = builder.ANTIGRAVITY_DELIVERY_RULE
 EXPECTED_SKILLS = (
     "deliver-demand-driven-outcome",
     "coordinate-capabilities",
@@ -113,15 +109,12 @@ class AntigravityAdapterTests(unittest.TestCase):
         for skill in EXPECTED_SKILLS:
             skill_path = self.package / "skills" / skill / "SKILL.md"
             self.assertTrue(skill_path.is_file(), f"missing {skill_path}")
-            text = skill_path.read_text(encoding="utf-8")
+            text = skill_path.read_text("utf-8")
             fm = parse_frontmatter(text)
             self.assertIsNotNone(fm, f"missing frontmatter in {skill}")
             self.assertEqual(fm.get("name"), skill)
             self.assertTrue(fm.get("description"))
-            self.assertNotIn("<!-- accord:", text)
-            self.assertNotIn("<!-- /accord", text)
-            self.assertNotIn("{{setup_mechanism}}", text)
-            for f in BAD:
+            for f in (*BAD, "<!-- accord:", "<!-- /accord", "{{setup_mechanism}}"):
                 self.assertNotIn(f, text)
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)", text):
                 if target.startswith(("http://", "https://")):
@@ -130,17 +123,21 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertTrue(resolved.is_file(), f"broken relative link {target} in {skill}")
                 self.assertTrue(resolved.is_relative_to(self.package.resolve()))
 
-        continuity = (self.package / builder.CONTINUITY_SKILL).read_text(encoding="utf-8")
-        self.assertIn("server restart", continuity)
-        self.assertIn("Class B", continuity)
-        self.assertNotIn("proof of execution cessation", continuity)
-        self.assertIn("in-flight", continuity)
-        self.assertIn("may still be active", continuity)
-        self.assertIn("writer termination", continuity)
-        self.assertIn("A lost connection does not establish whether an operation stopped or succeeded.", continuity)
-        reference = (self.package / "skills/coordinate-capabilities/references/native-capabilities.md").read_text(encoding="utf-8")
-        self.assertIn("before releasing responsibility", reference)
-        self.assertIn("exposes. " + DELIVERY + "\n", reference)
+        for p, must, ban in (
+            (builder.CONTINUITY_SKILL, ("server restart", "Class B", "in-flight", "may still be active",
+             "writer termination", "A lost connection does not establish whether an operation stopped or succeeded."),
+             "proof of execution cessation"),
+            (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md",
+             ("before releasing responsibility", f"exposes. {DELIVERY}\n", "`Request Review`, `Auto`, `Turbo`",
+              "`accept-edits`"), "(`Default`,"),
+            (builder.LIFECYCLE_SKILL, ("not guarantee isolation", "same-name", "replace locks", "rollback"),
+             "isolated workspace"),
+            ("README.md", ("not guarantee isolation", "same-name"), "isolated project-level"),
+        ):
+            t = (self.package / p).read_text("utf-8")
+            for s in must:
+                self.assertIn(s, t)
+            self.assertNotIn(ban, t)
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
@@ -184,8 +181,15 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertIn(rel, text)
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
         self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
-        self.assertIn("- **Lightweight & one-shot delivery:** " + DELIVERY + "\n", text)
-        self.assertIn("server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
+        self.assertIn(f"- **Lightweight & one-shot delivery:** {DELIVERY}\n", text)
+        for duty in (
+            "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
+            "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
+            "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
+            "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
+        ):
+            self.assertIn(duty, text.lower())
+        self.assertIn("Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)
 
