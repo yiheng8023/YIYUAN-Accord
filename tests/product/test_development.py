@@ -27,7 +27,7 @@ from yiyuan_accord.development import (
 ROOT = Path(__file__).resolve().parents[2]
 V4_REVISION = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88"
 # Selected patches from PLAN r101 through r237, including frozen baselines.
-SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 22))
+SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 23))
 
 
 def historical_development():
@@ -341,6 +341,7 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(foundation('3.3.21-dev.1+fixture'), final)
         current = foundation('3.3.21-dev.2+fixture')
         self.assertEqual(current, foundation('3.3.21'))
+        self.assertEqual(current, foundation('3.3.22-dev.1'))
         self.assertNotIn('originalSource', current)
         self.assertEqual((current['sourceLanguage'], current['translationLanguage']), ('en', 'zh-CN'))
         self.assertEqual(final['sourceSha256'], 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234')
@@ -1260,7 +1261,8 @@ class ReleaseGraphTests(unittest.TestCase):
         source = "plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs"
         view = self._view(focus=source)
         revision = view["subject"]["revision"]
-        raw = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{source}"])
+        raw = subprocess.check_output(["git", "show", f"{revision}:{source}"], cwd=ROOT,
+                                      env=owned_git_environment(), timeout=30)
         self.assertEqual(view["sources"]["focusedFile"], {
             "locator": f"{revision}:{source}", "sha256": hashlib.sha256(raw).hexdigest()})
         policy = self._contract(revision)["acceptance"]["admission"]
@@ -1376,9 +1378,9 @@ class ReleaseGraphTests(unittest.TestCase):
                 return hashlib.sha256(source).hexdigest()
 
             git("init")
-            manifest = "plugins/codex/.codex-plugin/plugin.json"
+            manifest = "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json"
             version = "3.3.20-dev.48+r194"
-            manifest_sha = write(root / manifest, {"version": version})
+            manifest_sha = write(root / manifest, {"name": "yiyuan-accord-codex", "version": version})
             package_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(manifest_sha)).hexdigest()
             declaration = {"schema": development.CURRENT_SCHEMA,
                 "scopes": [{"id": "ordinary", "claims": ["function", "lifecycle"]},
@@ -1389,12 +1391,12 @@ class ReleaseGraphTests(unittest.TestCase):
                     "outcomeObligations": [{"id": "result", "scope": "ordinary", "claim": "function"}]}]}
             contract = {"schema": development.V5_SCHEMA, "productId": "test-accord",
                 "acceptance": {"admission": declaration}, "delivery": {"version": version,
-                    "hostProjections": [{"id": "codex", "manifest": manifest,
+                    "hostProjections": [{"id": "codex", "manifest": manifest, "packageId": "yiyuan-accord-codex",
                                          "packageSha256": package_sha, "packageVersion": version}]}}
 
-            def commit():
+            def commit(*paths):
                 write(root / DEVELOPMENT_FILE, contract)
-                git("add", DEVELOPMENT_FILE, "plugins")
+                git("add", DEVELOPMENT_FILE, "plugins", *paths)
                 git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                     "commit", "--quiet", "-m", "Declare graph sources")
                 return {"revision": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}")}
@@ -1415,19 +1417,96 @@ class ReleaseGraphTests(unittest.TestCase):
                 self.assertEqual([n["properties"]["state"] for n in view["nodes"]], states)
                 self.assertIsNone(view["acceptance"])
 
+    def test_generated_package_uses_only_revision_sources(self):
+        from scripts import build_antigravity_plugin as ag
+        with self._graph_repository() as (root, contract, write, commit):
+            version = contract["delivery"]["version"]
+            metadata, _, sources, _ = ag.build_package_files(delivery=True)
+            sources[ag.METADATA_SOURCE] = ag.json_bytes({**metadata, "version": version})
+            for path, data in sources.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(data)
+            _, manifest, _, files = ag.build_package_files(sources, delivery=True)
+            from yiyuan_accord.guardrails import package_sha256
+            codex = contract["delivery"]["hostProjections"][0]
+            codex["packageSha256"] = package_sha256(root, [codex["manifest"], ag.LOGO_SOURCE])
+            self.assertEqual(files[manifest["logo"]], sources[ag.LOGO_SOURCE])
+            self.assertNotIn("logo", ag.build_package_files()[1])
+            self.assertEqual(manifest["version"], version)
+            package = "plugins/" + ag.PACKAGE
+            digest = hashlib.sha256()
+            for name, data in sorted(files.items()):
+                digest.update(f"{package}/{name}".encode() + b"\0" + hashlib.sha256(data).digest())
+            projection = ag.delivery_projection(version, digest.hexdigest())
+            contract["delivery"]["hostProjections"].append(projection)
+            contract["acceptance"]["admission"]["requiredHosts"] = ["codex", "antigravity"]
+            contract["cycle"] = {"qualificationHosts": [], "existingHosts": ["antigravity", "codex"]}
+            original = commit(*sources)["revision"]
+            def check_static():
+                errors = []
+                details = control.validate_host_projection(root, projection, {}, "yiyuan-accord",
+                    {"repository": metadata["repository"]}, errors, control._read_json, control.GOLDEN_TASKS_FILE)
+                self.assertEqual(details["staticReady"], not errors)
+                self.assertEqual(details["behaviorEvidenceState"], "unverified")
+                return errors
+            self.assertFalse(check_static())
+            shadow = root / package
+            shadow.mkdir()
+            self.assertTrue(check_static())
+            self._view(root, revision=original)
+            with patch.object(ag, "ROOT", root), self.assertRaisesRegex(ValueError, "shadow"):
+                ag.build(root / "shadowed", delivery=True)
+            self.assertFalse((root / "shadowed").exists())
+            shadow.rmdir()
+            skill = root / ag.ENTRY_SOURCE
+            skill.write_bytes(skill.read_bytes() + b"Changed duty\n")
+            self.assertTrue(check_static())
+            view = self._view(root)
+            self.assertEqual(view["subject"]["packageSha256ByHost"]["antigravity"], digest.hexdigest())
+            with patch.object(ag, "ROOT", root):
+                built = ag.build(root / "release", delivery=True)
+                self.assertEqual({p.relative_to(built).as_posix(): p.read_bytes()
+                                  for p in built.rglob("*") if p.is_file()}, files)
+                record = json.loads((root / "release/build.json").read_bytes())
+                self.assertEqual(record["subject"]["revision"], original)
+                self.assertEqual(record["packageSha256"], digest.hexdigest())
+                self.assertEqual(record["sources"], {k: hashlib.sha256(v).hexdigest() for k, v in sources.items()})
+            commit(ag.ENTRY_SOURCE)
+            self.assertFalse(query_release_graph(root)["valid"])
+            with patch.object(ag, "ROOT", root), self.assertRaises(ValueError):
+                ag.build(root / "stale", delivery=True)
+            self.assertFalse((root / "stale").exists())
+            skill.write_bytes(sources[ag.ENTRY_SOURCE])
+            renderer = "scripts/build_antigravity_plugin.py"
+            (root / renderer).write_bytes(b"raise SystemExit()\n")
+            commit(ag.ENTRY_SOURCE, renderer)
+            self.assertFalse(query_release_graph(root)["valid"])
+            (root / renderer).write_bytes(sources[renderer])
+            write(root / package / "plugin.json", manifest)
+            commit(renderer)
+            self.assertFalse(query_release_graph(root)["valid"])
+            self.assertEqual(self._view(root, revision=original)["subject"], view["subject"])
+
+    def _two_packages(self, root, contract, write):
+        hosts = contract["delivery"]["hostProjections"]
+        package = "yiyuan-accord-claude"
+        manifest = f"plugins/{package}/.claude-plugin/plugin.json"
+        digest = write(root / manifest, {"name": package, "version": contract["delivery"]["version"]})
+        second_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(digest)).hexdigest()
+        hosts.append({**hosts[0], "id": "claude-code", "packageId": package,
+                      "manifest": manifest, "packageSha256": second_sha})
+        return hosts
+
     def test_release_graph_pins_each_package_before_filtering(self):
         with self._graph_repository() as (root, contract, write, commit):
-            hosts = contract["delivery"]["hostProjections"]
-            manifest = "plugins/second/plugin.json"
-            digest = write(root / manifest, {"version": contract["delivery"]["version"]})
-            second_sha = hashlib.sha256(manifest.encode() + b"\0" + bytes.fromhex(digest)).hexdigest()
-            hosts.append({**hosts[0], "id": "second", "manifest": manifest, "packageSha256": second_sha})
+            hosts = self._two_packages(root, contract, write)
+            manifest, second_sha = hosts[1]["manifest"], hosts[1]["packageSha256"]
             commit()
-            view = self._view(root, focus="host-projection:second")
+            view = self._view(root, focus="host-projection:claude-code")
             self.assertIsNone(view["acceptance"])
             self.assertNotIn("packageSha256", view["subject"])
             self.assertEqual(view["subject"]["packageSha256ByHost"],
-                             {"codex": hosts[0]["packageSha256"], "second": second_sha})
+                             {"codex": hosts[0]["packageSha256"], "claude-code": second_sha})
             edge, = view["edges"]
             self.assertEqual(edge["to"], "file:" + manifest)
             self.assertEqual(edge["sourceRefs"][0]["pointer"], "/delivery/hostProjections/1/manifest")
@@ -1435,14 +1514,113 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertIn("host-specific admission", unbound["error"])
             second = hosts[1]
             for change in ({"packageSha256": hosts[0]["packageSha256"]}, {"id": "codex"},
-                           {"referenceFiles": [hosts[0]["manifest"]]}, {**hosts[0], "id": "second"}):
+                           {"referenceFiles": [hosts[0]["manifest"]]}, {**hosts[0], "id": "claude-code"},
+                           {"skill": hosts[0]["manifest"]}, {"contract": hosts[0]["manifest"]}):
                 hosts[1] = {**second, **change}
                 commit()
-                self.assertFalse(query_release_graph(root, labels=["host=codex"])["valid"])
+                with self.subTest(change=change):
+                    self.assertFalse(query_release_graph(root, labels=["host=codex"])["valid"])
             hosts[1] = second
-            contract["cycle"] = {"qualificationHosts": ["second"]}
+            hosts[0]["id"], hosts[1]["id"] = "claude-code", "codex"
             commit()
             self.assertFalse(query_release_graph(root)["valid"])
+            hosts[0]["id"], hosts[1]["id"] = "codex", "claude-code"
+            contract["cycle"] = {"qualificationHosts": ["claude-code"]}
+            commit()
+            self.assertFalse(query_release_graph(root)["valid"])
+
+    def _observation(self, subject, version, packages, cases):
+        common = {"acceptedCases": cases, "progress": {"casesAccepted": len(cases), "requirementsComplete": 1,
+                  "coverageTotal": 1, "coverageVerified": 1}, "candidateEligible": True}
+        report = {"valid": True, "productId": "test-accord", "release": version,
+            "hostChecks": {host: {"identity": {"packageSha256": sha}} for host, sha in packages.items()},
+            "evidenceAdmission": {**common, "functionalCompletion": True, "errors": [],
+                "acceptanceRequirements": {"A01": {"complete": True, "missingObligations": [],
+                   "missingObligationReasons": {}, "missingScopes": {"function": []}}}}}
+        receipt = {"threadId": "current-thread", "turnId": "current-turn", "inputCount": 1,
+                   "promptSha256": "3" * 64, "epoch": "current-input", "revision": 1, "checkpointSha256": "a" * 64}
+        readback = {**common, "subject": subject, "projectionMatchesOfficial": True,
+            "scopeSha256": "b" * 64, "observedObligations": ["result"],
+            "phases": [{"phase": "observe", "root": receipt, "nonce": "c" * 32,
+                        "nativeSha256": "d" * 64, "controlSha256": "e" * 64},
+                       {"phase": "recheck", "root": receipt, "nonce": "f" * 32,
+                        "nativeSha256": "1" * 64, "controlSha256": "2" * 64}],
+            "obligationCount": 1}
+        return report, readback
+
+    def test_observed_cases_bind_each_entry_before_filtering(self):
+        with self._graph_repository() as (root, contract, write, commit):
+            hosts = self._two_packages(root, contract, write)
+            policy = contract["acceptance"]["admission"]
+            packages = {p["id"]: p["packageSha256"] for p in hosts}
+            policy["requiredHosts"] = list(packages)
+            policy["cases"] = []
+            bindings = {}
+            entries = []
+            for scope, host in zip(policy["scopes"], packages, strict=True):
+                entry = host + "-cli"
+                entries.append({"id": entry, "host": host})
+                scope.update(host=host, entry=entry)
+                policy["cases"].append({"id": host, "scope": scope["id"], "host": host,
+                                        "entry": entry, "claims": ["function"]})
+                bindings[host] = {"host": host, "entry": entry, "packageSha256": packages[host]}
+            contract["capabilityMap"] = {"entrySurfaces": {"rows": entries}}
+            run = root / "run"
+            def view():
+                sha = write(run / "report.json", report)
+                pin = write(run / "readback.json", {**readback, "reportSha256": sha})
+                return query_release_graph(root, run=run, report_sha256=sha, readback_sha256=pin,
+                                           labels=["host=codex"])
+
+            for _ in range(2):
+                hosts.reverse()
+                report, readback = self._observation(commit(), contract["delivery"]["version"],
+                                                     packages, list(bindings))
+                report["evidenceAdmission"]["caseBindings"] = copy.deepcopy(bindings)
+                readback.update(caseBindings=copy.deepcopy(bindings), obligationToCase={"result": ["codex"]})
+                observed = view()
+                self.assertTrue(observed["valid"], observed.get("error"))
+                self.assertEqual(observed["acceptance"]["hosts"], sorted(packages))
+                for owner in (report["evidenceAdmission"], readback):
+                    for key in ("entry", "packageSha256", "host"):
+                        owner["caseBindings"]["claude-code"][key] = bindings["codex"][key]
+                        self.assertFalse(view()["valid"])
+                        owner["caseBindings"] = copy.deepcopy(bindings)
+                evidence = report["evidenceAdmission"]
+                evidence["obligationEvidence"] = {"extra": {"baseCase": "claude-code",
+                    "current": {"subject": readback["subject"], "packageSha256": packages["codex"]}}}
+                self.assertFalse(view()["valid"])
+                del evidence["obligationEvidence"]
+                evidence["obligationEvidence"] = {"extra": {"entry": "unknown",
+                    "current": {"subject": readback["subject"], "packageSha256": packages["codex"]}}}
+                self.assertIn("undeclared entry", view()["error"])
+                del evidence["obligationEvidence"]
+                readback["obligationToCase"]["result"] = ["claude-code"]
+                self.assertFalse(view()["valid"])
+                readback["obligationToCase"]["result"] = ["codex"]
+                del report["hostChecks"]["claude-code"]
+                self.assertFalse(view()["valid"])
+
+            hosts.pop()
+            policy["cases"].pop()
+            policy["requiredHosts"] = ["codex"]
+            report, readback = self._observation(commit(), contract["delivery"]["version"],
+                                                 {"codex": packages["codex"]}, ["codex"])
+            self.assertTrue(view()["valid"])
+            readback["obligationToCase"] = {"result": ["codex"]}  # Single-host 3.3.21
+            self.assertTrue(view()["valid"])
+            report["evidenceAdmission"]["obligationToCase"] = {"result": ["claude-code"]}
+            self.assertFalse(view()["valid"])
+            del report["evidenceAdmission"]["obligationToCase"]
+            readback["obligationToCase"]["result"] = ["claude-code"]
+            self.assertFalse(view()["valid"])
+            readback["obligationToCase"]["result"] = ["codex"]
+            readback["caseBindings"] = {"codex": bindings["codex"]}
+            self.assertFalse(view()["valid"])
+            report["evidenceAdmission"]["caseBindings"] = readback["caseBindings"]
+            self.assertTrue(view()["valid"])
+            readback["caseBindings"] = {"codex": bindings["claude-code"]}
+            self.assertFalse(view()["valid"])
 
     def test_release_graph_rechecks_pinned_sources_and_keeps_isolated_nodes(self):
         with self._graph_repository() as (root, contract, write, commit):
@@ -1468,24 +1646,10 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertEqual(file["properties"]["behavioralImpact"], "unknown")
 
             run = root / "run"
-            common = {"acceptedCases": ["example"], "progress": {"casesAccepted": 1, "requirementsComplete": 1,
-                        "coverageTotal": 1, "coverageVerified": 1},
-                      "candidateEligible": True}
+            report, readback = self._observation(subject, version, {"codex": package_sha}, ["example"])
             report_path = run / "report.json"
-            report_sha = write(report_path, {"valid": True, "productId": "test-accord", "release": version,
-                "hostChecks": {"codex": {"identity": {"packageSha256": package_sha}}},
-                "evidenceAdmission": {**common, "functionalCompletion": True, "errors": [],
-                    "acceptanceRequirements": {"A01": {"complete": True, "missingObligations": [],
-                       "missingObligationReasons": {}, "missingScopes": {"function": []}}}}})
-            receipt = {"threadId": "current-thread", "turnId": "current-turn", "inputCount": 1,
-                       "promptSha256": "3" * 64, "epoch": "current-input", "revision": 1, "checkpointSha256": "a" * 64}
-            readback = {**common, "subject": subject, "reportSha256": report_sha, "projectionMatchesOfficial": True,
-                "scopeSha256": "b" * 64, "observedObligations": ["result"],
-                "phases": [{"phase": "observe", "root": receipt, "nonce": "c" * 32,
-                            "nativeSha256": "d" * 64, "controlSha256": "e" * 64},
-                           {"phase": "recheck", "root": receipt, "nonce": "f" * 32,
-                            "nativeSha256": "1" * 64, "controlSha256": "2" * 64}],
-                "obligationCount": 1}
+            readback["reportSha256"] = report_sha = write(report_path, report)
+            receipt = readback["phases"][0]["root"]
             readback_path = run / "readback.json"
             pins = {"report_sha256": report_sha, "readback_sha256": write(readback_path, readback)}
             observed = self._view(root, run=run, focus="A01", **pins)
@@ -1543,6 +1707,52 @@ class SuccessorDevelopmentTests(unittest.TestCase):
 
     def errors(self, contract):
         return development_contract_errors(contract, self.tasks)
+
+    def test_selected_package_does_not_inherit_other_hosts_coverage(self):
+        from scripts import build_antigravity_plugin as ag
+        cycle = self.contract["cycle"]
+        host = "antigravity"
+        delivery = self.contract["delivery"]
+        cycle["existingHosts"] = [host, "codex"]
+        cycle["priorityHosts"] = ["chatgpt", "codex", host]
+        cycle["qualificationHosts"] = [h for h in cycle["qualificationHosts"] if h != host]
+        delivery["hostProjections"] = [p for p in delivery["hostProjections"] if p["id"] == "codex"]
+        delivery["hostProjections"].insert(0, ag.delivery_projection(delivery["version"], "a" * 64))
+        policy = self.contract["acceptance"]["admission"]
+        policy["requiredHosts"] = [host, "codex"]
+        rows = self.contract["capabilityMap"]["entrySurfaces"]["rows"]
+        rows.append({"host": host, "id": "example-editor", "name": "VS Code",
+                     "officialSource": "https://antigravity.google/docs/ide/extensions/vscode/",
+                     "execution": "local service", "environment": "editor", "observation": "fixture",
+                     "currentEffect": "unverified"})
+        self.assertEqual(self.errors(self.contract), [])
+        report = admission.assess_development_evidence(ROOT, self.contract, None)
+        self.assertFalse(report["candidateEligible"])
+        self.assertTrue(report["productCoverage"][host]["duties"])
+        rows[-1]["officialSource"] = "https://developers.openai.com/codex/"
+        self.assertTrue(self.errors(self.contract))
+
+    def test_delivery_cannot_skip_a_host_or_count_a_preview(self):
+        contract = self.contract
+        projections = contract["delivery"]["hostProjections"]
+        previews = contract["cycle"]["qualificationHosts"]
+        self.assertFalse(admission.admission_contract_errors(contract))
+        for group, extra in ((previews, projections[0]["id"]), (projections, projections[0]),
+                             (projections, {**projections[0], "id": "unassessed"})):
+            group.append(extra)
+            with self.subTest(extra=extra if isinstance(extra, str) else extra["id"]):
+                self.assertTrue(admission.admission_contract_errors(contract))
+            group.pop()
+
+    def test_root_manifest_cannot_claim_sibling_package_files(self):
+        host = next(p for p in self.contract["delivery"]["hostProjections"] if p["id"] == "codex")
+        original = host["manifest"]
+        host.update(packageId="yiyuan-accord-antigravity",
+                    manifest="plugins/yiyuan-accord-antigravity/plugin.json")
+        for case in self.contract["acceptance"]["admission"]["cases"]:
+            if "packageFiles" in case:
+                case["packageFiles"] = [host["manifest"] if f == original else f for f in case["packageFiles"]]
+        self.assertTrue(admission.admission_contract_errors(self.contract))
 
     def test_entry_responsibilities_bind_their_own_consequences(self):
         from yiyuan_accord.admission import admission_contract_errors
@@ -1613,7 +1823,7 @@ class SuccessorDevelopmentTests(unittest.TestCase):
                 candidate['cycle']['versionState'] = ('final-candidate-not-publication-proof'
                     if frozen else 'development-target-not-published')
                 candidate['cycle']['targetVersion'] = target
-                if target != '3.3.21':
+                if target not in ('3.3.21', '3.3.22'):
                     candidate['cycle'].pop('qualificationHosts')
                     candidate['cycle']['additionalHostAdaptation'] = 'deferred'
                     scope = candidate['authority']['scope']

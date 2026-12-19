@@ -237,11 +237,24 @@ This example needs a POSIX shell or PowerShell 7+ and the Antigravity CLI.
 
 ```sh
 python -B scripts/build_antigravity_plugin.py --plugin-dir ../accord-antigravity &&
-agy plugin validate --strict ../accord-antigravity
+agy plugin validate ../accord-antigravity --strict --json
 ```
 
 Validation leaves the preview uninstalled. The builder's `--output` option
 creates a parent directory containing the plugin and build records.
+Check the active source in a fresh session before attributing a result to the
+preview. A project copy under `.agents/plugins/` can share a name with an
+installed plugin. If the host cannot identify the copy in use, keep the result
+unattributed. On Windows, save work and exit Desktop and its language server
+normally before replacing a loaded copy. If the host reports a lock, stop and
+verify the installed files and settings before any retry.
+Use the [discovery manifest](https://antigravity.google/docs/customization-discovery/)
+only at the scope it controls. Excluding a plugin by name can hide both
+copies. In [isolated ACP trials](../research/evaluations/accord-toggle-v1.md#antigravity-isolation-3322)
+we excluded two individual global rule files while retaining a third
+rule and the project's plugin commands. Verify other entries separately.
+
+[Desktop, CLI, VS Code and ACP results](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) ·
 [Loading and scope observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter)
 
 **Read-only directory reviews.** A user can name a folder and ask a question,
@@ -1292,6 +1305,70 @@ two endpoints remain in the view. Query results can include isolated nodes.
   separately from the Claude wording that script supplies. These links guide
   a source review. They do not imply that a host loads the helper at run time.
 
+  <a id="planning-3322"></a>
+
+  **Shared behavior and host integration.** Similar problems can require
+  different implementations. Share the decision when its inputs, meaning
+  and failure conditions agree. If two entries use the same host facility,
+  keep that integration in the host adapter. Recheck whatever the entry
+  changes, including who can grant permission and where results appear.
+
+  | Responsibility | Shared decision | What stays local |
+  | --- | --- | --- |
+  | Package identity | Bind the host, version, exact members and digest to one source revision | How to locate a checked-in package or reproduce generated files |
+  | Skill selection | Respect the author's policy, the user's delegation and evidence of actual use | Discovery, supported invocation and how each entry identifies its caller |
+  | Recovery and release | Preserve holds, avoid replay and release only owned resources | Resume signals, approvals, caches and the host's lifecycle controls |
+
+  A package digest can support several entries. A successful action in one
+  entry cannot establish the same action in another. Trace [Desktop, CLI and
+  IDE adoption](operations/ACCEPTANCE-v3.3.md#handover-3322) separately. When a
+  host changes its manifest layout, update its package reader and retest the
+  resulting membership. When an ownership rule changes, recheck every consumer.
+
+  For a declared Antigravity package, run
+  `python -B -m scripts.build_antigravity_plugin --delivery --output <new-directory>`
+  from the repository root. The command pins HEAD, reads the exact source
+  members and checks the renderer against the same revision. It rejects
+  a shadow package at the generated path, including an untracked directory.
+  The outer `build.json` records
+  the commit, tree, source digests, member digests and package digest.
+  Only the plugin directory belongs to the installable package. The
+  default command still builds a preview. The current projection keeps
+  Antigravity in qualification, so the delivery command stops before writing.
+
+  At `78c1e8ab`, the local preview renders 13 files from 12 inputs. The
+  delivery renderer adds a packaged square logo and updates the manifest
+  and README. The extra input is the repository's existing brand asset,
+  pinned like other build inputs. The rendered plugin uses its own copy
+  and requires no Codex installation. Check each digest separately.
+  [Google's plugin guide](https://antigravity.google/docs/build-plugins/)
+  distinguishes local validation from marketplace requirements.
+
+  The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) and
+  [five additional choices](operations/PLAN-v3.3.md#choices-3322) share the
+  scenario nodes below. For example, run
+  `python -B -m yiyuan_accord release-graph --revision HEAD --focus scenario:save-before-loss --json`.
+  Inspect the trigger, required effect, failure oracle and linked duties.
+  Follow a duty with `--focus duty:context-and-task-continuity` to compare
+  saving with staying in place and transferring responsibility.
+
+  | Decision to review | Scenario key | Evidence to seek |
+  | --- | --- | --- |
+  | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
+  | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
+  | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
+  | Select a Skill on behalf of a user | `conditional-alignment-and-discovery` | [Source policy, permitted caller and actual recipient](operations/ACCEPTANCE-v3.3.md#selection-3322) |
+  | Review changes to a host adapter | `mid-task-host-drift` | [Shared code, adapters, tests and generated files under the same total budget](operations/ACCEPTANCE-v3.3.md#cost-3322) |
+  | Qualify a single entry | `single-entry-qualification` | [Case and package identity](operations/ACCEPTANCE-v3.3.md#case-3322), then [shared risks](operations/ACCEPTANCE-v3.3.md#entry-3322) |
+  | Compare entry costs and outcomes | `matched-entry-comparison` | [Light-task overhead and high-risk outcomes in matched histories](operations/PLAN-v3.3.md#toggle-3322) |
+  | Locate current guidance after edits | `guidance-source-change` | [Stable anchors, consumers and open duties](operations/PLAN-v3.3.md#choices-3322) |
+  | Reuse host capabilities and release task resources | `task-exposure-and-reuse` | [Owned allocations released, shared consumers still served, active writers and recovery material protected](operations/ACCEPTANCE-v3.3.md#resources-3322) |
+
+  These nodes come from `environmentControl.adaptationScenarios`. A duty
+  link identifies what to check. Only an explicit scope or case selection
+  establishes direct coverage. Keep unselected scenarios visible without
+  attaching a verdict or changing the released package.
+
   To follow a host over time, compare `--label host=pi` at two Git
   revisions. Each view uses that revision's declarations. In 3.3.20 Pi
   was a candidate for distribution. The 3.3.21 plan selected it for
@@ -1307,20 +1384,29 @@ two endpoints remain in the view. Query results can include isolated nodes.
   against the same Git revision before filtering, with a shared read budget.
   A single package retains `subject.packageSha256`. Multiple disjoint
   packages use `subject.packageSha256ByHost` keyed by host ID.
-  This view reads committed files. Generated previews stay outside it.
+  This view reads committed files and reconstructs declared generated packages
+  from their pinned inputs. Use a checkout with the matching trusted renderer
+  to review an earlier version. Local preview builds and untracked copies stay
+  outside the historical view.
   Omit the focus to see all nodes. Repeat `--label DIMENSION=VALUE`
   to require all specified labels on each selected node. To attach
   an acceptance observation, provide
   `--run`, `--report-sha256` and `--readback-sha256` from the owning review.
-  For a single package the command matches the Git subject and package
-  against the pinned report and its initial and repeat readback. With
-  multiple packages, the graph rejects `--run` until observations can be
-  bound to individual hosts. `acceptance.host` identifies the package
-  covered by the summary. The graph rejects `--run` if the selection
+  Match the Git subject and every package against the pinned report and
+  both readback phases. Single-package summaries retain `acceptance.host`.
+  With multiple packages, `acceptance.hosts` lists the full scope. Require
+  matching `caseBindings` from the admission report and independent readback
+  for every admitted case whenever multiple packages participate or either
+  record declares these bindings. Verify `host`, `entry` and `packageSha256`.
+  The readback maps each observed obligation to admitted cases through
+  `obligationToCase`. Their scope and claim must match the criterion.
+  Verify ownership before filtering. The graph rejects `--run` if the selection
   is empty or contains only planning nodes. Assess release eligibility
   separately.
-  Older readbacks may leave individual obligation verdicts attributable
-  only to the report.
+  A legacy single-package record may omit case bindings. Check any explicit
+  obligation mapping against the declared cases even then. If both records
+  provide the mapping they must agree. Some historical obligation verdicts
+  remain attributable only to the report.
   A declaration-only query leaves acceptance unobserved.
 - From a bound root Codex task, call Accord `inspect_task_state` with the exact
   task `cwd` and `applicationGraph: true`. An observed graph references the

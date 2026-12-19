@@ -20,9 +20,11 @@ except ImportError:  # unittest discovery loads this directory as top-level modu
     from test_codex_capabilities import owned_process, owned_run
 
 try:
-    from .test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record, write_fixture_json
+    from .test_native_state_mcp import (NativeStateMcpFixture, append_assistant_padding,
+                                      assert_fields, rollout_record, write_fixture_json)
 except ImportError:
-    from test_native_state_mcp import NativeStateMcpFixture, append_assistant_padding, rollout_record, write_fixture_json
+    from test_native_state_mcp import (NativeStateMcpFixture, append_assistant_padding,
+                                      assert_fields, rollout_record, write_fixture_json)
 
 
 SCENARIO = r'''
@@ -225,13 +227,15 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertIsNone(result["error"])
         self.assertEqual(result["state"]["phase"], "completed")
         self.assertTrue(result["closed"])
-        self.assertEqual(result["state"]["source"]["threadId"], "external-root")
-        self.assertEqual(result["state"]["writerThreadId"], "fresh-target")
+        assert_fields(self, result, {
+            'state.source.threadId': 'external-root', 'state.writerThreadId': 'fresh-target',
+        })
         turns = [x for x in result["calls"] if x["method"] == "turn/start"]
         self.assertEqual(len(turns), 3)
         self.assertEqual(turns[2]["params"]["input"][0]["text"], "Finish remaining review.")
-        self.assertEqual(result["state"]["release"]["kind"], "cooperative-duty-release")
-        self.assertEqual(result["state"]["postReleaseTurn"]["turnId"], "turn-3")
+        assert_fields(self, result, {
+            'state.release.kind': 'cooperative-duty-release', 'state.postReleaseTurn.turnId': 'turn-3',
+        })
         self.assertEqual(result["scope"], {"settled": True, "revision": result["state"]["revision"],
                                            "writerThreadId": "fresh-target", "activeTransferId": None})
         self.assertTrue(all(x["params"].get("threadId") != "external-root" for x in result["calls"]))
@@ -245,24 +249,25 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertEqual(binding['inputOrigin'], 'controller-delegated')
         self.assertEqual(binding['target']['threadId'], intake['threadId'])
         self.assertEqual(binding['target']['cwd'], str(ROOT))
-        self.assertEqual(binding['source']['checkpoint'], state['basis'])
-        self.assertEqual(binding['scopeRef'], state['scopeRef'])
+        assert_fields(self, binding, {'source.checkpoint': state['basis'], 'scopeRef': state['scopeRef']})
         self.assertEqual(binding['authorization'], {
             'sourceRef': 'reviewed-user-intent', 'prepareEvidenceRef': 'independent-prepare',
             'targetCreatedEvidenceRef': 'independent-target-created', 'quiescenceEvidenceRef': 'independent-drain-1',
         })
         projection = json.dumps(intake['input'], ensure_ascii=False, separators=(',', ':')).encode()
         self.assertEqual(binding['receipt']['inputSha256'], hashlib.sha256(projection).hexdigest())
-        self.assertEqual(binding['receipt']['itemId'], 'user-item-1')
-        self.assertEqual(binding['receipt']['requestRef']['method'], 'turn/start')
+        assert_fields(self, binding, {
+            'receipt.itemId': 'user-item-1', 'receipt.requestRef.method': 'turn/start',
+        })
         self.assertEqual(intake['sandboxPolicy'], {'type': 'readOnly'})
         self.assertEqual(intake['input'][-1]['text'], 'Inspect the candidate; do not review yet.')
         sent_binding = json.loads(intake['input'][0]['text'].split('\n', 1)[1])
         self.assertEqual(sent_binding, {k: v for k, v in binding.items() if k != 'receipt'})
         continuation = state['firstContinuation']['intakeContinuation']
         self.assertNotIn('writerAssignment', continuation)
-        self.assertEqual(continuation['intakeReceipt'], binding['receipt'])
-        self.assertEqual(continuation['receipt']['itemId'], 'user-item-2')
+        assert_fields(self, continuation, {
+            'intakeReceipt': binding['receipt'], 'receipt.itemId': 'user-item-2',
+        })
         self.assertEqual(json.loads(first['input'][0]['text'].split('\n', 1)[1]),
                          {k: v for k, v in continuation.items() if k != 'receipt'})
 
@@ -273,32 +278,32 @@ class ExternalHandoffTests(unittest.TestCase):
                            ('empty-intake-output', 'TARGET_OUTPUT_UNAVAILABLE')]:
             with self.subTest(mode=mode):
                 result = self.run_scenario(mode)
-                self.assertEqual(result['error']['code'], code)
-                self.assertEqual(result['state']['writer'], 'source')
-                self.assertEqual(result['state']['sourceRecovery'], 'retained')
-                self.assertEqual(result['state']['pendingEffect']['terminal'], 'completed')
+                assert_fields(self, result, {
+                    'error.code': code, 'state.writer': 'source', 'state.sourceRecovery': 'retained',
+                    'state.pendingEffect.terminal': 'completed',
+                })
                 self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
                 self.assertTrue(result['closed'])
                 self.assertNotIn('commit', result['checks'])
 
     def test_unverified_first_input_preserves_target_lease_and_source_recovery(self):
         result = self.run_scenario('altered-first-input')
-        self.assertEqual(result['error']['code'], 'TARGET_INPUT_UNVERIFIED')
-        self.assertEqual(result['state']['writer'], 'target')
-        self.assertEqual(result['state']['sourceRecovery'], 'retained')
+        assert_fields(self, result, {
+            'error.code': 'TARGET_INPUT_UNVERIFIED', 'state.writer': 'target',
+            'state.sourceRecovery': 'retained',
+        })
         self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
         self.assertNotIn('release', result['checks'])
 
     def assert_single_post_release(self, result, *, settled):
-        self.assertEqual(result['state']['phase'], 'completed' if settled else 'held')
-        self.assertEqual(result['state']['release']['kind'], 'cooperative-duty-release')
-        self.assertEqual(result['state']['sourceRecovery'], 'controller-owned')
-        self.assertEqual(result['scope']['writerThreadId'], 'fresh-target')
-        self.assertEqual(result['scope']['activeTransferId'], None if settled else 'transfer-1')
-        self.assertEqual(result['scope']['settled'], settled)
+        assert_fields(self, result, {
+            'state.phase': 'completed' if settled else 'held',
+            'state.release.kind': 'cooperative-duty-release', 'state.sourceRecovery': 'controller-owned',
+            'scope.writerThreadId': 'fresh-target',
+            'scope.activeTransferId': None if settled else 'transfer-1', 'scope.settled': settled,
+        })
         self.assertEqual(result['settlements'], int(settled))
-        self.assertEqual(result['retry'], 'RELEASE_REVIEW_NOT_READY')
-        self.assertEqual(result['closeCount'], 2)
+        assert_fields(self, result, {'retry': 'RELEASE_REVIEW_NOT_READY', 'closeCount': 2})
         turns = [row['params'] for row in result['calls'] if row['method'] == 'turn/start']
         self.assertEqual(len(turns), 3)
         sent = json.dumps(turns[-1]['input'], separators=(',', ':')).encode()
@@ -312,8 +317,7 @@ class ExternalHandoffTests(unittest.TestCase):
                 self.assertEqual(result['file'], b'final\n')
                 digest = self.assert_single_post_release(result, settled=False)
                 pending = result['state']['pendingEffect']
-                self.assertEqual(pending['purpose'], 'post-release')
-                self.assertEqual(pending['terminal'], 'completed')
+                assert_fields(self, pending, {'purpose': 'post-release', 'terminal': 'completed'})
                 self.assertTrue(pending['effectsUnreviewed'])
                 self.assertEqual(len(pending['observedInputs']), count)
                 self.assertEqual(pending['expectedInputSha256'], digest)
@@ -341,20 +345,20 @@ class ExternalHandoffTests(unittest.TestCase):
                            ('settlement-readback-changed', 'SETTLE_READBACK_CHANGED')):
             with self.subTest(mode=mode):
                 result = self.run_scenario(mode)
-                self.assertEqual(result['error']['code'], code)
-                self.assertEqual(result['state']['phase'], 'held')
-                self.assertEqual(result['state']['pendingEffect']['kind'], 'scope-settlement')
-                self.assertEqual(result['scope']['writerThreadId'], 'fresh-target')
+                assert_fields(self, result, {
+                    'error.code': code, 'state.phase': 'held', 'state.pendingEffect.kind': 'scope-settlement',
+                    'scope.writerThreadId': 'fresh-target',
+                })
                 self.assertTrue(result['scope']['settled'])
                 self.assertIsNone(result['scope']['activeTransferId'])
-                self.assertEqual(result['settlements'], 1)
-                self.assertEqual(result['retry'], 'RELEASE_REVIEW_NOT_READY')
+                assert_fields(self, result, {'settlements': 1, 'retry': 'RELEASE_REVIEW_NOT_READY'})
 
     def test_readonly_intake_rejects_a_different_reported_checkout(self):
         result = self.run_scenario('different-checkout')
-        self.assertEqual(result['error']['code'], 'NATIVE_INITIAL_POLICY_UNVERIFIED')
-        self.assertEqual(result['state']['writer'], 'source')
-        self.assertEqual(result['state']['sourceRecovery'], 'retained')
+        assert_fields(self, result, {
+            'error.code': 'NATIVE_INITIAL_POLICY_UNVERIFIED', 'state.writer': 'source',
+            'state.sourceRecovery': 'retained',
+        })
         self.assertTrue(result['closed'])
         self.assertFalse(any(call['method'] == 'turn/start' for call in result['calls']))
 
@@ -364,22 +368,21 @@ class ExternalHandoffTests(unittest.TestCase):
                            ("review-denied", "VERIFICATION_DENIED")]:
             with self.subTest(mode=mode):
                 result = self.run_scenario(mode)
-                self.assertEqual(result["error"]["code"], code)
-                self.assertEqual(result["state"]["writer"], "source")
+                assert_fields(self, result, {'error.code': code, 'state.writer': 'source'})
                 self.assertTrue(result["closed"])
                 self.assertEqual(len([x for x in result["calls"] if x["method"] == "turn/start"]), 1)
 
     def test_pause_after_transfer_does_not_return_writer_or_release_source(self):
         result = self.run_scenario("paused")
-        self.assertEqual(result["error"]["code"], "SOURCE_PAUSED")
-        self.assertEqual(result["state"]["writer"], "target")
+        assert_fields(self, result, {'error.code': 'SOURCE_PAUSED', 'state.writer': 'target'})
         self.assertNotIn("release", result["state"])
         self.assertTrue(result["closed"])
 
     def test_ack_loss_retains_exact_request_and_does_not_replay(self):
         result = self.run_scenario("ack-loss")
-        self.assertEqual(result["error"]["code"], "ACK_LOST")
-        self.assertEqual(result["state"]["pendingEffect"]["requestRef"]["method"], "turn/start")
+        assert_fields(self, result, {
+            'error.code': 'ACK_LOST', 'state.pendingEffect.requestRef.method': 'turn/start',
+        })
         self.assertTrue(result["retry"])
         self.assertEqual(len([x for x in result["calls"] if x["method"] == "turn/start"]), 2)
         self.assertEqual(result["state"]["writer"], "target")
@@ -387,12 +390,11 @@ class ExternalHandoffTests(unittest.TestCase):
 
     def test_known_interrupted_turn_retains_observed_terminal_and_unreviewed_effects(self):
         result = self.run_scenario('interrupted-continuation')
-        self.assertEqual(result['error']['code'], 'TARGET_TURN_NOT_COMPLETED')
-        self.assertEqual(result['state']['phase'], 'held')
-        self.assertEqual(result['state']['writer'], 'target')
+        assert_fields(self, result, {
+            'error.code': 'TARGET_TURN_NOT_COMPLETED', 'state.phase': 'held', 'state.writer': 'target',
+        })
         stopped = result['state']['stoppedTurn']
-        self.assertEqual(stopped['turnId'], 'turn-2')
-        self.assertEqual(stopped['terminal'], 'interrupted')
+        assert_fields(self, stopped, {'turnId': 'turn-2', 'terminal': 'interrupted'})
         self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
         self.assertNotIn('release', result['state'])
         self.assertTrue(result['closed'])
@@ -403,18 +405,15 @@ class ExternalHandoffTests(unittest.TestCase):
                 result = self.run_scenario(mode)
                 error = result["error"]
                 self.assertEqual(error and error["code"], expected, error)
-                self.assertEqual(result["state"]["phase"], "cancelled-held")
-                self.assertEqual(result["state"]["writer"], "source")
+                assert_fields(self, result, {'state.phase': 'cancelled-held', 'state.writer': 'source'})
                 self.assertEqual((result["closed"], result["closeCount"]), (True, 1))
 
     def test_cancel_during_old_peer_close_does_not_start_replacement(self):
         result = self.run_scenario('cancel-write-transition')
-        self.assertEqual(result['error']['code'], 'CANCELLED')
-        self.assertEqual(result['factoryCount'], 1)
+        assert_fields(self, result, {'error.code': 'CANCELLED', 'factoryCount': 1})
         self.assertEqual(sum(row['method']=='turn/start' for row in result['calls']), 1)
         state = result['state']
-        self.assertEqual(state['phase'], 'cancelled-held')
-        self.assertEqual(state['writer'], 'source')
+        assert_fields(self, state, {'phase': 'cancelled-held', 'writer': 'source'})
         self.assertTrue(state['nativeClosed']['closed'])
         self.assertEqual(state['priorNative']['closure'], state['nativeClosed'])
         self.assertIsNone(state['lateNativeClosed'])
@@ -451,23 +450,23 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
                            text=True, encoding='utf-8', timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         observed = json.loads(result.stdout)
-        self.assertEqual(observed['preabort'], 'DEADLINE_EXCEEDED')
-        self.assertEqual(observed['invalid'], 'INVALID_START_SIGNAL')
-        self.assertEqual(observed['before'], 0)
-        self.assertEqual(observed['spawns'], 1)
+        assert_fields(self, observed, {
+            'preabort': 'DEADLINE_EXCEEDED', 'invalid': 'INVALID_START_SIGNAL', 'before': 0, 'spawns': 1,
+        })
         self.assertGreaterEqual(observed['closures'], 1)
-        self.assertEqual(observed['failure']['code'], 'CANCELLED')
-        self.assertEqual(observed['failure']['prior']['code'], 'FIXTURE_PROTOCOL_FAILURE')
-        self.assertEqual(observed['failure']['prior']['request']['method'], 'initialize')
+        assert_fields(self, observed, {
+            'failure.code': 'CANCELLED', 'failure.prior.code': 'FIXTURE_PROTOCOL_FAILURE',
+            'failure.prior.request.method': 'initialize',
+        })
         self.assertTrue(observed['failure']['process']['closed'])
         self.assertFalse(observed['failure']['process']['forced'])
 
     def test_late_input_after_release_holds_without_false_completion(self):
         result = self.run_scenario("late-input")
-        self.assertEqual(result["error"]["code"], "SOURCE_BASIS_CHANGED")
-        self.assertEqual(result["state"]["release"]["kind"], "cooperative-duty-release")
-        self.assertEqual(result["state"]["phase"], "held")
-        self.assertEqual(result["state"]["writer"], "target")
+        assert_fields(self, result, {
+            'error.code': 'SOURCE_BASIS_CHANGED', 'state.release.kind': 'cooperative-duty-release',
+            'state.phase': 'held', 'state.writer': 'target',
+        })
         self.assertTrue(result["state"]["pendingEffect"])
 
     def test_stale_lease_and_missing_native_request_anchor_are_not_accepted(self):
@@ -480,13 +479,11 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
 
     def test_shared_parent_identity_is_rejected_before_native_start(self):
         result = self.run_scenario("shared-source")
-        self.assertEqual(result["error"]["code"], "SOURCE_SHARED_PARENT_IDENTITY")
-        self.assertEqual(result["calls"], [])
+        assert_fields(self, result, {'error.code': 'SOURCE_SHARED_PARENT_IDENTITY', 'calls': []})
 
     def test_busy_target_cannot_settle_as_complete(self):
         result = self.run_scenario("target-busy")
-        self.assertEqual(result["error"]["code"], "TARGET_NOT_IDLE")
-        self.assertEqual(result["state"]["phase"], "held")
+        assert_fields(self, result, {'error.code': 'TARGET_NOT_IDLE', 'state.phase': 'held'})
         self.assertTrue(result["closed"])
 
     def test_idle_operation_expires_and_late_factory_is_reclaimed(self):
@@ -539,9 +536,9 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
             turns = [x for x in requests if x["method"] == "turn/start"]
             self.assertEqual(len(turns), 3)
             receipt = result["state"]["postReleaseTurn"]["receipt"]
-            self.assertEqual(receipt["threadId"], turns[-1]["threadId"])
-            self.assertEqual(receipt["turnId"], "wire-turn-3")
-            self.assertEqual(receipt["itemId"], "user-item-3")
+            assert_fields(self, receipt, {
+                'threadId': turns[-1]['threadId'], 'turnId': 'wire-turn-3', 'itemId': 'user-item-3',
+            })
             sent = json.dumps(turns[-1]["params"]["input"], separators=(",", ":")).encode()
             self.assertEqual(receipt["inputSha256"], hashlib.sha256(sent).hexdigest())
             self.assertFalse(any(x["threadId"] == "source" for x in requests))
@@ -556,8 +553,7 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             result = json.loads(completed.stdout)
-            self.assertEqual(result["error"]["code"], "NATIVE_CLOSE_UNVERIFIED")
-            self.assertEqual(result["state"]["phase"], "held")
+            assert_fields(self, result, {'error.code': 'NATIVE_CLOSE_UNVERIFIED', 'state.phase': 'held'})
             self.assertFalse(result["rawClosed"]["closed"])
             self.assertTrue(result["rawClosed"]["primaryProcessClosed"], result)
             self.assertTrue(result["rawClosed"]["forced"], result)
@@ -762,9 +758,10 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             'scopeWriter': 'observed', 'firstContinuation': 'unknown', 'coldBinding': 'observed'})
         self.assertEqual({edge['type'] for edge in graph['edges']}, {'has-cooperative-writer', 'has-cold-receiver-binding'})
         facts = graph['sources']['recorder']['observation']
-        self.assertEqual(facts['scopeWriterThreadId'], self.turn_metadata['thread_id'])
-        self.assertEqual(facts['scopeActiveTransferId'], operation_id)
-        self.assertEqual(facts['coldBinding']['inputOrigin'], 'controller-delegated')
+        assert_fields(self, facts, {
+            'scopeWriterThreadId': self.turn_metadata['thread_id'], 'scopeActiveTransferId': operation_id,
+            'coldBinding.inputOrigin': 'controller-delegated',
+        })
         for item in graph['edges'] + graph['nodes']:
             for ref in item['sourceRefs']:
                 self.assertEqual(ref['source'], 'recorder')

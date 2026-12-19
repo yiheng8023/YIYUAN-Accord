@@ -114,15 +114,19 @@ current coverage or value. Keep actual package/host conditions and evidence scop
 
 ## Release owned resources and close out
 
-Classify ownership against starting material and current authority. Being unused
-this phase does not make an original disposable; output-only limits constrain new
-artifacts. Verify every protected original, including those not analyzed this phase.
-Release attributable allocations, task-local bindings and temporary exposure,
-check post-state, and
-preserve shared or unknown ownership and needed effects. Distinguish stopping use,
-disabling, uninstalling and retiring. For uncertain reuse, prefer reversible
-inactivity and weigh actual reuse, expiry and upkeep before authorized retirement.
-Completion grants no permission to remove user-selected tools or other components.
+Reuse host capabilities and lifecycle controls first. Share when isolation and
+scope allow. Track this task's handle. At expiry, cancellation or completion
+check owners, consumers, pending writes and recovery needs. Expiry alone grants
+no authority. Within scope, remove task-owned temporary files, end temporary
+access and release bindings and system resources. On a shared service release
+only this task's allocation.
+Verify release and continued service for others. Keep recovery material and
+resources with unclear ownership. Separate cleanup from archiving and global
+changes or get authority first.
+
+Respect output limits and verify all protected originals, even unused ones.
+Distinguish stopping use, disabling, uninstalling and retiring. If reuse is
+uncertain, prefer reversible inactivity. Preserve user-selected components.
 
 Before requesting a user's action, safely finish or suspend any owned interactive
 control that would obstruct that action or reply. Return control through the

@@ -7,7 +7,7 @@ This channel neither admits cases nor joins episodes into parent claims.
 import copy
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import subprocess
 
@@ -122,8 +122,8 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     require(all(_selected_role_entry(old_contract, role) for role in roles.values()))
     old_projection = next(p for p in old_contract['delivery']['hostProjections'] if p['id'] == case['host'])
     projection = next(p for p in contract['delivery']['hostProjections'] if p['id'] == case['host'])
-    old_package = PurePosixPath(old_projection['manifest']).parents[1].as_posix()
-    package = PurePosixPath(projection['manifest']).parents[1].as_posix()
+    old_package = a.projection_package(old_projection)
+    package = a.projection_package(projection)
     snapshot = a._assessment_package_snapshot(root, revision, old_package, budget, package_snapshots)
     require(execution['packageSha256'] == snapshot['sha256'] == old_projection['packageSha256'])
     current_snapshot = a._assessment_package_snapshot(
@@ -447,7 +447,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     def projection(source, rev, expected):
         require(_selected_role_entry(source, execution))
         projection = next(p for p in source['delivery']['hostProjections'] if p['id'] == execution['host'])
-        package = PurePosixPath(projection['manifest']).parents[1].as_posix()
+        package = a.projection_package(projection)
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])
         return package
     current = witness['current']

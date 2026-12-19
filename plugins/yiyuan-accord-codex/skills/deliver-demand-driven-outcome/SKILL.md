@@ -1,6 +1,6 @@
 ---
 name: deliver-demand-driven-outcome
-description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation; reuse these duties when already supplied by Accord's entry Hook.
+description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation. Reuse duties already supplied by the current Accord entry.
 ---
 
 # Coordinate the current task
@@ -37,10 +37,10 @@ unfinished work.
 Execute agreed authorized steps. Treat discussion as analysis. Check factual
 premises and ask only for a necessary decision, authorization or personal action.
 
-Handle simple work directly. For a material gap or likely gain, compare
-native tools, Skills, MCP and permitted web sources as relevant. If a result
-is empty or partial, check what the source covers before ruling out options.
-Reassess when feedback or host changes challenge the choice.
+Handle simple work directly. Prefer reusing host capabilities. Share when scope
+and isolation allow. For gaps or likely gains, compare native tools, Skills, MCP and
+permitted web sources. Check coverage of partial or empty results.
+Reassess after material feedback or host changes.
 For delegation, set and verify the role, history, model and effort. Consider
 an authorized fork when authentic shared history matters. Assign each branch
 a question, keep one writer and verify the results.
@@ -74,10 +74,11 @@ state or the existing checkpoint. Before takeover, reconcile past effects and
 verify the receiver's useful work or required pause and sole writer against
 the original.
 
-Verify the actual consequence from original observations and bind the verdict
-to subject, time and scope. Correct affected artifacts. Protect originals,
-release owned resources and check the resulting state. Judge completion,
-release and value on their own evidence. Archive only with user authorization.
+Verify effects by subject, time and scope. Protect and check originals. Correct
+artifacts. At expiry, recheck dependencies. Release only this task's allocations.
+Verify release and continued service for others. Check completion, release
+and value separately.
+Archive only with explicit user authorization.
 
 ## Reach the relevant specialist before dependent action
 
@@ -96,4 +97,4 @@ depends on it, and return to it if new evidence changes the judgment.
 
 If a necessary mechanism or instruction is unavailable, preserve unfinished
 work and use an authorized recovery route. Resume dependent effects after
-verification. Use the host's supported Hook or Skill entry for coordination.
+verification. Use the coordination entry supported by the active host.

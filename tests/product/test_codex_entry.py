@@ -4012,8 +4012,11 @@ class ResourceExecutionBindingTests(unittest.TestCase):
                 'host': planned['host'], 'entry': planned['entry'],
                 'conditions': {'execution': planned},
                 'oracleFiles': [planned['runner'], planned['caseFile']]}
+        package_id = 'yiyuan-accord-codex'
+        prefix = f'plugins/{package_id}/'
         contract = {'acceptance': {'admission': {'cases': [case]}}, 'delivery': {'hostProjections': [
-            {'id': 'codex', 'manifest': 'plugins/fixture/.codex-plugin/plugin.json', 'packageSha256': 'f' * 64}]}}
+            {'id': 'codex', 'packageId': package_id, 'manifest': prefix + '.codex-plugin/plugin.json',
+             'packageSha256': 'f' * 64}]}}
         def read_git(_root, _operation, target):
             return json.dumps(contract).encode() if target.endswith(':product/development.json') else fixture
         with patch.object(admission, 'clean_git_checkout', return_value=True), \
@@ -4022,7 +4025,7 @@ class ResourceExecutionBindingTests(unittest.TestCase):
                 patch.object(admission, 'admission_contract_errors', return_value=[]), \
                 patch.object(admission, '_definition', return_value='synthetic-definition'), \
                 patch.object(admission, '_revision_package_snapshot', return_value={
-                    'sha256': 'f' * 64, 'files': {'plugins/fixture/' + path: raw for path, raw in package.items()}}):
+                    'sha256': 'f' * 64, 'files': {prefix + path: raw for path, raw in package.items()}}):
             return (entry._composition_binding(manifest, composition) if composition else
                     entry._admission_binding(manifest, case_id))
 

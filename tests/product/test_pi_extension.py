@@ -22,6 +22,9 @@ class PiExtensionTests(unittest.TestCase):
             receipt = json.loads(subprocess.check_output(cmd))
             self.assertEqual(receipt["file"], file.name)
             self.assertEqual(receipt["sha256"], sha256(file.read_bytes()).hexdigest())
+            text = file.read_text(encoding="utf-8")
+            for rule in ("user-only Skills", "user delegation", "both Pi and the author", "/skill:name"):
+                self.assertIn(rule, text)
             self.assertNotIn(tmp, receipt["recipient"])
             self.assertIn("your local agent", receipt["recipient"])
             self.assertNotIn("pi -e", receipt["recipient"])

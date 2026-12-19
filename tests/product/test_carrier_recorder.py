@@ -1,4 +1,5 @@
 import base64
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -21,67 +22,59 @@ const fs = require('node:fs');
 const request = JSON.parse(Buffer.from(process.argv[2], 'base64').toString('utf8'));
 const {openCarrierRecorder} = require(request.module);
 function reply(value) { process.stdout.write(JSON.stringify({ok: true, value})); }
+// Snapshot readers and writers proceed on timeout. Competing claims must see the gate.
+function waitForGate({required}) {
+  const until = Date.now() + 5000;
+  while (!fs.existsSync(request.gate) && Date.now() < until) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  if (required && !fs.existsSync(request.gate)) throw new Error('gate timeout');
+}
+function openRecorder(options = {}) {
+  return openCarrierRecorder({path: request.path, busyTimeoutMs: 3000, ...options});
+}
 try {
   if (request.action === 'create') {
-    const recorder = openCarrierRecorder({path: request.path, create: true, busyTimeoutMs: 3000});
+    const recorder = openRecorder({create: true});
     const value = recorder.bindScope(request.scopeRef, request.writerThreadId);
     recorder.close(); reply(value);
   } else if (request.action === 'open') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    const recorder = openRecorder();
     recorder.close(); reply({opened: true});
   } else if (request.action === 'bind') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    const recorder = openRecorder();
     const value = recorder.bindScope(request.scopeRef, request.writerThreadId);
     recorder.close(); reply(value);
   } else if (request.action === 'scope') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000,
-      ...(request.readOnly ? {readOnly: true} : {})});
+    const recorder = openRecorder(request.readOnly ? {readOnly: true} : {});
     if (request.readOnly && 'bindScope' in recorder) throw new Error('reader exposes a write method');
     const value = recorder.readScope(request.scopeRef);
     recorder.close(); reply(value);
   } else if (request.action === 'claim' || request.action === 'waitClaim') {
-    if (request.action === 'waitClaim') {
-      const until = Date.now() + 5000;
-      while (!fs.existsSync(request.gate) && Date.now() < until) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-      }
-      if (!fs.existsSync(request.gate)) throw new Error('gate timeout');
-    }
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    if (request.action === 'waitClaim') waitForGate({required: true});
+    const recorder = openRecorder();
     const value = recorder.claimScope(request.scopeRef, request.expectedScope);
     recorder.close(); reply(value);
   } else if (request.action === 'begin' || request.action === 'waitBegin') {
-    if (request.action === 'waitBegin') {
-      const until = Date.now() + 5000;
-      while (!fs.existsSync(request.gate) && Date.now() < until) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-      }
-      if (!fs.existsSync(request.gate)) throw new Error('gate timeout');
-    }
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    if (request.action === 'waitBegin') waitForGate({required: true});
+    const recorder = openRecorder();
     const value = request.withScope
       ? recorder.beginWithScope(request.transferId, request.planDigest, request.state)
       : recorder.begin(request.transferId, request.planDigest, request.state);
     recorder.close(); reply(value);
   } else if (request.action === 'read') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    const recorder = openRecorder();
     const value = recorder.read(request.transferId, request.scopeRef);
     recorder.close(); reply(value);
   } else if (request.action === 'cas') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    const recorder = openRecorder();
     const value = recorder.compareAndSet(
       request.transferId, request.revision, request.state, request.lease,
     );
     recorder.close(); reply(value);
   } else if (['settleFailed', 'waitSettleFailed', 'failSettlement'].includes(request.action)) {
-    if (request.action === 'waitSettleFailed') {
-      const until = Date.now() + 5000;
-      while (!fs.existsSync(request.gate) && Date.now() < until) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-      }
-      if (!fs.existsSync(request.gate)) throw new Error('gate timeout');
-    }
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    if (request.action === 'waitSettleFailed') waitForGate({required: true});
+    const recorder = openRecorder();
     if (request.action === 'failSettlement') {
       // Install after opening, then fail the second statement in the actual
       // transaction. Remove this test-only trigger before reopen validation.
@@ -98,15 +91,12 @@ try {
       recorder.close(); reply(value);
     }
   } else if (request.action === 'settle') {
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    const recorder = openRecorder();
     const value = recorder.settle(request.transferId, request.revision, request.lease);
     recorder.close(); reply(value);
   } else if (request.action === 'churn') {
-    const until = Date.now() + 5000;
-    while (!fs.existsSync(request.gate) && Date.now() < until) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-    const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+    waitForGate({required: false});
+    const recorder = openRecorder();
     let snapshot = recorder.read(request.transferId, request.scopeRef);
     for (let index = 0; index < request.count; index += 1) {
       const state = {...snapshot.state, phase: `concurrent-${index}`};
@@ -118,13 +108,10 @@ try {
     }
     recorder.close(); reply({revision: snapshot.revision});
   } else if (request.action === 'observeMany') {
-    const until = Date.now() + 5000;
-    while (!fs.existsSync(request.gate) && Date.now() < until) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
+    waitForGate({required: false});
     let revision = -1;
     for (let index = 0; index < request.count; index += 1) {
-      const recorder = openCarrierRecorder({path: request.path, busyTimeoutMs: 3000});
+      const recorder = openRecorder();
       revision = recorder.read(request.transferId, request.scopeRef).revision;
       recorder.close();
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
@@ -147,6 +134,36 @@ try {
   }));
 }
 """
+
+
+def recorder_command(runner, action, *, module=RECORDER, **values):
+    request = {"action": action, "module": str(module), **values}
+    encoded = base64.b64encode(json.dumps(request).encode()).decode()
+    return ["node", str(runner), encoded]
+
+
+def gated_requests(test, runner, database, gate, requests, *, module=RECORDER, timeout=15):
+    def reap(process):
+        with process:
+            if process.poll() is None:
+                process.kill()
+
+    with ExitStack() as owned:
+        processes = []
+        for request in requests:
+            command = recorder_command(
+                runner, module=module, path=str(database), gate=str(gate), **request,
+            )
+            child = subprocess.Popen(command, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            owned.callback(reap, child)
+            processes.append(child)
+        gate.write_text("go", encoding="ascii")
+        results = []
+        for process in processes:
+            stdout, stderr = process.communicate(timeout=timeout)
+            test.assertEqual(process.returncode, 0, stderr)
+            results.append(json.loads(stdout))
+        return results
 
 
 class CarrierRecorderTests(unittest.TestCase):
@@ -219,11 +236,12 @@ console.log(JSON.stringify(rows));
                                     'retry-close':'CLOSE_FAILED'}
                         self.assertEqual([e['code'] for e in errors], [] if row['mode']=='normal' else [expected[row['mode']]], row)
 
-    def request(self, action, *, check=True, module=RECORDER, **values):
-        request = {"action": action, "module": str(module), **values}
-        encoded = base64.b64encode(json.dumps(request).encode()).decode()
+    def request(self, action, *, check=True, path=None, **values):
+        command = recorder_command(
+            self.runner, action, path=str(self.db if path is None else path), **values,
+        )
         completed = subprocess.run(
-            ["node", str(self.runner), encoded], cwd=ROOT, text=True,
+            command, cwd=ROOT, text=True,
             capture_output=True, timeout=15, check=False,
         )
         if check:
@@ -234,9 +252,16 @@ console.log(JSON.stringify(rows));
             return result["value"]
         return completed
 
-    def encoded_request(self, action, **values):
-        request = {"action": action, "module": str(RECORDER), **values}
-        return base64.b64encode(json.dumps(request).encode()).decode()
+    def begin(self, transfer, state):
+        return self.request(
+            "begin", transferId=transfer, planDigest=state["planDigest"], state=state,
+        )
+
+    def read(self, transfer):
+        return self.request("read", transferId=transfer, scopeRef="scope-a")
+
+    def scope(self):
+        return self.request("scope", scopeRef="scope-a")
 
     @staticmethod
     def initial(transfer, scope="scope-a", writer="source", digest=None):
@@ -257,7 +282,7 @@ console.log(JSON.stringify(rows));
 
     def create(self, scope="scope-a", writer="source"):
         return self.request(
-            "create", path=str(self.db), scopeRef=scope, writerThreadId=writer,
+            "create", scopeRef=scope, writerThreadId=writer,
         )
 
     def test_read_only_recorder_observes_retained_wal_without_checkpointing(self):
@@ -270,7 +295,7 @@ console.log(JSON.stringify(rows));
         wal = self.db.with_suffix(".sqlite-wal")
         files = (self.db, wal)
         before = [path.read_bytes() for path in files]
-        scope = self.request("scope", path=str(self.db), scopeRef="scope-a", readOnly=True)
+        scope = self.request("scope", scopeRef="scope-a", readOnly=True)
         self.assertEqual(scope["writerThreadId"], "recovered")
         self.assertEqual([path.read_bytes() for path in files], before)
 
@@ -321,57 +346,31 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
 
     def test_two_processes_compete_for_one_scope(self):
         self.assertTrue(self.create()["created"])
-        gate = self.root / "start.gate"
+        transfers = ("transfer-one", "transfer-two")
         requests = []
-        processes = []
-        for transfer in ("transfer-one", "transfer-two"):
+        for transfer in transfers:
             state = self.initial(transfer)
-            encoded = self.encoded_request(
-                "waitBegin", path=str(self.db), gate=str(gate), transferId=transfer,
-                planDigest=state["planDigest"], state=state,
-            )
-            process = subprocess.Popen(
-                ["node", str(self.runner), encoded], cwd=ROOT, text=True,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            )
-            processes.append(process)
-            requests.append(transfer)
-        gate.write_text("go", encoding="ascii")
-        results = []
-        for process in processes:
-            stdout, stderr = process.communicate(timeout=15)
-            self.assertEqual(process.returncode, 0, stderr)
-            results.append(json.loads(stdout))
+            requests.append(dict(
+                action="waitBegin", transferId=transfer, planDigest=state["planDigest"], state=state,
+            ))
+        results = gated_requests(self, self.runner, self.db, self.root / "start.gate", requests)
         self.assertTrue(all(result["ok"] for result in results), results)
         created = [result["value"] for result in results if result["value"]["created"]]
         rejected = [result["value"] for result in results if not result["value"]["created"]]
         self.assertEqual(len(created), 1)
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0], {"created": False, "revision": 0})
-        scope = self.request("scope", path=str(self.db), scopeRef="scope-a")
-        self.assertIn(scope["activeTransferId"], requests)
+        scope = self.scope()
+        self.assertIn(scope["activeTransferId"], transfers)
         self.assertEqual(scope["writerThreadId"], "source")
 
     def test_two_processes_claim_one_inactive_scope_only_once(self):
         self.create()
-        expected = self.request("scope", path=str(self.db), scopeRef="scope-a")
-        gate = self.root / "claim.gate"
-        processes = []
-        for _ in range(2):
-            encoded = self.encoded_request(
-                "waitClaim", path=str(self.db), gate=str(gate),
-                scopeRef="scope-a", expectedScope=expected,
-            )
-            processes.append(subprocess.Popen(
-                ["node", str(self.runner), encoded], cwd=ROOT, text=True,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            ))
-        gate.write_text("go", encoding="ascii")
-        results = []
-        for process in processes:
-            stdout, stderr = process.communicate(timeout=15)
-            self.assertEqual(process.returncode, 0, stderr)
-            results.append(json.loads(stdout))
+        expected = self.scope()
+        claim = dict(action="waitClaim", scopeRef="scope-a", expectedScope=expected)
+        results = gated_requests(
+            self, self.runner, self.db, self.root / "claim.gate", [claim, claim],
+        )
         successes = [result["value"] for result in results if result["ok"]]
         conflicts = [result for result in results if not result["ok"]]
         self.assertEqual(len(successes), 1, results)
@@ -382,17 +381,17 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
         self.assertEqual(claimed["writerThreadId"], expected["writerThreadId"])
         self.assertIsNone(claimed["activeTransferId"])
         self.assertNotEqual(claimed["token"], expected["token"])
-        reopened = self.request("scope", path=str(self.db), scopeRef="scope-a")
+        reopened = self.scope()
         self.assertEqual(reopened, claimed)
         stale = self.request(
-            "claim", check=False, path=str(self.db), scopeRef="scope-a",
+            "claim", check=False, scopeRef="scope-a",
             expectedScope=expected,
         )
         self.assertEqual(json.loads(stale.stdout)["code"], "CLAIM_CONFLICT")
 
     def test_claim_requires_the_exact_inactive_scope_snapshot(self):
         self.create()
-        expected = self.request("scope", path=str(self.db), scopeRef="scope-a")
+        expected = self.scope()
         cases = (
             ({**expected, "writerThreadId": "other"}, "CLAIM_CONFLICT"),
             ({**expected, "activeTransferId": "transfer"}, None),
@@ -401,7 +400,7 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
         for candidate, code in cases:
             with self.subTest(candidate=candidate):
                 rejected = self.request(
-                    "claim", check=False, path=str(self.db), scopeRef="scope-a",
+                    "claim", check=False, scopeRef="scope-a",
                     expectedScope=candidate,
                 )
                 result = json.loads(rejected.stdout)
@@ -409,25 +408,20 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
                 self.assertEqual(result["code"], code)
                 if code is None:
                     self.assertEqual(result["name"], "TypeError")
-                self.assertEqual(
-                    self.request("scope", path=str(self.db), scopeRef="scope-a"), expected,
-                )
+                self.assertEqual(self.scope(), expected)
 
     def test_claim_refuses_active_transfer_and_preserves_settled_history(self):
         self.create()
-        initial_scope = self.request("scope", path=str(self.db), scopeRef="scope-a")
+        initial_scope = self.scope()
         active_state = self.initial("transfer-active")
-        active = self.request(
-            "begin", path=str(self.db), transferId="transfer-active",
-            planDigest=active_state["planDigest"], state=active_state,
-        )
+        active = self.begin("transfer-active", active_state)
         rejected = self.request(
-            "claim", check=False, path=str(self.db), scopeRef="scope-a",
+            "claim", check=False, scopeRef="scope-a",
             expectedScope=initial_scope,
         )
         self.assertEqual(json.loads(rejected.stdout)["code"], "SCOPE_BUSY")
         self.assertEqual(
-            self.request("scope", path=str(self.db), scopeRef="scope-a"),
+            self.scope(),
             {"scopeRef": "scope-a", "writerThreadId": "source",
              "activeTransferId": "transfer-active", "token": active["lease"]["token"]},
         )
@@ -440,22 +434,18 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
             "subscriptionRelease": {"threadId": "source", "observed": True},
         }
         committed = self.request(
-            "cas", path=str(self.db), transferId="transfer-active", revision=0,
+            "cas", transferId="transfer-active", revision=0,
             state=transferred, lease=active["lease"],
         )
         settled = self.request(
-            "settle", path=str(self.db), transferId="transfer-active",
+            "settle", transferId="transfer-active",
             revision=committed["revision"], lease=committed["lease"],
         )
-        history_before = self.request(
-            "read", path=str(self.db), transferId="transfer-active", scopeRef="scope-a",
-        )
+        history_before = self.read("transfer-active")
         claimed = self.request(
-            "claim", path=str(self.db), scopeRef="scope-a", expectedScope=settled["scope"],
+            "claim", scopeRef="scope-a", expectedScope=settled["scope"],
         )["scope"]
-        history_after = self.request(
-            "read", path=str(self.db), transferId="transfer-active", scopeRef="scope-a",
-        )
+        history_after = self.read("transfer-active")
         self.assertEqual(claimed["writerThreadId"], "target")
         self.assertIsNone(claimed["activeTransferId"])
         self.assertNotEqual(claimed["token"], settled["scope"]["token"])
@@ -471,8 +461,7 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
         state = {**self.initial('failed-transfer'), 'phase': 'held', 'failure': {
             'code': 'VERIFICATION_DENIED', 'stage': 'prepare', 'writerTransferred': False,
             'targetThreadId': None, 'targetTurnId': None, 'targetTurnTerminal': False}}
-        begun = self.request('begin', path=str(self.db), transferId=state['transferId'],
-                             planDigest=state['planDigest'], state=state)
+        begun = self.begin(state['transferId'], state)
         # Storage-contract fixture only; native effect verification is tested by
         # FailedTransferRecoveryTests using actual handoff execution.
         receipt = {'kind': 'failed-transfer', 'originalPhase': state['phase'],
@@ -485,8 +474,8 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
 
     def test_failed_settlement_validates_receipt_and_rolls_back_both_rows_on_fault(self):
         state, begun, receipt = self.failed_basis()
-        before = self.request('read', path=str(self.db), transferId=state['transferId'], scopeRef='scope-a')
-        scope = self.request('scope', path=str(self.db), scopeRef='scope-a')
+        before = self.read(state['transferId'])
+        scope = self.scope()
         invalid = ({**receipt, 'originalPhase': 'fabricated'},
                    {**receipt, 'originalFailure': {**state['failure'], 'stage': 'different'}},
                    {**receipt, 'originalPendingEffect': {'method': 'turn/start'}},
@@ -494,16 +483,20 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
                    {**receipt, 'evidenceRefs': {**receipt['evidenceRefs'], 'effects': ''}})
         for candidate in invalid:
             with self.subTest(candidate=candidate):
-                rejected = self.request('settleFailed', check=False, path=str(self.db),
-                    transferId=state['transferId'], revision=begun['revision'], lease=begun['lease'], receipt=candidate)
+                rejected = self.request(
+                    'settleFailed', check=False, transferId=state['transferId'],
+                    revision=begun['revision'], lease=begun['lease'], receipt=candidate,
+                )
                 self.assertFalse(json.loads(rejected.stdout)['ok'])
-                self.assertEqual(self.request('read', path=str(self.db), transferId=state['transferId'], scopeRef='scope-a'), before)
-                self.assertEqual(self.request('scope', path=str(self.db), scopeRef='scope-a'), scope)
-        fault = self.request('failSettlement', path=str(self.db), transferId=state['transferId'],
-                            revision=begun['revision'], lease=begun['lease'], receipt=receipt)
+                self.assertEqual(self.read(state['transferId']), before)
+                self.assertEqual(self.scope(), scope)
+        fault = self.request(
+            'failSettlement', transferId=state['transferId'], revision=begun['revision'],
+            lease=begun['lease'], receipt=receipt,
+        )
         self.assertIn('fixture scope fault', fault['error']['message'])
-        self.assertEqual(self.request('read', path=str(self.db), transferId=state['transferId'], scopeRef='scope-a'), before)
-        self.assertEqual(self.request('scope', path=str(self.db), scopeRef='scope-a'), scope)
+        self.assertEqual(self.read(state['transferId']), before)
+        self.assertEqual(self.scope(), scope)
         connection = sqlite3.connect(self.db)
         try:
             self.assertEqual(connection.execute('SELECT settled FROM transfers').fetchone()[0], 0)
@@ -512,58 +505,49 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
 
     def test_two_processes_close_one_failed_source_lease_only_once(self):
         state, begun, receipt = self.failed_basis()
-        gate = self.root / 'failed-settlement.gate'
-        encoded = self.encoded_request('waitSettleFailed', path=str(self.db), gate=str(gate),
-            transferId=state['transferId'], revision=begun['revision'], lease=begun['lease'], receipt=receipt)
-        processes = [subprocess.Popen(['node', str(self.runner), encoded], cwd=ROOT, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
-        gate.write_text('go', encoding='ascii')
-        results = []
-        for process in processes:
-            stdout, stderr = process.communicate(timeout=15)
-            self.assertEqual(process.returncode, 0, stderr)
-            results.append(json.loads(stdout))
+        settlement = dict(
+            action="waitSettleFailed", transferId=state["transferId"], revision=begun["revision"],
+            lease=begun["lease"], receipt=receipt,
+        )
+        results = gated_requests(
+            self, self.runner, self.db, self.root / "failed-settlement.gate", [settlement, settlement],
+        )
         self.assertEqual(sum(result['ok'] for result in results), 1, results)
         self.assertEqual(next(r for r in results if not r['ok'])['code'], 'CAS_CONFLICT')
         winner = next(r['value'] for r in results if r['ok'])
         self.assertEqual(winner['scope']['writerThreadId'], 'source')
         self.assertIsNone(winner['scope']['activeTransferId'])
         self.assertNotEqual(winner['scope']['token'], begun['lease']['token'])
-        reopened = self.request('read', path=str(self.db), transferId=state['transferId'], scopeRef='scope-a')
+        reopened = self.read(state['transferId'])
         self.assertEqual(reopened['state']['failure'], state['failure'])
         self.assertEqual(reopened['state']['failedReconciliation'], receipt)
         self.assertEqual(reopened['revision'], begun['revision'] + 1)
-        rebound = self.request('claim', path=str(self.db), scopeRef='scope-a', expectedScope=winner['scope'])
+        rebound = self.request('claim', scopeRef='scope-a', expectedScope=winner['scope'])
         self.assertNotEqual(rebound['scope']['token'], winner['scope']['token'])
 
     def test_cas_fences_stale_revision_and_lease_and_reopens(self):
         self.create()
         initial = self.initial("transfer-a")
-        begun = self.request(
-            "begin", path=str(self.db), transferId="transfer-a",
-            planDigest=initial["planDigest"], state=initial,
-        )
+        begun = self.begin("transfer-a", initial)
         next_state = {**initial, "phase": "writer-transferred", "writer": "target",
                       "writerThreadId": "target", "target": {"threadId": "target"}}
         committed = self.request(
-            "cas", path=str(self.db), transferId="transfer-a", revision=0,
+            "cas", transferId="transfer-a", revision=0,
             state=next_state, lease=begun["lease"],
         )
         stale_revision = self.request(
-            "cas", check=False, path=str(self.db), transferId="transfer-a", revision=0,
+            "cas", check=False, transferId="transfer-a", revision=0,
             state=next_state, lease=begun["lease"],
         )
         stale_revision_result = json.loads(stale_revision.stdout)
         self.assertFalse(stale_revision_result["ok"])
         self.assertEqual(stale_revision_result["code"], "CAS_CONFLICT")
         stale_lease = self.request(
-            "cas", check=False, path=str(self.db), transferId="transfer-a",
+            "cas", check=False, transferId="transfer-a",
             revision=committed["revision"], state=next_state, lease=begun["lease"],
         )
         self.assertEqual(json.loads(stale_lease.stdout)["code"], "CAS_CONFLICT")
-        reopened = self.request(
-            "read", path=str(self.db), transferId="transfer-a", scopeRef="scope-a",
-        )
+        reopened = self.read("transfer-a")
         self.assertEqual(reopened["revision"], committed["revision"])
         self.assertEqual(reopened["state"], next_state)
         self.assertEqual(reopened["lease"], committed["lease"])
@@ -571,63 +555,40 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
     def test_crash_with_uncommitted_sqlite_transaction_keeps_prior_state(self):
         self.create()
         initial = self.initial("transfer-crash")
-        begun = self.request(
-            "begin", path=str(self.db), transferId="transfer-crash",
-            planDigest=initial["planDigest"], state=initial,
-        )
+        begun = self.begin("transfer-crash", initial)
         committed_state = {**initial, "phase": "target-created"}
         committed = self.request(
-            "cas", path=str(self.db), transferId="transfer-crash", revision=0,
+            "cas", transferId="transfer-crash", revision=0,
             state=committed_state, lease=begun["lease"],
         )
         crashed = self.request(
-            "rawCrash", check=False, path=str(self.db), transferId="transfer-crash",
+            "rawCrash", check=False, transferId="transfer-crash",
             revision=999,
         )
         self.assertEqual(crashed.returncode, 17, crashed.stderr)
-        reopened = self.request(
-            "read", path=str(self.db), transferId="transfer-crash", scopeRef="scope-a",
-        )
+        reopened = self.read("transfer-crash")
         self.assertEqual(reopened["revision"], committed["revision"])
         self.assertEqual(reopened["state"], committed_state)
 
     def test_concurrent_reopen_observes_only_atomic_cas_snapshots(self):
         self.create()
         initial = self.initial("transfer-concurrent")
-        self.request(
-            "begin", path=str(self.db), transferId="transfer-concurrent",
-            planDigest=initial["planDigest"], state=initial,
+        self.begin("transfer-concurrent", initial)
+        requests = [
+            dict(action=action, count=80, transferId="transfer-concurrent", scopeRef="scope-a")
+            for action in ("churn", "observeMany")
+        ]
+        results = gated_requests(
+            self, self.runner, self.db, self.root / "validation.gate", requests, timeout=20,
         )
-        gate = self.root / "validation.gate"
-        processes = []
-        for action in ("churn", "observeMany"):
-            encoded = self.encoded_request(
-                action, path=str(self.db), gate=str(gate), count=80,
-                transferId="transfer-concurrent", scopeRef="scope-a",
-            )
-            processes.append(subprocess.Popen(
-                ["node", str(self.runner), encoded], cwd=ROOT, text=True,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            ))
-        gate.write_text("go", encoding="ascii")
-        results = []
-        for process in processes:
-            stdout, stderr = process.communicate(timeout=20)
-            self.assertEqual(process.returncode, 0, stderr)
-            results.append(json.loads(stdout))
         self.assertTrue(all(result["ok"] for result in results), results)
-        final = self.request(
-            "read", path=str(self.db), transferId="transfer-concurrent", scopeRef="scope-a",
-        )
+        final = self.read("transfer-concurrent")
         self.assertEqual(final["revision"], 80)
 
     def test_settle_requires_complete_shape_then_allows_next_transfer(self):
         self.create()
         initial = self.initial("transfer-first")
-        begun = self.request(
-            "begin", path=str(self.db), transferId="transfer-first",
-            planDigest=initial["planDigest"], state=initial,
-        )
+        begun = self.begin("transfer-first", initial)
         pending = {
             **initial, "phase": "release-authorized", "writer": "target",
             "writerThreadId": "target", "target": {"threadId": "target"},
@@ -636,11 +597,11 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
             "verification": {"release": "evidence-release"},
         }
         pending_commit = self.request(
-            "cas", path=str(self.db), transferId="transfer-first", revision=0,
+            "cas", transferId="transfer-first", revision=0,
             state=pending, lease=begun["lease"],
         )
         rejected = self.request(
-            "settle", check=False, path=str(self.db), transferId="transfer-first",
+            "settle", check=False, transferId="transfer-first",
             revision=pending_commit["revision"], lease=pending_commit["lease"],
         )
         self.assertEqual(json.loads(rejected.stdout)["code"], "TRANSFER_NOT_SETTLEABLE")
@@ -649,12 +610,12 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
             "subscriptionRelease": {"threadId": "source", "observed": True},
         }
         final_commit = self.request(
-            "cas", path=str(self.db), transferId="transfer-first",
+            "cas", transferId="transfer-first",
             revision=pending_commit["revision"], state=complete,
             lease=pending_commit["lease"],
         )
         settled = self.request(
-            "settle", path=str(self.db), transferId="transfer-first",
+            "settle", transferId="transfer-first",
             revision=final_commit["revision"], lease=final_commit["lease"],
         )
         self.assertGreater(settled["revision"], final_commit["revision"])
@@ -662,24 +623,19 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
         self.assertEqual(settled["scope"]["writerThreadId"], "target")
         self.assertNotEqual(settled["scope"]["token"], final_commit["lease"]["token"])
         rebound = self.request(
-            "bind", path=str(self.db), scopeRef="scope-a", writerThreadId="target",
+            "bind", scopeRef="scope-a", writerThreadId="target",
         )
         self.assertFalse(rebound["created"])
         second = self.initial("transfer-second", writer="target")
-        next_begin = self.request(
-            "begin", path=str(self.db), transferId="transfer-second",
-            planDigest=second["planDigest"], state=second,
-        )
+        next_begin = self.begin("transfer-second", second)
         self.assertTrue(next_begin["created"])
         stale = self.request(
-            "cas", check=False, path=str(self.db), transferId="transfer-first",
+            "cas", check=False, transferId="transfer-first",
             revision=final_commit["revision"], state=complete,
             lease=final_commit["lease"],
         )
         self.assertEqual(json.loads(stale.stdout)["code"], "CAS_CONFLICT")
-        old = self.request(
-            "read", path=str(self.db), transferId="transfer-first", scopeRef="scope-a",
-        )
+        old = self.read("transfer-first")
         self.assertEqual(old["state"], complete)
         self.assertEqual(old["lease"], next_begin["lease"])
 
@@ -730,7 +686,7 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
     def test_create_is_exclusive_and_root_shares_packaged_implementation(self):
         self.create()
         result = self.request(
-            "create", check=False, path=str(self.db), scopeRef="scope-a",
+            "create", check=False, scopeRef="scope-a",
             writerThreadId="source",
         )
         self.assertEqual(json.loads(result.stdout)["code"], "DATABASE_EXISTS")
@@ -741,12 +697,15 @@ process.stdout.write(JSON.stringify({guidancePresent: Boolean(guidance), entrySq
         ], check=True, capture_output=True, text=True, timeout=10)
 
 
-# Keep the legacy schema independent of the recorder under test.
-LEGACY_V1_DB = r"""
+RECORDER_FIXTURE = r"""
 const {openCarrierRecorder} = require(process.argv[1]);
 const {DatabaseSync} = require('node:sqlite');
 const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+"""
+
+# Keep the legacy schema independent of the recorder under test.
+LEGACY_V1_DB = RECORDER_FIXTURE + r"""
 const createV1 = (filePath) => {
   const db = new DatabaseSync(filePath);
   db.exec(`
@@ -759,6 +718,14 @@ const createV1 = (filePath) => {
   db.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('schema_version', '1');
   return db;
 };
+function insertIdleScope(db, scope, writer, token) {
+  db.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(scope, writer, token);
+}
+function insertSettled(db, transfer, scope, digest, revision, state) {
+  db.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run(
+    transfer, scope, digest, revision, JSON.stringify(state),
+  );
+}
 """
 
 
@@ -785,6 +752,25 @@ const mkInit = (tid, sid, srcId, outPath, epoch) => {
   const plan = mkPlan(sid, outPath), source = src(srcId), basis = {epoch};
   return {kind: 'external-source-handoff/v1', transferId: tid, scopeRef: sid, plan, source, basis, planDigest: hash({plan, source, basis}), writer: 'source', writerThreadId: srcId, phase: 'prepared'};
 };
+"""
+
+STOPPED_TARGET_RECEIPT = r"""
+function stoppedReceipt(state, revision, lease, sourceId, requestedScope) {
+  return {
+    kind: 'external-known-stopped-target', recordRevision: revision,
+    recordSha256: hash(state), leaseSha256: hash(lease), originalStateEvidence: hash(state),
+    recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: state.plan.deadlineMs,
+    originalFailure: state.failure, currentSource: src(sourceId), decision: 'allow',
+    writerDisposition: 'source-current',
+    currentBasis: {
+      inputComplete: true, paused: false, recoveryRequired: false, epoch: 'er', authorityRef: 'auth',
+      snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1,
+    },
+    scopeBinding: {scopeRef: state.scopeRef, sourceThreadId: sourceId, cwd: process.cwd(), requestedScope},
+    readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64),
+    decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
+  };
+}
 """
 
 
@@ -1129,31 +1115,19 @@ r.close();
             out_a = 'sub/./out.json'
             out_b = 'SUB\\out.json' if os.name == 'nt' else 'sub/out.json'
             specs = [('t-race-a', 'scope-race-a', out_a), ('t-race-b', 'scope-race-b', out_b)]
-            (root / 'runner.cjs').write_text(textwrap.dedent(RUNNER), encoding='utf-8')
-            procs = []
+            runner = root / 'runner.cjs'
+            runner.write_text(textwrap.dedent(RUNNER), encoding='utf-8')
+            requests = []
             for tid, scope, out_path in specs:
                 state = base_state(tid, scope, out_path)
                 digest_js = json.dumps({'plan': state['plan'], 'source': state['source'], 'basis': state['basis']}, separators=(',', ':'))
                 plan_digest = hashlib.sha256(digest_js.encode()).hexdigest()
                 state['planDigest'] = plan_digest
-                encoded = base64.b64encode(json.dumps({
-                    'action': 'waitBegin',
-                    'module': str(PLUGIN_RECORDER),
-                    'path': str(db_path),
-                    'gate': str(gate),
-                    'withScope': True,
-                    'transferId': tid,
-                    'planDigest': plan_digest,
-                    'state': state,
-                }).encode()).decode()
-                procs.append(subprocess.Popen(['node', str(root / 'runner.cjs'), encoded], cwd=ROOT, text=True,
-                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE))
-            gate.write_text('go', encoding='ascii')
-            results = []
-            for p in procs:
-                out, err = p.communicate(timeout=15)
-                self.assertEqual(p.returncode, 0, err)
-                results.append(json.loads(out))
+                requests.append(dict(
+                    action='waitBegin', withScope=True, transferId=tid,
+                    planDigest=plan_digest, state=state,
+                ))
+            results = gated_requests(self, runner, db_path, gate, requests, module=PLUGIN_RECORDER)
             winners = [r['value'] for r in results if r['ok']]
             losers = [r for r in results if not r['ok']]
             self.assertEqual(len(winners), 1, results)
@@ -1161,11 +1135,7 @@ r.close();
             self.assertEqual(losers[0]['code'], 'SCOPE_BUSY')
 
             # Assert zero orphan scope/transfer/reservation rows from the losing attempt, and independent output still succeeds.
-            verify = r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const crypto = require('node:crypto');
-const {DatabaseSync} = require('node:sqlite');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+            verify = RECORDER_FIXTURE + r'''
 const r = openCarrierRecorder({path: process.argv[2]});
 const scopesBefore = r.listScopes();
 const planInd = {
@@ -1261,8 +1231,8 @@ const v1Db = createV1(process.argv[3]);
 const pV1 = {scopeRef: 'v1-scope', cwd: process.cwd(), deadlineMs: 500, sandbox: 'workspace-write', intake: 'v1', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'legacy.json', expectedSha256: null, expectedEffect: 'Legacy'}]}};
 const pdV1 = hash({plan: pV1, source: src, basis});
 const sV1 = {kind: 'external-source-handoff/v1', transferId: 't-v1', scopeRef: 'v1-scope', plan: pV1, source: src, basis, planDigest: pdV1, writer: 'target', writerThreadId: 'target-v1', phase: 'external-completed'};
-v1Db.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('v1-scope', 'target-v1', 'tok-v1');
-v1Db.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-v1', 'v1-scope', pdV1, 5, JSON.stringify(sV1));
+insertIdleScope(v1Db, 'v1-scope', 'target-v1', 'tok-v1');
+insertSettled(v1Db, 't-v1', 'v1-scope', pdV1, 5, sV1);
 v1Db.close();
 
 const roV1 = openCarrierRecorder({path: process.argv[3], readOnly: true});
@@ -1292,11 +1262,7 @@ console.log(JSON.stringify({
             self.assertTrue(out['v1Summary']['sourceWriterRelinquished'])
 
     def test_v2_settled_ownership_survives_followup_failures_and_independent_transfers(self):
-        script = FIXED_DEADLINE_TRANSFERS + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+        script = RECORDER_FIXTURE + FIXED_DEADLINE_TRANSFERS + r'''
 const rw = openCarrierRecorder({path: process.argv[2], create: true});
 
 // 1. Transfer T1 on scope-s1 delegates a.json from source -> target1.
@@ -1380,7 +1346,7 @@ const db1 = createV1(process.argv[2]);
 const s1a = mkState('t1', 's1', 'source', 'target1', 'a.json', 'external-completed');
 const s1b = mkState('t2', 's1', 'target1', 'target1', 'b.json', 'prepared');
 db1.prepare('INSERT INTO scopes VALUES (?, ?, ?, ?)').run('s1', 'target1', 't2', 'tok-1');
-db1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t1', 's1', s1a.planDigest, 4, JSON.stringify(s1a));
+insertSettled(db1, 't1', 's1', s1a.planDigest, 4, s1a);
 db1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 0)').run('t2', 's1', s1b.planDigest, 0, JSON.stringify(s1b));
 db1.close();
 const ro1 = openCarrierRecorder({path: process.argv[2], readOnly: true});
@@ -1391,9 +1357,9 @@ ro1.close();
 const db2 = createV1(process.argv[3]);
 const s2a = mkState('t-a', 's2', 'source', 'target1', 'a.json', 'external-completed');
 const s2b = mkState('t-b', 's2', 'target1', 'target2', 'b.json', 'external-completed');
-db2.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s2', 'target2', 'tok-2');
-db2.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-a', 's2', s2a.planDigest, 9, JSON.stringify(s2a));
-db2.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-b', 's2', s2b.planDigest, 2, JSON.stringify(s2b));
+insertIdleScope(db2, 's2', 'target2', 'tok-2');
+insertSettled(db2, 't-a', 's2', s2a.planDigest, 9, s2a);
+insertSettled(db2, 't-b', 's2', s2b.planDigest, 2, s2b);
 db2.close();
 const ro2 = openCarrierRecorder({path: process.argv[3], readOnly: true});
 const sumMultiSettled = ro2.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json', 'b.json']});
@@ -1404,9 +1370,9 @@ ro2.close();
 const db3 = createV1(process.argv[4]);
 const s3a = mkState('t-x', 's3', 'source', 'target1', 'a.json', 'external-completed');
 const s3b = mkState('t-y', 's3', 'source', 'source', 'a.json', 'external-target-reconciled');
-db3.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s3', 'source', 'tok-3');
-db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-x', 's3', s3a.planDigest, 5, JSON.stringify(s3a));
-db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-y', 's3', s3b.planDigest, 6, JSON.stringify(s3b));
+insertIdleScope(db3, 's3', 'source', 'tok-3');
+insertSettled(db3, 't-x', 's3', s3a.planDigest, 5, s3a);
+insertSettled(db3, 't-y', 's3', s3b.planDigest, 6, s3b);
 db3.close();
 const rw3 = openCarrierRecorder({path: process.argv[4]});
 const sumAmbiguous = rw3.summarizeOwnership({sourceThreadId: 'source', cwd: process.cwd(), checkpointOutputs: ['a.json']});
@@ -1430,11 +1396,7 @@ console.log(JSON.stringify({sumActiveFollowup, sumMultiSettled, listMultiSettled
                              ('unknown', 'LEGACY_V1_ORDERING_AMBIGUOUS', False, 'WRITER_CONFLICT'))
 
     def test_v2_readonly_validation_skips_full_historical_json_parsing(self):
-        script = completed_handoffs(1001) + r'''
-const {openCarrierRecorder} = require(process.argv[1]);
-const {DatabaseSync} = require('node:sqlite');
-const crypto = require('node:crypto');
-const hash = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+        script = RECORDER_FIXTURE + completed_handoffs(1001) + r'''
 const src = {kind: 'codex-mcp-request-metadata', threadId: 'source', sessionTreeId: 'source', turnId: 't0', callId: 'c0'};
 const rw = openCarrierRecorder({path: process.argv[2], create: true});
 for (let i = 0; i < 60; i++) {
@@ -1475,7 +1437,7 @@ console.log(JSON.stringify({roSummary, rwErr, roNullErr, rwNullErr}));
                              ('delegated', ['f-59.json'], 'CORRUPT_RECORD', 'CORRUPT_RECORD', 'CORRUPT_RECORD'))
 
     def test_legacy_v1_unambiguous_on_write_upgrade_preserves_chain_and_per_output_owners(self):
-        script = LEGACY_V1_DB + FIXED_DEADLINE_TRANSFERS + r'''
+        script = LEGACY_V1_DB + FIXED_DEADLINE_TRANSFERS + STOPPED_TARGET_RECEIPT + r'''
 const settledVer = (p) => { const d = new DatabaseSync(p, {readOnly: true}); const v = d.prepare("SELECT value FROM metadata WHERE key = 'schema_version'").get().value; d.close(); return v; };
 
 // 1. V1 A->B settled; B->C via normal API upgrades to v2 cleanly and confirms C; C can begin t3.
@@ -1483,8 +1445,8 @@ const s1 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-chain'});
 const db1 = createV1(process.argv[2]);
 const t1Init = mkInit('t1', s1, 'A', 'a.json', 'e1');
 const t1Done = {...t1Init, phase: 'external-completed', writer: 'target', writerThreadId: 'B', target: {threadId: 'B'}};
-db1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'B', 'tok-b');
-db1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t1', s1, t1Init.planDigest, 5, JSON.stringify(t1Done));
+insertIdleScope(db1, s1, 'B', 'tok-b');
+insertSettled(db1, 't1', s1, t1Init.planDigest, 5, t1Done);
 db1.close();
 
 const roBefore = openCarrierRecorder({path: process.argv[2], readOnly: true});
@@ -1513,8 +1475,8 @@ roBefore.close();
 
 // 2. Failed write on unambiguous v1 rolls back DDL cleanly to schema_version='1'.
 const db2 = createV1(process.argv[3]);
-db2.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'B', 'tok-b');
-db2.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t1', s1, t1Init.planDigest, 5, JSON.stringify(t1Done));
+insertIdleScope(db2, s1, 'B', 'tok-b');
+insertSettled(db2, 't1', s1, t1Init.planDigest, 5, t1Done);
 db2.close();
 const rwRollback = openCarrierRecorder({path: process.argv[3]});
 let rollbackErr = null;
@@ -1528,9 +1490,11 @@ rwRollback.close();
 
 // 3. Ambiguous v1 DB rolls back failed conflicting write to '1'; independent write upgrades to '2' while keeping a.json ambiguous and ind.json ordered!
 const db3 = createV1(process.argv[4]);
-db3.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(s1, 'A', 'tok-amb');
-db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tx', s1, t1Init.planDigest, 4, JSON.stringify({...t1Done, transferId: 'tx'}));
-db3.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('ty', s1, t1Init.planDigest, 5, JSON.stringify({...t1Init, transferId: 'ty', writer: 'source', writerThreadId: 'A', phase: 'external-target-reconciled'}));
+insertIdleScope(db3, s1, 'A', 'tok-amb');
+insertSettled(db3, 'tx', s1, t1Init.planDigest, 4, {...t1Done, transferId: 'tx'});
+insertSettled(db3, 'ty', s1, t1Init.planDigest, 5, {
+  ...t1Init, transferId: 'ty', writer: 'source', writerThreadId: 'A', phase: 'external-target-reconciled',
+});
 db3.close();
 const rwAmb = openCarrierRecorder({path: process.argv[4]});
 let ambBeginErr = null;
@@ -1552,20 +1516,13 @@ const verAfterAmb = verAfterFailedAmb;
 
 // 4. V2 source-current settlement + differing scope/output owners + moved output between scopes.
 const rw4 = openCarrierRecorder({path: process.argv[5], create: true});
-const mkRec = (stateObj, leaseObj, srcId, reqScope) => ({
-  kind: 'external-known-stopped-target', recordRevision: 1, recordSha256: hash(stateObj), leaseSha256: hash(leaseObj),
-  originalStateEvidence: hash(stateObj), recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: stateObj.plan.deadlineMs,
-  originalFailure: stateObj.failure, currentSource: src(srcId), decision: 'allow', writerDisposition: 'source-current',
-  currentBasis: {inputComplete: true, paused: false, recoveryRequired: false, epoch: 'er', authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1},
-  scopeBinding: {scopeRef: stateObj.scopeRef, sourceThreadId: srcId, cwd: process.cwd(), requestedScope: reqScope},
-  readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64), decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
-});
 const sSrc = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-src'});
 const a0 = mkInit('ta', sSrc, 'A', 'ret.json', 'ea');
 const ba = rw4.beginWithScope('ta', a0.planDigest, a0);
 const aStopped = {...a0, phase: 'held', writer: 'target', writerThreadId: 'B', target: {threadId: 'B'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'INTERRUPTED'}, nativeClosed: closed};
 const ca = rw4.compareAndSet('ta', ba.revision, aStopped, ba.lease);
-rw4.settleExternalStoppedTarget('ta', ca.revision, ca.lease, mkRec(aStopped, ca.lease, 'A', 'sc-src'));
+rw4.settleExternalStoppedTarget('ta', ca.revision, ca.lease,
+  stoppedReceipt(aStopped, 1, ca.lease, 'A', 'sc-src'));
 let blockBOnRet = null;
 const tryB = mkInit('tb-ret', hash({threadId: 'B', cwd: process.cwd(), scope: 'sc-other'}), 'B', 'ret.json', 'ebr');
 try { rw4.beginWithScope('tb-ret', tryB.planDigest, tryB); } catch (e) { blockBOnRet = e.code; }
@@ -1575,7 +1532,8 @@ const b0 = mkInit('tb', sB, 'B', 'b-ret.json', 'eb');
 const bb = rw4.beginWithScope('tb', b0.planDigest, b0);
 const bStopped = {...b0, phase: 'held', writer: 'target', writerThreadId: 'C', target: {threadId: 'C'}, connection: {connectionId: 'c', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'INTERRUPTED'}, nativeClosed: closed};
 const cb = rw4.compareAndSet('tb', bb.revision, bStopped, bb.lease);
-rw4.settleExternalStoppedTarget('tb', cb.revision, cb.lease, mkRec(bStopped, cb.lease, 'B', 'sc-b'));
+rw4.settleExternalStoppedTarget('tb', cb.revision, cb.lease,
+  stoppedReceipt(bStopped, 1, cb.lease, 'B', 'sc-b'));
 const rootSeesBRet = rw4.summarizeOwnership({sourceThreadId: 'A', cwd: process.cwd(), checkpointOutputs: ['b-ret.json']});
 
 // Scope/output divergence + output moving between scopes:
@@ -1639,15 +1597,7 @@ console.log(JSON.stringify({
             self.assertEqual((s_move['writerThreadId'], s_move['writeOutputs']), ('D', ['out1.json']))
 
     def test_stopped_readonly_intake_and_same_owner_v1_provenance(self):
-        script = legacy_v1_transfers(5555) + r'''
-const mkRec = (stateObj, leaseObj, srcId, reqScope, disp = 'source-current') => ({
-  kind: 'external-known-stopped-target', recordRevision: stateObj._rev ?? 2, recordSha256: hash(stateObj.s), leaseSha256: hash(leaseObj),
-  originalStateEvidence: hash(stateObj.s), recoveryDeadlineMs: Date.now() + 60000, originalDeadlineMs: stateObj.s.plan.deadlineMs,
-  originalFailure: stateObj.s.failure, currentSource: src(srcId), decision: 'allow', writerDisposition: disp,
-  currentBasis: {inputComplete: true, paused: false, recoveryRequired: false, epoch: 'er', authorityRef: 'auth', snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1},
-  scopeBinding: {scopeRef: stateObj.s.scopeRef, sourceThreadId: srcId, cwd: process.cwd(), requestedScope: reqScope},
-  readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64), decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
-});
+        script = legacy_v1_transfers(5555) + STOPPED_TARGET_RECEIPT + r'''
 const intakeConn = {connectionId: 'conn-i', hostVersion: 'f'};
 const mkIntakeStopped = (initObj) => {
   const rec = {requestRef: {method: 'turn/start', connectionId: intakeConn.connectionId, hostVersion: intakeConn.hostVersion, requestId: 'req-i'}};
@@ -1675,7 +1625,8 @@ const st2 = mkExtDone(t2, 'T2');
 const c2 = rw.compareAndSet('t2', b2.revision, st2, b2.lease);
 rw.settleExternal('t2', c2.revision, c2.lease);
 
-rw.settleExternalStoppedTarget('t1', c1.revision, c1.lease, mkRec({s: st1, _rev: c1.revision}, c1.lease, 'S', 'sc-1'));
+rw.settleExternalStoppedTarget('t1', c1.revision, c1.lease,
+  stoppedReceipt(st1, c1.revision ?? 2, c1.lease, 'S', 'sc-1'));
 const afterIntakeCloseRec = rw.read('t1', s1);
 const sumAfterIntakeClose = rw.summarizeOwnership({sourceThreadId: 'S', cwd: process.cwd(), checkpointOutputs: ['a.json']});
 
@@ -1685,7 +1636,8 @@ const t3 = mkInit('t3', s3, 'S', 'ret2.json', 'e3');
 const b3 = rw.beginWithScope('t3', t3.planDigest, t3);
 const st3 = {...t3, phase: 'held', writer: 'target', writerThreadId: 'T3', target: {threadId: 'T3'}, connection: {connectionId: 'c3', hostVersion: 'f'}, turnStarts: 1, sourceRecovery: 'controller-owned', pendingEffect: null, failure: {code: 'STOPPED'}, nativeClosed: closed};
 const c3 = rw.compareAndSet('t3', b3.revision, st3, b3.lease);
-rw.settleExternalStoppedTarget('t3', c3.revision, c3.lease, mkRec({s: st3, _rev: c3.revision}, c3.lease, 'S', 'sc-3'));
+rw.settleExternalStoppedTarget('t3', c3.revision, c3.lease,
+  stoppedReceipt(st3, c3.revision ?? 2, c3.lease, 'S', 'sc-3'));
 const afterConfirmedReturn = rw.read('t3', s3);
 let formerTargetBlocked = null;
 const tTry = mkInit('t3-try', hash({threadId: 'T3', cwd: process.cwd(), scope: 'sc-other'}), 'T3', 'ret2.json', 'e3t');
@@ -1702,19 +1654,19 @@ const dbV1 = createV1(process.argv[3]);
 const svSame = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-same'});
 const stA = mkInit('t-aaa', svSame, 'A', 'same.json', 'es1');
 const stZ = mkInit('t-zzz', svSame, 'A', 'same.json', 'es2');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svSame, 'B', 'tok-same');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-aaa', svSame, stA.planDigest, 4, JSON.stringify(mkExtDone(stA, 'B')));
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-zzz', svSame, stZ.planDigest, 5, JSON.stringify(mkExtDone(stZ, 'B')));
+insertIdleScope(dbV1, svSame, 'B', 'tok-same');
+insertSettled(dbV1, 't-aaa', svSame, stA.planDigest, 4, mkExtDone(stA, 'B'));
+insertSettled(dbV1, 't-zzz', svSame, stZ.planDigest, 5, mkExtDone(stZ, 'B'));
 
 // Cross-scope multi-settlement with same owner B on same2.json:
 const svC1 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-c1'});
 const svC2 = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-c2'});
 const stC1 = mkInit('tc1', svC1, 'A', 'same2.json', 'ec1');
 const stC2 = mkInit('tc2', svC2, 'A', 'same2.json', 'ec2');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svC1, 'B', 'tok-c1');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svC2, 'B', 'tok-c2');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc1', svC1, stC1.planDigest, 4, JSON.stringify(mkExtDone(stC1, 'B')));
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc2', svC2, stC2.planDigest, 4, JSON.stringify(mkExtDone(stC2, 'B')));
+insertIdleScope(dbV1, svC1, 'B', 'tok-c1');
+insertIdleScope(dbV1, svC2, 'B', 'tok-c2');
+insertSettled(dbV1, 'tc1', svC1, stC1.planDigest, 4, mkExtDone(stC1, 'B'));
+insertSettled(dbV1, 'tc2', svC2, stC2.planDigest, 4, mkExtDone(stC2, 'B'));
 
 // Also seed a legacy V1 reconciled stopped read-only intake + newer settled transfer on intake-ok.json:
 const svInt = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-int-v1'});
@@ -1722,10 +1674,10 @@ const svExt = hash({threadId: 'A', cwd: process.cwd(), scope: 'sc-ext-v1'});
 const stInt = mkInit('t-int-v1', svInt, 'A', 'intake-ok.json', 'eint');
 const intDone = {...mkIntakeStopped(stInt), phase: 'external-target-reconciled', writer: 'source', writerThreadId: 'A', sourceRecovery: 'current-source', reconciliation: {originalSourceRecovery: 'retained'}};
 const stExt = mkInit('t-ext-v1', svExt, 'A', 'intake-ok.json', 'eext');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svInt, 'A', 'tok-int');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run(svExt, 'T-int', 'tok-ext');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-int-v1', svInt, stInt.planDigest, 3, JSON.stringify(intDone));
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('t-ext-v1', svExt, stExt.planDigest, 5, JSON.stringify(mkExtDone(stExt, 'T-int')));
+insertIdleScope(dbV1, svInt, 'A', 'tok-int');
+insertIdleScope(dbV1, svExt, 'T-int', 'tok-ext');
+insertSettled(dbV1, 't-int-v1', svInt, stInt.planDigest, 3, intDone);
+insertSettled(dbV1, 't-ext-v1', svExt, stExt.planDigest, 5, mkExtDone(stExt, 'T-int'));
 dbV1.close();
 
 const rwV1 = openCarrierRecorder({path: process.argv[3]});
@@ -1809,9 +1761,9 @@ const dbV1 = createV1(process.argv[2]);
 // 1a. s-multi: two settled transfers on distinct outputs (m1.json -> T1, m2.json -> T2)
 const tm1 = mkInit('tm1', 's-multi', 'A', 'm1.json', 'em1');
 const tm2 = mkInit('tm2', 's-multi', 'T1', 'm2.json', 'em2');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-multi', 'T2', 'tok-m');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tm1', 's-multi', tm1.planDigest, 5, JSON.stringify(mkExtDone(tm1, 'T1')));
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tm2', 's-multi', tm2.planDigest, 5, JSON.stringify(mkExtDone(tm2, 'T2')));
+insertIdleScope(dbV1, 's-multi', 'T2', 'tok-m');
+insertSettled(dbV1, 'tm1', 's-multi', tm1.planDigest, 5, mkExtDone(tm1, 'T1'));
+insertSettled(dbV1, 'tm2', 's-multi', tm2.planDigest, 5, mkExtDone(tm2, 'T2'));
 const tm3 = mkInit('tm3', 's-multi', 'T2', 'm3.json', 'em3');
 dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 0)').run('tm3', 's-multi', tm3.planDigest, 0, JSON.stringify(tm3));
 dbV1.prepare('UPDATE scopes SET active_transfer_id = ? WHERE scope_ref = ?').run('tm3', 's-multi');
@@ -1820,22 +1772,24 @@ dbV1.prepare('UPDATE scopes SET active_transfer_id = ? WHERE scope_ref = ?').run
 // 1b. Cross-scope same-owner (same-cross.json -> B across s-c1 & s-c2)
 const tc1 = mkInit('tc1', 's-c1', 'A', 'same-cross.json', 'ec1');
 const tc2 = mkInit('tc2', 's-c2', 'A', 'same-cross.json', 'ec2');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-c1', 'B', 'tok-c1');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-c2', 'B', 'tok-c2');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc1', 's-c1', tc1.planDigest, 5, JSON.stringify(mkExtDone(tc1, 'B')));
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tc2', 's-c2', tc2.planDigest, 5, JSON.stringify(mkExtDone(tc2, 'B')));
+insertIdleScope(dbV1, 's-c1', 'B', 'tok-c1');
+insertIdleScope(dbV1, 's-c2', 'B', 'tok-c2');
+insertSettled(dbV1, 'tc1', 's-c1', tc1.planDigest, 5, mkExtDone(tc1, 'B'));
+insertSettled(dbV1, 'tc2', 's-c2', tc2.planDigest, 5, mkExtDone(tc2, 'B'));
 
 // 1c. Ambiguous output (amb.json: B and confirmed A return on s-amb held by A)
 const tax = mkInit('tax', 's-amb', 'A', 'amb.json', 'eax');
 const tay = mkInit('tay', 's-amb', 'A', 'amb.json', 'eay');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-amb', 'A', 'tok-a');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tax', 's-amb', tax.planDigest, 5, JSON.stringify(mkExtDone(tax, 'B')));
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tay', 's-amb', tay.planDigest, 5, JSON.stringify({...tay, writer: 'source', writerThreadId: 'A', phase: 'external-target-reconciled'}));
+insertIdleScope(dbV1, 's-amb', 'A', 'tok-a');
+insertSettled(dbV1, 'tax', 's-amb', tax.planDigest, 5, mkExtDone(tax, 'B'));
+insertSettled(dbV1, 'tay', 's-amb', tay.planDigest, 5, {
+  ...tay, writer: 'source', writerThreadId: 'A', phase: 'external-target-reconciled',
+});
 
 // 1d. Unrelated single-settled output (ind.json -> D on s-ind)
 const tind = mkInit('tind', 's-ind', 'A', 'ind.json', 'eind');
-dbV1.prepare('INSERT INTO scopes VALUES (?, ?, NULL, ?)').run('s-ind', 'D', 'tok-d');
-dbV1.prepare('INSERT INTO transfers VALUES (?, ?, ?, ?, ?, 1)').run('tind', 's-ind', tind.planDigest, 5, JSON.stringify(mkExtDone(tind, 'D')));
+insertIdleScope(dbV1, 's-ind', 'D', 'tok-d');
+insertSettled(dbV1, 'tind', 's-ind', tind.planDigest, 5, mkExtDone(tind, 'D'));
 const failed = {...mkInit('tind-fail', 's-ind', 'D', 'next.json', 'efail'), phase: 'held',
   sourceRecovery: 'retained', pendingEffect: null, continuationTurn: null,
   failure: {writerTransferred: false, targetThreadId: null}};
