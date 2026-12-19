@@ -27,7 +27,7 @@ _MCP_FIXTURE_ROOT = Path(__file__).resolve().parents[2]
 if str(_MCP_FIXTURE_ROOT) not in sys.path:
     sys.path.insert(0, str(_MCP_FIXTURE_ROOT))
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
+    assert_fields, NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, completed_user_input, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
     hook_input_provenance, host_input_provenance, input_text, rollout_text_message, applied_settings, started_root, task_started,
 )
@@ -323,8 +323,7 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
         self.event('UserPromptSubmit', session_id=target, turn_id='later-turn', prompt=prompt)
         current = self.status(session_id=target)
         self.assertTrue(current['needsNativeReplay'])
-        self.assertEqual(current['inputSource'], 'quarantined-native-input')
-        self.assertEqual(current['mode'], 'unbound')
+        assert_fields(self, current, {'inputSource': 'quarantined-native-input', 'mode': 'unbound'})
         page = self.read_native_input(session_id=target)
         self.assertEqual([entry['text'] for entry in page['entries']], [prompt])
         self.assertIn('native-replay', self.command('bind', session_id=target, epoch=current['epoch'],
@@ -1366,9 +1365,9 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertIn('Accord task entry', context)
         self.assertNotIn('Native host observations', context)
         restored = self.status()
-        self.assertEqual(restored['epoch'], original['epoch'])
-        self.assertEqual(restored['checkpoint'], original['checkpoint'])
-        self.assertEqual(restored['mode'], 'paused')
+        assert_fields(self, restored, {
+            'epoch': original['epoch'], 'checkpoint': original['checkpoint'], 'mode': 'paused',
+        })
         self.assert_unchanged(files)
         self.assert_empty_stop()
 
@@ -1477,8 +1476,7 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
         write_fixture_json(receipt, value)
         before = self.state_snapshot()
         data = self.compact_snapshot()
-        self.assertEqual(data['state'], 'unknown')
-        self.assertEqual(data['reason'], 'recovery-metadata-over-budget')
+        assert_fields(self, data, {'state': 'unknown', 'reason': 'recovery-metadata-over-budget'})
         self.assertLessEqual(len(json.dumps(data, separators=(',', ':')).encode()), 6000)
         self.assertTrue(self.invoke(data['capturedInput']['firstPageRequest'])['available'])
         self.assertEqual(Path(data['checkpoint']['path']), self.checkpoint_path())
@@ -1511,8 +1509,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual(data['reason'], 'recovery-locators-over-budget')
         self.assertLessEqual(len(json.dumps(data).encode()), 6000)
         request = result['locators']['capturedInput']['firstPageRequest']
-        self.assertEqual(request['cwd'], result['root'])
-        self.assertEqual(request['session_id'], 'long-session')
+        assert_fields(self, request, {'cwd': result['root'], 'session_id': 'long-session'})
         self.assertEqual(Path(result['locators']['checkpoint']['path']).parent, Path(result['base']))
         self.assertEqual(result['readError'], 'native-user-input-receipt-missing')
 
@@ -1590,10 +1587,11 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         rebound = self.bind(outputs=outputs, revisionReason='The user corrected the planned total; the pause remains in force.')
         self.assertEqual(rebound['mode'], 'paused')
         checked = self.status()
-        self.assertEqual(checked['mode'], 'paused')
-        self.assertEqual(checked['checkpoint']['reason'], 'User paused execution pending review.')
-        self.assertEqual(checked['checkpoint']['outputs'], outputs)
-        self.assertEqual(checked['checkpoint']['unresolved'], ['Operating facts still need confirmation.'])
+        assert_fields(self, checked, {
+            'mode': 'paused', 'checkpoint.reason': 'User paused execution pending review.',
+            'checkpoint.outputs': outputs,
+            'checkpoint.unresolved': ['Operating facts still need confirmation.'],
+        })
         self.assertTrue(checked['currentInputReconciled'])
         self.assert_empty_stop()
         self.event('SessionEnd')
@@ -1612,8 +1610,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         reason = 'The current user input explicitly resumes this paused local delivery.'
         self.assertEqual(self.bind(resumeReason=reason)['mode'], 'active')
         resumed = self.status()
-        self.assertEqual(resumed['mode'], 'active')
-        self.assertEqual(resumed['checkpoint']['resumeReason'], reason)
+        assert_fields(self, resumed, {'mode': 'active', 'checkpoint.resumeReason': reason})
         self.assertIsNone(resumed['checkpoint']['reason'])
         self.assertTrue(self.command_at('retire', resumed)['retired'])
         self.assertEqual(list(self.state.iterdir()), [])
@@ -1641,8 +1638,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.bind(unresolved=[question])
         self.write_outputs()
         current = self.status()
-        self.assertEqual(current['checkpoint']['unresolved'], [question])
-        self.assertEqual(current['inspection']['status'], 'unresolved')
+        assert_fields(self, current, {'checkpoint.unresolved': [question], 'inspection.status': 'unresolved'})
         self.assertTrue(all(row['matched'] for row in current['inspection']['outputs']))
         self.assertIn('unmet-output-cannot-retire', self.command_at('retire', current,
             success=False))
@@ -1678,8 +1674,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.bind()  # A refreshed input cannot silently drop the inherited impact gap.
         current = self.status()
         self.assertTrue(all(row['matched'] for row in current['inspection']['outputs']))
-        self.assertEqual(current['inspection']['status'], 'unresolved')
-        self.assertEqual(current['checkpoint']['unresolved'], [gap])
+        assert_fields(self, current, {'inspection.status': 'unresolved', 'checkpoint.unresolved': [gap]})
         self.assertIn('unmet-output-cannot-retire', self.command_at('retire', current,
             success=False))
 
@@ -1691,8 +1686,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.submit_prompt('Continue the same delivery with the newly supplied manual.')
         self.bind()  # A caller using the prior file-only interface must not erase it.
         current = self.status()
-        self.assertEqual(current['checkpoint']['unresolved'], [question])
-        self.assertEqual(current['inspection']['status'], 'unresolved')
+        assert_fields(self, current, {'checkpoint.unresolved': [question], 'inspection.status': 'unresolved'})
         request = dict(op='bind', **expected_version_fields(current),
                        result='Complete the same delivery', inputs=['source.json', 'keep.txt'],
                        outputs=current['checkpoint']['outputs'], nextAction='verify source', canContinue=True,
@@ -1704,9 +1698,10 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                        revisionReason='Inspected the supplied manual and corrected the affected instructions.')
         self.invoke(request)
         checked = self.status()
-        self.assertEqual(checked['checkpoint']['unresolved'], [])
-        self.assertEqual(checked['inspection']['status'], 'verified-local')
-        self.assertEqual(checked['checkpoint']['revisionReason'], request['revisionReason'])
+        assert_fields(self, checked, {
+            'checkpoint.unresolved': [], 'inspection.status': 'verified-local',
+            'checkpoint.revisionReason': request['revisionReason'],
+        })
         self.assertTrue(self.command_at('retire', checked)['retired'])
 
     def test_waiting_unknowns_preserve_pause_end_and_explicit_cancellation(self):
@@ -1754,8 +1749,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertEqual({r['field'] for r in observed['changes'] if r['kind'] == 'changed'}, {'model', 'permissionMode'})
         self.assertEqual(observed['turnId'], 'next-turn')
         self.assertTrue(current['hostObservationCurrent'])
-        self.assertEqual(current['mode'], 'paused')
-        self.assertEqual(current['checkpoint'], checkpoint)
+        assert_fields(self, current, {'mode': 'paused', 'checkpoint': checkpoint})
         self.assertIn('second-model', hook_context(reply))
         self.assert_empty_stop()
         self.assertFalse((self.work/'summary.json').exists())
@@ -2238,8 +2232,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertLessEqual(measured['maxRead'], 1024*1024)
         self.append_native('response_item', {'type': 'message', 'role': 'assistant', 'content': 'Beyond the fixed origin window.'})
         denied = self.origin_evidence()['nativeInputEvidence']
-        self.assertEqual(denied['state'], 'unknown')
-        self.assertEqual(denied['reason'], 'native-input-recovery-range-exceeded')
+        assert_fields(self, denied, {'state': 'unknown', 'reason': 'native-input-recovery-range-exceeded'})
         self.assertLessEqual(json.loads(metrics.read_text())['bytes'], 65536)
         self.assertEqual(receipt.read_bytes(), before_receipt)
 
@@ -2350,8 +2343,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.native_transcript()
         before = self.state_snapshot()
         result = self.command('observe-context', transcript_path=str(self.root / 'wrong.jsonl'))
-        self.assertEqual(result['state'], 'observed')
-        self.assertEqual(result['lastResponseTokens'], 4000)
+        assert_fields(self, result, {'state': 'observed', 'lastResponseTokens': 4000})
         self.assertIsNone(result['conditions']['hostVersion'])
         self.assertEqual(result['recordedHostVersion'], '0.154.0')
         self.assertEqual(result['cumulativeScope'], 'session-cumulative-not-occupancy')
@@ -2449,9 +2441,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 request["assessment"]["estimates"].update(efficiencyCeilingTokens=efficiency,
                     nextWorkTokens=work, contextUpperBoundTokens=context)
                 answer = self.invoke(request)
-                self.assertEqual(answer["decision"], decision)
-                self.assertEqual(answer["capacityFit"], capacity)
-                self.assertEqual(answer["efficiencyCeilingTokens"], efficiency)
+                assert_fields(self, answer, {
+                    'decision': decision, 'capacityFit': capacity, 'efficiencyCeilingTokens': efficiency,
+                })
                 self.assertFalse(answer["sourceReleaseAllowed"])
                 if efficiency is None and decision == 'continue-bounded':
                     self.assertIn('unknown-efficiency-and-compaction-threshold', answer['reasons'][0])
@@ -2555,9 +2547,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         request = self.signal_request()
         before = self.state_snapshot()
         result = self.signals(request)
-        self.assertEqual(result["windowTokens"], 10000)
-        self.assertEqual(result["occupancy"], 4000)
-        self.assertEqual(result["occupancyScope"], "last-response-boundary")
+        assert_fields(self, result, {
+            'windowTokens': 10000, 'occupancy': 4000, 'occupancyScope': 'last-response-boundary',
+        })
         self.assertNotEqual(result["occupancy"],
                             request["events"][-1]["event"]["params"]["tokenUsage"]["total"]["totalTokens"])
         self.assertIsNone(result["remainingTokens"])
@@ -2590,10 +2582,10 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 request = self.signal_request()
                 self.append_standard_remaining(request, 3500, namespace)
                 result = self.signals(request)
-                self.assertEqual(result["state"], "window-observed")
-                self.assertEqual(result["remainingTokens"], expected)
-                self.assertEqual(result["occupancy"], 4000)
-                self.assertEqual(result["occupancyScope"], "last-response-boundary")
+                assert_fields(self, result, {
+                    'state': 'window-observed', 'remainingTokens': expected, 'occupancy': 4000,
+                    'occupancyScope': 'last-response-boundary',
+                })
                 self.assertIsNone(result["efficiency"])
                 self.assertFalse(result["sourceReleaseAllowed"])
         self.assert_unchanged(before)
@@ -2654,8 +2646,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             with self.subTest(remaining=remaining):
                 request = self.native_remaining_context_request(remaining)
                 answer = self.invoke(request)
-                self.assertEqual(answer["decision"], decision)
-                self.assertEqual(answer["capacityFit"], fit)
+                assert_fields(self, answer, {'decision': decision, 'capacityFit': fit})
                 self.assertFalse(answer["sourceReleaseAllowed"])
 
     def test_native_remaining_does_not_silently_ignore_invalid_supplied_efficiency(self):
@@ -2688,9 +2679,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                     handoffTokens=100, recoveryTokens=100, safetyMarginTokens=100,
                     efficiencyCeilingTokens=ceiling, efficiencySourceRef="bound-range")
                 answer = self.invoke(request)
-                self.assertEqual(answer["decision"], decision)
-                self.assertEqual(answer["capacityFit"], "fits")
-                self.assertEqual(answer["remainingAfterReserves"], available)
+                assert_fields(self, answer, {
+                    'decision': decision, 'capacityFit': 'fits', 'remainingAfterReserves': available,
+                })
                 self.assertFalse(answer["sourceReleaseAllowed"])
         self.assert_unchanged(before)
 
@@ -2709,9 +2700,10 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         signals = self.signal_request()
         self.append_native_remaining(signals, 3200)
         result = self.signals(signals)
-        self.assertEqual(result["remainingTokens"], 3200)
-        self.assertEqual(result["remainingScope"], "native-auto-compact-or-full-window-minimum")
-        self.assertEqual(result["windowTokens"], 10000)
+        assert_fields(self, result, {
+            'remainingTokens': 3200, 'remainingScope': 'native-auto-compact-or-full-window-minimum',
+            'windowTokens': 10000,
+        })
 
         refreshed = copy.deepcopy(signals)
         for window in (None, 10000):
@@ -2739,8 +2731,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.append_native_remaining(request, 3000)
         request["events"][-1]["event"]["params"]["item"]["output"] = "3000"
         result = self.signals(request)
-        self.assertEqual(result["state"], "unknown")
-        self.assertEqual(result["reason"], "invalid-native-remaining-output")
+        assert_fields(self, result, {'state': 'unknown', 'reason': 'invalid-native-remaining-output'})
 
     def test_native_signals_require_new_usage_after_reroute_and_compaction(self):
         for event in (
@@ -2796,8 +2787,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         settings["receivedAtMs"] = request["events"][0]["receivedAtMs"]
         request["events"].insert(0, settings)
         result = self.signals(request)
-        self.assertEqual(result["state"], "window-observed")
-        self.assertEqual(result["conditions"]["model"], "user-selected-model")
+        assert_fields(self, result, {'state': 'window-observed', 'conditions.model': 'user-selected-model'})
         self.assertFalse(result["sourceReleaseAllowed"])
 
     def test_pending_settings_do_not_relabel_the_active_turn(self):
@@ -2903,9 +2893,10 @@ process.kill(process.pid, 'SIGKILL');
         self.assertTrue(list(stable.glob('*.state.json')))
         self.environment['ACCORD_TEST_TEMP'] = str(self.root / 'temp-b')
         restored = self.status()
-        self.assertEqual(restored['checkpoint']['result'], 'Deliver both files')
-        self.assertEqual(restored['inspection']['status'], 'incomplete')
-        self.assertEqual(restored['storage']['kind'], 'durable-user-data')
+        assert_fields(self, restored, {
+            'checkpoint.result': 'Deliver both files', 'inspection.status': 'incomplete',
+            'storage.kind': 'durable-user-data',
+        })
         self.assert_empty_stop()
         self.assertIn('native-user-input-receipt-missing', self.status(session_id='foreign', success=False))
         self.write_outputs()
@@ -3192,8 +3183,7 @@ catch(e){process.stdout.write(e.message);}
             nextAction='verify the revision', canContinue=True,
             revisionReason='The user changed the calculated total.', success=False))
         after = self.status()
-        self.assertEqual(after['checkpoint'], original_contract)
-        self.assertEqual(after['inspection']['status'], 'stale-inputs')
+        assert_fields(self, after, {'checkpoint': original_contract, 'inspection.status': 'stale-inputs'})
         self.assertIn('latest-user-input-not-reconciled', self.command_at('retire', after, success=False))
 
     def test_input_protection_cannot_be_dropped_by_a_generic_rebind(self):
@@ -3361,8 +3351,7 @@ catch(e){process.stdout.write(e.message);}
         self.bind()
         self.pause('The user has paused work.')
         paused = self.status()
-        self.assertEqual(paused['mode'], 'paused')
-        self.assertEqual(paused['checkpoint']['reason'], 'The user has paused work.')
+        assert_fields(self, paused, {'mode': 'paused', 'checkpoint.reason': 'The user has paused work.'})
         self.assert_empty_stop()
         self.reject_locked_prompt('Cancel this work.')
         current = self.status()
@@ -3492,8 +3481,7 @@ process.stdout.write(JSON.stringify(result));
                     self.assertEqual(status['inspection']['status'], 'inspection-unavailable')
                     self.assertIn('reference-is-not-a-file', status['inspection']['error'])
                     paused = self.invoke({'op': 'pause', **request, 'reason': 'User paused.'})
-                    self.assertEqual(paused['mode'], 'paused')
-                    self.assertEqual(paused['pending']['status'], 'inspection-unavailable')
+                    assert_fields(self, paused, {'mode': 'paused', 'pending.status': 'inspection-unavailable'})
                     self.assert_empty_stop()
                     self.assertIn('task-revision-or-input-conflict', self.invoke(
                         {'op': 'retire', **request, 'disposition': 'user-cancelled',
@@ -3547,8 +3535,7 @@ process.stdout.write(JSON.stringify(result));
         captured = read_fixture_json(receipt)['nativeInputs'][-1]
         self.assertEqual(captured['prompt'], prompt)
         self.assertEqual(captured['promptSha256'], hashlib.sha256(prompt.encode('utf-8')).hexdigest())
-        self.assertEqual(captured['source'], 'retained-native-replay')
-        self.assertEqual(captured['recoveryEpoch'], current['epoch'])
+        assert_fields(self, captured, {'source': 'retained-native-replay', 'recoveryEpoch': current['epoch']})
         restored = self.status()
         self.assertFalse(restored['needsNativeReplay'])
         self.assertEqual(restored['mode'], 'paused')
@@ -4117,8 +4104,7 @@ process.stdout.write(JSON.stringify({intercepted, deletedMembers, holdsReceiptLo
         self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()
                           if p.name.endswith(('.state.json', '.input.json'))}, before)
         after = self.status()
-        self.assertEqual(after['revision'], current['revision'])
-        self.assertEqual(after['needsNativeReplay'], injected_input)
+        assert_fields(self, after, {'revision': current['revision'], 'needsNativeReplay': injected_input})
         return after
 
     def test_failed_input_during_bound_deletion_preserves_recovery_context(self):
@@ -4559,8 +4545,7 @@ class ApprovalPrefixDirectoryNativeTests(WorkspaceGuidanceFixture, unittest.Test
         new_turn = self.native_input_preview()
         evidence = new_turn['nativeInputEvidence']
         self.assertFalse(evidence['latestNativeInputsComplete'], evidence)
-        self.assertEqual(evidence['currentTurnId'], meta['turn_id'])
-        self.assertEqual(evidence['controls'], [control])
+        assert_fields(self, evidence, {'currentTurnId': meta['turn_id'], 'controls': [control]})
         missed, = evidence['pendingInputs']
         self.assertEqual(missed['turnId'], 'missed')
         self.assertEqual((new_turn['revision'], new_turn['mode']), (2, 'paused'))
@@ -5083,8 +5068,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         message, directory = raw.splitlines(keepends=True)
         ev = self.input_evidence()
         self.assertTrue(ev.get('latestNativeInputsComplete'), ev['reason'])
-        self.assertEqual(ev['records'], before['records'])
-        self.assertEqual(ev['pendingInputs'], [])
+        assert_fields(self, ev, {'records': before['records'], 'pendingInputs': []})
         control = ev['controls'][-1]
         self.assertEqual(control['section'], 'persistent_turn_budget')
         self.assertIn('messageSha256', control)
@@ -5188,14 +5172,14 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         rebuilt[1]['payload']['state']['permissions'] = dict(permissions, **added)
         self.append_numbered([dict(row, timestamp=stamp.isoformat()) for row in rebuilt])
         evidence = inspect()
-        self.assertEqual(evidence['reason'], 'native-input-update-review-required')
-        self.assertEqual(evidence['state'], 'unknown')
+        assert_fields(self, evidence, {'reason': 'native-input-update-review-required', 'state': 'unknown'})
         self.assertFalse(evidence.get('latestNativeInputsComplete'))
         self.assertNotIn('cursor', evidence)
         self.assertFalse(evidence['sourceReleaseAllowed'])
-        self.assertEqual(evidence['interruption']['previousTurnId'], old)
-        self.assertEqual(evidence['interruption']['turnId'], restart)
-        self.assertEqual(evidence['interruption']['businessEffects'], 'unverified')
+        assert_fields(self, evidence, {
+            'interruption.previousTurnId': old, 'interruption.turnId': restart,
+            'interruption.businessEffects': 'unverified',
+        })
         directory = evidence['interruption']['permissionDirectory']
         self.assertEqual(directory['controlDisposition'], 'host-approved-prefix-directory-requires-review')
         if in_place:

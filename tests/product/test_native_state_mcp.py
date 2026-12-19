@@ -22,6 +22,15 @@ BRIDGE = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
 CHECKPOINT = BRIDGE.with_name('task-checkpoint.cjs')
 
 
+def assert_fields(case, record, expected):
+    """Check named JSON fields in order. Compare the entire value at each path."""
+    for path, value in expected.items():
+        actual = record
+        for field in path.split('.'):
+            actual = actual[field]
+        case.assertEqual(actual, value, path)
+
+
 def rollout_record(record_type, payload):
     return {'type': record_type, 'payload': payload}
 
@@ -280,8 +289,7 @@ class NativeIntegrationFinalizeTests(unittest.TestCase):
                                          self.root, self.host, body_failed=False)
         self.fixture.close.assert_called_once_with()
         saved = self.result()
-        self.assertEqual(saved['status'], 'failed')
-        self.assertEqual(saved['resources'], record)
+        assert_fields(self, saved, {'status': 'failed', 'resources': record})
         self.assertEqual([item['stage'] for item in saved['cleanupFailures']],
                          ['app.close', 'resource.release'])
 
@@ -433,8 +441,7 @@ class NativeIntegrationFinishTests(unittest.TestCase):
         progress = saved['finalizationProgress']
         self.assertTrue(progress['sourceVerified'])
         self.assertTrue(progress['originalRetained'])
-        self.assertEqual(progress['completedRemovals'], ['home', 'workspace'])
-        self.assertEqual(progress['attemptedRoot'], 'state')
+        assert_fields(self, progress, {'completedRemovals': ['home', 'workspace'], 'attemptedRoot': 'state'})
         self.assertFalse((self.root/'home').exists())
         self.assertFalse((self.root/'workspace').exists())
         self.assertFalse(partial.exists())
@@ -445,8 +452,7 @@ class NativeIntegrationFinishTests(unittest.TestCase):
     def test_complete_real_filesystem_tail_is_saved_passed_only_after_all_checks(self):
         self.finish()
         saved = self.saved()
-        self.assertEqual(saved['status'], 'passed')
-        self.assertEqual(saved['providerRequests'], 3)
+        assert_fields(self, saved, {'status': 'passed', 'providerRequests': 3})
         self.assertEqual(self.saved_pass_observations, [True])
         progress = saved['finalizationProgress']
         self.assertTrue(progress['sourceVerified'])
@@ -1005,18 +1011,20 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assertTrue(fallback['request']['nativeInputEvidence'])
         self.assertEqual(fallback['request']['session_id'], self.turn_metadata['session_id'])
         self.assertEqual(fallback['request']['cwd'], str(self.work))
-        self.assertEqual(fallback['request']['currentHost']['turnId'], self.turn_metadata['turn_id'])
-        self.assertEqual(fallback['request']['currentHost']['model'], self.turn_metadata['model'])
-        self.assertEqual(fallback['expected']['storage'], snapshot['storage'])
+        assert_fields(self, fallback, {
+            'request.currentHost.turnId': self.turn_metadata['turn_id'],
+            'request.currentHost.model': self.turn_metadata['model'], 'expected.storage': snapshot['storage'],
+        })
         self.assertEqual(snapshot['mode'], 'paused' if paused else 'unbound')
         if paused:
             self.assertEqual(snapshot['checkpoint']['details'], 'omitted-bounded-result')
             self.assertFalse(snapshot['checkpoint']['canContinue'])
         full = self.run_node_json([fallback['helperPath']], fallback['request'])
         restored = self.json_output(full)
-        self.assertEqual(restored['epoch'], fallback['expected']['epoch'])
-        self.assertEqual(restored['revision'], fallback['expected']['revision'])
-        self.assertEqual(restored['storage'], fallback['expected']['storage'])
+        assert_fields(self, restored, {
+            'epoch': fallback['expected']['epoch'], 'revision': fallback['expected']['revision'],
+            'storage': fallback['expected']['storage'],
+        })
         full_evidence = restored['nativeInputEvidence']
         for key in ('state', 'reason', 'latestInputReconciled', 'latestNativeInputsComplete', 'contentCoverage'):
             self.assertEqual(evidence[key], full_evidence[key])
@@ -1584,10 +1592,11 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         evidence = fresh('read-evidence', operationId=operation_id,
             evidenceId=stopped['stateEvidence']['evidenceId'], maxChars=16000)['structuredContent']
         record = json.loads(evidence['text'])
-        self.assertEqual(record['plan']['deadlineMs'], original_deadline)
-        self.assertEqual(record['failure'], record['reconciliation']['originalFailure'])
-        self.assertEqual(record['reconciliation']['originalDeadlineMs'], original_deadline)
-        self.assertEqual(record['reconciliation']['currentSource']['turnId'], 'current-recovery-turn')
+        assert_fields(self, record, {
+            'plan.deadlineMs': original_deadline, 'failure': record['reconciliation']['originalFailure'],
+            'reconciliation.originalDeadlineMs': original_deadline,
+            'reconciliation.currentSource.turnId': 'current-recovery-turn',
+        })
         if mode == 'expired':
             self.assertLess(original_deadline, int(time.time()*1000))
             self.assertEqual(record['failure']['code'], 'DEADLINE_EXCEEDED')
@@ -1650,8 +1659,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.assertFalse((self.work/'review.json').exists(), 'fixture effect occurred before cancellation')
             old = call('cancel', operationId=operation_id, reason='Cancel before the gated real file effect')['structuredContent']
             self.assertEqual(json.loads((self.work/'review.json').read_text())['timing'], 'after-stdin-close')
-            self.assertEqual(old['phase'], 'cancelled-held')
-            self.assertEqual(old['pendingEffect']['kind'], 'native-turn')
+            assert_fields(self, old, {'phase': 'cancelled-held', 'pendingEffect.kind': 'native-turn'})
             self.assertIsNone(old['reconciliationBasis'])
             self.assertTrue(old['nativeClosed']['closed'])
         elif mode == 'ack-loss':
@@ -1789,13 +1797,13 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             x['phase'] in ('held', 'cancelled-held') and not x['busy'], timeout=phase_timeout)
         if reader_mode in ('empty', 'old-connection', 'prior-connection', 'bad-ref', 'missing', 'wrong', 'duplicate', 'extra', 'nonterminal'):
             self.assertIn(waiting['failure'], ('target-reader-identity-changed', 'target-activity-unresolved', 'target-terminal-evidence-mismatch'))
-            self.assertEqual(waiting['writer'], original_writer)
-            self.assertEqual(waiting['targetRecoveryResource']['state'], 'closed')
+            assert_fields(self, waiting, {'writer': original_writer, 'targetRecoveryResource.state': 'closed'})
             return
         if mode == 'active-target':
-            self.assertEqual(waiting['failure'], 'target-activity-unresolved')
-            self.assertEqual(waiting['writer'], 'target')
-            self.assertEqual(waiting['targetRecoveryResource']['state'], 'closed')
+            assert_fields(self, waiting, {
+                'failure': 'target-activity-unresolved', 'writer': 'target',
+                'targetRecoveryResource.state': 'closed',
+            })
             return
         self.assertIsNotNone(waiting['reviewRequest'], waiting)
         self.assertEqual(waiting['reviewRequest']['stage'], 'external-known-stopped-target')
@@ -1812,13 +1820,11 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             rejected = self.execution_review(fresh, operation_id, review, 'allow', 'fixed-reader-review')
             self.assert_mcp_failure(rejected)
             stopped = fresh('inspect', operationId=operation_id)['structuredContent']
-            self.assertEqual(stopped['writer'], original_writer)
-            self.assertEqual(stopped['targetRecoveryResource']['state'], 'closed')
+            assert_fields(self, stopped, {'writer': original_writer, 'targetRecoveryResource.state': 'closed'})
             return
         if mode == 'cancel':
             stopped = fresh('cancel', operationId=operation_id, reason='Stop administrative recovery')['structuredContent']
-            self.assertEqual(stopped['writer'], 'target')
-            self.assertEqual(stopped['targetRecoveryResource']['state'], 'closed')
+            assert_fields(self, stopped, {'writer': 'target', 'targetRecoveryResource.state': 'closed'})
             return
         if mode == 'settlement-unknown':
             import sqlite3
@@ -1834,9 +1840,10 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 with closing(sqlite3.connect(database)) as connection:
                     connection.execute('DROP TRIGGER fail_recovery_scope')
             held = fresh('inspect', operationId=operation_id)['structuredContent']
-            self.assertEqual(held['writer'], 'target')
-            self.assertEqual(held['targetSettlementAttempt']['state'], 'outcome-unknown')
-            self.assertEqual(held['targetRecoveryResource']['state'], 'closed')
+            assert_fields(self, held, {
+                'writer': 'target', 'targetSettlementAttempt.state': 'outcome-unknown',
+                'targetRecoveryResource.state': 'closed',
+            })
             wire = (self.root/'native-wire.jsonl').read_bytes()
             retried = fresh('reconcile-target', **args)
             self.assertEqual(retried['structuredContent']['reason'], 'target-settlement-unknown')
@@ -1869,8 +1876,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             rejected = self.execution_review(fresh, operation_id, review, 'allow', 'stale-independent-judgment')
             self.assert_mcp_failure(rejected)
             held = self.execution_at_phase(fresh, operation_id, 'held', 'cancelled-held', timeout=phase_timeout)
-            self.assertEqual(held['writer'], original_writer)
-            self.assertEqual(held['targetRecoveryResource']['state'], 'closed')
+            assert_fields(self, held, {'writer': original_writer, 'targetRecoveryResource.state': 'closed'})
             return
         self.execution_accept(fresh, operation_id, 'external-known-stopped-target', timeout=phase_timeout)
         done = self.execution_at_phase(fresh, operation_id, 'external-target-reconciled', timeout=phase_timeout)
@@ -1893,13 +1899,16 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         if same_controller:
             self.assertEqual(status.read_bytes(), reconciled)
         if reader_mode:
-            self.assertEqual(state['reconciliation']['nativeReader'], packet['nativeReader'])
-            self.assertEqual(state['reconciliation']['nativeReadRequest']['connectionId'], packet['nativeReader']['connectionId'])
-            self.assertEqual(state['reconciliation']['nativeReadRequest']['hostVersion'], packet['nativeReader']['hostVersion'])
+            assert_fields(self, state, {
+                'reconciliation.nativeReader': packet['nativeReader'],
+                'reconciliation.nativeReadRequest.connectionId': packet['nativeReader']['connectionId'],
+                'reconciliation.nativeReadRequest.hostVersion': packet['nativeReader']['hostVersion'],
+            })
             self.assertNotEqual(state['reconciliation']['nativeReadRequest']['requestId'], packet['readRequest']['requestId'])
-        self.assertEqual(state['failure'], state['reconciliation']['originalFailure'])
-        self.assertEqual(state['plan']['deadlineMs'], contract['deadlineMs'])
-        self.assertEqual(state['reconciliation']['originalDeadlineMs'], contract['deadlineMs'])
+        assert_fields(self, state, {
+            'failure': state['reconciliation']['originalFailure'], 'plan.deadlineMs': contract['deadlineMs'],
+            'reconciliation.originalDeadlineMs': contract['deadlineMs'],
+        })
         self.assertNotIn('release', state)
         self.assertEqual(state['reconciliation']['currentSource']['turnId'], 'target-recovery-turn')
         if mode == 'ack-loss':
@@ -2018,8 +2027,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
             'transcript': str(transcript), 'meta': self.turn_metadata,
             'contract': contract, 'mode': mode})
         value = self.json_output(result)
-        self.assertEqual(value['nativeStarts'], 0)
-        self.assertEqual(value['state']['turnStarts'], 0)
+        assert_fields(self, value, {'nativeStarts': 0, 'state.turnStarts': 0})
         self.assertIsNone(value['state'].get('target'))
         self.assertIsNone(value['state']['pendingEffect'])
         self.assertIsNone(value['state']['revision'])
@@ -2607,15 +2615,15 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         for omitted in (['inputs', 'outputs'], *([field] for field in required)):
             with self.subTest(omitted=omitted):
                 error = reject({k: v for k, v in contract.items() if k not in omitted})
-                self.assertEqual(error['requiredFields'], required)
-                self.assertEqual(error['missingFields'], omitted)
+                assert_fields(self, error, {'requiredFields': required, 'missingFields': omitted})
         response = self.manage(**contract)
         self.assertFalse(response['isError'])
         self.assertNotIn('missingFields', response['value'])
         current = self.stored_status()
-        self.assertEqual(current['revision'], saved['revision'] + 1)
-        self.assertEqual(current['checkpoint']['outputs'], saved['checkpoint']['outputs'])
-        self.assertEqual(current['checkpoint']['inputs'], [])
+        assert_fields(self, current, {
+            'revision': saved['revision'] + 1, 'checkpoint.outputs': saved['checkpoint']['outputs'],
+            'checkpoint.inputs': [],
+        })
         self.assertFalse(current['checkpoint']['canContinue'])
 
     def test_hook_workspace_locator_reaches_receipt_without_redirecting_explicit_scope(self):
@@ -2655,8 +2663,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             self.assert_mcp_success(result)
             self.assertEqual(result['value']['source']['threadId'], 'current-thread')
             page = result['value']['input']
-            self.assertEqual(page['receiptEpoch'], epoch)
-            self.assertEqual(page['coverage'], 'captured-hook-inputs-only')
+            assert_fields(self, page, {'receiptEpoch': epoch, 'coverage': 'captured-hook-inputs-only'})
             for row in page['entries']:
                 restored[row['index']] += row['text']
                 self.assertEqual(row['promptSha256'], hashlib.sha256(expected[row['index']].encode()).hexdigest())
@@ -2783,8 +2790,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         status = self.receive_current_input('Create and verify the report.')
         contract = report_contract('Deliver the verified report', 'Create and verify report.txt')
         bound = self.assert_bound(status['epoch'], status['revision'], **contract)
-        self.assertEqual(bound['value']['observation']['mode'], 'active')
-        self.assertEqual(bound['value']['observation']['inspection']['status'], 'incomplete')
+        assert_fields(self, bound, {
+            'value.observation.mode': 'active', 'value.observation.inspection.status': 'incomplete',
+        })
         self.assertFalse(output.exists())
 
         current = self.receive_current_input('Pause this task and preserve its unfinished state.')
@@ -2992,10 +3000,10 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         result = self.manage(**arguments)
         self.assert_mcp_success(result)
         observation = result['value']['observation']
-        self.assertEqual(observation['revision'], 1)
-        self.assertEqual(observation['mode'], 'active')
-        self.assertEqual(observation['inspection']['status'], 'incomplete')
-        self.assertEqual(observation['details'], 'omitted-bounded-result')
+        assert_fields(self, observation, {
+            'revision': 1, 'mode': 'active', 'inspection.status': 'incomplete',
+            'details': 'omitted-bounded-result',
+        })
         self.assertLess(len(json.dumps(result['value']).encode()), 128 * 1024)
         unresolved[-1] += ' revised'
         arguments.update(expectedRevision=1, nextAction='Verify remaining outputs', revisionReason='New evidence')
@@ -3003,26 +3011,24 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(summary['details'], 'omitted-bounded-result')
         self.assertIn('reviewAffectedWork', summary)
         saved = self.stored_status()
-        self.assertEqual(saved['revision'], 2)
-        self.assertEqual(saved['checkpoint']['result'], 'Retain the bounded contract')
+        assert_fields(self, saved, {'revision': 2, 'checkpoint.result': 'Retain the bounded contract'})
 
         # A successful write must remain inspectable through the same MCP entry.
         with self.unchanged_files():
             observed = self.inspect()
             self.assert_mcp_success(observed)
         projected = observed['value']['checkpoint']['snapshot']
-        self.assertEqual(projected['epoch'], saved['epoch'])
-        self.assertEqual(projected['revision'], saved['revision'])
-        self.assertEqual(projected['checkpoint']['epoch'], saved['checkpoint']['epoch'])
-        self.assertEqual(projected['checkpoint']['details'], 'omitted-bounded-result')
-        self.assertEqual(projected['inspection']['status'], 'incomplete')
+        assert_fields(self, projected, {
+            'epoch': saved['epoch'], 'revision': saved['revision'],
+            'checkpoint.epoch': saved['checkpoint']['epoch'], 'checkpoint.details': 'omitted-bounded-result',
+            'inspection.status': 'incomplete',
+        })
         self.assertIn('Do not replace omitted details', observed['value']['detailRead'])
         locator = projected['checkpointSource']
         stored_bytes = Path(locator['path']).read_bytes()
         self.assertEqual(hashlib.sha256(stored_bytes).hexdigest(), locator['sha256'])
         stored = json.loads(stored_bytes)
-        self.assertEqual(stored['outputs'], outputs)
-        self.assertEqual(stored['unresolved'], unresolved)
+        assert_fields(self, stored, {'outputs': outputs, 'unresolved': unresolved})
         self.assertLess(len(json.dumps(observed['value'], ensure_ascii=False).encode()), 128 * 1024)
 
         paused = self.pause_checkpoint(
@@ -3064,8 +3070,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         current = self.stored_status()
         with self.unchanged_files():
             stale_revision = self.pause_checkpoint(current['epoch'], 0, reason='Attempt using an old revision.')
-            self.assertEqual(stale_revision['value']['reason'], 'task-revision-or-input-conflict')
-            self.assertEqual(stale_revision['value']['effect'], 'unknown-check-post-state')
+            assert_fields(self, stale_revision, {
+                'value.reason': 'task-revision-or-input-conflict', 'value.effect': 'unknown-check-post-state',
+            })
 
         second = self.receive_current_input('Create report version two.')
         before = self.files()
@@ -3091,13 +3098,12 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(len(evidence['records']), 1)  # A tool record is not a human input.
         context = inspected['context']
         self.assert_observed(context)
-        self.assertEqual(context['conditions']['turnId'], 'message-turn')
-        self.assertEqual(context['lastResponseTokens'], 4500)
+        assert_fields(self, context, {'conditions.turnId': 'message-turn', 'lastResponseTokens': 4500})
         self.assert_bound(status['epoch'], 1, **contract)
         current = self.stored_status(session)
-        self.assertEqual(current['revision'], 2)
-        self.assertEqual(current['checkpoint']['result'], contract['result'])
-        self.assertEqual(current['checkpoint']['outputs'], contract['outputs'])
+        assert_fields(self, current, {
+            'revision': 2, 'checkpoint.result': contract['result'], 'checkpoint.outputs': contract['outputs'],
+        })
         self.assertTrue(all(item['unchanged'] for item in current['inspection']['inputs']))
         self.assertEqual(receipt.read_bytes(), original)
 
@@ -3438,9 +3444,9 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(receipt.read_bytes(), original_input)
         with self.unchanged_files():
             context = self.observed_context()
-            self.assertEqual(context['conditions']['turnId'], 'retry-turn')
-            self.assertEqual(context['lastResponseTokens'], 4500)
-            self.assertEqual(context['epoch'], status['epoch'])
+            assert_fields(self, context, {
+                'conditions.turnId': 'retry-turn', 'lastResponseTokens': 4500, 'epoch': status['epoch'],
+            })
             self.assertFalse(context['sourceReleaseAllowed'])
 
     def test_capacity_retry_remote_compact_failure_retains_provenance_guards(self):
@@ -4115,8 +4121,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.assert_latest_context('same-turn-short-control')
         self.append_long_tail_and_repeated_context()
         saved = self.stored_status(meta['session_id'])
-        self.assertEqual(saved['mode'], 'paused')
-        self.assertEqual(saved['checkpoint']['reason'], 'User pause remains effective')
+        assert_fields(self, saved, {'mode': 'paused', 'checkpoint.reason': 'User pause remains effective'})
         self.assert_latest_context('same-turn-long-rollout')
 
     def test_retained_recovery_long_rollout_context(self):
@@ -4380,8 +4385,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         snapshot, evidence = self.preview_with_evidence()
         reason = 'native-input-evidence-changed' if switch_rollout else 'native-input-recovery-range-exceeded'
         self.assert_unknown(evidence, reason)
-        self.assertEqual(snapshot['mode'], 'paused')
-        self.assertEqual(snapshot['checkpoint']['unresolved'], contract['unresolved'])
+        assert_fields(self, snapshot, {'mode': 'paused', 'checkpoint.unresolved': contract['unresolved']})
         self.assertNotIn('cursor', evidence)
         recent = evidence.get('recentCapturedInput')
         self.assertIsNotNone(recent, evidence)
@@ -4640,9 +4644,10 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
         self.assertFalse(result['inspected']['isError'], result)
         self.assertFalse(result['bound']['isError'], result)
         observed = result['inspected']['value']['context']
-        self.assertEqual(observed['lastResponseTokens'], 4700)
-        self.assertEqual(observed['compaction']['sourceBytes'], rebuild_bytes)
-        self.assertEqual(observed['inputVerificationRemainingBytes'], 0)
+        assert_fields(self, observed, {
+            'lastResponseTokens': 4700, 'compaction.sourceBytes': rebuild_bytes,
+            'inputVerificationRemainingBytes': 0,
+        })
         assessment = self.context_assessment(inspect())
         self.assertEqual(assess(assessment, 'preserve-recovery', 'input-verification-window-full')['capacityFit'], 'fits')
         self.assertGreaterEqual(len(result['scans']), 4)
@@ -5113,9 +5118,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         reconciled = self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
         self.assertEqual(reconciled['value']['observation']['capturedInputs'], 0)
         saved = read_fixture_json(receipt)
-        self.assertEqual(saved['nativeInputs'], original['nativeInputs'])
-        self.assertEqual(saved['promptSha256'], original['promptSha256'])
-        self.assertEqual(saved['inputSource'], 'native-input-event')
+        assert_fields(self, saved, {
+            'nativeInputs': original['nativeInputs'], 'promptSha256': original['promptSha256'],
+            'inputSource': 'native-input-event',
+        })
         self.assertNotIn(base64.b64encode(png).decode(), json.dumps(saved))
         current = self.native_input_preview()
         self.assertTrue(current['nativeInputEvidence']['latestNativeInputsComplete'])
@@ -5491,8 +5497,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                              'reason': 'The report must follow the inspected source revision.'}], **contract)
         self.assertIn('protected input revision', accepted['value']['observation']['reviewAffectedWork'])
         saved = self.stored_status()['checkpoint']['inputRevisions'][0]
-        self.assertEqual(saved['disposition'], 'refresh')
-        self.assertEqual(saved['observed'], observed)
+        assert_fields(self, saved, {'disposition': 'refresh', 'observed': observed})
 
     def test_manage_rejects_descendants_identity_overrides_and_action_foreign_fields(self):
         status = self.receive_current_input('Keep state scoped to this root task.')
@@ -5625,9 +5630,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         response = self.manage(action='pause', epoch='unobserved', expectedRevision=0,
             **{'op': 'PRIVATE_OPERATION', '\u754c' * 44000: 'PRIVATE_VALUE'})
         self.assert_mcp_error(response, 'invalid-task-state-operation')
-        self.assertEqual(response['value']['effect'], 'not-requested')
-        self.assertEqual(response['value']['unsupportedFields'], [])
-        self.assertEqual(response['value']['unknownFieldRanges'], [[4, 5]])
+        assert_fields(self, response, {
+            'value.effect': 'not-requested', 'value.unsupportedFields': [],
+            'value.unknownFieldRanges': [[4, 5]],
+        })
         self.assertNotIn('界', json.dumps(response, ensure_ascii=False))
         self.assertLessEqual(len(json.dumps(response, ensure_ascii=False).encode('utf-8')), 128 * 1024)
         self.assertNotIn('PRIVATE_', json.dumps(response))
@@ -5652,9 +5658,10 @@ process.stdout.write(JSON.stringify({response,changed}));
         for response in responses[1:]:
             result = response['result']
             self.assertTrue(result['isError'])
-            self.assertEqual(result['structuredContent']['unsupportedFields'], [])
-            self.assertEqual(result['structuredContent']['unknownFieldRanges'], [[4, 5]])
-            self.assertEqual(result['structuredContent']['effect'], 'not-requested')
+            assert_fields(self, result, {
+                'structuredContent.unsupportedFields': [], 'structuredContent.unknownFieldRanges': [[4, 5]],
+                'structuredContent.effect': 'not-requested',
+            })
             self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
         self.assertNotIn(b'PRIVATE_', process.stdout)
         self.assertFalse(self.state.exists())
@@ -5832,8 +5839,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             self.params, cwd=self.work)
         context = self.json_output(p)['value']['context']
         self.assert_observed(context)
-        self.assertEqual(context['lastResponseTokens'], 4000)
-        self.assertEqual(context['windowTokens'], 12000)
+        assert_fields(self, context, {'lastResponseTokens': 4000, 'windowTokens': 12000})
         self.assert_unchanged(state_before)
 
     def test_missing_optional_reader_does_not_break_ordinary_status(self):
@@ -5858,8 +5864,9 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         result = self.json_output(p)
         self.assertEqual(result['status']['value']['checkpoint']['state'], 'observed')
         self.assertNotIn('context', result['status']['value'])
-        self.assertEqual(result['context']['value']['context']['reason'], 'MODULE_NOT_FOUND')
-        self.assertEqual(result['feedback']['result']['structuredContent'], {})
+        assert_fields(self, result, {
+            'context.value.context.reason': 'MODULE_NOT_FOUND', 'feedback.result.structuredContent': {},
+        })
 
     def test_context_is_opt_in_and_current_version_comes_from_native_call(self):
         self.native_context()
@@ -5868,12 +5875,11 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.include_context()
         result = self.inspect()['value']
         context = result['context']
-        self.assertEqual(context['state'], 'observed')
-        self.assertEqual(context['conditions']['hostVersion'], 'observed-version')
-        self.assertEqual(context['recordedHostVersion'], 'recorded-old-version')
-        self.assertEqual(context['hostSourceRef'], 'codex-mcp-call:native-call-1')
-        self.assertEqual(context['lastResponseTokens'], 4000)
-        self.assertEqual(context['epoch'], result['checkpoint']['snapshot']['epoch'])
+        assert_fields(self, context, {
+            'state': 'observed', 'conditions.hostVersion': 'observed-version',
+            'recordedHostVersion': 'recorded-old-version', 'hostSourceRef': 'codex-mcp-call:native-call-1',
+            'lastResponseTokens': 4000, 'epoch': result['checkpoint']['snapshot']['epoch'],
+        })
         self.assertFalse(context['sourceReleaseAllowed'])
         self.assertEqual(self.files(), before)
 
@@ -5954,9 +5960,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         with transcript.open('ab') as stream:
             stream.write(completion + b'\n')
         observed = self.inspect()['value']
-        self.assertEqual(observed['context']['state'], 'observed')
-        self.assertEqual(observed['context']['compaction']['completedAtMs'], end)
-        self.assertEqual(observed['context']['compaction']['sourceBytes'], rebuild_bytes)
+        assert_fields(self, observed, {
+            'context.state': 'observed', 'context.compaction.completedAtMs': end,
+            'context.compaction.sourceBytes': rebuild_bytes,
+        })
         snapshot = recovery()
         self.assertEqual(snapshot['checkpoint']['mode'], 'unbound')
         self.assertEqual((snapshot['lastRebuild']['durationMs'], snapshot['lastRebuild']['windowTokens'],
@@ -5982,9 +5989,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         state_before = self.state_snapshot()
         first = self.inspect()['value']
         self.assertNotIn('context', first)
-        self.assertEqual(first['contextAssessment']['decision'], 'continue-bounded')
-        self.assertEqual(first['contextAssessment']['capacityFit'], 'fits')
-        self.assertEqual(first['contextAssessment']['windowTokens'], 12000)
+        assert_fields(self, first, {
+            'contextAssessment.decision': 'continue-bounded', 'contextAssessment.capacityFit': 'fits',
+            'contextAssessment.windowTokens': 12000,
+        })
         self.assertFalse(first['contextAssessment']['sourceReleaseAllowed'])
         self.assertEqual(self.files(), before)
 
@@ -5993,13 +6001,11 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         usage = self.response_usage_record(self.turn_metadata['turn_id'], 9000)
         self.append_rollout(self.rollout_path(), {'timestamp': datetime.now(timezone.utc).isoformat(), **usage})
         pending = self.inspect()['value']['contextAssessment']
-        self.assertEqual(pending['reasons'], ['native-window-report-pending'])
-        self.assertEqual(pending['decision'], 'reassess')
+        assert_fields(self, pending, {'reasons': ['native-window-report-pending'], 'decision': 'reassess'})
         self.assertIn('independent', pending['recoveryAdvice'])
         self.append_context_usage(9000, usage['payload']['usage'])
         grown = self.inspect()['value']['contextAssessment']
-        self.assertEqual(grown['decision'], 'prepare-handoff')
-        self.assertEqual(grown['capacityFit'], 'does-not-fit')
+        assert_fields(self, grown, {'decision': 'prepare-handoff', 'capacityFit': 'does-not-fit'})
         self.assertNotEqual(grown['observationId'], observation['observationId'])
         self.assertFalse(grown['sourceReleaseAllowed'])
         self.assert_unchanged(state_before)
@@ -6106,9 +6112,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         observed = self.inspect()
         self.assertFalse(observed['isError'])
         value = observed['value']
-        self.assertEqual(value['checkpoint']['snapshot'], expected)
-        self.assertEqual(value['source']['threadId'], 'current-thread')
-        self.assertEqual(value['source']['sessionTreeId'], 'current-thread')
+        assert_fields(self, value, {
+            'checkpoint.snapshot': expected, 'source.threadId': 'current-thread',
+            'source.sessionTreeId': 'current-thread',
+        })
         self.assertNotIn('DO_NOT_RETURN_SENTINEL', json.dumps(observed))
         self.assertEqual(self.files(), before)
 
@@ -6118,10 +6125,11 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.include_context()
         before = self.files()
         value = self.inspect()['value']
-        self.assertEqual(value['source']['threadId'], 'current-thread')
-        self.assertEqual(value['source']['sessionTreeId'], 'ancestor-root')
-        self.assertEqual(value['checkpoint'], {'state': 'unavailable', 'reason': 'shared-session-scope-requires-reconciliation'})
-        self.assertEqual(value['context']['reason'], 'shared-session-scope-requires-reconciliation')
+        assert_fields(self, value, {
+            'source.threadId': 'current-thread', 'source.sessionTreeId': 'ancestor-root',
+            'checkpoint': {'state': 'unavailable', 'reason': 'shared-session-scope-requires-reconciliation'},
+            'context.reason': 'shared-session-scope-requires-reconciliation',
+        })
         self.assertEqual(self.files(), before)
 
     def test_pause_and_resume_unknowns_survive_without_writes(self):
@@ -6146,9 +6154,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
 
     def test_missing_receipt_remains_unknown_and_mutation_arguments_are_rejected(self):
         value = self.inspect()['value']
-        self.assertEqual(value['state'], 'observed-call-context')
-        self.assertEqual(value['checkpoint']['state'], 'unavailable')
-        self.assertEqual(value['checkpoint']['reason'], 'native-user-input-receipt-missing')
+        assert_fields(self, value, {
+            'state': 'observed-call-context', 'checkpoint.state': 'unavailable',
+            'checkpoint.reason': 'native-user-input-receipt-missing',
+        })
         for key in ('op', 'session_id', 'epoch', 'storage', 'canContinue'):
             with self.subTest(argument=key):
                 body = json.loads(json.dumps(self.params))
@@ -6213,16 +6222,14 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                 stopped = call('cancel', operationId=operation_id, reason='Cancel owned startup before its response')['structuredContent']
                 self.assertEqual(stopped['phase'], 'cancelled-held')
                 self.assertFalse(stopped['busy'])
-                self.assertEqual(stopped['failure'], 'CANCELLED')
-                self.assertEqual(stopped['writer'], 'source')
+                assert_fields(self, stopped, {'failure': 'CANCELLED', 'writer': 'source'})
                 self.assertIsNone(stopped['reconciliationBasis'])
                 state = self.execution_state(stopped)
                 failure = state['nativeStartFailure']
                 self.assertEqual(failure['code'], 'CANCELLED')
                 self.assertTrue(failure['process']['exitObserved'])
                 self.assertTrue(failure['process']['closeObserved'])
-                self.assertEqual(state['turnStarts'], 0)
-                self.assertEqual(state['pendingEffect']['kind'], 'owned-native-start')
+                assert_fields(self, state, {'turnStarts': 0, 'pendingEffect.kind': 'owned-native-start'})
                 if stage == 'initialize':
                     self.assertTrue(failure['process']['closed'])
                     self.assertFalse(failure['process']['forced'])
@@ -6236,9 +6243,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertEqual(state['nativeStartFailure']['code'], 'DEADLINE_EXCEEDED')
         self.assertTrue(state['nativeStartFailure']['process']['closed'])
         self.assertFalse(state['nativeStartFailure']['process']['forced'])
-        self.assertEqual(state['plan']['deadlineMs'], contract['deadlineMs'])
-        self.assertEqual(state['turnStarts'], 0)
-        self.assertEqual(state['pendingEffect']['kind'], 'owned-native-start')
+        assert_fields(self, state, {
+            'plan.deadlineMs': contract['deadlineMs'], 'turnStarts': 0,
+            'pendingEffect.kind': 'owned-native-start',
+        })
 
     def test_execution_default_factory_deadline_stops_initializing_owner(self):
         contract = self.execution_contract()
@@ -6263,8 +6271,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             evidence = self.execution_state(value)
             return evidence.get('nativeStartPending') is False
         stopped = self.execution_until(call, operation_id, owner_returned)
-        self.assertEqual(stopped['failure'], 'DEADLINE_EXCEEDED')
-        self.assertEqual(stopped['writer'], 'source')
+        assert_fields(self, stopped, {'failure': 'DEADLINE_EXCEEDED', 'writer': 'source'})
         self.assertIsNone(stopped['reconciliationBasis'])
         state = self.execution_state(stopped)
         self.assert_native_start_timeout(state, contract)
@@ -6328,8 +6335,7 @@ global.clearTimeout=timer=>{if(polls.has(timer)){clearInterval(polls.get(timer))
             release.touch()
         stopped = self.execution_until(call, operation_id, lambda value: value['phase'] == 'held'
             and not value['busy'] and evidence(value).get('nativeStartPending') is False)
-        self.assertEqual(stopped['failure'], 'DEADLINE_EXCEEDED')
-        self.assertEqual(stopped['writer'], 'source')
+        assert_fields(self, stopped, {'failure': 'DEADLINE_EXCEEDED', 'writer': 'source'})
         self.assertIsNone(stopped['reconciliationBasis'])
         state = evidence(stopped)
         self.assert_native_start_timeout(state, contract)
@@ -6623,15 +6629,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertFalse(call('commit', operationId=operation_id)['isError'])
         review = self.wait_for_execution_review(call, operation_id, stage='commit')['reviewRequest']
         packet = self.execution_evidence(call, operation_id, review['observationSha256'], maxChars=16000)
-        self.assertEqual(packet['state']['plan']['intake'], contract['intake'])
-        self.assertEqual(packet['state']['intake']['output'], '固定协议测试：未调用模型。')
+        assert_fields(self, packet, {
+            'state.plan.intake': contract['intake'], 'state.intake.output': '固定协议测试：未调用模型。',
+        })
         binding = packet['state']['intake']['coldBinding']
-        self.assertEqual(binding['inputOrigin'], 'controller-delegated')
-        self.assertEqual(binding['requestedScope'], contract['scopeRef'])
-        self.assertEqual(binding['source']['checkpoint'], packet['state']['basis'])
-        self.assertEqual(binding['authorization']['sourceRef'], contract['authoritySourceRef'])
-        self.assertEqual(binding['receipt']['itemId'], 'user-item-1')
-        self.assertEqual(binding['receipt']['turnId'], packet['state']['intake']['turnId'])
+        assert_fields(self, binding, {
+            'inputOrigin': 'controller-delegated', 'requestedScope': contract['scopeRef'],
+            'source.checkpoint': packet['state']['basis'],
+            'authorization.sourceRef': contract['authoritySourceRef'], 'receipt.itemId': 'user-item-1',
+            'receipt.turnId': packet['state']['intake']['turnId'],
+        })
         note = self.work / 'intake-review.json'
         write_fixture_json(note, {'authority': contract['authoritySourceRef'],
             'observed': review['observationSha256'], 'release': 'still paused',
@@ -6639,9 +6646,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         reply = self.execution_review(call, operation_id, review, 'deny', note.name)
         self.assert_mcp_success(reply)
         held = self.execution_at_phase(call, operation_id, 'held')
-        self.assertEqual(held['writer'], 'source')
-        self.assertEqual(held['sourceRecovery'], 'retained')
-        self.assertEqual(held['failure'], 'VERIFICATION_DENIED')
+        assert_fields(self, held, {
+            'writer': 'source', 'sourceRecovery': 'retained', 'failure': 'VERIFICATION_DENIED',
+        })
         process.stdin.close(); process.wait(timeout=5)
         _, _, _, reopened = self.start_execution_wire()
         saved = reopened('inspect', operationId=operation_id)['structuredContent']
@@ -6667,9 +6674,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assert_mcp_success(refused)
         latest = refused['structuredContent']['lastDeniedReview']['sha256']
         denial = self.execution_evidence(reopened, operation_id, latest)
-        self.assertEqual(denial['previousDenialSha256'], saved['lastDeniedReview']['sha256'])
-        self.assertEqual(denial['observationSha256'], review['observationSha256'])
-        self.assertEqual(denial['sourceRef'], 'receipt still outstanding')
+        assert_fields(self, denial, {
+            'previousDenialSha256': saved['lastDeniedReview']['sha256'],
+            'observationSha256': review['observationSha256'], 'sourceRef': 'receipt still outstanding',
+        })
         self.assertEqual(refused['structuredContent']['writer'], 'source')
         turns = [row for row in self.execution_wire() if row['method']=='turn/start']
         self.assertEqual([row['params']['sandboxPolicy']['type'] for row in turns], ['readOnly'])
@@ -6771,8 +6779,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.execution_until(call, operation_id, lambda x: x['writer']=='target' and x['pendingEffect']
             and x['pendingEffect']['method']=='turn/start' and x['pendingEffect']['requestRef'])
         held = call('cancel', operationId=operation_id, reason='unknown write dispatch')['structuredContent']
-        self.assertEqual(held['phase'], 'cancelled-held')
-        self.assertEqual(held['writer'], 'target')
+        assert_fields(self, held, {'phase': 'cancelled-held', 'writer': 'target'})
         self.assertIsNone(held['reconciliationBasis'])
         self.assertEqual(json.loads((self.work/'review.json').read_text())['turn'], 2)
         call('commit', operationId=operation_id)
@@ -6937,9 +6944,11 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         prepared = call(route['action'], **{route['requestField']: request})
         self.assert_mcp_success(prepared)
         self.assertFalse(prepared['structuredContent']['cli']['available'])
-        self.assertEqual(prepared['structuredContent']['origin']['invocationReview'], review)
-        self.assertEqual(prepared['structuredContent']['origin']['firstSelection'], first)
-        self.assertEqual(prepared['structuredContent']['origin']['originalRequest'], 'Review the candidate')
+        assert_fields(self, prepared, {
+            'structuredContent.origin.invocationReview': review,
+            'structuredContent.origin.firstSelection': first,
+            'structuredContent.origin.originalRequest': 'Review the candidate',
+        })
         operation_id = self.execution_intake(call, {**contract, 'skillRequest': request})
         call('commit', operationId=operation_id)
         self.execution_accept(call, operation_id, 'commit')
@@ -7093,15 +7102,16 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         contract['deadlineMs'] = int(time.time()*1000)+500
         operation_id = self.execution_prepare(call, **contract)
         stopped = self.execution_until(call, operation_id, lambda x: x['failure'] is not None)
-        self.assertEqual(stopped['phase'], 'cancelled-held')
-        self.assertEqual(stopped['controllerState'], 'not-owned-current-process')
-        self.assertEqual(stopped['failure'], 'INVALID_PLAN')
+        assert_fields(self, stopped, {
+            'phase': 'cancelled-held', 'controllerState': 'not-owned-current-process',
+            'failure': 'INVALID_PLAN',
+        })
         rejection = stopped['prestartRejection']
         original = self.execution_evidence(call, operation_id, rejection['evidence']['sha256'])
-        self.assertEqual(original['code'], 'INVALID_PLAN')
-        self.assertEqual(original['deadlineMs'], contract['deadlineMs'])
-        self.assertEqual(original['observation']['phase'], 'new')
-        self.assertEqual(original['observation']['turnStarts'], 0)
+        assert_fields(self, original, {
+            'code': 'INVALID_PLAN', 'deadlineMs': contract['deadlineMs'], 'observation.phase': 'new',
+            'observation.turnStarts': 0,
+        })
         self.assertIsNone(original['observation']['revision'])
         contract['deadlineMs'] = int(time.time()*1000)+60000
         for number in range(16):
@@ -7147,8 +7157,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         following = call('prepare', **{**contract, 'scopeRef': 'following-task'})
         self.assert_mcp_success(following)
         retained = call('inspect', operationId=completed_id)['structuredContent']
-        self.assertEqual(retained['phase'], 'completed')
-        self.assertEqual(retained['controllerState'], 'not-owned-current-process')
+        assert_fields(self, retained, {'phase': 'completed', 'controllerState': 'not-owned-current-process'})
         self.assertFalse(call('read-evidence', operationId=completed_id,
             evidenceId=retained['stateEvidence']['sha256'])['isError'])
         call('cancel', operationId=following['structuredContent']['operationId'], reason='fixed test complete')
@@ -7393,8 +7402,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 diagnostic = value['diagnostic']
                 self.assertIsNotNone(diagnostic, 'failed source gate must retain safe diagnostic evidence')
                 self.assertEqual(set(diagnostic), {'kind', 'stage', 'observations'})
-                self.assertEqual(diagnostic['kind'], 'source-gate-failure')
-                self.assertEqual(diagnostic['stage'], 'prepare')
+                assert_fields(self, diagnostic, {'kind': 'source-gate-failure', 'stage': 'prepare'})
                 attempts = diagnostic['observations']
                 self.assertEqual(len(attempts), 1 if mode in ('pause', 'deadline', 'epoch', 'protected') else 2)
                 for attempt in attempts:
@@ -8175,8 +8183,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         r = self.goal_reconcile(s)
         self.assert_mcp_success(r)
         saved = self.read_receipt()
-        self.assertEqual(saved['promptSha256'], original['promptSha256'])
-        self.assertEqual(saved['turnId'], original['turnId'])
+        assert_fields(self, saved, {'promptSha256': original['promptSha256'], 'turnId': original['turnId']})
         self.assertEqual(saved['nativeInputs'][:1], original['nativeInputs'])
         self.assertEqual(
             saved['nativeInputs'][-1]['nativeEvidence']['sourceCategory'],
@@ -8198,9 +8205,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         r = self.goal_reconcile(s)
         self.assert_mcp_success(r)
         saved = self.read_receipt()
-        self.assertEqual(saved['promptSha256'], original['promptSha256'])
-        self.assertEqual(saved['turnId'], original['turnId'])
-        self.assertEqual(saved['nativeInputReconciliation']['turnId'], 'synthetic-goal-turn')
+        assert_fields(self, saved, {
+            'promptSha256': original['promptSha256'], 'turnId': original['turnId'],
+            'nativeInputReconciliation.turnId': 'synthetic-goal-turn',
+        })
         self.assertEqual(
             saved['nativeInputs'][-1]['nativeEvidence']['sourceCategory'],
             'goal-runtime-context',
@@ -8470,8 +8478,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             can_continue=True)
         self.assert_mcp_success(r)
         state = self.read_checkpoint()
-        self.assertEqual(state['mode'], 'paused')
-        self.assertEqual(state['reason'], 'Synthetic explicit pause')
+        assert_fields(self, state, {'mode': 'paused', 'reason': 'Synthetic explicit pause'})
         self.assertIsNone(state['resumeReason'])
         self.assertTrue(self.retire_checkpoint(state)['isError'])
 
@@ -8556,9 +8563,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assert_mcp_success(r)
         saved = self.read_receipt()
         self.assertEqual(saved['nativeInputs'][:1], original['nativeInputs'])
-        self.assertEqual(saved['nativeInputReconciliation']['turnId'], 'synthetic-final-goal')
-        self.assertEqual(saved['turnId'], 'synthetic-human-turn')
-        self.assertEqual(saved['promptSha256'], saved['nativeInputs'][-2]['promptSha256'])
+        assert_fields(self, saved, {
+            'nativeInputReconciliation.turnId': 'synthetic-final-goal', 'turnId': 'synthetic-human-turn',
+            'promptSha256': saved['nativeInputs'][-2]['promptSha256'],
+        })
         self.assertEqual(saved['nativeInputs'][-2]['prompt'], 'Synthetic later human input.')
         self.assertEqual(
             [e['nativeEvidence']['sourceCategory'] for e in saved['nativeInputs'] if e.get('nativeEvidence', {}).get('sourceCategory')],
@@ -8624,9 +8632,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual([r.get('sourceCategory') for r in e['records']],
                          ['user-goal-control', 'goal-state-observation', None])
         control, event, human = e['records']
-        self.assertEqual(control['sourceContextId'], 'auto-compact-2')
-        self.assertEqual(control['userInputOrder'], 2705)
-        self.assertEqual(control['sourceOrdinal'], 42)
+        assert_fields(self, control, {
+            'sourceContextId': 'auto-compact-2', 'userInputOrder': 2705, 'sourceOrdinal': 42,
+        })
         self.assertEqual(control['sourceMetadata']['record'], self.user_goal_record()['metadata'])
         self.assertEqual(control['sourceMetadata']['passthrough'],
                          self.user_goal_record()['payload']['internal_chat_message_metadata_passthrough'])

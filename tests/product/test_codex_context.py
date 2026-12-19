@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    NativeStateMcpFixture, append_assistant_padding, attributed_message, completed_user_input, hook_message,
+    assert_fields, NativeStateMcpFixture, append_assistant_padding, attributed_message, completed_user_input, hook_message,
     hook_input_provenance, host_input_provenance, output_contract, rollout_event,
     input_text, rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
 )
@@ -117,15 +117,12 @@ class CodexContextTests(unittest.TestCase):
         self.assertEqual(result["conditions"], {
             "threadId": SESSION, "turnId": TURN, "hostVersion": "0.155.1",
             "model": "gpt-5.6-sol", "contextGeneration": result["conditions"]["contextGeneration"]})
-        self.assertEqual(result["recordedHostVersion"], "0.154.0")
-        self.assertEqual(result["hostSourceRef"], "codex-mcp-request-metadata:fixture")
-        self.assertEqual(result["lastResponseTokens"], 4000)
-        self.assertEqual(result["lastResponseScope"], "last-native-response-boundary")
-        self.assertEqual(result["cumulativeTokens"], 50000)
-        self.assertEqual(result["cumulativeScope"], "session-cumulative-not-occupancy")
-        self.assertEqual(result["windowTokens"], 10000)
-        self.assertEqual(result["observedAtMs"], NOW - 10000)
-        self.assertEqual(result["validUntilMs"], NOW + 20000)
+        assert_fields(self, result, {
+            'recordedHostVersion': '0.154.0', 'hostSourceRef': 'codex-mcp-request-metadata:fixture',
+            'lastResponseTokens': 4000, 'lastResponseScope': 'last-native-response-boundary',
+            'cumulativeTokens': 50000, 'cumulativeScope': 'session-cumulative-not-occupancy',
+            'windowTokens': 10000, 'observedAtMs': NOW - 10000, 'validUntilMs': NOW + 20000,
+        })
         self.assertTrue(result["observationId"])
         self.assertIn("#byte=", result["sourceRef"])
         self.assertNotIn(str(self.root), result["sourceRef"])
@@ -166,8 +163,7 @@ class CodexContextTests(unittest.TestCase):
 
         latest = {**self.binding, "turnId": later}
         result = self.observe(latest)
-        self.assertEqual(result["state"], "observed")
-        self.assertEqual(result["lastResponseTokens"], 5000)
+        assert_fields(self, result, {'state': 'observed', 'lastResponseTokens': 5000})
 
         self.write(self.meta(), self.usage())
         self.assertEqual(self.observe()["reason"], "current-turn-context-not-in-bounded-tail")
@@ -243,10 +239,10 @@ class CodexContextTests(unittest.TestCase):
             with self.subTest(snapshot_bytes=size):
                 result = replay({**snapshot, "message": "x" * size})
                 self.assertEqual(result["state"], "observed", result)
-                self.assertEqual(result["lastResponseTokens"], 4200)
-                self.assertEqual(result["compaction"]["scope"], "current-turn-bounded-transcript")
-                self.assertEqual(result["compaction"]["completedAtMs"], end["completed_at_ms"])
-                self.assertEqual(result["compaction"]["durationMs"], 15000)
+                assert_fields(self, result, {
+                    'lastResponseTokens': 4200, 'compaction.scope': 'current-turn-bounded-transcript',
+                    'compaction.completedAtMs': end['completed_at_ms'], 'compaction.durationMs': 15000,
+                })
                 self.assertFalse(result["compaction"]["earlierDistinctCompletionObserved"])
         for changes in ({"resume_metadata": {"last_started_turn_id": "other"}},
                         {"compaction_response_id": "unrelated"},
@@ -404,9 +400,9 @@ class CodexContextTests(unittest.TestCase):
                 request = self.race_request(mode=mode, line=self.usage())
                 result = self.run_reader(script, request)
                 self.assertTrue(result["changed"])
-                self.assertEqual(result["checks"], 2)
-                self.assertEqual(result["result"]["state"], "unknown")
-                self.assertEqual(result["result"]["reason"], "transcript-changed-during-read")
+                assert_fields(self, result, {
+                    'checks': 2, 'result.state': 'unknown', 'result.reason': 'transcript-changed-during-read',
+                })
                 fresh = self.observe()
                 self.assertEqual(fresh["state"], "observed" if mode == "append" else "unknown")
                 if mode == "append":
@@ -434,8 +430,7 @@ class CodexContextTests(unittest.TestCase):
         huge = self.line(rollout_item("message", role="assistant", content="x" * (16 * 1024 * 1024 + 64)))
         self.write(self.meta(), self.context(), huge, self.usage())
         result = self.observe()
-        self.assertEqual(result["state"], "unknown")
-        self.assertEqual(result["reason"], "current-turn-context-not-in-bounded-tail")
+        assert_fields(self, result, {'state': 'unknown', 'reason': 'current-turn-context-not-in-bounded-tail'})
 
     def test_long_turn_extends_read_without_losing_its_generation_or_usage(self):
         self.write(*self.sample_rows())
@@ -444,9 +439,9 @@ class CodexContextTests(unittest.TestCase):
         with self.rollout.open('a', encoding='utf-8') as stream:
             stream.write(large + '\n' + self.usage(last=5000, cumulative=55000) + '\n')
         after = self.observe()
-        self.assertEqual(after['state'], 'observed')
-        self.assertEqual(after['lastResponseTokens'], 5000)
-        self.assertEqual(after['conditions'], before['conditions'])
+        assert_fields(self, after, {
+            'state': 'observed', 'lastResponseTokens': 5000, 'conditions': before['conditions'],
+        })
         # A compaction before the initial 1 MiB tail still invalidates the basis.
         compact = self.line(rollout_record('compacted', {'message': 'fixture'}))
         self.write(self.meta(), self.context(), compact, large, self.usage(last=5000, cumulative=55000))
@@ -464,9 +459,10 @@ class CodexContextTests(unittest.TestCase):
 
         current = self.observe(current_host=self.current_host(hostVersion="0.155.1",
                                                                sourceRef="current-mcp:one"))
-        self.assertEqual(current["conditions"]["hostVersion"], "0.155.1")
-        self.assertEqual(current["recordedHostVersion"], "0.154.0")
-        self.assertEqual(current["hostSourceRef"], "current-mcp:one")
+        assert_fields(self, current, {
+            'conditions.hostVersion': '0.155.1', 'recordedHostVersion': '0.154.0',
+            'hostSourceRef': 'current-mcp:one',
+        })
 
     def test_rejects_invalid_or_mismatched_current_host_without_history_fallback(self):
         self.write(*self.sample_rows())
@@ -480,8 +476,7 @@ class CodexContextTests(unittest.TestCase):
         for host, reason in cases:
             with self.subTest(reason=reason):
                 result = self.observe(current_host=host)
-                self.assertEqual(result["state"], "unknown")
-                self.assertEqual(result["reason"], reason)
+                assert_fields(self, result, {'state': 'unknown', 'reason': reason})
                 self.assertIsNone(result["conditions"])
 
     def test_live_host_version_changes_observation_identity(self):
@@ -857,8 +852,7 @@ class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):
         self.assert_bound(snapshot['epoch'], 0, **contract)
         before = self.state_snapshot()
         graph = self.graph(applicationGraphFocus='report.txt')
-        self.assertEqual(graph['state'], 'observed')
-        self.assertEqual(graph['textDetails']['shortened'], 2)
+        assert_fields(self, graph, {'state': 'observed', 'textDetails.shortened': 2})
         nodes = {node['kind']: node for node in graph['nodes']}
         self.assertTrue(result.startswith(nodes['goal']['properties']['textPreview']))
         self.assertTrue(next_action.startswith(nodes['next-action']['properties']['textPreview']))
@@ -2106,8 +2100,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         self.assertNotIn('Retain the sources.', notice)
         self.renew_adopted_chain(ctx['call'], current['epoch'])
         cached, reviewed = self.preview_chain(ctx)
-        self.assertEqual(reviewed['reviewAffectedWork'], notice)
-        self.assertEqual(reviewed['sha256'], review['sha256'])
+        assert_fields(self, reviewed, {'reviewAffectedWork': notice, 'sha256': review['sha256']})
         after = self.state_snapshot()
         self.assertEqual({k: after[k] for k in before}, before)
         result = self.review_chain(ctx, cached, reviewed['sha256'])
@@ -2233,8 +2226,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         abort = rollout_event('turn_aborted', turn_id=turn, root_turn_id=turn, reason='interrupted', completed_at=10)
         self.write_ancestor(ctx, [*old[:-1], *progress, abort])
         effect, = self.preview_chain(ctx)[1]['terminatedTurns']
-        self.assertEqual(effect['businessEffects'], 'unverified')
-        self.assertEqual(effect['callCount'], 4)
+        assert_fields(self, effect, {'businessEffects': 'unverified', 'callCount': 4})
         self.write_ancestor(ctx, [*old[:-1], *progress, self.first[3], old[-1]])
         self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
 
