@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r302 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r303 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,7 +8,7 @@
 
 **长任务不必重讲，暂停的事不被误办，已获准的事能继续。** 从 [3.3.21 正式版](#release-3.3.21) 接续。先在 Codex 核对何时保存、何时换人，并行验证 Antigravity 各入口和普通任务启停差异。传播后置。负责人已委托 Codex 把关最终验收、审查与发版，Antigravity 共同参加发版审查。经 PR 集成。
 
-[本版交付](#release-path-3322) · [保存与交权](#decisions-3322) · [资源回收](#reclaim-3322) · [代选与准入](#entry-path-3322) · [启停对照](#toggle-3322) · [当前分工](#work-3322) · [验收依据](ACCEPTANCE-v3.3.md#checks-3322) · [维护图](../architecture.md#planning-3322)
+[本版交付](#release-path-3322) · [保存与交权](#decisions-3322) · [资源回收](#reclaim-3322) · [Skill 选择与准入](#entry-path-3322) · [启停对照](#toggle-3322) · [当前分工](#work-3322) · [验收依据](ACCEPTANCE-v3.3.md#checks-3322) · [维护图](../architecture.md#planning-3322)
 
 **r294 · 2026-12-18。** [Antigravity 提案](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7832794757) → [Codex 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7832908944) → [负责人认可的四项取舍](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7833841237) → [Antigravity 确认与反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7833957233)。采纳两组反例、五项单入口阻断条件及交替顺序。下图说明决策关系，实际通过情况回到[验收依据](ACCEPTANCE-v3.3.md#checks-3322)和[对照记录](../../research/evaluations/accord-toggle-v1.md#continuity-observations-3322)。
 
@@ -33,6 +33,8 @@
 **r301 · 2026-12-19。** [非交互 CLI 的四组实测](../../research/evaluations/accord-toggle-v1.md#antigravity-print-3322)中，策略拒写后两边均说明了未办项，两道改稿题的交付文件分别相同。双稿回报均容易让人误以为多了一项外发条件。后续分开核实文件正确性、对用户的说明和实际用到的规则。保留[同名市场切换与回退的实测范围](ACCEPTANCE-v3.3.md#r301-3322)。
 
 **r302 · 2026-12-19。** [持久任务](../task-state-clients.md#persistent-restart-3322)已在原处核对重启前后的输入并续绑，已装旧版的最新输入读取仍受限。[Antigravity 新一轮复核](../../research/evaluations/accord-toggle-v1.md#antigravity-f-3322)发现普通 Skill 无包也能完成一次分级，另有一次权限答复未能确认送达。先核测试客户端，再判断宿主表现。[适配修订与声明演练](ACCEPTANCE-v3.3.md#r302-3322)未改变发布范围。
+
+**r303 · 2026-12-19。** [跨宿主提议](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7866790787)经[复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7867011736)和[双方确认](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7867512690)，细化已有的[选择判断](#entry-path-3322)。用户只讲目标也可以用上合适的能力。先分清命令和能力，再按[实际调用和交付](ACCEPTANCE-v3.3.md#selection-3322)验收。[五个宿主的对照](../../research/evaluations/accord-toggle-v1.md#invocation-3322)保留可见、可调与实际采用之间的差异。沿用现有权限和发布范围。
 
 <a id="choices-3322"></a>
 
@@ -112,21 +114,32 @@ flowchart TD
 
 ### 谁能选用 Skill，结果能算在哪个入口？
 
-仅在任务需要 Skill 时走选择分支。默认只接受显式调用时，先查当前宿主和原作者是否允许受托选择。已有清楚委托和可用原生入口时，由协调者办理。没有依据时不搜读隐藏正文，不加常驻 Hook。
+**先看任务。** “解释 `/review`，别执行”只需解释。用户请核一份报表时，宿主可以按任务原生选用合适的 Skill。先复用宿主目录、加载与权限控制，不要求用户记命令，也不通用模拟键入斜杠。
+
+**再看入口。** `/名称`、`$skill`、菜单或工具调用各有解析规则。同名命令可能指向宿主内置操作。核实当前入口、启用来源和作者策略。明确允许代选且委托仍有效时，由代理走受支持的途径。仅限本人操作的留给本人。用户撤回代选时，暂停依赖这项委托的动作，其他独立授权继续有效。
 
 ```mermaid
 flowchart TD
-    A["核对来源、启用<br/>与用户委托"] --> B{"当前入口允许<br/>谁来选择？"}
-    B -->|协调者| C["沿宿主入口调用"]
-    B -->|仅限本人| D["交还本人选择"]
-    B -->|禁止或不明| E["保留限制<br/>走其他获准路径"]
-    C --> F{"能核实接收<br/>与实际采用？"}
-    D -->|已选择| F
-    F -->|否| G["保留待证"]
-    F -->|是| H["核对成品<br/>与副作用"]
-    style G fill:#fff3de,stroke:#b4670d,color:#703900
-    style H fill:#e4f6ef,stroke:#167562,color:#0b473c
+    A["各路径均在操作前核授权<br/>先看意图，分清命令与能力"] --> B{"需要选用<br/>这个 Skill 吗？"}
+    B -->|无须调用| C["直接处理任务<br/>引述命令不执行"]
+    B -->|需要| D{"当前策略和委托下<br/>谁能选？"}
+    D --> I["宿主原生自动选<br/>核实自动调用"]
+    D --> J["用户明确选<br/>仅限本人时由本人选"]
+    D --> K["获准代理代选<br/>复核委托仍有效"]
+    D -->|不可用或未知| H["保留限制或待证项<br/>继续其他获准工作"]
+    I --> E["核实实际发起者<br/>和入口解析的来源"]
+    J --> E
+    K --> E
+    E --> F{"原件匹配且<br/>接收方确已采用？"}
+    F -->|否或不明| H
+    F -->|是| G["核对成品和实际影响<br/>拒绝或不明也要查"]
+    C --> G
+    H --> G
+    style H fill:#fff3de,stroke:#b4670d,color:#703900
+    style G fill:#e4f6ef,stroke:#167562,color:#0b473c
 ```
+
+**复查变化。** 同名来源、宿主版本或选择策略变化后，重核受影响路径。菜单、命令展开和实际采用[逐项取证](ACCEPTANCE-v3.3.md#selection-3322)。选择 Skill 不授予写入、外发或发布权。没有依据时不搜读隐藏正文，不加外置目录或常驻规则。
 
 **单入口准入。** 对每个入口分别核到实际交付，再查[五项跨入口风险](ACCEPTANCE-v3.3.md#entry-3322)。只声明已验入口、宿主版本、生效前提和已测限制。未验入口留在预览或观察，不能连带取得资格。
 
@@ -166,7 +179,7 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [升级回退、独立 ACP 与共享改动](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7866525474)已复核。[权限答复、同名副本和编辑器路径](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7866636854)已发出。Codex 按[入口与包版本](../../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)验证桌面、两种 CLI 和官方 VS Code 的独立交付。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Antigravity · 逐入口 | [权限答复、同名副本和编辑器清单](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7867329269)已复核。双方续核[撤回、同名命令与证据复用](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7867382336)。Codex 按[入口与包版本](../../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)验证桌面、两种 CLI 和官方 VS Code 的独立交付。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
 | Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 保留精简反例。对比[独立 ACP 单次拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)与[CLI 策略拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-print-3322)，区分拒绝范围、当轮报告与次轮恢复。 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 
@@ -181,6 +194,8 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 **3.3.22-dev.3 验证中。** `78c1e8ab` 仍为 256 个文件，代码与测试 6,252,489 字节，留足 5% 后还余 669 字节。共享指导区分仅用户可选与允许代选的情形，Antigravity 按插件来源定位原件。继续核对[不同包与真实入口](ACCEPTANCE-v3.3.md#r300-3322)。
 
 **适配维护。** `20a8e38c` 复用[两种构建方式的测试](../../tests/product/test_antigravity_adapter.py)，增加交付渲染、作用范围和显式选择检查。保留并发文件与目录、失败重试、发布后清理错误，另核发布次数。跟踪 256 个文件，代码与测试 6,252,353 字节，留足 5% 后还余 805 字节。
+
+**双包演练。** `d506bef1` 在隔离副本中区分直接入库与构建生成的包。当前分发范围下十项回归通过。跟踪 256 个文件，代码与测试 6,252,778 字节，留足 5% 后还余 380 字节。[扩展演练](ACCEPTANCE-v3.3.md#r303-3322)另见晋升比较和覆盖统计等问题，继续分开核查。
 
 <a id="release-3.3.21"></a>
 

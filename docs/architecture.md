@@ -35,17 +35,20 @@ flowchart TD
 
 See the [reader-facing example](../README.md#how-it-works) and the [detailed system diagram](operations/PLAN-v3.3.md#稳定关系与动态方法).
 
-In Codex, events such as task startup give Accord an opportunity to supply
-guidance. The host model interprets the user's goal and decides whether a
-workflow would help. The Codex adapter can search the host's installed
-catalog by words in workflow names and descriptions, including workflows omitted
-from the model's initial list. It can also show enabled descriptions for
-semantic comparison across languages. For an explicit-only workflow, the
-coordinator checks the author's instructions, invocation policy and delegated
-authority, then obtains the reviewed source for the current task or sends the
-native Skill item in an authorized turn. The user can describe the work in their
-own words. Acceptance traces the original request, who selected the method,
-what reached the executor and what changed in the result.
+A user can describe the goal in their own words. First check whether a
+workflow would help. A slash command may resolve to a built-in action or to a
+Skill. A user asking about a command may only need an explanation. Distinguish
+native automatic selection, a direct user choice and an authorized agent
+selection. Record restrictions or missing evidence when a route is unavailable
+or unclear. Follow the [selection diagram](operations/PLAN-v3.3.md#entry-path-3322).
+
+In Codex, task startup can supply guidance. The adapter searches the host's
+installed catalog by name and description and supports semantic comparison
+across languages. For an explicit-only workflow, it checks the source and
+invocation policy. The coordinator must also verify delegation and an available
+entry before obtaining the reviewed original or passing a native Skill item.
+Trace who selected it, which source resolved, what the executor used and how
+it affected the result. Check authority for each side effect before acting.
 [Capability lookup and invocation](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare)
 
 For example, a drawing reader can report its units and supported operations.
@@ -1316,7 +1319,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Responsibility | Shared decision | What stays local |
   | --- | --- | --- |
   | Package identity | Bind the host, version, exact members and digest to one source revision | How to locate a checked-in package or reproduce generated files |
-  | Skill selection | Respect the author's policy, the user's delegation and evidence of actual use | Discovery, supported invocation and how each entry identifies its caller |
+  | Skill selection | Check the need, actual caller, effective authority, adoption and result | What a command resolves to, which catalog and policy apply, and how the entry delivers the Skill |
   | Recovery and release | Preserve holds, avoid replay and release only owned resources | Resume signals, approvals, caches and the host's lifecycle controls |
 
   A package digest can support several entries. A successful action in one
@@ -1357,8 +1360,8 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
-  | Select a Skill on behalf of a user | `conditional-alignment-and-discovery` | [Source policy, permitted caller and actual recipient](operations/ACCEPTANCE-v3.3.md#selection-3322) |
-  | Review changes to a host adapter | `mid-task-host-drift` | [Shared code, adapters, tests and generated files under the same total budget](operations/ACCEPTANCE-v3.3.md#cost-3322) |
+  | Decide whether and how to use a Skill | `conditional-alignment-and-discovery` | [User intent, automatic or explicit choice, actual source, adoption, result and separately authorized effects](operations/ACCEPTANCE-v3.3.md#selection-3322) |
+  | Review changes to a host adapter | `mid-task-host-drift` | Recheck [affected choices](operations/PLAN-v3.3.md#entry-path-3322) when command precedence, delegation, policy or the loaded source changes. Check [costs by layer](operations/ACCEPTANCE-v3.3.md#cost-3322) under the same total budget |
   | Qualify a single entry | `single-entry-qualification` | [Case and package identity](operations/ACCEPTANCE-v3.3.md#case-3322), then [shared risks](operations/ACCEPTANCE-v3.3.md#entry-3322) |
   | Compare entry costs and outcomes | `matched-entry-comparison` | [Light-task overhead and high-risk outcomes in matched histories](operations/PLAN-v3.3.md#toggle-3322) |
   | Locate current guidance after edits | `guidance-source-change` | [Stable anchors, consumers and open duties](operations/PLAN-v3.3.md#choices-3322) |
