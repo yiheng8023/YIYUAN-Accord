@@ -40,7 +40,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
 | <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。请 agent [从源码生成试用文件，或核对已有文件](docs/architecture.md#local-pi-extension)（英文说明）。先查有无已加载的副本，再按需试用一个会话。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-antigravity-preview) · [CLI 版本复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) · [ACP 与桌面端审批实测](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r224-antigravity-acp-and-acl) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-antigravity-preview) · [桌面、CLI、VS Code 与独立 ACP 实测范围](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
 
 <a id="install-codex"></a>
 
@@ -97,7 +97,7 @@ Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配�
 
 3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
 
-你可以把已启用 Skill 的选择交给 agent，包括通常需要点名的 Skill。宿主支持、作者策略允许时，agent 可以按你描述的任务找到合适的工作流，在当前任务中读取原文，并核实其中的方法如何帮助交付。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
+在 Codex 中，你可以让 agent 为任务选择已启用的 Skill。通常需要点名的 Skill，只有宿主和作者都允许代选时才包含在内。agent 会核对原文及其对交付的实际帮助。在 Antigravity 预览版中，限用户调用的 Skill 需要你通过宿主亲自选择。其他宿主按各自的调用规则处理。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
 
 ## 它要解决什么问题
 

@@ -237,11 +237,18 @@ This example needs a POSIX shell or PowerShell 7+ and the Antigravity CLI.
 
 ```sh
 python -B scripts/build_antigravity_plugin.py --plugin-dir ../accord-antigravity &&
-agy plugin validate --strict ../accord-antigravity
+agy plugin validate ../accord-antigravity --strict --json
 ```
 
 Validation leaves the preview uninstalled. The builder's `--output` option
 creates a parent directory containing the plugin and build records.
+Check the active source in a fresh session before attributing a result to the
+preview. A project copy under `.agents/plugins/` can share a name with an
+installed plugin. If the host cannot identify the copy in use, keep the result
+unattributed. On Windows, save work and exit Desktop and its language server
+normally before replacing a loaded copy. If the host reports a lock, stop and
+verify the installed files and settings before any retry.
+[Desktop, CLI, VS Code and ACP results](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) ·
 [Loading and scope observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r220-antigravity-adapter)
 
 **Read-only directory reviews.** A user can name a folder and ask a question,
@@ -1316,7 +1323,8 @@ two endpoints remain in the view. Query results can include isolated nodes.
   `python -B -m scripts.build_antigravity_plugin --delivery --output <new-directory>`
   from the repository root. The command pins HEAD, reads the exact source
   members and checks the renderer against the same revision. It rejects
-  a shadow package at the generated path. The outer `build.json` records
+  a shadow package at the generated path, including an untracked directory.
+  The outer `build.json` records
   the commit, tree, source digests, member digests and package digest.
   Only the plugin directory belongs to the installable package. The
   default command still builds a preview. The current projection keeps
@@ -1362,23 +1370,29 @@ two endpoints remain in the view. Query results can include isolated nodes.
   against the same Git revision before filtering, with a shared read budget.
   A single package retains `subject.packageSha256`. Multiple disjoint
   packages use `subject.packageSha256ByHost` keyed by host ID.
-  This view reads committed files. Generated previews stay outside it.
+  This view reads committed files and reconstructs declared generated packages
+  from their pinned inputs. Use a checkout with the matching trusted renderer
+  to review an earlier version. Local preview builds and untracked copies stay
+  outside the historical view.
   Omit the focus to see all nodes. Repeat `--label DIMENSION=VALUE`
   to require all specified labels on each selected node. To attach
   an acceptance observation, provide
   `--run`, `--report-sha256` and `--readback-sha256` from the owning review.
   Match the Git subject and every package against the pinned report and
   both readback phases. Single-package summaries retain `acceptance.host`.
-  With multiple packages, `acceptance.hosts` lists the full scope. The
-  admission report and independent readback must agree on `caseBindings`
-  for every admitted case, including `host`, `entry` and `packageSha256`.
+  With multiple packages, `acceptance.hosts` lists the full scope. Require
+  matching `caseBindings` from the admission report and independent readback
+  for every admitted case whenever multiple packages participate or either
+  record declares these bindings. Verify `host`, `entry` and `packageSha256`.
   The readback maps each observed obligation to admitted cases through
   `obligationToCase`. Their scope and claim must match the criterion.
   Verify ownership before filtering. The graph rejects `--run` if the selection
   is empty or contains only planning nodes. Assess release eligibility
   separately.
-  Older readbacks may leave individual obligation verdicts attributable
-  only to the report.
+  A legacy single-package record may omit case bindings. Check any explicit
+  obligation mapping against the declared cases even then. If both records
+  provide the mapping they must agree. Some historical obligation verdicts
+  remain attributable only to the report.
   A declaration-only query leaves acceptance unobserved.
 - From a bound root Codex task, call Accord `inspect_task_state` with the exact
   task `cwd` and `applicationGraph: true`. An observed graph references the
