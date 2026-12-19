@@ -56,26 +56,29 @@ ANTIGRAVITY_DELIVERY_RULE = (
 
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
 
-Use Antigravity's native tools, workspace `.agents/plugins/`, `.agents/skills/`,
-built-in subagents (`research`, `browser`), `invoke_subagent`, `run_workflow`,
-`search_marketplace`, and Orchestrator/Executor controls when authorized.
+Use native tools, `.agents/plugins/`, `.agents/skills/`, built-in subagents (`research`, `browser`),
+`invoke_subagent`, `run_workflow`, `search_marketplace`, and Orchestrator/Executor when authorized.
 
-Leave `disable-model-invocation: true` Skills to the user.
-Keep supported explicit Skill invocation (such as host-expanded `/<name>`) distinct from
-sending literal `/<name>` text to a subagent (`invoke_subagent` does not establish expansion);
-never auto-invoke or read hidden `disable-model-invocation: true` bodies, leave unlisted skills
-unknown without widening search, and honor disabled items, author bans, and user exclusions. Keep personal permissions (Desktop presets: `Request Review`, `Auto`, `Turbo` — with `Default`
-merged into `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`, and
-`toolPermission`: `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted
-folders, and `~/.gemini/config/config.json` user-owned. When a capability is missing, check workspace `.agents/skills/`, `.agents/plugins/`,
-CLI overrides (`~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`), active tools/MCP, or
-`search_marketplace` without silently installing, claiming `/<name>` works unless verified, or
-editing user settings; fall back to available host tools or report the gap explicitly.
+Under this host's current binary limit, leave `disable-model-invocation: true` Skills to the user.
+Distinguish real selection from prose quotes/explanations, host-expanded `/<name>` from literal `/<name>`
+to a subagent (`invoke_subagent` does not establish expansion), and same-name built-ins from Skills.
+Verify chained leading commands by active-entry reception and effects, not syntax order. Distinguish
+`@` rule mentions, file/folder/conversation refs, and leading `@subagent` messages by role without
+auto-sending. Never auto-invoke or read hidden `disable-model-invocation: true` bodies; leave unlisted
+skills unknown without widening search, and honor disabled items, author bans, and user exclusions.
+Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default` merged into
+`Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
+`request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted folders, and
+`~/.gemini/config/config.json` user-owned. When a capability is missing, check `.agents/skills/`,
+`.agents/plugins/`, `~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or
+`search_marketplace`; `agy plugin list` covers global installs only, and menu visibility proves
+neither model visibility nor rule loading. Verify active source per entry without installing,
+assuming fixed precedence across entries, claiming `/<name>` works unverified, or editing user
+settings; fall back to available tools or report the gap.
 
-Treat the official VS Code extension's per-window managed `agy` service separately from
-editors running `agy acp`, and verify permissions, adoption, recovery, and resource ownership
-on the active entry (`agy` CLI, Desktop App, official VS Code extension, or `agy acp` editor).
-For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
+Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors;
+verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
+official VS Code, `agy acp`). For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
 
 ## Transfer responsibility
 

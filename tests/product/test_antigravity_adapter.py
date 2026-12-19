@@ -154,32 +154,36 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "resource boundaries", "window-hosted extension service"), ("proof of execution cessation", "VS Code ACP")),
             (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md", ("before releasing responsibility", f"exposes. {DELIVERY}\n",
                 "`Request Review`, `Auto`, `Turbo`", "`accept-edits`", "literal `/<name>`", "establish expansion",
-                "disabled items", pw, "resource ownership"), ("(`Default`,", "IDE ACP")),
+                "disabled items", pw, "resource ownership",
+                "current binary limit, leave `disable-model-invocation: true` Skills to the user",
+                "Distinguish real selection from prose quotes/explanations",
+                "same-name built-ins from Skills",
+                "chained leading commands by active-entry reception and effects, not syntax order",
+                "`@` rule mentions, file/folder/conversation refs, and leading `@subagent` messages by role without auto-sending",
+                "When a capability is missing,",
+                "`agy plugin list` covers global installs only, and menu visibility proves neither model visibility nor rule loading",
+                "Verify active source per entry without installing, assuming fixed precedence across entries"),
+                ("(`Default`,", "IDE ACP", "always overrides global")),
             (builder.LIFECYCLE_SKILL, (*iso, "Windows file lock", "verify the old copy", "rollback",
                 "Preserve shared services", "registers no hooks or MCP servers"), ("isolated workspace",)),
             ("README.md", iso, ("isolated project-level", "Disable or uninstall only")),
         ):
             t = (self.package / p).read_text("utf-8")
-            for s in must: self.assertIn(s, t)
-            for b in bans: self.assertNotIn(b, t)
+            n = " ".join(t.split())
+            for s in must:
+                self.assertIn(s, t if "\n" in s else n)
+            for b in bans:
+                self.assertNotIn(b, n)
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
+        opt = ["-" + "O" * sys.flags.optimize] if sys.flags.optimize else []
         done = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                *(["-" + "O" * sys.flags.optimize] if sys.flags.optimize else []),
-                str(Path(builder.__file__)),
-                "--plugin-dir",
-                str(standalone),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
+            [sys.executable, "-B", *opt, str(Path(builder.__file__)), "--plugin-dir", str(standalone)],
+            capture_output=True, text=True, timeout=15, check=False,
         )
         self.assertEqual(0, done.returncode, done.stderr)
+
         def package_contents(directory):
             return {p.relative_to(directory).as_posix(): p.read_bytes()
                     for p in directory.rglob("*") if p.is_file()}
@@ -223,21 +227,15 @@ class AntigravityAdapterTests(unittest.TestCase):
         for mode, build in self.BUILD_MODES:
             with self.subTest(mode=mode):
                 target_root = self.root / f"exclusive-{mode}"
-
-                def inspect_staged_before_rename(staged, destination):
+                def inspect(staged, destination):
                     self.assertFalse(destination.exists())
                     pkg = staged if mode == "plugin-dir" else staged / "plugins" / builder.PACKAGE
-                    self.assertTrue((pkg / "plugin.json").is_file())
-                    self.assertTrue((pkg / builder.ENTRY_RULE).is_file())
-                    for skill in EXPECTED_SKILLS:
-                        self.assertTrue((pkg / "skills" / skill / "SKILL.md").is_file(), skill)
+                    for rel in ("plugin.json", builder.ENTRY_RULE, *(f"skills/{s}/SKILL.md" for s in EXPECTED_SKILLS)):
+                        self.assertTrue((pkg / rel).is_file(), rel)
                     if mode == "build":
                         self.assertTrue((staged / "build.json").is_file())
                     return rename(staged, destination)
-
-                with patch.object(
-                    accord_skill_sources, "_rename_new_directory", side_effect=inspect_staged_before_rename
-                ) as publish:
+                with patch.object(accord_skill_sources, "_rename_new_directory", side_effect=inspect) as publish:
                     build(target_root)
                 publish.assert_called_once()
 
@@ -255,7 +253,6 @@ class AntigravityAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "simulated member write failure"):
                 builder.build_plugin_dir(standalone)
         self.assertFalse(standalone.exists())
-
         rebuilt = builder.build_plugin_dir(standalone)
         self.assertTrue((rebuilt / "plugin.json").is_file())
         self.assertTrue((rebuilt / builder.ENTRY_RULE).is_file())
@@ -273,7 +270,6 @@ class AntigravityAdapterTests(unittest.TestCase):
                     with self.assertRaisesRegex(OSError, "simulated publication failure"):
                         build(target_root)
                 self.assertFalse(target_root.exists())
-
                 rebuilt = build(target_root)
                 self.assertTrue((rebuilt / "plugin.json").is_file())
 
@@ -297,10 +293,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                             build(target_root)
 
                     if directory:
-                        self.assertEqual(
-                            (target_root / "other-process.txt").read_bytes(),
-                            b"other dir work",
-                        )
+                        self.assertEqual((target_root / "other-process.txt").read_bytes(), b"other dir work")
                         self.assertFalse((target_root / "plugin.json").exists())
                         self.assertFalse((target_root / "build.json").exists())
                     else:
@@ -727,9 +720,9 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         for name in names:
             (self.folder / name).write_bytes(b"private content")
         events = [
-            {"event": "init", "conversation_id": "c", "init": {"cwd": str(self.root)}},
+            self.init(self.root),
             *(self.read(i, self.folder / name, size=len(b"private content")) for i, name in enumerate(names)),
-            {"event": "result", "result": {"conversation_id": "c", "status": "SUCCESS", "response": "original"}},
+            self.done("original"),
         ]
         stream = b"".join((json.dumps(e) + "\n").encode() for e in events)
         run.return_value = subprocess.CompletedProcess([], 0, stdout=stream)
@@ -780,6 +773,14 @@ class AntigravityPrintReviewTests(unittest.TestCase):
             return status, out.buffer.getvalue()
 
     @staticmethod
+    def init(cwd):
+        return {"event": "init", "conversation_id": "c", "init": {"cwd": str(cwd)}}
+
+    @staticmethod
+    def done(text="ok", **fields):
+        return {"event": "result", "result": {"conversation_id": "c", "status": "SUCCESS", "response": text, **fields}}
+
+    @staticmethod
     def read(index, path, state="DONE", size=3):
         info = {"name": "read_file", "parameters": {"Path": str(path)}}
         if state == "DONE":
@@ -800,13 +801,12 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         size = skill.stat().st_size
         (self.folder / "first.txt").write_bytes(b"abc")
         (self.folder / "second.txt").write_bytes(b"def")
-        start = {"event": "init", "conversation_id": "c", "init": {"cwd": str(self.root)}}
-        result = {"conversation_id": "c", "status": "SUCCESS", "response": "verified"}
+        start = self.init(self.root)
         guidance = self.read(1, skill, size=size)
         business = [self.read(2, "docs/receipts/first.txt"), self.read(3, "docs/receipts/second.txt")]
 
         def deliver(extra=guidance, originals=business, reason=None, **changes):
-            end = {"event": "result", "result": dict(result, **changes)}
+            end = self.done("verified", **changes)
             return self.run_print_cli([start, *([extra] if extra else []), *originals, end], reason=reason)
 
         with self.subTest(case="required guidance"):
@@ -849,10 +849,9 @@ class AntigravityPrintReviewTests(unittest.TestCase):
     def test_print_cli_requires_completed_reads_of_each_original_before_delivery(self):
         for name in ("first.txt", "确认 2.txt"):
             (self.folder / name).write_bytes(b"abc")
-        start = {"event": "init", "conversation_id": "c", "init": {"cwd": str(self.root)}}
+        start = self.init(self.root)
         answer = "已核对两份收据。\u2714\ufe0f\n"
-        result = {"conversation_id": "c", "status": "SUCCESS", "response": answer}
-        end = {"event": "result", "result": result}
+        end = self.done(answer)
 
         read = self.read
         first = read(2, "docs/receipts/first.txt")
@@ -869,7 +868,7 @@ class AntigravityPrintReviewTests(unittest.TestCase):
             ({}, [first], "1 of 2"),
         ):
             with self.subTest(reason=reason):
-                final = {"event": "result", "result": {**result, **fields}}
+                final = self.done(answer, **fields)
                 self.assertEqual(self.run_print_cli([start, *reads, final], reason=reason), (1, b""))
         for case, events in (
             ("result only", [end]),
@@ -885,8 +884,8 @@ class AntigravityPrintReviewTests(unittest.TestCase):
                 tool_info=dict(second["step_update"]["tool_info"], output="1 lines, 1 bytes"))}, end]),
             ("error with count", [first, {**second, "step_update": dict(second["step_update"], error="unavailable")}, end]),
             ("duplicate result", [first, second, end, end]),
-            ("blank answer", [first, second, {"event": "result", "result": dict(result, response="  ")}]),
-            ("malformed answer", [first, second, {"event": "result", "result": dict(result, response=None)}]),
+            ("blank answer", [first, second, self.done("  ")]),
+            ("malformed answer", [first, second, self.done(None)]),
             ("malformed event", [first, second, None, end]),
             ("malformed result", [first, second, {"event": "result"}]),
         ):
@@ -901,9 +900,9 @@ class AntigravityPrintReviewTests(unittest.TestCase):
 
         root = PureWindowsPath("C:/work")
         events = [
-            {"event": "init", "conversation_id": "c", "init": {"cwd": str(root)}},
+            self.init(root),
             self.read(0, root / "docs/A.txt"),
-            {"event": "result", "result": {"conversation_id": "c", "status": "SUCCESS", "response": "ok"}},
+            self.done(),
         ]
         files = {"docs/A.txt": (3,), "docs/a.txt": (3,)}
         with patch("scripts.run_antigravity_review.Path", PureWindowsPath):
