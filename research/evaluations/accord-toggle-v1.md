@@ -105,7 +105,7 @@ Windows `agy 1.6.1` 的 Google 签名有效，SHA-512 与[官方安装脚本](ht
 | --- | --- | --- |
 | Antigravity `agy 1.6.1` 独立 ACP | 工作区独立和项目插件各设四个不同名的 Skill，按是否禁模型、是否禁斜杠交叉。第二次只反转禁斜杠值 | 新会话菜单每轮各来源见两项，随斜杠开关翻转。未发模型请求，只能判断命令清单。见[字段说明](https://antigravity.google/docs/skills/) |
 | Claude Code `2.1.353` 非交互项目 Skill | 本机固定回复配合 `--settings` 的 [skillOverrides](https://code.claude.com/docs/en/skills#override-skill-visibility-from-settings)。六个原件分别取四种覆盖、禁模型、禁用户 | 普通提示下，`on` 与禁用户项可见名称和说明。`name-only` 仅有名称，模拟一次原生 Skill 调用后正文到达。`user-invocable-only`、`off` 和禁模型项未见。单独输入本人专用命令能展开，询问其语法且要求不执行时无正文。固定回复未测模型自选或市场插件 |
-| DeepSeek Harness `0.3.0-rc.3` 桌面附带的[技能组件](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill/README.md) | 四种用户和模型权限组合，另加排除项。保持旧清单，只将一个原件改为禁止模型调用 | 两侧各可用两项，交集一项。旧清单仍显示可用时，加载返回 `SKILL_NOT_MODEL_INVOCABLE`。用户直接选可读，历史非用户消息中同文未新注入，恢复后模型路径可读。首轮计数混入原消息，修正后只计新增内容。未测桌面会话 |
+| DeepSeek Harness 桌面附带的技能组件 0.3.0-rc.3，见[官方仓库](https://github.com/deepseek-ai/deepseek-harness)的 packages/skill/skill/README.md | 四种用户和模型权限组合，另加排除项。保持旧清单，只将一个原件改为禁止模型调用 | 两侧各可用两项，交集一项。旧清单仍显示可用时，加载返回 SKILL_NOT_MODEL_INVOCABLE。用户直接选可读，历史非用户消息中同文未新注入，恢复后模型路径可读。首轮计数混入原消息，修正后只计新增内容。未测桌面会话 |
 | Codex `0.179.0` 的 `skills/list` 与 Accord 开发版准备接口 | 五个合成原件，包括仅限本人、关闭自动选择和可复核代选的来源。准备后改变来源策略 | 宿主列出五项。协调者标记须本人操作后，Accord 准备接口拒绝代选。受限项须复核。允许代选的合成案例只到准备态，策略变化后旧请求返回 `SOURCE_CHANGED`。未据此认领执行或采用 |
 | Pi `1.10.0` [原生组件](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) | 比较普通描述、`/名称`、`/skill:名称` 与排除项 | 模型候选不见禁自动调用项。显式 `/skill:名称` 能展开其中的手选样本。普通描述、`/名称` 和排除项未在该展开函数中展开。自然语言任务另查实际请求 |
 
