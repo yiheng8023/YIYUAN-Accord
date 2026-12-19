@@ -40,7 +40,17 @@ workflow would help. A slash command may resolve to a built-in action or to a
 Skill. A user asking about a command may only need an explanation. Distinguish
 native automatic selection, a direct user choice and an authorized agent
 selection. Record restrictions or missing evidence when a route is unavailable
-or unclear. Follow the [selection diagram](operations/PLAN-v3.3.md#entry-path-3322).
+or unclear. Follow the [coordination diagram](operations/PLAN-v3.3.md#entry-path-3322).
+
+One task can require no extra capability, several at once or a new one after
+a result arrives. Combine the user's intent with the host's actual input,
+current permissions, resource use and observed effects. For a batch of work,
+only strict prerequisites need an acyclic order. Feedback may invalidate an
+earlier conclusion. Revisit the affected dependencies, shared resources and
+grants. A withdrawal stops work that depends on that grant. Check both the
+executor and the target before retrying an outstanding write. A missing file
+alone cannot rule out a write in progress. Keep independent authorized work
+moving. Simple explanations and low-risk reads need no added coordination.
 
 In Codex, task startup can supply guidance. The adapter searches the host's
 installed catalog by name and description and supports semantic comparison
@@ -1360,7 +1370,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
-  | Interpret commands, mentions and Skill choices | `conditional-alignment-and-discovery` | [Skill selection, source and adoption](operations/ACCEPTANCE-v3.3.md#selection-3322). [Check each effect, recipient and permission, then the combined result and any remaining state](operations/ACCEPTANCE-v3.3.md#combinations-3322) |
+  | Coordinate commands, mentions, Skills and other actions | `conditional-alignment-and-discovery` | [Skill selection, source and adoption](operations/ACCEPTANCE-v3.3.md#selection-3322). [Check each effect, recipient and permission, then the combined result and any remaining state](operations/ACCEPTANCE-v3.3.md#combinations-3322). [Check changing conditions and pending effects](operations/ACCEPTANCE-v3.3.md#conditions-3322) |
   | Review changes to a host adapter | `mid-task-host-drift` | Recheck [affected choices](operations/PLAN-v3.3.md#entry-path-3322) when command order, mention targets, precedence, delegation, policy or the loaded source changes. Check [costs by layer](operations/ACCEPTANCE-v3.3.md#cost-3322) under the same total budget |
   | Qualify a single entry | `single-entry-qualification` | [Case and package identity](operations/ACCEPTANCE-v3.3.md#case-3322), then [shared risks](operations/ACCEPTANCE-v3.3.md#entry-3322) |
   | Compare entry costs and outcomes | `matched-entry-comparison` | [Light-task overhead and high-risk outcomes in matched histories](operations/PLAN-v3.3.md#toggle-3322) |
