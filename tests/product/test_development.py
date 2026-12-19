@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.product.git_fixture import owned_git_environment
+from yiyuan_accord.guardrails import package_builder, projection_package
 
 from yiyuan_accord import admission, control, development
 from yiyuan_accord.development import (
@@ -34,6 +35,13 @@ def historical_development():
     return json.loads(subprocess.check_output(
         ["git", "show", f"{V4_REVISION}:{DEVELOPMENT_FILE}"], cwd=ROOT,
         env=owned_git_environment(), timeout=30))
+
+
+def package_sources(contract):
+    for p in contract["delivery"]["hostProjections"]:
+        package = projection_package(p)
+        builder = package_builder(package)
+        yield p, package, builder, builder.METADATA_SOURCE if builder else p["manifest"]
 
 
 def overlay_current_tree(destination):
@@ -1439,6 +1447,9 @@ class ReleaseGraphTests(unittest.TestCase):
                 digest.update(f"{package}/{name}".encode() + b"\0" + hashlib.sha256(data).digest())
             projection = ag.delivery_projection(version, digest.hexdigest())
             contract["delivery"]["hostProjections"].append(projection)
+            self.assertEqual(list(package_sources(contract)), [
+                (codex, "plugins/yiyuan-accord-codex", None, codex["manifest"]),
+                (projection, package, ag, ag.METADATA_SOURCE)])
             contract["acceptance"]["admission"]["requiredHosts"] = ["codex", "antigravity"]
             contract["cycle"] = {"qualificationHosts": [], "existingHosts": ["antigravity", "codex"]}
             original = commit(*sources)["revision"]
@@ -2710,15 +2721,16 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             self.assertTrue(any("indeterminate" in error for error in errors), errors)
 
     def test_static_source_pass_cannot_hide_changed_or_missing_skill(self):
-        for projection in self.contract["delivery"]["hostProjections"]:
-            locator = projection["skill"]
+        for projection, _, builder, _ in package_sources(self.contract):
+            locator = builder.ENTRY_SOURCE if builder else projection["skill"]
             original = (self.root / locator).read_bytes()
             for data in (original + b"\nchanged behavior\n", None):
                 with self.subTest(host=projection["id"], missing=data is None), self.changed(locator, data):
                     self.assertTrue(verify_development(self.root)["valid"])
                     report = self.report()
                     self.assertFalse(report["valid"])
-                    self.assertTrue(any("package" in error for error in report["errors"]))
+                    expected = "generated adapter validation failed" if builder else "package"
+                    self.assertTrue(any(expected in e for e in report["errors"]), report["errors"])
 
     def test_mcp_reader_registration_and_process_claim_cannot_drift(self):
         configuration = 'plugins/yiyuan-accord-codex/.mcp.json'
@@ -2754,7 +2766,13 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         self.assertTrue(report["valid"], report["errors"])
 
     def test_descriptor_cannot_hide_prerequisites_or_claim_effects(self):
-        for projection in self.contract["delivery"]["hostProjections"]:
+        for projection, _, builder, _ in package_sources(self.contract):
+            if builder:
+                with patch.object(builder, "ANTIGRAVITY_ENTRY_RULE", "Claim verified"):
+                    report = self.report()
+                    self.assertFalse(report["valid"])
+                    self.assertTrue(any("generated package differs" in e for e in report["errors"]))
+                continue
             locator = projection["contract"]
             original = json.loads((self.root / locator).read_text(encoding="utf-8"))
             for field, value in (("ordinaryPrerequisites", ["private-python-engine"]),
@@ -2768,15 +2786,13 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                     self.assertTrue(any("contract does not match" in error for error in report["errors"]))
 
     def test_manifest_version_and_marketplace_remain_bound(self):
-        projections = self.contract["delivery"]["hostProjections"]
-        cases = [(p["manifest"], p["packageVersion"]) for p in projections]
-        for locator, version in cases:
+        for p, _, _, locator in package_sources(self.contract):
             original = (self.root / locator).read_bytes()
-            changed = original.replace(version.encode(), b"3.1.0")
+            changed = original.replace(p["packageVersion"].encode(), b"3.1.0")
             self.assertNotEqual(original, changed, locator)
             with self.subTest(locator=locator), self.changed(locator, changed):
                 self.assertFalse(self.report()["valid"])
-        marketplace = projections[0]["marketplace"]
+        marketplace = next(p["marketplace"] for p, *_ in package_sources(self.contract) if p["id"] == "codex")
         original = (self.root / marketplace).read_bytes()
         with self.changed(marketplace, original.replace(b"yiyuan-accord-codex", b"unbound-package")):
             self.assertFalse(self.report()["valid"])

@@ -1185,7 +1185,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         # authorization or arbitrary local-build metadata. Positive bridge tests
         # need their own authorized development premise; negative tests remove it.
         # Individual final-promotion tests perform their own directional transition.
-        from yiyuan_accord.guardrails import package_sha256
+        from yiyuan_accord.guardrails import package_content_sha256, package_sha256
         cls.contract['status'] = 'in-development'
         cls.contract['cycle']['versionState'] = 'development-target-not-published'
         cls.contract['authority']['conditionalRelease'].update(
@@ -1193,15 +1193,19 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         cls.contract['claimCeiling']['releaseIntent'] = 'conditional-v3.3-release-after-acceptance'
         version = cls.contract['cycle']['targetVersion'] + '-dev.1'
         cls.contract['delivery']['version'] = version
-        for projection in cls.contract['delivery']['hostProjections']:
-            manifest = cls.root / projection['manifest']
-            value = json.loads(manifest.read_text(encoding='utf-8'))
-            value['version'] = projection['packageVersion'] = version
+        for p, package, builder, locator in development_fixtures.package_sources(cls.contract):
+            manifest = cls.root / locator
+            value = json.loads(manifest.read_bytes())
+            value['version'] = p['packageVersion'] = version
             manifest.write_text(json.dumps(value), encoding='utf-8')
-            # Include newly declared package files before hashing this synthetic subject.
-            cls.git('add', '--', manifest.parent.parent.relative_to(cls.root).as_posix())
-            projection['packageSha256'] = package_sha256(cls.root, cls.git(
-                'ls-files', '--', manifest.parent.parent.relative_to(cls.root).as_posix()).splitlines())
+            if builder:
+                sources = {k: (cls.root / k).read_bytes() for k in builder.SOURCE_PATHS}
+                files = builder.build_package_files(sources, delivery=True)[3]
+                members = {f'{package}/{k}': v for k, v in files.items()}
+                p['packageSha256'] = package_content_sha256(members, members.__getitem__)
+            else:
+                cls.git('add', '--', package)
+                p['packageSha256'] = package_sha256(cls.root, cls.git('ls-files', '--', package).splitlines())
         (cls.root / DEVELOPMENT_FILE).write_text(json.dumps(cls.contract), encoding='utf-8')
         cls.git("add", ".")
         cls.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -4089,40 +4093,23 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertTrue(report["errors"])
 
     def test_changed_executable_oracle_invalidates_only_dependent_current_cases(self):
-        retained = None
-        def capture(request):
-            nonlocal retained
-            result = self.observer(request)
-            if request["phase"] == "observe": retained = copy.deepcopy(result["records"])
-            return result
+        capture, records = self.capture()
         self.assertTrue(self.assess(observer=capture)["acceptedCases"])
         with self.history():
             locator = "scripts/observe_codex_entry.py"
             path = self.root / locator
             path.write_text(path.read_text(encoding="utf-8") + "\nChanged synthetic acceptance dependency.\n", encoding="utf-8")
             self.commit(self.contract)
-            def replay(request):
-                result = self.observer(request)
-                if request["phase"] == "observe": result["records"] = retained
-                return result
             expected = sorted(case["id"] for case in self.contract["acceptance"]["admission"]["cases"]
                               if locator not in case["oracleFiles"])
-            self.assertEqual(self.assess(observer=replay)["acceptedCases"], expected)
+            self.assertEqual(self.assess(observer=self.replay(records()))["acceptedCases"], expected)
 
     def test_navigation_updates_preserve_evidence_but_changed_case_criteria_do_not(self):
-        retained = None
-        def capture(request):
-            nonlocal retained
-            result = self.observer(request)
-            if request["phase"] == "observe": retained = copy.deepcopy(result["records"])
-            return result
+        capture, records = self.capture()
         expected = sorted(case["id"] for case in self.contract["acceptance"]["admission"]["cases"])
         before = self.assess(observer=capture)
         self.assertEqual(before["acceptedCases"], expected)
-        def replay(request):
-            result = self.observer(request)  # Reviews still bind the current candidate.
-            if request["phase"] == "observe": result["records"] = copy.deepcopy(retained)
-            return result
+        replay = self.replay(records())  # Reviews still bind the current candidate.
         with self.history():
             for name in ("PROCEDURE-v3.3.md", "CONTINUATION.md", "PLAN-v3.3.md", "ACCEPTANCE-v3.3.md"):
                 path = self.root / "docs/operations" / name
