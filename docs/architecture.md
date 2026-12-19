@@ -51,6 +51,8 @@ grants. A withdrawal stops work that depends on that grant. Check both the
 executor and the target before retrying an outstanding write. A missing file
 alone cannot rule out a write in progress. Keep independent authorized work
 moving. Simple explanations and low-risk reads need no added coordination.
+A printed command describes an action. Separate attempts, receipts and actual
+changes when [checking what happened](../research/evaluations/accord-toggle-v1.md#conditional-trials-3322).
 
 In Codex, task startup can supply guidance. The adapter searches the host's
 installed catalog by name and description and supports semantic comparison

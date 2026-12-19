@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r305 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r306 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -39,6 +39,8 @@
 **r304 · 2026-12-19。** [多项输入提议](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7867821598)经[反例复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7868159978)和[双方确认](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7868251782)，补充同一句里有多个命令、提及和普通文字时的[判断顺序](#entry-path-3322)。按入口实际作用验收，不建跨宿主前缀解析器。
 
 **r305 · 2026-12-19。** 按负责人补充和[两轮技术复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7869253094)，把[动态协同](#entry-path-3322)扩到同一任务里先后出现的命令、Skill、工具和委派。[验收](ACCEPTANCE-v3.3.md#conditions-3322)区分变化、缺项和在途操作。另核实了[桌面重启后继续补充](../task-state-clients.md#continued-input-3322)时的保存与回读。
+
+**r306 · 2026-12-20。** [条件变化的实测](../../research/evaluations/accord-toggle-v1.md#conditional-trials-3322)表明，四批盘点中只有同时处于复核模式且实盘异常的一批追加了回执核对。仅有印刷命令时，两组都误述实际操作。补入回执后，双方都能区分执行成功与取消。Pi 限定可用工具后省下了无关读取，但仍有误判和返工。按[验收记录](ACCEPTANCE-v3.3.md#r306-3322)保留这些反例。
 
 <a id="choices-3322"></a>
 
@@ -191,8 +193,8 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [权限答复、同名副本和编辑器清单](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7867329269)已复核。已请 Antigravity [核实专属指引和首轮空答的原因](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7868262400)。Codex 按[入口与包版本](../../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)验证桌面、两种 CLI 和官方 VS Code 的独立交付。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
-| Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 保留精简反例。对比[独立 ACP 单次拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)与[CLI 策略拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-print-3322)，区分拒绝范围、当轮报告与次轮恢复。 | `matched-entry-comparison` |
+| Antigravity · 逐入口 | [适配修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7869705306)待复核反向断言和等价排版。[首轮空答](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7869772996)缺拒绝后的模型请求证据。Codex 继续核[两种 CLI 的差异](../../research/evaluations/accord-toggle-v1.md#conditional-trials-3322)、桌面和官方 VS Code 扩展。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 对照[工具范围、额外读取和交付](../../research/evaluations/accord-toggle-v1.md#pi-conditions-3322)。对比[独立 ACP 单次拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)与[CLI 策略拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-print-3322)，区分拒绝范围、当轮报告与次轮恢复。 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 
 [按场景查图](../architecture.md#planning-3322)。Codex 维护共享层、Codex 续作与审批、Pi 对照、独立复核和集成。Antigravity 在独立工作树和分支维护适配 PR。双方交叉复核，不互写分支。经 PR 汇合，合入前核对目标和验收范围，冻结后由 Antigravity 共同审查。保留[五宿主后续工作](#host-work-3321)、[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)、[普通选路未决项](#routing-3321)和[长期研究](#research-3321)。沿用原有首次交付、纠正、恢复和复用判据，只重查受影响的结论。
@@ -212,6 +214,8 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 **双包复核。** `b0806930` 将历史范围固定到当时的宿主，保留额外投影不得沿用旧晋升例外的反例。单包与隔离双包各有 22 项回归通过，生产准入与分发声明未变。跟踪文件仍为 256 个，代码与测试 6,252,257 字节，留足 5% 后还余 901 字节。见[多项输入、拒绝与回归](ACCEPTANCE-v3.3.md#r304-3322)。
 
 **3.3.22-dev.5 续作验证。** `2df7d5e0` 的 [43 项恢复回归](ACCEPTANCE-v3.3.md#r305-3322)通过，256 个跟踪文件，代码与测试 6,252,977 字节，扣除 5% 预留还余 181 字节。Codex 开发包、Antigravity 预览和交付渲染各有新摘要，须分开核对，分发声明未变。
+
+**3.3.22-dev.6 验证记录。** `b7356b0c` 更新共享指引。`2212b21a` 分开核超大单条和续读范围，14 项受影响的本机回归通过。256 个跟踪文件，代码与测试 6,253,143 字节，留足 5% 后还余 15 字节。控制新增成本，不降低预留。交付范围不变。
 
 <a id="release-3.3.21"></a>
 
