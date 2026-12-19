@@ -123,21 +123,20 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertTrue(resolved.is_file(), f"broken relative link {target} in {skill}")
                 self.assertTrue(resolved.is_relative_to(self.package.resolve()))
 
-        for p, must, ban in (
-            (builder.CONTINUITY_SKILL, ("server restart", "Class B", "in-flight", "may still be active",
-             "writer termination", "A lost connection does not establish whether an operation stopped or succeeded."),
-             "proof of execution cessation"),
-            (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md",
-             ("before releasing responsibility", f"exposes. {DELIVERY}\n", "`Request Review`, `Auto`, `Turbo`",
-              "`accept-edits`"), "(`Default`,"),
-            (builder.LIFECYCLE_SKILL, ("not guarantee isolation", "same-name", "replace locks", "rollback"),
-             "isolated workspace"),
-            ("README.md", ("not guarantee isolation", "same-name"), "isolated project-level"),
+        pw, iso = "per-window managed", ("not guarantee isolation", "same-name")
+        for p, must, bans in (
+            (builder.CONTINUITY_SKILL, ("server restart", "Class B", "in-flight", "may still be active", "writer termination",
+                "A lost connection does not establish whether an operation stopped or succeeded.", pw, "editors using",
+                "resource boundaries", "window-hosted extension service"), ("proof of execution cessation", "VS Code ACP")),
+            (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md", ("before releasing responsibility", f"exposes. {DELIVERY}\n",
+                "`Request Review`, `Auto`, `Turbo`", "`accept-edits`", "literal `/<name>`", "establish expansion",
+                "disabled items", pw, "resource ownership"), ("(`Default`,", "IDE ACP")),
+            (builder.LIFECYCLE_SKILL, (*iso, "replace locks", "rollback"), ("isolated workspace",)),
+            ("README.md", iso, ("isolated project-level",)),
         ):
             t = (self.package / p).read_text("utf-8")
-            for s in must:
-                self.assertIn(s, t)
-            self.assertNotIn(ban, t)
+            for s in must: self.assertIn(s, t)
+            for b in bans: self.assertNotIn(b, t)
 
     def test_standalone_plugin_dir_matches_build_and_refuses_overwrite(self):
         standalone = self.root / ".agents/plugins/yiyuan-accord-antigravity"
