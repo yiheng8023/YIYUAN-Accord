@@ -1,18 +1,28 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r296 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r297 · 2026-12-19。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.22 当前工作
 
-**长任务不必重讲，暂停的事不被误办，已获准的事能继续。** 从 [3.3.21 正式版](#release-3.3.21) 接续。先在 Codex 核对何时保存、何时换人，并行验证 Antigravity 各入口和普通任务启停差异。传播后置。未授权发布 3.3.22 或直接写入 main。
+**长任务不必重讲，暂停的事不被误办，已获准的事能继续。** 从 [3.3.21 正式版](#release-3.3.21) 接续。先在 Codex 核对何时保存、何时换人，并行验证 Antigravity 各入口和普通任务启停差异。传播后置。负责人已委托 Codex 把关最终验收、审查与发版，Antigravity 共同参加发版审查。经 PR 集成。
 
-[保存与交权](#decisions-3322) · [资源回收](#reclaim-3322) · [代选与准入](#entry-path-3322) · [启停对照](#toggle-3322) · [当前分工](#work-3322) · [验收依据](ACCEPTANCE-v3.3.md#checks-3322) · [维护图](../architecture.md#planning-3322)
+[本版交付](#release-path-3322) · [保存与交权](#decisions-3322) · [资源回收](#reclaim-3322) · [代选与准入](#entry-path-3322) · [启停对照](#toggle-3322) · [当前分工](#work-3322) · [验收依据](ACCEPTANCE-v3.3.md#checks-3322) · [维护图](../architecture.md#planning-3322)
 
 **r294 · 2026-12-18。** [Antigravity 提案](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7832794757) → [Codex 复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7832908944) → [负责人认可的四项取舍](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7833841237) → [Antigravity 确认与反例](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7833957233)。采纳两组反例、五项单入口阻断条件及交替顺序。下图说明决策关系，实际通过情况回到[验收依据](ACCEPTANCE-v3.3.md#checks-3322)和[对照记录](../../research/evaluations/accord-toggle-v1.md#continuity-observations-3322)。
 
 **r295 · 2026-12-19。** 负责人补充了贯穿四项取舍的要求。优先共享、复用宿主已有能力，兼顾隔离和权限。任务中止、临时占用到期或工作结束时，核对当前使用者和恢复需要，回收本任务资源并验证结果。沿用[资源场景](ACCEPTANCE-v3.3.md#resources-3322)和宿主的生命周期接口。
+
+<a id="release-path-3322"></a>
+
+### 本版如何验收到发版？
+
+**r297 · 2026-12-19。** 目标是在 Codex 之外，让 Antigravity 正式可用。桌面为主，同时核 CLI 与 IDE 集成。先复用各宿主已经在多个入口共享的能力，再核对入口差异。按[各入口实际表现](ACCEPTANCE-v3.3.md#handover-3322)确认哪些功能可独立接管。现有预览包、已有的过渡规则和将来的正式包分开核对。
+
+1. **准备与实测。** 复用现有构建器，按同一提交分别核包、来源、入口和案例。先排除过渡规则做干净对照，再查共存、升级与恢复。按[接管分工](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7863600813)交叉复核。现有分支的 CI 和旧包实测只覆盖对应版本。
+2. **独审与共审。** 逐宿主列明已验范围、限制、反例和未决。所有拟发内容齐备后冻结候选，核同一提交的 CI 与独立审查，再把精确提交、包摘要和验收结果交给 Antigravity，在 PR 等待其发版审查。处理发现后重核受影响结论。
+3. **发布与回读。** 确认最终目标、授权条件和发布说明一致后再发版。核标签、分发原件、安装来源、新会话采用、资源归还和回退条件。每份过渡规则须逐项证明替代效果并核实变更权限。正式版本号本身不能触发清理。
 
 <a id="choices-3322"></a>
 
@@ -146,11 +156,11 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [#64 的适配复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7861218448)已完成。[代选仍待证](../../research/evaluations/accord-toggle-v1.md#selection-3322)。分别保留 ACP、非交互 CLI、交互 CLI 与桌面结果。组合包送验时，按实际权限分开核桌面拒绝后停止、资源释放、启停效果。Windows 复用宿主命令和生命周期说明 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Antigravity · 逐入口 | [#64 的适配复核](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7861218448)已完成。[代选仍待证](../../research/evaluations/accord-toggle-v1.md#selection-3322)。分别保留 ACP、非交互 CLI、交互 CLI、桌面与实际 IDE 集成结果。组合包送验时，按实际权限分开核桌面拒绝后停止、资源释放、启停效果。Windows 复用宿主命令和生命周期说明 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
 | Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 已有现版启停和精简反例。下一组优先检验按需读取是否保住暂停和完整交付 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 
-[按场景查图](../architecture.md#planning-3322)。Codex 维护共享层、Codex 续作与审批、Pi 对照、独立复核和集成。Antigravity 在独立工作树和分支维护适配 PR。双方交叉复核，不互写分支。经 PR 汇合，合入前另核目标与授权。保留[五宿主后续工作](#host-work-3321)、[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)、[普通选路未决项](#routing-3321)和[长期研究](#research-3321)。沿用原有首次交付、纠正、恢复和复用判据，只重查受影响的结论。
+[按场景查图](../architecture.md#planning-3322)。Codex 维护共享层、Codex 续作与审批、Pi 对照、独立复核和集成。Antigravity 在独立工作树和分支维护适配 PR。双方交叉复核，不互写分支。经 PR 汇合，合入前核对目标和验收范围，冻结后由 Antigravity 共同审查。保留[五宿主后续工作](#host-work-3321)、[八项设计结果](ACCEPTANCE-v3.3.md#outcomes-3321)、[普通选路未决项](#routing-3321)和[长期研究](#research-3321)。沿用原有首次交付、纠正、恢复和复用判据，只重查受影响的结论。
 
 **预算与独立试验。** 3.3.21 跟踪文件 256/256，代码与测试 6,252,988 / 6,582,272 字节。留足 5% 后仅余 170 字节。r294 的维护图测试改用已有的隔离 Git 环境，避免 Windows 恢复空配置值后原件读取失败。净增 72 字节后还余 98 字节。先复用夹具，保留能改变放行决定的反例。拆分文档不释放这项预算。[#44 独立原型](https://github.com/yiheng8023/YIYUAN-Accord/pull/44#issuecomment-7767281477)（`5d327685`）须核预算、逐组解决四组反例并独立审查，未通过不采用，不阻塞其他工作。[#13 云端探索](https://github.com/yiheng8023/YIYUAN-Accord/pull/13)继续分开。
 

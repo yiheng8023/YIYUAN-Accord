@@ -1294,6 +1294,24 @@ two endpoints remain in the view. Query results can include isolated nodes.
 
   <a id="planning-3322"></a>
 
+  **Shared behavior and host integration.** Similar problems can require
+  different implementations. Share the decision when its inputs, meaning
+  and failure conditions agree. If two entries use the same host facility,
+  keep that integration in the host adapter. Recheck whatever the entry
+  changes, including who can grant permission and where results appear.
+
+  | Responsibility | Shared decision | What stays local |
+  | --- | --- | --- |
+  | Package identity | Bind the host, version, exact members and digest to one source revision | How to locate a checked-in package or reproduce generated files |
+  | Skill selection | Respect the author's policy, the user's delegation and evidence of actual use | Discovery, supported invocation and how each entry identifies its caller |
+  | Recovery and release | Preserve holds, avoid replay and release only owned resources | Resume signals, approvals, caches and the host's lifecycle controls |
+
+  A package digest can support several entries. A successful action in one
+  entry cannot establish the same action in another. Trace [Desktop, CLI and
+  IDE adoption](operations/ACCEPTANCE-v3.3.md#handover-3322) separately. When a
+  host changes its manifest layout, update its package reader and retest the
+  resulting membership. When an ownership rule changes, recheck every consumer.
+
   The [3.3.22 decisions](operations/PLAN-v3.3.md#decisions-3322) and
   [five additional choices](operations/PLAN-v3.3.md#choices-3322) share the
   scenario nodes below. For example, run
